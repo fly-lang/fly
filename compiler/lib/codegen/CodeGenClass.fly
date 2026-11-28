@@ -1913,9 +1913,9 @@ public class CodeGenClass {
         return notFound
     }
 
-    // className — the disambiguating name: a generic specialization carries a mangled
-    // name (e.g. "Wrapper_int") so its struct/methods don't collide with sibling
-    // specializations (which all share the template's simple getName()).
+    // className — the name of the class in its symbols: its own, or for a generic
+    // specialization the name with its arguments (`Wrapper<int>`,
+    // buildMangleKey), which no sibling specialization and no class can have.
     public static string className(const SemaClassType cls) {
         string mn = cls.getMangledName()
         if str.isEmpty(mn) == false {

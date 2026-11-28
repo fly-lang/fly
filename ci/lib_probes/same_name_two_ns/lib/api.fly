@@ -1,0 +1,73 @@
+namespace probe.api
+
+// The library side of the probe (see ci/windows/test_abi.ps1): pairs of
+// overloads that differ only by WHICH type of one short name a parameter has.
+// The program sees the header alone, so it reaches each function only if the
+// symbol names the parameter's type in full (fly-lang/fly#288).
+import probe.left
+import probe.right
+
+public class Box<T> {
+    public T v
+}
+
+public class A {
+    public int n = 1
+}
+
+public class A_i {
+    public int n = 2
+}
+
+// Not in the header. Up to 0.15 both were `…1g_CP_i` and LLVM renamed the
+// second, which moved the number it gave the second h: the program's `h.8` was
+// the library's `h.9`.
+int g(probe.left.P p) {
+    return 1
+}
+
+int g(probe.right.P p) {
+    return 2
+}
+
+public int h(probe.left.P p) {
+    return 10 + p.tag + g(p) - 1
+}
+
+public int h(probe.right.P p) {
+    return 20 + p.tag + g(p) - 2
+}
+
+public int e(probe.left.Kind k) {
+    return 31
+}
+
+public int e(probe.right.Kind k) {
+    return 32
+}
+
+public int k(Box<probe.left.P> b) {
+    return 41
+}
+
+public int k(Box<probe.right.P> b) {
+    return 42
+}
+
+public int k(Box<int> b) {
+    return 43
+}
+
+public int k(Box<string> b) {
+    return 44
+}
+
+// `f(A, int)` and `f(A_i)`: with the short name and no length both parameter
+// lists read `_CA_i`.
+public int f(A a, int n) {
+    return 51
+}
+
+public int f(A_i a) {
+    return 52
+}

@@ -1,48 +1,54 @@
 # -----------------------------------------------------------------------------
-# test_abi.ps1 - seed <-> self-host calling-convention guard.
+# test_abi.ps1 - the library boundary: a package archive and its .fly.h on one
+# side, a program that imports it through -L on the other.
+# Mirror: ci/linux/test_abi.sh.
 #
-# A library compiled by one Fly compiler must stay callable from a program
-# compiled by another. Since 0.15 the seed is the PREVIOUS self-host release, so
-# this guards the convention across releases: a package archive built by the
-# last release, linked into a program built by this tree. (Up to 0.14 the seed
-# was the C++ reference, which built the shipped std.) The suites cannot see
-# this: they compile both sides with the SAME compiler, so a convention both
-# halves get wrong in the same way still passes everywhere.
+# The suites compile a program and everything it uses in one go, so they cannot
+# see what only exists across that boundary: the symbol a header consumer builds
+# for a function it never saw the body of, and the convention it calls it with.
 #
-# Each probe under ci/abi_probes/<name>/ is that boundary in miniature:
-#   lib/   compiled by build\stage0 (the seed) with --lib -> archive + .fly.h
+# Two kinds of probe, each a directory with
+#   lib/   compiled with --lib -> archive + .fly.h
 #   prog/  compiled by the compiler under test, linking that archive via -L
 # prog/main.fly checks every value it gets back and `fail`s with a distinct code
-# and message, so a mismatch names the clause of the convention that broke
-# instead of just crashing.
+# and message, so a mismatch names the clause that broke instead of crashing.
 #
-# The probes declare a namespace of ONE segment. From 0.16 a symbol spells its
-# namespace with the dots it is written with (`_F5a.b.c...`, fly-lang/fly#283);
-# the 0.15.2 seed joined the segments with '_', so the two sides agree on the
-# symbols of a namespace only when it has one segment. The calling convention
-# is what this guard is about, and it does not depend on the names.
+# ci/lib_probes/<name>/  both sides by the compiler under test: the names. The
+#   program must find, through the header alone, each function the library
+#   defines (two overloads on two classes of one short name, fly-lang/fly#288).
 #
-# STAGE selects the self-host under test (default 2, the compiler that ships);
-# the seed side is always build\stage0, which is what built the shipped std.
-# Mirror: ci/linux/test_abi.sh.
+# ci/abi_probes/<name>/  lib/ by build\stage0 (the seed, the previous release):
+#   the calling convention across releases. SUSPENDED on this series
+#   ($SEED_NAMES_AGREE): from 0.16 a parameter of class, struct or enum type is
+#   spelled with its namespace in a symbol (`_C9probe.Rec`, fly-lang/fly#288;
+#   `_CRec` in the 0.15.2 seed), and a namespace with its dots
+#   (fly-lang/fly#283), so a library built by the seed does not link into a
+#   program built by this tree. The probes come back when the seed is a release
+#   that spells the symbols the same way: set $SEED_NAMES_AGREE to $true then.
+#
+# STAGE selects the self-host under test (default 2, the compiler that ships).
 # -----------------------------------------------------------------------------
 $ErrorActionPreference = 'Stop'
 $PSNativeCommandUseErrorActionPreference = $false
 Set-Location (Resolve-Path (Join-Path $PSScriptRoot '..\..'))
 . "$PSScriptRoot\gnu_common.ps1"
 
+$SEED_NAMES_AGREE = $false
+
 $STAGE = if ($env:STAGE) { $env:STAGE } else { '2' }
 $FLY = if ($env:FLY) { $env:FLY } else { "build/stage$STAGE/bin/fly.exe" }
 if (-not (Test-Path $FLY -PathType Leaf)) { Write-Host "error: compiler '$FLY' not found."; exit 1 }
 $FLY = (Resolve-Path $FLY).Path
 
-# The seed: the compiler that built the std this stage links. Not overridable by
-# $env:FLY - the whole point is that the two sides are DIFFERENT compilers.
+# The seed. Not overridable by $env:FLY - the whole point of its probes is that
+# the two sides are DIFFERENT compilers.
 $SEED = 'build/stage0/bin/fly.exe'
-if (-not (Test-Path $SEED -PathType Leaf)) {
-    Write-Host "error: seed compiler '$SEED' not found - run ci\windows\stage0.ps1 first."; exit 1
+if ($SEED_NAMES_AGREE) {
+    if (-not (Test-Path $SEED -PathType Leaf)) {
+        Write-Host "error: seed compiler '$SEED' not found - run ci\windows\stage0.ps1 first."; exit 1
+    }
+    $SEED = (Resolve-Path $SEED).Path
 }
-$SEED = (Resolve-Path $SEED).Path
 
 # The self-host loads LLVM-C.dll at runtime and reaches ld.lld from build\llvm\bin.
 $llvmBin = Join-Path (Get-Location) 'build\llvm\bin'
@@ -55,39 +61,49 @@ New-Item -ItemType Directory -Force $OUT | Out-Null
 
 $failed = 0
 $passed = 0
-foreach ($probe in Get-ChildItem 'ci/abi_probes' -Directory | Sort-Object Name) {
-    $name = $probe.Name
-    $dir = Join-Path $OUT $name
+$skipped = 0
+$probes = @(Get-ChildItem 'ci/lib_probes' -Directory -ErrorAction SilentlyContinue | Sort-Object Name) +
+          @(Get-ChildItem 'ci/abi_probes' -Directory -ErrorAction SilentlyContinue | Sort-Object Name)
+foreach ($probe in $probes) {
+    $seedSide = ($probe.Parent.Name -eq 'abi_probes')
+    $name = if ($seedSide) { "seed/$($probe.Name)" } else { "lib/$($probe.Name)" }
+    if ($seedSide -and -not $SEED_NAMES_AGREE) {
+        Write-Host "  skip  $name - suspended: the seed spells the symbols differently (see the header)"
+        $skipped++; continue
+    }
+    $libFly = if ($seedSide) { $SEED } else { $FLY }
+    $stem = "abi_$($probe.Name)"
+    $dir = Join-Path $OUT ($name -replace '/', '_')
     $libDir = Join-Path $dir 'lib'
     Remove-Item $dir -Recurse -Force -ErrorAction SilentlyContinue
     New-Item -ItemType Directory -Force $dir, $libDir | Out-Null
 
-    # (1) the CALLEE side, built by the seed. --lib emits one object plus one
-    # .fly.h per public module into --out-dir; the object is given the archive
-    # name a -L package dir is scanned for (the linker reads it by content).
-    & $SEED --lib @FLY_TARGET_ARGS -o "abi_$name" --out-dir $libDir `
-            --src-dir (Join-Path $probe.FullName 'lib') *> "$dir/seed.log"
+    # (1) the CALLEE side. --lib emits one object plus one .fly.h per public
+    # module into --out-dir; the object is given the archive name a -L package
+    # dir is scanned for (the linker reads it by content).
+    & $libFly --lib @FLY_TARGET_ARGS -o $stem --out-dir $libDir `
+              --src-dir (Join-Path $probe.FullName 'lib') *> "$dir/lib.log"
     if ($LASTEXITCODE -ne 0) {
-        Write-Host "  FAIL  $name (seed --lib, exit $LASTEXITCODE)"
-        Get-Content $dir/seed.log | Select-Object -Last 8 | ForEach-Object { "        $_" }
+        Write-Host "  FAIL  $name (--lib, exit $LASTEXITCODE)"
+        Get-Content $dir/lib.log | Select-Object -Last 8 | ForEach-Object { "        $_" }
         $failed++; continue
     }
-    $bare = Join-Path $libDir "abi_$name"
+    $bare = Join-Path $libDir $stem
     if (Test-Path $bare -PathType Leaf) { Move-Item $bare "$bare.lib" -Force }
     $emitted = @(Get-ChildItem $libDir | Where-Object { $_.Extension -in '.a', '.lib' })
     $header = @(Get-ChildItem $libDir -Filter '*.fly.h')
     if ($emitted.Count -eq 0 -or $header.Count -eq 0) {
-        Write-Host "  FAIL  $name (seed --lib produced no archive/header)"
+        Write-Host "  FAIL  $name (--lib produced no archive/header)"
         $failed++; continue
     }
 
     # (2) the CALLER side, built by the compiler under test, resolving the
     # imports through that .fly.h and linking that archive.
-    $exe = Join-Path $dir "abi_$name.exe"
+    $exe = Join-Path $dir "$stem.exe"
     & $FLY @FLY_TARGET_ARGS --src-dir (Join-Path $probe.FullName 'prog') `
-           -o "abi_$name.exe" --out-dir $dir -L $libDir *> "$dir/compile.log"
+           -o "$stem.exe" --out-dir $dir -L $libDir *> "$dir/compile.log"
     if ($LASTEXITCODE -ne 0 -or -not (Test-Path $exe)) {
-        Write-Host "  FAIL  $name (self-host compile, exit $LASTEXITCODE)"
+        Write-Host "  FAIL  $name (program, exit $LASTEXITCODE)"
         Get-Content $dir/compile.log | Select-Object -Last 8 | ForEach-Object { "        $_" }
         $failed++; continue
     }
@@ -100,13 +116,13 @@ foreach ($probe in Get-ChildItem 'ci/abi_probes' -Directory | Sort-Object Name) 
         Write-Host "  ok    $name"
         $passed++
     } else {
-        Write-Host "  FAIL  $name (exit $rc) - seed/self-host ABI mismatch"
+        Write-Host "  FAIL  $name (exit $rc) - the two sides of the library boundary disagree"
         Get-Content $dir/run.log -ErrorAction SilentlyContinue | ForEach-Object { "        $_" }
         $failed++
     }
 }
 
-if ($passed -eq 0 -and $failed -eq 0) { Write-Host 'error: no probes under ci/abi_probes'; exit 1 }
+if ($passed -eq 0 -and $failed -eq 0) { Write-Host 'error: no probe ran (ci/lib_probes, ci/abi_probes)'; exit 1 }
 if ($failed -gt 0) { Write-Host "test_abi: $failed probe(s) failed"; exit 1 }
-Write-Host "test_abi: all checks passed ($passed probe(s) agree with the seed ABI)"
+Write-Host "test_abi: all checks passed ($passed probe(s), $skipped suspended)"
 exit 0

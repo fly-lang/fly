@@ -1872,9 +1872,14 @@ public class CodeGenModule {
         return r
     }
 
-    // mangleType — parameter type code, 1:1 with the reference CodeGenHelper::Mangle
-    // (each code carries its own leading '_'): builtins map by name; a class is
-    // `_C<Name>`, an enum `_E<Name>`, an array `_A<elem>`.
+    // mangleType — parameter type code (each code carries its own leading '_'):
+    // builtins map by name; an array is `_A<elem>`; a class is `_C<len><name>`
+    // and an enum `_E<len><name>`, where <name> is the type as its own symbols
+    // spell it (SemaBuilder.typeSymbolName: `_C12probe.left.P`,
+    // `_C14probe.Box<int>`) and <len> its length, as for the namespace and the
+    // name of the function. Up to 0.15 the code was the short name alone
+    // (`_CP`): h(left.P) and h(right.P), f(Box<int>) and f(Box<string>),
+    // f(A, int) and f(A_i) were one symbol each (fly-lang/fly#288).
     public string mangleType(const SemaType t) {
         if t == null {
             return ""
@@ -1885,12 +1890,19 @@ public class CodeGenModule {
             return str.concat("_A", this.mangleType(at.getElementType()))
         }
         if k == SemaKind.TYPE_ENUM {
-            return str.concat("_E", t.getName())
+            return this.namedCode("_E", t)
         }
         if k == SemaKind.TYPE_CLASS {
-            return str.concat("_C", t.getName())
+            return this.namedCode("_C", t)
         }
         return this.builtinCode(t.getName())
+    }
+
+    // namedCode — `<code><len><name>` for a class or an enum (mangleType).
+    public string namedCode(const string code, const SemaType t) {
+        string n = SemaBuilder.typeSymbolName(t)
+        string a = str.concat(code, str.convert(str.len(n)))
+        return str.concat(a, n)
     }
 
     // builtinCode — the reference's MangleTypeMap (name → code, with leading '_').
