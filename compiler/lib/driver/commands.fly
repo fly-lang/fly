@@ -152,11 +152,17 @@ public int cmdRun(const string profile, const string binKey, const bool force) {
     return b.runTarget(key)
 }
 
-// cmdTest — compile each *Suite.fly (via a shell glob) with --test and run it.
+// cmdTest — compile each *Suite.fly found under the project with --test and run it.
 // The COMPILE step honours the fingerprint cache (a fresh suite exe is re-used);
 // the suite always RUNS. NOTE: a suite's fingerprint covers its whole directory
 // (that is what invokeFly's --src-dir compiles), so suites sharing a dir share
 // staleness triggers — conservative but correct.
+//
+// A suite is named by its path below the project (Builder.suiteKey): the output
+// directory mirrors the tree, `x/FooSuite.fly` → <out-dir>/x/FooSuite[.exe] and
+// <out-dir>/.fly/x/FooSuite.fp, and the result lines print `x/FooSuite`. Two
+// suite files of one name in two directories used to share one executable and
+// one fingerprint file (fly-lang/fly#279).
 public int cmdTest(const string profile, const bool force) {
     int e = 0
     Manifest m = loadManifest(e)
@@ -216,8 +222,7 @@ public int cmdTest(const string profile, const bool force) {
         if atEnd || atNl {
             string sf = str.trim(str.substring(list, start, i))
             if str.isEmpty(sf) == false {
-                string base = path.basename(sf)
-                string stem = path.stem(base)
+                string stem = b.suiteKey(sf)
                 string outp = str.concat(b.outDir(), str.concat("/", stem))
                 // fingerprint gate: skip only the COMPILE of a fresh suite exe —
                 // the suite always RUNS. NOTE: suite case labels only parse in
@@ -237,7 +242,7 @@ public int cmdTest(const string profile, const bool force) {
                 if fresh {
                     io.printLn(str.concat("  up-to-date ", stem))
                 } else {
-                    fs.dirCreateAll(b.outDir(), 493)
+                    fs.dirCreateAll(path.dirname(outp), 493)
                     compiled = b.invokeFly(sfAbs, outp, "--test")
                     if compiled {
                         b.saveFp(fpFile, computed)

@@ -608,6 +608,23 @@ public class Builder {
         return path.join(this.fpDir(), str.concat(key, ".fp"))
     }
 
+    // suiteKey — the name `fly test` gives a suite file: its path below the
+    // project directory, `/`-separated, without `.fly` (`./x/FooSuite.fly` →
+    // `x/FooSuite`). It names the executable (<outDir>/<key>), the fingerprint
+    // (fpPath(key)) and the result lines, so it depends on the file alone: two
+    // suite files of one name in two directories never share an artifact, and a
+    // suite keeps its name whatever other suites the project has (fly-lang/fly#279).
+    public string suiteKey(const string suiteFile) {
+        string key = str.replace(suiteFile, "\\", "/")
+        while str.startsWith(key, "./") {
+            key = str.substring(key, 2, str.len(key))
+        }
+        if str.endsWith(key, ".fly") {
+            key = str.substring(key, 0, str.len(key) - 4)
+        }
+        return key
+    }
+
     // fpHeader — the non-source fingerprint fields (see fingerprint.fly for the
     // format): compiler identity, target triple, profile flags, link flags,
     // target kind+name, Lock.fly hash. Empty values print "-"/"none" so every
@@ -808,9 +825,10 @@ public class Builder {
     }
 
     // saveFp — persist the fingerprint. Called ONLY after a successful build,
-    // so a failed build retries on the next run.
+    // so a failed build retries on the next run. The file's own directory is
+    // created: a suite's key has the suite's directories in it (suiteKey).
     public void saveFp(const string fpFile, const string computed) {
-        fs.dirCreateAll(this.fpDir(), 493)
+        fs.dirCreateAll(path.dirname(fpFile), 493)
         fs.writeStr(fpFile, computed, 420)
     }
 
