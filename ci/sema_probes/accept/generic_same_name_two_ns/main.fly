@@ -1,0 +1,34 @@
+// Two generic functions of the same name in two namespaces are two functions
+// (fly-lang/fly#276): a call written with a namespace binds to the generic of
+// that namespace, whatever the order of the imports and of the calls, also for
+// a second type argument, and a bare call inside a generic binds to the generic
+// of its own namespace. The templates sat in one table keyed by the name
+// alone, so the namespace registered last answered every qualified call.
+namespace probe.generic
+
+import one.a
+import two.b
+import two.b as other
+
+int viaA(const int n) {
+    return a.pick(n)
+}
+
+void main() {
+    int x = a.pick(1)
+    int y = b.pick(1)
+    if x != 10 || y != 20 {
+        fail 1
+    }
+    long lx = b.pick(2L)
+    long ly = a.pick(2L)
+    if lx != 40L || ly != 20L {
+        fail 2
+    }
+    if other.pick(3) != 60 || viaA(3) != 30 {
+        fail 3
+    }
+    if a.twice(1) != 20 || b.twice(1) != 40 {
+        fail 4
+    }
+}

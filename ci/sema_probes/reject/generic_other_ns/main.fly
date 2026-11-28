@@ -1,0 +1,13 @@
+// A generic function is found where the call names it (fly-lang/fly#276):
+// `only` is a generic of `two.b`, so `a.only(1)` names nothing. The templates
+// sat in one table keyed by the name alone, and the call bound to the generic
+// of the other namespace.
+namespace probe.generic
+
+import one.a
+import two.b
+
+void main() {
+    int x = a.only(1)
+    int y = b.only(1) + a.ten()
+}

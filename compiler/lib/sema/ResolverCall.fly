@@ -376,7 +376,10 @@ public class ResolverCall {
             sym = null
         }
         if sym == null {
-            return ResolverCall.resolveGenericCall(r, node, argTypes)
+            // the caller's scope: the file's own template (also a `private` one),
+            // or one its namespace or an import brought in
+            SemaFunction tpl = ResolverCall.genericInScope(r.getCurrentScope(), node.getName())
+            return ResolverCall.resolveGenericCall(r, node, argTypes, tpl)
         }
         return ResolverCall.makeCall(node, sym)
     }
@@ -390,13 +393,20 @@ public class ResolverCall {
             const List<SemaType> argTypes) {
         Registry reg = r.getReg()
         Symbol sym = reg.LookupFunctionInNamespace(nsPath, node.getName(), argTypes)
-        if sym == null {
+        // where a generic template of that name is looked for: the named
+        // namespace, like the function (fly-lang/fly#276)
+        SymbolTable gscope = null
+        SemaNameSpace qns = reg.lookupNameSpaceByStrings(nsPath)
+        if qns != null {
+            gscope = qns.getSymbols()
             // the file's own namespace, written out: its private functions too
             SemaModule own = r.getCurrentModule()
             if own != null {
-                SemaNameSpace qns = reg.lookupNameSpaceByStrings(nsPath)
-                if qns != null && qns == own.getNameSpace() {
-                    sym = reg.LookupFunction(node.getName(), argTypes, own.getSymbols())
+                if qns == own.getNameSpace() {
+                    gscope = own.getSymbols()
+                    if sym == null {
+                        sym = reg.LookupFunction(node.getName(), argTypes, gscope)
+                    }
                 }
             }
         }
@@ -427,16 +437,16 @@ public class ResolverCall {
             sym = null
         }
         if sym == null {
-            return ResolverCall.resolveGenericCall(r, node, argTypes)
+            SemaFunction tpl = ResolverCall.genericInScope(gscope, node.getName())
+            return ResolverCall.resolveGenericCall(r, node, argTypes, tpl)
         }
         return ResolverCall.makeCall(node, sym)
     }
 
     // genericInScope — the generic function template called `name` that the scope
-    // being resolved holds (the file's own, or one its namespace or an import
-    // brought in), or null.
-    public static SemaFunction genericInScope(const Resolver r, const string name) {
-        SymbolTable sc = r.getCurrentScope()
+    // `sc` holds, or null. A template is found where a function of that name
+    // would be: there is no lookup by name alone (fly-lang/fly#276).
+    public static SemaFunction genericInScope(const SymbolTable sc, const string name) {
         if sc == null {
             return null
         }
@@ -607,18 +617,16 @@ public class ResolverCall {
         if loses {
             r.diagStr2(loc, DiagID.err_sema_narrowing, pt.getName(), at.getName())
         }
-    }    // resolveGenericCall — monomorphize a generic TEMPLATE for this call: infer
+    }
+
+    // resolveGenericCall — monomorphize the generic TEMPLATE `tpl` for this call
+    // (the caller found it where the call names it; null when there is none): infer
     // each type param from the argument types (declaration order), get-or-create
     // the specialization, resolve its signature once and queue its body for
     // phase-C resolution + codegen (audit V4; mirrors the reference).
-    public static SemaCall resolveGenericCall(const Resolver r, const ASTCall node, const List<SemaType> argTypes) {
+    public static SemaCall resolveGenericCall(const Resolver r, const ASTCall node, const List<SemaType> argTypes,
+            const SemaFunction tpl) {
         Registry reg = r.getReg()
-        // a template the caller's scope holds first: the file's own `private`
-        // one is found there, and only there (fly-lang/fly#265)
-        SemaFunction tpl = ResolverCall.genericInScope(r, node.getName())
-        if tpl == null {
-            tpl = reg.lookupGenericFn(node.getName())
-        }
         if tpl == null {
             return null
         }

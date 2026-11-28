@@ -1,0 +1,5 @@
+namespace one.a
+
+public int ten() {
+    return 10
+}

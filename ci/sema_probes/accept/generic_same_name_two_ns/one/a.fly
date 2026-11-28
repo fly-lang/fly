@@ -1,0 +1,13 @@
+namespace one.a
+
+public T pick<T>(T v) {
+    return v * 10
+}
+
+public T twice<T>(T v) {
+    return scale(v) + scale(v)
+}
+
+public T scale<T>(T v) {
+    return v * 10
+}

@@ -26,20 +26,16 @@ public class ResolverDecl {
         r.exitScope()
 
         // Generic TEMPLATE: record its type params (declaration order — needed
-        // for inference) and register it typed for call-site monomorphization.
+        // for inference). A call finds it through its symbol, like any function.
         List<ASTType> gtp = node.getTypeParams()
-        if gtp.size() > 0 {
-            int gi = 0
-            while gi < gtp.size() {
-                ASTType gt = gtp.get(gi)
-                ASTTypeParam gp = gt.asTypeParam()
-                if gp != null {
-                    fn.addTypeParam(new SemaTypeParam(gp.getName()))
-                }
-                gi = gi + 1
+        int gi = 0
+        while gi < gtp.size() {
+            ASTType gt = gtp.get(gi)
+            ASTTypeParam gp = gt.asTypeParam()
+            if gp != null {
+                fn.addTypeParam(new SemaTypeParam(gp.getName()))
             }
-            Registry regg = r.getReg()
-            regg.addGenericFn(fn)
+            gi = gi + 1
         }
 
         // Register the function SYMBOL now (name only). Its param/return TYPES are
