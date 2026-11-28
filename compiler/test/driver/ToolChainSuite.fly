@@ -166,5 +166,15 @@ suite ToolChainSuite {
             assert.assertEqI(segCount(rp), 2, 93)
             assert.assertStr(segAt(rp, 1), "/opt/x", 94)
         }
+        case "the options keep every -L, in order": {
+            CodeGenOptions o = new unique CodeGenOptions()
+            assert.assertEqI(segCount(o.getToolchainLibDirs()), 0, 95)
+            o.addToolchainLibDir("libx")
+            o.addToolchainLibDir("liby")
+            string ld = o.getToolchainLibDirs()
+            assert.assertEqI(segCount(ld), 2, 96)
+            assert.assertStr(segAt(ld, 0), "libx", 97)
+            assert.assertStr(segAt(ld, 1), "liby", 98)
+        }
     }
 }

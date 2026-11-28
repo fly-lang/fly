@@ -1,0 +1,14 @@
+namespace probe.y
+
+// The second library of the probe, built into a directory of its own.
+public class Q {
+    public int tag = 2
+}
+
+public Q make() {
+    return new Q()
+}
+
+public int value(Q q) {
+    return 20 + q.tag
+}

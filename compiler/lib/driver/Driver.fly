@@ -142,7 +142,7 @@ public class Driver {
         string targetCpu = ""
         string runtimeLibDir = ""       // --runtime-lib-dir: holds fly_std_lib.a / fly_runtime_lib.a
         string stdLibDir = ""           // auto-discovered <install>/lib: stdlib .fly source
-        string toolchainLibDir = ""     // -L: extra linker search dir
+        string toolchainLibDirs = ";"   // -L, repeatable (";a;b;"): package dirs, in the order given
         string mingwSysrootDir = ""     // --mingw-sysroot: mingw/UCRT sysroot (Windows link)
         string llvmLibDir = ""          // --llvm-lib-dir: dir holding LLVM-20.lib (Windows LLVM-C link)
         string linkLibs = ";"           // ";-lfoo;" native [link] deps
@@ -187,6 +187,7 @@ public class Driver {
         // AGAIN (double free — reference codegen bug, probed 2026-07-05).
         string sdNew = ""
         string llNew = ""
+        string ldNew = ""
         int jobs = 0                    // --jobs / -j
         int optLevel = 0                // -O<n>
         bool debugSymbols = false       // --debug-symbols / --debug
@@ -398,7 +399,12 @@ public class Driver {
             } elsif str.equals(a, "-L") {
                 i = i + 1
                 if i < n {
-                    toolchainLibDir = this.argAt(args, i)
+                    // -L may be given MORE THAN ONCE: every directory resolves
+                    // imports and has its archives linked (fly-lang/fly#287 — the
+                    // value used to be one string, so the last -L won). Distinct
+                    // temp: same self-alias gotcha as --src-dir above.
+                    ldNew = segAppend(toolchainLibDirs, this.argAt(args, i))
+                    toolchainLibDirs = ldNew
                 } else {
                     return this.missingValue(a)
                 }
@@ -660,7 +666,12 @@ public class Driver {
         // Mirrors fly/compiler/Driver/Driver.cpp::BuildOptions option plumbing.
         CodeGenOptions cgo = new CodeGenOptions()
         cgo.setRuntimeLibDir(runtimeLibDir)
-        cgo.setToolchainLibDir(toolchainLibDir)
+        int nld = segCount(toolchainLibDirs)
+        int ldi = 0
+        while ldi < nld {
+            cgo.addToolchainLibDir(segAt(toolchainLibDirs, ldi))
+            ldi = ldi + 1
+        }
         cgo.setMingwSysrootDir(mingwSysrootDir)
         cgo.setLlvmLibDir(llvmLibDir)
         cgo.setTestMode(testMode)
@@ -766,8 +777,10 @@ public class Driver {
             fo.addInputFile(segAt(srcInputs, nii))
             nii = nii + 1
         }
-        if str.isEmpty(toolchainLibDir) == false {
-            fo.addLibDir(toolchainLibDir)
+        ldi = 0
+        while ldi < nld {
+            fo.addLibDir(segAt(toolchainLibDirs, ldi))
+            ldi = ldi + 1
         }
         if str.isEmpty(stdLibDir) == false {
             fo.setStdLibDir(stdLibDir)
@@ -823,9 +836,9 @@ public class Driver {
         // Driver.cpp::Execute (Frontend emits objects → ToolChain.BuildOutput).
         if linkStep {
             // External package archives to link: every .a/.lib at the top level of
-            // the -L dir (positional archive inputs are gone with the directory
-            // CLI). Mirrors the reference ToolChain::CollectLibDirArchives.
-            libInputs = this.scanLibDirArchives(toolchainLibDir)
+            // each -L dir, in the order the dirs were given (positional archive
+            // inputs are gone with the directory CLI).
+            libInputs = this.scanLibDirsArchives(toolchainLibDirs)
             string tempObj = str.concat(finalPath, ".o")
             int rc = fe.execute(tempObj, false)
             if rc != 0 {
@@ -1074,6 +1087,29 @@ public class Driver {
                 string full = path.join(dir, entry)
                 string a2 = segAppend(acc, full)
                 acc = a2
+            }
+            i = i + 1
+        }
+        return acc
+    }
+
+    // scanLibDirsArchives — scanLibDirArchives over every -L dir (";"-list), the
+    // dirs in the order given. Two -L naming one directory link it once.
+    public string scanLibDirsArchives(const string dirs) {
+        string acc = ";"
+        int n = segCount(dirs)
+        int i = 0
+        while i < n {
+            string one = this.scanLibDirArchives(segAt(dirs, i))
+            int m = segCount(one)
+            int k = 0
+            while k < m {
+                string f = segAt(one, k)
+                if str.contains(acc, str.concat(";", str.concat(f, ";"))) == false {
+                    string a2 = segAppend(acc, f)
+                    acc = a2
+                }
+                k = k + 1
             }
             i = i + 1
         }
@@ -1379,7 +1415,7 @@ public class Driver {
         io.printErrLn("  --runtime-lib-dir <dir>  dir holding fly_std_lib.a / fly_runtime_lib.a")
         io.printErrLn("  --mingw-sysroot <dir>  mingw/UCRT sysroot for Windows linking (default: <exe>/mingw)")
         io.printErrLn("  --llvm-lib-dir <dir>   dir holding LLVM-20.lib for LLVM-C programs (default: <exe>/llvm/lib)")
-        io.printErrLn("  -L <dir>             package dir: .fly.h headers resolve imports, its .a/.lib are linked")
+        io.printErrLn("  -L <dir>             package dir: .fly.h headers resolve imports, its .a/.lib are linked (repeatable)")
         io.printErrLn("  --src-dir <dir>      source root: inputs and imports are discovered here (default: current dir; repeatable — the FIRST is the discovery root, all of them resolve imports)")
         io.printErrLn("  --entry <file>       the source file declaring main(), instead of discovering it (builds a second executable from a tree that already has one)")
         io.printErrLn("  --tls                link the real TLS backend (needs libssl); without it fly.net.tls.tlsAvailable() is false")

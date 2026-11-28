@@ -50,7 +50,7 @@ public class CodeGenOptions {
     string bbSections         // BBSections
     string codeModel          // CodeModel (-mcmodel)
     string runtimeLibDir      // RuntimeLibDir
-    string toolchainLibDir    // ToolchainLibDir
+    string toolchainLibDirs   // -L package dirs, in the order given (";dir1;dir2;")
     string mingwSysrootDir    // MingwSysrootDir (--mingw-sysroot; Windows link)
     string llvmLibDir         // LlvmLibDir (--llvm-lib-dir; Windows LLVM-C link)
     string coverageDataFile   // CoverageDataFile
@@ -124,7 +124,7 @@ public class CodeGenOptions {
         this.bbSections = ""
         this.codeModel = ""
         this.runtimeLibDir = ""
-        this.toolchainLibDir = ""
+        this.toolchainLibDirs = ";"
         this.mingwSysrootDir = ""
         this.llvmLibDir = ""
         this.coverageDataFile = ""
@@ -279,11 +279,12 @@ public class CodeGenOptions {
     public void setRuntimeLibDir(const string d) {
         this.runtimeLibDir = d
     }
-    public string getToolchainLibDir() {
-        return this.toolchainLibDir
+    // -L may be given more than once: every directory is a linker search dir.
+    public void addToolchainLibDir(const string d) {
+        this.toolchainLibDirs = str.concat(this.toolchainLibDirs, str.concat(d, ";"))
     }
-    public void setToolchainLibDir(const string d) {
-        this.toolchainLibDir = d
+    public string getToolchainLibDirs() {
+        return this.toolchainLibDirs
     }
     public string getMingwSysrootDir() {
         return this.mingwSysrootDir

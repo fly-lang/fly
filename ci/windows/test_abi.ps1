@@ -12,6 +12,9 @@
 #   prog/  compiled by the compiler under test, linking that archive via -L
 # prog/main.fly checks every value it gets back and `fail`s with a distinct code
 # and message, so a mismatch names the clause that broke instead of crashing.
+# A probe with more than one library names them lib_<x>/ instead of lib/: each
+# is built into a directory of its own and the program gets one -L per library
+# (fly-lang/fly#287: only the last -L used to be read).
 #
 # ci/lib_probes/<name>/  both sides by the compiler under test: the names. The
 #   program must find, through the header alone, each function the library
@@ -74,34 +77,49 @@ foreach ($probe in $probes) {
     $libFly = if ($seedSide) { $SEED } else { $FLY }
     $stem = "abi_$($probe.Name)"
     $dir = Join-Path $OUT ($name -replace '/', '_')
-    $libDir = Join-Path $dir 'lib'
     Remove-Item $dir -Recurse -Force -ErrorAction SilentlyContinue
-    New-Item -ItemType Directory -Force $dir, $libDir | Out-Null
+    New-Item -ItemType Directory -Force $dir | Out-Null
+    $libSrcs = @(Get-ChildItem $probe.FullName -Directory |
+                 Where-Object { $_.Name -eq 'lib' -or $_.Name -like 'lib_*' } | Sort-Object Name)
+    if ($libSrcs.Count -eq 0) {
+        Write-Host "  FAIL  $name (no lib/ or lib_<x>/ directory)"
+        $failed++; continue
+    }
 
     # (1) the CALLEE side. --lib emits one object plus one .fly.h per public
     # module into --out-dir; the object is given the archive name a -L package
     # dir is scanned for (the linker reads it by content).
-    & $libFly --lib @FLY_TARGET_ARGS -o $stem --out-dir $libDir `
-              --src-dir (Join-Path $probe.FullName 'lib') *> "$dir/lib.log"
-    if ($LASTEXITCODE -ne 0) {
-        Write-Host "  FAIL  $name (--lib, exit $LASTEXITCODE)"
-        Get-Content $dir/lib.log | Select-Object -Last 8 | ForEach-Object { "        $_" }
-        $failed++; continue
+    # One library, one directory, one -L.
+    $libArgs = @()
+    $libOk = $true
+    foreach ($libSrc in $libSrcs) {
+        $libStem = if ($libSrc.Name -eq 'lib') { $stem } else { "${stem}_$($libSrc.Name)" }
+        $libDir = Join-Path $dir $libSrc.Name
+        New-Item -ItemType Directory -Force $libDir | Out-Null
+        & $libFly --lib @FLY_TARGET_ARGS -o $libStem --out-dir $libDir `
+                  --src-dir $libSrc.FullName *> "$dir/$($libSrc.Name).log"
+        if ($LASTEXITCODE -ne 0) {
+            Write-Host "  FAIL  $name (--lib $($libSrc.Name), exit $LASTEXITCODE)"
+            Get-Content "$dir/$($libSrc.Name).log" | Select-Object -Last 8 | ForEach-Object { "        $_" }
+            $libOk = $false; break
+        }
+        $bare = Join-Path $libDir $libStem
+        if (Test-Path $bare -PathType Leaf) { Move-Item $bare "$bare.lib" -Force }
+        $emitted = @(Get-ChildItem $libDir | Where-Object { $_.Extension -in '.a', '.lib' })
+        $header = @(Get-ChildItem $libDir -Filter '*.fly.h')
+        if ($emitted.Count -eq 0 -or $header.Count -eq 0) {
+            Write-Host "  FAIL  $name (--lib $($libSrc.Name) produced no archive/header)"
+            $libOk = $false; break
+        }
+        $libArgs += @('-L', $libDir)
     }
-    $bare = Join-Path $libDir $stem
-    if (Test-Path $bare -PathType Leaf) { Move-Item $bare "$bare.lib" -Force }
-    $emitted = @(Get-ChildItem $libDir | Where-Object { $_.Extension -in '.a', '.lib' })
-    $header = @(Get-ChildItem $libDir -Filter '*.fly.h')
-    if ($emitted.Count -eq 0 -or $header.Count -eq 0) {
-        Write-Host "  FAIL  $name (--lib produced no archive/header)"
-        $failed++; continue
-    }
+    if (-not $libOk) { $failed++; continue }
 
     # (2) the CALLER side, built by the compiler under test, resolving the
-    # imports through that .fly.h and linking that archive.
+    # imports through those .fly.h and linking those archives.
     $exe = Join-Path $dir "$stem.exe"
     & $FLY @FLY_TARGET_ARGS --src-dir (Join-Path $probe.FullName 'prog') `
-           -o "$stem.exe" --out-dir $dir -L $libDir *> "$dir/compile.log"
+           -o "$stem.exe" --out-dir $dir @libArgs *> "$dir/compile.log"
     if ($LASTEXITCODE -ne 0 -or -not (Test-Path $exe)) {
         Write-Host "  FAIL  $name (program, exit $LASTEXITCODE)"
         Get-Content $dir/compile.log | Select-Object -Last 8 | ForEach-Object { "        $_" }

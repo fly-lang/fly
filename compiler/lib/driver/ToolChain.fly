@@ -344,9 +344,7 @@ public class ToolChain {
     public bool LinkLinux(const string inFilesSemi, const string outFile, const FrontendOptions frontendOpts) {
         pointer h = proc.argsNew()
 
-        if str.isEmpty(this.codeGenOpts.getToolchainLibDir()) == false {
-            proc.argsAdd(h, str.concat("-L", this.codeGenOpts.getToolchainLibDir()))
-        }
+        this.addLibDirs(h, "-L")
 
         Arch arch = this.t.getArch()
         bool isAndroid = this.t.isAndroid()
@@ -603,9 +601,7 @@ public class ToolChain {
         proc.argsAdd(h, outFile)
         this.addRpaths(h, true)
 
-        if str.isEmpty(this.codeGenOpts.getToolchainLibDir()) == false {
-            proc.argsAdd(h, str.concat("-L", this.codeGenOpts.getToolchainLibDir()))
-        }
+        this.addLibDirs(h, "-L")
         // LLVM lib dir, so programs using the LLVM C-API (the compiler's own
         // CodeGen/Target test suites, `-lLLVM-20`) link: next to fly (release
         // bundle) or build/llvm/lib (dev), as in LinkLinux. Skipped if absent.
@@ -669,9 +665,7 @@ public class ToolChain {
             proc.argsAdd(h, "/dll")
         }
 
-        if str.isEmpty(this.codeGenOpts.getToolchainLibDir()) == false {
-            proc.argsAdd(h, str.concat("/libpath:", this.codeGenOpts.getToolchainLibDir()))
-        }
+        this.addLibDirs(h, "/libpath:")
         proc.argsAdd(h, "/defaultlib:libcmt")
         proc.argsAdd(h, "/defaultlib:synchronization")
         proc.argsAdd(h, "/defaultlib:kernel32")
@@ -773,9 +767,7 @@ public class ToolChain {
         proc.argsAdd(h, "--no-insert-timestamp")
         proc.argsAdd(h, str.concat("-L", slib))
         proc.argsAdd(h, str.concat("-L", builtinsDir))
-        if str.isEmpty(this.codeGenOpts.getToolchainLibDir()) == false {
-            proc.argsAdd(h, str.concat("-L", this.codeGenOpts.getToolchainLibDir()))
-        }
+        this.addLibDirs(h, "-L")
         // LLVM import-lib dir, so programs using the LLVM C-API (the compiler's own
         // CodeGen/Target test suites reference `libLLVM-20.so` → `-lLLVM-20`) link.
         // Windows has no system LLVM (on Linux `-lLLVM-20` resolves from the
@@ -1339,6 +1331,18 @@ public class ToolChain {
     // already the platform-specific link function, and hardcoding one pair made
     // the Windows link ask for OpenSSL. They must follow the archive: the linker
     // resolves left to right.
+    // addLibDirs — one `<prefix><dir>` per -L, in the order given: the linker
+    // searches every package dir (fly-lang/fly#287 — only the last one was kept).
+    public void addLibDirs(const pointer h, const string prefix) {
+        string ld = this.codeGenOpts.getToolchainLibDirs()
+        int n = segCount(ld)
+        int i = 0
+        while i < n {
+            proc.argsAdd(h, str.concat(prefix, segAt(ld, i)))
+            i = i + 1
+        }
+    }
+
     // addRpaths — one `-rpath <dir>` per --rpath, for ld.lld (ELF) and ld64.lld
     // (Mach-O). PE/COFF has no run-time search path: a DLL is looked up next to
     // the executable, so Windows ignores the option.
