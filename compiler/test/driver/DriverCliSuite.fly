@@ -246,4 +246,30 @@ suite DriverCliSuite {
             assert.assertEqI(d.entryError(true, true, false, true), 5, 147)
         }
     }
+
+    void defaultNameTest() {
+        case "under --out-dir the entry names the output by its stem alone": {
+            // fly-lang/fly#281: the entry's directories do not exist below the
+            // output directory.
+            Driver d = new unique Driver()
+            assert.assertStr(d.entryOut("./test/OneSuite.fly", "", "out"), "OneSuite", 150)
+            assert.assertStr(d.entryOut("proj/src/main.fly", ".o", "out"), "main.o", 151)
+            assert.assertStr(d.entryOut("proj\\src\\main.fly", "", "out"), "main", 152)
+            assert.assertStr(d.entryOut("main.fly", "", "out"), "main", 153)
+        }
+        case "with no --out-dir the output stays next to the entry": {
+            Driver d = new unique Driver()
+            assert.assertStr(d.entryOut("src/main.fly", "", ""), "src/main", 154)
+        }
+        case "the source directory is named as the directory it is": {
+            Driver d = new unique Driver()
+            string here = d.rootStem(".")
+            assert.assertNotEmpty(here, 155)
+            assert.assertStr(d.rootStem("./"), here, 156)
+            assert.assertStr(d.rootStem("sub/.."), here, 157)
+            assert.assertStr(d.rootStem("proj"), "proj", 158)
+            assert.assertStr(d.rootStem("a/proj/"), "proj", 159)
+            assert.assertStr(d.rootStem("a\\proj"), "proj", 160)
+        }
+    }
 }

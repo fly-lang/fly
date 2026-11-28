@@ -14,7 +14,9 @@
 #   2. that fly compiles and runs a program with what lies next to it alone:
 #      the std, runtime and compiler-rt builtins in lib/, the linker in bin/;
 #   3. a scratch project built with `fly build` reads its own manifest through
-#      the generated fly.meta.package module (name() and version()).
+#      the generated fly.meta.package module (name() and version());
+#   4. with no -o, an output under --out-dir is named by the entry's stem alone,
+#      or by the source directory when several suites share one executable.
 # Run from stage2.sh (STAGE=2 by default). Exit 0 = all checks passed.
 # -----------------------------------------------------------------------------
 set -euo pipefail
@@ -107,5 +109,63 @@ fi
 pr="$("$J/target/debug/pkgdemo" 2>&1 || true)"
 [ "$pr" = "pkgdemo 3.2.1" ] || { echo "  FAIL  fly.meta.package: the program printed '$pr'"; exit 1; }
 echo "  ok    a program reads its manifest: fly.meta.package name() and version()"
+
+
+# -- 4. a default output name under --out-dir (fly-lang/fly#281) --------------------
+# With no -o the output is named after the entry: the file's stem alone under
+# --out-dir (never the file's directories, which do not exist there), and the
+# source directory's own name when several suites share one executable - `.`
+# being the directory it is.
+S="$(cd "$OUT" && pwd)/suites"
+mkdir -p "$S/test" "$S/src"
+for n in One Two; do
+    cat > "$S/test/${n}Suite.fly" <<EOF
+import fly.assert
+
+suite ${n}Suite {
+
+    void firstTest() {
+        case "first": {
+            assert.assertTrue(true, 1)
+        }
+    }
+}
+EOF
+done
+if ! (cd "$S" && "$FLY" --src-dir . --out-dir out --suite > "$S/suite.log" 2>&1); then
+    echo "  FAIL  fly --suite with no -o over suites in a subdirectory"
+    tail -10 "$S/suite.log"
+    exit 1
+fi
+for n in One Two; do
+    grep -q "^suite ${n}Suite: 1 cases, 1 passed, 0 failed" "$S/suite.log" \
+        || { echo "  FAIL  fly --suite did not run ${n}Suite"; tail -10 "$S/suite.log"; exit 1; }
+done
+[ -f "$S/out/suites" ] || { echo "  FAIL  fly --suite: no $S/out/suites (the source directory's name)"; exit 1; }
+echo "  ok    fly --suite with no -o builds and runs the suites of a subdirectory: out/suites"
+
+cat > "$S/src/main.fly" <<'EOF'
+import fly.os.io
+
+void main() {
+    io.printLn("in a subdirectory")
+}
+EOF
+if ! (cd "$S" && "$FLY" --src-dir . --out-dir prog > "$S/prog.log" 2>&1); then
+    echo "  FAIL  fly with no -o over a main() in a subdirectory"
+    tail -10 "$S/prog.log"
+    exit 1
+fi
+sr="$("$S/prog/main" 2>&1 || true)"
+[ "$sr" = "in a subdirectory" ] || { echo "  FAIL  $S/prog/main printed: $sr"; exit 1; }
+echo "  ok    a program whose main() is in a subdirectory is named by the file's stem: prog/main"
+
+# an output that cannot be written is named in the error
+el="$(cd "$S" && "$FLY" --src-dir . -o missing/dir/app --out-dir prog 2>&1 || true)"
+case "$el" in
+    *"object emission failed: cannot write 'prog/missing/dir/app.o'"*) ;;
+    *) echo "  FAIL  an unwritable object is not named: $el"; exit 1 ;;
+esac
+echo "  ok    a failed emission names the path it could not write"
 
 echo "test_fly_build: all checks passed"

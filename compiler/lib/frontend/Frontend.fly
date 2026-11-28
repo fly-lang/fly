@@ -363,7 +363,7 @@ public class Frontend {
             bool eok = false
             cgm.emitObjectOrAsm(ti, objPath, 1, eok)     // 1 = object
             if eok == false {
-                io.printErrLn("error: object emission failed")
+                io.printErrLn(str.concat(str.concat("error: object emission failed: cannot write '", objPath), "'"))
                 return 1
             }
             this.outputFile = objPath
@@ -393,7 +393,8 @@ public class Frontend {
                 bool eok = false
                 cgm.emitObjectOrAsm(ti, outPath, fileType, eok)
                 if eok == false {
-                    io.printErrLn("error: object/assembly emission failed")
+                    io.printErrLn(str.concat(str.concat("error: object/assembly emission failed: cannot write '", outPath),
+                            "'"))
                     return 1
                 }
             }

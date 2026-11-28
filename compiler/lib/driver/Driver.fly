@@ -5,6 +5,7 @@ import fly.compiler.frontend.*
 import fly.compiler.basic.*
 import fly.compiler.parser.*
 import fly.compiler.target.*
+import fly.compiler.sema.FileTags
 import fly.os.env
 import fly.os.proc
 import fly.os.fs
@@ -626,7 +627,7 @@ public class Driver {
             if str.isEmpty(this.discStem) == false {
                 basePath = str.concat(this.discStem, artExt)
             } else {
-                basePath = this.defaultOut(input, artExt)
+                basePath = this.entryOut(input, artExt, outDir)
             }
         }
         string finalPath = this.applyOutDir(outDir, basePath)
@@ -1079,13 +1080,26 @@ public class Driver {
         return acc
     }
 
-    // rootStem — the source-root directory name for auto-named outputs; "" for
-    // the cwd default ("."), which falls back to entry-file naming.
+    // rootStem — the source-root directory name for auto-named outputs. The
+    // directory is named as the one it IS, not as it was written: `.`, `./` and
+    // `../proj` give the name `proj` gives (fly-lang/fly#281 — `.` used to give
+    // "", and the output then took the path of the first input). "" only for a
+    // filesystem root, which falls back to entry-file naming.
     public string rootStem(const string root) {
-        if str.equals(root, ".") {
-            return ""
+        return path.basename(FileTags.pathKey(root))
+    }
+
+    // entryOut — the default output named after the entry file. With no
+    // --out-dir it is written next to the file (`src/main.fly` → `src/main`);
+    // under --out-dir it is the file's stem alone (`<out-dir>/main`): the
+    // source's directories do not exist below the output directory, and a build
+    // writes one output there (fly-lang/fly#281).
+    public string entryOut(const string input, const string ext, const string outDir) {
+        string named = this.defaultOut(input, ext)
+        if str.isEmpty(outDir) {
+            return named
         }
-        return path.basename(root)
+        return path.basename(str.replace(named, "\\", "/"))
     }
 
     // segJoin — ";a;b;" → "a, b" (for error messages).

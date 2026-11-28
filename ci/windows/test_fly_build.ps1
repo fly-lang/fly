@@ -10,7 +10,9 @@
 #   2. that fly compiles and runs a program with what lies next to it alone:
 #      the std and runtime in lib\, the linker and the mingw sysroot in bin\;
 #   3. a scratch project built with `fly build` reads its own manifest through
-#      the generated fly.meta.package module (name() and version()).
+#      the generated fly.meta.package module (name() and version());
+#   4. with no -o, an output under --out-dir is named by the entry's stem alone,
+#      or by the source directory when several suites share one executable.
 # Run from stage2.ps1 (STAGE=2 by default). Exit 0 = all checks passed.
 # -----------------------------------------------------------------------------
 $ErrorActionPreference = 'Stop'
@@ -99,6 +101,78 @@ if ($rc -ne 0) { Write-Host '  FAIL  fly build of a project'; Get-Content "$J/bu
 $pr = & "$J/target/debug/pkgdemo.exe" 2>&1 | Out-String
 if ($pr.Trim() -ne 'pkgdemo 3.2.1') { Write-Host "  FAIL  fly.meta.package: the program printed '$($pr.Trim())'"; exit 1 }
 Write-Host '  ok    a program reads its manifest: fly.meta.package name() and version()'
+
+
+# -- 4. a default output name under --out-dir (fly-lang/fly#281) --------------------
+# With no -o the output is named after the entry: the file's stem alone under
+# --out-dir (never the file's directories, which do not exist there), and the
+# source directory's own name when several suites share one executable - `.`
+# being the directory it is.
+$S = (New-Item -ItemType Directory -Force "$OUT/suites").FullName
+New-Item -ItemType Directory -Force "$S/test", "$S/src" | Out-Null
+foreach ($n in 'One', 'Two') {
+    @"
+import fly.assert
+
+suite ${n}Suite {
+
+    void firstTest() {
+        case "first": {
+            assert.assertTrue(true, 1)
+        }
+    }
+}
+"@ | Set-Content "$S/test/${n}Suite.fly" -Encoding UTF8
+}
+Push-Location $S
+try {
+    & $FLY --src-dir . --out-dir out --suite *> "$S/suite.log"
+    $rc = $LASTEXITCODE
+} finally { Pop-Location }
+if ($rc -ne 0) {
+    Write-Host '  FAIL  fly --suite with no -o over suites in a subdirectory'
+    Get-Content "$S/suite.log" | Select-Object -Last 10; exit 1
+}
+$sl = Get-Content "$S/suite.log" -Raw
+foreach ($n in 'One', 'Two') {
+    if ($sl -notmatch "(?m)^suite ${n}Suite: 1 cases, 1 passed, 0 failed") {
+        Write-Host "  FAIL  fly --suite did not run ${n}Suite"; Write-Host $sl; exit 1
+    }
+}
+if (-not (Test-Path "$S/out/suites.exe")) {
+    Write-Host "  FAIL  fly --suite: no $S\out\suites.exe (the source directory's name)"; exit 1
+}
+Write-Host '  ok    fly --suite with no -o builds and runs the suites of a subdirectory: out\suites.exe'
+
+@'
+import fly.os.io
+
+void main() {
+    io.printLn("in a subdirectory")
+}
+'@ | Set-Content "$S/src/main.fly" -Encoding UTF8
+Push-Location $S
+try {
+    & $FLY --src-dir . --out-dir prog *> "$S/prog.log"
+    $rc = $LASTEXITCODE
+} finally { Pop-Location }
+if ($rc -ne 0) {
+    Write-Host '  FAIL  fly with no -o over a main() in a subdirectory'
+    Get-Content "$S/prog.log" | Select-Object -Last 10; exit 1
+}
+$sr = & "$S/prog/main.exe" 2>&1 | Out-String
+if ($sr.Trim() -ne 'in a subdirectory') { Write-Host "  FAIL  $S\prog\main.exe printed: $($sr.Trim())"; exit 1 }
+Write-Host "  ok    a program whose main() is in a subdirectory is named by the file's stem: prog\main.exe"
+
+# an output that cannot be written is named in the error
+Push-Location $S
+try {
+    $el = & $FLY --src-dir . -o missing/dir/app --out-dir prog 2>&1 | Out-String
+} finally { Pop-Location }
+if ($el -notmatch [regex]::Escape("object emission failed: cannot write 'prog/missing/dir/app.o'")) {
+    Write-Host "  FAIL  an unwritable object is not named: $el"; exit 1
+}
+Write-Host '  ok    a failed emission names the path it could not write'
 
 Write-Host 'test_fly_build: all checks passed'
 exit 0
