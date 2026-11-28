@@ -1,0 +1,18 @@
+namespace probe.left
+
+public T pick<T>(T v) {
+    return v
+}
+
+public int plain() {
+    return 1
+}
+
+public class P {
+    public int tag = 2
+}
+
+public enum Mode {
+    ON,
+    OFF
+}

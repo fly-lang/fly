@@ -700,6 +700,9 @@ public class ResolverCall {
             SemaFunctionBase savedFn = r.getCurrentFunction()
             SemaBlockStmt savedBlock = r.getCurrentSemaBlock()
             SemaError savedEH = r.getCurrentErrorHandler()
+            // the signature is resolved in the template's file; the rest of
+            // the caller's body reads the caller's imports (fly-lang/fly#275)
+            SemaModule savedMod = r.getCurrentModule()
 
             ResolverDecl.resolveSignature(r, spec)
             reg.addBody(spec)
@@ -710,6 +713,7 @@ public class ResolverCall {
             r.setCurrentFunctionBase(savedFn)
             r.setCurrentSemaBlock(savedBlock)
             r.setCurrentErrorHandler(savedEH)
+            r.setCurrentModule(savedMod)
         }
 
         return SemaBuilder.CreateCall(node, ResolverCall.callResultType(spec), spec)

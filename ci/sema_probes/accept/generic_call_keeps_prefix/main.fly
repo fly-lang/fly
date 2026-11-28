@@ -1,0 +1,44 @@
+// A call of a generic function through an import prefix leaves the caller's
+// imports in force (fly-lang/fly#275): the calls, the types, the `new` and the
+// enum values written after it through a prefix still resolve, also through
+// the prefix of another import and after a second generic call. Resolving the
+// signature of the specialization makes the file of the generic the current
+// one (fly-lang/fly#268); left there, every prefix after the call in the
+// caller's body was `cannot find 'left' in this scope`.
+namespace probe.generic
+
+import fly.str
+import probe.left
+import probe.right
+import probe.right as side
+
+int after(const int n) {
+    int a = left.pick(n)
+    return a + right.three()
+}
+
+void main() {
+    int x = left.pick(1)
+    int y = left.plain()
+    if x != 1 || y != 1 {
+        fail 1
+    }
+    left.P p = new left.P()
+    right.Q q = new right.Q()
+    if p.tag != 2 || q.tag != 4 || right.three() != 3 {
+        fail 2
+    }
+    left.Mode m = left.Mode.OFF
+    long big = right.same(7L)
+    if m != left.Mode.OFF || big != 7L || side.three() != 3 {
+        fail 3
+    }
+    string s = left.pick("abc")
+    side.Q r = new side.Q()
+    if left.plain() != 1 || r.tag != 4 || after(2) != 5 || str.equals(s, "abc") == false {
+        fail 4
+    }
+    delete r
+    delete q
+    delete p
+}
