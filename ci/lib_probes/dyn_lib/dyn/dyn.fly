@@ -1,0 +1,44 @@
+namespace probe.dyn
+
+import fly.str
+
+// The library side of the probe (see ci/windows/test_abi.ps1): this directory is
+// named dyn/, so it is built with --lib-dyn into a dynamic library and its
+// header, and the program links it through -L (fly-lang/fly#289: the header
+// resolved the import and the library was never given to the linker).
+//
+// What crosses the boundary here is what crosses it on the three systems: a
+// value, a string, a failure. The library carries its own copy of the standard
+// library, so an object is created and deleted on the same side (`total`).
+public class Counter {
+    public int n = 0
+
+    public void bump() {
+        this.n = this.n + 1
+    }
+}
+
+public int twice(const int n) {
+    return n * 2
+}
+
+public string greet(const string who) {
+    return str.concat("hello ", who)
+}
+
+public int refuse(const int n) {
+    if n > 0 {
+        fail 7, "refused by the library"
+    }
+    return 1
+}
+
+public int total(const int times) {
+    Counter c = new Counter()
+    for int i = 0; i < times; i++ {
+        c.bump()
+    }
+    int n = c.n
+    delete c
+    return n
+}

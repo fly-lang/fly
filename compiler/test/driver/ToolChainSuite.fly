@@ -177,4 +177,40 @@ suite ToolChainSuite {
             assert.assertStr(segAt(ld, 1), "liby", 98)
         }
     }
+
+    // ── dynamic libraries (fly-lang/fly#289) ─────────────────────────────────
+    void dynLibTest() {
+        case "--lib-dyn names its output with the system's extension": {
+            assert.assertStr(dynLibExtFor(true, false), ".dll", 99)
+            assert.assertStr(dynLibExtFor(false, true), ".dylib", 100)
+            assert.assertStr(dynLibExtFor(false, false), ".so", 101)
+            // ELF and Mach-O used to write the file bare
+            assert.assertStr(dynLibArtifactPath("out/dyn", ".so"), "out/dyn.so", 102)
+            assert.assertStr(dynLibArtifactPath("out/libdyn.so", ".so"), "out/libdyn.so", 103)
+            assert.assertStr(dynLibArtifactPath("fly.net.tls", ".dylib"), "fly.net.tls.dylib", 104)
+            // one system's extension is not another's
+            assert.assertStr(dynLibArtifactPath("libdyn.so", ".dylib"), "libdyn.so.dylib", 105)
+        }
+        case "the options keep every dynamic library, in order": {
+            CodeGenOptions o = new unique CodeGenOptions()
+            assert.assertEqI(segCount(o.getDynLibs()), 0, 106)
+            o.addDynLib("out/a.so")
+            o.addDynLib("out/b.so")
+            assert.assertEqI(segCount(o.getDynLibs()), 2, 107)
+            assert.assertStr(segAt(o.getDynLibs(), 1), "out/b.so", 108)
+        }
+        case "a linked dynamic library is searched next to the program": {
+            ToolChain tc = tcFor("x86_64-unknown-linux-gnu")
+            // nothing dynamic: the --rpath list as given
+            assert.assertStr(tc.effectiveRpaths(";", ";"), ";", 109)
+            assert.assertStr(tc.effectiveRpaths(";/opt/x;", ";"), ";/opt/x;", 110)
+            // a dynamic library: $ORIGIN joins the list, after what was asked for
+            assert.assertStr(tc.effectiveRpaths(";", ";out/a.so;"), ";$ORIGIN;", 111)
+            assert.assertStr(tc.effectiveRpaths(";/opt/x;", ";out/a.so;"), ";/opt/x;$ORIGIN;", 112)
+            // already asked for: once
+            assert.assertStr(tc.effectiveRpaths(";$ORIGIN;", ";out/a.so;"), ";$ORIGIN;", 113)
+            // Mach-O spells it @loader_path
+            assert.assertStr(tc.rpathFor("$ORIGIN", true), "@loader_path", 114)
+        }
+    }
 }

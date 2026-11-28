@@ -1116,6 +1116,83 @@ public class Driver {
         return acc
     }
 
+    // isToolchainDynLib — a dynamic library the toolchain ships in its own lib
+    // dir (LLVM, lldb). That directory is a -L dir of every build of the tree,
+    // and a program asks for LLVM by name (`-lLLVM-20`), never by being handed
+    // whatever lies there.
+    public bool isToolchainDynLib(const string entry) {
+        if str.startsWith(entry, "libLLVM") || str.startsWith(entry, "liblldb") {
+            return true
+        }
+        return str.startsWith(entry, "LLVM-C.")
+    }
+
+    // scanLibDirDynLibs — every dynamic library (`ext`: .dll, .so or .dylib) at
+    // the top level of the -L dir, as link inputs (";"-list). Left out: the
+    // toolchain's own, the file being written (`self`, a path key — a library
+    // built into the directory it reads does not link its previous build), and
+    // a library the directory also holds as an archive of the same name: the
+    // archive is linked (it is in `archives`) and the program stays in one piece.
+    public string scanLibDirDynLibs(const string dir, const string ext, const string archives, const string self) {
+        string acc = ";"
+        if str.isEmpty(dir) || path.isDir(dir) == false {
+            return acc
+        }
+        fly.os.fs.DirEntries de = fs.dirRead(dir)
+        pointer items = de.items
+        if items == 0 {
+            return acc
+        }
+        long lenL = (long)de.len
+        int n = 0
+        fly.llvm.longToInt(lenL, n)
+        int i = 0
+        while i < n {
+            int off = i * 56
+            pointer namePtr = mem.readPtr(items, off)
+            int nameLen = mem.readInt(items, off + 8)
+            string entry = str.fromBytes(namePtr, nameLen)
+            if str.endsWith(entry, ext) && this.isToolchainDynLib(entry) == false {
+                string full = path.join(dir, entry)
+                string bare = str.substring(full, 0, str.len(full) - str.len(ext))
+                bool asArchive = str.contains(archives, str.concat(";", str.concat(bare, ".a;")))
+                if str.contains(archives, str.concat(";", str.concat(bare, ".lib;"))) {
+                    asArchive = true
+                }
+                bool isSelf = str.isEmpty(self) == false && str.equals(FileTags.pathKey(full), self)
+                if asArchive == false && isSelf == false {
+                    string a2 = segAppend(acc, full)
+                    acc = a2
+                }
+            }
+            i = i + 1
+        }
+        return acc
+    }
+
+    // scanLibDirsDynLibs — scanLibDirDynLibs over every -L dir (";"-list), the
+    // dirs in the order given. Two -L naming one directory link it once.
+    public string scanLibDirsDynLibs(const string dirs, const string ext, const string archives, const string self) {
+        string acc = ";"
+        int n = segCount(dirs)
+        int i = 0
+        while i < n {
+            string one = this.scanLibDirDynLibs(segAt(dirs, i), ext, archives, self)
+            int m = segCount(one)
+            int k = 0
+            while k < m {
+                string f = segAt(one, k)
+                if str.contains(acc, str.concat(";", str.concat(f, ";"))) == false {
+                    string a2 = segAppend(acc, f)
+                    acc = a2
+                }
+                k = k + 1
+            }
+            i = i + 1
+        }
+        return acc
+    }
+
     // rootStem — the source-root directory name for auto-named outputs. The
     // directory is named as the one it IS, not as it was written: `.`, `./` and
     // `../proj` give the name `proj` gives (fly-lang/fly#281 — `.` used to give
@@ -1197,7 +1274,24 @@ public class Driver {
     public int linkExecutable(const CompilerInstance ci, const string objFile, const string libInputs) {
         TargetOptions topts = ci.getTargetOptions()
         Triple tr = tripleParse(topts.getTriple())
-        ToolChain tc = new unique ToolChain(null, tr, ci.getCodeGenOptions())
+        CodeGenOptions lcgo = ci.getCodeGenOptions()
+        // The dynamic libraries of the -L dirs (fly-lang/fly#289): a package dir
+        // may hold what --lib-dyn wrote instead of an archive. The ToolChain
+        // links them after the Fly archives.
+        string dynExt = dynLibExtFor(tr.isOSWindows(), tr.isOSDarwin())
+        string self = ""
+        if lcgo.getShared() {
+            FrontendOptions sfo = ci.getFrontendOptions()
+            self = FileTags.pathKey(dynLibArtifactPath(sfo.getOutputFile(), dynExt))
+        }
+        string dynLibs = this.scanLibDirsDynLibs(lcgo.getToolchainLibDirs(), dynExt, libInputs, self)
+        int dc = segCount(dynLibs)
+        int di = 0
+        while di < dc {
+            lcgo.addDynLib(segAt(dynLibs, di))
+            di = di + 1
+        }
+        ToolChain tc = new unique ToolChain(null, tr, lcgo)
         // Link inputs = the emitted object, followed by any .a/.lib positionals the user
         // passed (e.g. the compiler archive when building the driver). BuildOutput links
         // every .a/.lib input it finds in this ";"-delimited list.
@@ -1409,20 +1503,23 @@ public class Driver {
         io.printErrLn("  --no-output     parse and analyse only, produce no output")
         io.printErrLn("shape of the linked artifact:")
         io.printErrLn("  --lib, --lib-static      one merged object + a .fly.h per public module")
-        io.printErrLn("  --lib-dyn, --lib-dynamic dynamic library (.so/.dylib/.dll), implies PIC")
+        io.printErrLn("  --lib-dyn, --lib-dynamic dynamic library (<name>.so/.dylib/.dll) + its .fly.h, implies PIC")
         io.printErrLn("  --header        generate a .fly.h header file (no object)")
         io.printErrLn("  (these three axes are independent; combining them incompatibly is an error)")
         io.printErrLn("  --runtime-lib-dir <dir>  dir holding fly_std_lib.a / fly_runtime_lib.a")
         io.printErrLn("  --mingw-sysroot <dir>  mingw/UCRT sysroot for Windows linking (default: <exe>/mingw)")
         io.printErrLn("  --llvm-lib-dir <dir>   dir holding LLVM-20.lib for LLVM-C programs (default: <exe>/llvm/lib)")
-        io.printErrLn("  -L <dir>             package dir: .fly.h headers resolve imports, its .a/.lib are linked (repeatable)")
+        io.printErrLn("  -L <dir>             package dir: .fly.h headers resolve imports, its .a/.lib and its dynamic")
+        io.printErrLn("                       libraries are linked; an archive wins over a dynamic library of")
+        io.printErrLn("                       its name (repeatable)")
         io.printErrLn("  --src-dir <dir>      source root: inputs and imports are discovered here (default: current dir; repeatable — the FIRST is the discovery root, all of them resolve imports)")
         io.printErrLn("  --entry <file>       the source file declaring main(), instead of discovering it (builds a second executable from a tree that already has one)")
         io.printErrLn("  --tls                link the real TLS backend (needs libssl); without it fly.net.tls.tlsAvailable() is false")
         io.printErrLn("  --link-lib <name>    link native library (-lname)")
         io.printErrLn("  --keep-object        keep the object of a linked build (<output>.o) next to it")
         io.printErrLn("  --rpath <dir>        run-time library search path of the executable (ELF, Mach-O);")
-        io.printErrLn("                       $ORIGIN is the executable's directory (@loader_path on macOS)")
+        io.printErrLn("                       $ORIGIN is the executable's directory (@loader_path on macOS), and is")
+        io.printErrLn("                       searched without asking when a dynamic library is linked")
         io.printErrLn("  -static / -pie       link mode flags (ELF/Linux targets; ignored by the Windows linker)")
         io.printErrLn("  -O<n>                optimisation level 0..3")
         io.printErrLn("  -j, --jobs <n>       LLVM parallelism (0 = auto)")

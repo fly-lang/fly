@@ -95,6 +95,7 @@ public class CodeGenOptions {
     // ── ";"-delimited lists ──
     string linkerOptions      // LinkerOptions (";-lfoo;-lbar;")
     string rpaths             // run-time library search paths of an executable (";dir1;dir2;")
+    string dynLibs            // dynamic libraries found in the -L dirs, to link (";path1;path2;")
     string noBuiltinFuncs     // NoBuiltinFuncs (";name1;name2;")
     string dependentLibraries // DependentLibraries
     string linkBitcodeFiles   // LinkBitcodeFiles (filenames only)
@@ -167,6 +168,7 @@ public class CodeGenOptions {
         this.optimizationRemarkAnalysisPattern = ""
         this.linkerOptions = ";"
         this.rpaths = ";"
+        this.dynLibs = ";"
         this.noBuiltinFuncs = ";"
         this.dependentLibraries = ";"
         this.linkBitcodeFiles = ";"
@@ -544,6 +546,14 @@ public class CodeGenOptions {
     }
     public string getRpaths() {
         return this.rpaths
+    }
+
+    // ── dynamic libraries of the -L dirs (fly-lang/fly#289) ──
+    public void addDynLib(const string file) {
+        this.dynLibs = str.concat(this.dynLibs, str.concat(file, ";"))
+    }
+    public string getDynLibs() {
+        return this.dynLibs
     }
 
     // ── -fno-builtin-<name> functions ──

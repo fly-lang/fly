@@ -83,6 +83,30 @@ public string windowsArtifactPath(const string outFile, const bool buildDll) {
     return str.concat(outFile, ext)
 }
 
+// dynLibExtFor — the extension of a dynamic library on the target's system.
+public string dynLibExtFor(const bool windows, const bool darwin) {
+    if windows {
+        return ".dll"
+    }
+    if darwin {
+        return ".dylib"
+    }
+    return ".so"
+}
+
+// dynLibArtifactPath — the on-disk name --lib-dyn gives `-o outFile`: the
+// system's extension is appended unless -o already carries it (`-o dyn` gives
+// dyn.so, `-o libdyn.so` stays). The same rule on the three systems — ELF and
+// Mach-O used to write the file bare, so nothing told a package dir it held a
+// dynamic library (fly-lang/fly#289).
+public string dynLibArtifactPath(const string outFile, const string ext) {
+    string lower = str.toLower(outFile)
+    if str.endsWith(lower, ext) {
+        return outFile
+    }
+    return str.concat(outFile, ext)
+}
+
 // archToCompilerRTSuffix — compiler-rt arch suffix; "" if unsupported.
 public string archToCompilerRTSuffix(const Arch a) {
     if a == Arch.X86_64 {
@@ -431,9 +455,18 @@ public class ToolChain {
             }
         }
 
-        // Output
+        // Output. A dynamic library carries its file name as SONAME: the program
+        // linked against it then asks the loader for that name, not for the path
+        // the link step happened to read it from.
         proc.argsAdd(h, "-o")
-        proc.argsAdd(h, outFile)
+        if this.codeGenOpts.getShared() {
+            string soOut = dynLibArtifactPath(outFile, ".so")
+            proc.argsAdd(h, soOut)
+            proc.argsAdd(h, "-soname")
+            proc.argsAdd(h, path.basename(soOut))
+        } else {
+            proc.argsAdd(h, outFile)
+        }
         this.addRpaths(h, false)
 
         // Path list (";"-delimited)
@@ -491,6 +524,7 @@ public class ToolChain {
         proc.argsAdd(h, this.GetStdLibPath())
         proc.argsAdd(h, this.GetRuntimeLibPath())
         this.addTlsArchives(h, "-lssl", "-lcrypto")
+        this.addDynLibs(h)
 
         // -L for every path in the list
         int np = segCount(pathList)
@@ -597,8 +631,16 @@ public class ToolChain {
             proc.argsAdd(h, "-e")
             proc.argsAdd(h, "_main")
         }
+        // A dynamic library is installed under `@rpath/<file name>`: the program
+        // linked against it finds it through its run-time search path.
+        string machOut = outFile
+        if this.codeGenOpts.getShared() {
+            machOut = dynLibArtifactPath(outFile, ".dylib")
+            proc.argsAdd(h, "-install_name")
+            proc.argsAdd(h, str.concat("@rpath/", path.basename(machOut)))
+        }
         proc.argsAdd(h, "-o")
-        proc.argsAdd(h, outFile)
+        proc.argsAdd(h, machOut)
         this.addRpaths(h, true)
 
         this.addLibDirs(h, "-L")
@@ -624,6 +666,7 @@ public class ToolChain {
         proc.argsAdd(h, this.GetStdLibPath())
         proc.argsAdd(h, this.GetRuntimeLibPath())
         this.addTlsArchives(h, "-lssl", "-lcrypto")
+        this.addDynLibs(h)
 
         string lo = this.codeGenOpts.getLinkerOptions()
         int nl = segCount(lo)
@@ -641,7 +684,7 @@ public class ToolChain {
             // which the driver deletes. dsymutil gathers it into <out>.dSYM next
             // to the program, where lldb looks for it.
             if ok && this.codeGenOpts.getDebugSymbols() {
-                this.runDsymutil(outFile)
+                this.runDsymutil(machOut)
             }
         } else {
             io.printErrLn(str.concat("error: unsupported object format for target ", this.t.getTriple()))
@@ -807,6 +850,8 @@ public class ToolChain {
         proc.argsAdd(h, this.GetStdLibPath())
         proc.argsAdd(h, this.GetRuntimeLibPath())
         this.addTlsArchives(h, "-lsecur32", "-lcrypt32")
+        // ld.lld reads a .dll as it is: no import library is written or needed.
+        this.addDynLibs(h)
 
         // User -l options pass through (mingw resolves `-lNAME` → libNAME.a), EXCEPT
         // -lc / -lm: those are POSIX, the mingw/UCRT CRT ships no libc.a/libm.a, and
@@ -1343,11 +1388,40 @@ public class ToolChain {
         }
     }
 
+    // addDynLibs — the dynamic libraries of the -L dirs, each by its path. They
+    // come AFTER the Fly archives: a library built with --lib-dyn carries its own
+    // copy of the standard library and exports it, and the program takes the
+    // standard library from the archives (on PE the other order is an error,
+    // `crash_init was replaced`).
+    public void addDynLibs(const pointer h) {
+        string dl = this.codeGenOpts.getDynLibs()
+        int n = segCount(dl)
+        int i = 0
+        while i < n {
+            proc.argsAdd(h, segAt(dl, i))
+            i = i + 1
+        }
+    }
+
+    // effectiveRpaths — the --rpath list, plus `$ORIGIN` when a dynamic library
+    // is linked and the list does not name it: a program finds its dynamic
+    // libraries next to itself on every system (PE does so by itself), and
+    // --rpath adds other places. Pure, for ToolChainSuite.
+    public string effectiveRpaths(const string rpaths, const string dynLibs) {
+        if segCount(dynLibs) == 0 {
+            return rpaths
+        }
+        if str.contains(rpaths, ";$ORIGIN;") {
+            return rpaths
+        }
+        return str.concat(rpaths, "$ORIGIN;")
+    }
+
     // addRpaths — one `-rpath <dir>` per --rpath, for ld.lld (ELF) and ld64.lld
     // (Mach-O). PE/COFF has no run-time search path: a DLL is looked up next to
     // the executable, so Windows ignores the option.
     public void addRpaths(const pointer h, const bool macho) {
-        string rp = this.codeGenOpts.getRpaths()
+        string rp = this.effectiveRpaths(this.codeGenOpts.getRpaths(), this.codeGenOpts.getDynLibs())
         int n = segCount(rp)
         int i = 0
         while i < n {

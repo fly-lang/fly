@@ -406,6 +406,13 @@ public class Builder {
         return ".a"
     }
 
+    // dynLibExt — the extension --lib-dyn gives a dynamic library on this host
+    // (ToolChain.dynLibArtifactPath appends it to the -o name).
+    public string dynLibExt() {
+        string os = this.hostOs()
+        return dynLibExtFor(str.equals(os, "windows"), str.equals(os, "macos"))
+    }
+
     // targetOut — the directory a target's artifact (and a library's headers, and
     // its copies) land in: the output dir, or its `dir` subdirectory.
     public string targetOut(const Target t) {
@@ -423,6 +430,9 @@ public class Builder {
         }
         string p = path.join(this.targetOut(t), base)
         if t.isLib() {
+            if str.equals(t.getLib(), "dynamic") {
+                return str.concat(p, this.dynLibExt())
+            }
             return str.concat(p, this.archiveExt())
         }
         if str.equals(this.hostOs(), "windows") {
@@ -790,7 +800,7 @@ public class Builder {
             string lib = t.getLib()
             bool ok = true
             if str.equals(lib, "dynamic") || str.equals(lib, "both") {
-                string so = str.concat(od, str.concat("/lib", str.concat(t.getName(), ".so")))
+                string so = str.concat(od, str.concat("/lib", str.concat(t.getName(), this.dynLibExt())))
                 if fs.exists(so) == false {
                     ok = false
                 }
@@ -890,7 +900,7 @@ public class Builder {
         } elsif t.isLib() {
             string lib = t.getLib()
             if str.equals(lib, "dynamic") || str.equals(lib, "both") {
-                string so = str.concat(this.outDir(), str.concat("/lib", str.concat(t.getName(), ".so")))
+                string so = str.concat(this.outDir(), str.concat("/lib", str.concat(t.getName(), this.dynLibExt())))
                 ok = this.invokeFly(src, so, this.libShapeFlag(true))
             }
             if ok && (str.equals(lib, "dynamic") == false) {

@@ -3,6 +3,7 @@ namespace fly.driver.test.builder
 import fly.driver.*
 import fly.driver
 import fly.compiler.basic.*
+import fly.compiler.sema.FileTags
 import fly.os.fs
 import fly.os.env
 import fly.os.path
@@ -546,6 +547,46 @@ suite BuilderSuite {
             assert.assertTrue(freshX, 584)             // y's build did not replace x's fingerprint
             assert.assertTrue(freshY, 585)
             assert.assertEqI(rc2, 0, 586)
+        }
+    }
+
+    // ── dynamic libraries of a -L dir (fly-lang/fly#289) ─────────────────────
+    void dynLibScanTest() {
+        case "-L links the dynamic libraries of the directory, an archive first": {
+            string root = path.join(builderTmp(), "fly_dyn_scan")
+            if fs.exists(root) {
+                fs.dirDeleteAll(root)
+            }
+            fs.dirCreateAll(root, 493)
+            fs.writeStr(path.join(root, "one.so"), "1", 420)
+            fs.writeStr(path.join(root, "two.so"), "2", 420)
+            fs.writeStr(path.join(root, "two.a"), "3", 420)          // the archive of `two` wins
+            fs.writeStr(path.join(root, "self.so"), "4", 420)        // the library being written
+            fs.writeStr(path.join(root, "libLLVM.so"), "5", 420)     // the toolchain's own
+            fs.writeStr(path.join(root, "other.dll"), "6", 420)      // another system's
+            fs.writeStr(path.join(root, "one.so.1"), "7", 420)       // not the extension
+            Driver d = new unique Driver()
+            string archives = d.scanLibDirsArchives(str.concat(";", str.concat(root, ";")))
+            string self = FileTags.pathKey(path.join(root, "self.so"))
+            string dirs = str.concat(";", str.concat(root, str.concat(";", str.concat(root, ";"))))
+            string dyn = d.scanLibDirsDynLibs(dirs, ".so", archives, self)
+            string all = d.scanLibDirsDynLibs(dirs, ".so", ";", "")
+            fs.dirDeleteAll(root)
+            assert.assertEqI(segCount(archives), 1, 590)
+            assert.assertEqI(segCount(dyn), 1, 591)                  // the directory twice: once
+            assert.assertStr(path.basename(segAt(dyn, 0)), "one.so", 592)
+            // no archive, nothing being written: the three libraries, by name
+            assert.assertEqI(segCount(all), 3, 593)
+            assert.assertStr(path.basename(segAt(all, 0)), "one.so", 594)
+            assert.assertStr(path.basename(segAt(all, 1)), "self.so", 595)
+            assert.assertStr(path.basename(segAt(all, 2)), "two.so", 596)
+        }
+        case "a dynamic library target is named with the system's extension": {
+            Manifest m = new Manifest()
+            Builder b = new unique Builder(m, "debug", false)
+            Target lib = new Target("dyn", "dyn", "", "dynamic")
+            lib.setArtifact("dyn")
+            assert.assertTrue(str.endsWith(b.namedArtifact(lib), str.concat("dyn", b.dynLibExt())), 597)
         }
     }
 }

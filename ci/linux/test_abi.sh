@@ -16,6 +16,10 @@
 # A probe with more than one library names them lib_<x>/ instead of lib/: each
 # is built into a directory of its own and the program gets one -L per library
 # (fly-lang/fly#287: only the last -L used to be read).
+# A library directory named dyn/ (or dyn_<x>/) is built with --lib-dyn instead:
+# a dynamic library and its .fly.h, written NEXT TO THE PROGRAM - where a
+# program looks for its dynamic libraries on every system - and that directory
+# is the -L (fly-lang/fly#289: -L linked archives only).
 #
 # ci/lib_probes/<name>/  both sides by the compiler under test: the names. The
 #   program must find, through the header alone, each function the library
@@ -50,6 +54,10 @@ if [ "$SEED_NAMES_AGREE" -eq 1 ]; then
     SEED="$(cd "$(dirname "$SEED")" && pwd)/$(basename "$SEED")"
 fi
 
+# The standard library's headers, for a probe that imports it: the lib dir next
+# to the compiler under test (its LLVM and lldb libraries are not linked).
+STDLIB="$(dirname "$(dirname "$FLY")")/lib"
+
 OUT='build/test/abi'
 mkdir -p "$OUT"
 
@@ -80,11 +88,26 @@ for probe in ci/lib_probes/*/ ci/abi_probes/*/; do
     set --
     libOk=1
     libSeen=0
-    for libSrc in "$probe"lib/ "$probe"lib_*/; do
+    for libSrc in "$probe"lib/ "$probe"lib_*/ "$probe"dyn/ "$probe"dyn_*/; do
         [ -d "$libSrc" ] || continue
         libSeen=1
         libName="$(basename "$libSrc")"
         if [ "$libName" = lib ]; then libStem="$stem"; else libStem="${stem}_$libName"; fi
+        case "$libName" in dyn|dyn_*)
+            # --lib-dyn writes <stem>.so (.dylib on macOS) and the headers.
+            if ! "$libFly" --lib-dyn -o "$libStem" --out-dir "$dir" --src-dir "$libSrc" -L "$STDLIB" > "$dir/$libName.log" 2>&1; then
+                echo "  FAIL  $name (--lib-dyn $libName)"; tail -n 8 "$dir/$libName.log"
+                libOk=0; break
+            fi
+            header=0
+            for f in "$dir"/*.fly.h; do if [ -f "$f" ]; then header=1; fi; done
+            if { [ ! -f "$dir/$libStem.so" ] && [ ! -f "$dir/$libStem.dylib" ]; } || [ "$header" -eq 0 ]; then
+                echo "  FAIL  $name (--lib-dyn $libName produced no $libStem.so/.dylib or no header)"
+                libOk=0; break
+            fi
+            set -- "$@" -L "$dir"
+            continue ;;
+        esac
         libDir="$dir/$libName"
         mkdir -p "$libDir"
         if ! "$libFly" --lib -o "$libStem" --out-dir "$libDir" --src-dir "$libSrc" > "$dir/$libName.log" 2>&1; then
@@ -106,13 +129,13 @@ for probe in ci/lib_probes/*/ ci/abi_probes/*/; do
         fi
         set -- "$@" -L "$libDir"
     done
-    if [ "$libSeen" -eq 0 ]; then echo "  FAIL  $name (no lib/ or lib_<x>/ directory)"; libOk=0; fi
+    if [ "$libSeen" -eq 0 ]; then echo "  FAIL  $name (no lib/, lib_<x>/, dyn/ or dyn_<x>/ directory)"; libOk=0; fi
     if [ "$libOk" -eq 0 ]; then failed=$((failed + 1)); continue; fi
 
     # (2) the CALLER side, built by the compiler under test, resolving the
     # imports through those .fly.h and linking those archives.
     exe="$dir/$stem"
-    if ! "$FLY" --src-dir "$probe/prog" -o "$stem" --out-dir "$dir" "$@" \
+    if ! "$FLY" --src-dir "$probe/prog" -o "$stem" --out-dir "$dir" "$@" -L "$STDLIB" \
             > "$dir/compile.log" 2>&1 || [ ! -x "$exe" ]; then
         echo "  FAIL  $name (program)"; tail -n 8 "$dir/compile.log"
         failed=$((failed + 1)); continue

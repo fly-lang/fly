@@ -1,0 +1,30 @@
+namespace probe.dynprog
+
+// The program side: it sees the library through its header alone, is linked
+// against the dynamic library the -L directory holds, and finds it next to
+// itself when it runs.
+import fly.str
+import probe.dyn
+
+void main() {
+    if probe.dyn.twice(4) != 8 {
+        fail 1, "twice(4), a value across the boundary"
+    }
+    string g = probe.dyn.greet("fly")
+    if str.equals(g, "hello fly") == false {
+        fail 2, "greet(\"fly\"), a string built by the library"
+    }
+    int r = 0
+    handle {
+        r = probe.dyn.refuse(1)
+    }
+    if error == false {
+        fail 3, "refuse(1), a failure raised by the library"
+    }
+    if probe.dyn.refuse(0) != 1 {
+        fail 4, "refuse(0)"
+    }
+    if probe.dyn.total(3) != 3 {
+        fail 5, "total(3), an object the library creates and deletes"
+    }
+}

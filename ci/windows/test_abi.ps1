@@ -15,6 +15,10 @@
 # A probe with more than one library names them lib_<x>/ instead of lib/: each
 # is built into a directory of its own and the program gets one -L per library
 # (fly-lang/fly#287: only the last -L used to be read).
+# A library directory named dyn/ (or dyn_<x>/) is built with --lib-dyn instead:
+# a dynamic library and its .fly.h, written NEXT TO THE PROGRAM - where a
+# program looks for its dynamic libraries on every system - and that directory
+# is the -L (fly-lang/fly#289: -L linked archives only).
 #
 # ci/lib_probes/<name>/  both sides by the compiler under test: the names. The
 #   program must find, through the header alone, each function the library
@@ -59,6 +63,10 @@ if (Test-Path $llvmBin) {
     if ($env:PATH -notlike "*$llvmBin*") { $env:PATH = "$llvmBin;$env:PATH" }
 }
 
+# The standard library's headers, for a probe that imports it: the lib dir next
+# to the compiler under test (its LLVM and lldb libraries are not linked).
+$STDLIB = Join-Path (Split-Path (Split-Path $FLY -Parent) -Parent) 'lib'
+
 $OUT = 'build/test/abi'
 New-Item -ItemType Directory -Force $OUT | Out-Null
 
@@ -80,9 +88,10 @@ foreach ($probe in $probes) {
     Remove-Item $dir -Recurse -Force -ErrorAction SilentlyContinue
     New-Item -ItemType Directory -Force $dir | Out-Null
     $libSrcs = @(Get-ChildItem $probe.FullName -Directory |
-                 Where-Object { $_.Name -eq 'lib' -or $_.Name -like 'lib_*' } | Sort-Object Name)
+                 Where-Object { $_.Name -eq 'lib' -or $_.Name -like 'lib_*' -or
+                                $_.Name -eq 'dyn' -or $_.Name -like 'dyn_*' } | Sort-Object Name)
     if ($libSrcs.Count -eq 0) {
-        Write-Host "  FAIL  $name (no lib/ or lib_<x>/ directory)"
+        Write-Host "  FAIL  $name (no lib/, lib_<x>/, dyn/ or dyn_<x>/ directory)"
         $failed++; continue
     }
 
@@ -94,6 +103,24 @@ foreach ($probe in $probes) {
     $libOk = $true
     foreach ($libSrc in $libSrcs) {
         $libStem = if ($libSrc.Name -eq 'lib') { $stem } else { "${stem}_$($libSrc.Name)" }
+        if ($libSrc.Name -eq 'dyn' -or $libSrc.Name -like 'dyn_*') {
+            # --lib-dyn writes <stem>.dll and the headers; no import library:
+            # ld.lld reads the .dll as it is.
+            & $libFly --lib-dyn @FLY_TARGET_ARGS -o $libStem --out-dir $dir `
+                      --src-dir $libSrc.FullName -L $STDLIB *> "$dir/$($libSrc.Name).log"
+            if ($LASTEXITCODE -ne 0) {
+                Write-Host "  FAIL  $name (--lib-dyn $($libSrc.Name), exit $LASTEXITCODE)"
+                Get-Content "$dir/$($libSrc.Name).log" | Select-Object -Last 8 | ForEach-Object { "        $_" }
+                $libOk = $false; break
+            }
+            if (-not (Test-Path (Join-Path $dir "$libStem.dll") -PathType Leaf) -or
+                @(Get-ChildItem $dir -Filter '*.fly.h').Count -eq 0) {
+                Write-Host "  FAIL  $name (--lib-dyn $($libSrc.Name) produced no $libStem.dll/header)"
+                $libOk = $false; break
+            }
+            $libArgs += @('-L', $dir)
+            continue
+        }
         $libDir = Join-Path $dir $libSrc.Name
         New-Item -ItemType Directory -Force $libDir | Out-Null
         & $libFly --lib @FLY_TARGET_ARGS -o $libStem --out-dir $libDir `
@@ -119,7 +146,7 @@ foreach ($probe in $probes) {
     # imports through those .fly.h and linking those archives.
     $exe = Join-Path $dir "$stem.exe"
     & $FLY @FLY_TARGET_ARGS --src-dir (Join-Path $probe.FullName 'prog') `
-           -o "$stem.exe" --out-dir $dir @libArgs *> "$dir/compile.log"
+           -o "$stem.exe" --out-dir $dir @libArgs -L $STDLIB *> "$dir/compile.log"
     if ($LASTEXITCODE -ne 0 -or -not (Test-Path $exe)) {
         Write-Host "  FAIL  $name (program, exit $LASTEXITCODE)"
         Get-Content $dir/compile.log | Select-Object -Last 8 | ForEach-Object { "        $_" }
