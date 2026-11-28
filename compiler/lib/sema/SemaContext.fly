@@ -1,5 +1,6 @@
 namespace fly.compiler.sema
 
+import fly.compiler.sema.FileTags
 import fly.compiler.sema.Registry
 import fly.compiler.sema.Resolver
 import fly.compiler.sema.SemaModule
@@ -29,6 +30,8 @@ public class SemaContext {
     }
 
     public List<SemaModule> Resolve(const List<ASTModule> modules, const bool testMode) {
+        // which file each file tag in a symbol names, before anything is named
+        FileTags.assign(modules)
         Resolver r = new Resolver(this.reg, testMode)
         int i = 0
         while i < modules.size() {

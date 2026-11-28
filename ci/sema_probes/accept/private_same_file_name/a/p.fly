@@ -1,0 +1,39 @@
+namespace app
+
+private int helper() {
+    return 1
+}
+
+private class P {
+
+    public int v = 10
+
+    public int get() {
+        return this.v
+    }
+
+    public void free() {
+        Seen.a = Seen.a + 1
+    }
+}
+
+private enum E {
+    A,
+    B
+}
+
+int fromA() {
+    return helper()
+}
+
+int tagA() {
+    P p = new P()
+    int r = p.get()
+    delete p
+    return r
+}
+
+int enumA() {
+    E e = E.B
+    return e.value
+}

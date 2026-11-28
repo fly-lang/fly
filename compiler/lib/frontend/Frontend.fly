@@ -965,13 +965,7 @@ public class Frontend {
     // and the path a directory walk builds for it are one file, while two files
     // of the same base name in two directories are two.
     public string fileKey(const string file) {
-        string fwd = str.replace(file, "\\", "/")
-        if path.isAbsolute(fwd) {
-            return path.normalize(fwd)
-        }
-        // the current directory comes with the host's separators
-        string cwd = str.replace(path.absolute("."), "\\", "/")
-        return path.normalize(path.join(cwd, fwd))
+        return FileTags.pathKey(file)
     }
 
     // listHas — linear membership test over a List<string>.

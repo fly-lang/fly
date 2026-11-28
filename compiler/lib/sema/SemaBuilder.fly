@@ -252,7 +252,13 @@ public class SemaBuilder {
     // written when two files of a build are both called `p.fly`,
     // fly-lang/fly#266) drops it again. (A source file literally named
     // `<its namespace>.x.fly` is the one case the two would disagree.)
+    // Source files of one namespace that would share this tag carry the path
+    // that tells them apart instead (FileTags.assign, fly-lang/fly#280).
     public static string fileTag(const ASTModule am) {
+        string own = am.getFileTag()
+        if str.isEmpty(own) == false {
+            return own
+        }
         string base = SemaBuilder.fileBaseName(am.getName())
         if str.endsWith(base, ".fly.h") {
             string b1 = str.substring(base, 0, str.len(base) - 6)

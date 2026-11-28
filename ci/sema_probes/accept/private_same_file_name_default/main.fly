@@ -1,0 +1,39 @@
+// Two files with no namespace and the same base name in two directories, each
+// with its own private function, class and enum of the same names
+// (fly-lang/fly#280): a private belongs to its file, so each file uses its own.
+// The symbols of a private carry its file, and the base name `p` named both
+// files: one function symbol was emitted twice, and the two classes shared one
+// type identity, one release helper (both objects ran the free() of a/p.fly) and
+// one initializer. Such files now carry the path that tells them apart.
+
+public class Seen {
+    public static int a = 0
+    public static int b = 0
+}
+
+void main() {
+    if fromA() != 1 {
+        fail 1, "a/p.fly did not call its own private helper"
+    }
+    if fromB() != 2 {
+        fail 2, "b/p.fly did not call its own private helper"
+    }
+    if tagA() != 10 {
+        fail 3, "a/p.fly did not use its own private class"
+    }
+    if tagB() != 27 {
+        fail 4, "b/p.fly did not use its own private class"
+    }
+    if Seen.a != 1 {
+        fail 5, "the free() of the private class of a/p.fly did not run once"
+    }
+    if Seen.b != 1 {
+        fail 6, "the free() of the private class of b/p.fly did not run once"
+    }
+    if enumA() != 1 {
+        fail 7, "a/p.fly did not use its own private enum"
+    }
+    if enumB() != 2 {
+        fail 8, "b/p.fly did not use its own private enum"
+    }
+}
