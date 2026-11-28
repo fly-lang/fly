@@ -14,8 +14,16 @@ EXE="build/stage$STAGE/bin/fly-lsp"
 D="build/stage$STAGE/lsp_test"
 mkdir -p "$D"
 DIRABS="$(cd "$D" && pwd)"
+# Each fixture is a project of its own (a directory with a Manifest.fly): the
+# files with no namespace of one project are one namespace (fly-lang/fly#278),
+# and three programs side by side would be three `main` in it. Without a
+# manifest of their own the root would be the repository's, with every probe.
+for fx in broken clean navfix; do
+    mkdir -p "$D/$fx"
+    printf 'class Fixture : fly.meta.Manifest {\n}\n' > "$D/$fx/Manifest.fly"
+done
 
-cat > "$D/broken.fly" << 'EOF'
+cat > "$D/broken/broken.fly" << 'EOF'
 import fly.str
 
 void main() {
@@ -23,7 +31,7 @@ void main() {
     undefinedFunction(n)
 }
 EOF
-cat > "$D/clean.fly" << 'EOF'
+cat > "$D/clean/clean.fly" << 'EOF'
 import fly.str
 
 void main() {
@@ -35,7 +43,7 @@ void main() {
 EOF
 # Navigation fixture: a call, a local, a class — every nav feature has a target.
 # The class sits AFTER main so the earlier assertions' line numbers stay fixed.
-cat > "$D/navfix.fly" << 'EOF'
+cat > "$D/navfix/navfix.fly" << 'EOF'
 import fly.str
 
 int square(const int n) {
@@ -58,8 +66,8 @@ class Point {
 }
 EOF
 
-BROKEN_URI="file://$DIRABS/broken.fly"
-CLEAN_URI="file://$DIRABS/clean.fly"
+BROKEN_URI="file://$DIRABS/broken/broken.fly"
+CLEAN_URI="file://$DIRABS/clean/clean.fly"
 
 # frame <json> — emit "Content-Length: N\r\n\r\n<json>" with REAL CR bytes.
 frame() {
@@ -79,7 +87,7 @@ SESSION="$D/session.bin"
     frame '{"jsonrpc":"2.0","method":"textDocument/didClose","params":{"textDocument":{"uri":"'"$BROKEN_URI"'"}}}'
     frame '{"jsonrpc":"2.0","id":9,"method":"no/suchMethod","params":{}}'
     # navigation over navfix.fly
-    NAV_URI="file://$DIRABS/navfix.fly"
+    NAV_URI="file://$DIRABS/navfix/navfix.fly"
     NTD='"textDocument":{"uri":"'"$NAV_URI"'"}'
     frame '{"jsonrpc":"2.0","method":"textDocument/didOpen","params":{'"$NTD"'}}'
     frame '{"jsonrpc":"2.0","id":20,"method":"textDocument/definition","params":{'"$NTD"',"position":{"line":8,"character":17}}}'

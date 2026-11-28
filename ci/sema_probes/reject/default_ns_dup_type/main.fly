@@ -1,0 +1,13 @@
+// Two files with no `namespace` declaring a type of one name
+// (fly-lang/fly#278): they are in one namespace, the default one, where a
+// type name is taken once. Each file used to be a namespace of its own, and
+// the two P were two types.
+
+class P {
+    public int tag = 1
+}
+
+void main() {
+    P x = new P()
+    delete x
+}

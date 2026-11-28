@@ -320,10 +320,14 @@ public class Registry {
             Symbol s = syms.get(f0)
             if s.getKind() == SymbolKind.FUNCTION {
                 if outArgsSupplied(s, types) {
+                    // one function may be listed twice: by its file and by its
+                    // namespace, which the file sees too
                     if full == null {
                         full = s
+                        fullCount = 1
+                    } elsif s != full {
+                        fullCount = fullCount + 1
                     }
-                    fullCount = fullCount + 1
                 }
             }
             f0 = f0 + 1

@@ -1,0 +1,3 @@
+class P {
+    public int tag = 2
+}

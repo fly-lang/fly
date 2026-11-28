@@ -184,11 +184,12 @@ public class SemaBuilder {
 
     // symbolNs — the namespace part of the symbols generated for what module `m`
     // declares: its `namespace` flattened with '_' (classNsFlat's rule), or, for a
-    // file with no `namespace`, the file's own default namespace, `__f_` + the
-    // file's base name (`ASuite.fly` → `__f_ASuite`, a header `x.fly.h` the same as
-    // its `x.fly`). Each such file is a namespace of its own for the resolver; its
-    // symbols used to carry an empty namespace, so two files declaring the same
-    // class or function shared one vtable, one release helper, one initializer
+    // file with no `namespace`, `__f_` + the file's base name (`ASuite.fly` →
+    // `__f_ASuite`, a header `x.fly.h` the same as its `x.fly`). Those files are
+    // one namespace for the resolver, the default one (fly-lang/fly#278), but
+    // it has no name to put in a symbol, and each file may declare its own
+    // `private` class or function: with an empty namespace two files declaring
+    // the same one shared one vtable, one release helper, one initializer
     // (fly-lang/fly#262). Only symbol names: diagnostics, the trace and the
     // end-of-main report keep showing the bare name.
     public static string symbolNs(const SemaModule m) {

@@ -443,9 +443,9 @@ public class Resolver : ASTVisitor {
     // noteSignature — two functions of one namespace with the same name and the
     // same parameter types are one definition written twice, in one file or in
     // two (fly-lang/fly#239): no call can choose between them, and which body ran
-    // depended on the declaration or the link order. The default namespace is
-    // scoped to a FILE: files without a namespace keep their symbols apart
-    // (fly-lang/fly#262). Header declarations (a header and the source it
+    // depended on the declaration or the link order. The files with no `namespace`
+    // are one namespace, the default one, under the same rule (fly-lang/fly#278).
+    // Header declarations (a header and the source it
     // describes declare the same function) and generic templates are skipped.
     public void noteSignature(const SemaFunctionBase fb) {
         if fb.isFromHeader() {
@@ -465,17 +465,10 @@ public class Resolver : ASTVisitor {
         }
         string nsName = fb.getNamespaceName()
         string key = str.concat(nsName, "|")
-        string where = "this file"
+        string where = "the default namespace"
         SemaModule fm = ff.getModule()
-        if str.isEmpty(nsName) {
-            if fm != null {
-                key = str.concat(key, fm.getName())
-            }
-        } elsif fm != null {
-            SemaNameSpace fns = fm.getNameSpace()
-            if fns != null {
-                where = str.concat("namespace '", str.concat(fns.getName(), "'"))
-            }
+        if fm != null {
+            where = this.nsWhere(fm.getNameSpace())
         }
         key = str.concat(key, "|")
         key = str.concat(key, fb.getName())
@@ -533,7 +526,8 @@ public class Resolver : ASTVisitor {
     // declareType — register a top-level type (class, struct, interface, enum) in
     // its file and in its namespace. A second type of the same name in one
     // namespace, in this file or in another, is an error that points at both
-    // definitions (fly-lang/fly#239); the default namespace is scoped to a file.
+    // definitions (fly-lang/fly#239); the files with no `namespace` are one
+    // namespace, the default one (fly-lang/fly#278).
     // A header is skipped: it describes types that its source defines.
     // A `private` type belongs to its file (fly-lang/fly#265): two files of a
     // namespace may each declare one of the same name, but it still clashes with
@@ -544,13 +538,12 @@ public class Resolver : ASTVisitor {
         string where = "this file"
         Symbol prev = this.typeNamed(this.currentScope, name)
         SemaNameSpace ns = this.currentNameSpace
-        bool named = ns != null && this.reg.isDefaultNameSpace(ns) == false
-        if prev == null && named {
+        if prev == null && ns != null {
             prev = this.typeNamed(ns.getSymbols(), name)
             if prev == null && isPrivate == false {
                 prev = this.privateNamed(ns, name, true, null)
             }
-            where = str.concat("namespace '", str.concat(ns.getName(), "'"))
+            where = this.nsWhere(ns)
         }
         bool _ok = this.currentScope.insert(sym)
         this.publish(sym, isPrivate)
@@ -585,13 +578,25 @@ public class Resolver : ASTVisitor {
         return found
     }
 
+    // nsWhere — a namespace as a diagnostic names it: `namespace 'app'`, or
+    // `the default namespace` for the one of the files with no `namespace`
+    // (null: a module's namespace is not set when it declares none).
+    public string nsWhere(const SemaNameSpace ns) {
+        if this.reg.isDefaultNameSpace(ns) {
+            return "the default namespace"
+        }
+        string r = str.concat("namespace '", str.concat(ns.getName(), "'"))
+        return r
+    }
+
     // registerInNamespace — also publish a top-level symbol in the file's namespace
-    // table (skipping the default namespace), so sibling files in the same namespace
-    // can see it via the implicit same-namespace import. Mirrors the C++ dual
-    // registration (Resolver.cpp insert into CurrentNameSpace->getSymbols()).
+    // table, so sibling files in the same namespace can see it via the implicit
+    // same-namespace import; the default namespace like any other
+    // (fly-lang/fly#278). Mirrors the C++ dual registration (Resolver.cpp insert
+    // into CurrentNameSpace->getSymbols()).
     public void registerInNamespace(const Symbol sym) {
         SemaNameSpace ns = this.currentNameSpace
-        if ns != null && this.reg.isDefaultNameSpace(ns) == false {
+        if ns != null {
             SymbolTable nst = ns.getSymbols()
             bool _ok = nst.insert(sym)
         }
@@ -609,7 +614,7 @@ public class Resolver : ASTVisitor {
         }
         sym.setPrivateTo(this.currentModule)
         SemaNameSpace ns = this.currentNameSpace
-        if ns != null && this.reg.isDefaultNameSpace(ns) == false {
+        if ns != null {
             ns.addPrivate(sym)
         }
     }
@@ -649,7 +654,12 @@ public class Resolver : ASTVisitor {
         if m == null {
             return null
         }
-        Symbol found = this.privateNamed(m.getNameSpace(), name, wantType, m)
+        // a module that declares no namespace is in the default one
+        SemaNameSpace mns = m.getNameSpace()
+        if mns == null {
+            mns = this.reg.getDefaultNameSpace()
+        }
+        Symbol found = this.privateNamed(mns, name, wantType, m)
         List<SemaImport> imps = m.getImports()
         int i = 0
         while i < imps.size() && found == null {
@@ -879,11 +889,13 @@ public class Resolver : ASTVisitor {
             i = i + 1
         }
 
-        // implicit: the file's own namespace (skip the catch-all default)
+        // implicit: the file's own namespace; the default one for a file that
+        // declares none (fly-lang/fly#278)
         SemaNameSpace own = module.getNameSpace()
-        if own != null && this.reg.isDefaultNameSpace(own) == false {
-            this.injectAll(own.getSymbols(), modScope)
+        if own == null {
+            own = this.reg.getDefaultNameSpace()
         }
+        this.injectAll(own.getSymbols(), modScope)
     }
 
     // warnUnusedImports — an import whose name the file never writes: the

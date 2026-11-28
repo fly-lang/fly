@@ -20,7 +20,7 @@ import fly.assert
 // 4xx chains and shapes, 5xx default parameter values.
 // ─────────────────────────────────────────────────────────────────────────────
 
-class Base {
+private class Base {
     int k
     int v
     public Base(const int a, const int b) {

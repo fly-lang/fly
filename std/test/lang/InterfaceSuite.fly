@@ -17,11 +17,11 @@ import fly.assert
 // returns, 4xx multiple interfaces, 5xx inherited implementations.
 // ─────────────────────────────────────────────────────────────────────────────
 
-interface Shape { int sides() }
+private interface Shape { int sides() }
 
 interface Named { int tag() }
 
-class Node {
+private class Node {
     int id
     public Node(const int i) {
         this.id = i
@@ -31,7 +31,7 @@ class Node {
     }
 }
 
-class Box : Node, Shape {
+private class Box : Node, Shape {
     public Box(const int i) {
         super(i)
     }
@@ -50,7 +50,7 @@ class Tri : Node, Shape {
 }
 
 // Implements two interfaces at once.
-class Tagged : Node, Shape, Named {
+private class Tagged : Node, Shape, Named {
     public Tagged(const int i) {
         super(i)
     }

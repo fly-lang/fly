@@ -422,10 +422,17 @@ public class CodeGenModule {
         //     A `main` that discovery pulled in alongside (the driver suites pull
         //     driver/lib/Driver.fly) stays an ordinary mangled function — wrapping
         //     it would run the pulled program instead of the tests.
-        //   * otherwise a Fly `main` gets the C wrapper.
+        //   * otherwise a Fly `main` gets the C wrapper. Outside test mode a suite
+        //     is never the entry: a program whose namespace also holds suites
+        //     (main.fly next to its XSuite.fly, pulled like every file of the
+        //     namespace) runs its `main`, not the tests (fly-lang/fly#278).
         List<SemaClassType> suites = this.suiteClasses(classes)
         SemaFunctionBase mainFn = this.findMain(bodies)
-        if suites.size() > 0 {
+        bool runsTests = false
+        if this.codeGenOpts != null {
+            runsTests = this.codeGenOpts.getTestMode()
+        }
+        if suites.size() > 0 && (runsTests || mainFn == null) {
             this.emitTestMain(suites)
         } elsif mainFn != null {
             this.emitMainWrapper(mainFn)
@@ -1799,9 +1806,9 @@ public class CodeGenModule {
     }
 
     // fnSymbolNs — the namespace in a function's or method's symbol: the one Sema
-    // gave it, or for a file with no `namespace` that file's own
-    // (SemaBuilder.symbolNs, fly-lang/fly#262): two such files may define the same
-    // function or class. A top-level `private` function, and the methods of a
+    // gave it, or for a file with no `namespace` the tag of that file
+    // (SemaBuilder.symbolNs, fly-lang/fly#262): the default namespace has no
+    // name of its own. A top-level `private` function, and the methods of a
     // `private` class, carry their file too (SemaBuilder.privateNs,
     // fly-lang/fly#265): two files of a namespace may each declare one.
     public string fnSymbolNs(const SemaFunctionBase fn) {

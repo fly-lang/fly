@@ -118,8 +118,8 @@ public class SemaType : SemaNode {
     }
 
     // isEquals — two types are equal iff they carry the same name and, for a
-    // class, struct, interface or enum, are declared in the same namespace (the
-    // file, for a file without one): `a.P` and `b.P` are two types
+    // class, struct, interface or enum, are declared in the same namespace (and
+    // the same file, for a file without one): `a.P` and `b.P` are two types
     // (fly-lang/fly#264). An array compares its element type the same way. A
     // header and the source it describes declare one type: symbolNs gives them
     // the same home.

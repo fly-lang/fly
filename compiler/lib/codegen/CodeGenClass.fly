@@ -1946,8 +1946,8 @@ public class CodeGenClass {
     }
 
     // defaultNsFor — `nsn` (the last namespace segment), or for a class of a file
-    // with no `namespace` that file's own default namespace (SemaBuilder.symbolNs,
-    // fly-lang/fly#262): two such files may declare the same class name. A class
+    // with no `namespace` the tag of that file (SemaBuilder.symbolNs,
+    // fly-lang/fly#262): the default namespace has no name of its own. A class
     // private to its file takes the file as well (fly-lang/fly#265).
     public static string defaultNsFor(const SemaClassType cls, const string nsn) {
         SemaModule mod = cls.getModule()

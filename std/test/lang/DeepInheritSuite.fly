@@ -20,7 +20,7 @@ import fly.assert
 
 enum Kind { NONE, LEAF }
 
-class A {
+private class A {
     Kind kind
     int a
     public A(const Kind k, const int x) {
@@ -42,7 +42,7 @@ class A {
     }
 }
 
-class B : A {
+private class B : A {
     int b
     public B(const Kind k, const int x, const int y) {
         super(k, x)
@@ -56,7 +56,7 @@ class B : A {
     }
 }
 
-class C : B {
+private class C : B {
     int c
     public C(const Kind k, const int x, const int y, const int z) {
         super(k, x, y)

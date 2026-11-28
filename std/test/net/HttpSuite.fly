@@ -19,7 +19,7 @@ string mkHttp(const string tpl) {
 }
 
 // skipSockets — see NetSuite; gates every case that opens a socket.
-bool skipSockets() {
+private bool skipSockets() {
     return str.isEmpty(env.get("FLY_SKIP_NET_TESTS")) == false
 }
 
@@ -32,7 +32,7 @@ int byteOfStr(const string s, const int i) {
 
 // bytesOf — a 3-byte string from explicit byte values, for payloads a literal
 // cannot hold.
-string bytesOf(const int a, const int b, const int c) {
+private string bytesOf(const int a, const int b, const int c) {
     string res
     pointer p = mem.alloc(3)
     mem.writeByte(p, 0, (byte)a)

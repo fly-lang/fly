@@ -19,7 +19,7 @@ import fly.assert
 // 4xx parameters and returns, 5xx self-calls.
 // ─────────────────────────────────────────────────────────────────────────────
 
-class Shape {
+private class Shape {
     public Shape() {}
     public int sides() {
         return 0

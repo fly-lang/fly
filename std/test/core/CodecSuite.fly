@@ -11,7 +11,7 @@ int byteAt(const string s, const int i) {
 }
 
 // bytesOf — a string from explicit byte values, for inputs a literal cannot hold.
-string bytesOf(const int a, const int b, const int c) {
+private string bytesOf(const int a, const int b, const int c) {
     string res
     pointer p = mem.alloc(3)
     mem.writeByte(p, 0, (byte)a)

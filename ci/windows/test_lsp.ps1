@@ -24,6 +24,14 @@ if (-not (Test-Path $EXE)) { Write-Host "error: '$EXE' not found - run ci/window
 $D = "build/stage$STAGE/lsp_test"
 New-Item -ItemType Directory -Force $D | Out-Null
 $DirAbs = (Resolve-Path $D).Path
+# Each fixture is a project of its own (a directory with a Manifest.fly): the
+# files with no namespace of one project are one namespace (fly-lang/fly#278),
+# and three programs side by side would be three `main` in it. Without a
+# manifest of their own the root would be the repository's, with every probe.
+foreach ($fx in 'broken', 'clean', 'navfix') {
+    New-Item -ItemType Directory -Force "$D/$fx" | Out-Null
+    "class Fixture : fly.meta.Manifest {`n}`n" | Set-Content -NoNewline -Encoding ascii "$D/$fx/Manifest.fly"
+}
 
 # Two fixtures: one with a genuine sema error, one clean.
 @"
@@ -33,7 +41,7 @@ void main() {
     int n = fly.str.len("abc")
     undefinedFunction(n)
 }
-"@ | Set-Content -NoNewline -Encoding ascii "$D/broken.fly"
+"@ | Set-Content -NoNewline -Encoding ascii "$D/broken/broken.fly"
 @"
 import fly.str
 
@@ -43,7 +51,7 @@ void main() {
         fail 1, "len"
     }
 }
-"@ | Set-Content -NoNewline -Encoding ascii "$D/clean.fly"
+"@ | Set-Content -NoNewline -Encoding ascii "$D/clean/clean.fly"
 # Navigation fixture: a call, a local, a class — every nav feature has a target.
 # The class sits AFTER main so the earlier assertions' line numbers stay fixed.
 @"
@@ -67,15 +75,15 @@ class Point {
     public Point() { this.x = 0 }
     public int getX() { return this.x }
 }
-"@ | Set-Content -NoNewline -Encoding ascii "$D/navfix.fly"
+"@ | Set-Content -NoNewline -Encoding ascii "$D/navfix/navfix.fly"
 
 function Frame([string]$json) {
     $body = [System.Text.Encoding]::UTF8.GetBytes($json)
     $hdr  = [System.Text.Encoding]::ASCII.GetBytes("Content-Length: $($body.Length)`r`n`r`n")
     return $hdr + $body
 }
-$brokenUri = "file:///" + ($DirAbs.Replace([char]92, [char]47)) + "/broken.fly"
-$cleanUri  = "file:///" + ($DirAbs.Replace([char]92, [char]47)) + "/clean.fly"
+$brokenUri = "file:///" + ($DirAbs.Replace([char]92, [char]47)) + "/broken/broken.fly"
+$cleanUri  = "file:///" + ($DirAbs.Replace([char]92, [char]47)) + "/clean/clean.fly"
 $bytes = @()
 $bytes += Frame('{"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}')
 $bytes += Frame('{"jsonrpc":"2.0","method":"initialized","params":{}}')
@@ -87,7 +95,7 @@ $bytes += Frame('{"jsonrpc":"2.0","method":"textDocument/didSave","params":{"tex
 $bytes += Frame('{"jsonrpc":"2.0","method":"textDocument/didClose","params":{"textDocument":{"uri":"' + $brokenUri + '"}}}')
 $bytes += Frame('{"jsonrpc":"2.0","id":9,"method":"no/suchMethod","params":{}}')
 # ── navigation over navfix.fly ────────────────────────────────────────────────
-$navUri = "file:///" + ($DirAbs.Replace([char]92, [char]47)) + "/navfix.fly"
+$navUri = "file:///" + ($DirAbs.Replace([char]92, [char]47)) + "/navfix/navfix.fly"
 $ntd = '"textDocument":{"uri":"' + $navUri + '"}'
 $bytes += Frame('{"jsonrpc":"2.0","method":"textDocument/didOpen","params":{' + $ntd + '}}')
 $bytes += Frame('{"jsonrpc":"2.0","id":20,"method":"textDocument/definition","params":{' + $ntd + ',"position":{"line":8,"character":17}}}')

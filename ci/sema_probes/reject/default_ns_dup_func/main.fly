@@ -1,0 +1,10 @@
+// Two files with no `namespace` and one base name, a/p.fly and b/p.fly, both
+// declaring `int one()` (fly-lang/fly#278): the files with no namespace are
+// one namespace, read with this file like the files of any namespace, so this
+// is one function defined twice, an error on the second with a note at the
+// first. Each file used to be a namespace of its own, and its symbols carry
+// the file's base name: compiled together, the two functions were emitted
+// under one symbol, the second renamed without a word.
+
+void main() {
+}

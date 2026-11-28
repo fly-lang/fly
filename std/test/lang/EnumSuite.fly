@@ -22,7 +22,7 @@ enum Color { RED, GREEN, BLUE }
 
 enum Status { PENDING, ACTIVE, DONE, FAILED }
 
-class Tagged {
+private class Tagged {
     Color c
     int n
     public Tagged(const Color c, const int n) {

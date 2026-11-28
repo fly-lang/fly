@@ -33,7 +33,7 @@ string,string,int triple() {
     return "alpha", "beta", 7
 }
 
-struct Box { int a  int b }
+private struct Box { int a  int b }
 
 // A multi-return whose result is a STRUCT: the out slot holds the CALLER's storage
 // address, so the assignment has to copy through it. Storing over the pointer

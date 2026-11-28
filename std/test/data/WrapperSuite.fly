@@ -16,14 +16,14 @@ import fly.data.Wrapper
 // Assert codes: 1xx scalars, 2xx string, 3xx handles and structs.
 // ─────────────────────────────────────────────────────────────────────────────
 
-class Node {
+private class Node {
     int v
     public Node(const int v) {
         this.v = v
     }
 }
 
-struct Point {
+private struct Point {
     int x
     int y
 }

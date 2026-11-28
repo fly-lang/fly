@@ -71,7 +71,7 @@ class Assigned {
     }
 }
 
-class Base {
+private class Base {
     public int bf = 3
     public int bc
 
@@ -104,7 +104,7 @@ class Third : WithSuper {
     }
 }
 
-struct Point {
+private struct Point {
     int x = 4
     int y
     string tag = "pt"

@@ -18,7 +18,7 @@ class Part {
     }
 }
 
-class Pair<A, B> {
+private class Pair<A, B> {
 
     A a
     B b
@@ -35,11 +35,11 @@ class Pair<A, B> {
     }
 }
 
-enum Shade {
+private enum Shade {
     RED
 }
 
-int clashValue() {
+private int clashValue() {
     return 2
 }
 

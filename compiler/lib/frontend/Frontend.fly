@@ -598,11 +598,22 @@ public class Frontend {
             // other files of a module's OWN namespace are pulled like an implicit
             // import of exactly that namespace (no parent, no descendants), so
             // their classes, functions and enums resolve without an `import`.
-            // Not for a header (its namespace links from its archive) nor for a
-            // file with no namespace (a namespace of its own, fly-lang/fly#262).
+            // Not for a header (its namespace links from its archive). The files
+            // with no `namespace` are one namespace too, the default one, mapped
+            // under the empty name (fly-lang/fly#278).
             ASTNameSpace curNs = cur.getNameSpace()
-            if cur.isHeader() == false && curNs != null {
-                string own = this.joinNames(curNs.getNames())
+            // That one only when the build has a source directory: a buffer
+            // compiled on its own (no --src-dir handed over by the driver) belongs
+            // to no tree.
+            bool pullOwn = cur.isHeader() == false
+            if curNs == null && fo.srcDirCount() == 0 {
+                pullOwn = false
+            }
+            if pullOwn {
+                string own = ""
+                if curNs != null {
+                    own = this.joinNames(curNs.getNames())
+                }
                 if this.listHas(headerNs, own) == false && this.listHas(doneNs, own) == false {
                     if scanned == false {
                         scanned = true
@@ -803,8 +814,13 @@ public class Frontend {
                 }
             } elsif str.endsWith(entry, ".fly") {
                 if this.listHas(known, this.fileKey(full)) == false {
+                    // a file with no namespace is mapped under the empty name:
+                    // the default namespace (fly-lang/fly#278)
+                    // — except a project's manifest: Manifest.fly with no
+                    // namespace describes the build, it is not one of its sources
                     string ns = this.extractNs(full)
-                    if str.isEmpty(ns) == false {
+                    bool isManifest = str.equals(entry, "Manifest.fly") || str.equals(entry, "manifest.fly")
+                    if str.isEmpty(ns) == false || isManifest == false {
                         mapNs.add(ns)
                         mapPath.add(full)
                     }
@@ -816,7 +832,7 @@ public class Frontend {
 
     // extractNs — "namespace foo.bar" from the first non-comment, non-blank line
     // (mirror of Frontend.cpp::extractFileNamespace). Empty when the file has no
-    // namespace declaration: such files are never import-resolvable.
+    // namespace declaration: the file is in the default namespace, which no import names.
     public string extractNs(const string path) {
         string src = fs.readStr(path)
         int n = str.len(src)

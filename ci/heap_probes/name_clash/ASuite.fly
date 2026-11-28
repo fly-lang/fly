@@ -1,9 +1,11 @@
 import fly.assert
 import fly.str
 
-// Two files with no `namespace` are two namespaces (fly-lang/fly#262): each
-// may declare a class, a function and an enum of the same name as the other
-// (BSuite.fly), and each gets its own. Their symbols used to carry an empty
+// The files with no `namespace` are one namespace, the default one
+// (fly-lang/fly#278), and a `private` class, function or enum belongs to its
+// file: this file and BSuite.fly each declare a private Pair, a private Shade
+// and a private clashValue(), and each gets its own. The symbols of such a
+// file carry its name (fly-lang/fly#262); they used to carry an empty
 // namespace: the two files shared one vtable, one initializer, one release
 // helper and one enum name table, so an object was released as the other
 // file's class. This file's Pair is a plain class whose free() counts.
@@ -12,7 +14,7 @@ class ClashLog {
     public static string order = ""
 }
 
-class Pair {
+private class Pair {
 
     string tag = "a"
 
@@ -28,11 +30,11 @@ class Pair {
     }
 }
 
-enum Shade {
+private enum Shade {
     LIGHT, DARK
 }
 
-int clashValue() {
+private int clashValue() {
     return 1
 }
 

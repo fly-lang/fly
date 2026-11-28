@@ -62,7 +62,7 @@ public class Pair<A, B> {
 }
 
 // A user class used as a generic type argument (handle semantics).
-public class Point {
+private class Point {
     public int x
     public int y
     public Point(const int px, const int py) {

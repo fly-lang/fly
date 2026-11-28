@@ -777,6 +777,13 @@ public class Driver {
             fo.addSrcDir(segAt(srcDirs, sdi))
             sdi = sdi + 1
         }
+        // No --src-dir: the current directory, said outright. A Frontend with no
+        // source directory at all compiles a buffer that belongs to no tree, and
+        // does not look for the other files of the default namespace
+        // (fly-lang/fly#278).
+        if sd == 0 {
+            fo.addSrcDir(".")
+        }
 
         CompilerInstance ci = new CompilerInstance(null, fo, cgo, topts)
         ci.createFileManager()
