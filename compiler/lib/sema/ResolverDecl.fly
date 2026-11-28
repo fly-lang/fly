@@ -51,7 +51,8 @@ public class ResolverDecl {
         Symbol sym = new Symbol(node.getName(), SymbolKind.FUNCTION, fn)
         fn.setDeclSymbol(sym)
         r.addSymbol(sym)
-        r.registerInNamespace(sym)        // publish for same-namespace sibling files
+        // for the sibling files of the namespace, unless it is private to this file
+        r.publish(sym, fn.getVisibility() == SemaVisibilityKind.PRIVATE)
 
         // queue the body for resolution in phase 2
         Registry reg = r.getReg()

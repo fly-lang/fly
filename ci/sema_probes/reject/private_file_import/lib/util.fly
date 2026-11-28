@@ -1,0 +1,9 @@
+namespace lib.util
+
+private int secret() {
+    return 5
+}
+
+public int open() {
+    return secret()
+}

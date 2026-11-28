@@ -203,7 +203,34 @@ public class SemaBuilder {
             string flat = SemaBuilder.moduleNsFlat(am)
             return flat
         }
-        string path = am.getName()
+        string tag = SemaBuilder.fileTag(am)
+        return tag
+    }
+
+    // privateNs — the namespace part of the symbols of a top-level `private`
+    // function or type of module `m` (fly-lang/fly#265): symbolNs plus the file,
+    // `app` + `__f_b` for `b.fly` of namespace app. Two files of a namespace may
+    // each declare a private `helper` or a private `class P`; with the
+    // namespace alone they would share one symbol. A file with no `namespace`
+    // already has its file in symbolNs.
+    public static string privateNs(const SemaModule m) {
+        string ns = SemaBuilder.symbolNs(m)
+        if m == null {
+            return ns
+        }
+        ASTModule am = m.getAST()
+        if am == null {
+            return ns
+        }
+        if am.getNameSpace() == null {
+            return ns
+        }
+        string r = str.concat(ns, SemaBuilder.fileTag(am))
+        return r
+    }
+
+    // fileBaseName — a path without its directories: `src/app/b.fly` → `b.fly`.
+    public static string fileBaseName(const string path) {
         int start = 0
         int k = 0
         int n = str.len(path)
@@ -215,9 +242,35 @@ public class SemaBuilder {
             k = k + 1
         }
         string base = str.substring(path, start, n)
+        return base
+    }
+
+    // fileTag — `__f_` + the base name of a module's file, without `.fly` or
+    // `.fly.h`, in a symbol-safe spelling: a header gets the tag of the source it
+    // describes. A header that carries its namespace in its name (`a.p.fly.h`,
+    // written when two files of a build are both called `p.fly`,
+    // fly-lang/fly#266) drops it again. (A source file literally named
+    // `<its namespace>.x.fly` is the one case the two would disagree.)
+    public static string fileTag(const ASTModule am) {
+        string base = SemaBuilder.fileBaseName(am.getName())
         if str.endsWith(base, ".fly.h") {
             string b1 = str.substring(base, 0, str.len(base) - 6)
             base = b1
+            ASTNameSpace hns = am.getNameSpace()
+            if hns != null {
+                string dotted = ""
+                List<ASTName> hn = hns.getNames()
+                int j = 0
+                while j < hn.size() {
+                    string part = str.concat(dotted, str.concat(hn.get(j).getName(), "."))
+                    dotted = part
+                    j = j + 1
+                }
+                if str.startsWith(base, dotted) && str.len(base) > str.len(dotted) {
+                    string b3 = str.substring(base, str.len(dotted), str.len(base))
+                    base = b3
+                }
+            }
         } elsif str.endsWith(base, ".fly") {
             string b2 = str.substring(base, 0, str.len(base) - 4)
             base = b2
@@ -261,9 +314,24 @@ public class SemaBuilder {
         return r
     }
 
-    // classSymbolNs — symbolNs of the module that declares `cls`.
+    // classSymbolNs — symbolNs of the module that declares `cls`, with the file
+    // when the class is private to it (privateNs).
     public static string classSymbolNs(const SemaClassType cls) {
+        if cls.getVisibility() == SemaVisibilityKind.PRIVATE {
+            string p = SemaBuilder.privateNs(cls.getModule())
+            return p
+        }
         string r = SemaBuilder.symbolNs(cls.getModule())
+        return r
+    }
+
+    // enumSymbolNs — the same for an enum.
+    public static string enumSymbolNs(const SemaEnumType en) {
+        if en.getVisibility() == SemaVisibilityKind.PRIVATE {
+            string p = SemaBuilder.privateNs(en.getModule())
+            return p
+        }
+        string r = SemaBuilder.symbolNs(en.getModule())
         return r
     }
 

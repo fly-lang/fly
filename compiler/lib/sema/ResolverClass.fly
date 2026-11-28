@@ -52,7 +52,8 @@ public class ResolverClass {
 
         Symbol sym = new Symbol(node.getName(), SymbolKind.CLASS, cls)
         sym.setTypeRef(cls)
-        r.declareType(sym, node.getLoc())   // file + namespace, reports a duplicate
+        // file + namespace (the file alone when private), reports a duplicate
+        r.declareType(sym, node.getLoc(), cls.getVisibility() == SemaVisibilityKind.PRIVATE)
 
         Registry reg = r.getReg()
         reg.addClass(cls)
@@ -789,7 +790,7 @@ public class ResolverClass {
         r.exitScope()
         Symbol sym = new Symbol(node.getName(), SymbolKind.ENUM, en)
         sym.setTypeRef(en)
-        r.declareType(sym, node.getLoc())   // file + namespace, reports a duplicate
+        r.declareType(sym, node.getLoc(), en.getVisibility() == SemaVisibilityKind.PRIVATE)
         r.setCurrentEnum(null)
     }
 

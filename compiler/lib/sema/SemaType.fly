@@ -4,7 +4,6 @@ import fly.compiler.sema.SemaKind
 import fly.compiler.sema.SemaNode
 import fly.compiler.sema.SemaClassType
 import fly.compiler.sema.SemaEnumType
-import fly.compiler.sema.SemaModule
 import fly.compiler.sema.SemaBuilder
 import fly.compiler.sema.semaIntRank
 import fly.compiler.sema.semaFloatRank
@@ -161,23 +160,19 @@ public class SemaType : SemaNode {
     }
 
     // home — where a class or an enum type is declared (SemaBuilder.symbolNs of
-    // its module), "" for every other type.
+    // its module, with the file for a type private to it), "" for every other type.
     public string home() {
-        SemaModule m = null
         SemaClassType c = this.asClass()
         if c != null {
-            m = c.getModule()
-        } else {
-            SemaEnumType e = this.asEnum()
-            if e != null {
-                m = e.getModule()
-            }
+            string rc = SemaBuilder.classSymbolNs(c)
+            return rc
         }
-        if m == null {
-            return ""
+        SemaEnumType e = this.asEnum()
+        if e != null {
+            string re = SemaBuilder.enumSymbolNs(e)
+            return re
         }
-        string r = SemaBuilder.symbolNs(m)
-        return r
+        return ""
     }
 
     public string str() {

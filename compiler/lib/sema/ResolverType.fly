@@ -71,6 +71,24 @@ public class ResolverType {
             } else {
                 sym = reg.LookupNamedType(last.getName(), r.getCurrentScope())
             }
+            // the file's own namespace, written out: its private types too
+            SemaNameSpace qns = null
+            if names.size() > 1 {
+                qns = ResolverType.prefixNameSpace(r, names)
+                SemaModule own = r.getCurrentModule()
+                if sym == null && own != null && qns != null {
+                    if qns == own.getNameSpace() {
+                        sym = reg.LookupNamedType(last.getName(), own.getSymbols())
+                    }
+                }
+            }
+            if sym == null && (names.size() == 1 || qns != null) {
+                // a private type of another file: say that, not "unknown type"
+                if r.reportPrivate(node.getLoc(), last.getName(), true, qns) {
+                    r.setCurrentType(null)
+                    return
+                }
+            }
             if sym != null {
                 t = sym.getTypeRef()
             }
@@ -135,6 +153,28 @@ public class ResolverType {
         ASTName last = names.get(names.size() - 1)
         SymbolTable nst = ns.getSymbols()
         return firstOf(nst.lookup(last.getName()))
+    }
+
+    // prefixNameSpace — the namespace a dotted type name is qualified with: the
+    // names before the last, as a full path or through an import
+    // (ResolverCall.expandNsPath). Null when they name no namespace.
+    public static SemaNameSpace prefixNameSpace(const Resolver r, const List<ASTName> names) {
+        List<string> prefix = new List<string>()
+        int i = 0
+        while i < names.size() - 1 {
+            ASTName n = names.get(i)
+            prefix.add(n.getName())
+            i = i + 1
+        }
+        Registry reg = r.getReg()
+        SemaNameSpace ns = reg.lookupNameSpaceByStrings(prefix)
+        if ns == null {
+            List<string> full = ResolverCall.expandNsPath(r, prefix)
+            if full != null {
+                ns = reg.lookupNameSpaceByStrings(full)
+            }
+        }
+        return ns
     }
 
     // pathType — the type a dotted path of an EXPRESSION names, as in

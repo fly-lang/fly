@@ -1,0 +1,6 @@
+namespace app
+
+void main() {
+    int x = h()
+    x = x + 1
+}

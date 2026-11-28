@@ -1,0 +1,10 @@
+namespace app
+
+private int h() {
+    return 1
+}
+
+void main() {
+    int x = h()
+    x = x + 1
+}

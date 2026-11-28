@@ -44,4 +44,31 @@ suite CodeGenFunctionSuite {
             assert.assertTrue(str.contains(ir, "define i32 @main(i32"), 23)
         }
     }
+
+    // A top-level `private` function or class of a namespace carries its file in
+    // its symbols (fly-lang/fly#265): another file of the namespace may declare
+    // one of the same name. What the whole namespace sees keeps the namespace alone.
+    void privateTest() {
+        case "private function and class: the file in the symbol": {
+            string ir = cgIR("
+                namespace app
+                private int hidden() { return 5 }
+                int open() { return hidden() }
+                private class P { public int v
+                    public int get() { return this.v }
+                }
+                void main() { P p = new P()
+                    int s = open() + p.get()
+                    delete p
+                    fail s
+                }
+            ")
+            assert.assertTrue(str.contains(ir, "define void @_F8app__f_t6hidden"), 31)
+            assert.assertTrue(str.contains(ir, "call void @_F8app__f_t6hidden"), 32)
+            assert.assertTrue(str.contains(ir, "define void @_F3app4open"), 33)
+            assert.assertTrue(str.contains(ir, "%app__f_t.P = type"), 34)
+            assert.assertTrue(str.contains(ir, "@vtable.app__f_t.P"), 35)
+            assert.assertTrue(str.contains(ir, "@P_F8app__f_t3get"), 36)
+        }
+    }
 }

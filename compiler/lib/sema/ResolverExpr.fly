@@ -58,7 +58,14 @@ public class ResolverExpr {
                 }
             }
         } else {
-            r.diagStr(node.getLoc(), DiagID.err_sema_unresolved_identifier, node.getName())
+            // `E.A`, `P.count`: a type private to another file says so
+            bool told = false
+            if node.getParent() == null {
+                told = r.reportPrivate(node.getLoc(), node.getName(), true, null)
+            }
+            if told == false {
+                r.diagStr(node.getLoc(), DiagID.err_sema_unresolved_identifier, node.getName())
+            }
         }
         r.setCurrentExpr(e)
     }

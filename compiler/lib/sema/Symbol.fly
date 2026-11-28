@@ -4,6 +4,7 @@ import fly.compiler.sema.SymbolKind
 import fly.compiler.sema.SemaNode
 import fly.compiler.sema.SemaType
 import fly.compiler.sema.SemaExpr
+import fly.compiler.sema.SemaModule
 import fly.compiler.basic.SourceLocation
 import fly.data.List
 
@@ -26,6 +27,7 @@ public class Symbol {
     bool used                   // a name lookup found it (the unused-variable warning)
     SourceLocation declLoc      // where a LOCAL_VAR was declared (its name), else null
     Symbol aliasOf              // `import ns.X as Y`: the symbol Y stands for, else null
+    SemaModule privateTo        // a top-level `private` function or type: its file, else null
 
     public Symbol(const string name, const SymbolKind kind, const SemaNode ref) {
         this.name = name
@@ -34,6 +36,17 @@ public class Symbol {
         this.used = false
         this.declLoc = null
         this.aliasOf = null
+        this.privateTo = null
+    }
+
+    // The file a top-level `private` symbol belongs to (fly-lang/fly#265): only
+    // that file's scope holds it. Null for every other symbol.
+    public SemaModule getPrivateTo() {
+        return this.privateTo
+    }
+
+    public void setPrivateTo(const SemaModule m) {
+        this.privateTo = m
     }
 
     // alias — `name` standing for `of` (`import geom.Circle as C`). Everything but

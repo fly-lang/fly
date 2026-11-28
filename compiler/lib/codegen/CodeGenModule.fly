@@ -1801,22 +1801,39 @@ public class CodeGenModule {
     // fnSymbolNs — the namespace in a function's or method's symbol: the one Sema
     // gave it, or for a file with no `namespace` that file's own
     // (SemaBuilder.symbolNs, fly-lang/fly#262): two such files may define the same
-    // function or class.
+    // function or class. A top-level `private` function, and the methods of a
+    // `private` class, carry their file too (SemaBuilder.privateNs,
+    // fly-lang/fly#265): two files of a namespace may each declare one.
     public string fnSymbolNs(const SemaFunctionBase fn) {
-        string ns = fn.getNamespaceName()
-        if str.isEmpty(ns) == false {
-            return ns
-        }
         SemaClassMethod cm = fn.asClassMethod()
         if cm != null {
             SemaClassType cls = cm.getClass()
             if cls != null {
-                string cns = SemaBuilder.classSymbolNs(cls)
+                if cls.getVisibility() == SemaVisibilityKind.PRIVATE {
+                    string pns = SemaBuilder.classSymbolNs(cls)
+                    return pns
+                }
+            }
+        }
+        SemaFunction f = fn.asFunction()
+        if f != null {
+            if f.getVisibility() == SemaVisibilityKind.PRIVATE {
+                string fpns = SemaBuilder.privateNs(f.getModule())
+                return fpns
+            }
+        }
+        string ns = fn.getNamespaceName()
+        if str.isEmpty(ns) == false {
+            return ns
+        }
+        if cm != null {
+            SemaClassType cls2 = cm.getClass()
+            if cls2 != null {
+                string cns = SemaBuilder.classSymbolNs(cls2)
                 return cns
             }
             return ""
         }
-        SemaFunction f = fn.asFunction()
         if f != null {
             string fns = SemaBuilder.symbolNs(f.getModule())
             return fns
@@ -3168,7 +3185,7 @@ public class CodeGenModule {
         LLVM llvm = this.cg.getLLVM()
         // the enum's namespace in the name: two enums of one name (two namespaces,
         // or two files without one, fly-lang/fly#262) must not share a table
-        string tq = str.concat(SemaBuilder.symbolNs(en.getModule()), str.concat(".", en.getName()))
+        string tq = str.concat(SemaBuilder.enumSymbolNs(en), str.concat(".", en.getName()))
         string tname = str.concat("enum.names.", tq)
         pointer existing
         llvm.getNamedGlobal(this.module, tname, existing)

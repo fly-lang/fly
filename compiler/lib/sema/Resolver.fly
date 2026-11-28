@@ -486,19 +486,31 @@ public class Resolver : ASTVisitor {
             same = new List<SemaFunctionBase>()
             this.seenSigs.put(key, same)
         }
+        // Two `private` functions of two files never meet: each is visible in
+        // its own file only (fly-lang/fly#265). A private one still clashes with
+        // a function of the namespace that its file sees under the same name.
         List<SemaType> pts = fb.getParamTypes()
+        bool priv = ff.getVisibility() == SemaVisibilityKind.PRIVATE
         SemaFunctionBase prev = null
         int i = 0
         while i < same.size() && prev == null {
             SemaFunctionBase other = same.get(i)
             if signaturesEqual(other.getParamTypes(), pts) {
-                prev = other
+                bool apart = false
+                SemaFunction of = other.asFunction()
+                if priv && of != null {
+                    if of.getVisibility() == SemaVisibilityKind.PRIVATE {
+                        apart = this.sameFile(other, fb) == false
+                    }
+                }
+                if apart == false {
+                    prev = other
+                }
             }
             i = i + 1
         }
-        if prev == null {
-            same.add(fb)
-        } else {
+        same.add(fb)
+        if prev != null {
             if this.sameFile(prev, fb) {
                 where = "this file"
             }
@@ -523,7 +535,10 @@ public class Resolver : ASTVisitor {
     // namespace, in this file or in another, is an error that points at both
     // definitions (fly-lang/fly#239); the default namespace is scoped to a file.
     // A header is skipped: it describes types that its source defines.
-    public void declareType(const Symbol sym, const SourceLocation loc) {
+    // A `private` type belongs to its file (fly-lang/fly#265): two files of a
+    // namespace may each declare one of the same name, but it still clashes with
+    // a type of that name the whole namespace sees.
+    public void declareType(const Symbol sym, const SourceLocation loc, const bool isPrivate) {
         sym.setDeclLoc(loc)
         string name = sym.getName()
         string where = "this file"
@@ -532,10 +547,13 @@ public class Resolver : ASTVisitor {
         bool named = ns != null && this.reg.isDefaultNameSpace(ns) == false
         if prev == null && named {
             prev = this.typeNamed(ns.getSymbols(), name)
+            if prev == null && isPrivate == false {
+                prev = this.privateNamed(ns, name, true, null)
+            }
             where = str.concat("namespace '", str.concat(ns.getName(), "'"))
         }
         bool _ok = this.currentScope.insert(sym)
-        this.registerInNamespace(sym)
+        this.publish(sym, isPrivate)
         if prev == null || this.currentModuleIsHeader {
             return
         }
@@ -577,6 +595,94 @@ public class Resolver : ASTVisitor {
             SymbolTable nst = ns.getSymbols()
             bool _ok = nst.insert(sym)
         }
+    }
+
+    // publish — make a top-level symbol visible beyond the scope of its file:
+    // to the whole namespace (registerInNamespace), or, when it is `private`, to
+    // no other file (fly-lang/fly#265). A private symbol is only noted on its
+    // namespace, with its file, for the duplicate check and for the diagnostic
+    // of a use from another file.
+    public void publish(const Symbol sym, const bool isPrivate) {
+        if isPrivate == false {
+            this.registerInNamespace(sym)
+            return
+        }
+        sym.setPrivateTo(this.currentModule)
+        SemaNameSpace ns = this.currentNameSpace
+        if ns != null && this.reg.isDefaultNameSpace(ns) == false {
+            ns.addPrivate(sym)
+        }
+    }
+
+    // privateNamed — a `private` symbol called `name` that a file of `ns` other
+    // than `except` declares: a type when wantType, else a function. Null if none.
+    public Symbol privateNamed(const SemaNameSpace ns, const string name, const bool wantType,
+            const SemaModule except) {
+        if ns == null {
+            return null
+        }
+        List<Symbol> privs = ns.getPrivates()
+        Symbol found = null
+        int i = 0
+        while i < privs.size() && found == null {
+            Symbol s = privs.get(i)
+            if str.equals(s.getName(), name) && s.getPrivateTo() != except {
+                bool isType = s.getKind() == SymbolKind.CLASS || s.getKind() == SymbolKind.ENUM
+                if isType == wantType {
+                    found = s
+                }
+            }
+            i = i + 1
+        }
+        return found
+    }
+
+    // privateElsewhere — the `private` function or type called `name` that the
+    // code being resolved could have meant but cannot reach: one that another
+    // file of its own namespace declares, or a file of a namespace it imports.
+    // `inNs`, when not null, is the namespace the name was qualified with.
+    public Symbol privateElsewhere(const string name, const bool wantType, const SemaNameSpace inNs) {
+        SemaModule m = this.currentModule
+        if inNs != null {
+            return this.privateNamed(inNs, name, wantType, m)
+        }
+        if m == null {
+            return null
+        }
+        Symbol found = this.privateNamed(m.getNameSpace(), name, wantType, m)
+        List<SemaImport> imps = m.getImports()
+        int i = 0
+        while i < imps.size() && found == null {
+            SemaImport imp = imps.get(i)
+            List<ASTName> names = imp.getNames()
+            SemaNameSpace target = this.reg.lookupNameSpaceByNames(names)
+            if target == null && names.size() > 1 {
+                // `import ns.name`: the namespace is the path without its last name
+                List<ASTName> head = new List<ASTName>()
+                int k = 0
+                while k < names.size() - 1 {
+                    head.add(names.get(k))
+                    k = k + 1
+                }
+                target = this.reg.lookupNameSpaceByNames(head)
+            }
+            found = this.privateNamed(target, name, wantType, m)
+            i = i + 1
+        }
+        return found
+    }
+
+    // reportPrivate — `name` at `loc` is a private function or type of another
+    // file: say so, and say which file. False when it is not (nothing reported).
+    public bool reportPrivate(const SourceLocation loc, const string name, const bool wantType,
+            const SemaNameSpace inNs) {
+        Symbol p = this.privateElsewhere(name, wantType, inNs)
+        if p == null {
+            return false
+        }
+        SemaModule pm = p.getPrivateTo()
+        this.diagStr2(loc, DiagID.err_sema_private_other_file, name, SemaBuilder.fileBaseName(pm.getName()))
+        return true
     }
 
     // ── diagnostics ───────────────────────────────────────────────────────────

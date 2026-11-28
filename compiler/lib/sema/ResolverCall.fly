@@ -241,6 +241,27 @@ public class ResolverCall {
                     }
                 }
             }
+            // a private function of another file: say that, not "no function"
+            if parentFailed == false && staticCls == null {
+                bool bare = parent == null && isNewKind(ck) == false && superCtor == false
+                SemaNameSpace qns = null
+                if nsPath != null {
+                    qns = r.getReg().lookupNameSpaceByStrings(nsPath)
+                }
+                if isNewKind(ck) {
+                    // `new P()` of a type private to another file
+                    List<ASTName> nq = node.getQualifier()
+                    SemaNameSpace nns = null
+                    if nq.size() > 0 {
+                        nns = ResolverType.prefixNameSpace(r, ResolverCall.newTypeNames(node))
+                    }
+                    if nq.size() == 0 || nns != null {
+                        parentFailed = r.reportPrivate(node.getLoc(), node.getName(), true, nns)
+                    }
+                } elsif bare || qns != null {
+                    parentFailed = r.reportPrivate(node.getLoc(), node.getName(), false, qns)
+                }
+            }
             if parentFailed == false {
                 r.diagStr(node.getLoc(), DiagID.err_sema_function_not_found, node.getName())
             }
@@ -369,6 +390,16 @@ public class ResolverCall {
             const List<SemaType> argTypes) {
         Registry reg = r.getReg()
         Symbol sym = reg.LookupFunctionInNamespace(nsPath, node.getName(), argTypes)
+        if sym == null {
+            // the file's own namespace, written out: its private functions too
+            SemaModule own = r.getCurrentModule()
+            if own != null {
+                SemaNameSpace qns = reg.lookupNameSpaceByStrings(nsPath)
+                if qns != null && qns == own.getNameSpace() {
+                    sym = reg.LookupFunction(node.getName(), argTypes, own.getSymbols())
+                }
+            }
+        }
         if sym == null && nsPath.size() > 1 {
             List<string> parentNs = new List<string>()
             int pi = 0
@@ -399,6 +430,32 @@ public class ResolverCall {
             return ResolverCall.resolveGenericCall(r, node, argTypes)
         }
         return ResolverCall.makeCall(node, sym)
+    }
+
+    // genericInScope — the generic function template called `name` that the scope
+    // being resolved holds (the file's own, or one its namespace or an import
+    // brought in), or null.
+    public static SemaFunction genericInScope(const Resolver r, const string name) {
+        SymbolTable sc = r.getCurrentScope()
+        if sc == null {
+            return null
+        }
+        List<Symbol> syms = sc.lookupInParents(name)
+        if syms == null {
+            return null
+        }
+        SemaFunction found = null
+        int i = 0
+        while i < syms.size() && found == null {
+            Symbol s = syms.get(i)
+            if ResolverCall.isGenericTemplate(s) {
+                SemaNode ref = s.getRef()
+                SemaFunctionBase fb = ref.asFunctionBase()
+                found = fb.asFunction()
+            }
+            i = i + 1
+        }
+        return found
     }
 
     // isGenericTemplate — the symbol is the generic TEMPLATE itself, not one of its
@@ -556,8 +613,17 @@ public class ResolverCall {
     // phase-C resolution + codegen (audit V4; mirrors the reference).
     public static SemaCall resolveGenericCall(const Resolver r, const ASTCall node, const List<SemaType> argTypes) {
         Registry reg = r.getReg()
-        SemaFunction tpl = reg.lookupGenericFn(node.getName())
+        // a template the caller's scope holds first: the file's own `private`
+        // one is found there, and only there (fly-lang/fly#265)
+        SemaFunction tpl = ResolverCall.genericInScope(r, node.getName())
         if tpl == null {
+            tpl = reg.lookupGenericFn(node.getName())
+        }
+        if tpl == null {
+            return null
+        }
+        if tpl.getVisibility() == SemaVisibilityKind.PRIVATE && tpl.getModule() != r.getCurrentModule() {
+            // private to another file: the caller reports it (Resolver.reportPrivate)
             return null
         }
 
@@ -886,6 +952,19 @@ public class ResolverCall {
         return op.getType()
     }
 
+    // newTypeNames — the dotted type name of `new a.b.C()`: its qualifier, then C.
+    public static List<ASTName> newTypeNames(const ASTCall node) {
+        List<ASTName> qual = node.getQualifier()
+        List<ASTName> names = new List<ASTName>()
+        int qi = 0
+        while qi < qual.size() {
+            names.add(qual.get(qi))
+            qi = qi + 1
+        }
+        names.add(new ASTName(node.getLoc(), node.getName()))
+        return names
+    }
+
     // resolveNew — `new C(args)`: resolve the class type then its matching ctor (the
     // call's type IS the class).
     public static SemaCall resolveNew(const Resolver r, const ASTCall node, const SymbolTable scope,
@@ -896,16 +975,18 @@ public class ResolverCall {
         if qual.size() > 0 {
             // `new probe.left.P()` by its namespace path, `new left.P()` through
             // the import of probe.left (fly-lang/fly#268)
-            List<ASTName> names = new List<ASTName>()
-            int qi = 0
-            while qi < qual.size() {
-                names.add(qual.get(qi))
-                qi = qi + 1
-            }
-            names.add(new ASTName(node.getLoc(), node.getName()))
+            List<ASTName> names = ResolverCall.newTypeNames(node)
             tsym = reg.LookupQualifiedType(names)
             if tsym == null {
                 tsym = ResolverType.importedType(r, names)
+            }
+            if tsym == null {
+                // the file's own namespace, written out: its private types too
+                SemaModule own = r.getCurrentModule()
+                SemaNameSpace qns = ResolverType.prefixNameSpace(r, names)
+                if own != null && qns != null && qns == own.getNameSpace() {
+                    tsym = reg.LookupNamedType(node.getName(), own.getSymbols())
+                }
             }
         } else {
             tsym = reg.LookupNamedType(node.getName(), scope)
