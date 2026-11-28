@@ -148,9 +148,9 @@ public class SemaBuilder {
         return attr
     }
 
-    // classNsFlat — the class's module namespace flattened with '_' (fly.os.io →
-    // "fly_os_io"), mirroring Resolver.currentNsFlat. Methods must carry it for
-    // mangling: header-class methods/ctors otherwise mangle with an empty
+    // classNsFlat — the namespace of the class's module as the symbols spell it
+    // (moduleNsFlat: `fly.os.io`), "" when it declares none. Methods must carry
+    // it for mangling: header-class methods/ctors otherwise mangle with an empty
     // namespace and never match the archive symbols (audit V4 fase 2).
     public static string classNsFlat(const SemaClassType cls) {
         SemaModule m = cls.getModule()
@@ -161,37 +161,27 @@ public class SemaBuilder {
         if am == null {
             return ""
         }
-        ASTNameSpace ns = am.getNameSpace()
-        if ns == null {
-            return ""
-        }
-        // join ALL the path segments with '_' (SemaNameSpace.getName() is only
-        // the LAST segment — "io", not "fly_os_io")
-        List<ASTName> names = ns.getNames()
-        string r = ""
-        int i = 0
-        while i < names.size() {
-            if i == 0 {
-                r = names.get(i).getName()
-            } else {
-                string t = str.concat(r, "_")
-                r = str.concat(t, names.get(i).getName())
-            }
-            i = i + 1
-        }
+        string r = SemaBuilder.moduleNsFlat(am)
         return r
     }
 
     // symbolNs — the namespace part of the symbols generated for what module `m`
-    // declares: its `namespace` flattened with '_' (classNsFlat's rule), or, for a
-    // file with no `namespace`, `__f_` + the file's base name (`ASuite.fly` →
-    // `__f_ASuite`, a header `x.fly.h` the same as its `x.fly`). Those files are
-    // one namespace for the resolver, the default one (fly-lang/fly#278), but
-    // it has no name to put in a symbol, and each file may declare its own
-    // `private` class or function: with an empty namespace two files declaring
-    // the same one shared one vtable, one release helper, one initializer
-    // (fly-lang/fly#262). Only symbol names: diagnostics, the trace and the
-    // end-of-main report keep showing the bare name.
+    // declares: its `namespace` as written, the segments joined with '.'
+    // (moduleNsFlat), or, for a file with no `namespace`, the tag of the file
+    // (fileTag: `ASuite.fly` → `..f_ASuite`, a header `x.fly.h` the same as its
+    // `x.fly`). Those files are one namespace for the resolver, the default one
+    // (fly-lang/fly#278), but it has no name to put in a symbol, and each file
+    // may declare its own `private` class or function: with an empty namespace
+    // two files declaring the same one shared one vtable, one release helper,
+    // one initializer (fly-lang/fly#262). Only symbol names: diagnostics, the
+    // trace and the end-of-main report keep showing the bare name.
+    //
+    // The spelling tells two namespaces apart whatever they are called
+    // (fly-lang/fly#283): a '.' cannot be part of a segment, and a file tag
+    // starts after an empty segment (`..`), which no namespace has. Up to 0.15
+    // the segments were joined with '_', a character they may contain:
+    // `a.b_c` and `a_b.c` were both `a_b_c`, and `app._f_p` was the tag of
+    // `p.fly` in namespace app.
     public static string symbolNs(const SemaModule m) {
         if m == null {
             return ""
@@ -210,7 +200,7 @@ public class SemaBuilder {
 
     // privateNs — the namespace part of the symbols of a top-level `private`
     // function or type of module `m` (fly-lang/fly#265): symbolNs plus the file,
-    // `app` + `__f_b` for `b.fly` of namespace app. Two files of a namespace may
+    // `app` + `..f_b` for `b.fly` of namespace app. Two files of a namespace may
     // each declare a private `helper` or a private `class P`; with the
     // namespace alone they would share one symbol. A file with no `namespace`
     // already has its file in symbolNs.
@@ -246,14 +236,15 @@ public class SemaBuilder {
         return base
     }
 
-    // fileTag — `__f_` + the base name of a module's file, without `.fly` or
+    // fileTag — `..f_` + the base name of a module's file, without `.fly` or
     // `.fly.h`, in a symbol-safe spelling: a header gets the tag of the source it
-    // describes. A header that carries its namespace in its name (`a.p.fly.h`,
-    // written when two files of a build are both called `p.fly`,
-    // fly-lang/fly#266) drops it again. (A source file literally named
-    // `<its namespace>.x.fly` is the one case the two would disagree.)
-    // Source files of one namespace that would share this tag carry the path
-    // that tells them apart instead (FileTags.assign, fly-lang/fly#280).
+    // describes. The two dots are an empty namespace segment: what follows them
+    // is a file, never a namespace (fly-lang/fly#283). A header that carries its
+    // namespace in its name (`a.p.fly.h`, written when two files of a build are
+    // both called `p.fly`, fly-lang/fly#266) drops it again. (A source file
+    // literally named `<its namespace>.x.fly` is the one case the two would
+    // disagree.) Source files of one namespace that would share this tag carry
+    // the path that tells them apart instead (FileTags.assign, fly-lang/fly#280).
     public static string fileTag(const ASTModule am) {
         string own = am.getFileTag()
         if str.isEmpty(own) == false {
@@ -283,7 +274,7 @@ public class SemaBuilder {
             base = b2
         }
         // a symbol-safe spelling: letters, digits and '_' kept, anything else '_'
-        string r = "__f_"
+        string r = "..f_"
         int i = 0
         int bl = str.len(base)
         while i < bl {
@@ -300,7 +291,10 @@ public class SemaBuilder {
         return r
     }
 
-    // moduleNsFlat — a module's declared namespace flattened with '_' ("" when none).
+    // moduleNsFlat — a module's declared namespace as one string, the segments
+    // joined with '.' as they are written (`fly.os.io`), "" when none. The one
+    // place that spells a namespace for the symbols and for what Sema keys by
+    // namespace (fly-lang/fly#283).
     public static string moduleNsFlat(const ASTModule am) {
         ASTNameSpace ns = am.getNameSpace()
         if ns == null {
@@ -313,7 +307,7 @@ public class SemaBuilder {
             if i == 0 {
                 r = names.get(i).getName()
             } else {
-                string t = str.concat(r, "_")
+                string t = str.concat(r, ".")
                 r = str.concat(t, names.get(i).getName())
             }
             i = i + 1

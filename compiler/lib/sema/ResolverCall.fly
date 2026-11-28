@@ -679,10 +679,10 @@ public class ResolverCall {
         // turned into inline IR by CodeGenIntrinsics (CodeGenCall dispatches on the
         // same namespace names). For them a missing body is the normal shape.
         bool lowered = false
-        if str.equals(tpl.getNamespaceName(), "fly_llvm") {
+        if str.equals(tpl.getNamespaceName(), "fly.llvm") {
             lowered = true
         }
-        if str.equals(tpl.getNamespaceName(), "fly_runtime") {
+        if str.equals(tpl.getNamespaceName(), "fly.runtime") {
             lowered = true
         }
         ASTFunction tast = tpl.getAST()
@@ -752,9 +752,9 @@ public class ResolverCall {
             return
         }
         string target = ""
-        if str.equals(fn.getNamespaceName(), "fly_llvm") {
+        if str.equals(fn.getNamespaceName(), "fly.llvm") {
             target = "fly.llvm."
-        } elsif str.equals(fn.getNamespaceName(), "fly_runtime") {
+        } elsif str.equals(fn.getNamespaceName(), "fly.runtime") {
             target = "fly.runtime."
         } else {
             return
@@ -763,7 +763,7 @@ public class ResolverCall {
             return
         }
         string cur = r.currentNsFlat()
-        if str.equals(cur, "fly") || str.startsWith(cur, "fly_") {
+        if str.equals(cur, "fly") || str.startsWith(cur, "fly.") {
             return
         }
         r.diagStr(node.getLoc(), DiagID.err_sema_privileged_call, str.concat(target, fn.getName()))
@@ -1043,7 +1043,7 @@ public class ResolverCall {
             return null
         }
         // Header STRUCTS are plain stack objects (alloca + zero); header CLASSES
-        // follow the reference protocol in codegen (malloc + <Id>.init_ctor from
+        // follow the reference protocol in codegen (malloc + <ns>.<Class>.init_ctor from
         // the archive + mangled ctor) — both constructible now (audit V4 fase 2).
         SymbolTable cscope = cls.getSymbols()
         Symbol csym = reg.LookupFunction(ctorName, argTypes, cscope)

@@ -18,6 +18,12 @@
 # and message, so a mismatch names the clause of the convention that broke
 # instead of just crashing.
 #
+# The probes declare a namespace of ONE segment. From 0.16 a symbol spells its
+# namespace with the dots it is written with (`_F5a.b.c...`, fly-lang/fly#283);
+# the 0.15.2 seed joined the segments with '_', so the two sides agree on the
+# symbols of a namespace only when it has one segment. The calling convention
+# is what this guard is about, and it does not depend on the names.
+#
 # STAGE selects the self-host under test (default 2, the compiler that ships);
 # the seed side is always build/stage0, which is what built the shipped std.
 # -----------------------------------------------------------------------------

@@ -29,8 +29,8 @@ suite FileTagsSuite {
             mods.add(parsed("namespace app", "src/a/p.fly"))
             mods.add(parsed("namespace app", "src/b/q.fly"))
             FileTags.assign(mods)
-            assert.assertStr(SemaBuilder.fileTag(mods.get(0)), "__f_p", 1)
-            assert.assertStr(SemaBuilder.fileTag(mods.get(1)), "__f_q", 2)
+            assert.assertStr(SemaBuilder.fileTag(mods.get(0)), "..f_p", 1)
+            assert.assertStr(SemaBuilder.fileTag(mods.get(1)), "..f_q", 2)
             assert.assertStr(SemaBuilder.privateNs(null), "", 3)
         }
         case "one base name in two directories of a namespace: the path": {
@@ -39,25 +39,25 @@ suite FileTagsSuite {
             mods.add(parsed("namespace app", "src/b/p.fly"))
             mods.add(parsed("namespace app", "src/main.fly"))
             FileTags.assign(mods)
-            assert.assertStr(SemaBuilder.fileTag(mods.get(0)), "__d_a_2fp", 10)
-            assert.assertStr(SemaBuilder.fileTag(mods.get(1)), "__d_b_2fp", 11)
-            assert.assertStr(SemaBuilder.fileTag(mods.get(2)), "__f_main", 12)
+            assert.assertStr(SemaBuilder.fileTag(mods.get(0)), "..d_a_2fp", 10)
+            assert.assertStr(SemaBuilder.fileTag(mods.get(1)), "..d_b_2fp", 11)
+            assert.assertStr(SemaBuilder.fileTag(mods.get(2)), "..f_main", 12)
         }
         case "the same in the default namespace": {
             List<ASTModule> mods = new List<ASTModule>()
             mods.add(parsed("", "src/a/p.fly"))
             mods.add(parsed("", "src/b/p.fly"))
             FileTags.assign(mods)
-            assert.assertStr(SemaBuilder.fileTag(mods.get(0)), "__d_a_2fp", 20)
-            assert.assertStr(SemaBuilder.fileTag(mods.get(1)), "__d_b_2fp", 21)
+            assert.assertStr(SemaBuilder.fileTag(mods.get(0)), "..d_a_2fp", 20)
+            assert.assertStr(SemaBuilder.fileTag(mods.get(1)), "..d_b_2fp", 21)
         }
         case "one base name in two namespaces is no clash": {
             List<ASTModule> mods = new List<ASTModule>()
             mods.add(parsed("namespace a", "src/a/p.fly"))
             mods.add(parsed("namespace b", "src/b/p.fly"))
             FileTags.assign(mods)
-            assert.assertStr(SemaBuilder.fileTag(mods.get(0)), "__f_p", 30)
-            assert.assertStr(SemaBuilder.fileTag(mods.get(1)), "__f_p", 31)
+            assert.assertStr(SemaBuilder.fileTag(mods.get(0)), "..f_p", 30)
+            assert.assertStr(SemaBuilder.fileTag(mods.get(1)), "..f_p", 31)
         }
         case "the tag does not depend on where the sources are": {
             List<ASTModule> here = new List<ASTModule>()
@@ -68,10 +68,10 @@ suite FileTagsSuite {
             there.add(parsed("namespace app", "/home/x/proj/src/a/p.fly"))
             there.add(parsed("namespace app", "/home/x/proj/src/b/p.fly"))
             FileTags.assign(there)
-            assert.assertStr(SemaBuilder.fileTag(here.get(0)), "__d_a_2fp", 40)
-            assert.assertStr(SemaBuilder.fileTag(here.get(1)), "__d_b_2fp", 41)
-            assert.assertStr(SemaBuilder.fileTag(there.get(0)), "__d_a_2fp", 42)
-            assert.assertStr(SemaBuilder.fileTag(there.get(1)), "__d_b_2fp", 43)
+            assert.assertStr(SemaBuilder.fileTag(here.get(0)), "..d_a_2fp", 40)
+            assert.assertStr(SemaBuilder.fileTag(here.get(1)), "..d_b_2fp", 41)
+            assert.assertStr(SemaBuilder.fileTag(there.get(0)), "..d_a_2fp", 42)
+            assert.assertStr(SemaBuilder.fileTag(there.get(1)), "..d_b_2fp", 43)
         }
         case "only the directories that differ enter the tag": {
             List<ASTModule> mods = new List<ASTModule>()
@@ -79,17 +79,17 @@ suite FileTagsSuite {
             mods.add(parsed("namespace app", "src/x/ac/p.fly"))
             mods.add(parsed("namespace app", "src/x/ac/deep/p.fly"))
             FileTags.assign(mods)
-            assert.assertStr(SemaBuilder.fileTag(mods.get(0)), "__d_ab_2fp", 50)
-            assert.assertStr(SemaBuilder.fileTag(mods.get(1)), "__d_ac_2fp", 51)
-            assert.assertStr(SemaBuilder.fileTag(mods.get(2)), "__d_ac_2fdeep_2fp", 52)
+            assert.assertStr(SemaBuilder.fileTag(mods.get(0)), "..d_ab_2fp", 50)
+            assert.assertStr(SemaBuilder.fileTag(mods.get(1)), "..d_ac_2fp", 51)
+            assert.assertStr(SemaBuilder.fileTag(mods.get(2)), "..d_ac_2fdeep_2fp", 52)
         }
         case "two names that spell one base-name tag are told apart": {
             List<ASTModule> mods = new List<ASTModule>()
             mods.add(parsed("namespace app", "src/a-b.fly"))
             mods.add(parsed("namespace app", "src/a_b.fly"))
             FileTags.assign(mods)
-            assert.assertStr(SemaBuilder.fileTag(mods.get(0)), "__d_a_2db", 60)
-            assert.assertStr(SemaBuilder.fileTag(mods.get(1)), "__d_a_5fb", 61)
+            assert.assertStr(SemaBuilder.fileTag(mods.get(0)), "..d_a_2db", 60)
+            assert.assertStr(SemaBuilder.fileTag(mods.get(1)), "..d_a_5fb", 61)
         }
         case "a header keeps the base name of the source it describes": {
             List<ASTModule> mods = new List<ASTModule>()
@@ -98,8 +98,8 @@ suite FileTagsSuite {
             mods.add(h)
             mods.add(parsed("namespace app", "src/p.fly"))
             FileTags.assign(mods)
-            assert.assertStr(SemaBuilder.fileTag(mods.get(0)), "__f_p", 70)
-            assert.assertStr(SemaBuilder.fileTag(mods.get(1)), "__f_p", 71)
+            assert.assertStr(SemaBuilder.fileTag(mods.get(0)), "..f_p", 70)
+            assert.assertStr(SemaBuilder.fileTag(mods.get(1)), "..f_p", 71)
         }
         case "a second assign starts over": {
             List<ASTModule> mods = new List<ASTModule>()
@@ -107,11 +107,11 @@ suite FileTagsSuite {
             mods.add(a)
             mods.add(parsed("namespace app", "src/b/p.fly"))
             FileTags.assign(mods)
-            assert.assertStr(SemaBuilder.fileTag(a), "__d_a_2fp", 80)
+            assert.assertStr(SemaBuilder.fileTag(a), "..d_a_2fp", 80)
             List<ASTModule> alone = new List<ASTModule>()
             alone.add(a)
             FileTags.assign(alone)
-            assert.assertStr(SemaBuilder.fileTag(a), "__f_p", 81)
+            assert.assertStr(SemaBuilder.fileTag(a), "..f_p", 81)
         }
     }
 

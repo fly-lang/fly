@@ -1,0 +1,9 @@
+namespace app
+
+private int helper() {
+    return 1
+}
+
+public int viaP() {
+    return helper()
+}

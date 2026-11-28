@@ -252,9 +252,9 @@ public class Resolver : ASTVisitor {
         return this.currentModuleIsHeader
     }
 
-    // currentNsFlat — the current module's namespace flattened with '_' (fly.os.io →
-    // "fly_os_io"), for function mangling (matches the reference CodeGenHelper::FlattenNS
-    // so std symbols resolve against fly_std_lib.a). Empty for the default namespace.
+    // currentNsFlat — the current module's namespace as the symbols spell it
+    // (SemaBuilder.moduleNsFlat: `fly.os.io`), for function mangling. Empty for
+    // the default namespace.
     public string currentNsFlat() {
         SemaModule m = this.currentModule
         if m == null {
@@ -264,22 +264,7 @@ public class Resolver : ASTVisitor {
         if am == null {
             return ""
         }
-        ASTNameSpace ns = am.getNameSpace()
-        if ns == null {
-            return ""
-        }
-        List<ASTName> names = ns.getNames()
-        string r = ""
-        int i = 0
-        while i < names.size() {
-            if i == 0 {
-                r = names.get(i).getName()
-            } else {
-                string t = str.concat(r, "_")
-                r = str.concat(t, names.get(i).getName())
-            }
-            i = i + 1
-        }
+        string r = SemaBuilder.moduleNsFlat(am)
         return r
     }
     public SymbolTable getCurrentScope() {

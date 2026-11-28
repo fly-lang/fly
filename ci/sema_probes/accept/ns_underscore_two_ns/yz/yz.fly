@@ -1,0 +1,14 @@
+namespace y.z
+
+public class P {
+    public int tag = 44
+    public int more = 5
+
+    public int get() {
+        return this.tag
+    }
+}
+
+public P make() {
+    return new P()
+}

@@ -32,9 +32,9 @@ public class CodeGenBridge {
 
     public CodeGenBridge() { }
 
-    // isCLangClass — is `cls` fly.bridge.CLang? Name + FLAT full-namespace check
+    // isCLangClass — is `cls` fly.bridge.CLang? Name + full-namespace check
     // (SemaNameSpace nodes hold only the leaf segment; classNsFlat rebuilds the
-    // dotted path flattened with '_'). No downcasts, no new virtuals.
+    // dotted path). No downcasts, no new virtuals.
     public static bool isCLangClass(const SemaClassType cls) {
         if cls == null {
             return false
@@ -42,7 +42,7 @@ public class CodeGenBridge {
         if str.equals(cls.getName(), "CLang") == false {
             return false
         }
-        return str.equals(SemaBuilder.classNsFlat(cls), "fly_bridge")
+        return str.equals(SemaBuilder.classNsFlat(cls), "fly.bridge")
     }
 
     // isBridgeCall — `<CLang instance>.call(…)`: intercept instead of dispatching

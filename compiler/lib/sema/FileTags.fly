@@ -12,7 +12,7 @@ import fly.str
 // A top-level `private` function or type belongs to its file, and so does
 // everything a file with no `namespace` declares: their symbols carry the file
 // next to the namespace (SemaBuilder.privateNs, symbolNs). The tag is the file's
-// base name (`__f_p` for `p.fly`), which does not identify the file: `a/p.fly`
+// base name (`..f_p` for `p.fly`), which does not identify the file: `a/p.fly`
 // and `b/p.fly` of one namespace, each with its own `private int helper()`,
 // emitted one symbol twice, and their private classes shared one type identity,
 // one release helper, one initializer (fly-lang/fly#280).
@@ -20,8 +20,8 @@ import fly.str
 // assign() runs before the modules are resolved. The source files of one
 // namespace that would get the same tag take instead the path that tells them
 // apart: the part below the directory they have in common, without `.fly`,
-// spelled so that two paths never give one tag (`__d_a_2fp` for `a/p.fly`,
-// `__d_b_2fp` for `b/p.fly`). Every other file keeps its base name, so a tag
+// spelled so that two paths never give one tag (`..d_a_2fp` for `a/p.fly`,
+// `..d_b_2fp` for `b/p.fly`). Every other file keeps its base name, so a tag
 // changes only for the files that share one. A header never takes part: its
 // symbols were emitted by the build of its library, under the base name.
 // ─────────────────────────────────────────────────────────────────────────────
@@ -85,7 +85,7 @@ public class FileTags {
                 rel = cut
             }
             ASTModule m = mods.get(at)
-            m.setFileTag(str.concat("__d_", FileTags.encode(rel)))
+            m.setFileTag(str.concat("..d_", FileTags.encode(rel)))
             k = k + 1
         }
     }

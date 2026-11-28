@@ -39,8 +39,8 @@ suite CodeGenFunctionSuite {
                     fail s
                 }
             ")
-            assert.assertTrue(str.contains(ir, "call void @_F5__f_t3add"), 21)
-            assert.assertTrue(str.contains(ir, "call void @_F5__f_t4fact"), 22)  // recursion
+            assert.assertTrue(str.contains(ir, "call void @_F5..f_t3add"), 21)
+            assert.assertTrue(str.contains(ir, "call void @_F5..f_t4fact"), 22)  // recursion
             assert.assertTrue(str.contains(ir, "define i32 @main(i32"), 23)
         }
     }
@@ -63,12 +63,12 @@ suite CodeGenFunctionSuite {
                     fail s
                 }
             ")
-            assert.assertTrue(str.contains(ir, "define void @_F8app__f_t6hidden"), 31)
-            assert.assertTrue(str.contains(ir, "call void @_F8app__f_t6hidden"), 32)
+            assert.assertTrue(str.contains(ir, "define void @_F8app..f_t6hidden"), 31)
+            assert.assertTrue(str.contains(ir, "call void @_F8app..f_t6hidden"), 32)
             assert.assertTrue(str.contains(ir, "define void @_F3app4open"), 33)
-            assert.assertTrue(str.contains(ir, "%app__f_t.P = type"), 34)
-            assert.assertTrue(str.contains(ir, "@vtable.app__f_t.P"), 35)
-            assert.assertTrue(str.contains(ir, "@P_F8app__f_t3get"), 36)
+            assert.assertTrue(str.contains(ir, "%app..f_t.P = type"), 34)
+            assert.assertTrue(str.contains(ir, "@vtable.app..f_t.P"), 35)
+            assert.assertTrue(str.contains(ir, "@P_F8app..f_t3get"), 36)
         }
     }
 }

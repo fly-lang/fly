@@ -112,28 +112,21 @@ public class CodeGenClass {
         return cgm.getTypes().lowerType(t)
     }
 
-    // refClassId — the reference codegen's class Id (`io.FileWriter`): LAST
-    // namespace segment + "." + class name. Used to reference archive-defined
-    // helpers like `<Id>.init_ctor` for header classes.
-    public static string refClassId(const SemaClassType cls) {
-        SemaModule mod = cls.getModule()
-        string leaf = ""
-        if mod != null {
-            SemaNameSpace ns = mod.getNameSpace()
-            if ns != null {
-                leaf = ns.getName()
-            }
+    // initCtorName — the symbol of a class's `init_ctor` routine:
+    // `<ns>.<Class>.init_ctor`, with the full namespace like every per-class
+    // symbol (structName; up to 0.15 the last segment alone, fly-lang/fly#283).
+    // A program creating a header class calls the one its archive defines.
+    // The name starts with the namespace, and LLVM keeps the function names
+    // that start with `llvm.` for its intrinsics: a class of `namespace llvm.x`
+    // (the compiler's own `llvm.api.LLVM`) gets a '.' in front, an empty
+    // segment no namespace can spell.
+    public static string initCtorName(const SemaClassType cls) {
+        string r = str.concat(structName(cls), ".init_ctor")
+        if str.startsWith(r, "llvm.") {
+            string guarded = str.concat(".", r)
+            return guarded
         }
-        string nsn = defaultNsFor(cls, leaf)
-        int dot = str.lastIndexOf(nsn, ".")
-        if dot >= 0 {
-            int L = str.len(nsn)
-            string seg = str.substring(nsn, dot + 1, L)
-            string a = str.concat(seg, ".")
-            return str.concat(a, className(cls))
-        }
-        string b2 = str.concat(nsn, ".")
-        return str.concat(b2, className(cls))
+        return r
     }
 
     // declareMethod — LLVM signature `void (errPtr, this, params…)` (params already
@@ -181,8 +174,8 @@ public class CodeGenClass {
     // (HeaderGen: `= 0`), so code creating a header type calls the archive's
     // routine; an archive built by an older release has no marks and no calls.
 
-    // fieldInitName — the routine's symbol: the FULL namespace (fly_os_io), as a
-    // last segment alone could name two types the same.
+    // fieldInitName — the routine's symbol: the full namespace (`fly.os.io`), as
+    // a last segment alone could name two types the same.
     public static string fieldInitName(const SemaClassType cls) {
         string ns = SemaBuilder.classSymbolNs(cls)
         string a = str.concat("fieldinit.", ns)
@@ -472,17 +465,17 @@ public class CodeGenClass {
     }
 
     // buildVTable — emit `@vtable.<ns>.<Class> = constant [N x ptr] [null, m0, …]`.
-    // emitInitCtor — define `ptr <Id>.init_ctor(ptr obj)`: zero the instance then store
+    // emitInitCtor — define `ptr <ns>.<Class>.init_ctor(ptr obj)`: zero the instance then store
     // the vtable at slot 0, returning obj. The reference emits this per class; a program
     // constructing a HEADER class (a non-generic std class via its .fly.h stub) CALLS it
-    // (genNew), so fly_std_lib.a must DEFINE it — else `undefined symbol <Id>.init_ctor`.
+    // (genNew), so fly_std_lib.a must DEFINE it — else `undefined symbol <ns>.<Class>.init_ctor`.
     // LinkOnceODR (weak) so a program that also compiles the class doesn't collide.
     public static void emitInitCtor(const CodeGenModule cgm, const SemaClassType cls) {
         CodeGenLLVM cg = cgm.getCg()
         LLVM llvm = cg.getLLVM()
         pointer b = cgm.getBuilder()
         pointer ptrTy = cgm.getTypes().ptrType()
-        string icName = str.concat(refClassId(cls), ".init_ctor")
+        string icName = initCtorName(cls)
         List<pointer> ps = new List<pointer>()
         ps.add(ptrTy)
         pointer fty
@@ -981,8 +974,8 @@ public class CodeGenClass {
 
         if cls.isFromHeader() {
             // Header classes follow the reference protocol: the archive-defined
-            // `<Id>.init_ctor` wires the vtable and the field defaults.
-            string icName = str.concat(refClassId(cls), ".init_ctor")
+            // `<ns>.<Class>.init_ctor` wires the vtable and the field defaults.
+            string icName = initCtorName(cls)
             pointer icFn
             llvm.getNamedFunction(cgm.getModule(), icName, icFn)
             pointer ptrTy2 = cge.ptrType()
@@ -1083,7 +1076,7 @@ public class CodeGenClass {
         // no vtable store, and — for HEADER structs — no constructor call either
         // (the archive defines none; alloca+zero IS the reference behaviour).
         // HEADER classes follow the reference protocol instead: malloc +
-        // `<Id>.init_ctor(obj)` (archive-defined; wires the REFERENCE vtable and
+        // `<ns>.<Class>.init_ctor(obj)` (archive-defined; wires the REFERENCE vtable and
         // field defaults with the Itanium layout) + the mangled constructor.
         bool isStruct = cls.getClassKind() == SemaClassKind.STRUCT
         bool headerClass = false
@@ -1100,7 +1093,7 @@ public class CodeGenClass {
         }
 
         if headerClass {
-            string icName = str.concat(refClassId(cls), ".init_ctor")
+            string icName = initCtorName(cls)
             pointer icFn
             llvm.getNamedFunction(cgm.getModule(), icName, icFn)
             pointer ptrTy2 = cge.ptrType()
@@ -1931,42 +1924,17 @@ public class CodeGenClass {
         return cls.getName()
     }
 
+    // structName — `<ns>.<Class>`, what names a class in every symbol made for it
+    // (`vtable.`, `typeinfo.`, `.init_ctor`, the LLVM struct type): the namespace
+    // as SemaBuilder.classSymbolNs spells it, whole, with the file for a class
+    // private to its file or declared in a file with no `namespace`
+    // (fly-lang/fly#262, fly-lang/fly#265). Up to 0.15 it was the last segment
+    // alone: `a.z.P` and `b.z.P` were both `z.P`, one vtable symbol for two
+    // classes (fly-lang/fly#283).
     public static string structName(const SemaClassType cls) {
-        SemaModule mod = cls.getModule()
-        string leaf = ""
-        if mod != null {
-            SemaNameSpace ns = mod.getNameSpace()
-            if ns != null {
-                leaf = ns.getName()
-            }
-        }
-        string nsn = defaultNsFor(cls, leaf)
+        string nsn = SemaBuilder.classSymbolNs(cls)
         string a = str.concat(nsn, ".")
         return str.concat(a, className(cls))
-    }
-
-    // defaultNsFor — `nsn` (the last namespace segment), or for a class of a file
-    // with no `namespace` the tag of that file (SemaBuilder.symbolNs,
-    // fly-lang/fly#262): the default namespace has no name of its own. A class
-    // private to its file takes the file as well (fly-lang/fly#265).
-    public static string defaultNsFor(const SemaClassType cls, const string nsn) {
-        SemaModule mod = cls.getModule()
-        if mod == null {
-            return nsn
-        }
-        ASTModule am = mod.getAST()
-        if am == null {
-            return nsn
-        }
-        if am.getNameSpace() != null {
-            if cls.getVisibility() == SemaVisibilityKind.PRIVATE {
-                string pns = SemaBuilder.privateNs(mod)
-                return pns
-            }
-            return nsn
-        }
-        string fileNs = SemaBuilder.symbolNs(mod)
-        return fileNs
     }
 
     public static string vtableName(const SemaClassType cls) {
@@ -1975,8 +1943,8 @@ public class CodeGenClass {
     }
 
     // methodMangle — `<Class>` + the standard function mangling of the method
-    // (which already starts with `_F…`): `FileWriter_F9fly_os_io5write…`, exactly
-    // the reference's scheme, so header-class methods link against the archive.
+    // (which already starts with `_F…`): `FileWriter_F9fly.os.io5write…`, so
+    // header-class methods link against the archive.
     public static string methodMangle(const CodeGenModule cgm, const SemaClassType cls, const SemaClassMethod m) {
         string pfx = className(cls)
         string body = cgm.mangleMethod(m)

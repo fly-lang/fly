@@ -351,9 +351,7 @@ public class CodeGenModule {
         // STRUCTs have no vtable at all (reference ABI). SUITEs get a vtable too
         // (B018): the runner instantiates the suite and passes it as `this`, so
         // helper-method dispatch and field access need the real object layout.
-        // Their init_ctor stays SKIPPED: its NAME (`<lastNsSeg>.<Class>.init_ctor`)
-        // would collide with LLVM's reserved intrinsic namespace for a suite in a
-        // namespace ending in `.llvm` — the runner inlines the init instead
+        // Their init_ctor stays SKIPPED: the runner inlines the init instead
         // (memset + vtable store, the same sequence genNew emits).
         int cv = 0
         while cv < classes.size() {
@@ -362,7 +360,7 @@ public class CodeGenModule {
                 if cvc.getClassKind() != SemaClassKind.STRUCT {
                     CodeGenClass.buildVTable(this, cvc)
                     if cvc.getClassKind() != SemaClassKind.SUITE {
-                        // define <Id>.init_ctor so downstream header-class `new` can link it
+                        // define <ns>.<Class>.init_ctor so downstream header-class `new` can link it
                         CodeGenClass.emitInitCtor(this, cvc)
                     }
                 }
@@ -1658,7 +1656,7 @@ public class CodeGenModule {
     // FFI extern). These need an unmangled C-ABI entry emitted alongside the mangled
     // impl (see emitRuntimeCABIWrapper); empty-body externs lower to `call @name`.
     public bool isRuntimeCABIDef(const SemaFunctionBase fn) {
-        if str.equals(fn.getNamespaceName(), "fly_runtime") == false {
+        if str.equals(fn.getNamespaceName(), "fly.runtime") == false {
             return false
         }
         SemaBlockStmt body = fn.getBody()
@@ -1778,8 +1776,10 @@ public class CodeGenModule {
     }
 
     // mangle — `_F<nslen><ns><namelen><name>(_<paramcode>)*` (the synthetic out is
-    // a param, so it is encoded too). Mirrors the reference scheme closely enough to
-    // be unique per overload; declareFunction and the call site both mangle the same
+    // a param, so it is encoded too). `<ns>` is the namespace as written, with
+    // its dots (`_F8fly.math3sin_d_d`; fnSymbolNs): a '.' cannot be part of a
+    // segment, so two namespaces never spell one symbol (fly-lang/fly#283).
+    // declareFunction and the call site both mangle the same
     // node, so the symbol always matches. The Fly `main` is mangled like any other
     // function — the real C entry is the separate `@main` wrapper.
     public string mangle(const SemaFunctionBase fn) {
@@ -1787,10 +1787,7 @@ public class CodeGenModule {
         string ns = this.fnSymbolNs(fn)
         // Build via fresh temps then reassign (never `r = concat(r, …)` in one
         // statement — that self-reassignment corrupts the string). A non-empty
-        // namespace is `<len><ns>` exactly like the reference CodeGenHelper::Mangle, so
-        // a qualified std call resolves against the fly_std_lib.a symbol; the empty-ns
-        // case keeps the `0` length prefix (self-consistent; no archive symbol is
-        // namespace-less, so this never has to match the reference).
+        // namespace is `<len><ns>`; the empty-ns case keeps the `0` length prefix.
         string r1 = str.concat("_F", str.convert(str.len(ns)))
         string r2 = str.concat(r1, ns)
         string r3 = str.concat(r2, str.convert(str.len(nm)))
@@ -1849,9 +1846,8 @@ public class CodeGenModule {
     }
 
     // mangleMethod — like mangle but EXCLUDES the trailing synthetic out param:
-    // the reference does not mangle it for class METHODS (archive symbol
-    // `FileWriter_F9fly_os_io5write_CBuf_ul` for `long write(Buf, ulong)`), while
-    // free functions DO carry it (`_F8fly_math3sin_d_d`).
+    // class METHODS do not carry it (`FileWriter_F9fly.os.io5write_CBuf_ul` for
+    // `long write(Buf, ulong)`), while free functions DO (`_F8fly.math3sin_d_d`).
     public string mangleMethod(const SemaFunctionBase fn) {
         string nm = fn.getName()
         string ns = this.fnSymbolNs(fn)
