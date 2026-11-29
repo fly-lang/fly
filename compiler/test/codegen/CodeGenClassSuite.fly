@@ -42,6 +42,32 @@ suite CodeGenClassSuite {
             assert.assertTrue(str.contains(ir, "%..f_t.Point = type { ptr, i32, i32 }"), 11)
             assert.assertTrue(str.contains(ir, "@vtable...f_t.Point"), 12)
         }
+        // fly-lang/fly#294: the method table holds the methods a subclass can
+        // override - no constructor, no private method - which are the ones a
+        // library header lists. A private method is called directly.
+        case "no slot for a constructor or a private method": {
+            string ir = cgIR("
+                public class Point { int x
+                    public Point(int a) {
+                        this.x = a
+                    }
+                    private int twice() {
+                        return this.x * 2
+                    }
+                    public int sum() {
+                        return this.twice() + 1
+                    }
+                }
+                void main() { Point p = new Point(40)
+                    int s = p.sum()
+                    fail s
+                }
+            ")
+            // magic word, type info, release entry, itable directory, sum
+            assert.assertTrue(str.contains(ir, "@vtable...f_t.Point = constant [5 x ptr]"), 13)
+            assert.assertTrue(str.contains(ir, "ptr null, ptr @Point_F5..f_t3sum]"), 14)
+            assert.assertTrue(str.contains(ir, "call void @Point_F5..f_t5twice"), 15)
+        }
     }
 
     void newTest() {

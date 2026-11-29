@@ -1,0 +1,8 @@
+namespace probe.prog
+
+import probe.shapes
+
+void main() {
+    shapes.Only o = new shapes.Only()
+    delete o
+}

@@ -444,13 +444,48 @@ public class ResolverClass {
             SemaClassType b = bases.get(i)
             SemaClassMethod bm = b.LookupMethod(name)
             if bm != null {
-                List<SemaType> bp = bm.getParamTypes()
-                if ResolverClass.typesMatch(bp, ptypes) {
-                    meth.setOverridden(bm)
+                // a private method of a base is not overridden: the two are
+                // separate methods (CodeGenClass.takesSlot)
+                if bm.getVisibility() != SemaVisibilityKind.PRIVATE {
+                    List<SemaType> bp = bm.getParamTypes()
+                    if ResolverClass.typesMatch(bp, ptypes) {
+                        meth.setOverridden(bm)
+                    }
                 }
             }
             i = i + 1
         }
+    }
+
+    // inheritedMethod — the method with this name and these explicit parameter
+    // types that `cls` inherits from a base class or an interface, any depth; null
+    // if none. Constructors and `private` methods are not inherited.
+    public static SemaClassMethod inheritedMethod(const SemaClassType cls, const string name,
+            const List<SemaType> ptypes) {
+        List<SemaClassType> bases = cls.getBaseClasses()
+        int i = 0
+        while i < bases.size() {
+            SemaClassType b = bases.get(i)
+            List<SemaClassMethod> ms = b.getMethodList()
+            int j = 0
+            while j < ms.size() {
+                SemaClassMethod m = ms.get(j)
+                if m.isConstructor() == false && m.getVisibility() != SemaVisibilityKind.PRIVATE {
+                    if str.equals(m.getName(), name) {
+                        if ResolverClass.typesMatch(m.getParamTypes(), ptypes) {
+                            return m
+                        }
+                    }
+                }
+                j = j + 1
+            }
+            SemaClassMethod up = ResolverClass.inheritedMethod(b, name, ptypes)
+            if up != null {
+                return up
+            }
+            i = i + 1
+        }
+        return null
     }
 
     // typesMatch — element-wise SemaType.isEquals over two explicit-param lists.
@@ -716,6 +751,21 @@ public class ResolverClass {
                         fo = foc.getName()
                     }
                     r.diagStr2(node.getLoc(), DiagID.err_sema_final_method_overridden, mn, fo)
+                }
+            }
+            // A `private` method has no slot of the method table and is called
+            // directly, so it cannot stand for a method the class inherits: the
+            // call through the base (or the interface) would run the inherited
+            // one, the call through the class this one (fly-lang/fly#294).
+            if meth.getVisibility() == SemaVisibilityKind.PRIVATE {
+                SemaClassMethod inh = ResolverClass.inheritedMethod(cls, mn, meth.getParamTypes())
+                if inh != null {
+                    string owner = "?"
+                    SemaClassType oc = inh.getClass()
+                    if oc != null {
+                        owner = oc.getName()
+                    }
+                    r.diagStr2(node.getLoc(), DiagID.err_sema_private_override, mn, owner)
                 }
             }
         }

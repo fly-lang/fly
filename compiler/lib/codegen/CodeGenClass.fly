@@ -1357,6 +1357,13 @@ public class CodeGenClass {
         if cls.getClassKind() == SemaClassKind.STRUCT {
             direct = true
         }
+        // a `private` method has no slot (takesSlot): it is called directly
+        SemaClassMethod asMeth = fn.asClassMethod()
+        if asMeth != null {
+            if takesSlot(asMeth) == false {
+                direct = true
+            }
+        }
         pointer fnPtr
         if direct {
             fnPtr = fn.getLlvmFn()
@@ -1721,7 +1728,7 @@ public class CodeGenClass {
         pointer b = cge.getBuilder()
         pointer ptrTy = cgm.getTypes().ptrType()
         pointer fnPtr = 0
-        if cls.getClassKind() == SemaClassKind.STRUCT {
+        if cls.getClassKind() == SemaClassKind.STRUCT || takesSlot(m) == false {
             fnPtr = m.getLlvmFn()
         } else {
             pointer vtSlot
@@ -1819,9 +1826,25 @@ public class CodeGenClass {
         return r
     }
 
+    // takesSlot — does this method have a slot of the method table? A constructor
+    // and a `private` method do not: neither can be overridden, both are called
+    // directly. The table then holds exactly the methods a library header lists
+    // (HeaderGen.emitMembers), so a program numbering the slots from the header
+    // agrees with the library that built the table (fly-lang/fly#294: every method
+    // took a slot, and a call through a header reached another method).
+    public static bool takesSlot(const SemaClassMethod m) {
+        if m.isConstructor() {
+            return false
+        }
+        if m.getVisibility() == SemaVisibilityKind.PRIVATE {
+            return false
+        }
+        return true
+    }
+
     // vmethods — the effective virtual method per vtable slot: start from the base's
-    // slots, then for each own (non-constructor) method, replace the inherited slot
-    // of the same name (override) or append a new slot. This keeps slot indices
+    // slots, then for each own method that takes a slot, replace the inherited slot
+    // of the same signature (override) or append a new slot. This keeps slot indices
     // stable across the hierarchy so single-vtable dispatch is correct.
     public static List<SemaClassMethod> vmethods(const SemaClassType cls) {
         List<SemaClassMethod> r = new List<SemaClassMethod>()
@@ -1839,12 +1862,7 @@ public class CodeGenClass {
         int j = 0
         while j < own.size() {
             SemaClassMethod m = own.get(j)
-            if m.isConstructor() {
-                // reference parity: constructors occupy their own vtable slot in
-                // declaration order (never override) so the self-host layout is
-                // index-compatible with an archive-built (reference) vtable.
-                r.add(m)
-            } else {
+            if takesSlot(m) {
                 // an OVERRIDE has the same full signature; a same-name OVERLOAD
                 // (visit(A)/visit(B)) gets its OWN slot
                 int slot = indexOfMethodSig(r, m)

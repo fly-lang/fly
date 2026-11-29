@@ -1,0 +1,134 @@
+namespace probe.shapes
+
+// The library side of the probe (see ci/windows/test_abi.ps1): classes whose
+// private, protected and no-modifier methods and constructors are declared
+// before, between and after the public ones. The program sees the header alone
+// and must reach, for every call, the method the source build reaches
+// (fly-lang/fly#294: every method took a slot of the method table and the header
+// listed only some, so `v.get()` ran `half()`).
+public interface Sized {
+    int size()
+}
+
+public class V : Sized {
+
+    int n
+
+    private V(const int a, const int b) {
+        this.n = a + b
+    }
+
+    private int first() {
+        return 100
+    }
+
+    V() {
+        this.n = 1
+    }
+
+    public V(const int v) {
+        this.n = v
+    }
+
+    private int hidden() {
+        return 200
+    }
+
+    protected int half() {
+        return 300
+    }
+
+    int bare() {
+        return 400
+    }
+
+    public int get() {
+        return this.n
+    }
+
+    private int between(const int k) {
+        return 500 + k
+    }
+
+    public int twice() {
+        return this.n * 2
+    }
+
+    protected V(const int a, const int b, const int c) {
+        this.n = a + b + c
+    }
+
+    public int size() {
+        return this.n + 1000
+    }
+
+    // the private ones, called from inside: directly, whatever the object is
+    public int inner() {
+        return this.first() + this.hidden() + this.between(1)
+    }
+
+    public int viaHalf() {
+        return this.half()
+    }
+
+    public static V pair(const int a, const int b) {
+        return new V(a, b)
+    }
+
+    private int last() {
+        return 600
+    }
+
+    public int end() {
+        return this.last() + this.n
+    }
+}
+
+// Two classes of one hierarchy may each have a private method of one signature:
+// they are two methods, and each class calls its own.
+public class Base {
+
+    public Base() {
+    }
+
+    private int secret() {
+        return 1
+    }
+
+    public int run() {
+        return this.secret()
+    }
+
+    public int tail() {
+        return 9
+    }
+}
+
+public class Derived : Base {
+
+    public Derived() {
+        super()
+    }
+
+    private int secret() {
+        return 2
+    }
+
+    public int own() {
+        return this.secret()
+    }
+}
+
+// Constructors all private: built only by the class itself.
+public class Only {
+
+    public int n
+
+    private Only(const int v) {
+        this.n = v
+    }
+
+    public static Only make() {
+        return new Only(5)
+    }
+}

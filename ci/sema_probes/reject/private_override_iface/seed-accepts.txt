@@ -1,0 +1,1 @@
+The v0.15.2 seed gives every method a slot of the method table, so a private method overrides the inherited one of its signature. From 0.16 (fly-lang/fly#294) a private method has no slot and is called directly: one with the signature of a method its class inherits is an error.

@@ -1,0 +1,19 @@
+namespace probe.prog
+
+import probe.shapes
+
+class Sub : shapes.V {
+
+    public Sub() {
+        super(1, 2, 3)
+    }
+
+    private int get() {
+        return 70
+    }
+}
+
+void main() {
+    Sub s = new Sub()
+    delete s
+}

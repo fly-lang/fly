@@ -896,9 +896,12 @@ public class HeaderGen {
     // emitMembers — a class/interface/struct body. STRUCT: fields only. INTERFACE:
     // method signatures (return type + name + params, no body, no `public`). CLASS:
     // every field (private too, for a matching object layout) + the signatures of
-    // the public and protected methods. A field and a method keep their modifiers.
+    // every method and constructor that is not `private`. A field and a method
+    // keep their modifiers.
     public static string emitMembers(const ASTClass c, const ASTClassKind kind, const string lf) {
         string h = ""
+        int shownCtors = 0
+        int privateCtors = 0
         List<ASTNode> members = c.getNodes()
         int i = 0
         while i < members.size() {
@@ -944,15 +947,25 @@ public class HeaderGen {
                     h = str.concat(h, ")")
                     h = str.concat(h, lf)
                 } else {
-                    // A `protected` method is part of what a subclass outside
-                    // the library is given, so it is declared like a public one;
-                    // the reader refuses it anywhere else.
-                    bool shown = HeaderGen.hasModifier(meth.getModifiers(), ASTModifierKind.MOD_PUBLIC)
-                    if HeaderGen.hasModifier(meth.getModifiers(), ASTModifierKind.MOD_PROTECTED) {
-                        shown = true
+                    // Every method and constructor that is not `private` is
+                    // declared, in declaration order: these are the methods
+                    // with a slot of the method table (CodeGenClass.takesSlot),
+                    // so the reader numbers the slots as the library did
+                    // (fly-lang/fly#294). A `protected` one is what a subclass
+                    // outside the library is given, one without a modifier is
+                    // reachable as it is from source; the reader checks both.
+                    // A `private` one has no slot and nothing outside its class
+                    // can name it: its signature stays in the library.
+                    bool isCtor = str.equals(meth.getName(), c.getName())
+                    bool shown = HeaderGen.hasModifier(meth.getModifiers(), ASTModifierKind.MOD_PRIVATE) == false
+                    if isCtor {
+                        if shown {
+                            shownCtors = shownCtors + 1
+                        } else {
+                            privateCtors = privateCtors + 1
+                        }
                     }
                     if shown {
-                        bool isCtor = str.equals(meth.getName(), c.getName())
                         // Every modifier survives into the header. `abstract` is
                         // the ONLY way to say abstract now that a bodiless method
                         // reads as "defined elsewhere"; `static` and `final` say
@@ -982,10 +995,20 @@ public class HeaderGen {
             }
             i = i + 1
         }
+        // A class whose constructors are all `private` declares none above, and
+        // a class that declares none is given the default one: `new` on it would
+        // compile through the header. One line says a constructor exists and is
+        // private — without its parameters, which stay in the library.
+        if privateCtors > 0 && shownCtors == 0 {
+            h = str.concat(h, "    private ")
+            h = str.concat(h, c.getName())
+            h = str.concat(h, "()")
+            h = str.concat(h, lf)
+        }
         return h
     }
 
-    // funcSig — `public [<ret>|<A,B,…>|void] <name>(<params>)` for a free function.
+    // funcSig— `public [<ret>|<A,B,…>|void] <name>(<params>)` for a free function.
     public static string funcSig(const ASTFunction f) {
         string s = "public "
         string ret = HeaderGen.typeStr(f.getReturnType())

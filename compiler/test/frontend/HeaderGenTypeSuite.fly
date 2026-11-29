@@ -209,6 +209,30 @@ suite HeaderGenTypeSuite {
             assert.assertTrue(str.contains(h, "public abstract class Shape {"), 221)
             assert.assertTrue(str.contains(h, "public final class Leaf {"), 222)
         }
+        // fly-lang/fly#294: the header lists every method and constructor that
+        // is not private, in declaration order - the ones with a slot of the
+        // method table - so one without a modifier is there too.
+        case "every method that is not private is listed, in order": {
+            string src = "namespace hg.slots\n\npublic class V {\n    private V(int a, int b) { }\n"
+            src = str.concat(src, "    V() { }\n    private int hidden() { return 1 }\n")
+            src = str.concat(src, "    int bare() { return 2 }\n    protected int half() { return 3 }\n")
+            src = str.concat(src, "    public int get() { return 4 }\n}\n")
+            string h = genHeader("hg_fx_slots", src)
+            string want = "    V()\n    int bare()\n    protected int half()\n    public int get()\n}"
+            assert.assertTrue(str.contains(h, want), 223)
+            assert.assertFalse(str.contains(h, "hidden"), 224)
+            assert.assertFalse(str.contains(h, "private"), 225)
+        }
+        // Constructors all private: one line says so, without their parameters,
+        // or the reader would give the class the default constructor.
+        case "constructors all private leave one private line": {
+            string src = "namespace hg.only\n\npublic class Only {\n    public int n\n"
+            src = str.concat(src, "    private Only(int v) { this.n = v }\n")
+            src = str.concat(src, "    public static Only make() { return new Only(5) }\n}\n")
+            string h = genHeader("hg_fx_only", src)
+            assert.assertTrue(str.contains(h, "    public static Only make()\n    private Only()\n}"), 226)
+            assert.assertFalse(str.contains(h, "int v"), 227)
+        }
     }
 
     // ── one header, two halves (3xx) ─────────────────────────────────────────

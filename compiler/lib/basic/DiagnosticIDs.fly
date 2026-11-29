@@ -102,6 +102,7 @@ public enum DiagID {
     err_sema_abstract_instantiation,
     err_sema_final_method_overridden,
     err_sema_final_class_subclassed,
+    err_sema_private_override,
     err_sema_break_outside_loop,
     err_sema_continue_outside_loop,
     err_sema_var_redefinition,
@@ -463,6 +464,9 @@ public string getDescription(const DiagID id) {
     }
     if id == DiagID.err_sema_final_class_subclassed {
         return "'%0' cannot extend '%1': '%1' is declared 'final'"
+    }
+    if id == DiagID.err_sema_private_override {
+        return "private method '%0' cannot override '%0' of '%1'"
     }
     if id == DiagID.err_sema_break_outside_loop {
         return "'break' can only appear inside a loop or a switch"
