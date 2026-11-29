@@ -1,0 +1,12 @@
+// An enum declared without a modifier is visible in its namespace only
+// (fly-lang/fly#277): `lib.util.Mode.ON` names it from another namespace.
+namespace app
+
+import lib.util
+
+void main() {
+    int x = util.open()
+    if lib.util.Mode.ON.value == x {
+        x = 0
+    }
+}

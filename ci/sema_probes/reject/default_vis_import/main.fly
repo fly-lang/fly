@@ -1,0 +1,12 @@
+// `import ns.name` brings a name in scope, it does not make it public
+// (fly-lang/fly#277): the bare call still names a function of another
+// namespace declared without a modifier.
+namespace app
+
+import lib.util.inner
+import lib.util.open
+
+void main() {
+    int x = open() + inner()
+    x = x + 1
+}

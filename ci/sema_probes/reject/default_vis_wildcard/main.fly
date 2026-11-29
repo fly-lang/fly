@@ -1,0 +1,13 @@
+// `import ns.*` brings the names of a namespace in scope, it does not make
+// them public (fly-lang/fly#277): the bare `Plain` is still a class of another
+// namespace declared without a modifier.
+namespace app
+
+import lib.util.*
+
+void main() {
+    Plain p = new Plain()
+    int x = open() + p.v
+    delete p
+    x = x + 1
+}

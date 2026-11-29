@@ -1,0 +1,10 @@
+// A namespace is its full name (fly-lang/fly#277): `lib.util` is not `lib`,
+// so a function of `lib` declared without a modifier is out of its reach.
+namespace lib.util
+
+import lib
+
+void main() {
+    int x = lib.open() + lib.base()
+    x = x + 1
+}

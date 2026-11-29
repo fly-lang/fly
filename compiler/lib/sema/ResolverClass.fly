@@ -72,12 +72,17 @@ public class ResolverClass {
         // Resolve base classes first (depth-first) so inherited members exist before
         // this class's methods are matched against them; restore current scope/class
         // afterwards (base recursion moves them).
+        // The bases and the members' types are names written in the module that
+        // declares the class: they read its imports (`public left.P item`,
+        // fly-lang/fly#268) and its namespace (fly-lang/fly#277). The recursion
+        // into a base moves the current module, so it is set again after it.
+        SemaModule ownMod = cls.getModule()
+        if ownMod != null {
+            r.setCurrentModule(ownMod)
+        }
         ResolverClass.resolveBaseClasses(r, cls)
         r.setCurrentScope(cls.getSymbols())
         r.setCurrentClass(cls)
-        // the members' types read the imports of the module that declares the
-        // class (`public left.P item`, fly-lang/fly#268)
-        SemaModule ownMod = cls.getModule()
         if ownMod != null {
             r.setCurrentModule(ownMod)
         }

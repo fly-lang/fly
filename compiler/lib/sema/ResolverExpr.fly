@@ -529,6 +529,8 @@ public class ResolverExpr {
         }
         if tsym != null {
             if ResolverExpr.typeMember(r, node, tsym.getTypeRef()) {
+                // `E.A`, `P.count`: a type without a modifier belongs to its namespace
+                r.checkTypeAccess(parent.getLoc(), tsym)
                 return
             }
         }

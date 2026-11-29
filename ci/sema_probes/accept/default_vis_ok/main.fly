@@ -1,0 +1,36 @@
+// A function or a type declared without a modifier is visible in its namespace
+// (fly-lang/fly#277). lib.util uses its own `inner`, `Plain` and `Mode` across
+// two files, bare and by the namespace's full name. `app` writes none of those
+// names: it calls the public functions, uses the value of a non-public type
+// that a public function hands out (the rule looks at where a NAME is written),
+// instantiates a public generic and a public class built on them.
+namespace app
+
+import lib.util
+
+int local() {
+    return 3
+}
+
+void main() {
+    int a = util.open()
+    if a != 11 {
+        fail 1, "lib.util did not reach its own declarations"
+    }
+    if util.pick(4) != 4 {
+        fail 3, "a public generic function that uses its namespace"
+    }
+    util.Wide w = new util.Wide()
+    int b = util.asPlain(w).v
+    int c = w.v + w.modeValue()
+    delete w
+    if b != 7 {
+        fail 2, "the value of a type without a modifier, handed out by a public function"
+    }
+    if c != 8 {
+        fail 4, "a public class built on declarations without a modifier"
+    }
+    if local() + app.local() != 6 {
+        fail 5, "a function of this namespace"
+    }
+}

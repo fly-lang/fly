@@ -1,0 +1,9 @@
+namespace lib
+
+int base() {
+    return 5
+}
+
+public int open() {
+    return base()
+}

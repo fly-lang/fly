@@ -58,6 +58,11 @@ public class Symbol {
         return s
     }
 
+    // The symbol an import alias stands for, else null.
+    public Symbol getAliasOf() {
+        return this.aliasOf
+    }
+
     public string getName() {
         return this.name
     }

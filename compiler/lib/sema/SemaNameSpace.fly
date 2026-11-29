@@ -4,6 +4,7 @@ import fly.compiler.sema.SemaKind
 import fly.compiler.sema.SemaNode
 import fly.compiler.sema.Symbol
 import fly.compiler.sema.SymbolTable
+import fly.compiler.ast.ASTName
 import fly.data.List
 
 // SemaNameSpace — a resolved namespace with its own symbol scope. 1:1 with C++.
@@ -17,12 +18,24 @@ public class SemaNameSpace : SemaNode {
     string nsName
     SymbolTable symbols
     List<Symbol> privates
+    List<ASTName> names         // the full name, as a file declares it (null: no file did)
 
     public SemaNameSpace(const string nsName, const SymbolTable symbols) {
         super(SemaKind.NAMESPACE)
         this.nsName = nsName
         this.symbols = symbols
         this.privates = new List<Symbol>()
+        this.names = null
+    }
+
+    // The names of the namespace's full path (`lib`, `util` for `lib.util`), for
+    // a diagnostic: getName() is the last one only.
+    public List<ASTName> getNames() {
+        return this.names
+    }
+
+    public void setNames(const List<ASTName> names) {
+        this.names = names
     }
 
     public string getName() {

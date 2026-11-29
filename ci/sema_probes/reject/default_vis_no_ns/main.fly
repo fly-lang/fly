@@ -1,0 +1,9 @@
+// The files with no `namespace` are one namespace, the default one, like any
+// other (fly-lang/fly#277): they do not reach a function that another
+// namespace declares without a modifier.
+import lib.util
+
+void main() {
+    int x = util.open() + util.inner()
+    x = x + 1
+}

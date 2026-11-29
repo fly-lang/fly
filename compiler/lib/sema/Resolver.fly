@@ -563,14 +563,28 @@ public class Resolver : ASTVisitor {
         return found
     }
 
-    // nsWhere — a namespace as a diagnostic names it: `namespace 'app'`, or
-    // `the default namespace` for the one of the files with no `namespace`
-    // (null: a module's namespace is not set when it declares none).
+    // nsWhere — a namespace as a diagnostic names it: `namespace 'lib.util'`, by
+    // its full name, or `the default namespace` for the one of the files with no
+    // `namespace` (null: a module's namespace is not set when it declares none).
     public string nsWhere(const SemaNameSpace ns) {
         if this.reg.isDefaultNameSpace(ns) {
             return "the default namespace"
         }
-        string r = str.concat("namespace '", str.concat(ns.getName(), "'"))
+        string full = ns.getName()
+        List<ASTName> names = ns.getNames()
+        if names != null {
+            full = ""
+            int i = 0
+            while i < names.size() {
+                if i > 0 {
+                    full = str.concat(full, ".")
+                }
+                ASTName n = names.get(i)
+                full = str.concat(full, n.getName())
+                i = i + 1
+            }
+        }
+        string r = str.concat("namespace '", str.concat(full, "'"))
         return r
     }
 
@@ -678,6 +692,89 @@ public class Resolver : ASTVisitor {
         SemaModule pm = p.getPrivateTo()
         this.diagStr2(loc, DiagID.err_sema_private_other_file, name, SemaBuilder.fileBaseName(pm.getName()))
         return true
+    }
+
+    // ── visibility in the namespace (fly-lang/fly#277) ────────────────────────
+    // A top-level function or type declared without a modifier is visible in
+    // its namespace: only `public` opens it to the others. A namespace is its
+    // full name (`a` and `a.b` are two namespaces), and the files with no
+    // `namespace` are one, the default. The rule looks at where a NAME is
+    // written: a value of such a type that a public function hands out is used
+    // freely, and the members of a class keep their own rule (checkMemberAccess).
+
+    // moduleNameSpace — the namespace of a file: the default one when it
+    // declares none (its SemaModule then holds null).
+    public SemaNameSpace moduleNameSpace(const SemaModule m) {
+        SemaNameSpace ns = m.getNameSpace()
+        if ns == null {
+            ns = this.reg.getDefaultNameSpace()
+        }
+        return ns
+    }
+
+    // checkNsAccess — `name`, written at `loc`, is a top-level declaration of the
+    // file `home` with the visibility `vis`: report it when it has no modifier
+    // and the code being resolved is in another namespace.
+    public void checkNsAccess(const SourceLocation loc, const string name, const SemaVisibilityKind vis,
+            const SemaModule home) {
+        if vis != SemaVisibilityKind.DEFAULT {
+            return
+        }
+        SemaModule cur = this.currentModule
+        if home == null || cur == null {
+            return
+        }
+        if home == cur {
+            return
+        }
+        SemaNameSpace hns = this.moduleNameSpace(home)
+        if hns == this.moduleNameSpace(cur) {
+            return
+        }
+        this.diagStr2(loc, DiagID.err_sema_not_public_other_namespace, name, this.nsWhere(hns))
+    }
+
+    // checkTypeAccess — checkNsAccess for the class, struct, interface or enum
+    // that the symbol `sym` names at `loc`. Only the symbol of a declaration
+    // (or the import alias of one) is checked: the binding of a type parameter
+    // (`T` standing for a type inside a specialization) names nothing.
+    public void checkTypeAccess(const SourceLocation loc, const Symbol sym) {
+        if sym == null {
+            return
+        }
+        Symbol decl = sym
+        if sym.getAliasOf() != null {
+            decl = sym.getAliasOf()
+        }
+        if decl.getDeclLoc() == null {
+            return
+        }
+        SemaType t = decl.getTypeRef()
+        if t == null {
+            return
+        }
+        SemaClassType c = t.asClass()
+        if c != null {
+            this.checkNsAccess(loc, decl.getName(), c.getVisibility(), c.getModule())
+            return
+        }
+        SemaEnumType e = t.asEnum()
+        if e != null {
+            this.checkNsAccess(loc, decl.getName(), e.getVisibility(), e.getModule())
+        }
+    }
+
+    // checkFunctionAccess — checkNsAccess for the free function a call resolved
+    // to (a method is a member: nothing to check here).
+    public void checkFunctionAccess(const SourceLocation loc, const string name, const SemaFunctionBase fb) {
+        if fb == null {
+            return
+        }
+        SemaFunction f = fb.asFunction()
+        if f == null {
+            return
+        }
+        this.checkNsAccess(loc, name, f.getVisibility(), f.getModule())
     }
 
     // ── diagnostics ───────────────────────────────────────────────────────────
@@ -793,6 +890,9 @@ public class Resolver : ASTVisitor {
         if node.isVisited(this.run) == false {
             node.setVisited(this.run)
             SemaNameSpace ns = this.reg.getOrCreateNameSpace(node.getNames())
+            if ns.getNames() == null {
+                ns.setNames(node.getNames())
+            }
             this.currentModule.setNameSpace(ns)
             this.currentNameSpace = ns
         }

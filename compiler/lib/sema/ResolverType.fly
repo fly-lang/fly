@@ -90,6 +90,8 @@ public class ResolverType {
                 }
             }
             if sym != null {
+                // a type without a modifier belongs to its namespace
+                r.checkTypeAccess(node.getLoc(), sym)
                 t = sym.getTypeRef()
             }
         }

@@ -1,0 +1,38 @@
+namespace lib.util
+
+// The public face of lib.util. What it declares without a modifier (here and
+// in parts.fly) stays inside the namespace.
+
+// hands out a value whose type has no modifier
+public Plain asPlain(Wide w) {
+    return w
+}
+
+public int open() {
+    return inner() + lib.util.inner() + Plain.count()
+}
+
+// a public generic function that uses a function of its namespace: the
+// specialization made for a caller of another namespace is still code of
+// lib.util
+public T pick<T>(T v) {
+    if inner() == 5 {
+        return v
+    }
+    return v
+}
+
+// a public class whose base and whose field have no modifier
+public class Wide : Plain {
+
+    public Mode mode
+
+    public Wide() {
+        super()
+        this.mode = Mode.ON
+    }
+
+    public int modeValue() {
+        return this.mode.value
+    }
+}

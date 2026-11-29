@@ -1,0 +1,11 @@
+// A function declared without a modifier is visible in its namespace only
+// (fly-lang/fly#277): `inner` belongs to `lib.util`, and `app` reaches it
+// neither through the import prefix nor by its full path.
+namespace app
+
+import lib.util
+
+void main() {
+    int x = util.open() + util.inner()
+    x = x + lib.util.inner()
+}
