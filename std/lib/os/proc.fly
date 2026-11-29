@@ -7,7 +7,7 @@ import fly.mem
 // ── Process spawning ──────────────────────────────────────────────────────────
 //
 // Thin wrapper over the platform-dependent fly.runtime.proc_exec primitive
-// (fork/execve/wait4 on Linux, fork/execve/waitpid on macOS, CreateProcessA on
+// (fork/execve/wait4 on Linux, fork/execve/waitpid on macOS, CreateProcessW on
 // Windows). exec() spawns 'path' with the arguments collected in an ArgList,
 // inheriting the current environment, blocks until it finishes, and returns the
 // child exit code. This unblocks invoking external tools (e.g. the LLVM linker)

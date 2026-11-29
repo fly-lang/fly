@@ -48,7 +48,7 @@ public void VirtualFree(const pointer addr, const ulong size, const int type, in
 public void CreateThread(const pointer attrs, const ulong stack, const pointer start, const pointer param,
         const int flags, const pointer threadId, pointer out) {}
 public void CloseHandle(const pointer h, int out) {}
-public void CreateProcessA(const pointer app, const pointer cmd, const pointer pa, const pointer ta, const int inherit,
+public void CreateProcessW(const pointer app, const pointer cmd, const pointer pa, const pointer ta, const int inherit,
         const int flags, const pointer env, const pointer cwd, const pointer si, const pointer pi, int out) {}
 public void GetLastError(int out) {}
 public void WaitForSingleObject(const pointer h, const int ms, int out) {}
@@ -1462,40 +1462,87 @@ private void fillSlotLen(const pointer arr_base, const int idx, const pointer sr
 }
 
 // ── Process / concurrency ─────────────────────────────────────────────────────
-public void proc_exec(const pointer path, const pointer argv, int out) {
-    // Build:  "path" arg1 arg2 …   (arg0 quoted; rest space-separated, as in C)
+//
+// winCmdLine — the command line of a child, `"exe" arg1 arg2 …` (arg0 quoted with
+// '/' turned into '\', the rest space-separated, as in C), as a fresh UTF-16 buffer
+// the caller frees. The buffer is sized from the arguments. 0 when the line is
+// longer than CreateProcessW takes: 32767 UTF-16 units, the NUL included.
+private void winCmdLine(const pointer path, const pointer argv, pointer out) {
+    ulong plen = 0
+    fly.runtime.strlen(path, plen)
+    long size = (long)plen + 3                                     // two quotes and the NUL
+    int n = 1
+    bool counting = true
+    while counting {
+        long a = 0
+        fly.llvm.ptrReadLong(argv, n * 8, a)
+        if a == 0 {
+            counting = false
+        } else {
+            ulong alen = 0
+            fly.runtime.strlen(a, alen)
+            size = size + (long)alen + 1                           // the space before it
+            n = n + 1
+        }
+    }
+    // A UTF-16 unit comes from four bytes at most: past this the line cannot fit
+    // whatever the code page, and the positions below stay in an int. The exact
+    // count is the conversion's.
+    if size > 131068 {
+        out = 0
+        return
+    }
     pointer cmd = 0
-    fly.runtime.malloc(8192, cmd)
+    fly.runtime.malloc((ulong)size, cmd)
     int p = 0
     fly.llvm.ptrPokeByte(cmd, p, 34)
     p = p + 1        // '"'
-    // arg0 (exe): '/'→'\' normalised. Use a DISTINCT out var `aend` then `p = aend`
-    // — reusing `p` as both the pos arg and the out arg (appendCStrPath(cmd,p,path,p))
-    // makes the compiler cache `p` for the next statement BEFORE the out-param
-    // update, so the closing quote lands at the stale offset and clobbers arg0.
+    // A DISTINCT out var `aend`, then `p = aend`: with `p` as both the position
+    // and the out argument the next statement reads the stale `p`, and the closing
+    // quote lands on arg0.
     int aend = p
     appendCStrPath(cmd, p, path, aend)
     p = aend
     fly.llvm.ptrPokeByte(cmd, p, 34)
     p = p + 1        // '"'
     int i = 1
-    bool go = true
-    while go {
-        long a = 0
-        fly.llvm.ptrReadLong(argv, i * 8, a)
-        if a == 0 {
-            go = false
-        } else {
-            fly.llvm.ptrPokeByte(cmd, p, 32)
-            p = p + 1
-            int cend = p
-            appendCStr(cmd, p, a, cend)
-            p = cend
-            i = i + 1
-        }
+    while i < n {
+        long arg = 0
+        fly.llvm.ptrReadLong(argv, i * 8, arg)
+        fly.llvm.ptrPokeByte(cmd, p, 32)
+        p = p + 1
+        int cend = p
+        appendCStr(cmd, p, arg, cend)
+        p = cend
+        i = i + 1
     }
     fly.llvm.ptrPokeByte(cmd, p, 0)
-    // STARTUPINFOA (~104 B) zeroed, cb set; PROCESS_INFORMATION (24 B) zeroed.
+    int units = 0
+    fly.runtime.MultiByteToWideChar(0, 0, cmd, 0 - 1, 0, 0, units) // NUL included
+    if units <= 0 || units > 32767 {
+        fly.runtime.free(cmd)
+        out = 0
+        return
+    }
+    pointer w = 0
+    fly.runtime.malloc((ulong)(units * 2), w)
+    int m = 0
+    fly.runtime.MultiByteToWideChar(0, 0, cmd, 0 - 1, w, units, m)
+    fly.runtime.free(cmd)
+    out = w
+}
+
+// proc_exec — start `path` with the arguments of argv (argv[0] is the path again),
+// wait for it, return its exit code; -1 when the process cannot be started, which
+// includes a command line longer than Windows takes.
+public void proc_exec(const pointer path, const pointer argv, int out) {
+    pointer cmd = 0
+    winCmdLine(path, argv, cmd)
+    if cmd == 0 {
+        out = 0 - 1
+        return
+    }
+    // STARTUPINFOW (104 B) zeroed, cb set; PROCESS_INFORMATION (24 B) zeroed.
     pointer si = 0
     fly.runtime.malloc(104, si)
     zeroMem(si, 104)
@@ -1504,7 +1551,7 @@ public void proc_exec(const pointer path, const pointer argv, int out) {
     fly.runtime.malloc(24, pi)
     zeroMem(pi, 24)
     int ok = 0
-    fly.runtime.CreateProcessA(0, cmd, 0, 0, 1, 0, 0, 0, si, pi, ok)
+    fly.runtime.CreateProcessW(0, cmd, 0, 0, 1, 0, 0, 0, si, pi, ok)
     if ok == 0 {
         out = 0 - 1
         fly.runtime.free(cmd)
@@ -1550,42 +1597,18 @@ public void proc_exec(const pointer path, const pointer argv, int out) {
 // Two byte-laid structs, both easy to get wrong:
 //   SECURITY_ATTRIBUTES (24 B): nLength u32@0, lpSecurityDescriptor ptr@8,
 //                               bInheritHandle i32@16
-//     — bInheritHandle MUST be TRUE, or CreateProcessA's bInheritHandles has
+//     — bInheritHandle MUST be TRUE, or CreateProcessW's bInheritHandles has
 //       nothing inheritable to pass on and the child writes nowhere.
-//   STARTUPINFOA (104 B): cb u32@0, dwFlags u32@60, hStdInput ptr@80,
+//   STARTUPINFOW (104 B): cb u32@0, dwFlags u32@60, hStdInput ptr@80,
 //                         hStdOutput ptr@88, hStdError ptr@96
 public void proc_exec_redirect(const pointer path, const pointer argv, const pointer outPath, int out) {
-    // Same command-line assembly as proc_exec: arg0 quoted with '/'→'\', the
-    // rest space-separated. `aend`/`cend` are DISTINCT out vars because reusing
-    // the position variable as both in-arg and out-arg makes the compiler cache
-    // the stale value (see the note in proc_exec).
+    // The command line first: one Windows does not take must not truncate outPath.
     pointer cmd = 0
-    fly.runtime.malloc(8192, cmd)
-    int p = 0
-    fly.llvm.ptrPokeByte(cmd, p, 34)
-    p = p + 1
-    int aend = p
-    appendCStrPath(cmd, p, path, aend)
-    p = aend
-    fly.llvm.ptrPokeByte(cmd, p, 34)
-    p = p + 1
-    int i = 1
-    bool go = true
-    while go {
-        long a = 0
-        fly.llvm.ptrReadLong(argv, i * 8, a)
-        if a == 0 {
-            go = false
-        } else {
-            fly.llvm.ptrPokeByte(cmd, p, 32)
-            p = p + 1
-            int cend = p
-            appendCStr(cmd, p, a, cend)
-            p = cend
-            i = i + 1
-        }
+    winCmdLine(path, argv, cmd)
+    if cmd == 0 {
+        out = 0 - 1
+        return
     }
-    fly.llvm.ptrPokeByte(cmd, p, 0)
 
     // An INHERITABLE handle on the output file.
     pointer sa = 0
@@ -1620,7 +1643,7 @@ public void proc_exec_redirect(const pointer path, const pointer argv, const poi
     fly.runtime.malloc(24, pi)
     zeroMem(pi, 24)
     int ok = 0
-    fly.runtime.CreateProcessA(0, cmd, 0, 0, 1, 0, 0, 0, si, pi, ok)
+    fly.runtime.CreateProcessW(0, cmd, 0, 0, 1, 0, 0, 0, si, pi, ok)
     int chc = 0
     fly.runtime.CloseHandle(hOut, chc)                 // the child owns its copy
     if ok == 0 {
@@ -1680,7 +1703,7 @@ private void appendCStr(const pointer buf, const int pos, const pointer src, int
     nextpos = p
 }
 // appendCStrPath — like appendCStr but normalises '/' → '\' while copying. Used for
-// the executable path (arg0): CreateProcessA fails to resolve an app path that
+// the executable path (arg0): CreateProcessW fails to resolve an app path that
 // mixes separators (fly.os.path.join emits '/', exePath yields '\'), so the exe
 // must be pure-backslash. Args keep '/' (the linker accepts either).
 private void appendCStrPath(const pointer buf, const int pos, const pointer src, int nextpos) {

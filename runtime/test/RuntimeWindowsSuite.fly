@@ -331,5 +331,91 @@ suite RuntimeWindowsSuite {
             proc.argsFree(h)
             assert.assertEqI(rc, 0 - 1, 101)
         }
+        // The command line was assembled in 8192 bytes with no bound: a longer one
+        // wrote past the buffer (fly-lang/fly#293). The child is PowerShell because
+        // cmd.exe stops at 8191 characters of its own.
+        case "an argument of 16 KB reaches the child": {
+            string ps = str.concat(env.get("SystemRoot"), "/System32/WindowsPowerShell/v1.0/powershell.exe")
+            string big = str.repeat("a", 16384)
+            pointer h = proc.argsNew()
+            proc.argsAdd(h, "-NoProfile")
+            proc.argsAdd(h, "-Command")
+            proc.argsAdd(h, str.concat(str.concat("exit('", big), "'.Length-16377)"))
+            int rc = proc.exec(ps, h)
+            proc.argsFree(h)
+            assert.assertEqI(rc, 7, 102)
+        }
+        case "an argument of 16 KB is read back from the captured output": {
+            string ps = str.concat(env.get("SystemRoot"), "/System32/WindowsPowerShell/v1.0/powershell.exe")
+            string big = str.repeat("a", 16384)
+            string outp = "rt_win_proc_big.txt"
+            fs.del(outp)
+            pointer h = proc.argsNew()
+            proc.argsAdd(h, "-NoProfile")
+            proc.argsAdd(h, "-Command")
+            proc.argsAdd(h, str.concat(str.concat("[Console]::Out.Write('", big), "')"))
+            int rc = proc.execCapture(ps, h, outp)
+            proc.argsFree(h)
+            assert.assertEqI(rc, 0, 103)
+            assert.assertStr(fs.readStr(outp), big, 104)
+            fs.del(outp)
+        }
+        // Windows takes 32767 UTF-16 units, the NUL included: the longest line
+        // starts the child, one character more is a failed start, not a crash.
+        case "the longest command line Windows takes, and one character more": {
+            string ps = str.concat(env.get("SystemRoot"), "/System32/WindowsPowerShell/v1.0/powershell.exe")
+            // "<ps>" -NoProfile -Command exit('<pad>'.Length-<pad - 7>)
+            string open = "exit('"
+            string close = "'.Length-00000)"
+            int fixed = 2 + str.len(ps) + 1 + 10 + 1 + 8 + 1 + str.len(open) + str.len(close)
+            int pad = 32766 - fixed
+            string tail = str.concat(str.concat("'.Length-", str.convert(pad - 7)), ")")
+            assert.assertEqI(str.len(tail), str.len(close), 105)
+
+            pointer h = proc.argsNew()
+            proc.argsAdd(h, "-NoProfile")
+            proc.argsAdd(h, "-Command")
+            proc.argsAdd(h, str.concat(str.concat(open, str.repeat("a", pad)), tail))
+            int rc = proc.exec(ps, h)
+            proc.argsFree(h)
+            assert.assertEqI(rc, 7, 106)
+
+            pointer h2 = proc.argsNew()
+            proc.argsAdd(h2, "-NoProfile")
+            proc.argsAdd(h2, "-Command")
+            proc.argsAdd(h2, str.concat(str.concat(open, str.repeat("a", pad + 1)), tail))
+            int rc2 = proc.exec(ps, h2)
+            proc.argsFree(h2)
+            assert.assertEqI(rc2, 0 - 1, 107)
+        }
+        case "a command line past the limit fails to start": {
+            string ps = str.concat(env.get("SystemRoot"), "/System32/WindowsPowerShell/v1.0/powershell.exe")
+            string huge = str.repeat("a", 40000)
+            pointer h = proc.argsNew()
+            proc.argsAdd(h, "-NoProfile")
+            proc.argsAdd(h, "-Command")
+            proc.argsAdd(h, str.concat(str.concat("exit('", huge), "'.Length)"))
+            int rc = proc.exec(ps, h)
+            assert.assertEqI(rc, 0 - 1, 108)
+
+            // Captured: the same answer, and the output file is not created.
+            string outp = "rt_win_proc_huge.txt"
+            fs.del(outp)
+            int rc2 = proc.execCapture(ps, h, outp)
+            proc.argsFree(h)
+            assert.assertEqI(rc2, 0 - 1, 109)
+            assert.assertFalse(fs.exists(outp), 110)
+
+            // Far past it: the size of the line does not fit the first check.
+            pointer h3 = proc.argsNew()
+            int k = 0
+            while k < 8 {
+                proc.argsAdd(h3, huge)
+                k = k + 1
+            }
+            int rc3 = proc.exec(ps, h3)
+            proc.argsFree(h3)
+            assert.assertEqI(rc3, 0 - 1, 111)
+        }
     }
 }
