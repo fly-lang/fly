@@ -84,6 +84,9 @@ public class ResolverCall {
                     Symbol ts = null
                     if cand.size() == 1 {
                         ts = r.getReg().LookupNamedType(cand.get(0), r.getCurrentScope())
+                        if ts == null {
+                            ts = r.suitePrivateType(cand.get(0), null)
+                        }
                     } else {
                         ts = ResolverType.pathType(r, cand)
                     }
@@ -384,9 +387,60 @@ public class ResolverCall {
             // the caller's scope: the file's own template (also a `private` one),
             // or one its namespace or an import brought in
             SemaFunction tpl = ResolverCall.genericInScope(r.getCurrentScope(), node.getName())
+            if tpl == null && r.inSuite() {
+                return ResolverCall.suitePrivateCall(r, node, argTypes, null)
+            }
             return ResolverCall.resolveGenericCall(r, node, argTypes, tpl)
         }
         return ResolverCall.makeCall(node, sym)
+    }
+
+    // suitePrivateCall — inside a suite, a call that nothing visible answers may
+    // name a `private` function of another file (fly-lang/fly#291): each such
+    // file is asked for the overload, or the generic template, that takes the
+    // arguments. Null when none does, and when two files do (the caller
+    // reports it: Resolver.reportPrivate).
+    public static SemaCall suitePrivateCall(const Resolver r, const ASTCall node, const List<SemaType> argTypes,
+            const SemaNameSpace inNs) {
+        Registry reg = r.getReg()
+        List<SemaModule> files = r.suitePrivateFiles(node.getName(), false, inNs)
+        Symbol hit = null
+        SemaFunction hitTpl = null
+        int hits = 0
+        int i = 0
+        while i < files.size() {
+            SemaModule pm = files.get(i)
+            SymbolTable ps = pm.getSymbols()
+            Symbol sym = reg.LookupFunction(node.getName(), argTypes, ps)
+            if sym != null {
+                // the file's own private, not something the file merely sees
+                if sym.getPrivateTo() != pm || ResolverCall.isGenericTemplate(sym) {
+                    sym = null
+                }
+            }
+            if sym != null {
+                hit = sym
+                hitTpl = null
+                hits = hits + 1
+            } else {
+                SemaFunction tpl = ResolverCall.genericInScope(ps, node.getName())
+                if tpl != null {
+                    if tpl.getModule() == pm && tpl.getVisibility() == SemaVisibilityKind.PRIVATE {
+                        hit = null
+                        hitTpl = tpl
+                        hits = hits + 1
+                    }
+                }
+            }
+            i = i + 1
+        }
+        if hits != 1 {
+            return null
+        }
+        if hitTpl != null {
+            return ResolverCall.resolveGenericCall(r, node, argTypes, hitTpl)
+        }
+        return ResolverCall.makeCall(node, hit)
     }
 
     // resolveNamespaceCall — free function looked up in the namespace `nsPath`
@@ -444,6 +498,9 @@ public class ResolverCall {
         }
         if sym == null {
             SemaFunction tpl = ResolverCall.genericInScope(gscope, node.getName())
+            if tpl == null && qns != null && r.inSuite() {
+                return ResolverCall.suitePrivateCall(r, node, argTypes, qns)
+            }
             return ResolverCall.resolveGenericCall(r, node, argTypes, tpl)
         }
         return ResolverCall.makeCall(node, sym)
@@ -636,7 +693,8 @@ public class ResolverCall {
         if tpl == null {
             return null
         }
-        if tpl.getVisibility() == SemaVisibilityKind.PRIVATE && tpl.getModule() != r.getCurrentModule() {
+        if tpl.getVisibility() == SemaVisibilityKind.PRIVATE && tpl.getModule() != r.getCurrentModule() &&
+                r.inSuite() == false {
             // private to another file: the caller reports it (Resolver.reportPrivate)
             return null
         }
@@ -1006,8 +1064,18 @@ public class ResolverCall {
                     tsym = reg.LookupNamedType(node.getName(), own.getSymbols())
                 }
             }
+            if tsym == null {
+                // inside a suite, the private type of another file
+                SemaNameSpace pns = ResolverType.prefixNameSpace(r, names)
+                if pns != null {
+                    tsym = r.suitePrivateType(node.getName(), pns)
+                }
+            }
         } else {
             tsym = reg.LookupNamedType(node.getName(), scope)
+            if tsym == null {
+                tsym = r.suitePrivateType(node.getName(), null)
+            }
         }
         if tsym == null {
             return null

@@ -662,29 +662,48 @@ public class Resolver : ASTVisitor {
         List<SemaImport> imps = m.getImports()
         int i = 0
         while i < imps.size() && found == null {
-            SemaImport imp = imps.get(i)
-            List<ASTName> names = imp.getNames()
-            SemaNameSpace target = this.reg.lookupNameSpaceByNames(names)
-            if target == null && names.size() > 1 {
-                // `import ns.name`: the namespace is the path without its last name
-                List<ASTName> head = new List<ASTName>()
-                int k = 0
-                while k < names.size() - 1 {
-                    head.add(names.get(k))
-                    k = k + 1
-                }
-                target = this.reg.lookupNameSpaceByNames(head)
-            }
+            SemaNameSpace target = this.importNameSpace(imps.get(i))
             found = this.privateNamed(target, name, wantType, m)
             i = i + 1
         }
         return found
     }
 
+    // importNameSpace — the namespace an import names: `import ns`, or
+    // `import ns.name`, where it is the path without its last name. Null if none.
+    public SemaNameSpace importNameSpace(const SemaImport imp) {
+        List<ASTName> names = imp.getNames()
+        SemaNameSpace target = this.reg.lookupNameSpaceByNames(names)
+        if target == null && names.size() > 1 {
+            List<ASTName> head = new List<ASTName>()
+            int k = 0
+            while k < names.size() - 1 {
+                head.add(names.get(k))
+                k = k + 1
+            }
+            target = this.reg.lookupNameSpaceByNames(head)
+        }
+        return target
+    }
+
     // reportPrivate — `name` at `loc` is a private function or type of another
     // file: say so, and say which file. False when it is not (nothing reported).
     public bool reportPrivate(const SourceLocation loc, const string name, const bool wantType,
             const SemaNameSpace inNs) {
+        if this.inSuite() {
+            // a suite reaches a private of another file: what is left to say is
+            // that the name is private to several of them
+            List<SemaModule> files = this.suitePrivateFiles(name, wantType, inNs)
+            if files.size() < 2 {
+                return false
+            }
+            SemaModule f0 = files.get(0)
+            SemaModule f1 = files.get(1)
+            string both = str.concat("'", str.concat(SemaBuilder.fileBaseName(f0.getName()), "' and to '"))
+            both = str.concat(both, str.concat(SemaBuilder.fileBaseName(f1.getName()), "'"))
+            this.diagStr2(loc, DiagID.err_sema_private_several_files, name, both)
+            return true
+        }
         Symbol p = this.privateElsewhere(name, wantType, inNs)
         if p == null {
             return false
@@ -694,6 +713,119 @@ public class Resolver : ASTVisitor {
         return true
     }
 
+    // ── a suite is not subject to visibility (fly-lang/fly#291) ───────────────
+    // Inside a `suite` declaration no visibility check applies: a private or
+    // protected member (checkMemberAccess), a function or type without a
+    // modifier of another namespace (checkNsAccess) and a `private` function or
+    // type of another file are all usable. The last one is in no namespace
+    // table, so the lookups that found nothing ask for it here. A suite reaches
+    // what it could name if it were not private: the files of its own namespace
+    // and of the namespaces it imports. A suite that declares no namespace is
+    // outside the default one (fly-lang/fly#286): the files with no namespace
+    // are not its own.
+
+    // inSuite — is the code being resolved inside a `suite` declaration?
+    public bool inSuite() {
+        SemaClassType c = this.currentClass
+        if c == null {
+            return false
+        }
+        return c.getClassKind() == SemaClassKind.SUITE
+    }
+
+    // privatesNamed — add to `into` every `private` symbol called `name` (a type
+    // when wantType, else a function) that a file of `ns` other than `except`
+    // declares.
+    public void privatesNamed(const SemaNameSpace ns, const string name, const bool wantType,
+            const SemaModule except, List<Symbol> into) {
+        if ns == null {
+            return
+        }
+        List<Symbol> privs = ns.getPrivates()
+        int i = 0
+        while i < privs.size() {
+            Symbol s = privs.get(i)
+            if str.equals(s.getName(), name) && s.getPrivateTo() != except {
+                bool isType = s.getKind() == SymbolKind.CLASS || s.getKind() == SymbolKind.ENUM
+                if isType == wantType && this.hasSymbol(into, s) == false {
+                    into.add(s)
+                }
+            }
+            i = i + 1
+        }
+    }
+
+    // hasSymbol — is `s` (the same symbol, not one of the same name) in `list`?
+    public bool hasSymbol(const List<Symbol> list, const Symbol s) {
+        int i = 0
+        while i < list.size() {
+            if list.get(i) == s {
+                return true
+            }
+            i = i + 1
+        }
+        return false
+    }
+
+    // suitePrivates — inside a suite, the `private` functions or types called
+    // `name` that other files declare: the files of `inNs` when the name was
+    // qualified with it, else those of the suite's namespace and of the
+    // namespaces its file imports. Empty outside a suite.
+    public List<Symbol> suitePrivates(const string name, const bool wantType, const SemaNameSpace inNs) {
+        List<Symbol> found = new List<Symbol>()
+        SemaModule m = this.currentModule
+        if this.inSuite() == false || m == null {
+            return found
+        }
+        if inNs != null {
+            this.privatesNamed(inNs, name, wantType, m, found)
+            return found
+        }
+        this.privatesNamed(m.getNameSpace(), name, wantType, m, found)
+        List<SemaImport> imps = m.getImports()
+        int i = 0
+        while i < imps.size() {
+            this.privatesNamed(this.importNameSpace(imps.get(i)), name, wantType, m, found)
+            i = i + 1
+        }
+        return found
+    }
+
+    // suitePrivateFiles — the files those symbols belong to, each once.
+    public List<SemaModule> suitePrivateFiles(const string name, const bool wantType, const SemaNameSpace inNs) {
+        List<Symbol> syms = this.suitePrivates(name, wantType, inNs)
+        List<SemaModule> files = new List<SemaModule>()
+        int i = 0
+        while i < syms.size() {
+            Symbol s = syms.get(i)
+            SemaModule pm = s.getPrivateTo()
+            bool seen = false
+            int k = 0
+            while k < files.size() {
+                if files.get(k) == pm {
+                    seen = true
+                }
+                k = k + 1
+            }
+            if seen == false {
+                files.add(pm)
+            }
+            i = i + 1
+        }
+        return files
+    }
+
+    // suitePrivateType — inside a suite, the type called `name` that is private
+    // to another file. Null when there is none, and when several files have
+    // one: the name does not say which (reportPrivate tells).
+    public Symbol suitePrivateType(const string name, const SemaNameSpace inNs) {
+        List<Symbol> syms = this.suitePrivates(name, true, inNs)
+        if syms.size() != 1 {
+            return null
+        }
+        return syms.get(0)
+    }
+
     // ── visibility in the namespace (fly-lang/fly#277) ────────────────────────
     // A top-level function or type declared without a modifier is visible in
     // its namespace: only `public` opens it to the others. A namespace is its
@@ -701,6 +833,7 @@ public class Resolver : ASTVisitor {
     // `namespace` are one, the default. The rule looks at where a NAME is
     // written: a value of such a type that a public function hands out is used
     // freely, and the members of a class keep their own rule (checkMemberAccess).
+    // Not inside a suite (inSuite).
 
     // moduleNameSpace — the namespace of a file: the default one when it
     // declares none (its SemaModule then holds null).
@@ -719,6 +852,9 @@ public class Resolver : ASTVisitor {
             const SemaModule home) {
         if vis != SemaVisibilityKind.DEFAULT {
             return
+        }
+        if this.inSuite() {
+            return          // a suite is not subject to visibility (fly-lang/fly#291)
         }
         SemaModule cur = this.currentModule
         if home == null || cur == null {

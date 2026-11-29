@@ -16,6 +16,8 @@
 #   accept/<name>/main.fly    must compile, link and exit 0 - the edge cases a
 #                             check must keep allowing (a literal that fits, a
 #                             shadowing declaration, an overload that differs).
+#                             A probe with no main.fly is a suite: it is built
+#                             in test mode and its cases must pass.
 #   warn/<name>/main.fly      must compile with the warnings its expect.txt lists.
 #
 # A reject probe fails three ways, and they are told apart on purpose:
@@ -105,7 +107,9 @@ for probe in ci/sema_probes/accept/*/; do
     dir="$OUT/accept_$name"
     mkdir -p "$dir"
     rm -f "$dir/$name"
-    "$FLY" --src-dir "$probe" -o "$name" --out-dir "$dir" > "$dir/compile.log" 2>&1
+    mode=""
+    if [ ! -f "$probe/main.fly" ]; then mode="--test"; fi
+    "$FLY" $mode --src-dir "$probe" -o "$name" --out-dir "$dir" > "$dir/compile.log" 2>&1
     if [ $? -ne 0 ] || [ ! -x "$dir/$name" ]; then
         echo "  FAIL  accept/$name - REJECTED"
         head -n 5 "$dir/compile.log" | sed 's/^/        /'

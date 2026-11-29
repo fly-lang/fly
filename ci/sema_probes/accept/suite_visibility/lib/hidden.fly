@@ -1,0 +1,35 @@
+namespace lib.shapes
+
+// What belongs to this file alone: private functions (two overloads and a
+// generic one), a private class and a private enum.
+
+private int hush() {
+    return 11
+}
+
+private int hush(int n) {
+    return n + 100
+}
+
+private T same<T>(T v) {
+    return v
+}
+
+private class Hid {
+
+    public int v
+
+    public Hid() {
+        this.v = 13
+    }
+
+    public static int count() {
+        return 2
+    }
+}
+
+private enum Tone {
+    LOW,
+    MID,
+    HIGH
+}

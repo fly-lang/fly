@@ -83,6 +83,10 @@ public class ResolverType {
                 }
             }
             if sym == null && (names.size() == 1 || qns != null) {
+                // inside a suite, the private type of another file
+                sym = r.suitePrivateType(last.getName(), qns)
+            }
+            if sym == null && (names.size() == 1 || qns != null) {
                 // a private type of another file: say that, not "unknown type"
                 if r.reportPrivate(node.getLoc(), last.getName(), true, qns) {
                     r.setCurrentType(null)
@@ -219,6 +223,10 @@ public class ResolverType {
         }
         SymbolTable nst = ns.getSymbols()
         Symbol sym = firstOf(nst.lookup(path.get(path.size() - 1)))
+        if sym == null {
+            // inside a suite, the private type of another file
+            sym = r.suitePrivateType(path.get(path.size() - 1), ns)
+        }
         if sym == null {
             return null
         }

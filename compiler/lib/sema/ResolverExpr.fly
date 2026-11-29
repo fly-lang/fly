@@ -524,6 +524,9 @@ public class ResolverExpr {
         if pid != null && parent.getParent() == null {
             Registry ereg = r.getReg()
             tsym = ereg.LookupNamedType(pid.getName(), r.getCurrentScope())
+            if tsym == null {
+                tsym = r.suitePrivateType(pid.getName(), null)
+            }
         } else {
             tsym = ResolverType.pathType(r, ResolverCall.flattenNsPath(parent))
         }
@@ -1267,9 +1270,13 @@ public bool derivesFrom(const SemaClassType cls, const SemaClassType owner, cons
 // not reach: a PRIVATE one outside `owner`, a PROTECTED one outside `owner` and
 // its subclasses. Every member path calls it (instance, static and `super`
 // fields and calls, `new`), so a member is guarded however it is named.
+// Inside a suite nothing is reported: a suite may touch every member.
 // Returns false after the diagnostic.
 public bool checkMemberAccess(const Resolver r, const SourceLocation loc, const string name,
         const SemaVisibilityKind vis, const SemaClassType owner) {
+    if r.inSuite() {
+        return true          // a suite is not subject to visibility (fly-lang/fly#291)
+    }
     string on = "?"
     if owner != null {
         on = owner.getName()

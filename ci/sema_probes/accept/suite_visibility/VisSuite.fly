@@ -1,0 +1,101 @@
+// A suite is not subject to visibility (fly-lang/fly#291): inside a `suite`
+// declaration the three levels are open, provided the namespace is imported.
+//   - a private or protected member of a class (fly-lang/fly#198);
+//   - a private function or type of another file (fly-lang/fly#265);
+//   - a function or type without a modifier of another namespace
+//     (fly-lang/fly#277).
+// The suite declares no namespace: it reaches lib.shapes through its import,
+// by the prefix, by the full name and bare.
+import lib.shapes
+import lib.shapes.*
+
+suite VisSuite {
+
+    void memberTest() {
+        case "private and protected members": {
+            shapes.Box b = new shapes.Box(8)
+            if b.secret != 8 {
+                fail 1, "a private field"
+            }
+            if b.half != 4 {
+                fail 2, "a protected field"
+            }
+            if b.twice() != 16 {
+                fail 3, "a private method"
+            }
+            if b.halved() != 4 {
+                fail 4, "a protected method"
+            }
+            b.secret = 9
+            if b.twice() != 18 {
+                fail 5, "a private field, written"
+            }
+            delete b
+            if shapes.Box.total() != 42 {
+                fail 6, "a private static method"
+            }
+            if Box.base() != 3 {
+                fail 7, "a protected static method"
+            }
+            if Box.made != 40 {
+                fail 8, "a private static field"
+            }
+        }
+    }
+
+    void namespaceTest() {
+        case "declarations without a modifier of another namespace": {
+            if shapes.inner() != 5 {
+                fail 10, "a function without a modifier, by the import prefix"
+            }
+            if lib.shapes.inner() != 5 {
+                fail 11, "a function without a modifier, by the full name"
+            }
+            if inner() != 5 {
+                fail 12, "a function without a modifier, bare"
+            }
+            shapes.Plain p = new shapes.Plain()
+            int v = p.v + Plain.count()
+            delete p
+            if v != 8 {
+                fail 13, "a class without a modifier"
+            }
+            Mode m = Mode.ON
+            if m.value != shapes.Mode.ON.value {
+                fail 14, "an enum without a modifier"
+            }
+        }
+    }
+
+    void privateFileTest() {
+        case "private functions and types of another file": {
+            if hush() != 11 {
+                fail 20, "a private function of another file, bare"
+            }
+            if shapes.hush(1) != 101 {
+                fail 21, "a private overload, by the import prefix"
+            }
+            if lib.shapes.hush() != 11 {
+                fail 22, "a private function, by the full name"
+            }
+            if same(23) != 23 {
+                fail 23, "a private generic function"
+            }
+            Hid h = new Hid()
+            shapes.Hid k = new shapes.Hid()
+            int v = h.v + k.v + Hid.count() + shapes.Hid.count()
+            delete h
+            delete k
+            if v != 30 {
+                fail 24, "a private class"
+            }
+            Tone t = Tone.HIGH
+            if t.value != 2 {
+                fail 25, "a private enum"
+            }
+            if shapes.Tone.MID.value != 1 {
+                fail 26, "a private enum, by the import prefix"
+            }
+        }
+    }
+}

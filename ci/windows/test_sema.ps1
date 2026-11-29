@@ -15,6 +15,8 @@
 #   accept\<name>\main.fly    must compile, link and exit 0 - the edge cases a
 #                             check must keep allowing (a literal that fits, a
 #                             shadowing declaration, an overload that differs).
+#                             A probe with no main.fly is a suite: it is built
+#                             in test mode and its cases must pass.
 #   warn\<name>\main.fly      must compile with the warnings its expect.txt lists.
 #
 # A reject probe fails three ways, and they are told apart on purpose:
@@ -110,7 +112,9 @@ foreach ($probe in Get-ChildItem 'ci/sema_probes/accept' -Directory | Sort-Objec
     New-Item -ItemType Directory -Force $dir | Out-Null
     $exe = Join-Path $dir "$name.exe"
     Remove-Item -ErrorAction SilentlyContinue $exe
-    & $FLY @FLY_TARGET_ARGS --src-dir $probe.FullName -o "$name.exe" --out-dir $dir *> "$dir/compile.log"
+    $mode = @()
+    if (-not (Test-Path (Join-Path $probe.FullName 'main.fly'))) { $mode = @('--test') }
+    & $FLY @FLY_TARGET_ARGS @mode --src-dir $probe.FullName -o "$name.exe" --out-dir $dir *> "$dir/compile.log"
     if ($LASTEXITCODE -ne 0 -or -not (Test-Path $exe)) {
         Write-Host "  FAIL  accept/$name - REJECTED"
         Get-Content "$dir/compile.log" | Select-Object -First 5 | ForEach-Object { Write-Host "        $_" }

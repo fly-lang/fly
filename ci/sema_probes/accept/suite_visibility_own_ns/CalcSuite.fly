@@ -1,0 +1,20 @@
+// A suite that declares the namespace of the code it tests (fly-lang/fly#291):
+// the private function and class of the other file of `calc`, and the private
+// members of that class, are usable inside the suite.
+namespace calc
+
+suite CalcSuite {
+
+    void ownNamespaceTest() {
+        case "privates of another file of the namespace": {
+            Acc a = new Acc()
+            a.add(step())
+            a.add(calc.step())
+            int s = a.sum
+            delete a
+            if s != 8 {
+                fail 1, "the privates of another file of the suite's namespace"
+            }
+        }
+    }
+}

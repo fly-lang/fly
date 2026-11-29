@@ -1,0 +1,17 @@
+// Only the code inside a `suite` declaration is free of visibility
+// (fly-lang/fly#291): a function of the suite's file is ordinary code, and
+// `inner`, declared without a modifier in lib.util, stays out of its reach.
+import lib.util
+
+private int helper() {
+    return util.inner()
+}
+
+suite HelperSuite {
+
+    void helperTest() {
+        if helper() + util.inner() != 10 {
+            fail 1, "inner"
+        }
+    }
+}

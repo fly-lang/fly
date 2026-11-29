@@ -136,7 +136,8 @@ public enum DiagID {
     err_sema_fail_this_in_ctor,
     err_sema_this_value_in_ctor,
     err_sema_private_other_file,
-    err_sema_not_public_other_namespace
+    err_sema_not_public_other_namespace,
+    err_sema_private_several_files
 }
 
 // getDiagClass — the class column for a diagnostic id.
@@ -513,6 +514,9 @@ public string getDescription(const DiagID id) {
     }
     if id == DiagID.err_sema_not_public_other_namespace {
         return "'%0' is not public in %1: a function or type without a modifier can be used only in its namespace"
+    }
+    if id == DiagID.err_sema_private_several_files {
+        return "'%0' is private to %1: inside a suite the name does not say which file is meant"
     }
     return "unknown diagnostic"
 }
