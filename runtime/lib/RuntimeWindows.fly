@@ -16,7 +16,7 @@ namespace fly.runtime
 //   • env_args — the C uses g_argc/g_argv (set by env_init). Here they are
 //     recovered statelessly from GetCommandLineA() with a simple quote-aware split.
 // Windows specifics vs POSIX: _open flag values differ (translated); stat via
-// GetFileAttributesExA (fabricated POSIX mode); time via FILETIME/QPC; futex via
+// GetFileAttributesExW (fabricated POSIX mode); time via FILETIME/QPC; futex via
 // WaitOnAddress/WakeByAddress; threads via CreateThread. Linked -lkernel32
 // -lsynchronization (+ UCRT).
 // ─────────────────────────────────────────────────────────────────────────────
@@ -25,8 +25,8 @@ namespace fly.runtime
 public void malloc(const ulong size, pointer out) {}
 public void free(const pointer ptr) {}
 public void realloc(const pointer ptr, const ulong size, pointer out) {}
-// UCRT low-level file I/O
-public void _open(const pointer path, const int oflag, const int pmode, int out) {}
+// UCRT low-level file I/O (the path is UTF-16: see winWidePath)
+public void _wopen(const pointer path, const int oflag, const int pmode, int out) {}
 public void _close(const int fd, int out) {}
 public void _read(const int fd, const pointer buf, const int count, int out) {}
 public void _write(const int fd, const pointer buf, const int count, int out) {}
@@ -105,21 +105,27 @@ public void __atomic_store_4(const pointer ptr, const int val, const int memorde
 public void __atomic_compare_exchange_4(const pointer ptr, const pointer expected, const int desired, const int wk,
         const int success, const int failure, bool out) {}
 public void __atomic_fetch_add_4(const pointer ptr, const int val, const int memorder, int out) {}
-// filesystem (Win32)
-public void GetFileAttributesExA(const pointer path, const int level, const pointer info, int out) {}
-public void FindFirstFileA(const pointer path, const pointer data, pointer out) {}
-public void FindNextFileA(const pointer h, const pointer data, int out) {}
+// filesystem (Win32) — the wide calls: a path goes through winWidePath, which
+// lifts the 260-character limit of the ANSI ones (fly-lang/fly#284)
+public void MultiByteToWideChar(const int codePage, const int flags, const pointer src, const int srcLen,
+        const pointer dst, const int dstLen, int out) {}
+public void WideCharToMultiByte(const int codePage, const int flags, const pointer src, const int srcLen,
+        const pointer dst, const int dstLen, const pointer defChar, const pointer usedDef, int out) {}
+public void GetFullPathNameW(const pointer path, const int n, const pointer buf, const pointer filePart, int out) {}
+public void GetFileAttributesExW(const pointer path, const int level, const pointer info, int out) {}
+public void FindFirstFileW(const pointer path, const pointer data, pointer out) {}
+public void FindNextFileW(const pointer h, const pointer data, int out) {}
 public void FindClose(const pointer h, int out) {}
-public void CreateDirectoryA(const pointer path, const pointer sa, int out) {}
-public void RemoveDirectoryA(const pointer path, int out) {}
-public void DeleteFileA(const pointer path, int out) {}
-public void MoveFileExA(const pointer src, const pointer dst, const int flags, int out) {}
-public void CreateSymbolicLinkA(const pointer link, const pointer target, const int flags, int out) {}
-public void CreateFileA(const pointer path, const int access, const int share, const pointer sa, const int disp,
+public void CreateDirectoryW(const pointer path, const pointer sa, int out) {}
+public void RemoveDirectoryW(const pointer path, int out) {}
+public void DeleteFileW(const pointer path, int out) {}
+public void MoveFileExW(const pointer src, const pointer dst, const int flags, int out) {}
+public void CreateSymbolicLinkW(const pointer link, const pointer target, const int flags, int out) {}
+public void CreateFileW(const pointer path, const int access, const int share, const pointer sa, const int disp,
         const int attrs, const pointer templ, pointer out) {}
 public void SetFilePointerEx(const pointer h, const long dist, const pointer newp, const int method, int out) {}
 public void SetEndOfFile(const pointer h, int out) {}
-public void SetFileAttributesA(const pointer path, const int attrs, int out) {}
+public void SetFileAttributesW(const pointer path, const int attrs, int out) {}
 // time
 public void GetSystemTimeAsFileTime(const pointer ft) {}
 public void QueryPerformanceCounter(const pointer cnt, int out) {}
@@ -277,12 +283,178 @@ private void winOpenFlags(const int flags, int out) {
     }
     out = wf
 }
-// fs_open — regular files only (via _open). Directories: not supported here (no
-// static dir-fd table), so _open returns -1 for them → directory listing fails.
+// ── Paths ─────────────────────────────────────────────────────────────────────
+// Every path reaches Win32 through the wide (UTF-16) calls. The ANSI ones stop at
+// MAX_PATH (260 characters, 248 for a directory): past it they fail, and a file
+// that is there looked absent (fly-lang/fly#284). A path is converted in the
+// ANSI code page — what the ANSI calls did themselves, so the bytes of a name
+// mean what they meant — and one that is long once made absolute takes the
+// `\\?\` prefix (`\\?\UNC\` for `\\server\share`), which lifts the limit to
+// 32767 characters whatever the machine's settings. A shorter path goes as it is
+// given. Still bound by MAX_PATH, by the system: the current directory
+// (env_chdir) and the executable a process is started from.
+
+// winWide — `s` (NUL-terminated, ANSI code page) as a fresh UTF-16 buffer the
+// caller frees; 0 when it cannot be converted.
+private void winWide(const pointer s, pointer out) {
+    int n = 0
+    fly.runtime.MultiByteToWideChar(0, 0, s, 0 - 1, 0, 0, n)       // units, NUL included
+    if n <= 0 {
+        out = 0
+        return
+    }
+    pointer w = 0
+    fly.runtime.malloc((ulong)(n * 2), w)
+    int m = 0
+    fly.runtime.MultiByteToWideChar(0, 0, s, 0 - 1, w, n, m)
+    out = w
+}
+
+// winWidePath — the path `path` for a wide call: a fresh UTF-16 buffer the caller
+// frees, 0 when the path cannot be converted. GetFullPathNameW makes a long one
+// absolute (cwd, `.` and `..` resolved, `/` turned into `\`), which the prefix
+// requires: after `\\?\` the system takes the path literally.
+private void winWidePath(const pointer path, pointer out) {
+    pointer w = 0
+    winWide(path, w)
+    if w == 0 {
+        out = 0
+        return
+    }
+    int need = 0
+    fly.runtime.GetFullPathNameW(w, 0, 0, 0, need)                 // units, NUL included
+    if need < 249 {
+        out = w
+        return
+    }
+    pointer full = 0
+    fly.runtime.malloc((ulong)(need * 2), full)
+    int got = 0
+    fly.runtime.GetFullPathNameW(w, need, full, 0, got)            // units, NUL excluded
+    fly.runtime.free(w)
+    if got <= 0 || got >= need {
+        fly.runtime.free(full)
+        out = 0
+        return
+    }
+    byte b0 = 0
+    byte b1 = 0
+    byte b2 = 0
+    byte b3 = 0
+    fly.llvm.ptrByteAt(full, 0, b0)
+    fly.llvm.ptrByteAt(full, 2, b1)
+    fly.llvm.ptrByteAt(full, 4, b2)
+    fly.llvm.ptrByteAt(full, 6, b3)
+    int pre = 4                                                    // `\\?\`
+    int skip = 0
+    if b0 == 92 && b1 == 92 {
+        if b3 == 92 {
+            if b2 == 63 || b2 == 46 { // already `\\?\` or `\\.\`
+                out = full
+                return
+            }
+        }
+        // `\\?\UNC`, then the `\server\share` of `\\server\share`
+        pre = 7
+        skip = 1
+    }
+    pointer r = 0
+    fly.runtime.malloc((ulong)((pre + got + 1) * 2), r)
+    pointer dst = r + pre * 2
+    pointer src = full + skip * 2
+    ulong bytes = (ulong)((got - skip + 1) * 2)
+    fly.llvm.memcpy(dst, src, bytes)
+    fly.llvm.ptrPokeByte(r, 0, 92)
+    fly.llvm.ptrPokeByte(r, 1, 0)
+    fly.llvm.ptrPokeByte(r, 2, 92)
+    fly.llvm.ptrPokeByte(r, 3, 0)
+    fly.llvm.ptrPokeByte(r, 4, 63)
+    fly.llvm.ptrPokeByte(r, 5, 0)
+    fly.llvm.ptrPokeByte(r, 6, 92)
+    fly.llvm.ptrPokeByte(r, 7, 0)
+    if pre == 7 {
+        fly.llvm.ptrPokeByte(r, 8, 85)
+        fly.llvm.ptrPokeByte(r, 9, 0)
+        fly.llvm.ptrPokeByte(r, 10, 78)
+        fly.llvm.ptrPokeByte(r, 11, 0)
+        fly.llvm.ptrPokeByte(r, 12, 67)
+        fly.llvm.ptrPokeByte(r, 13, 0)
+    }
+    fly.runtime.free(full)
+    out = r
+}
+
+// winAttrs — GetFileAttributesEx of `path` into `info` (WIN32_FILE_ATTRIBUTE_DATA,
+// 36 bytes): 1 when it is there, 0 otherwise.
+private void winAttrs(const pointer path, const pointer info, int out) {
+    pointer w = 0
+    winWidePath(path, w)
+    if w == 0 {
+        out = 0
+        return
+    }
+    int ok = 0
+    fly.runtime.GetFileAttributesExW(w, 0, info, ok)
+    fly.runtime.free(w)
+    out = ok
+}
+
+// winFind — the entry `path` names, as FindFirstFile reports it (it does not
+// follow a symbolic link), into `ffd` (WIN32_FIND_DATAW, 592 bytes): 1 when it is
+// there, 0 otherwise.
+private void winFind(const pointer path, const pointer ffd, int out) {
+    pointer w = 0
+    winWidePath(path, w)
+    if w == 0 {
+        out = 0
+        return
+    }
+    pointer h = 0
+    fly.runtime.FindFirstFileW(w, ffd, h)
+    fly.runtime.free(w)
+    pointer inv = 0
+    inv = inv - 1
+    if h == inv {
+        out = 0
+        return
+    }
+    int rc = 0
+    fly.runtime.FindClose(h, rc)
+    out = 1
+}
+
+// winCreateFile — CreateFileW on `path`; INVALID_HANDLE_VALUE (-1) on failure.
+private void winCreateFile(const pointer path, const int access, const pointer sa, const int disp, pointer out) {
+    pointer inv = 0
+    inv = inv - 1
+    pointer w = 0
+    winWidePath(path, w)
+    if w == 0 {
+        out = inv
+        return
+    }
+    pointer h = 0
+    fly.runtime.CreateFileW(w, access, 0, sa, disp, 128, 0, h)     // no sharing, FILE_ATTRIBUTE_NORMAL
+    fly.runtime.free(w)
+    out = h
+}
+
+// fs_open — regular files only (via _wopen). Directories: not supported here (no
+// static dir-fd table), so _wopen returns -1 for them; a directory is listed with
+// dir_open.
 public void fs_open(const pointer path, const int flags, const int mode, int out) {
     int wf = 0
     winOpenFlags(flags, wf)
-    fly.runtime._open(path, wf, mode, out)
+    pointer w = 0
+    winWidePath(path, w)
+    if w == 0 {
+        out = 0 - 1
+        return
+    }
+    int fd = 0
+    fly.runtime._wopen(w, wf, mode, fd)
+    fly.runtime.free(w)
+    out = fd
 }
 public void fs_close(const int fd) {
     int r = 0
@@ -323,7 +495,7 @@ public void io_set_binary(const int fd, int out) {
         out = 0
     }
 }
-// stat via GetFileAttributesExA. WIN32_FILE_ATTRIBUTE_DATA: dwFileAttributes@0,
+// stat via GetFileAttributesExW. WIN32_FILE_ATTRIBUTE_DATA: dwFileAttributes@0,
 // nFileSizeHigh@28, nFileSizeLow@32. mode fabricated: dir=0040755 else 0100644.
 private void winSizeFromInfo(const pointer info, long out) {
     int hi = 0
@@ -338,7 +510,7 @@ public void fs_size(const pointer path, long out) {
     pointer info = 0
     fly.runtime.malloc(40, info)
     int ok = 0
-    fly.runtime.GetFileAttributesExA(path, 0, info, ok)
+    winAttrs(path, info, ok)
     if ok == 0 {
         out = 0 - 1
     } else {
@@ -350,7 +522,7 @@ public void fs_mode(const pointer path, int out) {
     pointer info = 0
     fly.runtime.malloc(40, info)
     int ok = 0
-    fly.runtime.GetFileAttributesExA(path, 0, info, ok)
+    winAttrs(path, info, ok)
     if ok == 0 {
         out = 0 - 1
     } else {
@@ -365,36 +537,28 @@ public void fs_mode(const pointer path, int out) {
     }
     fly.runtime.free(info)
 }
-// l* variants use FindFirstFileA (does not follow symlinks). WIN32_FIND_DATAA:
-// dwFileAttributes@0, nFileSizeHigh@28, nFileSizeLow@32; struct is 320 bytes.
+// l* variants use FindFirstFileW (does not follow symlinks). WIN32_FIND_DATAW:
+// dwFileAttributes@0, nFileSizeHigh@28, nFileSizeLow@32; struct is 592 bytes.
 public void fs_lsize(const pointer path, long out) {
     pointer ffd = 0
-    fly.runtime.malloc(320, ffd)
-    pointer h = 0
-    fly.runtime.FindFirstFileA(path, ffd, h)
-    pointer inv = 0
-    inv = inv - 1
-    if h == inv {
+    fly.runtime.malloc(592, ffd)
+    int ok = 0
+    winFind(path, ffd, ok)
+    if ok == 0 {
         out = 0 - 1
     } else {
-        int rc = 0
-        fly.runtime.FindClose(h, rc)
         winSizeFromInfo(ffd, out)
     }
     fly.runtime.free(ffd)
 }
 public void fs_lmode(const pointer path, int out) {
     pointer ffd = 0
-    fly.runtime.malloc(320, ffd)
-    pointer h = 0
-    fly.runtime.FindFirstFileA(path, ffd, h)
-    pointer inv = 0
-    inv = inv - 1
-    if h == inv {
+    fly.runtime.malloc(592, ffd)
+    int ok = 0
+    winFind(path, ffd, ok)
+    if ok == 0 {
         out = 0 - 1
     } else {
-        int rc = 0
-        fly.runtime.FindClose(h, rc)
         int attr = 0
         fly.llvm.ptrReadInt(ffd, 0, attr)
         int isrep = attr & 1024
@@ -444,7 +608,7 @@ public void fs_mtime(const pointer path, long out) {
     pointer info = 0
     fly.runtime.malloc(40, info)
     int ok = 0
-    fly.runtime.GetFileAttributesExA(path, 0, info, ok)
+    winAttrs(path, info, ok)
     if ok == 0 {
         out = 0 - 1
     } else {
@@ -454,23 +618,26 @@ public void fs_mtime(const pointer path, long out) {
 }
 public void fs_lmtime(const pointer path, long out) {
     pointer ffd = 0
-    fly.runtime.malloc(320, ffd)
-    pointer h = 0
-    fly.runtime.FindFirstFileA(path, ffd, h)
-    pointer inv = 0
-    inv = inv - 1
-    if h == inv {
+    fly.runtime.malloc(592, ffd)
+    int ok = 0
+    winFind(path, ffd, ok)
+    if ok == 0 {
         out = 0 - 1
     } else {
-        int rc = 0
-        fly.runtime.FindClose(h, rc)
         winMtimeFromInfo(ffd, out)
     }
     fly.runtime.free(ffd)
 }
 public void fs_mkdir(const pointer path, const int mode, int out) {
+    pointer w = 0
+    winWidePath(path, w)
+    if w == 0 {
+        out = 0 - 1
+        return
+    }
     int ok = 0
-    fly.runtime.CreateDirectoryA(path, 0, ok)
+    fly.runtime.CreateDirectoryW(w, 0, ok)
+    fly.runtime.free(w)
     if ok == 0 {
         out = 0 - 1
     } else {
@@ -478,8 +645,15 @@ public void fs_mkdir(const pointer path, const int mode, int out) {
     }
 }
 public void fs_rmdir(const pointer path, int out) {
+    pointer w = 0
+    winWidePath(path, w)
+    if w == 0 {
+        out = 0 - 1
+        return
+    }
     int ok = 0
-    fly.runtime.RemoveDirectoryA(path, ok)
+    fly.runtime.RemoveDirectoryW(w, ok)
+    fly.runtime.free(w)
     if ok == 0 {
         out = 0 - 1
     } else {
@@ -487,8 +661,15 @@ public void fs_rmdir(const pointer path, int out) {
     }
 }
 public void fs_unlink(const pointer path, int out) {
+    pointer w = 0
+    winWidePath(path, w)
+    if w == 0 {
+        out = 0 - 1
+        return
+    }
     int ok = 0
-    fly.runtime.DeleteFileA(path, ok)
+    fly.runtime.DeleteFileW(w, ok)
+    fly.runtime.free(w)
     if ok == 0 {
         out = 0 - 1
     } else {
@@ -496,8 +677,23 @@ public void fs_unlink(const pointer path, int out) {
     }
 }
 public void fs_rename(const pointer src, const pointer dst, int out) {
+    pointer ws = 0
+    winWidePath(src, ws)
+    if ws == 0 {
+        out = 0 - 1
+        return
+    }
+    pointer wd = 0
+    winWidePath(dst, wd)
+    if wd == 0 {
+        fly.runtime.free(ws)
+        out = 0 - 1
+        return
+    }
     int ok = 0
-    fly.runtime.MoveFileExA(src, dst, 1, ok)          // MOVEFILE_REPLACE_EXISTING
+    fly.runtime.MoveFileExW(ws, wd, 1, ok)            // MOVEFILE_REPLACE_EXISTING
+    fly.runtime.free(ws)
+    fly.runtime.free(wd)
     if ok == 0 {
         out = 0 - 1
     } else {
@@ -509,7 +705,7 @@ public void fs_fsync(const int fd, int out) {
 }
 public void fs_truncate(const pointer path, const long size, int out) {
     pointer h = 0
-    fly.runtime.CreateFileA(path, 1073741824, 0, 0, 3, 128, 0, h)   // GENERIC_WRITE, OPEN_EXISTING, NORMAL
+    winCreateFile(path, 1073741824, 0, 3, h)          // GENERIC_WRITE, OPEN_EXISTING
     pointer inv = 0
     inv = inv - 1
     if h == inv {
@@ -538,22 +734,44 @@ public void fs_chmod(const pointer path, const int mode, int out) {
     if wbit == 0 { // no write bit → READONLY
         attr = 1
     }
+    pointer w = 0
+    winWidePath(path, w)
+    if w == 0 {
+        out = 0 - 1
+        return
+    }
     int ok = 0
-    fly.runtime.SetFileAttributesA(path, attr, ok)
+    fly.runtime.SetFileAttributesW(w, attr, ok)
+    fly.runtime.free(w)
     if ok == 0 {
         out = 0 - 1
     } else {
         out = 0
     }
 }
+// The target is stored as it is written (it may be relative to the link): only
+// the link's own path is made long-path safe.
 public void fs_symlink(const pointer target, const pointer link, int out) {
-    int ok = 0
-    fly.runtime.CreateSymbolicLinkA(link, target, 2, ok)   // ALLOW_UNPRIVILEGED
-    if ok != 0 {
-        out = 0
+    pointer wl = 0
+    winWidePath(link, wl)
+    if wl == 0 {
+        out = 0 - 1
         return
     }
-    fly.runtime.CreateSymbolicLinkA(link, target, 0, ok)
+    pointer wt = 0
+    winWide(target, wt)
+    if wt == 0 {
+        fly.runtime.free(wl)
+        out = 0 - 1
+        return
+    }
+    int ok = 0
+    fly.runtime.CreateSymbolicLinkW(wl, wt, 2, ok)    // ALLOW_UNPRIVILEGED
+    if ok == 0 {
+        fly.runtime.CreateSymbolicLinkW(wl, wt, 0, ok)
+    }
+    fly.runtime.free(wl)
+    fly.runtime.free(wt)
     if ok != 0 {
         out = 0
     } else {
@@ -573,10 +791,11 @@ public void fs_getdents(const int fd, const pointer buf, const ulong size, int o
 // FindNextFile which need a 64-bit HANDLE + iteration state. Since Fly has no
 // working static storage, the state lives in a malloc'd CONTEXT the handle points
 // at (mirrors the pointer-handle API in RuntimeLinux.fly). Context layout:
-//   @0  HANDLE h (8B, from FindFirstFileA)   @8  int hasPending (1 = @16 holds an
-//   un-emitted entry)                        @16 WIN32_FIND_DATAA (320B; the entry)
-// dir_read converts each pending WIN32_FIND_DATAA into a linux_dirent64 record the
-// std `dirRead` already parses: d_reclen@16 (u16), d_type@18, d_name@19 (NUL-term).
+//   @0  HANDLE h (8B, from FindFirstFileW)   @8  int hasPending (1 = @16 holds an
+//   un-emitted entry)                        @16 WIN32_FIND_DATAW (592B; the entry)
+// dir_read converts each pending WIN32_FIND_DATAW into a linux_dirent64 record the
+// std `dirRead` already parses: d_reclen@16 (u16), d_type@18, d_name@19 (NUL-term,
+// the UTF-16 name converted back to the ANSI code page).
 // "." / ".." are emitted like any entry — the std layer skips them.
 public void dir_open(const pointer path, pointer out) {
     ulong plen = 0
@@ -595,16 +814,23 @@ public void dir_open(const pointer path, pointer out) {
     fly.llvm.ptrPokeByte(pat, pl, 92)                  // '\'
     fly.llvm.ptrPokeByte(pat, pl + 1, 42)              // '*'
     fly.llvm.ptrPokeByte(pat, pl + 2, 0)
+    pointer wpat = 0
+    winWidePath(pat, wpat)
+    fly.runtime.free(pat)
+    if wpat == 0 {
+        out = 0
+        return
+    }
     pointer ctx = 0
-    fly.runtime.mem_alloc(340, ctx)
+    fly.runtime.mem_alloc(608, ctx)
     pointer data = ctx + 16
     pointer h = 0
-    fly.runtime.FindFirstFileA(pat, data, h)
-    fly.runtime.free(pat)
+    fly.runtime.FindFirstFileW(wpat, data, h)
+    fly.runtime.free(wpat)
     pointer inv = 0
     inv = inv - 1
     if h == inv {
-        fly.runtime.mem_free(ctx, 340)
+        fly.runtime.mem_free(ctx, 608)
         out = 0
         return
     }
@@ -623,11 +849,13 @@ public void dir_read(const pointer ctx, const pointer buf, const ulong size, int
         if hasPending == 0 {
             go = false
         } else {
-            pointer namePtr = ctx + 60                 // cFileName @ WIN32_FIND_DATAA+44
-            ulong nlen = 0
-            fly.runtime.strlen(namePtr, nlen)
-            int name_len = 0
-            fly.llvm.longToInt((long)nlen, name_len)
+            pointer namePtr = ctx + 60                 // cFileName @ WIN32_FIND_DATAW+44 (UTF-16)
+            int nbytes = 0                             // the name in the ANSI code page, NUL included
+            fly.runtime.WideCharToMultiByte(0, 0, namePtr, 0 - 1, 0, 0, 0, 0, nbytes)
+            if nbytes < 1 {
+                nbytes = 1
+            }
+            int name_len = nbytes - 1
             int reclen = 19 + name_len + 1
             if written + reclen > szi {
                 go = false
@@ -647,12 +875,9 @@ public void dir_read(const pointer ctx, const pointer buf, const ulong size, int
                     dt = 4
                 }
                 fly.llvm.ptrPokeByte(rec, 18, dt)      // d_type
-                int j = 0
-                while j < name_len {
-                    byte nb = 0
-                    fly.llvm.ptrByteAt(namePtr, j, nb)
-                    fly.llvm.ptrPokeByte(rec, 19 + j, nb)
-                    j = j + 1
+                if name_len > 0 {
+                    int conv = 0
+                    fly.runtime.WideCharToMultiByte(0, 0, namePtr, 0 - 1, rec + 19, nbytes, 0, 0, conv)
                 }
                 fly.llvm.ptrPokeByte(rec, 19 + name_len, 0)
                 written = written + reclen
@@ -661,7 +886,7 @@ public void dir_read(const pointer ctx, const pointer buf, const ulong size, int
                 pointer h = 0
                 h = hl
                 int nok = 0
-                fly.runtime.FindNextFileA(h, namePtr - 44, nok)
+                fly.runtime.FindNextFileW(h, namePtr - 44, nok)
                 if nok == 0 {
                     fly.llvm.ptrPokeInt(ctx, 8, 0)
                 } else {
@@ -679,7 +904,7 @@ public void dir_close(const pointer ctx) {
     h = hl
     int rc = 0
     fly.runtime.FindClose(h, rc)
-    fly.runtime.mem_free(ctx, 340)
+    fly.runtime.mem_free(ctx, 608)
 }
 
 // ── Time — FILETIME / QueryPerformanceCounter ────────────────────────────────
@@ -1369,8 +1594,8 @@ public void proc_exec_redirect(const pointer path, const pointer argv, const poi
     fly.llvm.ptrPokeInt(sa, 0, 24)                     // nLength
     fly.llvm.ptrPokeInt(sa, 16, 1)                     // bInheritHandle = TRUE
     pointer hOut = 0
-    // GENERIC_WRITE = 1073741824, CREATE_ALWAYS = 2, FILE_ATTRIBUTE_NORMAL = 128
-    fly.runtime.CreateFileA(outPath, 1073741824, 0, sa, 2, 128, 0, hOut)
+    // GENERIC_WRITE = 1073741824, CREATE_ALWAYS = 2
+    winCreateFile(outPath, 1073741824, sa, 2, hOut)
     if hOut == 0 - 1 {
         fly.runtime.free(cmd)
         fly.runtime.free(sa)
@@ -2125,7 +2350,7 @@ public void net_https_request(const pointer verb, const pointer host, const int 
 
     // Drain the body into outPath.
     pointer hFile = 0
-    fly.runtime.CreateFileA(outPath, 1073741824, 0, 0, 2, 128, 0, hFile)
+    winCreateFile(outPath, 1073741824, 0, 2, hFile)
     if hFile != 0 - 1 {
         pointer buf = 0
         fly.runtime.malloc(8192, buf)

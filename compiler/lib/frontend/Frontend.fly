@@ -47,10 +47,12 @@ public class Frontend {
     // time, which is what a one-shot CLI compile wants.
     ASTModuleCache modCache
     bool suiteEntry       // the build of one suite file on its own (FrontendOptions.getSuiteEntry)
+    bool walkFailed       // a directory or an entry of a walk could not be read (reportUnreadable)
 
     public Frontend(const CompilerInstance ci) {
         this.ci = ci
         this.suiteEntry = false
+        this.walkFailed = false
         this.outputFile = ""
         this.logger = null
         this.statInputFiles = 0
@@ -465,7 +467,23 @@ public class Frontend {
             i = i + 1
         }
         return false
-    }    // loadHeadersFromDir — walk one directory, parse each `*.fly.h` as a header module.
+    }
+
+    // reportUnreadable — a walk met a directory it cannot list, or an entry a
+    // listing names and the system cannot reach (a path past its limits, a
+    // permission): the build stops with the path instead of going on without
+    // those files (fly-lang/fly#284). The walk goes on, so every such path is
+    // reported; its caller fails on walkFailed.
+    public void reportUnreadable(const string p, const bool isDir) {
+        string what = "error: cannot read '"
+        if isDir {
+            what = "error: cannot read directory '"
+        }
+        io.printErrLn(str.concat(str.concat(what, p), "'"))
+        this.walkFailed = true
+    }
+
+    // loadHeadersFromDir — walk one directory, parse each `*.fly.h` as a header module.
     // A header whose namespace is in `skipNs` (provided by an entry source in --lib mode)
     // is dropped, so the source definition isn't shadowed by a colliding declaration.
     public void loadHeadersFromDir(const string dir, List<ASTModule> mods, const List<string> skipNs) {
@@ -476,6 +494,7 @@ public class Frontend {
         fly.os.fs.DirEntries de = fs.dirRead(dir)
         pointer items = de.items
         if items == 0 {
+            this.reportUnreadable(dir, true)
             return
         }
 
@@ -500,6 +519,11 @@ public class Frontend {
             // artifact: parsing it would declare its namespace a second time, and
             // SymbolTable.insert is silent and first-wins.
             bool isLibModule = str.endsWith(name, ".fly.h")
+            // mode 0: the listing names the header and its lstat failed
+            if isLibModule && mem.readInt(items, off + 40) == 0 {
+                this.reportUnreadable(path.join(dir, name), false)
+                isLibModule = false
+            }
             if isLibModule {
                 string full = path.join(dir, name)
                 // A cache hit was parsed successfully when it was stored, so
@@ -571,6 +595,10 @@ public class Frontend {
     // suite is never pulled (declaresSuite) - every suite is a build of its own.
     public bool resolveSourceDeps(const FrontendOptions fo, List<ASTModule> mods) {
         this.suiteEntry = fo.getSuiteEntry()
+        // a header directory that could not be read (loadLibHeaders)
+        if this.walkFailed {
+            return false
+        }
         // namespace → file map as parallel lists (source trees are small enough
         // that a linear scan beats hauling in a Map here)
         List<string> mapNs = new List<string>()
@@ -631,6 +659,9 @@ public class Frontend {
                     if scanned == false {
                         scanned = true
                         this.scanSrcDirs(fo, mapNs, mapPath, known)
+                        if this.walkFailed {
+                            return false
+                        }
                     }
                     doneNs.add(own)
                     bool ownOk = this.pullNamespace(own, mapNs, mapPath, known, mods)
@@ -666,6 +697,9 @@ public class Frontend {
                     if scanned == false {
                         scanned = true
                         this.scanSrcDirs(fo, mapNs, mapPath, known)
+                        if this.walkFailed {
+                            return false
+                        }
                     }
                     // A plain/alias import is `Namespace.Symbol`: its last component
                     // is the symbol, not a namespace segment. Fall back to the
@@ -769,6 +803,11 @@ public class Frontend {
                     }
                     if dm == null {
                         string src = fs.readStr(p)
+                        // nothing read from a file that is not empty: it could not be read
+                        if str.isEmpty(src) && fs.size(p) > 0 {
+                            io.printErrLn(str.concat("error: cannot read input file: ", p))
+                            return false
+                        }
                         Parser dp = new unique Parser(src)
                         dm = dp.parseModule(p)
                         if dp.isSuccess() == false {
@@ -824,6 +863,7 @@ public class Frontend {
         fly.os.fs.DirEntries de = fs.dirRead(dir)
         pointer items = de.items
         if items == 0 {
+            this.reportUnreadable(dir, true)
             return
         }
         long lenL = (long)de.len
@@ -836,7 +876,13 @@ public class Frontend {
             int nameLen = mem.readInt(items, off + 8)
             string entry = str.fromBytes(namePtr, nameLen)
             string full = path.join(dir, entry)
-            if path.isDir(full) {
+            // mode 0: the listing names the entry and its lstat failed. Not under
+            // a name the walk never enters (a dot-name, build).
+            if mem.readInt(items, off + 40) == 0 {
+                if str.byteAt(entry, 0) != 46 && str.equals(entry, "build") == false {
+                    this.reportUnreadable(full, false)
+                }
+            } elsif path.isDir(full) {
                 // B009: hidden dot-dirs and build/ are never sources (mirror
                 // of the driver discovery walk — fly.driver.discoverySkipsDir).
                 bool skipDir = false

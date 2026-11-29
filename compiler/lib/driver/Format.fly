@@ -37,7 +37,7 @@ import fly.str
 // cmdFmt — format every .fly file under the given paths (files or directories,
 // ";"-separated). With `check` nothing is written: the files that would change
 // are listed and the result is 1 if there is any. Returns 2 if a file does not
-// parse.
+// parse, or a file or directory cannot be read.
 public int cmdFmt(const string pathsSemi, const bool check) {
     List<string> files = new List<string>()
     int np = segCount(pathsSemi)
@@ -55,10 +55,18 @@ public int cmdFmt(const string pathsSemi, const bool check) {
     int fi = 0
     while fi < files.size() {
         string f = files.get(fi)
-        string src = fs.readBytes(f)
+        string src = ""
+        // what the walk could not read (collectFlyFiles) is not a file
+        bool readable = path.isFile(f)
+        if readable {
+            src = fs.readBytes(f)
+        }
         Formatter fm = new unique Formatter()
         string out = fm.format(src)
-        if fm.isOk() == false {
+        if readable == false {
+            io.printErrLn(str.concat(str.concat("fmt: cannot read '", f), "'"))
+            broken = broken + 1
+        } elsif fm.isOk() == false {
             io.printErrLn(str.concat("fmt: does not parse, left as is: ", f))
             broken = broken + 1
         } elsif str.equals(out, src) == false {
@@ -95,6 +103,8 @@ public void collectFlyFiles(const string p, const List<string> out) {
     fly.os.fs.DirEntries de = fs.dirRead(p)
     pointer items = de.items
     if items == 0 {
+        // a directory that cannot be listed: handed to cmdFmt, which reports it
+        out.add(p)
         return
     }
     long lenL = (long)de.len
@@ -106,7 +116,14 @@ public void collectFlyFiles(const string p, const List<string> out) {
         pointer namePtr = mem.readPtr(items, off)
         int nameLen = mem.readInt(items, off + 8)
         string entry = str.fromBytes(namePtr, nameLen)
-        collectFlyFiles(path.join(p, entry), out)
+        string full = path.join(p, entry)
+        // mode 0: the listing names the entry and its lstat failed — reported
+        // by cmdFmt too
+        if mem.readInt(items, off + 40) == 0 {
+            out.add(full)
+        } else {
+            collectFlyFiles(full, out)
+        }
         i = i + 1
     }
 }

@@ -12,7 +12,9 @@
 #   3. a scratch project built with `fly build` reads its own manifest through
 #      the generated fly.meta.package module (name() and version());
 #   4. with no -o, an output under --out-dir is named by the entry's stem alone,
-#      or by the source directory when several suites share one executable.
+#      or by the source directory when several suites share one executable;
+#   5. a source file under a path longer than 260 characters is compiled, and a
+#      source directory that cannot be read stops the build with its path.
 # Run from stage2.ps1 (STAGE=2 by default). Exit 0 = all checks passed.
 # -----------------------------------------------------------------------------
 $ErrorActionPreference = 'Stop'
@@ -173,6 +175,66 @@ if ($el -notmatch [regex]::Escape("object emission failed: cannot write 'prog/mi
     Write-Host "  FAIL  an unwritable object is not named: $el"; exit 1
 }
 Write-Host '  ok    a failed emission names the path it could not write'
+
+# -- 5. no source is left out without a word (fly-lang/fly#284) ----------------------
+# A source file under a path longer than 260 characters is read like any other
+# (the runtime's Win32 calls are the wide ones, `\\?\` when the path is long:
+# the ANSI calls stopped at MAX_PATH and the walk went on without the file), and
+# a directory the walk cannot read stops the build with its path. In the temp
+# directory, not in the tree: the length must not depend on where the checkout
+# is, and a tree this deep left in build\ is one many tools cannot delete.
+$L = Join-Path ([IO.Path]::GetTempPath()) "fly_long_paths_$PID"
+Remove-Item $L -Recurse -Force -ErrorAction SilentlyContinue
+$locked = "$L\deny\src\locked"
+try {
+    $deep = "$L\proj\src\a"
+    1..9 | ForEach-Object { $deep = "$deep\a_directory_with_a_long_name_x$_" }
+    New-Item -ItemType Directory -Force $deep | Out-Null
+    if ("$deep\p.fly".Length -le 260) { Write-Host "  FAIL  the probe path is only $("$deep\p.fly".Length) characters"; exit 1 }
+    @'
+import a
+import fly.os.io
+import fly.str
+
+void main() {
+    io.printLn(str.concat("from a long path: ", str.convert(a.fromA())))
+}
+'@ | Set-Content "$L\proj\src\main.fly" -Encoding UTF8
+    @'
+namespace a
+
+public int fromA() {
+    return 42
+}
+'@ | Set-Content "$deep\p.fly" -Encoding UTF8
+    $ll = & $FLY --src-dir "$L\proj\src" -o long --out-dir "$L\proj\out" 2>&1 | Out-String
+    if ($LASTEXITCODE -ne 0) { Write-Host '  FAIL  a program with a source file under a path longer than 260 characters:'; Write-Host $ll; exit 1 }
+    $lr = & "$L\proj\out\long.exe" 2>&1 | Out-String
+    if ($lr.Trim() -ne 'from a long path: 42') { Write-Host "  FAIL  the program printed: $($lr.Trim())"; exit 1 }
+    Write-Host "  ok    a source file under a path of $("$deep\p.fly".Length) characters is compiled, and the program runs"
+
+    # the object and the executable written under the long path too
+    $lo = & $FLY --src-dir "$L\proj\src" -o long --out-dir "$deep\out" 2>&1 | Out-String
+    if ($LASTEXITCODE -ne 0 -or -not (Test-Path "$deep\out\long.exe")) {
+        Write-Host '  FAIL  an output directory under a path longer than 260 characters:'; Write-Host $lo; exit 1
+    }
+    Write-Host '  ok    an output directory under such a path is written'
+
+    # a directory the walk cannot list
+    New-Item -ItemType Directory -Force $locked | Out-Null
+    Copy-Item "$L\proj\src\main.fly" "$L\deny\src\main.fly"
+    Copy-Item "$deep\p.fly" "$locked\p.fly"
+    icacls $locked /deny "${env:USERNAME}:(RD)" | Out-Null
+    $dl = & $FLY --src-dir "$L\deny\src" -o deny --out-dir "$L\deny\out" 2>&1 | Out-String
+    $drc = $LASTEXITCODE
+    if ($drc -eq 0 -or $dl -notmatch "error: cannot read directory '[^']*locked'") {
+        Write-Host "  FAIL  a source directory that cannot be read (exit $drc):"; Write-Host $dl; exit 1
+    }
+    Write-Host '  ok    a source directory that cannot be read stops the build with its path'
+} finally {
+    if (Test-Path $locked) { icacls $locked /remove:d "${env:USERNAME}" | Out-Null }
+    Remove-Item $L -Recurse -Force -ErrorAction SilentlyContinue
+}
 
 Write-Host 'test_fly_build: all checks passed'
 exit 0

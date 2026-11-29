@@ -195,6 +195,9 @@ public int cmdTest(const string profile, const bool force) {
     // order on every machine (fly-lang/fly#273).
     Driver walker = new unique Driver()
     string all = walker.collectFlySources(".")
+    if walker.walkFailed() {
+        return 1
+    }
     string nl = "\n"
     string list = ""
     int wi = 0

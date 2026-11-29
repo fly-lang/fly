@@ -123,6 +123,9 @@ public class Driver {
     // repo-sized walk overflows the stack; see collectFlySources).
     string discFiles
     string discPending
+    // The walk met a directory or an entry it could not read (reported by
+    // scanOneDirAt): its result is not the whole tree (fly-lang/fly#284).
+    bool discFailed
     // --keep-object: a linked build leaves its object (<output>.o) next to the
     // output instead of deleting it (the stage 3 fixpoint compares objects).
     bool keepObject
@@ -131,7 +134,13 @@ public class Driver {
         this.discStem = ""
         this.discFiles = ";"
         this.discPending = ";"
+        this.discFailed = false
         this.keepObject = false
+    }
+
+    // walkFailed — did the last collectFlySources leave something unread?
+    public bool walkFailed() {
+        return this.discFailed
     }
 
     public int run(const fly.os.env.StringArray args) {
@@ -876,6 +885,9 @@ public class Driver {
             const string suiteSel) {
         this.discStem = ""
         string sorted = this.collectFlySources(root)
+        if this.discFailed {
+            return ""
+        }
         if segCount(sorted) <= 0 {
             io.printErrLn(str.concat(str.concat("error: no .fly source files found in source directory '", root), "'"))
             return ""
@@ -987,6 +999,7 @@ public class Driver {
     // frame — which does carry those temps, bounded per directory — dies at
     // every return.
     public string collectFlySources(const string root) {
+        this.discFailed = false
         this.discFiles = ";"
         this.discPending = segAppend(";", root)
         int qi = 0
@@ -1008,6 +1021,8 @@ public class Driver {
         fly.os.fs.DirEntries de = fs.dirRead(dir)
         pointer items = de.items
         if items == 0 {
+            io.printErrLn(str.concat(str.concat("error: cannot read directory '", dir), "'"))
+            this.discFailed = true
             return
         }
         long lenL = (long)de.len
@@ -1020,7 +1035,15 @@ public class Driver {
             int nameLen = mem.readInt(items, off + 8)
             string entry = str.fromBytes(namePtr, nameLen)
             string full = path.join(dir, entry)
-            if path.isDir(full) {
+            // mode 0: the listing names the entry and its lstat failed (a path
+            // past the system's limits, a permission). Not under a name the
+            // walk never enters.
+            if mem.readInt(items, off + 40) == 0 {
+                if discoverySkipsDir(entry) == false {
+                    io.printErrLn(str.concat(str.concat("error: cannot read '", full), "'"))
+                    this.discFailed = true
+                }
+            } elsif path.isDir(full) {
                 // B009: hidden dirs (.git, .fly, .claude, …) and build/ are
                 // never project sources — a stray .fly inside them used to
                 // break root discovery with "multiple main()".

@@ -16,7 +16,9 @@
 #   3. a scratch project built with `fly build` reads its own manifest through
 #      the generated fly.meta.package module (name() and version());
 #   4. with no -o, an output under --out-dir is named by the entry's stem alone,
-#      or by the source directory when several suites share one executable.
+#      or by the source directory when several suites share one executable;
+#   5. a source file under a path longer than 260 characters is compiled, and a
+#      source directory that cannot be read stops the build with its path.
 # Run from stage2.sh (STAGE=2 by default). Exit 0 = all checks passed.
 # -----------------------------------------------------------------------------
 set -euo pipefail
@@ -167,5 +169,67 @@ case "$el" in
     *) echo "  FAIL  an unwritable object is not named: $el"; exit 1 ;;
 esac
 echo "  ok    a failed emission names the path it could not write"
+
+# -- 5. no source is left out without a word (fly-lang/fly#284) ----------------------
+# A source file under a path longer than 260 characters is read like any other
+# (on Windows the ANSI calls stopped there and the walk went on without the
+# file; here it is the same check, which has always held), and a directory the
+# walk cannot read stops the build with its path. In the temp directory, as on
+# Windows.
+L="$(mktemp -d "${TMPDIR:-/tmp}/fly_long_paths.XXXXXX")"
+cleanup_long() {
+    chmod -R u+rwx "$L" 2>/dev/null || true
+    rm -rf "$L"
+}
+trap cleanup_long EXIT
+deep="$L/proj/src/a"
+for k in 1 2 3 4 5 6 7 8; do
+    deep="$deep/a_directory_with_a_long_name_x$k"
+done
+mkdir -p "$deep"
+plen="$(printf '%s' "$deep/p.fly" | wc -c | tr -d ' ')"
+[ "$plen" -gt 260 ] || { echo "  FAIL  the probe path is only $plen characters"; exit 1; }
+cat > "$L/proj/src/main.fly" <<'EOF'
+import a
+import fly.os.io
+import fly.str
+
+void main() {
+    io.printLn(str.concat("from a long path: ", str.convert(a.fromA())))
+}
+EOF
+cat > "$deep/p.fly" <<'EOF'
+namespace a
+
+public int fromA() {
+    return 42
+}
+EOF
+if ! "$FLY" --src-dir "$L/proj/src" -o long --out-dir "$L/proj/out" > "$L/long.log" 2>&1; then
+    echo "  FAIL  a program with a source file under a path longer than 260 characters:"
+    tail -10 "$L/long.log"
+    exit 1
+fi
+lr="$("$L/proj/out/long" 2>&1 || true)"
+[ "$lr" = "from a long path: 42" ] || { echo "  FAIL  the program printed: $lr"; exit 1; }
+echo "  ok    a source file under a path of $plen characters is compiled, and the program runs"
+
+# a directory the walk cannot list (root reads everything: nothing to check then)
+if [ "$(id -u)" != 0 ]; then
+    mkdir -p "$L/deny/src/locked"
+    cp "$L/proj/src/main.fly" "$L/deny/src/main.fly"
+    cp "$deep/p.fly" "$L/deny/src/locked/p.fly"
+    chmod 000 "$L/deny/src/locked"
+    drc=0
+    dl="$("$FLY" --src-dir "$L/deny/src" -o deny --out-dir "$L/deny/out" 2>&1)" || drc=$?
+    case "$dl" in
+        *"error: cannot read directory '"*"locked'"*) ;;
+        *) drc=0 ;;
+    esac
+    [ "$drc" != 0 ] || { echo "  FAIL  a source directory that cannot be read:"; echo "$dl"; exit 1; }
+    echo "  ok    a source directory that cannot be read stops the build with its path"
+else
+    echo "  skip  a source directory that cannot be read (running as root)"
+fi
 
 echo "test_fly_build: all checks passed"

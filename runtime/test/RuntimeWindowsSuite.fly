@@ -226,6 +226,52 @@ suite RuntimeWindowsSuite {
             mem.free(cp, len + 1)
             fs.del(f)
         }
+        // The ANSI calls stopped at MAX_PATH: every one of these reported a file
+        // that was there as absent (fly-lang/fly#284). Under the temp directory,
+        // not the working one: a tree this deep left behind is one many tools
+        // cannot delete.
+        case "a path longer than 260 characters is reached": {
+            string root = str.concat(env.get("TEMP"), "/rt_win_long_paths")
+            fs.dirDeleteAll(root)
+            string dir = root
+            int k = 0
+            while k < 6 {
+                string deeper = str.concat(dir, "/a_directory_with_a_name_of_forty_chars_0")
+                dir = deeper
+                k = k + 1
+            }
+            assert.assertTrue(str.len(dir) > 260, 66)
+            fs.dirCreateAll(dir, 493)
+            assert.assertTrue(fs.isDir(dir), 67)
+
+            string f = str.concat(dir, "/a.txt")
+            fs.writeStr(f, "hello fly!", 420)
+            assert.assertTrue(fs.isFile(f), 68)
+            assert.assertStr(fs.readStr(f), "hello fly!", 69)
+            if fs.size(f) != 10 {
+                assert.errExit(70)
+            }
+            fly.os.fs.Stat ls = fs.lstat(f)
+            assert.assertTrue(ls.is_file != 0, 72)
+            fs.truncate(f, 5)
+            if fs.size(f) != 5 {
+                assert.errExit(73)
+            }
+
+            string m = str.concat(dir, "/b.txt")
+            fs.move(f, m)
+            assert.assertTrue(fs.exists(m), 74)
+            assert.assertFalse(fs.exists(f), 75)
+            fly.os.fs.DirEntries de = fs.dirRead(dir)
+            if de.len != 1 {
+                assert.errExit(76)
+            }
+            fs.del(m)
+            assert.assertFalse(fs.exists(m), 77)
+
+            fs.dirDeleteAll(root)
+            assert.assertFalse(fs.exists(root), 78)
+        }
     }
 
     // ── directory listing: dir_open/read/close via fs.dirRead ─────────────────
