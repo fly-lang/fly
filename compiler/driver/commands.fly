@@ -1,5 +1,6 @@
 namespace fly.driver
 
+import fly.compiler.manifest.*
 import fly.data.List
 import fly.str
 import fly.os.fs

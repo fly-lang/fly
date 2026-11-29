@@ -1,4 +1,4 @@
-namespace fly.driver
+namespace fly.compiler.manifest
 
 import fly.data.List
 import fly.str

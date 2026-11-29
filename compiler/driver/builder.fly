@@ -1,5 +1,6 @@
 namespace fly.driver
 
+import fly.compiler.manifest.*
 import fly.str
 import fly.os.env
 import fly.os.path
@@ -115,7 +116,7 @@ public class Builder {
         if this.manifest.hasProfile(this.profile) {
             return this.manifest.getProfile(this.profile)
         }
-        return fly.driver.defaultProfile(this.profile)
+        return fly.compiler.manifest.defaultProfile(this.profile)
     }
 
     // profileFlags — "-O<n> [--debug-symbols]" from the active profile.

@@ -3,11 +3,13 @@
 # the fly built by stage1 (build\stage1\bin\fly.exe) produces the SHIPPED
 # artifacts into build\stage2 - what CI uploads and the release packages.
 #
-# From 0.16 the whole stage is one `fly build` on the root Manifest.fly:
+# From 0.16 the stage is `fly build`: on the root Manifest.fly, then on the
+# manifest of each tool (tools/lsp, tools/registry: packages of their own):
 #
 #   build\stage1\bin\fly.exe build --profile dist[-debug] --out-dir build\stage2 --keep-objects
 #
-# runtime, TLS archives, std, compiler, fly-lsp and fly-registry, all compiled
+# runtime, TLS archives, std, compiler, the compiler as a library (lib/compiler,
+# not shipped), then fly-lsp and fly-registry linking those, all compiled
 # by the stage-1 fly, plus the LLVM pieces stage 0 fetched (LLVM-C, ld.lld,
 # lldb, the mingw sysroot, llvm.fly.h), laid out as the release: bin\ and lib\.
 # The profile is `dist-debug` when FLY_DEBUG_SYMBOLS=1 (CI on push: DWARF, so a

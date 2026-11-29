@@ -1,6 +1,5 @@
 namespace fly.driver
 
-import fly.compiler.basic.*
 import fly.os.fs
 import fly.os.path
 import fly.mem

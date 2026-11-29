@@ -34,6 +34,13 @@ mkdir -p "$OUT"
 # The version Manifest.fly declares (`string version = "x.y.z"`, its single source).
 VERSION="$(sed -n 's/^[[:space:]]*string[[:space:]]\{1,\}version[[:space:]]*=[[:space:]]*"\([0-9]*\.[0-9]*\.[0-9]*\)".*/\1/p' Manifest.fly | head -1)"
 [ -n "$VERSION" ] || { echo '  FAIL  Manifest.fly has no `string version = "x.y.z"` line'; exit 1; }
+# The tools are packages of their own (fly-lang/fly#296) and ship in the release
+# of Fly: their manifests carry its version, and must say the same.
+for tm in tools/lsp/Manifest.fly tools/registry/Manifest.fly; do
+    tv="$(sed -n 's/^[[:space:]]*string[[:space:]]\{1,\}version[[:space:]]*=[[:space:]]*"\([0-9]*\.[0-9]*\.[0-9]*\)".*/\1/p' "$tm" | head -1)"
+    [ "$tv" = "$VERSION" ] || { echo "  FAIL  $tm does not declare the version of Manifest.fly ($VERSION)"; exit 1; }
+done
+echo "  ok    the tools' manifests declare the version of Manifest.fly ($VERSION)"
 
 # -- the layout of the release ----------------------------------------------------
 R="build/stage$STAGE"

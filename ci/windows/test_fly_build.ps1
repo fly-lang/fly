@@ -31,6 +31,15 @@ New-Item -ItemType Directory -Force $OUT | Out-Null
 $m = Select-String -Path 'Manifest.fly' -Pattern '^\s*string\s+version\s*=\s*"([0-9]+\.[0-9]+\.[0-9]+)"' | Select-Object -First 1
 if (-not $m) { Write-Host '  FAIL  Manifest.fly has no `string version = "x.y.z"` line'; exit 1 }
 $version = $m.Matches[0].Groups[1].Value
+# The tools are packages of their own (fly-lang/fly#296) and ship in the release
+# of Fly: their manifests carry its version, and must say the same.
+foreach ($tm in 'tools/lsp/Manifest.fly', 'tools/registry/Manifest.fly') {
+    $tv = Select-String -Path $tm -Pattern '^\s*string\s+version\s*=\s*"([0-9]+\.[0-9]+\.[0-9]+)"' | Select-Object -First 1
+    if (-not $tv -or $tv.Matches[0].Groups[1].Value -ne $version) {
+        Write-Host "  FAIL  $tm does not declare the version of Manifest.fly ($version)"; exit 1
+    }
+}
+Write-Host "  ok    the tools' manifests declare the version of Manifest.fly ($version)"
 
 # -- the layout of the release ----------------------------------------------------
 $R = "build/stage$STAGE"

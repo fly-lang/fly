@@ -17,9 +17,11 @@ import fly.str
 // ─────────────────────────────────────────────────────────────────────────────
 // main — the self-host `fly` entry point. The binary IS the driver: it reads the
 // command line and hands off to Driver.run (which dispatches compile vs package
-// mode). Lives here (with the driver) so `compiler/` stays a pure library with no
-// entry. main is `void` (its exit code would come from an unhandled `fail`, which
-// also prints it), so the status goes through fly.os.env.exit(code). The driver
+// mode). Lives here, with the driver, in compiler/driver: compiler/lib is the
+// front end alone, a library with no entry and no version of its own that the
+// tools link (the root Manifest's `compiler` target, fly-lang/fly#296). main is
+// `void` (its exit code would come from an unhandled `fail`, which also prints
+// it), so the status goes through fly.os.env.exit(code). The driver
 // runs in runDriver, so it is released before exit: the end-of-main teardown
 // (fly-lang/fly#235), which exit() runs too, then finds nothing of it left.
 // ─────────────────────────────────────────────────────────────────────────────

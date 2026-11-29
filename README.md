@@ -32,10 +32,10 @@ are written in Fly.
 
 | Directory | Contents |
 |---|---|
-| `compiler/` | the compiler and the `fly` driver (`lib/`) and their suites (`test/`) |
+| `compiler/` | the compiler's front end, a library (`lib/`), the `fly` driver (`driver/`) and their suites (`test/`) |
 | `runtime/` | the per-platform runtime layer (`fly.runtime`) |
 | `std/` | the standard library (`fly.*`) and its suites |
-| `tools/` | `fly-lsp` (language server) and `fly-registry` (package registry) |
+| `tools/` | `fly-lsp` (language server) and `fly-registry` (package registry): packages of their own, each with its `Manifest.fly` |
 | `ci/` | the staged bootstrap and every test script, for Linux and Windows |
 
 There is no garbage collector: structs live on the stack, strings are released

@@ -1,0 +1,54 @@
+namespace fly.project
+
+import fly.meta.*
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Manifest.fly — the package manifest of fly-lsp, the Fly language server. A
+// package of its own inside the Fly tree (fly-lang/fly#296): it compiles its own
+// sources (lib/) and links what the root Manifest.fly built - the standard
+// library (lib/) and the compiler's front end (lib/compiler, the `compiler`
+// target) - instead of compiling the compiler's sources again.
+//
+// Built after the root, into the same output directory, from this directory:
+//
+//     fly build --profile dist --out-dir <root>/build/stage2
+//
+// which is what ci/*/build_stage2 runs (`@out` below is that directory). The
+// suites of test/ are run by ci/*/test_tools.
+//
+// `version` is the version of Fly, the release this tool ships in: the root
+// Manifest.fly holds it, and ci/*/test_fly_build fails when the two differ.
+// Keep the line's shape (`string version = "x.y.z"`): the guard reads it with a
+// pattern.
+// ─────────────────────────────────────────────────────────────────────────────
+
+class Manifest : fly.meta.Manifest {
+    string name = "fly-lsp"
+    string version = "0.15.2"
+    string description = "The Fly language server"
+    string license = "Apache-2.0"
+    string flyVersion = "0.15.2"
+    string homepage = "https://flylang.org"
+    string repository = "https://github.com/fly-lang/fly"
+
+    // The front end reaches LLVM through its C API (compiler/lib/codegen), and a
+    // library does not carry the native libraries its code asks for: the program
+    // that links it names them.
+    string[] linkLibs = { "LLVM-20" }
+
+    // The profiles of the root manifest: the tools are built with the toolchain,
+    // by the same stage, and a release carries no path of the machine that built
+    // it (`@root` is this directory).
+    Profile[] profiles = {
+        { name = "dist", optLevel = 0, debugInfo = false, warningsAsErrors = true,
+          debugPrefixMap = "@root=.;@fly/lib=lib;@out=out" },
+        { name = "dist-debug", optLevel = 0, debugInfo = true, warningsAsErrors = true,
+          debugPrefixMap = "@root=.;@fly/lib=lib;@out=out" }
+    }
+
+    Target[] targets = {
+        { name = "fly-lsp", dir = "bin", srcDirs = { "lib" }, entry = "lib/FlyLsp.fly",
+          libDirs = { "@out/lib", "@out/lib/compiler" }, rpaths = { "$ORIGIN/../lib" },
+          flags = { "--runtime-lib-dir", "@out/lib", "--llvm-lib-dir", "../../build/llvm/lib" } }
+    }
+}

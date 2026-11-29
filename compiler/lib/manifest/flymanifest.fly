@@ -1,4 +1,4 @@
-namespace fly.driver
+namespace fly.compiler.manifest
 
 import fly.str
 import fly.data.*
@@ -327,7 +327,7 @@ public class FlyManifestReader {
             ASTStructValue sv = vals.get(i).asStructValue()
             if sv != null {
                 string pn = this.fieldStr(sv, "name")
-                BuildProfile p = fly.driver.defaultProfile(pn)
+                BuildProfile p = defaultProfile(pn)
                 if this.hasField(sv, "optLevel") {
                     p.setOptLevel(this.fieldInt(sv, "optLevel"))
                 }

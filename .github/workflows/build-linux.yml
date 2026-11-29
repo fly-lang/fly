@@ -192,8 +192,11 @@ jobs:
           name: ${{ steps.artifact.outputs.artifact_name }}
           # Both dirs: the artifact root is their common ancestor (build/stage2),
           # so it preserves the bin/ + lib/ layout the release archive needs.
+          # lib/compiler (the compiler as a library, for the tools) is left out:
+          # a release does not ship it.
           path: |
             build/stage2/bin
             build/stage2/lib
+            !build/stage2/lib/compiler
           if-no-files-found: error
           overwrite: true

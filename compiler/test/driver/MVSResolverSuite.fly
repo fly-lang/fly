@@ -1,5 +1,6 @@
 namespace fly.driver.test
 
+import fly.compiler.manifest.*
 import fly.driver.*
 
 import fly.driver.test.util.*

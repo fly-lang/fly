@@ -1,5 +1,6 @@
 namespace fly.driver.test.manifest
 
+import fly.compiler.manifest.*
 import fly.driver.*
 import fly.driver
 import fly.compiler.basic.*
@@ -613,13 +614,13 @@ suite ManifestSuite {
             assert.assertTrue(miss == null, 180)
         }
         case "defaultProfile: release flips opt/debug/assertions": {
-            BuildProfile rel = driver.defaultProfile("release")
+            BuildProfile rel = fly.compiler.manifest.defaultProfile("release")
             assert.assertEqI(rel.getOptLevel(), 3, 181)
             assert.assertFalse(rel.getDebugInfo(), 182)
             assert.assertFalse(rel.getAssertions(), 183)
             assert.assertFalse(rel.getLto(), 184)
             assert.assertFalse(rel.getStrip(), 185)
-            BuildProfile dbg = driver.defaultProfile("debug")
+            BuildProfile dbg = fly.compiler.manifest.defaultProfile("debug")
             assert.assertEqI(dbg.getOptLevel(), 0, 186)
             assert.assertTrue(dbg.getDebugInfo(), 187)
             assert.assertTrue(dbg.getAssertions(), 188)
@@ -680,25 +681,25 @@ suite ManifestSuite {
 
     void validationTest() {
         case "nameValid accepts only [a-z0-9_-]+": {
-            assert.assertTrue(driver.nameValid("abc"), 216)
-            assert.assertTrue(driver.nameValid("my-app_2"), 217)
-            assert.assertFalse(driver.nameValid(""), 218)
-            assert.assertFalse(driver.nameValid("Abc"), 219)
-            assert.assertFalse(driver.nameValid("a b"), 220)
-            assert.assertFalse(driver.nameValid("a.b"), 221)
+            assert.assertTrue(fly.compiler.manifest.nameValid("abc"), 216)
+            assert.assertTrue(fly.compiler.manifest.nameValid("my-app_2"), 217)
+            assert.assertFalse(fly.compiler.manifest.nameValid(""), 218)
+            assert.assertFalse(fly.compiler.manifest.nameValid("Abc"), 219)
+            assert.assertFalse(fly.compiler.manifest.nameValid("a b"), 220)
+            assert.assertFalse(fly.compiler.manifest.nameValid("a.b"), 221)
         }
         case "versionValid is strict MAJOR.MINOR.PATCH": {
-            assert.assertTrue(driver.versionValid("1.2.3"), 222)
-            assert.assertTrue(driver.versionValid("0.0.0"), 223)
-            assert.assertTrue(driver.versionValid("10.20.30"), 224)
-            assert.assertFalse(driver.versionValid("1.2"), 225)
-            assert.assertFalse(driver.versionValid("1.2.3.4"), 226)
-            assert.assertFalse(driver.versionValid("1..3"), 227)
-            assert.assertFalse(driver.versionValid(""), 228)
-            assert.assertFalse(driver.versionValid("a.b.c"), 229)
-            assert.assertFalse(driver.versionValid("1.2."), 230)
-            assert.assertFalse(driver.versionValid(".1.2"), 231)
-            assert.assertFalse(driver.versionValid("1.2.3-rc"), 232)
+            assert.assertTrue(fly.compiler.manifest.versionValid("1.2.3"), 222)
+            assert.assertTrue(fly.compiler.manifest.versionValid("0.0.0"), 223)
+            assert.assertTrue(fly.compiler.manifest.versionValid("10.20.30"), 224)
+            assert.assertFalse(fly.compiler.manifest.versionValid("1.2"), 225)
+            assert.assertFalse(fly.compiler.manifest.versionValid("1.2.3.4"), 226)
+            assert.assertFalse(fly.compiler.manifest.versionValid("1..3"), 227)
+            assert.assertFalse(fly.compiler.manifest.versionValid(""), 228)
+            assert.assertFalse(fly.compiler.manifest.versionValid("a.b.c"), 229)
+            assert.assertFalse(fly.compiler.manifest.versionValid("1.2."), 230)
+            assert.assertFalse(fly.compiler.manifest.versionValid(".1.2"), 231)
+            assert.assertFalse(fly.compiler.manifest.versionValid("1.2.3-rc"), 232)
         }
     }
 

@@ -19,6 +19,7 @@ import fly.compiler.frontend.Frontend
 import fly.compiler.frontend.FrontendOptions
 import fly.compiler.frontend.CompilerInstance
 import fly.compiler.frontend.ASTModuleCache
+import fly.compiler.manifest.*
 
 // ─────────────────────────────────────────────────────────────────────────────
 // LspAnalyzer — compiler integration: compile() plus the navigation features.
@@ -202,7 +203,7 @@ public class LspAnalyzer {
     // isProjectManifest — is this Manifest.fly a PROJECT manifest?
     //
     // The name alone proves nothing: the compiler tree ships ordinary sources
-    // called Manifest.fly (compiler/lib/driver/Manifest.fly, std/meta/Manifest.fly),
+    // called Manifest.fly (compiler/driver/Manifest.fly, std/meta/Manifest.fly),
     // and mistaking one for a root scopes the project to that directory. Nor is
     // the mere mention of the base class enough — the driver's own Manifest.fly
     // names it in comments AND emits it inside a string literal, since its job
@@ -265,6 +266,93 @@ public class LspAnalyzer {
             return this.projectRoot
         }
         return dir
+    }
+
+    // manifestIn — the project manifest of `dir`, or "" when it holds none.
+    string manifestIn(const string dir) {
+        string upper = path.join(dir, "Manifest.fly")
+        if this.isProjectManifest(upper) {
+            return upper
+        }
+        string lower = path.join(dir, "manifest.fly")
+        if this.isProjectManifest(lower) {
+            return lower
+        }
+        return ""
+    }
+
+    // libDirOf — where one `libDirs` entry of the manifest in `root` points:
+    //   - `@out/…` and `@fly/…`: under the toolchain fly-lsp runs from. `@out` is
+    //     the output directory of a build, which only the build knows; a package
+    //     built into a toolchain's own tree (the tools of Fly: `@out/lib/compiler`)
+    //     has its libraries there, and nowhere else can they be looked for;
+    //   - any other `@…`: nowhere ("");
+    //   - an absolute path as it is, a relative one from the manifest's directory.
+    public string libDirOf(const string root, const string entry) {
+        if str.startsWith(entry, "@") {
+            if str.isEmpty(this.stdLibDir) {
+                return ""
+            }
+            string inst = path.dirname(this.stdLibDir)
+            int n = str.len(entry)
+            if str.equals(entry, "@out") || str.equals(entry, "@fly") {
+                return inst
+            }
+            if str.startsWith(entry, "@out/") || str.startsWith(entry, "@fly/") {
+                return path.join(inst, str.substring(entry, 5, n))
+            }
+            return ""
+        }
+        if path.isAbsolute(entry) {
+            return entry
+        }
+        return path.join(root, entry)
+    }
+
+    // projectLibDirs — the library directories the manifest of `root` gives its
+    // targets (`libDirs`), as directories that exist, each once and without the
+    // toolchain's own lib/ (which every compile reads already). A build passes
+    // them as `-L`: without them a file of a package that links a library - the
+    // tools of Fly link the compiler's front end - has every name of that
+    // library unknown. No manifest, or one that does not parse: none.
+    public List<string> projectLibDirs(const string root) {
+        List<string> dirs = new List<string>()
+        string mf = this.manifestIn(root)
+        if str.isEmpty(mf) {
+            return dirs
+        }
+        int e = 0
+        FlyManifestReader r = new unique FlyManifestReader()
+        Manifest m = r.read(fs.readStr(mf), e)
+        if e == 0 {
+            int ti = 0
+            while ti < m.targetCount() {
+                Target t = m.targetAt(ti)
+                List<string> ld = t.getLibDirs()
+                int li = 0
+                while li < ld.size() {
+                    string d = this.libDirOf(root, ld.get(li))
+                    bool take = str.isEmpty(d) == false && str.equals(d, this.stdLibDir) == false
+                    if take {
+                        take = path.isDir(d)
+                    }
+                    int k = 0
+                    while take && k < dirs.size() {
+                        if str.equals(dirs.get(k), d) {
+                            take = false
+                        }
+                        k = k + 1
+                    }
+                    if take {
+                        dirs.add(d)
+                    }
+                    li = li + 1
+                }
+                ti = ti + 1
+            }
+        }
+        delete m
+        return dirs
     }
 
     // timingOn — FLY_LSP_TIMING=1 turns on the per-phase report below.
@@ -344,6 +432,13 @@ public class LspAnalyzer {
         string root = this.resolveRoot(file)
         if str.isEmpty(root) == false {
             fo.addSrcDir(root)
+            // the libraries the project links, as its manifest names them
+            List<string> pl = this.projectLibDirs(root)
+            int pi = 0
+            while pi < pl.size() {
+                fo.addLibDir(pl.get(pi))
+                pi = pi + 1
+            }
         }
         string dir = path.dirname(file)
         if str.isEmpty(dir) == false {

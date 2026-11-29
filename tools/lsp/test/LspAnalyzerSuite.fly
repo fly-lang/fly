@@ -176,7 +176,7 @@ void writeRootFixture() {
     fs.dirCreateAll("lsp_suite_fx_root/lib", 493)
     // A REAL project manifest: resolveRoot accepts a Manifest.fly only when it
     // extends fly.meta.Manifest, because ordinary sources carry that name too
-    // (compiler/lib/driver/Manifest.fly). It is also parsed by the source scan,
+    // (compiler/driver/Manifest.fly). It is also parsed by the source scan,
     // so it must be valid Fly.
     string mf = "namespace fxroot.manifest\n\nclass Manifest : fly.meta.Manifest {\n}\n"
     fs.writeStr("lsp_suite_fx_root/Manifest.fly", mf, 420)
@@ -185,6 +185,37 @@ void writeRootFixture() {
     string m = "namespace fxroot.app\n\nimport fxroot.util\n\nvoid main() {\n"
     m = str.concat(m, "    int x = util.seven()\n    if x == 7 {\n        return\n    }\n}\n")
     fs.writeStr("lsp_suite_fx_root/app/main.fly", m, 420)
+}
+
+// libDirsFixtureDir — a project whose manifest names the libraries it links:
+//
+//   lsp_suite_fx_libdirs/
+//     Manifest.fly            libDirs = { "deps", "@out/lib/extra", "deps", "missing", "@out/lib" }
+//     deps/one.fly.h          namespace fxlib.one  — public int one()
+//     tc/lib/                 the toolchain's lib (setStdLibDir): `@out` is tc/
+//     tc/lib/extra/nine.fly.h namespace fxlib.nine — public int nine()
+//     app/main.fly            imports both
+//
+// Of the five entries two are kept: `deps` once, `missing` does not exist, and
+// `@out/lib` is the toolchain's own lib, which every compile reads already.
+string libDirsFixtureDir() {
+    return "lsp_suite_fx_libdirs"
+}
+
+void writeLibDirsFixture() {
+    fs.dirCreateAll("lsp_suite_fx_libdirs/app", 493)
+    fs.dirCreateAll("lsp_suite_fx_libdirs/deps", 493)
+    fs.dirCreateAll("lsp_suite_fx_libdirs/tc/lib/extra", 493)
+    string mf = "namespace fxlib.manifest\n\nclass Manifest : fly.meta.Manifest {\n"
+    mf = str.concat(mf, "    Target[] targets = {\n        { name = \"app\", srcDirs = { \"app\" },\n")
+    mf = str.concat(mf, "          libDirs = { \"deps\", \"@out/lib/extra\", \"deps\", \"missing\", \"@out/lib\" } }\n")
+    mf = str.concat(mf, "    }\n}\n")
+    fs.writeStr("lsp_suite_fx_libdirs/Manifest.fly", mf, 420)
+    fs.writeStr("lsp_suite_fx_libdirs/deps/one.fly.h", "namespace fxlib.one\n\npublic int one()\n", 420)
+    fs.writeStr("lsp_suite_fx_libdirs/tc/lib/extra/nine.fly.h", "namespace fxlib.nine\n\npublic int nine()\n", 420)
+    string m = "namespace fxlib.app\n\nimport fxlib.one\nimport fxlib.nine\n\nvoid main() {\n"
+    m = str.concat(m, "    int x = one.one() + nine.nine()\n    if x == 10 {\n        return\n    }\n}\n")
+    fs.writeStr("lsp_suite_fx_libdirs/app/main.fly", m, 420)
 }
 
 // compiled — an analyzer with the fixture already compiled, ready to query.
@@ -914,6 +945,64 @@ suite LspAnalyzerSuite {
             List<LspDiag> d = a.compileFile("lsp_suite_fx_root/app/main.fly")
             assert.assertEqI((int)d.size(), 0, 1104)
             fs.dirDeleteAll(rootFixtureDir())
+        }
+    }
+
+    // ── projectLibDirs — the libraries the project's manifest names (12xx) ──
+    //
+    // A build gives a target its `libDirs` as `-L`; fly-lsp must read the same
+    // directories, or a file of a package that links a library has every name of
+    // that library unknown (the tools of Fly link the compiler's front end:
+    // fly-lang/fly#296).
+    void projectLibDirsTest() {
+        case "a relative entry is taken from the manifest's directory": {
+            LspAnalyzer a = new unique LspAnalyzer()
+            assert.assertStr(a.libDirOf("proj", "deps"), path.join("proj", "deps"), 1220)
+        }
+        case "@out and @fly are the toolchain fly-lsp runs from": {
+            LspAnalyzer a = new unique LspAnalyzer()
+            a.setStdLibDir(path.join("tc", "lib"))
+            assert.assertStr(a.libDirOf("proj", "@out/lib/extra"), path.join("tc", "lib/extra"), 1221)
+            assert.assertStr(a.libDirOf("proj", "@fly/lib"), path.join("tc", "lib"), 1222)
+            assert.assertStr(a.libDirOf("proj", "@out"), "tc", 1223)
+        }
+        case "an unknown @ token, or no toolchain, points nowhere": {
+            LspAnalyzer a = new unique LspAnalyzer()
+            a.setStdLibDir(path.join("tc", "lib"))
+            assert.assertStr(a.libDirOf("proj", "@nowhere/x"), "", 1224)
+            a.setStdLibDir("")
+            assert.assertStr(a.libDirOf("proj", "@out/lib"), "", 1225)
+        }
+        case "the manifest's libDirs: existing directories, once, without the toolchain's lib": {
+            writeLibDirsFixture()
+            LspAnalyzer a = new unique LspAnalyzer()
+            a.setStdLibDir(path.join(libDirsFixtureDir(), "tc/lib"))
+            List<string> dirs = a.projectLibDirs(libDirsFixtureDir())
+            assert.assertEqI((int)dirs.size(), 2, 1226)
+            assert.assertStr(dirs.get(0), path.join(libDirsFixtureDir(), "deps"), 1227)
+            assert.assertTrue(str.endsWith(dirs.get(1), "extra"), 1228)
+            fs.dirDeleteAll(libDirsFixtureDir())
+        }
+        case "a directory with no manifest names no library": {
+            LspAnalyzer a = new unique LspAnalyzer()
+            List<string> dirs = a.projectLibDirs("lsp_suite_fx_no_such_project")
+            assert.assertEqI((int)dirs.size(), 0, 1229)
+        }
+        case "a file compiles clean against the libraries its manifest names": {
+            writeLibDirsFixture()
+            LspAnalyzer a = new unique LspAnalyzer()
+            a.setStdLibDir(path.join(libDirsFixtureDir(), "tc/lib"))
+            List<LspDiag> d = a.compileFile(path.join(libDirsFixtureDir(), "app/main.fly"))
+            assert.assertEqI((int)d.size(), 0, 1230)
+            fs.dirDeleteAll(libDirsFixtureDir())
+        }
+        case "without the toolchain an @out library is not found, and the file says so": {
+            writeLibDirsFixture()
+            LspAnalyzer a = new unique LspAnalyzer()
+            a.setStdLibDir("")
+            List<LspDiag> d = a.compileFile(path.join(libDirsFixtureDir(), "app/main.fly"))
+            assert.assertTrue(d.size() > 0, 1231)
+            fs.dirDeleteAll(libDirsFixtureDir())
         }
     }
 }
