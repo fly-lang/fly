@@ -154,9 +154,14 @@ public int cmdRun(const string profile, const string binKey, const bool force) {
 
 // cmdTest — compile each *Suite.fly found under the project with --test and run it.
 // The COMPILE step honours the fingerprint cache (a fresh suite exe is re-used);
-// the suite always RUNS. NOTE: a suite's fingerprint covers its whole directory
-// (that is what invokeFly's --src-dir compiles), so suites sharing a dir share
-// staleness triggers — conservative but correct.
+// the suite always RUNS.
+//
+// Each suite is a build of its own (Builder.invokeSuite): its file is the only
+// entry, what it imports is looked for in the whole project, and no other
+// suite's file is read — so a suite builds and runs the same whatever suites
+// lie next to it or below it (fly-lang/fly#286). Its fingerprint covers every
+// source of the project (Builder.suiteFp), since an import may reach any of
+// them: a changed source compiles every suite again — conservative but correct.
 //
 // A suite is named by its path below the project (Builder.suiteKey): the output
 // directory mirrors the tree, `x/FooSuite.fly` → <out-dir>/x/FooSuite[.exe] and
@@ -228,7 +233,7 @@ public int cmdTest(const string profile, const bool force) {
                 // the suite always RUNS. NOTE: suite case labels only parse in
                 // `*Test`-named suite methods; a bad suite is a COMPILE FAIL here.
                 string sfAbs = path.absolute(sf)
-                string computed = b.computeFpForDir(path.dirname(sfAbs), "test", stem)
+                string computed = b.suiteFp(stem)
                 string fpFile = b.fpPath(stem)
                 bool exeThere = fs.exists(outp)
                 if exeThere == false {
@@ -243,7 +248,7 @@ public int cmdTest(const string profile, const bool force) {
                     io.printLn(str.concat("  up-to-date ", stem))
                 } else {
                     fs.dirCreateAll(path.dirname(outp), 493)
-                    compiled = b.invokeFly(sfAbs, outp, "--test")
+                    compiled = b.invokeSuite(sfAbs, outp)
                     if compiled {
                         b.saveFp(fpFile, computed)
                     }

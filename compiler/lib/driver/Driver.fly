@@ -321,7 +321,8 @@ public class Driver {
                 // second executable be built from a tree that already contains
                 // one main(): discovery never runs, so the "multiple main()
                 // functions" error cannot fire, while the --src-dir roots still
-                // resolve every import.
+                // resolve every import. In test mode it names ONE suite file,
+                // built on its own (fly-lang/fly#286): see Frontend.resolveSourceDeps.
                 entryFile = this.argAt(args, i)
             } elsif str.equals(a, "--working-dir") {
                 i = i + 1                 // value consumed; FileSystemOptions not ported
@@ -742,6 +743,8 @@ public class Driver {
         FrontendOptions fo = new FrontendOptions(finalPath)
         fo.setVerbose(verbose)
         fo.setTestMode(testMode)
+        // --entry in test mode: one suite file, built on its own
+        fo.setSuiteEntry(testMode && hasEntry)
         fo.setCreateShared(isShared)
         fo.setCreateLibrary(createLibrary)
         fo.setCreateHeader(createHeader)
@@ -1438,20 +1441,18 @@ public class Driver {
     }
 
     // entryError — 0 when --entry's combination is coherent, otherwise:
-    //   5 --entry with --lib/--lib-dyn     6 --entry with --test/--suite
-    // A library has no entry point at all, and in test mode the SUITES are the
-    // entries — in both cases naming one file would be meaningless rather than
-    // merely redundant. Kept separate from axisError() so that function's
-    // signature, which DriverCliSuite drives directly, stays untouched.
+    //   5 --entry with --lib/--lib-dyn
+    // A library has no entry point at all: naming one file would be meaningless
+    // rather than merely redundant. In test mode --entry names ONE suite file,
+    // built on its own (what `fly test` runs for each suite, fly-lang/fly#286);
+    // it used to be refused (code 6). Kept separate from axisError() so that
+    // function's signature, which DriverCliSuite drives directly, stays untouched.
     public int entryError(const bool hasEntry, const bool createLibrary, const bool isShared, const bool testMode) {
         if hasEntry == false {
             return 0
         }
         if createLibrary || isShared {
             return 5
-        }
-        if testMode {
-            return 6
         }
         return 0
     }
@@ -1471,9 +1472,6 @@ public class Driver {
         }
         if code == 5 {
             return "error: cannot specify --entry with --lib/--lib-dyn"
-        }
-        if code == 6 {
-            return "error: cannot specify --entry with --test/--suite"
         }
         return ""
     }
@@ -1513,7 +1511,8 @@ public class Driver {
         io.printErrLn("                       libraries are linked; an archive wins over a dynamic library of")
         io.printErrLn("                       its name (repeatable)")
         io.printErrLn("  --src-dir <dir>      source root: inputs and imports are discovered here (default: current dir; repeatable — the FIRST is the discovery root, all of them resolve imports)")
-        io.printErrLn("  --entry <file>       the source file declaring main(), instead of discovering it (builds a second executable from a tree that already has one)")
+        io.printErrLn("  --entry <file>       the source file declaring main(), instead of discovering it (builds a second executable from a tree that already has one);")
+        io.printErrLn("                       with --test/--suite, the one suite file to build: it reads what it imports, never another suite's file")
         io.printErrLn("  --tls                link the real TLS backend (needs libssl); without it fly.net.tls.tlsAvailable() is false")
         io.printErrLn("  --link-lib <name>    link native library (-lname)")
         io.printErrLn("  --keep-object        keep the object of a linked build (<output>.o) next to it")

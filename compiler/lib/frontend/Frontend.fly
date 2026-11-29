@@ -46,9 +46,11 @@ public class Frontend {
     // Optional cross-compile parse cache (setModuleCache). null = parse every
     // time, which is what a one-shot CLI compile wants.
     ASTModuleCache modCache
+    bool suiteEntry       // the build of one suite file on its own (FrontendOptions.getSuiteEntry)
 
     public Frontend(const CompilerInstance ci) {
         this.ci = ci
+        this.suiteEntry = false
         this.outputFile = ""
         this.logger = null
         this.statInputFiles = 0
@@ -561,7 +563,14 @@ public class Frontend {
     // only when an import is not already served by a header module (.fly.h from the
     // stdlib/-L dirs) — header namespaces link from archives, and std-only programs
     // never pay for the walk.
+    //
+    // A suite built on its own (`--entry <suite file>` in test mode, what
+    // `fly test` runs for each suite; fly-lang/fly#286) reads what it imports and
+    // nothing else: with no `namespace` it is outside the default namespace, so
+    // the files with no namespace are not brought in, and a file declaring a
+    // suite is never pulled (declaresSuite) - every suite is a build of its own.
     public bool resolveSourceDeps(const FrontendOptions fo, List<ASTModule> mods) {
+        this.suiteEntry = fo.getSuiteEntry()
         // namespace → file map as parallel lists (source trees are small enough
         // that a linear scan beats hauling in a Map here)
         List<string> mapNs = new List<string>()
@@ -608,6 +617,9 @@ public class Frontend {
             // to no tree.
             bool pullOwn = cur.isHeader() == false
             if curNs == null && fo.srcDirCount() == 0 {
+                pullOwn = false
+            }
+            if curNs == null && this.suiteEntry {
                 pullOwn = false
             }
             if pullOwn {
@@ -767,13 +779,37 @@ public class Frontend {
                             this.modCache.store(p, dm)
                         }
                     }
-                    mods.add(dm)
-                    this.statDepModules = this.statDepModules + 1
+                    // a suite built on its own never reads another suite's file
+                    bool take = true
+                    if this.suiteEntry {
+                        take = this.declaresSuite(dm) == false
+                    }
+                    if take {
+                        mods.add(dm)
+                        this.statDepModules = this.statDepModules + 1
+                    }
                 }
             }
             k = k + 1
         }
         return true
+    }
+
+    // declaresSuite — does the module declare a `suite` at top level?
+    public bool declaresSuite(const ASTModule m) {
+        List<ASTNode> nodes = m.getNodes()
+        int i = 0
+        while i < nodes.size() {
+            ASTNode nd = nodes.get(i)
+            ASTClass c = nd.asClass()
+            if c != null {
+                if c.getClassKind() == ASTClassKind.SUITE {
+                    return true
+                }
+            }
+            i = i + 1
+        }
+        return false
     }
 
     // scanSrcDir — recursive walk: map every `*.fly` (never `*.fly.h`) under dir by

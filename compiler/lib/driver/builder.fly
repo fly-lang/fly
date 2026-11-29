@@ -162,6 +162,30 @@ public class Builder {
         return this.runFly(null, roots, output, "", extra, source)
     }
 
+    // invokeSuite — build ONE suite of `fly test`: fly <flags> --test --entry
+    // <suiteFile> -o <output> --src-dir <project directory>. The suite file is
+    // the only entry, so the executable holds that suite alone; what it imports
+    // is looked for in the whole project, and no other suite's file is read
+    // (Frontend.resolveSourceDeps). It used to be `--src-dir <the suite's
+    // directory>` with no entry: every suite file below that directory was an
+    // entry, so a suite's executable also held, and ran, its neighbours and the
+    // suites of the directories below (fly-lang/fly#286). Both paths absolute.
+    public bool invokeSuite(const string suiteFile, const string output) {
+        // a target with nothing but its entry: runFly turns it into --entry
+        Target t = new unique Target("", "", "", "")
+        t.setEntry(suiteFile)
+        List<string> roots = new List<string>()
+        roots.add(path.absolute("."))
+        return this.runFly(t, roots, output, "", "--test", suiteFile)
+    }
+
+    // suiteFp — the fingerprint of a suite of `fly test` (key = suiteKey): the
+    // header and every *.fly of the project, which is where a suite's imports
+    // are looked for.
+    public string suiteFp(const string key) {
+        return this.computeFpForDir(path.absolute("."), "test", key)
+    }
+
     // runFly — the compiler run behind every build: profile flags, link libraries,
     // runtime lib dir and triple as before, then for a named-form target `t` its
     // own link libraries, -L dirs, verbatim flags and --entry; `-o output` (with

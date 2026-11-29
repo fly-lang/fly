@@ -27,6 +27,7 @@ public class FrontendOptions {
     bool createHeader    // CreateHeader (--header)
     bool verbose         // Verbose (-v)
     bool testMode        // (self-host) --test: resolve test {} blocks
+    bool suiteEntry      // --entry in test mode: one suite file built on its own (fly test)
     int backendAction    // BackendAction: 0=LLVM IR 1=object 2=assembly 3=link(exe)
     bool showVersion     // ShowVersion (--version)
     bool showHelp        // ShowHelp (--help)
@@ -56,6 +57,7 @@ public class FrontendOptions {
         this.createHeader = false
         this.verbose = false
         this.testMode = false
+        this.suiteEntry = false
         this.backendAction = 3
         this.showVersion = false
         this.showHelp = false
@@ -133,6 +135,12 @@ public class FrontendOptions {
     }
     public void setTestMode(const bool b) {
         this.testMode = b
+    }
+    public bool getSuiteEntry() {
+        return this.suiteEntry
+    }
+    public void setSuiteEntry(const bool b) {
+        this.suiteEntry = b
     }
     public int getBackendAction() {
         return this.backendAction

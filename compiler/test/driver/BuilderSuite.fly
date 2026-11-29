@@ -527,8 +527,8 @@ suite BuilderSuite {
             int e = 0
             Manifest m = driver.loadManifest(e)
             Builder b = new unique Builder(m, "debug", true)
-            string compX = b.computeFpForDir(path.dirname(path.absolute("x/FooSuite.fly")), "test", "x/FooSuite")
-            string compY = b.computeFpForDir(path.dirname(path.absolute("y/FooSuite.fly")), "test", "y/FooSuite")
+            string compX = b.suiteFp("x/FooSuite")
+            string compY = b.suiteFp("y/FooSuite")
             bool freshX = b.isUpToDate(b.fpPath("x/FooSuite"), compX)
             bool freshY = b.isUpToDate(b.fpPath("y/FooSuite"), compY)
             int rc2 = driver.cmdTest("", false)        // warm: nothing to compile, the suites run
@@ -547,6 +547,99 @@ suite BuilderSuite {
             assert.assertTrue(freshX, 584)             // y's build did not replace x's fingerprint
             assert.assertTrue(freshY, 585)
             assert.assertEqI(rc2, 0, 586)
+        }
+    }
+
+    // ── a suite of `fly test` is a build of its own (fly-lang/fly#286) ───────
+    // A suite next to the manifest and two suites of one name in two
+    // directories below. Each executable holds its suite alone (`ran.log`
+    // gets one mark per suite per run); the top suite imports a namespace
+    // from another directory of the project; and no file with no namespace
+    // comes in by itself (`p/one.fly` and `q/one.fly` define the same
+    // function). It used to compile every suite file below a suite's
+    // directory into that suite's executable: the top suite did not compile
+    // (two `FooSuite`), and could not reach `src/`.
+    void suiteAloneTest() {
+        case "a suite next to the manifest and two same-named suites below: all pass, each alone": {
+            string repo = env.cwdGet()
+            string bin = str.concat(repo, "/build/stage2/bin")
+            bool have = fs.exists(str.concat(bin, "/fly"))
+            if have == false {
+                have = fs.exists(str.concat(bin, "/fly.exe"))
+            }
+            if have == false {
+                bin = str.concat(repo, "/build/stage1/bin")
+            }
+            env.set("FLYLANG_BIN", bin)
+
+            string proj = path.join(builderTmp(), "bld_suite_alone")
+            fs.dirDeleteAll(proj)     // stale leftover from a previous failed run
+            fs.dirCreateAll(path.join(proj, "x"), 493)
+            fs.dirCreateAll(path.join(proj, "y"), 493)
+            fs.dirCreateAll(path.join(proj, "src"), 493)
+            fs.dirCreateAll(path.join(proj, "p"), 493)
+            fs.dirCreateAll(path.join(proj, "q"), 493)
+            string man = "import fly.meta.*\n\nclass Manifest : fly.meta.Manifest {\n"
+            man = str.concat(man, "    string name = \"alone\"\n    string version = \"0.1.0\"\n}\n")
+            fs.writeStr(path.join(proj, "Manifest.fly"), man, 420)
+            fs.writeStr(path.join(proj, "src/lib.fly"),
+                    "namespace app\n\npublic int twice(const int x) {\n    return x * 2\n}\n", 420)
+            fs.writeStr(path.join(proj, "p/one.fly"), "int same() {\n    return 1\n}\n", 420)
+            fs.writeStr(path.join(proj, "q/one.fly"), "int same() {\n    return 2\n}\n", 420)
+            // the mark a suite leaves when it runs
+            string mark = "            string was = \"\"\n            if fs.exists(\"ran.log\") {\n"
+            mark = str.concat(mark, "                was = fs.readStr(\"ran.log\")\n            }\n")
+            mark = str.concat(mark, "            fs.writeStr(\"ran.log\", str.concat(was, \"@;\"), 420)\n")
+            string head = "import fly.os.fs\nimport fly.str\n\nsuite FooSuite {\n\n    void whoTest() {\n"
+            head = str.concat(head, "        case \"runs\": {\n")
+            string tail = "        }\n    }\n}\n"
+            fs.writeStr(path.join(proj, "x/FooSuite.fly"),
+                    str.concat(head, str.concat(str.replace(mark, "@", "x"), tail)), 420)
+            fs.writeStr(path.join(proj, "y/FooSuite.fly"),
+                    str.concat(head, str.concat(str.replace(mark, "@", "y"), tail)), 420)
+            string top = "import app\nimport fly.os.fs\nimport fly.str\nimport fly.assert\n\nsuite TopSuite {\n\n"
+            top = str.concat(top, "    void whoTest() {\n        case \"reaches the project\": {\n")
+            top = str.concat(top, "            assert.assertEqI(app.twice(2), 4, 1)\n")
+            fs.writeStr(path.join(proj, "TopSuite.fly"),
+                    str.concat(top, str.concat(str.replace(mark, "@", "top"), tail)), 420)
+
+            env.cwdSet(proj)
+            int rc1 = driver.cmdTest("", false)        // cold: builds and runs the three suites
+            string ran1 = ""
+            if fs.exists("ran.log") {
+                ran1 = fs.readStr("ran.log")
+            }
+            bool exeTop = fs.exists("target/test/TopSuite") || fs.exists("target/test/TopSuite.exe")
+            bool exeX = fs.exists("target/test/x/FooSuite") || fs.exists("target/test/x/FooSuite.exe")
+            bool exeY = fs.exists("target/test/y/FooSuite") || fs.exists("target/test/y/FooSuite.exe")
+            // what cmdTest asks before compiling a suite again
+            int e = 0
+            Manifest m = driver.loadManifest(e)
+            Builder b = new unique Builder(m, "debug", true)
+            bool freshTop = b.isUpToDate(b.fpPath("TopSuite"), b.suiteFp("TopSuite"))
+            bool freshX = b.isUpToDate(b.fpPath("x/FooSuite"), b.suiteFp("x/FooSuite"))
+            bool freshY = b.isUpToDate(b.fpPath("y/FooSuite"), b.suiteFp("y/FooSuite"))
+            int rc2 = driver.cmdTest("", false)        // warm: nothing to compile, the suites run
+            string ran2 = ""
+            if fs.exists("ran.log") {
+                ran2 = fs.readStr("ran.log")
+            }
+
+            // restore + clean up BEFORE asserting
+            env.cwdSet(repo)
+            fs.dirDeleteAll(proj)
+            env.del("FLYLANG_BIN")
+
+            assert.assertEqI(rc1, 0, 600)
+            assert.assertStr(ran1, "top;x;y;", 601)     // each suite once, in its own executable
+            assert.assertTrue(exeTop, 602)
+            assert.assertTrue(exeX, 603)
+            assert.assertTrue(exeY, 604)
+            assert.assertTrue(freshTop, 605)
+            assert.assertTrue(freshX, 606)
+            assert.assertTrue(freshY, 607)
+            assert.assertEqI(rc2, 0, 608)
+            assert.assertStr(ran2, "top;x;y;top;x;y;", 609)
         }
     }
 
