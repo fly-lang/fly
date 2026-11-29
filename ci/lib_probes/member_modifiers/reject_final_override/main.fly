@@ -1,0 +1,19 @@
+namespace probe.prog
+
+import probe.shapes
+
+class Crate : shapes.Box {
+
+    public Crate() {
+        super(1)
+    }
+
+    public int sealed() {
+        return 0
+    }
+}
+
+void main() {
+    Crate c = new Crate()
+    delete c
+}

@@ -1,0 +1,12 @@
+namespace probe.prog
+
+import probe.shapes
+
+void main() {
+    shapes.Box b = new shapes.Box(8)
+    int v = b.mid
+    delete b
+    if v != 9 {
+        fail 1, "mid"
+    }
+}

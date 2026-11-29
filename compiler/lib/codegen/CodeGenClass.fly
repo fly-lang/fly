@@ -77,6 +77,18 @@ public class CodeGenClass {
         // avoids re-threading fieldIndex/vtable math. The global starts at the
         // field's initializer, folded to a constant by Sema (fly-lang/fly#243),
         // or at zero.
+        // The static field of a class read from a header is the ARCHIVE's global:
+        // declared here, with no initializer, so both sides read and write one
+        // variable (fly-lang/fly#292; a header used to write the field without
+        // `static`, and a program never reached it). A template is compiled where
+        // it is used, so the globals of a specialization are defined here.
+        bool external = false
+        if cls.isFromHeader() {
+            ASTClass hast = cls.getAST()
+            if hast != null {
+                external = hast.getTypeParams().size() == 0
+            }
+        }
         List<SemaClassAttribute> ownAttrs = cls.getAttributeList()
         int si = 0
         while si < ownAttrs.size() {
@@ -87,7 +99,9 @@ public class CodeGenClass {
                     string gname = str.concat(sname, str.concat(".static.", sa.getName()))
                     pointer g
                     llvm.addGlobal(cgm.getModule(), gty, gname, g)
-                    llvm.setInitializer(g, staticInitValue(cgm, sa, gty))
+                    if external == false {
+                        llvm.setInitializer(g, staticInitValue(cgm, sa, gty))
+                    }
                     sa.setLlvmAlloca(g)
                 }
             }

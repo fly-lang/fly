@@ -19,6 +19,11 @@
 # a dynamic library and its .fly.h, written NEXT TO THE PROGRAM - where a
 # program looks for its dynamic libraries on every system - and that directory
 # is the -L (fly-lang/fly#289: -L linked archives only).
+# What the header must REFUSE is a directory reject_<x>/ beside prog/: a program
+# (main.fly) that must not compile against the same libraries, and expect.txt
+# with a fragment of the diagnostic - the one the library's source gives
+# (fly-lang/fly#292: a header wrote a member without its modifiers). A suite/
+# directory is built with --test against them and its cases must pass.
 #
 # ci/lib_probes/<name>/  both sides by the compiler under test: the names. The
 #   program must find, through the header alone, each function the library
@@ -157,14 +162,48 @@ foreach ($probe in $probes) {
     # and the probe printed which check it was.
     & $exe *> "$dir/run.log"
     $rc = $LASTEXITCODE
-    if ($rc -eq 0) {
-        Write-Host "  ok    $name"
-        $passed++
-    } else {
+    if ($rc -ne 0) {
         Write-Host "  FAIL  $name (exit $rc) - the two sides of the library boundary disagree"
         Get-Content $dir/run.log -ErrorAction SilentlyContinue | ForEach-Object { "        $_" }
-        $failed++
+        $failed++; continue
     }
+
+    # (4) what the header must refuse, with the diagnostic of the source build.
+    $bad = ''
+    foreach ($rej in @(Get-ChildItem $probe.FullName -Directory | Where-Object { $_.Name -like 'reject_*' } |
+                       Sort-Object Name)) {
+        $expect = (Get-Content (Join-Path $rej.FullName 'expect.txt') -Raw).Trim()
+        $text = (& $FLY @FLY_TARGET_ARGS --src-dir $rej.FullName --no-output @libArgs -L $STDLIB 2>&1 |
+                 Out-String)
+        if ($LASTEXITCODE -eq 0) { $bad = "$($rej.Name) - ACCEPTED (expected: $expect)"; break }
+        if (-not $text.Contains($expect)) {
+            $bad = "$($rej.Name) - WRONG MSG (expected: $expect)"
+            $text -split "`n" | Select-Object -First 5 | ForEach-Object { Write-Host "        $_" }
+            break
+        }
+    }
+    if ($bad) { Write-Host "  FAIL  $name ($bad)"; $failed++; continue }
+
+    # (5) a suite against the same libraries: not subject to visibility.
+    $suiteSrc = Join-Path $probe.FullName 'suite'
+    if (Test-Path $suiteSrc -PathType Container) {
+        $suiteExe = Join-Path $dir "${stem}_suite.exe"
+        & $FLY @FLY_TARGET_ARGS --test --src-dir $suiteSrc -o "${stem}_suite.exe" --out-dir $dir `
+               @libArgs -L $STDLIB *> "$dir/suite_compile.log"
+        if ($LASTEXITCODE -ne 0 -or -not (Test-Path $suiteExe)) {
+            Write-Host "  FAIL  $name (suite, exit $LASTEXITCODE)"
+            Get-Content $dir/suite_compile.log | Select-Object -Last 8 | ForEach-Object { "        $_" }
+            $failed++; continue
+        }
+        & $suiteExe *> "$dir/suite_run.log"
+        if ($LASTEXITCODE -ne 0) {
+            Write-Host "  FAIL  $name (suite run, exit $LASTEXITCODE)"
+            Get-Content $dir/suite_run.log -ErrorAction SilentlyContinue | ForEach-Object { "        $_" }
+            $failed++; continue
+        }
+    }
+    Write-Host "  ok    $name"
+    $passed++
 }
 
 if ($passed -eq 0 -and $failed -eq 0) { Write-Host 'error: no probe ran (ci/lib_probes, ci/abi_probes)'; exit 1 }

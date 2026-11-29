@@ -182,6 +182,33 @@ suite HeaderGenTypeSuite {
             assert.assertFalse(str.contains(h, "int w ="), 210)
             assert.assertFalse(str.contains(h, "int n ="), 211)
         }
+        // fly-lang/fly#292: a member is written with its modifiers, so the reader
+        // applies to a library the rules it applies to its source. A private
+        // field stays (the layout needs it); a private method does not.
+        case "a member keeps its modifiers": {
+            string src = "namespace hg.mods\n\npublic class Box {\n    private int secret\n    protected int mid\n"
+            src = str.concat(src, "    int plain\n    private static int made\n    public const int seal\n")
+            src = str.concat(src, "    protected int half() { return 1 }\n    private int hidden() { return 2 }\n")
+            src = str.concat(src, "    public static int count() { return 3 }\n")
+            src = str.concat(src, "    public final int sealed() { return 4 }\n}\n")
+            string h = genHeader("hg_fx_mods", src)
+            assert.assertTrue(str.contains(h, "    private int secret\n"), 212)
+            assert.assertTrue(str.contains(h, "    protected int mid\n"), 213)
+            assert.assertTrue(str.contains(h, "    int plain\n"), 214)
+            assert.assertTrue(str.contains(h, "    private static int made\n"), 215)
+            assert.assertTrue(str.contains(h, "    public const int seal\n"), 216)
+            assert.assertTrue(str.contains(h, "    protected int half()\n"), 217)
+            assert.assertFalse(str.contains(h, "hidden"), 218)
+            assert.assertTrue(str.contains(h, "    public static int count()\n"), 219)
+            assert.assertTrue(str.contains(h, "    public final int sealed()\n"), 220)
+        }
+        case "a class keeps abstract and final": {
+            string src = "namespace hg.cmods\n\npublic abstract class Shape {\n    public abstract int sides()\n}\n\n"
+            src = str.concat(src, "public final class Leaf {\n    public int n\n}\n")
+            string h = genHeader("hg_fx_cmods", src)
+            assert.assertTrue(str.contains(h, "public abstract class Shape {"), 221)
+            assert.assertTrue(str.contains(h, "public final class Leaf {"), 222)
+        }
     }
 
     // ── one header, two halves (3xx) ─────────────────────────────────────────

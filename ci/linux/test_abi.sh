@@ -20,6 +20,11 @@
 # a dynamic library and its .fly.h, written NEXT TO THE PROGRAM - where a
 # program looks for its dynamic libraries on every system - and that directory
 # is the -L (fly-lang/fly#289: -L linked archives only).
+# What the header must REFUSE is a directory reject_<x>/ beside prog/: a program
+# (main.fly) that must not compile against the same libraries, and expect.txt
+# with a fragment of the diagnostic - the one the library's source gives
+# (fly-lang/fly#292: a header wrote a member without its modifiers). A suite/
+# directory is built with --test against them and its cases must pass.
 #
 # ci/lib_probes/<name>/  both sides by the compiler under test: the names. The
 #   program must find, through the header alone, each function the library
@@ -145,14 +150,44 @@ for probe in ci/lib_probes/*/ ci/abi_probes/*/; do
     # and the probe printed which check it was.
     "$exe" > "$dir/run.log" 2>&1
     rc=$?
-    if [ "$rc" -eq 0 ]; then
-        echo "  ok    $name"
-        passed=$((passed + 1))
-    else
+    if [ "$rc" -ne 0 ]; then
         echo "  FAIL  $name (exit $rc) - the two sides of the library boundary disagree"
         sed 's/^/        /' "$dir/run.log"
-        failed=$((failed + 1))
+        failed=$((failed + 1)); continue
     fi
+
+    # (4) what the header must refuse, with the diagnostic of the source build.
+    bad=''
+    for rej in "$probe"reject_*/; do
+        [ -d "$rej" ] || continue
+        rname="$(basename "$rej")"
+        expect="$(cat "$rej/expect.txt")"
+        if "$FLY" --src-dir "$rej" --no-output "$@" -L "$STDLIB" > "$dir/$rname.log" 2>&1; then
+            bad="$rname - ACCEPTED (expected: $expect)"; break
+        fi
+        if ! grep -qF -- "$expect" "$dir/$rname.log"; then
+            bad="$rname - WRONG MSG (expected: $expect)"
+            head -n 5 "$dir/$rname.log" | sed 's/^/        /'
+            break
+        fi
+    done
+    if [ -n "$bad" ]; then echo "  FAIL  $name ($bad)"; failed=$((failed + 1)); continue; fi
+
+    # (5) a suite against the same libraries: not subject to visibility.
+    if [ -d "${probe}suite" ]; then
+        suiteExe="$dir/${stem}_suite"
+        if ! "$FLY" --test --src-dir "${probe}suite" -o "${stem}_suite" --out-dir "$dir" "$@" -L "$STDLIB" \
+                > "$dir/suite_compile.log" 2>&1 || [ ! -x "$suiteExe" ]; then
+            echo "  FAIL  $name (suite)"; tail -n 8 "$dir/suite_compile.log"
+            failed=$((failed + 1)); continue
+        fi
+        if ! "$suiteExe" > "$dir/suite_run.log" 2>&1; then
+            echo "  FAIL  $name (suite run)"; sed 's/^/        /' "$dir/suite_run.log"
+            failed=$((failed + 1)); continue
+        fi
+    fi
+    echo "  ok    $name"
+    passed=$((passed + 1))
 done
 
 if [ "$passed" -eq 0 ] && [ "$failed" -eq 0 ]; then echo 'error: no probe ran (ci/lib_probes, ci/abi_probes)'; exit 1; fi

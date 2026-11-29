@@ -218,6 +218,35 @@ public class HeaderGen {
         return false
     }
 
+    // modifiersStr — the modifiers of a declaration as they were written, each
+    // followed by a space: `private static const `. A member of a header carries
+    // all of them (fly-lang/fly#292): the reader applies the same rules to a
+    // library taken from `-L` as to its source.
+    public static string modifiersStr(const List<ASTModifier> mods) {
+        string s = ""
+        int i = 0
+        while i < mods.size() {
+            ASTModifierKind k = mods.get(i).getModifierKind()
+            if k == ASTModifierKind.MOD_PUBLIC {
+                s = str.concat(s, "public ")
+            } elsif k == ASTModifierKind.MOD_PRIVATE {
+                s = str.concat(s, "private ")
+            } elsif k == ASTModifierKind.MOD_PROTECTED {
+                s = str.concat(s, "protected ")
+            } elsif k == ASTModifierKind.MOD_CONSTANT {
+                s = str.concat(s, "const ")
+            } elsif k == ASTModifierKind.MOD_STATIC {
+                s = str.concat(s, "static ")
+            } elsif k == ASTModifierKind.MOD_ABSTRACT {
+                s = str.concat(s, "abstract ")
+            } elsif k == ASTModifierKind.MOD_FINAL {
+                s = str.concat(s, "final ")
+            }
+            i = i + 1
+        }
+        return s
+    }
+
     // stripFlySuffix — `foo/bar.fly` → `foo/bar` (the module stem).
     public static string stripFlySuffix(const string name) {
         if str.endsWith(name, ".fly") {
@@ -826,12 +855,16 @@ public class HeaderGen {
             if c != null {
                 if c.getClassKind() == kind && c.getTypeParams().size() == 0 {
                     if HeaderGen.hasModifier(c.getModifiers(), ASTModifierKind.MOD_PUBLIC) {
+                        // `public`, and `abstract` or `final` with it: without
+                        // them a program created an abstract class of a library
+                        // and derived from a final one.
+                        h = str.concat(h, HeaderGen.modifiersStr(c.getModifiers()))
                         if kind == ASTClassKind.STRUCT {
-                            h = str.concat(h, "public struct ")
+                            h = str.concat(h, "struct ")
                         } elsif kind == ASTClassKind.INTERFACE {
-                            h = str.concat(h, "public interface ")
+                            h = str.concat(h, "interface ")
                         } else {
-                            h = str.concat(h, "public class ")
+                            h = str.concat(h, "class ")
                         }
                         h = str.concat(h, c.getName())
                         // bases (classes only, but harmless elsewhere): ` : A, B`
@@ -862,7 +895,8 @@ public class HeaderGen {
 
     // emitMembers — a class/interface/struct body. STRUCT: fields only. INTERFACE:
     // method signatures (return type + name + params, no body, no `public`). CLASS:
-    // every field (private too, for a matching object layout) + public method stubs.
+    // every field (private too, for a matching object layout) + the signatures of
+    // the public and protected methods. A field and a method keep their modifiers.
     public static string emitMembers(const ASTClass c, const ASTClassKind kind, const string lf) {
         string h = ""
         List<ASTNode> members = c.getNodes()
@@ -876,6 +910,7 @@ public class HeaderGen {
                     string fty = HeaderGen.typeStr(v.getType())
                     if str.isEmpty(fty) == false {
                         h = str.concat(h, "    ")
+                        h = str.concat(h, HeaderGen.modifiersStr(v.getModifiers()))
                         h = str.concat(h, fty)
                         h = str.concat(h, " ")
                         h = str.concat(h, v.getName())
@@ -909,16 +944,22 @@ public class HeaderGen {
                     h = str.concat(h, ")")
                     h = str.concat(h, lf)
                 } else {
-                    if HeaderGen.hasModifier(meth.getModifiers(), ASTModifierKind.MOD_PUBLIC) {
+                    // A `protected` method is part of what a subclass outside
+                    // the library is given, so it is declared like a public one;
+                    // the reader refuses it anywhere else.
+                    bool shown = HeaderGen.hasModifier(meth.getModifiers(), ASTModifierKind.MOD_PUBLIC)
+                    if HeaderGen.hasModifier(meth.getModifiers(), ASTModifierKind.MOD_PROTECTED) {
+                        shown = true
+                    }
+                    if shown {
                         bool isCtor = str.equals(meth.getName(), c.getName())
-                        h = str.concat(h, "    public ")
-                        // `abstract` must survive into the header: it is the ONLY
-                        // way to say abstract now that a bodiless method reads as
-                        // "defined elsewhere". Dropping it silently turned an
-                        // abstract method concrete.
-                        if HeaderGen.hasModifier(meth.getModifiers(), ASTModifierKind.MOD_ABSTRACT) {
-                            h = str.concat(h, "abstract ")
-                        }
+                        // Every modifier survives into the header. `abstract` is
+                        // the ONLY way to say abstract now that a bodiless method
+                        // reads as "defined elsewhere"; `static` and `final` say
+                        // how the method is called and whether it can be
+                        // overridden.
+                        h = str.concat(h, "    ")
+                        h = str.concat(h, HeaderGen.modifiersStr(meth.getModifiers()))
                         if isCtor == false {
                             string ret = HeaderGen.typeStr(meth.getReturnType())
                             if str.isEmpty(ret) {

@@ -1,0 +1,15 @@
+namespace probe.prog
+
+import probe.shapes
+
+class Twig : shapes.Leaf {
+
+    public Twig() {
+        super()
+    }
+}
+
+void main() {
+    Twig t = new Twig()
+    delete t
+}

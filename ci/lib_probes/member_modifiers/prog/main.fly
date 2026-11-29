@@ -1,0 +1,93 @@
+namespace probe.prog
+
+// The program side: everything the source of the library gives a program of
+// another namespace. Public members from anywhere, protected ones from a class
+// derived from Box, static ones through the class.
+import probe.shapes
+
+class Crate : shapes.Box {
+
+    public Crate() {
+        super()
+    }
+
+    public int inside() {
+        return this.mid * 100 + this.half() * 10 + shapes.Box.twice(2) + shapes.Box.shared
+    }
+
+    public int get() {
+        return 50
+    }
+}
+
+class Square : shapes.Shape {
+
+    public Square() {
+        super()
+    }
+
+    public int sides() {
+        return 4
+    }
+}
+
+void main() {
+    shapes.Box b = new shapes.Box(8)
+    int open = b.open
+    int seal = b.seal
+    int sealed = b.sealed()
+    int got = b.get()
+    delete b
+    if open != 10 {
+        fail 1, "public field"
+    }
+    if seal != 11 {
+        fail 2, "public const field"
+    }
+    if sealed != 11 {
+        fail 3, "public final method"
+    }
+    if got != 8 {
+        fail 4, "public method"
+    }
+    if shapes.Box.total != 8 {
+        fail 5, "public static field"
+    }
+    if shapes.Box.count() != 1 {
+        fail 6, "public static method"
+    }
+    shapes.Box.total = 20
+    if shapes.Box.total != 20 {
+        fail 7, "public static field, written"
+    }
+
+    Crate c = new Crate()
+    int inside = c.inside()
+    int over = c.get()
+    int kept = c.sealed()
+    delete c
+    // mid 2, half() 0, twice(2) 4, shared 1 after that call
+    if inside != 205 {
+        fail 8, "protected members from a subclass"
+    }
+    if over != 50 {
+        fail 9, "override of a library method"
+    }
+    if kept != 4 {
+        fail 10, "inherited final method"
+    }
+
+    shapes.Shape s = new Square()
+    int sides = s.sides()
+    delete s
+    if sides != 4 {
+        fail 11, "abstract method of a library class"
+    }
+
+    shapes.Leaf l = new shapes.Leaf()
+    int n = l.n
+    delete l
+    if n != 7 {
+        fail 12, "final class"
+    }
+}

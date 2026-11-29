@@ -1,0 +1,9 @@
+namespace probe.prog
+
+import probe.shapes
+
+void main() {
+    if shapes.Box.made != 0 {
+        fail 1, "made"
+    }
+}
