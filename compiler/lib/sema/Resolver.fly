@@ -709,7 +709,7 @@ public class Resolver : ASTVisitor {
             return false
         }
         SemaModule pm = p.getPrivateTo()
-        this.diagStr2(loc, DiagID.err_sema_private_other_file, name, SemaBuilder.fileBaseName(pm.getName()))
+        this.diagStr2(loc, DiagID.err_sema_private_other_file, name, SemaBuilder.sourceFileName(pm.getAST()))
         return true
     }
 

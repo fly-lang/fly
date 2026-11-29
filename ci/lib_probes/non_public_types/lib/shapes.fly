@@ -1,0 +1,179 @@
+namespace probe.shapes
+
+// The library side of the probe (see ci/windows/test_abi.ps1): a public class
+// whose fields, signatures and bases name types of the library that are not
+// public - without a modifier (their namespace) or `private` (their file). The
+// header has to declare them, or no program can read it (fly-lang/fly#295:
+// `unknown type 'Helper'`), and the program must find every field where the
+// library put it: a class is a reference, a struct lies inside the object, an
+// enum is its number.
+interface Named {
+    int id()
+}
+
+class Helper : Named {
+
+    public int k
+
+    public Helper() {
+        this.k = 5
+    }
+
+    public int id() {
+        return 50
+    }
+}
+
+private class Hidden : Named {
+
+    public int v
+    int w
+
+    public Hidden() {
+        this.v = 9
+        this.w = 2
+    }
+
+    public int id() {
+        return 90
+    }
+
+    public int both() {
+        return this.v + this.w
+    }
+}
+
+struct Pt {
+    int x
+    int y
+}
+
+// Pt and Mode reach the header through Deep too: a struct inside a struct.
+private struct Deep {
+    Pt p
+    long z
+    Mode m
+}
+
+enum Color {
+    RED,
+    GREEN,
+    BLUE
+}
+
+private enum Mode {
+    ON,
+    OFF
+}
+
+// Nothing a header writes names this one: it stays in the library.
+private class Unseen {
+
+    public int u
+
+    public Unseen() {
+        this.u = 1
+    }
+}
+
+class Base {
+
+    public int b
+
+    public Base() {
+        this.b = 4
+    }
+
+    public int twice() {
+        return this.b * 2
+    }
+}
+
+public class S : Base, Named {
+
+    public int first
+    Helper h
+    Hidden hid
+    Pt pt
+    Deep deep
+    Color c
+    Mode m
+    Side side
+    public int last
+
+    public S() {
+        super()
+        this.h = new Helper()
+        this.hid = new Hidden()
+        this.pt.x = 3
+        this.pt.y = 30
+        this.deep.p.x = 7
+        this.deep.z = 77
+        this.deep.m = Mode.OFF
+        this.c = Color.GREEN
+        this.m = Mode.OFF
+        this.side = new Side()
+        this.last = 11
+        Unseen u = new Unseen()
+        this.first = u.u
+        delete u
+    }
+
+    public int id() {
+        return 10
+    }
+
+    public int sum() {
+        return this.h.k + this.hid.v + this.pt.x + this.side.q
+    }
+
+    public Helper helper() {
+        return this.h
+    }
+
+    public Hidden hidden() {
+        return this.hid
+    }
+
+    public int take(const Hidden x) {
+        return x.both()
+    }
+
+    public Deep deepCopy() {
+        return this.deep
+    }
+
+    public long takeDeep(const Deep d) {
+        return d.z + d.p.x
+    }
+
+    public Color color() {
+        return this.c
+    }
+
+    public bool isGreen(const Color c) {
+        return c == Color.GREEN
+    }
+
+    public Mode mode() {
+        return this.m
+    }
+
+    public bool isOff(const Mode m) {
+        return m == Mode.OFF
+    }
+
+    public void free() {
+        delete this.h
+        delete this.hid
+        delete this.side
+    }
+}
+
+public Hidden makeHidden() {
+    return new Hidden()
+}
+
+public int idOf(const Named n) {
+    return n.id()
+}

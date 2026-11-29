@@ -290,7 +290,11 @@ public class HeaderGen {
     public static string generate(const ASTModule m, const string outDir, const DiagnosticsEngine diags) {
         string stem = HeaderGen.stripFlySuffix(m.getName())
         string hpath = HeaderGen.headerPath(stem, outDir)
-        return HeaderGen.generateAt(m, hpath, diags)
+        List<ASTModule> one = new unique List<ASTModule>()
+        one.add(m)
+        List<string> needed = new unique List<string>()
+        HeaderGen.neededTypes(one, needed)
+        return HeaderGen.generateAt(m, hpath, diags, needed)
     }
 
     // qualifiedHeaderPath — the header of a module whose base name another module
@@ -316,28 +320,32 @@ public class HeaderGen {
         return path.join(outDir, file)
     }
 
-    // generateAt — generate(), with the header's path chosen by the caller.
-    public static string generateAt(const ASTModule m, const string hpath, const DiagnosticsEngine diags) {
+    // generateAt — generate(), with the header's path chosen by the caller, and
+    // `needed` the non-public types the headers of the build must declare
+    // (neededTypes, computed once over every module of the library).
+    public static string generateAt(const ASTModule m, const string hpath, const DiagnosticsEngine diags,
+            const List<string> needed) {
         string stem = HeaderGen.stripFlySuffix(m.getName())
         string lf = "\n"
         string h = HeaderGen.emitPrelude(m, lf, true)
 
         List<ASTNode> nodes = m.getNodes()
 
-        // public structs (before interfaces/classes that use them)
-        h = str.concat(h, HeaderGen.emitClasses(nodes, ASTClassKind.STRUCT, lf))
-        // public interfaces (before classes that implement them)
-        h = str.concat(h, HeaderGen.emitClasses(nodes, ASTClassKind.INTERFACE, lf))
-        // public classes
-        h = str.concat(h, HeaderGen.emitClasses(nodes, ASTClassKind.CLASS, lf))
+        // structs (before interfaces/classes that use them)
+        h = str.concat(h, HeaderGen.emitClasses(m, ASTClassKind.STRUCT, lf, needed))
+        // interfaces (before classes that implement them)
+        h = str.concat(h, HeaderGen.emitClasses(m, ASTClassKind.INTERFACE, lf, needed))
+        // classes
+        h = str.concat(h, HeaderGen.emitClasses(m, ASTClassKind.CLASS, lf, needed))
 
-        // public enums
+        // enums: the public ones, and the needed ones with their own modifier
         int ei = 0
         while ei < nodes.size() {
             ASTEnum e = nodes.get(ei).asEnum()
             if e != null {
-                if HeaderGen.hasModifier(e.getModifiers(), ASTModifierKind.MOD_PUBLIC) {
-                    h = str.concat(h, "public enum ")
+                if HeaderGen.isDeclared(m, nodes.get(ei), needed) {
+                    h = str.concat(h, HeaderGen.modifiersStr(e.getModifiers()))
+                    h = str.concat(h, "enum ")
                     h = str.concat(h, e.getName())
                     h = str.concat(h, " {")
                     h = str.concat(h, lf)
@@ -505,10 +513,12 @@ public class HeaderGen {
         return HeaderGen.appendPrivateDeps(m, src, body, outPath, lf, diags)
     }
 
-    // appendPrivateDeps — a template body may call a NON-public declaration of its
-    // own module, and the declaration half never carries those (emitMembers keeps
-    // public methods only). Left out, the consumer cannot specialize; so they are
-    // sliced in too, and the author is told which private code just became readable.
+    // appendPrivateDeps — a template body may call a NON-public function of its
+    // own module, and the declaration half never carries those. Left out, the
+    // consumer cannot specialize; so they are sliced in too, and the author is
+    // told which private code just became readable. A non-public TYPE a template
+    // names is not sliced: the declaration half declares it (neededTypes), as it
+    // does one a field or a signature names.
     //
     // Membership is decided by NAME appearing as a word in the emitted text. That
     // over-approximates — an unrelated identifier of the same name pulls a helper in
@@ -527,7 +537,7 @@ public class HeaderGen {
             while i < nodes.size() {
                 ASTNode nd = nodes.get(i)
                 string nm = HeaderGen.declName(nd)
-                if str.isEmpty(nm) == false {
+                if str.isEmpty(nm) == false && nd.asFunction() != null {
                     if HeaderGen.isGenericDecl(nd) == false {
                         if HeaderGen.isPublicDecl(nd) == false {
                             if HeaderGen.listHasStr(taken, nm) == false {
@@ -842,22 +852,327 @@ public class HeaderGen {
         return false
     }
 
-    // emitClasses — all public classes of one kind (STRUCT / INTERFACE / CLASS),
+    // ── the non-public types a header must declare (fly-lang/fly#295) ─────────
+    //
+    // A header names types: in the fields of a class (all of them, for the
+    // layout), in the signatures it lists, in the bases, in the templates. One
+    // that is not `public` used to be named and never declared: `unknown type
+    // 'Helper'`, and no program could read the header. Such a type is declared
+    // too, with the modifier it has — none, or `private` — and with its members
+    // as any class of a header has them: the reader needs the layout of a struct
+    // laid out inside the object, the constants of an enum, the method table of
+    // a class whose value a public function hands out. The reader then applies
+    // the rule of the modifier, as it does to source: the name cannot be written
+    // outside the file (private) or the namespace (no modifier), a value of the
+    // type is used with its public members.
+    //
+    // Only the types something in a header names, and the ones those name in
+    // turn: a type nothing reaches stays in the library.
+
+    // typeKey — a type declaration in the list neededTypes fills: the file that
+    // declares it, and its name.
+    public static string typeKey(const ASTModule m, const string name) {
+        return str.concat(m.getName(), str.concat("\n", name))
+    }
+
+    // isDeclared — does the header of `m` declare the class or enum `nd`? The
+    // public ones, and the needed ones.
+    public static bool isDeclared(const ASTModule m, const ASTNode nd, const List<string> needed) {
+        if HeaderGen.isPublicDecl(nd) {
+            return true
+        }
+        if needed == null {
+            return false
+        }
+        return HeaderGen.listHasStr(needed, HeaderGen.typeKey(m, HeaderGen.declName(nd)))
+    }
+
+    // nsStr — the namespace of a module as written, "" when it has none.
+    public static string nsStr(const ASTModule m) {
+        string s = ""
+        ASTNameSpace ns = m.getNameSpace()
+        if ns == null {
+            return s
+        }
+        List<ASTName> nn = ns.getNames()
+        int i = 0
+        while i < nn.size() {
+            if i > 0 {
+                s = str.concat(s, ".")
+            }
+            s = str.concat(s, nn.get(i).getName())
+            i = i + 1
+        }
+        return s
+    }
+
+    // isPrivateDecl — a top-level type marked `private`: its file only.
+    public static bool isPrivateDecl(const ASTNode nd) {
+        ASTClass c = nd.asClass()
+        if c != null {
+            return HeaderGen.hasModifier(c.getModifiers(), ASTModifierKind.MOD_PRIVATE)
+        }
+        ASTEnum e = nd.asEnum()
+        if e != null {
+            return HeaderGen.hasModifier(e.getModifiers(), ASTModifierKind.MOD_PRIVATE)
+        }
+        return false
+    }
+
+    // isPlainType — a class, struct, interface or enum that is not generic: what
+    // the declaration half of a header can declare. A generic class is a
+    // template, and travels whole.
+    public static bool isPlainType(const ASTNode nd) {
+        ASTClass c = nd.asClass()
+        if c != null {
+            return c.getTypeParams().size() == 0
+        }
+        return nd.asEnum() != null
+    }
+
+    // typeNode — the plain type called `name` that module `m` declares, null
+    // when it declares none.
+    public static ASTNode typeNode(const ASTModule m, const string name) {
+        List<ASTNode> nodes = m.getNodes()
+        int i = 0
+        while i < nodes.size() {
+            ASTNode nd = nodes.get(i)
+            if HeaderGen.isPlainType(nd) {
+                if str.equals(HeaderGen.declName(nd), name) {
+                    return nd
+                }
+            }
+            i = i + 1
+        }
+        return null
+    }
+
+    // typeHome — the module (its index in `mods`) whose declaration a type name
+    // written in module `at` means: the file itself first, then another file of
+    // its namespace, where a `private` type does not count. -1 when the library
+    // declares no such type (a builtin, a type of another library, a template).
+    public static int typeHome(const List<ASTModule> mods, const int at, const string name) {
+        if HeaderGen.typeNode(mods.get(at), name) != null {
+            return at
+        }
+        string ns = HeaderGen.nsStr(mods.get(at))
+        int j = 0
+        while j < mods.size() {
+            if j != at && str.equals(HeaderGen.nsStr(mods.get(j)), ns) {
+                ASTNode nd = HeaderGen.typeNode(mods.get(j), name)
+                if nd != null {
+                    if HeaderGen.isPrivateDecl(nd) == false {
+                        return j
+                    }
+                }
+            }
+            j = j + 1
+        }
+        return -1
+    }
+
+    // neededTypes — fill `needed` with the typeKey of every non-public type the
+    // headers of `mods` (the modules of one library) name. The start is what a
+    // header writes whatever it is given: the public classes, enums and
+    // functions, and the templates. `workMods`/`workNodes` queue each type
+    // found, whose own declaration is read the same way.
+    public static void neededTypes(const List<ASTModule> mods, List<string> needed) {
+        List<int> workMods = new unique List<int>()
+        List<ASTNode> workNodes = new unique List<ASTNode>()
+        int i = 0
+        while i < mods.size() {
+            ASTModule m = mods.get(i)
+            List<ASTNode> nodes = m.getNodes()
+            int k = 0
+            while k < nodes.size() {
+                ASTNode nd = nodes.get(k)
+                if HeaderGen.isPublicDecl(nd) && HeaderGen.isGenericDecl(nd) == false {
+                    HeaderGen.noteDecl(mods, i, nd, needed, workMods, workNodes)
+                }
+                k = k + 1
+            }
+            if HeaderGen.hasGenericDecl(m) {
+                string src = str.concat(HeaderGen.stripFlySuffix(m.getName()), ".fly")
+                string tpl = HeaderGen.templatesText(m, src, "", "\n", null)
+                HeaderGen.noteWords(mods, i, tpl, needed, workMods, workNodes)
+            }
+            i = i + 1
+        }
+        int w = 0
+        while w < workNodes.size() {
+            HeaderGen.noteDecl(mods, workMods.get(w), workNodes.get(w), needed, workMods, workNodes)
+            w = w + 1
+        }
+    }
+
+    // noteDecl — the types the header's rendering of declaration `nd` (of module
+    // `at`) names: the signature of a function; the bases of a class, its
+    // fields, and the methods emitMembers lists. An enum names none.
+    public static void noteDecl(const List<ASTModule> mods, const int at, const ASTNode nd, List<string> needed,
+            List<int> workMods, List<ASTNode> workNodes) {
+        ASTFunction f = nd.asFunction()
+        if f != null {
+            HeaderGen.noteSignature(mods, at, f, needed, workMods, workNodes)
+            return
+        }
+        ASTClass c = nd.asClass()
+        if c == null {
+            return
+        }
+        List<ASTType> bases = c.getBases()
+        int b = 0
+        while b < bases.size() {
+            HeaderGen.noteType(mods, at, bases.get(b), needed, workMods, workNodes)
+            b = b + 1
+        }
+        bool isInterface = c.getClassKind() == ASTClassKind.INTERFACE
+        List<ASTNode> members = c.getNodes()
+        int i = 0
+        while i < members.size() {
+            ASTNode mem = members.get(i)
+            ASTVar v = mem.asVar()
+            ASTFunction meth = mem.asFunction()
+            if v != null {
+                if isInterface == false {
+                    HeaderGen.noteType(mods, at, v.getType(), needed, workMods, workNodes)
+                }
+            } elsif meth != null {
+                bool listed = isInterface
+                if HeaderGen.hasModifier(meth.getModifiers(), ASTModifierKind.MOD_PRIVATE) == false {
+                    listed = true
+                }
+                if listed {
+                    HeaderGen.noteSignature(mods, at, meth, needed, workMods, workNodes)
+                }
+            }
+            i = i + 1
+        }
+    }
+
+    // noteSignature — the return types and the parameter types of a function.
+    public static void noteSignature(const List<ASTModule> mods, const int at, const ASTFunction f,
+            List<string> needed, List<int> workMods, List<ASTNode> workNodes) {
+        HeaderGen.noteType(mods, at, f.getReturnType(), needed, workMods, workNodes)
+        List<ASTType> rts = f.getReturnTypes()
+        if rts != null {
+            int r = 0
+            while r < rts.size() {
+                HeaderGen.noteType(mods, at, rts.get(r), needed, workMods, workNodes)
+                r = r + 1
+            }
+        }
+        List<ASTParam> params = f.getParams()
+        int p = 0
+        while p < params.size() {
+            HeaderGen.noteType(mods, at, params.get(p).getType(), needed, workMods, workNodes)
+            p = p + 1
+        }
+    }
+
+    // noteType — a type as written: the element of an array, the last name of a
+    // named type (what comes before it is its namespace) and its type arguments.
+    public static void noteType(const List<ASTModule> mods, const int at, const ASTType t, List<string> needed,
+            List<int> workMods, List<ASTNode> workNodes) {
+        if t == null {
+            return
+        }
+        if t.getTypeKind() == ASTTypeKind.TYPE_ARRAY {
+            ASTArrayType arr = t.asArrayType()
+            HeaderGen.noteType(mods, at, arr.getElementType(), needed, workMods, workNodes)
+            return
+        }
+        if t.getTypeKind() != ASTTypeKind.TYPE_NAMED {
+            return
+        }
+        ASTNamedType nt = t.asNamedType()
+        List<ASTName> names = nt.getNames()
+        if names.size() > 0 {
+            HeaderGen.noteName(mods, at, names.get(names.size() - 1).getName(), needed, workMods, workNodes)
+        }
+        List<ASTType> targs = nt.getTypeArgs()
+        int j = 0
+        while j < targs.size() {
+            HeaderGen.noteType(mods, at, targs.get(j), needed, workMods, workNodes)
+            j = j + 1
+        }
+    }
+
+    // noteName — a type name written in module `at`: when it means a non-public
+    // type of the library that is not in `needed` yet, add it and queue its
+    // declaration.
+    public static void noteName(const List<ASTModule> mods, const int at, const string name, List<string> needed,
+            List<int> workMods, List<ASTNode> workNodes) {
+        int home = HeaderGen.typeHome(mods, at, name)
+        if home < 0 {
+            return
+        }
+        ASTModule hm = mods.get(home)
+        ASTNode nd = HeaderGen.typeNode(hm, name)
+        if HeaderGen.isPublicDecl(nd) {
+            return
+        }
+        string key = HeaderGen.typeKey(hm, name)
+        if HeaderGen.listHasStr(needed, key) {
+            return
+        }
+        needed.add(key)
+        workMods.add(home)
+        workNodes.add(nd)
+    }
+
+    // noteWords — the template half of module `at` is source text, not a tree:
+    // every non-public type of the library whose name appears in it as a word
+    // is taken as named there. As in appendPrivateDeps, an unrelated identifier
+    // of the same name declares a type nobody needed; a missing one would leave
+    // the header unreadable.
+    public static void noteWords(const List<ASTModule> mods, const int at, const string text, List<string> needed,
+            List<int> workMods, List<ASTNode> workNodes) {
+        if str.isEmpty(text) {
+            return
+        }
+        string ns = HeaderGen.nsStr(mods.get(at))
+        int j = 0
+        while j < mods.size() {
+            ASTModule m = mods.get(j)
+            if j == at || str.equals(HeaderGen.nsStr(m), ns) {
+                List<ASTNode> nodes = m.getNodes()
+                int k = 0
+                while k < nodes.size() {
+                    ASTNode nd = nodes.get(k)
+                    if HeaderGen.isPlainType(nd) && HeaderGen.isPublicDecl(nd) == false {
+                        string nm = HeaderGen.declName(nd)
+                        if HeaderGen.containsWord(text, nm) {
+                            HeaderGen.noteName(mods, at, nm, needed, workMods, workNodes)
+                        }
+                    }
+                    k = k + 1
+                }
+            }
+            j = j + 1
+        }
+    }
+
+    // emitClasses — the classes of one kind (STRUCT / INTERFACE / CLASS) the
+    // header declares (isDeclared: the public ones and the needed ones),
     // rendered in declaration order. Structs list fields; interfaces list method
     // signatures (no body); classes list all fields + public method stubs.
     // Generic classes are SKIPPED — they are sliced whole into the same header
     // further down, and declaring one twice would collide (see generate()).
-    public static string emitClasses(const List<ASTNode> nodes, const ASTClassKind kind, const string lf) {
+    public static string emitClasses(const ASTModule m, const ASTClassKind kind, const string lf,
+            const List<string> needed) {
         string h = ""
+        List<ASTNode> nodes = m.getNodes()
         int i = 0
         while i < nodes.size() {
             ASTClass c = nodes.get(i).asClass()
             if c != null {
                 if c.getClassKind() == kind && c.getTypeParams().size() == 0 {
-                    if HeaderGen.hasModifier(c.getModifiers(), ASTModifierKind.MOD_PUBLIC) {
+                    if HeaderGen.isDeclared(m, nodes.get(i), needed) {
                         // `public`, and `abstract` or `final` with it: without
                         // them a program created an abstract class of a library
-                        // and derived from a final one.
+                        // and derived from a final one. A needed type keeps
+                        // `private`, or no modifier: the reader refuses its
+                        // name outside its file, or its namespace.
                         h = str.concat(h, HeaderGen.modifiersStr(c.getModifiers()))
                         if kind == ASTClassKind.STRUCT {
                             h = str.concat(h, "struct ")

@@ -1,0 +1,13 @@
+namespace probe.prog
+
+import probe.shapes
+
+void main() {
+    shapes.S s = new shapes.S()
+    shapes.Mode m = s.mode()
+    bool off = s.isOff(m)
+    delete s
+    if off == false {
+        fail 1, "off"
+    }
+}

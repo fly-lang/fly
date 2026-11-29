@@ -1,0 +1,73 @@
+namespace probe.prog
+
+// The program side: everything the source of the library allows a program of
+// another namespace, each value checked. The non-public types are never written
+// here - their values are used with their public members, as from source.
+import probe.shapes
+
+void main() {
+    shapes.S s = new shapes.S()
+
+    // the fields around the non-public ones are where the library put them
+    if s.first != 1 {
+        fail 1, "first"
+    }
+    if s.last != 11 {
+        fail 2, "last"
+    }
+    if s.b != 4 || s.twice() != 8 {
+        fail 3, "a base that is not public"
+    }
+    if s.sum() != 25 {
+        fail 4, "sum"
+    }
+
+    // a class field is a reference
+    if s.h.k != 5 || s.hid.v != 9 || s.side.q != 8 {
+        fail 5, "class fields"
+    }
+    if s.helper().id() != 50 || s.hidden().both() != 11 {
+        fail 6, "methods of a non-public class"
+    }
+    if s.take(s.hidden()) != 11 {
+        fail 7, "a parameter of a private class"
+    }
+
+    // a struct field lies inside the object
+    if s.pt.x != 3 || s.pt.y != 30 {
+        fail 8, "struct field"
+    }
+    if s.deep.p.x != 7 || s.deep.z != 77 {
+        fail 9, "struct in a struct"
+    }
+    if s.takeDeep(s.deepCopy()) != 84 {
+        fail 10, "a struct returned and passed"
+    }
+    if s.takeDeep(s.deep) != 84 {
+        fail 11, "a struct field passed"
+    }
+
+    // an enum field is its number
+    if s.isGreen(s.c) == false || s.isGreen(s.color()) == false {
+        fail 12, "enum without a modifier"
+    }
+    if s.isOff(s.m) == false || s.isOff(s.mode()) == false || s.isOff(s.deep.m) == false {
+        fail 13, "private enum"
+    }
+    if s.c.value != 1 || s.m.value != 1 {
+        fail 14, "enum values"
+    }
+
+    // an interface that is not public, implemented by classes of every level
+    if shapes.idOf(s) != 10 || shapes.idOf(s.h) != 50 || shapes.idOf(s.hid) != 90 {
+        fail 15, "interface"
+    }
+    delete s
+
+    // a template that names a private type of its file and a type of another file
+    shapes.Box<int> box = new shapes.Box<int>(6)
+    if box.get() != 6 || box.marks() != 11 {
+        fail 16, "template"
+    }
+    delete box
+}

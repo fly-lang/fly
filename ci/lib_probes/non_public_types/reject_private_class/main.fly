@@ -1,0 +1,12 @@
+namespace probe.prog
+
+import probe.shapes
+
+void main() {
+    shapes.Hidden h = shapes.makeHidden()
+    int v = h.v
+    delete h
+    if v != 9 {
+        fail 1, "v"
+    }
+}
