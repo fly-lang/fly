@@ -154,6 +154,78 @@ $bv = & "$B/target/debug/pkgbad.exe" 2>&1 | Out-String
 if ($bv.Trim() -ne 'pkgbad 3.2.1.RC1-SNAPSHOT_demo') { Write-Host "  FAIL  a free-form version: the program printed '$($bv.Trim())'"; exit 1 }
 Write-Host '  ok    a version is its author''s: 3.2.1.RC1-SNAPSHOT_demo'
 
+# A project is built with its dependencies (fly-lang/fly#301). `app` depends on
+# the package next to it, by path: `fly build` resolves (there is no Lock.fly),
+# builds `greet` as a library from its own manifest under the project's output,
+# and gives it to the program that imports it. A changed source of the
+# dependency builds it again, and the program with it.
+$P = Join-Path (Resolve-Path $OUT).Path 'pathdep'
+Remove-Item $P -Recurse -Force -ErrorAction SilentlyContinue
+New-Item -ItemType Directory -Force "$P/greet/src", "$P/app/src" | Out-Null
+$greetManifest = @'
+class Manifest : fly.meta.Manifest {
+    string name = "greet"
+    string version = "1.0.0"
+    Target[] targets = { { name = "greet", lib = "static", srcDirs = { "src" } } }
+}
+'@
+$greetManifest | Set-Content "$P/greet/Manifest.fly" -Encoding UTF8
+$greetSource = @'
+namespace greet
+
+public string word() {
+    return "hello"
+}
+'@
+$greetSource | Set-Content "$P/greet/src/greet.fly" -Encoding UTF8
+@'
+class Manifest : fly.meta.Manifest {
+    string name = "app"
+    string version = "0.1.0"
+    Dependency[] dependencies = { new Dependency("greet", "", "", "", "", "", "", "../greet") }
+    Target[] targets = { { name = "app", srcDirs = { "src" } } }
+}
+'@ | Set-Content "$P/app/Manifest.fly" -Encoding UTF8
+@'
+import fly.os.io
+import greet
+
+void main() {
+    io.printLn(greet.word())
+}
+'@ | Set-Content "$P/app/src/main.fly" -Encoding UTF8
+function Invoke-AppBuild([string]$Log) {
+    $env:FLYLANG_CACHE = "$P/cache"
+    Push-Location "$P/app"
+    try {
+        & $FLY build *> $Log
+        return $LASTEXITCODE
+    } finally {
+        Pop-Location
+        Remove-Item Env:FLYLANG_CACHE
+    }
+}
+if ((Invoke-AppBuild "$P/build.log") -ne 0) { Write-Host '  FAIL  fly build of a project with a path dependency'; Get-Content "$P/build.log" | Select-Object -Last 10; exit 1 }
+$dr = (& "$P/app/target/debug/app.exe" 2>&1 | Out-String).Trim()
+if ($dr -ne 'hello') { Write-Host "  FAIL  a path dependency: the program printed '$dr'"; exit 1 }
+if (-not (Test-Path "$P/app/Lock.fly")) { Write-Host '  FAIL  the build did not write Lock.fly'; exit 1 }
+Write-Host '  ok    a project builds with a path dependency, and calls it'
+$greetSource.Replace('"hello"', '"ciao"') | Set-Content "$P/greet/src/greet.fly" -Encoding UTF8
+if ((Invoke-AppBuild "$P/build2.log") -ne 0) { Write-Host '  FAIL  the second build'; Get-Content "$P/build2.log" | Select-Object -Last 10; exit 1 }
+$dr = (& "$P/app/target/debug/app.exe" 2>&1 | Out-String).Trim()
+if ($dr -ne 'ciao') { Write-Host "  FAIL  a changed dependency: the program printed '$dr'"; Get-Content "$P/build2.log"; exit 1 }
+Write-Host '  ok    a changed source of the dependency rebuilds it and the program'
+$null = Invoke-AppBuild "$P/build3.log"
+if (-not (Get-Content "$P/build3.log" -Raw).Contains('up-to-date app')) { Write-Host '  FAIL  a third build is not up to date:'; Get-Content "$P/build3.log"; exit 1 }
+Write-Host '  ok    with nothing changed, everything is up to date'
+# a dependency with no library is told so
+$greetManifest.Replace('lib = "static", ', '') | Set-Content "$P/greet/Manifest.fly" -Encoding UTF8
+$nrc = Invoke-AppBuild "$P/build4.log"
+if ($nrc -eq 0 -or -not (Get-Content "$P/build4.log" -Raw).Contains("error: dependency 'greet' has no library target")) {
+    Write-Host "  FAIL  a dependency with no library target (exit $nrc):"; Get-Content "$P/build4.log"; exit 1
+}
+Write-Host '  ok    a dependency with no library target stops the build, and says so'
+
 
 # -- 4. a default output name under --out-dir (fly-lang/fly#281) --------------------
 # With no -o the output is named after the entry: the file's stem alone under

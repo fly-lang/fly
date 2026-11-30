@@ -158,9 +158,24 @@ class Consumer : fly.meta.Manifest {
     Registry[] registries = { { name = "local", url = "http://127.0.0.1:$PORT" } }
     string registry = "local"
     Dependency[] dependencies = { new Dependency("mypkg", "$2") }
+    Target[] targets = { { name = "consumer", srcDirs = { "src" } } }
+}
+EOF
+    mkdir -p "$D/$1/src"
+    cat > "$D/$1/src/main.fly" << 'EOF'
+import fly.os.io
+import fly.str
+import mypkg
+
+void main() {
+    io.printLn(str.concat("mypkg answers ", str.convert(mypkg.answer())))
 }
 EOF
     (cd "$D/$1" && FLYLANG_CACHE="$STORAGE/cache_$1" "$FLYBIN" lock > lock.log 2>&1)
+}
+# build_in <dir> — fly build of that project, with its own cache
+build_in() {
+    (cd "$D/$1" && FLYLANG_CACHE="$STORAGE/cache_$1" "$FLYBIN" build > build.log 2>&1)
 }
 if [ "$PORT" -ne 0 ]; then
     lock_with consumer '^1.0'; lrc=$?
@@ -171,6 +186,23 @@ if [ "$PORT" -ne 0 ]; then
     check "$([ $lrc -eq 0 ] && grep -q '"1.0.0-RC1"' "$D/consumer_rc/Lock.fly" 2>/dev/null && echo 1 || echo 0)" "a free version is had by writing it in full ($(tail -1 "$D/consumer_rc/lock.log"))"
     lock_with consumer_none '^7.0'; lrc=$?
     check "$([ $lrc -ne 0 ] && grep -q 'no version of mypkg satisfies' "$D/consumer_none/lock.log" && echo 1 || echo 0)" "a requirement no version satisfies is an error"
+
+    # 11. the build uses the dependency (fly-lang/fly#301): `fly build` builds
+    # mypkg as a library from its own manifest, under the project's output, and
+    # the program that imports it links it and runs.
+    build_in consumer; brc=$?
+    check "$([ $brc -eq 0 ] && echo 1 || echo 0)" "fly build of a project with a registry dependency ($(tail -1 "$D/consumer/build.log"))"
+    check "$(ls "$D/consumer/target/debug/deps/mypkg" 2>/dev/null | grep -q 'mypkg' && echo 1 || echo 0)" "the dependency is built under the project's output (target/debug/deps/mypkg)"
+    cr="$("$D/consumer/target/debug/consumer" 2>&1 || true)"
+    check "$([ "$cr" = "mypkg answers 42" ] && echo 1 || echo 0)" "the program calls a function of the dependency (printed: $cr)"
+    build_in consumer; brc=$?
+    check "$([ $brc -eq 0 ] && grep -q 'up-to-date consumer' "$D/consumer/build.log" && echo 1 || echo 0)" "a second build finds everything up to date"
+    # with no Lock.fly the build resolves by itself and writes it
+    lock_with consumer_fresh '^1.0'
+    rm -f "$D/consumer_fresh/Lock.fly"; rm -rf "$STORAGE/cache_consumer_fresh"
+    build_in consumer_fresh; brc=$?
+    fr="$("$D/consumer_fresh/target/debug/consumer" 2>&1 || true)"
+    check "$([ $brc -eq 0 ] && [ -f "$D/consumer_fresh/Lock.fly" ] && [ "$fr" = "mypkg answers 42" ] && echo 1 || echo 0)" "with no Lock.fly the build resolves, fetches and writes it ($(tail -1 "$D/consumer_fresh/build.log"))"
 fi
 kill "$SRV" 2>/dev/null; wait "$SRV" 2>/dev/null
 

@@ -68,6 +68,21 @@ public void manifestError(const int e) {
     io.printErrLn(str.concat("error: ", str.concat(where, " (a class extending fly.meta.Manifest)")))
 }
 
+// buildDeps — build the dependencies of the project and give their libraries
+// to `b`, the builder of its targets (fly-lang/fly#301). They go under the
+// build's own output, <output>/deps/<name>; `withDev` adds the
+// dev-dependencies (`fly test`). False with the error printed.
+public bool buildDeps(const Manifest m, const Builder b, const string prof, const bool withDev, const bool force) {
+    DepBuilder db = new unique DepBuilder(m, prof, withDev)
+    db.setForce(force)
+    db.setOutBase(path.join(b.outDir(), "deps"))
+    if db.prepare() != 0 {
+        return false
+    }
+    b.setDeps(db.getLibDirs(), db.getStamp())
+    return true
+}
+
 public int cmdVersion() {
     // Same single source of truth as `fly --version` (the root Manifest.fly, via the
     // fly.meta.package module `fly build` generates).
@@ -138,6 +153,9 @@ public int cmdBuild(const string profile, const string targetKey, const bool for
     b.setForce(force)
     b.setOutRoot(outDir)
     b.setKeepObjects(keepObjects)
+    if buildDeps(m, b, prof, false, force) == false {
+        return 1
+    }
     bool ok = false
     if str.isEmpty(targetKey) {
         ok = b.buildAll()
@@ -170,6 +188,9 @@ public int cmdRun(const string profile, const string binKey, const bool force) {
     }
     Builder b = new unique Builder(m, prof, false)
     b.setForce(force)
+    if buildDeps(m, b, prof, false, force) == false {
+        return 1
+    }
     return b.runTarget(key)
 }
 
@@ -202,6 +223,9 @@ public int cmdTest(const string profile, const bool force) {
     }
     Builder b = new unique Builder(m, prof, true)
     b.setForce(force)
+    if buildDeps(m, b, prof, true, force) == false {
+        return 1
+    }
 
     // Resolve suite files with a NATIVE directory walk. This used to shell out to
     // `find . -name '*Suite.fly' | sort`, which needed /bin/sh plus find and sort
@@ -325,6 +349,7 @@ public class RealFetcher : ManifestFetcher {
     RegistryFetcher reg
     List<string> resNames
     List<FetchResult> resList
+    List<string> resSources          // "path+<dir>" | "registry+<url>" | "git+<url>", as Lock.fly holds it
     List<string> errors
 
     public RealFetcher(const Manifest r) {
@@ -334,6 +359,7 @@ public class RealFetcher : ManifestFetcher {
         this.reg = new RegistryFetcher(this.cache)
         this.resNames = new List<string>()
         this.resList = new List<FetchResult>()
+        this.resSources = new List<string>()
         this.errors = new List<string>()
     }
 
@@ -355,9 +381,36 @@ public class RealFetcher : ManifestFetcher {
         return null
     }
 
+    // sourceFor — where a fetched package came from, as Lock.fly records it.
+    public string sourceFor(const string name) {
+        int i = 0
+        while i < this.resNames.size() {
+            if str.equals(this.resNames.get(i), name) {
+                return this.resSources.get(i)
+            }
+            i = i + 1
+        }
+        return ""
+    }
+
     public Manifest fetch(const string name, const GitDep dep) {
         FetchResult fr = null
-        if dep.isRegistryDep() {
+        string source = str.concat("git+", dep.getGitUrl())
+        if dep.isPathDep() {
+            // a path dependency is read where it is (fly-lang/fly#301: it used to
+            // be cloned as a git repository with no address)
+            string dir = dep.getPath()
+            if fs.exists(path.join(dir, "Manifest.fly")) == false {
+                string what = str.concat("dependency '", str.concat(name, "': no Manifest.fly in '"))
+                this.errors.add(str.concat(what, str.concat(dir, "'")))
+                return null
+            }
+            fr = new FetchResult()
+            fr.setLocalPath(dir)
+            fr.setChecksum(fly.driver.sha256File(path.join(dir, "Manifest.fly")))
+            fr.setOk(true)
+            source = str.concat("path+", dir)
+        } elsif dep.isRegistryDep() {
             // The registry the dependency names, else the default of the
             // project being built; its address is among that project's
             // `registries` (fly-lang/fly#300).
@@ -372,6 +425,7 @@ public class RealFetcher : ManifestFetcher {
                 return null
             }
             fr = this.reg.fetch(name, dep, url)
+            source = str.concat("registry+", url)
         } else {
             fr = this.git.fetch(name, dep)
         }
@@ -381,6 +435,7 @@ public class RealFetcher : ManifestFetcher {
         }
         this.resNames.add(name)
         this.resList.add(fr)
+        this.resSources.add(source)
         int e = 0
         Manifest m = this.git.readManifest(name, fr.getLocalPath(), e)
         if e != 0 {
@@ -395,6 +450,18 @@ public class RealFetcher : ManifestFetcher {
             }
             return null
         }
+        if dep.isPathDep() {
+            fr.setVersion(m.getVersion())
+        }
+        // a path dependency of this package is relative to this package
+        int pi = 0
+        while pi < m.depCount() {
+            GitDep pd = m.depAt(pi).getDep()
+            if pd.isPathDep() && path.isAbsolute(pd.getPath()) == false {
+                pd.setPath(path.join(fr.getLocalPath(), pd.getPath()))
+            }
+            pi = pi + 1
+        }
         return m
     }
 }
@@ -402,7 +469,8 @@ public class RealFetcher : ManifestFetcher {
 // doLock — resolve the manifest's deps, write Lock.fly. Returns 0 on success.
 public int doLock(const Manifest root, const string tomlPath) {
     RealFetcher fetcher = new RealFetcher(root)
-    MVSResolver resolver = new unique MVSResolver(false)
+    // dev-dependencies are locked too: `fly test` builds with them
+    MVSResolver resolver = new unique MVSResolver(true)
     List<ResolvedPackage> resolved = resolver.resolve(root, fetcher)
 
     if resolver.errorsEmpty() == false || fetcher.errorCount() > 0 {
@@ -437,11 +505,12 @@ public int doLock(const Manifest root, const string tomlPath) {
             lockedVersion = got.getVersion()
         }
         p.setVersion(lockedVersion)
-        if str.isEmpty(rp.getGitUrl()) {
-            p.setSource(str.concat("registry+", str.concat(rp.getName(), str.concat("/", lockedVersion))))
-        } else {
-            p.setSource(str.concat("git+", rp.getGitUrl()))
+        // where it came from: a path, a registry (its address) or a git repository
+        string source = fetcher.sourceFor(rp.getName())
+        if str.isEmpty(source) {
+            source = str.concat("git+", rp.getGitUrl())
         }
+        p.setSource(source)
         if rp.getRefKind() == 0 {
             p.setTag(rp.getRefValue())
         }

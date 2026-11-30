@@ -34,6 +34,8 @@ public class Builder {
     bool force
     string outRoot          // --out-dir: the output directory instead of target/<profile>
     bool keepObjects        // --keep-objects: executables keep their object (--keep-object)
+    List<string> depLibDirs // the libraries of the project's dependencies, one -L each (DepBuilder)
+    string depStamp         // a hash of what those directories hold, for the fingerprints
 
     public Builder(const Manifest m, const string prof, const bool testMode) {
         this.manifest = m
@@ -44,6 +46,60 @@ public class Builder {
         this.force = false
         this.outRoot = ""
         this.keepObjects = false
+        this.depLibDirs = new List<string>()
+        this.depStamp = ""
+    }
+
+    // setDeps — the directories of the dependencies' libraries (headers and
+    // archives): every compile of this build is given each with -L, and their
+    // stamp is part of every fingerprint (fly-lang/fly#301).
+    public void setDeps(const List<string> dirs, const string stamp) {
+        this.depLibDirs = dirs
+        this.depStamp = stamp
+    }
+
+    // buildLibs — build the library targets alone, which is what a package
+    // gives the ones that depend on it. The number built or up to date (a
+    // target of another host does not count), -1 when one fails.
+    public int buildLibs() {
+        int n = 0
+        int i = 0
+        while i < this.manifest.targetCount() {
+            Target t = this.manifest.targetAt(i)
+            if t.isLib() && this.skipsHost(t) == false {
+                if this.buildTarget(t.getKey()) == false {
+                    return 0 - 1
+                }
+                n = n + 1
+            }
+            i = i + 1
+        }
+        return n
+    }
+
+    // libOutDirs — where the library targets leave their headers and archives.
+    public List<string> libOutDirs() {
+        List<string> dirs = new List<string>()
+        int i = 0
+        while i < this.manifest.targetCount() {
+            Target t = this.manifest.targetAt(i)
+            if t.isLib() && this.skipsHost(t) == false {
+                string d = this.targetOut(t)
+                bool have = false
+                int k = 0
+                while k < dirs.size() {
+                    if str.equals(dirs.get(k), d) {
+                        have = true
+                    }
+                    k = k + 1
+                }
+                if have == false {
+                    dirs.add(d)
+                }
+            }
+            i = i + 1
+        }
+        return dirs
     }
 
     public void setTargetTriple(const string t) {
@@ -231,6 +287,14 @@ public class Builder {
         }
         if str.isEmpty(extra) == false {
             proc.argsAdd(h, extra)
+        }
+        // the libraries of the dependencies: their headers resolve imports,
+        // their archives are linked
+        int dl = 0
+        while dl < this.depLibDirs.size() {
+            proc.argsAdd(h, "-L")
+            proc.argsAdd(h, this.depLibDirs.get(dl))
+            dl = dl + 1
         }
         if t != null {
             List<string> tl = t.getLinkLibs()
@@ -701,6 +765,14 @@ public class Builder {
             lock = "none"
         }
         h = str.concat(h, str.concat("lock ", lock))
+        h = str.concat(h, "\n")
+        // what the dependencies' libraries hold: one built again rebuilds the
+        // targets that are given it
+        string ds = "-"
+        if str.isEmpty(this.depStamp) == false {
+            ds = this.depStamp
+        }
+        h = str.concat(h, str.concat("deps ", ds))
         h = str.concat(h, "\n")
         // the package module every executable gets carries name and version
         h = str.concat(h, str.concat("package ", str.concat(this.manifest.getName(), str.concat(" ",

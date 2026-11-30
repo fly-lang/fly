@@ -1,0 +1,337 @@
+namespace fly.driver
+
+import fly.compiler.manifest.*
+import fly.data.List
+import fly.str
+import fly.os.fs
+import fly.os.io
+import fly.os.env
+import fly.os.path
+
+// ─────────────────────────────────────────────────────────────────────────────
+// DepBuilder — the dependencies of a project, built before its targets
+// (fly-lang/fly#301). `fly lock` resolved and fetched them; nothing built them,
+// so a source of the project could not import a namespace of a dependency.
+//
+// prepare():
+//   1. Lock.fly is read; missing, or no longer the lock of this manifest (it
+//      stores the manifest's checksum), the dependencies are resolved first and
+//      it is written again — a build never asks for `fly lock` by hand.
+//   2. each locked package is found where its source says: a path dependency
+//      where it is, a git or registry one in the cache.
+//   3. the packages the project reaches (its dependencies, theirs, ...; the
+//      dev-dependencies of the project for `fly test` alone) are ordered so
+//      that a package comes after the ones it depends on.
+//   4. each is built as a library from its own manifest — every library target
+//      of it, none being an error — into <output>/deps/<name>, with the
+//      libraries of the packages before it.
+//
+// What comes out is the list of directories the targets of the project are
+// given with -L, and a stamp of their contents for the fingerprints.
+// ─────────────────────────────────────────────────────────────────────────────
+
+public class DepBuilder {
+    Manifest root
+    string profile
+    bool includeDev
+    bool force
+    string outBase                 // absolute <output>/deps
+    List<string> names             // every locked package
+    List<string> versions
+    List<string> dirs              // ... where its sources are (absolute)
+    List<Manifest> manifests       // ... its manifest
+    List<string> order             // the packages to build, dependencies first
+    List<string> visiting          // the walk's stack (a cycle is an error)
+    List<string> libDirs           // the directories of the libraries built
+    string stamp
+    string missing                 // a locked package that is not on disk
+
+    public DepBuilder(const Manifest root, const string profile, const bool includeDev) {
+        this.root = root
+        this.profile = profile
+        this.includeDev = includeDev
+        this.force = false
+        this.outBase = ""
+        this.names = new List<string>()
+        this.versions = new List<string>()
+        this.dirs = new List<string>()
+        this.manifests = new List<Manifest>()
+        this.order = new List<string>()
+        this.visiting = new List<string>()
+        this.libDirs = new List<string>()
+        this.stamp = ""
+        this.missing = ""
+    }
+
+    public void setForce(const bool f) {
+        this.force = f
+    }
+    public void setOutBase(const string d) {
+        this.outBase = d
+    }
+    public List<string> getLibDirs() {
+        return this.libDirs
+    }
+    public string getStamp() {
+        return this.stamp
+    }
+
+    // hasWork — the project has a dependency this build uses.
+    public bool hasWork() {
+        if this.root.depCount() > 0 {
+            return true
+        }
+        return this.includeDev && this.root.devDepCount() > 0
+    }
+
+    // prepare — 0 when every dependency is built (or there is none), 1 with the
+    // error printed.
+    public int prepare() {
+        if this.hasWork() == false {
+            return 0
+        }
+        int le = 0
+        Lockfile lf = readLock("Lock.fly", le)
+        bool relock = le != 0
+        if relock == false {
+            relock = lf.isStale(manifestPath())
+        }
+        if relock == false {
+            // a lock whose packages are not all on disk (a cleared cache, a lock
+            // written by an older fly) is resolved again, once
+            relock = this.locate(lf) == false
+        }
+        if relock {
+            if doLock(this.root, manifestPath()) != 0 {
+                return 1
+            }
+            lf = readLock("Lock.fly", le)
+            if le != 0 {
+                io.printErrLn("error: Lock.fly cannot be read back")
+                return 1
+            }
+            if this.locate(lf) == false {
+                io.printErrLn(str.concat("error: dependency '", str.concat(this.missing, "' is not on disk")))
+                return 1
+            }
+        }
+        if this.walkRoot() == false {
+            return 1
+        }
+        return this.buildAll()
+    }
+
+    int indexOf(const string name) {
+        int i = 0
+        while i < this.names.size() {
+            if str.equals(this.names.get(i), name) {
+                return i
+            }
+            i = i + 1
+        }
+        return 0 - 1
+    }
+
+    bool inList(const List<string> xs, const string s) {
+        int i = 0
+        while i < xs.size() {
+            if str.equals(xs.get(i), s) {
+                return true
+            }
+            i = i + 1
+        }
+        return false
+    }
+
+    // absDir — a directory of the project made absolute. path.absolute would
+    // do, were it not that path.normalize splits on `/` alone: with the `\`
+    // of a Windows working directory, the `..` of `../greet` took the whole
+    // working directory away.
+    string absDir(const string dir) {
+        if path.isAbsolute(dir) {
+            return dir
+        }
+        string base = str.replace(env.cwdGet(), "\\", "/")
+        return path.normalize(path.join(base, dir))
+    }
+
+    // dirOf — where the sources of a locked package are: `path+<dir>`,
+    // `registry+<url>` (the cache entry <name>/<version>) or `git+<url>` (the
+    // cache entry of its commit). Empty for a source this fly does not write.
+    string dirOf(const LockedPackage p, const Cache cache) {
+        string src = p.getSource()
+        if str.startsWith(src, "path+") {
+            return this.absDir(str.substring(src, 5, str.len(src)))
+        }
+        if str.startsWith(src, "registry+") {
+            string url = str.substring(src, 9, str.len(src))
+            if str.contains(url, "://") == false {
+                return ""
+            }
+            string key = str.concat(p.getName(), str.concat("/", p.getVersion()))
+            RegistryFetcher rf = new unique RegistryFetcher(cache)
+            return rf.packageRoot(cache.entryPath(url, key))
+        }
+        if str.startsWith(src, "git+") {
+            return cache.entryPath(str.substring(src, 4, str.len(src)), p.getRev())
+        }
+        return ""
+    }
+
+    // locate — every locked package found on disk with a manifest that reads;
+    // false with `missing` set otherwise.
+    bool locate(const Lockfile lf) {
+        this.names.clear()
+        this.versions.clear()
+        this.dirs.clear()
+        this.manifests.clear()
+        Cache cache = new Cache()
+        int i = 0
+        while i < lf.packageCount() {
+            LockedPackage p = lf.packageAt(i)
+            string dir = this.dirOf(p, cache)
+            string mf = path.join(dir, "Manifest.fly")
+            if str.isEmpty(dir) || fs.exists(mf) == false {
+                this.missing = p.getName()
+                return false
+            }
+            int e = 0
+            FlyManifestReader r = new unique FlyManifestReader()
+            Manifest m = r.read(fs.readStr(mf), e)
+            if e != 0 {
+                this.missing = p.getName()
+                return false
+            }
+            this.names.add(p.getName())
+            this.versions.add(p.getVersion())
+            this.dirs.add(dir)
+            this.manifests.add(m)
+            i = i + 1
+        }
+        return true
+    }
+
+    // walkRoot — order the packages the project reaches.
+    bool walkRoot() {
+        int i = 0
+        while i < this.root.depCount() {
+            if this.visit(this.root.depAt(i).getName(), "the project") == false {
+                return false
+            }
+            i = i + 1
+        }
+        if this.includeDev {
+            int j = 0
+            while j < this.root.devDepCount() {
+                if this.visit(this.root.devDepAt(j).getName(), "the project") == false {
+                    return false
+                }
+                j = j + 1
+            }
+        }
+        return true
+    }
+
+    // visit — `name` after the packages it depends on (dev-dependencies of a
+    // dependency are its own business: they are not built).
+    bool visit(const string name, const string from) {
+        if this.inList(this.order, name) {
+            return true
+        }
+        int idx = this.indexOf(name)
+        if idx < 0 {
+            string what = str.concat("error: dependency '", str.concat(name, "' of "))
+            io.printErrLn(str.concat(what, str.concat(from, " is not in Lock.fly")))
+            return false
+        }
+        if this.inList(this.visiting, name) {
+            io.printErrLn(str.concat("error: dependency '", str.concat(name, "' depends on itself")))
+            return false
+        }
+        this.visiting.add(name)
+        Manifest m = this.manifests.get(idx)
+        int i = 0
+        while i < m.depCount() {
+            if this.visit(m.depAt(i).getName(), str.concat("'", str.concat(name, "'"))) == false {
+                return false
+            }
+            i = i + 1
+        }
+        this.order.add(name)
+        return true
+    }
+
+    // buildAll — build each package of `order` in its own directory; the
+    // working directory is put back whatever happens.
+    int buildAll() {
+        string back = env.cwdGet()
+        int rc = 0
+        int i = 0
+        while i < this.order.size() && rc == 0 {
+            string name = this.order.get(i)
+            int idx = this.indexOf(name)
+            string label = str.concat(name, str.concat(" ", this.versions.get(idx)))
+            io.printLn(str.concat("  dependency ", label))
+            env.cwdSet(this.dirs.get(idx))
+            Builder b = new unique Builder(this.manifests.get(idx), this.profile, false)
+            b.setOutRoot(path.join(this.outBase, name))
+            b.setForce(this.force)
+            b.setDeps(this.copyOf(this.libDirs), this.stampOf(this.libDirs))
+            int built = b.buildLibs()
+            List<string> made = b.libOutDirs()
+            env.cwdSet(back)
+            if built < 0 {
+                io.printErrLn(str.concat("error: dependency '", str.concat(name, "' does not build")))
+                rc = 1
+            } elsif built == 0 {
+                string what = str.concat("error: dependency '", str.concat(name, "' has no library target"))
+                io.printErrLn(str.concat(what, " (a target with lib = \"static\", \"dynamic\" or \"both\")"))
+                rc = 1
+            } else {
+                int k = 0
+                while k < made.size() {
+                    if this.inList(this.libDirs, made.get(k)) == false {
+                        this.libDirs.add(made.get(k))
+                    }
+                    k = k + 1
+                }
+            }
+            i = i + 1
+        }
+        this.stamp = this.stampOf(this.libDirs)
+        return rc
+    }
+
+    List<string> copyOf(const List<string> xs) {
+        List<string> c = new List<string>()
+        int i = 0
+        while i < xs.size() {
+            c.add(xs.get(i))
+            i = i + 1
+        }
+        return c
+    }
+
+    // stampOf — one hash of the files in the library directories: a dependency
+    // that was built again changes it, and the targets that use it are rebuilt.
+    string stampOf(const List<string> dirs) {
+        if dirs.size() == 0 {
+            return ""
+        }
+        Builder lister = new unique Builder(this.root, this.profile, false)
+        string all = ""
+        int i = 0
+        while i < dirs.size() {
+            List<string> files = lister.dirNames(dirs.get(i))
+            int k = 0
+            while k < files.size() {
+                string f = path.join(dirs.get(i), files.get(k))
+                all = str.concat(all, str.concat(files.get(k), str.concat(" ", sha256File(f))))
+                all = str.concat(all, "\n")
+                k = k + 1
+            }
+            i = i + 1
+        }
+        return sha256String(all)
+    }
+}

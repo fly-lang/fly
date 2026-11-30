@@ -447,6 +447,45 @@ suite BuilderSuite {
     // The source walk lists each directory by name (fly-lang/fly#273): the
     // suites of `fly test` and `fly --suite` run in the same order on every
     // machine, whatever order the files were created in.
+    // The dependencies of a project (fly-lang/fly#301).
+    void dependencyTest() {
+        case "the libraries of the dependencies are part of every fingerprint": {
+            Manifest m = new Manifest()
+            Builder b = new unique Builder(m, "debug", false)
+            assert.assertTrue(str.contains(b.fpHeader("bin", "app"), "deps -\n"), 620)
+            List<string> dirs = new List<string>()
+            dirs.add("/x/deps/json")
+            b.setDeps(dirs, "abc123")
+            assert.assertTrue(str.contains(b.fpHeader("bin", "app"), "deps abc123\n"), 621)
+        }
+        case "a package gives its library targets, and where they land": {
+            Manifest m = new Manifest()
+            m.addTarget(new Target("tool", "tool", "src/tool.fly", ""))
+            Target lib = new Target("json", "json", "", "static")
+            lib.setDir("lib")
+            m.addTarget(lib)
+            Target other = new Target("more", "more", "", "static")
+            other.setDir("lib")
+            m.addTarget(other)
+            Builder b = new unique Builder(m, "debug", false)
+            List<string> out = b.libOutDirs()
+            assert.assertEqI((int)out.size(), 1, 622)
+            assert.assertStr(out.get(0), path.join(b.outDir(), "lib"), 623)
+        }
+        case "a project with no dependency has nothing to prepare": {
+            Manifest m = new Manifest()
+            DepBuilder db = new unique DepBuilder(m, "debug", false)
+            assert.assertFalse(db.hasWork(), 624)
+            assert.assertEqI(db.prepare(), 0, 625)
+            GitDep dev = new GitDep()
+            dev.setPath("../x")
+            m.addDevDep("x", dev)
+            assert.assertFalse(db.hasWork(), 626)
+            DepBuilder dt = new unique DepBuilder(m, "debug", true)
+            assert.assertTrue(dt.hasWork(), 627)
+        }
+    }
+
     void walkOrderTest() {
         case "collectFlySources returns each directory sorted by name": {
             string tmp = env.get("TMPDIR")

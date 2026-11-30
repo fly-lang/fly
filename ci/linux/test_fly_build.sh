@@ -157,6 +157,70 @@ bv="$("$B/target/debug/pkgbad" 2>&1 || true)"
 [ "$bv" = "pkgbad 3.2.1.RC1-SNAPSHOT_demo" ] || { echo "  FAIL  a free-form version: the program printed '$bv'"; exit 1; }
 echo "  ok    a version is its author's: 3.2.1.RC1-SNAPSHOT_demo"
 
+# A project is built with its dependencies (fly-lang/fly#301). `app` depends on
+# the package next to it, by path: `fly build` resolves (there is no Lock.fly),
+# builds `greet` as a library from its own manifest under the project's output,
+# and gives it to the program that imports it. A changed source of the
+# dependency builds it again, and the program with it.
+P="$(cd "$OUT" && pwd)/pathdep"
+rm -rf "$P"; mkdir -p "$P/greet/src" "$P/app/src"
+cat > "$P/greet/Manifest.fly" <<'EOF'
+class Manifest : fly.meta.Manifest {
+    string name = "greet"
+    string version = "1.0.0"
+    Target[] targets = { { name = "greet", lib = "static", srcDirs = { "src" } } }
+}
+EOF
+cat > "$P/greet/src/greet.fly" <<'EOF'
+namespace greet
+
+public string word() {
+    return "hello"
+}
+EOF
+cat > "$P/app/Manifest.fly" <<'EOF'
+class Manifest : fly.meta.Manifest {
+    string name = "app"
+    string version = "0.1.0"
+    Dependency[] dependencies = { new Dependency("greet", "", "", "", "", "", "", "../greet") }
+    Target[] targets = { { name = "app", srcDirs = { "src" } } }
+}
+EOF
+cat > "$P/app/src/main.fly" <<'EOF'
+import fly.os.io
+import greet
+
+void main() {
+    io.printLn(greet.word())
+}
+EOF
+if ! (cd "$P/app" && FLYLANG_CACHE="$P/cache" "$FLY" build > "$P/build.log" 2>&1); then
+    echo "  FAIL  fly build of a project with a path dependency"
+    tail -10 "$P/build.log"
+    exit 1
+fi
+dr="$("$P/app/target/debug/app" 2>&1 || true)"
+[ "$dr" = "hello" ] || { echo "  FAIL  a path dependency: the program printed '$dr'"; exit 1; }
+[ -f "$P/app/Lock.fly" ] || { echo "  FAIL  the build did not write Lock.fly"; exit 1; }
+echo "  ok    a project builds with a path dependency, and calls it"
+sed -i.bak 's/"hello"/"ciao"/' "$P/greet/src/greet.fly"; rm -f "$P/greet/src/greet.fly.bak"
+(cd "$P/app" && FLYLANG_CACHE="$P/cache" "$FLY" build > "$P/build2.log" 2>&1) || { echo "  FAIL  the second build"; tail -10 "$P/build2.log"; exit 1; }
+dr="$("$P/app/target/debug/app" 2>&1 || true)"
+[ "$dr" = "ciao" ] || { echo "  FAIL  a changed dependency: the program printed '$dr'"; cat "$P/build2.log"; exit 1; }
+echo "  ok    a changed source of the dependency rebuilds it and the program"
+(cd "$P/app" && FLYLANG_CACHE="$P/cache" "$FLY" build > "$P/build3.log" 2>&1) || true
+grep -q 'up-to-date app' "$P/build3.log" || { echo "  FAIL  a third build is not up to date:"; cat "$P/build3.log"; exit 1; }
+echo "  ok    with nothing changed, everything is up to date"
+# a dependency with no library is told so
+sed -i.bak 's/lib = "static", //' "$P/greet/Manifest.fly"; rm -f "$P/greet/Manifest.fly.bak"
+nl="$(cd "$P/app" && FLYLANG_CACHE="$P/cache" "$FLY" build 2>&1)" && nrc=0 || nrc=$?
+case "$nl" in
+    *"error: dependency 'greet' has no library target"*) ;;
+    *) nrc=0 ;;
+esac
+[ "$nrc" != 0 ] || { echo "  FAIL  a dependency with no library target:"; echo "$nl"; exit 1; }
+echo "  ok    a dependency with no library target stops the build, and says so"
+
 
 # -- 4. a default output name under --out-dir (fly-lang/fly#281) --------------------
 # With no -o the output is named after the entry: the file's stem alone under
