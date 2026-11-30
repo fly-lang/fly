@@ -1,5 +1,6 @@
 namespace fly.compiler.frontend.test.filekey
 
+import fly.os.env
 import fly.compiler.frontend.*
 import fly.compiler.ast.*
 import fly.compiler.parser.*
@@ -19,6 +20,16 @@ ASTModule parsed(const string ns, const string file) {
     return p.parseModule(file)
 }
 
+// hostPath — `p` as this host spells it: its `\` stays on Windows, where it
+// separates; elsewhere it is a character of a name, so the same path is
+// written with `/` (fly-lang/fly#302).
+private string hostPath(const string p) {
+    if str.equals(env.osname(), "windows") {
+        return p
+    }
+    return str.replace(p, "\\", "/")
+}
+
 suite FrontendFileKeySuite {
 
     void fileKeyTest() {
@@ -33,12 +44,12 @@ suite FrontendFileKeySuite {
             assert.assertStr(fe.fileKey("./a/p.fly"), key, 10)
             assert.assertStr(fe.fileKey("a/./p.fly"), key, 11)
             assert.assertStr(fe.fileKey("a/b/../p.fly"), key, 12)
-            assert.assertStr(fe.fileKey("a\\p.fly"), key, 13)
-            assert.assertStr(fe.fileKey(".\\a\\p.fly"), key, 14)
+            assert.assertStr(fe.fileKey(hostPath("a\\p.fly")), key, 13)
+            assert.assertStr(fe.fileKey(hostPath(".\\a\\p.fly")), key, 14)
         }
         case "the key is an absolute path with forward slashes": {
             Frontend fe = new unique Frontend(null)
-            string key = fe.fileKey("a\\p.fly")
+            string key = fe.fileKey(hostPath("a\\p.fly"))
             assert.assertTrue(str.endsWith(key, "/a/p.fly"), 20)
             assert.assertFalse(str.contains(key, "\\"), 21)
             assert.assertStr(fe.fileKey(key), key, 22)

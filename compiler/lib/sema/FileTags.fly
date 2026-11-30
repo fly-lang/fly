@@ -161,14 +161,9 @@ public class FileTags {
     // pathKey — what identifies a source file: its absolute, normalized path with
     // '/' separators, so `main.fly`, `./main.fly` and the path a directory walk
     // builds for it are one file, while two files of the same base name in two
-    // directories are two.
+    // directories are two. path.absolute reads a Windows `\` as a separator
+    // and writes '/' (fly-lang/fly#302).
     public static string pathKey(const string file) {
-        string fwd = str.replace(file, "\\", "/")
-        if path.isAbsolute(fwd) {
-            return path.normalize(fwd)
-        }
-        // the current directory comes with the host's separators
-        string cwd = str.replace(path.absolute("."), "\\", "/")
-        return path.normalize(path.join(cwd, fwd))
+        return path.absolute(file)
     }
 }

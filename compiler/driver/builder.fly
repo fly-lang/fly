@@ -714,7 +714,7 @@ public class Builder {
     // suite files of one name in two directories never share an artifact, and a
     // suite keeps its name whatever other suites the project has (fly-lang/fly#279).
     public string suiteKey(const string suiteFile) {
-        string key = str.replace(suiteFile, "\\", "/")
+        string key = path.normalize(suiteFile)
         while str.startsWith(key, "./") {
             key = str.substring(key, 2, str.len(key))
         }

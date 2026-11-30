@@ -143,25 +143,13 @@ public class DepBuilder {
         return false
     }
 
-    // absDir — a directory of the project made absolute. path.absolute would
-    // do, were it not that path.normalize splits on `/` alone: with the `\`
-    // of a Windows working directory, the `..` of `../greet` took the whole
-    // working directory away.
-    string absDir(const string dir) {
-        if path.isAbsolute(dir) {
-            return dir
-        }
-        string base = str.replace(env.cwdGet(), "\\", "/")
-        return path.normalize(path.join(base, dir))
-    }
-
     // dirOf — where the sources of a locked package are: `path+<dir>`,
     // `registry+<url>` (the cache entry <name>/<version>) or `git+<url>` (the
     // cache entry of its commit). Empty for a source this fly does not write.
     string dirOf(const LockedPackage p, const Cache cache) {
         string src = p.getSource()
         if str.startsWith(src, "path+") {
-            return this.absDir(str.substring(src, 5, str.len(src)))
+            return path.absolute(str.substring(src, 5, str.len(src)))
         }
         if str.startsWith(src, "registry+") {
             string url = str.substring(src, 9, str.len(src))

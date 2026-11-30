@@ -26,6 +26,11 @@ import fly.assert
 // 7xx components, 8xx match, 9xx filesystem predicates and glob.
 // ─────────────────────────────────────────────────────────────────────────────
 
+// bsPath — `p` with every `/` written `\`.
+string bsPath(const string p) {
+    return str.replace(p, "/", "\\")
+}
+
 suite OsPathSuite {
 
     // ── join / joinN ─────────────────────────────────────────────────────────
@@ -226,25 +231,75 @@ suite OsPathSuite {
             assert.assertFalse(path.isAbsolute(""), 510)
             assert.assertTrue(path.isRelative(""), 511)
         }
-        case "Windows drive-letter and rooted forms are absolute": {
+        case "a drive letter is absolute; a leading backslash only on Windows": {
             assert.assertTrue(path.isAbsolute("C:/Users"), 514)
             assert.assertTrue(path.isAbsolute("C:"), 515)      // drive prefix alone
             assert.assertFalse(path.isRelative("C:/Users"), 516)
             string bs = "\\"
-            assert.assertTrue(path.isAbsolute(bs), 517)                   // "\"
-            assert.assertTrue(path.isAbsolute(str.concat(bs, "foo")), 518)  // "\foo"
+            bool win = str.equals(env.osname(), "windows")
+            // `\` separates on Windows alone; elsewhere it is a character of a
+            // name, and `\foo` is a relative file name (fly-lang/fly#302)
+            assert.assertTrue(path.isAbsolute(bs) == win, 517)                   // "\"
+            assert.assertTrue(path.isAbsolute(str.concat(bs, "foo")) == win, 518)  // "\foo"
             string cwin = str.concat("C:", str.concat(bs, "Users"))
             assert.assertTrue(path.isAbsolute(cwin), 519)                 // "C:\Users"
             assert.assertFalse(path.isAbsolute("ab"), 520)     // second byte not ':'
         }
-        case "absolute does not cwd-prefix a Windows-absolute path": {
-            string bs2 = "\\"
-            string win = str.concat("C:", str.concat(bs2, "Users"))
-            // Backslashes are opaque to normalize (only '/' separates), so the
-            // path comes back byte-identical — in particular with no cwd glued on.
-            assert.assertStr(path.absolute(win), win, 521)
-            // Forward-slash components after the drive still normalize.
+        case "absolute does not cwd-prefix a drive path": {
             assert.assertStr(path.absolute("C:/a/./b"), "C:/a/b", 522)
+            if str.equals(env.osname(), "windows") {
+                string win = str.concat("C:", str.concat("\\", "Users"))
+                assert.assertStr(path.absolute(win), "C:/Users", 521)
+            }
+        }
+    }
+
+    // ── Windows: `\` separates like `/` (fly-lang/fly#302) ──────────────────
+    // Each case writes the path with `\` (bsPath), then with `/`: on Windows both
+    // give the same result, written with `/`; elsewhere `\` is part of a name.
+    void windowsSepTest() {
+        case "normalize and absolute read `\\` as a separator on Windows": {
+            if str.equals(env.osname(), "windows") {
+                assert.assertStr(path.normalize(bsPath("C:/proj/app/../greet")), "C:/proj/greet", 915)
+                assert.assertStr(path.normalize(str.concat(bsPath("C:/proj/app"), "/../greet")), "C:/proj/greet", 916)
+                assert.assertStr(path.normalize("C:/proj/app/../greet"), "C:/proj/greet", 917)
+                assert.assertStr(path.normalize(bsPath("a/./b//c")), "a/b/c", 918)
+                string cwd = path.absolute(".")
+                assert.assertFalse(str.contains(cwd, "\\"), 919)
+                assert.assertStr(path.absolute("../x"), path.join(path.dirname(cwd), "x"), 920)
+                assert.assertTrue(path.isAbsolute(path.absolute("../x")), 921)
+            }
+        }
+        case "a drive is a root `..` does not climb above": {
+            if str.equals(env.osname(), "windows") {
+                assert.assertStr(path.normalize("C:/../x"), "C:/x", 922)
+                assert.assertStr(path.normalize("C:/a/../../b"), "C:/b", 923)
+                assert.assertStr(path.normalize(bsPath("C:/")), "C:/", 924)
+                assert.assertStr(path.dirname(bsPath("C:/x")), "C:/", 925)
+                assert.assertStr(path.normalize(bsPath("//server/share/a/../b")), "//server/share/b", 926)
+            }
+        }
+        case "basename, dirname, ext, stem, components, rel, join": {
+            if str.equals(env.osname(), "windows") {
+                assert.assertStr(path.basename(bsPath("C:/proj/app")), "app", 927)
+                assert.assertStr(path.dirname(bsPath("C:/proj/app")), "C:/proj", 928)
+                assert.assertStr(path.ext(bsPath("C:/p.d/main")), "", 929)
+                assert.assertStr(path.stem(bsPath("C:/p/main.fly")), "main", 930)
+                assert.assertEqI(path.compCount(bsPath("C:/proj/app")), 3, 931)
+                assert.assertStr(path.rel(bsPath("C:/proj"), bsPath("C:/proj/app")), "app", 932)
+                assert.assertStr(path.join(bsPath("C:/proj"), "app"), "C:/proj/app", 933)
+                assert.assertStr(path.join("C:/proj", bsPath("/app")), "C:/proj/app", 934)
+            }
+        }
+        case "elsewhere `\\` is a character of a name": {
+            if str.equals(env.osname(), "windows") == false {
+                string name = bsPath("a/b")                      // the name "a\b"
+                assert.assertStr(path.basename(name), name, 935)
+                assert.assertStr(path.dirname(name), ".", 936)
+                assert.assertEqI(path.compCount(name), 1, 937)
+                assert.assertStr(path.normalize(bsPath("a/../b")), bsPath("a/../b"), 938)
+                assert.assertFalse(path.isAbsolute(bsPath("/x")), 939)
+            }
         }
     }
 

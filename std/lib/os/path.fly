@@ -46,12 +46,84 @@ private string cwdGet() {
     return res
 }
 
+// onWindows — is the host Windows? There `\` separates the parts of a path
+// as `/` does; elsewhere it is a character of a name (fly-lang/fly#302).
+private bool onWindows() {
+    pointer buf = 0
+    fly.runtime.mem_alloc(16, buf)
+    int len = 0
+    fly.runtime.env_osname(buf, 16, len)
+    bool win = false
+    if len == 7 {
+        byte b = 0
+        fly.llvm.ptrByteAt(buf, 0, b)
+        win = b == 119                     // 'w'indows
+    }
+    fly.runtime.mem_free(buf, 0)
+    return win
+}
+
+// slashed — a copy of `path` with every `\` written `/` on Windows, as it is
+// elsewhere. Every function below reads its paths through it: a path the
+// system gives (`C:\proj\app`) and one a program writes (`../greet`) are
+// then one kind of path, and what comes out is written with `/`.
+private string slashed(const string path) {
+    string res = ""
+    int size = 0
+    fly.llvm.strSize(path, size)
+    bool win = onWindows()
+    pointer buf = 0
+    fly.runtime.mem_alloc((ulong)(size + 1), buf)
+    int i = 0
+    while i < size {
+        byte b = 0
+        fly.llvm.strByteAt(path, i, b)
+        if win && b == 92 {
+            b = 47
+        }
+        fly.llvm.strPoke(buf, i, b)
+        i = i + 1
+    }
+    fly.llvm.strMake(buf, size, res)
+    return res
+}
+
+// rootPrefix — on Windows, how many bytes of a slashed path come before its
+// root `/`: 2 for a drive (`C:/...`), 1 for a network or device path
+// (`//server/...`, `//?/C:/...`); 0 otherwise. normalize() keeps them as they
+// are, so `..` never climbs above a drive.
+private int rootPrefix(const string path) {
+    int size = 0
+    fly.llvm.strSize(path, size)
+    if size < 2 || onWindows() == false {
+        return 0
+    }
+    byte b0 = 0
+    byte b1 = 0
+    fly.llvm.strByteAt(path, 0, b0)
+    fly.llvm.strByteAt(path, 1, b1)
+    if b0 == 47 && b1 == 47 {
+        return 1
+    }
+    if size >= 3 && b1 == 58 {
+        byte b2 = 0
+        fly.llvm.strByteAt(path, 2, b2)
+        if b2 == 47 {
+            return 2
+        }
+    }
+    return 0
+}
+
 // ── Functions ─────────────────────────────────────────────────────────────────
 
-// join concatenates base and comp with exactly one '/' separator.
+// join concatenates base and comp with exactly one '/' separator (on Windows
+// a `\` of either is read as '/', and the result is written with '/').
 // Leading '/' in comp or trailing '/' in base are handled so no double-slash
 // appears.  If base is empty, the result is comp.
-public string join(const string base, const string comp) {
+public string join(const string rawBase, const string rawComp) {
+    string base = slashed(rawBase)
+    string comp = slashed(rawComp)
     string res = ""
     int bs = 0
     int cs = 0
@@ -148,7 +220,8 @@ public string absolute(const string path) {
 
 // basename returns the last path component (the filename, including extension).
 // Returns an empty string for a path that ends with '/'.
-public string basename(const string path) {
+public string basename(const string rawPath) {
+    string path = slashed(rawPath)
     string res = ""
     int size = 0
     fly.llvm.strSize(path, size)
@@ -191,7 +264,8 @@ public string basename(const string path) {
 
 // dirname returns the directory portion of path (everything before the last '/').
 // Returns "." for a path with no directory component, "/" for a root path.
-public string dirname(const string path) {
+public string dirname(const string rawPath) {
+    string path = slashed(rawPath)
     string res = ""
     int size = 0
     fly.llvm.strSize(path, size)
@@ -200,10 +274,14 @@ public string dirname(const string path) {
     while i < size {
         byte b = 0
         fly.llvm.strByteAt(path, i, b)
-        if b == 47 || b == 92 { // '/' or '\' (Windows paths)
+        if b == 47 {
             last_slash = i
         }
         i = i + 1
+    }
+    int lead = rootPrefix(path)
+    if lead > 0 && last_slash == lead {
+        last_slash = last_slash + 1         // keep the `/` of the root
     }
     int len = 0
     if last_slash < 0 {
@@ -234,7 +312,8 @@ public string dirname(const string path) {
 
 // ext returns the file extension of path including the leading dot (e.g. ".fly").
 // Returns an empty string if the basename has no dot or the dot is first.
-public string ext(const string path) {
+public string ext(const string rawPath) {
+    string path = slashed(rawPath)
     string res = ""
     int size = 0
     fly.llvm.strSize(path, size)
@@ -277,7 +356,8 @@ public string ext(const string path) {
 
 // stem returns the filename without its extension.
 // E.g. stem("/a/b/foo.fly") == "foo".
-public string stem(const string path) {
+public string stem(const string rawPath) {
+    string path = slashed(rawPath)
     string res = ""
     int size = 0
     fly.llvm.strSize(path, size)
@@ -350,7 +430,7 @@ public bool isAbsolute(const string path) {
     if b == 47 {
         return true
     }
-    if b == 92 {
+    if b == 92 && onWindows() {
         return true
     }
     if size < 2 {
@@ -370,7 +450,10 @@ public bool isRelative(const string path) {
 // normalize removes redundant separators, "." components, and resolves ".." by
 // removing the preceding path component.  Does not access the filesystem.
 // Returns "." for an empty input; returns "/" for the root after collapse.
-public string normalize(const string path) {
+// On Windows `\` is a separator, the result is written with '/', and the drive
+// of `C:/...` (or the `//` of a network path) is kept: `..` stops below it.
+public string normalize(const string rawPath) {
+    string path = slashed(rawPath)
     string res = ""
     int plen = 0
     fly.llvm.strSize(path, plen)
@@ -382,22 +465,35 @@ public string normalize(const string path) {
         return res
     }
 
+    // `lead` bytes (a drive, `C:`) come before the root `/` and are kept as
+    // they are; `root` is where the first segment starts.
+    int lead = rootPrefix(path)
     byte first_b = 0
-    fly.llvm.strByteAt(path, 0, first_b)
+    fly.llvm.strByteAt(path, lead, first_b)
     bool absolute = first_b == 47
 
     pointer buf = 0
     fly.runtime.mem_alloc((ulong)(plen + 2), buf)
     int out_len = 0
+    int lk = 0
+    while lk < lead {
+        byte lb = 0
+        fly.llvm.strByteAt(path, lk, lb)
+        fly.llvm.strPoke(buf, lk, lb)
+        lk = lk + 1
+    }
+    out_len = lead
+    int root = lead
 
     if absolute {
-        fly.llvm.strPoke(buf, 0, 47)
-        out_len = 1
+        fly.llvm.strPoke(buf, lead, 47)
+        out_len = lead + 1
+        root = lead + 1
     }
 
-    int i = 0
+    int i = lead
     if absolute {
-        i = 1
+        i = lead + 1
     }
 
     while i <= plen {
@@ -447,16 +543,16 @@ public string normalize(const string path) {
         } elsif is_dotdot {
             bool at_root = false
             if absolute {
-                if out_len <= 1 {
+                if out_len <= root {
                     at_root = true
                 }
             }
             if at_root {
-                out_len = 1
+                out_len = root
             } else {
                 int found_at = 0 - 1
                 int back = out_len - 1
-                while back >= 0 {
+                while back >= lead {
                     byte pb = 0
                     fly.llvm.ptrByteAt(buf, back, pb)
                     if pb == 47 {
@@ -481,8 +577,8 @@ public string normalize(const string path) {
                         }
                     }
                 }
-                if out_len == 0 || last_is_up {
-                    if out_len > 0 {
+                if out_len == lead || last_is_up {
+                    if out_len > lead {
                         fly.llvm.strPoke(buf, out_len, 47)
                         out_len = out_len + 1
                     }
@@ -490,23 +586,23 @@ public string normalize(const string path) {
                     fly.llvm.strPoke(buf, out_len + 1, 46)
                     out_len = out_len + 2
                 } elsif found_at < 0 {
-                    out_len = 0
+                    out_len = lead
                 } else {
                     bool is_abs_root = false
                     if absolute {
-                        if found_at == 0 {
+                        if found_at == lead {
                             is_abs_root = true
                         }
                     }
                     if is_abs_root {
-                        out_len = 1
+                        out_len = root
                     } else {
                         out_len = found_at
                     }
                 }
             }
         } else {
-            if out_len > 0 {
+            if out_len > lead {
                 byte prev = 0
                 fly.llvm.ptrByteAt(buf, out_len - 1, prev)
                 if prev != 47 {
@@ -737,7 +833,8 @@ public bool isSym(const string path) {
 // glob returns all filesystem paths matching the shell glob pattern.
 // Supports '*' (any sequence of non-'/' bytes) and '?' (any single byte).
 // Results are stored in a StringArray; callers must import fly.os.env to use it.
-public fly.os.env.StringArray glob(const string pattern) {
+public fly.os.env.StringArray glob(const string rawPattern) {
+    string pattern = slashed(rawPattern)
     fly.os.env.StringArray res
     int plen = 0
     fly.llvm.strSize(pattern, plen)
@@ -958,7 +1055,8 @@ public fly.os.env.StringArray glob(const string pattern) {
 
 // globCount counts files matching the glob pattern without building a StringArray.
 // Useful when only the count is needed and the struct limitation applies.
-public int globCount(const string pattern) {
+public int globCount(const string rawPattern) {
+    string pattern = slashed(rawPattern)
     int plen = 0
     fly.llvm.strSize(pattern, plen)
     if plen == 0 {
@@ -1186,7 +1284,8 @@ public bool match(const string pattern, const string name) {
 // comp splits path into its individual component strings and returns them
 // as a StringArray (callers must import fly.os.env).
 // Leading '/' is skipped; consecutive '/' are treated as a single separator.
-public fly.os.env.StringArray comp(const string path) {
+public fly.os.env.StringArray comp(const string rawPath) {
+    string path = slashed(rawPath)
     fly.os.env.StringArray res
     int plen = 0
     fly.llvm.strSize(path, plen)
@@ -1286,7 +1385,8 @@ public byte sep() {
 
 // compCount counts the non-empty path components in path.
 // Equivalent to comp() but returns only the count.
-public int compCount(const string path) {
+public int compCount(const string rawPath) {
+    string path = slashed(rawPath)
     int plen = 0
     fly.llvm.strSize(path, plen)
     int count = 0

@@ -41,6 +41,16 @@ string qb(const string v) {
     return str.concat("\"", str.concat(v, "\""))
 }
 
+// hostPath — `p` as this host spells it: its `\` stays on Windows, where it
+// separates; elsewhere it is a character of a name, so the same path is
+// written with `/` (fly-lang/fly#302).
+private string hostPath(const string p) {
+    if str.equals(env.osname(), "windows") {
+        return p
+    }
+    return str.replace(p, "\\", "/")
+}
+
 suite BuilderSuite {
 
     void outDirTest() {
@@ -527,7 +537,7 @@ suite BuilderSuite {
             Manifest m = new Manifest()
             Builder b = new unique Builder(m, "debug", true)
             assert.assertStr(b.suiteKey("./x/FooSuite.fly"), "x/FooSuite", 573)
-            assert.assertStr(b.suiteKey(".\\x\\y\\FooSuite.fly"), "x/y/FooSuite", 574)
+            assert.assertStr(b.suiteKey(hostPath(".\\x\\y\\FooSuite.fly")), "x/y/FooSuite", 574)
             assert.assertStr(b.suiteKey("FooSuite.fly"), "FooSuite", 575)
             assert.assertStr(b.suiteKey("x/FooSuite.fly"), "x/FooSuite", 576)
             assert.assertStr(b.fpPath("x/FooSuite"), path.join(b.fpDir(), "x/FooSuite.fp"), 577)

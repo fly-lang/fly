@@ -275,9 +275,10 @@ public class LspAnalyzer {
         return ""
     }
 
-    // slashed — `p` with `/` for every separator, so two paths compare by text.
+    // slashed — `p` normalized, with `/` for every separator (path.normalize
+    // reads a Windows `\` as one), so two paths compare by text.
     string slashed(const string p) {
-        return str.replace(p, "\\", "/")
+        return path.normalize(p)
     }
 
     // isUnder — is `file` below the directory `dir`? Both by text, `/`-separated.

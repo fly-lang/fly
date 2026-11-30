@@ -1,5 +1,6 @@
 namespace fly.driver.test.cli
 
+import fly.os.env
 import fly.driver.*
 
 import fly.compiler.basic.*
@@ -25,6 +26,16 @@ import fly.assert
 // 1 with its message, and `-o` with --emit-ll/--emit-as, `-c` without a link, and
 // the default link each produce the right artifact.
 // ─────────────────────────────────────────────────────────────────────────────
+
+// hostPath — `p` as this host spells it: its `\` stays on Windows, where it
+// separates; elsewhere it is a character of a name, so the same path is
+// written with `/` (fly-lang/fly#302).
+private string hostPath(const string p) {
+    if str.equals(env.osname(), "windows") {
+        return p
+    }
+    return str.replace(p, "\\", "/")
+}
 
 suite DriverCliSuite {
 
@@ -253,7 +264,7 @@ suite DriverCliSuite {
             Driver d = new unique Driver()
             assert.assertStr(d.entryOut("./test/OneSuite.fly", "", "out"), "OneSuite", 150)
             assert.assertStr(d.entryOut("proj/src/main.fly", ".o", "out"), "main.o", 151)
-            assert.assertStr(d.entryOut("proj\\src\\main.fly", "", "out"), "main", 152)
+            assert.assertStr(d.entryOut(hostPath("proj\\src\\main.fly"), "", "out"), "main", 152)
             assert.assertStr(d.entryOut("main.fly", "", "out"), "main", 153)
         }
         case "with no --out-dir the output stays next to the entry": {
@@ -268,7 +279,7 @@ suite DriverCliSuite {
             assert.assertStr(d.rootStem("sub/.."), here, 157)
             assert.assertStr(d.rootStem("proj"), "proj", 158)
             assert.assertStr(d.rootStem("a/proj/"), "proj", 159)
-            assert.assertStr(d.rootStem("a\\proj"), "proj", 160)
+            assert.assertStr(d.rootStem(hostPath("a\\proj")), "proj", 160)
         }
     }
 }

@@ -1,5 +1,6 @@
 namespace fly.compiler.sema.test.filetags
 
+import fly.os.env
 import fly.compiler.sema.*
 import fly.compiler.ast.*
 import fly.compiler.parser.*
@@ -19,6 +20,16 @@ import fly.str
 private ASTModule parsed(const string ns, const string file) {
     Parser p = new unique Parser(str.concat(ns, "\n\npublic int one() {\n    return 1\n}\n"))
     return p.parseModule(file)
+}
+
+// hostPath — `p` as this host spells it: its `\` stays on Windows, where it
+// separates; elsewhere it is a character of a name, so the same path is
+// written with `/` (fly-lang/fly#302).
+private string hostPath(const string p) {
+    if str.equals(env.osname(), "windows") {
+        return p
+    }
+    return str.replace(p, "\\", "/")
 }
 
 suite FileTagsSuite {
@@ -62,7 +73,7 @@ suite FileTagsSuite {
         case "the tag does not depend on where the sources are": {
             List<ASTModule> here = new List<ASTModule>()
             here.add(parsed("namespace app", "a/p.fly"))
-            here.add(parsed("namespace app", ".\\b\\p.fly"))
+            here.add(parsed("namespace app", hostPath(".\\b\\p.fly")))
             FileTags.assign(here)
             List<ASTModule> there = new List<ASTModule>()
             there.add(parsed("namespace app", "/home/x/proj/src/a/p.fly"))

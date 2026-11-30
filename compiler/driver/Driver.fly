@@ -1237,7 +1237,7 @@ public class Driver {
         if str.isEmpty(outDir) {
             return named
         }
-        return path.basename(str.replace(named, "\\", "/"))
+        return path.basename(named)
     }
 
     // segJoin — ";a;b;" → "a, b" (for error messages).
