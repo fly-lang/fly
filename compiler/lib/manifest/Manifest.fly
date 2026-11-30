@@ -895,29 +895,27 @@ public bool nameValid(const string s) {
     return true
 }
 
-// versionValid — exactly digits '.' digits '.' digits (MAJOR.MINOR.PATCH).
+// versionValid — non-empty, all chars in [A-Za-z0-9._-]. The form of a version is
+// its author's: `1.2.3`, `2026.11`, `1.0.0.RC1-SNAPSHOT_linux` (fly-lang/fly#299).
 public bool versionValid(const string s) {
     int n = str.len(s)
+    if n == 0 {
+        return false
+    }
     int i = 0
-    int dots = 0
-    int digitsInGroup = 0
     while i < n {
         byte bb = str.byteAt(s, i)
         int c = bb
-        if c >= 48 && c <= 57 {
-            digitsInGroup = digitsInGroup + 1
-        } elsif c == 46 {
-            if digitsInGroup == 0 {
-                return false
-            }
-            dots = dots + 1
-            digitsInGroup = 0
-        } else {
+        bool lower = c >= 97 && c <= 122
+        bool upper = c >= 65 && c <= 90
+        bool digit = c >= 48 && c <= 57
+        bool other = c == 45 || c == 46 || c == 95
+        if lower == false && upper == false && digit == false && other == false {
             return false
         }
         i = i + 1
     }
-    return dots == 2 && digitsInGroup > 0
+    return true
 }
 
 // ── parse ─────────────────────────────────────────────────────────────────────

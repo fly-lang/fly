@@ -146,11 +146,13 @@ public class ASTStructValue : ASTValue {
 
     List<string> names
     List<ASTExpr> exprs
+    List<SourceLocation> nameLocs    // where each field's name is written
 
     public ASTStructValue(const SourceLocation loc) {
         super(ASTValueKind.VAL_STRUCT, loc)
         this.names = new List<string>()
         this.exprs = new List<ASTExpr>()
+        this.nameLocs = new List<SourceLocation>()
     }
 
     public List<string> getNames() {
@@ -162,9 +164,13 @@ public class ASTStructValue : ASTValue {
     public ASTStructValue asStructValue() {
         return this
     }
-    public void addField(const string name, const ASTExpr e) {
+    public List<SourceLocation> getNameLocs() {
+        return this.nameLocs
+    }
+    public void addField(const string name, const ASTExpr e, const SourceLocation nameLoc) {
         this.names.add(name)
         this.exprs.add(e)
+        this.nameLocs.add(nameLoc)
     }
 
     public void accept(const ASTVisitor v) {

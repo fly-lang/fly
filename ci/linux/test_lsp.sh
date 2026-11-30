@@ -81,6 +81,16 @@ class Progs : fly.meta.Manifest {
     }
 }
 EOF
+# A manifest that writes a field the schema does not have (fly-lang/fly#299):
+# `srcDir` for `srcDirs`. Opened, it publishes that, at the place it is written.
+mkdir -p "$D/badmf"
+cat > "$D/badmf/Manifest.fly" << 'EOF'
+class Bad : fly.meta.Manifest {
+    Target[] targets = {
+        { name = "app", srcDir = { "src" } }
+    }
+}
+EOF
 cat > "$D/progs/src/main.fly" << 'EOF'
 void main() {
     int v = 1
@@ -156,6 +166,7 @@ SESSION="$D/session.bin"
     for prog in examples/one/main.fly examples/two/main.fly examples/one/part/util.fly src/main.fly Manifest.fly; do
         frame '{"jsonrpc":"2.0","method":"textDocument/didOpen","params":{"textDocument":{"uri":"'"file://$DIRABS/progs/$prog"'"}}}'
     done
+    frame '{"jsonrpc":"2.0","method":"textDocument/didOpen","params":{"textDocument":{"uri":"'"file://$DIRABS/badmf/Manifest.fly"'"}}}'
     frame '{"jsonrpc":"2.0","id":2,"method":"shutdown"}'
     frame '{"jsonrpc":"2.0","method":"exit"}'
 } > "$SESSION"
@@ -171,11 +182,12 @@ check() {  # check <0|1> <label>
 
 check "$([ $RC -eq 0 ] && echo 1 || echo 0)" "process exited 0"
 # initialize + 4 publishDiagnostics + -32601 + 16 nav responses + the 4 programs
-# of progs/ and its manifest (one publish each) + shutdown = 28.
+# of progs/ and its manifest (one publish each) + the manifest of badmf/ +
+# shutdown = 29.
 FRAMES=$(grep -c $'Content-Length' "$OUT")
-check "$([ "$FRAMES" -eq 28 ] && echo 1 || echo 0)" "28 framed messages (got $FRAMES)"
+check "$([ "$FRAMES" -eq 29 ] && echo 1 || echo 0)" "29 framed messages (got $FRAMES)"
 CRLF=$(od -An -tx1 "$OUT" | tr -d ' \n' | grep -o '0d0a0d0a' | wc -l)
-check "$([ "$CRLF" -eq 28 ] && echo 1 || echo 0)" "frame terminators are real CRLFCRLF (got $CRLF)"
+check "$([ "$CRLF" -eq 29 ] && echo 1 || echo 0)" "frame terminators are real CRLFCRLF (got $CRLF)"
 check "$(grep -q '"id":1' "$OUT" && grep -q '"textDocumentSync":{' "$OUT" && grep -q '"save":true' "$OUT" && echo 1 || echo 0)" "initialize answered with sync-object capabilities (save enabled)"
 check "$(grep -q '"serverInfo"' "$OUT" && echo 1 || echo 0)" "serverInfo present"
 check "$(grep -q 'undefinedFunction' "$OUT" && echo 1 || echo 0)" "sema diagnostic published for the broken file"
@@ -190,6 +202,9 @@ for prog in examples/one/main.fly examples/two/main.fly examples/one/part/util.f
     check "$([ "$PN" -eq 1 ] && grep -q "file://$DIRABS/progs/$prog\",\"diagnostics\":\[\]" "$OUT" && echo 1 || echo 0)" "progs/$prog is analysed on its own: one publish, no diagnostic"
 done
 check "$(grep -q 'already defined' "$OUT" && echo 0 || echo 1)" "no program reports the main of another"
+# a manifest is checked against the schema as `fly build` reads it (fly-lang/fly#299)
+BADMF=$(grep -a -o 'badmf/Manifest.fly[^C]*' "$OUT" | head -1)
+check "$(echo "$BADMF" | grep -q "unknown field 'srcDir' in a target" && echo "$BADMF" | grep -q '"line":2,"character":24' && echo 1 || echo 0)" "a manifest field the schema does not have is published where it is written"
 # navigation — each response carries its id, so a per-id grep pins the payload.
 # character 4 (0-based) = column 5 = the NAME `square` in "int square(...)".
 # It used to be character 0 — the return type — because a declaration node's

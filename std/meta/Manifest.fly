@@ -70,32 +70,10 @@ public class Profile {
     string debugPrefixMap    // "OLD=NEW" written into the debug info (@out = output dir)
 }
 
-// TestConfig — the [test] table.
-public class TestConfig {
-    string[] suites     // test suite globs / paths
-    bool     parallel   // run suites in parallel
-    bool     failFast   // stop at the first failing suite
-}
-
-// Registry — one [repo] entry: a named alias for a registry/index URL.
-public class Registry {
-    string name         // alias (was the [repo] table key)
-    string url          // registry/index URL
-}
-
-// Workspace — the [workspace] table.
-public class Workspace {
-    string[] members    // member package directories
-}
-
-// Hooks — the [hooks] table: shell commands run around the build.
-public class Hooks {
-    string preBuild     // pre-build command
-    string postBuild    // post-build command
-}
-
 // Manifest — the project root ([package] plus every sub-section). This is the
 // class a project's Manifest.fly declares and populates with literal initializers.
+// A field this class does not declare is an error where the manifest is read
+// (fly-lang/fly#299): the schema holds what Fly reads, and nothing else.
 public class Manifest {
     // [package]
     string   name           // package name  ([a-z0-9_-])
@@ -108,16 +86,12 @@ public class Manifest {
     string   registry       // default registry alias ([package].registry)
     string[] authors         // [package].authors
 
-    // sub-sections (lists → native arrays; single tables → single objects)
+    // sub-sections (lists → native arrays)
     Target[]     targets          // [targets.*]
     Dependency[] dependencies     // [dependencies]
     Dependency[] devDependencies  // [dev-dependencies]
     Profile[]    profiles         // [profiles.*]
-    Registry[]   repositories     // [repo]
     string[]     linkLibs         // [link].libs
-    TestConfig   tst              // [test] — `test` is a reserved keyword
-    Workspace    workspace        // [workspace]
-    Hooks        hooks            // [hooks]
 }
 
 // LockedPackage — one resolved dependency in a Lock.fly (machine-generated).

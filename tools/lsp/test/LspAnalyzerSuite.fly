@@ -1224,6 +1224,26 @@ suite LspAnalyzerSuite {
             assert.assertTrue(d.get(0).line >= 3, 1604)
             fs.dirDeleteAll("lsp_suite_fx_mf")
         }
+        case "a field the schema does not declare is reported where it is written": {
+            fs.dirCreateAll("lsp_suite_fx_mf", 493)
+            string mf = "class Manifest : fly.meta.Manifest {
+    string name = \"app\"
+"
+            mf = str.concat(mf, "    Target[] targets = {
+        { name = \"app\", srcDir = { \"src\" } }
+    }
+}
+")
+            fs.writeStr("lsp_suite_fx_mf/Manifest.fly", mf, 420)
+            LspAnalyzer a = new unique LspAnalyzer()
+            List<LspDiag> d = a.compileFile("lsp_suite_fx_mf/Manifest.fly")
+            assert.assertEqI((int)d.size(), 1, 1606)
+            assert.assertEqI(d.get(0).line, 4, 1607)
+            assert.assertEqI(d.get(0).col, 25, 1608)
+            assert.assertEqI(d.get(0).severity, 1, 1609)
+            assert.assertStr(d.get(0).message, "unknown field 'srcDir' in a target", 1610)
+            fs.dirDeleteAll("lsp_suite_fx_mf")
+        }
         case "a source that is only NAMED Manifest.fly is analysed like any source": {
             // compiler/lib/manifest/Manifest.fly is such a file: no class of it
             // extends fly.meta.Manifest.

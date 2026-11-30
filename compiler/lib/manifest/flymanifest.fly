@@ -2,6 +2,7 @@ namespace fly.compiler.manifest
 
 import fly.str
 import fly.data.*
+import fly.compiler.basic.*
 import fly.compiler.parser.*
 import fly.compiler.ast.*
 
@@ -13,6 +14,12 @@ import fly.compiler.ast.*
 // no Sema, no codegen, so it reads the manifest without resolving/compiling it.
 // Mirrors HeaderGen's declarative AST walk.
 //
+// What is written is checked against the fly.meta schema (fly-lang/fly#299): a
+// field the schema does not declare, a value of the wrong shape, a name written
+// twice or a value outside the ones a field takes is an ISSUE, with the line and
+// column it is written at. A manifest with issues is not read (error 212): a
+// mistyped `srcDir` used to build a project that was not the one written.
+//
 // Field names below match the fly.meta.Manifest schema. Object collections use
 // array literals of `new T(...)` with POSITIONAL string args:
 //   dependencies = { new Dependency("bar", "^1.2"), ... }   // (name, version)
@@ -22,13 +29,50 @@ import fly.compiler.ast.*
 //   profiles = { { name = "release", optLevel = 2, warningsAsErrors = true } }
 // ─────────────────────────────────────────────────────────────────────────────
 
+// ManifestIssue — one thing a manifest gets wrong, where it is written (1-based).
+public class ManifestIssue {
+    int line
+    int col
+    string message
+
+    public ManifestIssue(const int line, const int col, const string message) {
+        this.line = line
+        this.col = col
+        this.message = message
+    }
+
+    public int getLine() {
+        return this.line
+    }
+    public int getCol() {
+        return this.col
+    }
+    public string getMessage() {
+        return this.message
+    }
+}
+
 public class FlyManifestReader {
 
-    public FlyManifestReader() { }
+    List<ManifestIssue> issues
+
+    public FlyManifestReader() {
+        this.issues = new List<ManifestIssue>()
+    }
+
+    // The issues of the manifest read last (error 212), in source order.
+    public int issueCount() {
+        return (int)this.issues.size()
+    }
+    public ManifestIssue issueAt(const int idx) {
+        return this.issues.get(idx)
+    }
 
     // read — parse `src` (a Manifest.fly) and extract it into a Manifest. errOut:
-    // 0 = ok, 210 = parse error, 211 = no class extends fly.meta.Manifest.
+    // 0 = ok, 210 = parse error, 211 = no class extends fly.meta.Manifest,
+    // 212 = the manifest does not respect the schema (see issueCount/issueAt).
     public Manifest read(const string src, int errOut) {
+        this.issues.clear()
         Parser p = new unique Parser(src)
         ASTModule mod = p.parseModule("Manifest")
         if p.isSuccess() == false {
@@ -42,8 +86,42 @@ public class FlyManifestReader {
         }
         Manifest m = new Manifest()
         this.readManifestClass(mc, m)
+        if this.issues.size() > 0 {
+            errOut = 212
+            return m
+        }
         errOut = 0
         return m
+    }
+
+    // issue — record `msg` at `loc`.
+    void issue(const SourceLocation loc, const string msg) {
+        int line = 1
+        int col = 1
+        SourceManager sm = loc.getSourceManager()
+        if sm != null {
+            line = sm.getLineNumber(loc)
+            col = sm.getColumnNumber(loc)
+        }
+        this.issues.add(new ManifestIssue(line, col, msg))
+    }
+
+    // msg3 — a + b + c.
+    string msg3(const string a, const string b, const string c) {
+        return str.concat(a, str.concat(b, c))
+    }
+
+    // seen — is `s` in `names`? If not it is added: one call per name written.
+    bool seen(const List<string> names, const string s) {
+        int i = 0
+        while i < names.size() {
+            if str.equals(names.get(i), s) {
+                return true
+            }
+            i = i + 1
+        }
+        names.add(s)
+        return false
     }
 
     // findManifestClass — the first top-level class whose base list names `Manifest`.
@@ -83,81 +161,176 @@ public class FlyManifestReader {
 
     void readManifestClass(const ASTClass c, const Manifest m) {
         List<ASTNode> members = c.getNodes()
+        List<string> written = new unique List<string>()
         int i = 0
         while i < members.size() {
             ASTVar v = members.get(i).asVar()
             if v != null {
-                this.readField(v, m)
+                if this.seen(written, v.getName()) {
+                    this.issue(v.getNameLoc(), this.msg3("field '", v.getName(), "' is written twice"))
+                } else {
+                    this.readField(v, m)
+                }
             }
             i = i + 1
         }
     }
 
+    // manifestField — the kind of a field of fly.meta.Manifest: 1 = string,
+    // 2 = list of strings, 3 = dependencies, 4 = targets, 5 = profiles, 0 = the
+    // schema declares no such field.
+    int manifestField(const string name) {
+        if str.equals(name, "name") || str.equals(name, "version") || str.equals(name, "description") {
+            return 1
+        }
+        if str.equals(name, "license") || str.equals(name, "flyVersion") || str.equals(name, "homepage") {
+            return 1
+        }
+        if str.equals(name, "repository") || str.equals(name, "registry") {
+            return 1
+        }
+        if str.equals(name, "authors") || str.equals(name, "linkLibs") {
+            return 2
+        }
+        if str.equals(name, "dependencies") || str.equals(name, "devDependencies") {
+            return 3
+        }
+        if str.equals(name, "targets") {
+            return 4
+        }
+        if str.equals(name, "profiles") {
+            return 5
+        }
+        return 0
+    }
+
     void readField(const ASTVar v, const Manifest m) {
         string name = v.getName()
+        int kind = this.manifestField(name)
+        if kind == 0 {
+            this.issue(v.getNameLoc(), this.msg3("unknown field '", name, "' in the manifest"))
+            return
+        }
         ASTExpr init = v.getExpr()
         if init == null {
             return
         }
-        // [package] scalars
-        if str.equals(name, "name") {
-            m.setName(this.strOf(init))
+        if kind == 1 {
+            if this.wantStr(init, name, "the manifest") == false {
+                return
+            }
+            this.readScalar(name, init, m)
             return
         }
-        if str.equals(name, "version") {
-            m.setVersion(this.strOf(init))
+        if kind == 2 {
+            if this.wantStrs(init, name, "the manifest") == false {
+                return
+            }
+            if str.equals(name, "authors") {
+                this.readStrArray(init, m, 0)
+            } else {
+                this.readStrArray(init, m, 1)
+            }
             return
         }
-        if str.equals(name, "description") {
-            m.setDescription(this.strOf(init))
+        if kind == 3 {
+            this.readDeps(init, m, str.equals(name, "devDependencies"))
             return
         }
-        if str.equals(name, "license") {
-            m.setLicense(this.strOf(init))
-            return
-        }
-        if str.equals(name, "flyVersion") {
-            m.setFlyVersion(this.strOf(init))
-            return
-        }
-        if str.equals(name, "homepage") {
-            m.setHomepage(this.strOf(init))
-            return
-        }
-        if str.equals(name, "repository") {
-            m.setRepository(this.strOf(init))
-            return
-        }
-        if str.equals(name, "registry") {
-            m.setDefaultRegistry(this.strOf(init))
-            return
-        }
-        // string arrays
-        if str.equals(name, "authors") {
-            this.readStrArray(init, m, 0)
-            return
-        }
-        if str.equals(name, "linkLibs") {
-            this.readStrArray(init, m, 1)
-            return
-        }
-        // object arrays (array of `new T(...)`)
-        if str.equals(name, "dependencies") {
-            this.readDeps(init, m, false)
-            return
-        }
-        if str.equals(name, "devDependencies") {
-            this.readDeps(init, m, true)
-            return
-        }
-        if str.equals(name, "targets") {
+        if kind == 4 {
             this.readTargets(init, m)
             return
         }
-        if str.equals(name, "profiles") {
-            this.readProfiles(init, m)
+        this.readProfiles(init, m)
+    }
+
+    // readScalar — a string field of the package; `name` and `version` are checked.
+    void readScalar(const string name, const ASTExpr init, const Manifest m) {
+        string val = this.strOf(init)
+        if str.equals(name, "name") {
+            if nameValid(val) == false {
+                this.issue(init.getLoc(), this.msg3("'", val,
+                        "' is not a package name (lower-case letters, digits, '-' and '_')"))
+                return
+            }
+            m.setName(val)
             return
         }
+        if str.equals(name, "version") {
+            if versionValid(val) == false {
+                this.issue(init.getLoc(), this.msg3("'", val,
+                        "' is not a version (letters, digits, '.', '-' and '_')"))
+                return
+            }
+            m.setVersion(val)
+            return
+        }
+        if str.equals(name, "description") {
+            m.setDescription(val)
+            return
+        }
+        if str.equals(name, "license") {
+            m.setLicense(val)
+            return
+        }
+        if str.equals(name, "flyVersion") {
+            m.setFlyVersion(val)
+            return
+        }
+        if str.equals(name, "homepage") {
+            m.setHomepage(val)
+            return
+        }
+        if str.equals(name, "repository") {
+            m.setRepository(val)
+            return
+        }
+        m.setDefaultRegistry(val)
+    }
+
+    // shapeMsg — "field '<field>' of <owner> takes <what>".
+    string shapeMsg(const string field, const string owner, const string what) {
+        string head = this.msg3("field '", field, "' of ")
+        return str.concat(head, this.msg3(owner, " takes ", what))
+    }
+
+    // wantStr — `e` must be a string literal; an issue and false when it is not.
+    bool wantStr(const ASTExpr e, const string field, const string owner) {
+        if e.asStringValue() != null {
+            return true
+        }
+        this.issue(e.getLoc(), this.shapeMsg(field, owner, "a string"))
+        return false
+    }
+
+    // wantStrs — `e` must be a list of string literals, `{ "a", "b" }`.
+    bool wantStrs(const ASTExpr e, const string field, const string owner) {
+        bool ok = false
+        ASTArrayValue arr = e.asArrayValue()
+        if arr != null {
+            ok = true
+            List<ASTExpr> vals = arr.getValues()
+            int i = 0
+            while i < vals.size() {
+                if vals.get(i).asStringValue() == null {
+                    ok = false
+                }
+                i = i + 1
+            }
+        }
+        if ok == false {
+            this.issue(e.getLoc(), this.shapeMsg(field, owner, "a list of strings"))
+        }
+        return ok
+    }
+
+    // wantBool — `e` must be `true` or `false`.
+    bool wantBool(const ASTExpr e, const string field, const string owner) {
+        if e.asBoolValue() != null {
+            return true
+        }
+        this.issue(e.getLoc(), this.shapeMsg(field, owner, "true or false"))
+        return false
     }
 
     // strOf — the string value of a scalar initializer ("" if not a string literal).
@@ -189,19 +362,46 @@ public class FlyManifestReader {
         }
     }
 
+    // callArgsOk — the arguments of `new T(...)`: from 1 to `max` string literals.
+    bool callArgsOk(const ASTCall call, const int max, const string what) {
+        List<ASTArg> args = call.getArgs()
+        bool ok = args.size() > 0 && args.size() <= max
+        int i = 0
+        while i < args.size() {
+            ASTNode e = args.get(i).getExpr()
+            if e.asStringValue() == null {
+                ok = false
+            }
+            i = i + 1
+        }
+        if ok == false {
+            this.issue(call.getLoc(), what)
+        }
+        return ok
+    }
+
     // readDeps — `{ new Dependency(name, version, registry, git, tag, branch, rev,
     // path), ... }`. Positional args (fly.meta.Dependency field order); trailing args
     // may be omitted and default to "". The dep kind is inferred: path > git > registry.
     void readDeps(const ASTExpr e, const Manifest m, const bool dev) {
+        string shape = "a dependency is written 'new Dependency(name, version, ...)', from 1 to 8 strings"
         ASTArrayValue arr = e.asArrayValue()
         if arr == null {
+            this.issue(e.getLoc(), "dependencies are a list, '{ new Dependency(name, version), ... }'")
             return
         }
+        List<string> names = new unique List<string>()
         List<ASTExpr> vals = arr.getValues()
         int i = 0
         while i < vals.size() {
             ASTCall call = vals.get(i).asCall()
-            if call != null {
+            bool ok = call != null
+            if ok {
+                ok = this.callArgsOk(call, 8, shape)
+            } else {
+                this.issue(vals.get(i).getLoc(), shape)
+            }
+            if ok {
                 List<ASTArg> args = call.getArgs()
                 string dn = ""
                 string dv = "*"
@@ -250,7 +450,11 @@ public class FlyManifestReader {
                 } else {
                     g.setRegistry(dreg, dn, dv)
                 }
-                if dev {
+                if str.isEmpty(dn) {
+                    this.issue(call.getLoc(), "a dependency needs a name")
+                } elsif this.seen(names, dn) {
+                    this.issue(call.getLoc(), this.msg3("dependency '", dn, "' is declared twice"))
+                } elsif dev {
                     m.addDevDep(dn, g)
                 } else {
                     m.addDep(dn, g)
@@ -260,42 +464,147 @@ public class FlyManifestReader {
         }
     }
 
-    // readTargets — `{ new Target("name", "path", "lib"), ... }`.
+    // readTargets — `{ { name = "app", ... }, ... }` or `{ new Target("name",
+    // "path", "lib"), ... }`.
     void readTargets(const ASTExpr e, const Manifest m) {
+        string shape = "a target is written '{ name = ..., ... }' or 'new Target(name, path, lib)'"
         ASTArrayValue arr = e.asArrayValue()
         if arr == null {
+            this.issue(e.getLoc(), "targets are a list, '{ { name = ..., ... }, ... }'")
             return
         }
+        List<string> names = new unique List<string>()
         List<ASTExpr> vals = arr.getValues()
         int i = 0
         while i < vals.size() {
-            ASTStructValue sv = vals.get(i).asStructValue()
+            ASTExpr el = vals.get(i)
+            ASTStructValue sv = el.asStructValue()
+            ASTCall call = el.asCall()
+            Target t = null
             if sv != null {
-                m.addTarget(this.targetOf(sv))
+                if this.targetFieldsOk(sv) {
+                    t = this.targetOf(sv)
+                }
+            } elsif call != null {
+                if this.callArgsOk(call, 3, shape) {
+                    List<ASTArg> args = call.getArgs()
+                    string tn = this.argStr(args, 0)
+                    string tp = ""
+                    string tl = ""
+                    if args.size() > 1 {
+                        tp = this.argStr(args, 1)
+                    }
+                    if args.size() > 2 {
+                        tl = this.argStr(args, 2)
+                    }
+                    if this.libOk(tl) {
+                        t = new Target(tn, tn, tp, tl)
+                    } else {
+                        this.issue(call.getLoc(), this.libMsg(tl))
+                    }
+                }
+            } else {
+                this.issue(el.getLoc(), shape)
             }
-            ASTCall call = vals.get(i).asCall()
-            if call != null {
-                List<ASTArg> args = call.getArgs()
-                string tn = ""
-                string tp = ""
-                string tl = ""
-                if args.size() > 0 {
-                    tn = this.argStr(args, 0)
+            if t != null {
+                if str.isEmpty(t.getName()) {
+                    this.issue(el.getLoc(), "a target needs a name")
+                } elsif this.seen(names, t.getName()) {
+                    this.issue(el.getLoc(), this.msg3("target '", t.getName(), "' is declared twice"))
+                } else {
+                    m.addTarget(t)
                 }
-                if args.size() > 1 {
-                    tp = this.argStr(args, 1)
-                }
-                if args.size() > 2 {
-                    tl = this.argStr(args, 2)
-                }
-                m.addTarget(new Target(tn, tn, tp, tl))
             }
             i = i + 1
         }
     }
 
-    // targetOf — a named-form target `{ name = ..., ... }`. Unknown fields are
-    // ignored, as unknown manifest fields are.
+    // targetField — the kind of a field of fly.meta.Target: 1 = string, 2 = list of
+    // strings, 0 = none.
+    int targetField(const string name) {
+        if str.equals(name, "name") || str.equals(name, "path") || str.equals(name, "lib") {
+            return 1
+        }
+        if str.equals(name, "entry") || str.equals(name, "os") || str.equals(name, "artifact") {
+            return 1
+        }
+        if str.equals(name, "dir") {
+            return 1
+        }
+        if str.equals(name, "srcDirs") || str.equals(name, "files") || str.equals(name, "libDirs") {
+            return 2
+        }
+        if str.equals(name, "linkLibs") || str.equals(name, "flags") || str.equals(name, "copy") {
+            return 2
+        }
+        if str.equals(name, "rpaths") {
+            return 2
+        }
+        return 0
+    }
+
+    bool libOk(const string v) {
+        if str.isEmpty(v) || str.equals(v, "static") {
+            return true
+        }
+        return str.equals(v, "dynamic") || str.equals(v, "both")
+    }
+
+    string libMsg(const string v) {
+        return this.msg3("'", v, "' is not a kind of library (static, dynamic or both)")
+    }
+
+    bool osOk(const string v) {
+        if str.isEmpty(v) || str.equals(v, "linux") {
+            return true
+        }
+        return str.equals(v, "windows") || str.equals(v, "macos")
+    }
+
+    // targetFieldsOk — every field of a named-form target is one of fly.meta.Target,
+    // written once, with a value of its shape; `lib` and `os` hold one of their values.
+    bool targetFieldsOk(const ASTStructValue sv) {
+        bool ok = true
+        List<string> names = sv.getNames()
+        List<ASTExpr> exprs = sv.getExprs()
+        List<SourceLocation> locs = sv.getNameLocs()
+        List<string> written = new unique List<string>()
+        int i = 0
+        while i < names.size() {
+            string fn = names.get(i)
+            ASTExpr fe = exprs.get(i)
+            int kind = this.targetField(fn)
+            if kind == 0 {
+                this.issue(locs.get(i), this.msg3("unknown field '", fn, "' in a target"))
+                ok = false
+            } elsif this.seen(written, fn) {
+                this.issue(locs.get(i), this.msg3("field '", fn, "' is written twice"))
+                ok = false
+            } elsif kind == 1 {
+                if this.wantStr(fe, fn, "a target") == false {
+                    ok = false
+                } elsif str.equals(fn, "lib") {
+                    if this.libOk(this.strOf(fe)) == false {
+                        this.issue(fe.getLoc(), this.libMsg(this.strOf(fe)))
+                        ok = false
+                    }
+                } elsif str.equals(fn, "os") {
+                    if this.osOk(this.strOf(fe)) == false {
+                        this.issue(fe.getLoc(), this.msg3("'", this.strOf(fe),
+                                "' is not an operating system (linux, windows or macos)"))
+                        ok = false
+                    }
+                }
+            } elsif this.wantStrs(fe, fn, "a target") == false {
+                ok = false
+            }
+            i = i + 1
+        }
+        return ok
+    }
+
+    // targetOf — a named-form target `{ name = ..., ... }`, its fields checked
+    // (targetFieldsOk).
     Target targetOf(const ASTStructValue sv) {
         string tn = this.fieldStr(sv, "name")
         Target t = new Target(tn, tn, this.fieldStr(sv, "path"), this.fieldStr(sv, "lib"))
@@ -313,19 +622,94 @@ public class FlyManifestReader {
         return t
     }
 
+    // profileField — the kind of a field of fly.meta.Profile: 1 = string, 3 = bool,
+    // 4 = the optimisation level, 0 = none.
+    int profileField(const string name) {
+        if str.equals(name, "name") || str.equals(name, "debugPrefixMap") {
+            return 1
+        }
+        if str.equals(name, "debugInfo") || str.equals(name, "assertions") || str.equals(name, "lto") {
+            return 3
+        }
+        if str.equals(name, "strip") || str.equals(name, "warningsAsErrors") {
+            return 3
+        }
+        if str.equals(name, "optLevel") {
+            return 4
+        }
+        return 0
+    }
+
+    // optLevelOk — `e` is the literal 0, 1, 2 or 3.
+    bool optLevelOk(const ASTExpr e) {
+        bool ok = false
+        ASTNumberValue nv = e.asNumberValue()
+        if nv != null {
+            string v = nv.getValue()
+            ok = str.equals(v, "0") || str.equals(v, "1") || str.equals(v, "2") || str.equals(v, "3")
+        }
+        if ok == false {
+            this.issue(e.getLoc(), "field 'optLevel' of a profile takes 0, 1, 2 or 3")
+        }
+        return ok
+    }
+
+    // profileFieldsOk — as targetFieldsOk, against fly.meta.Profile.
+    bool profileFieldsOk(const ASTStructValue sv) {
+        bool ok = true
+        List<string> names = sv.getNames()
+        List<ASTExpr> exprs = sv.getExprs()
+        List<SourceLocation> locs = sv.getNameLocs()
+        List<string> written = new unique List<string>()
+        int i = 0
+        while i < names.size() {
+            string fn = names.get(i)
+            ASTExpr fe = exprs.get(i)
+            int kind = this.profileField(fn)
+            if kind == 0 {
+                this.issue(locs.get(i), this.msg3("unknown field '", fn, "' in a profile"))
+                ok = false
+            } elsif this.seen(written, fn) {
+                this.issue(locs.get(i), this.msg3("field '", fn, "' is written twice"))
+                ok = false
+            } elsif kind == 1 {
+                if this.wantStr(fe, fn, "a profile") == false {
+                    ok = false
+                }
+            } elsif kind == 3 {
+                if this.wantBool(fe, fn, "a profile") == false {
+                    ok = false
+                }
+            } elsif this.optLevelOk(fe) == false {
+                ok = false
+            }
+            i = i + 1
+        }
+        return ok
+    }
+
     // readProfiles — `{ { name = "release", optLevel = 2, debugInfo = false,
     // warningsAsErrors = true, debugPrefixMap = "@out=lib" }, ... }`. A field left
     // out keeps the built-in default of that profile (defaultProfile).
     void readProfiles(const ASTExpr e, const Manifest m) {
+        string shape = "a profile is written '{ name = ..., ... }'"
         ASTArrayValue arr = e.asArrayValue()
         if arr == null {
+            this.issue(e.getLoc(), "profiles are a list, '{ { name = ..., ... }, ... }'")
             return
         }
+        List<string> names = new unique List<string>()
         List<ASTExpr> vals = arr.getValues()
         int i = 0
         while i < vals.size() {
             ASTStructValue sv = vals.get(i).asStructValue()
-            if sv != null {
+            bool ok = sv != null
+            if ok {
+                ok = this.profileFieldsOk(sv)
+            } else {
+                this.issue(vals.get(i).getLoc(), shape)
+            }
+            if ok {
                 string pn = this.fieldStr(sv, "name")
                 BuildProfile p = defaultProfile(pn)
                 if this.hasField(sv, "optLevel") {
@@ -347,7 +731,11 @@ public class FlyManifestReader {
                     p.setWarningsAsErrors(this.fieldBool(sv, "warningsAsErrors"))
                 }
                 p.setDebugPrefixMap(this.fieldStr(sv, "debugPrefixMap"))
-                if str.isEmpty(pn) == false {
+                if str.isEmpty(pn) {
+                    this.issue(vals.get(i).getLoc(), "a profile needs a name")
+                } elsif this.seen(names, pn) {
+                    this.issue(vals.get(i).getLoc(), this.msg3("profile '", pn, "' is declared twice"))
+                } else {
                     m.addProfile(pn, p)
                 }
             }

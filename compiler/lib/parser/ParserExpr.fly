@@ -387,6 +387,7 @@ public class ParserExpr {
         bool go = p.curIsPunct("}") == false && p.hadErr() == false
         while go {
             string nm = ""
+            SourceLocation nmLoc = p.curLoc()
             if p.curIsIdent() {
                 nm = p.curText()
                 p.bump()
@@ -397,7 +398,7 @@ public class ParserExpr {
             if go {
                 p.expectPunct("=")
                 ASTExpr v = ParserExpr.parse(p)
-                st.addField(nm, v)
+                st.addField(nm, v, nmLoc)
                 if p.curIsPunct(",") {
                     p.bump()
                     if p.curIsPunct("}") {

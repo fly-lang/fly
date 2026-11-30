@@ -119,6 +119,44 @@ pr="$("$J/target/debug/pkgdemo" 2>&1 || true)"
 [ "$pr" = "pkgdemo 3.2.1" ] || { echo "  FAIL  fly.meta.package: the program printed '$pr'"; exit 1; }
 echo "  ok    a program reads its manifest: fly.meta.package name() and version()"
 
+# A manifest is checked against the fly.meta schema (fly-lang/fly#299): a field
+# it does not declare - `srcDir` for `srcDirs` - stops the build, with the place
+# it is written. It used to be left out without a word, and the project built
+# was not the one written. A version is its author's: any letters, digits, '.',
+# '-' and '_'.
+B="$(cd "$OUT" && pwd)/projbad"
+mkdir -p "$B/src"
+cp "$J/src/main.fly" "$B/src/main.fly"
+cat > "$B/Manifest.fly" <<'EOF'
+import fly.meta.*
+
+class Manifest : fly.meta.Manifest {
+    string name = "pkgbad"
+    string version = "3.2.1.RC1-SNAPSHOT_demo"
+    Target[] targets = {
+        { name = "pkgbad", srcDir = { "src" } }
+    }
+}
+EOF
+brc=0
+bl="$(cd "$B" && "$FLY" build 2>&1)" || brc=$?
+case "$bl" in
+    *"Manifest.fly:7:28: error: unknown field 'srcDir' in a target"*) ;;
+    *) brc=0 ;;
+esac
+[ "$brc" != 0 ] || { echo "  FAIL  a manifest with a field the schema does not have:"; echo "$bl"; exit 1; }
+[ ! -e "$B/target" ] || { echo "  FAIL  a manifest that is not valid built something"; exit 1; }
+echo "  ok    a manifest field the schema does not have stops the build, with its place"
+sed -i.bak 's/srcDir = /srcDirs = /' "$B/Manifest.fly"
+if ! (cd "$B" && "$FLY" build > "$B/build.log" 2>&1); then
+    echo "  FAIL  fly build of the project once its manifest is right"
+    tail -10 "$B/build.log"
+    exit 1
+fi
+bv="$("$B/target/debug/pkgbad" 2>&1 || true)"
+[ "$bv" = "pkgbad 3.2.1.RC1-SNAPSHOT_demo" ] || { echo "  FAIL  a free-form version: the program printed '$bv'"; exit 1; }
+echo "  ok    a version is its author's: 3.2.1.RC1-SNAPSHOT_demo"
+
 
 # -- 4. a default output name under --out-dir (fly-lang/fly#281) --------------------
 # With no -o the output is named after the entry: the file's stem alone under

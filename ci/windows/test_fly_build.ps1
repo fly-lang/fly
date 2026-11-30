@@ -113,6 +113,47 @@ $pr = & "$J/target/debug/pkgdemo.exe" 2>&1 | Out-String
 if ($pr.Trim() -ne 'pkgdemo 3.2.1') { Write-Host "  FAIL  fly.meta.package: the program printed '$($pr.Trim())'"; exit 1 }
 Write-Host '  ok    a program reads its manifest: fly.meta.package name() and version()'
 
+# A manifest is checked against the fly.meta schema (fly-lang/fly#299): a field
+# it does not declare - `srcDir` for `srcDirs` - stops the build, with the place
+# it is written. It used to be left out without a word, and the project built
+# was not the one written. A version is its author's: any letters, digits, '.',
+# '-' and '_'.
+$B = (New-Item -ItemType Directory -Force "$OUT/projbad").FullName
+New-Item -ItemType Directory -Force "$B/src" | Out-Null
+Copy-Item "$J/src/main.fly" "$B/src/main.fly"
+$badManifest = @'
+import fly.meta.*
+
+class Manifest : fly.meta.Manifest {
+    string name = "pkgbad"
+    string version = "3.2.1.RC1-SNAPSHOT_demo"
+    Target[] targets = {
+        { name = "pkgbad", srcDir = { "src" } }
+    }
+}
+'@
+$badManifest | Set-Content "$B/Manifest.fly" -Encoding UTF8
+Push-Location $B
+try {
+    $bl = & $FLY build 2>&1 | Out-String
+    $brc = $LASTEXITCODE
+} finally { Pop-Location }
+if ($brc -eq 0 -or -not $bl.Contains("Manifest.fly:7:28: error: unknown field 'srcDir' in a target")) {
+    Write-Host "  FAIL  a manifest with a field the schema does not have (exit $brc):"; Write-Host $bl; exit 1
+}
+if (Test-Path "$B/target") { Write-Host '  FAIL  a manifest that is not valid built something'; exit 1 }
+Write-Host '  ok    a manifest field the schema does not have stops the build, with its place'
+$badManifest.Replace('srcDir = ', 'srcDirs = ') | Set-Content "$B/Manifest.fly" -Encoding UTF8
+Push-Location $B
+try {
+    & $FLY build *> "$B/build.log"
+    $brc = $LASTEXITCODE
+} finally { Pop-Location }
+if ($brc -ne 0) { Write-Host '  FAIL  fly build of the project once its manifest is right'; Get-Content "$B/build.log" | Select-Object -Last 10; exit 1 }
+$bv = & "$B/target/debug/pkgbad.exe" 2>&1 | Out-String
+if ($bv.Trim() -ne 'pkgbad 3.2.1.RC1-SNAPSHOT_demo') { Write-Host "  FAIL  a free-form version: the program printed '$($bv.Trim())'"; exit 1 }
+Write-Host '  ok    a version is its author''s: 3.2.1.RC1-SNAPSHOT_demo'
+
 
 # -- 4. a default output name under --out-dir (fly-lang/fly#281) --------------------
 # With no -o the output is named after the entry: the file's stem alone under

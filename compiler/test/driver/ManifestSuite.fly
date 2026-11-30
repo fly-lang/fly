@@ -105,6 +105,24 @@ string depKindsSrc() {
     return str.concat(s, "}")
 }
 
+// firstIssue — read a manifest whose class body is `body` (its first line is
+// line 4) and tell what the reader said: `<error> <issues>`, then the first
+// issue as ` <line>:<col> <what>`.
+string firstIssue(const string body) {
+    string src = "namespace app\nimport fly.meta.*\nclass M : fly.meta.Manifest {\n"
+    src = str.concat(src, str.concat(body, "\n}\n"))
+    int e = 0
+    FlyManifestReader mr = new unique FlyManifestReader()
+    Manifest m = mr.read(src, e)
+    string r = str.concat(str.convert(e), str.concat(" ", str.convert(mr.issueCount())))
+    if mr.issueCount() > 0 {
+        ManifestIssue mi = mr.issueAt(0)
+        string at = str.concat(str.convert(mi.getLine()), str.concat(":", str.convert(mi.getCol())))
+        r = str.concat(r, str.concat(" ", str.concat(at, str.concat(" ", mi.getMessage()))))
+    }
+    return r
+}
+
 // fullManifestSrc — a Manifest.fly exercising every declarable field.
 string fullManifestSrc() {
     string s = nlc("namespace app")
@@ -401,11 +419,9 @@ suite ManifestSuite {
             assert.assertEqI(e, 0, 98)
             assert.assertStr(m.getName(), "second", 99)
         }
-        case "uninitialized / non-string / non-array fields ignored": {
+        case "a field with no value says nothing": {
             string s = manHead()
             s = str.concat(s, nlc("  string name"))
-            s = str.concat(s, fld("string license", "42"))
-            s = str.concat(s, fld("string authors", qq("solo")))
             s = str.concat(s, fld("string version", qq("3.2.1")))
             s = str.concat(s, "}")
             int e = 0
@@ -413,11 +429,9 @@ suite ManifestSuite {
             Manifest m = mr.read(s, e)
             assert.assertEqI(e, 0, 100)
             assert.assertStr(m.getName(), "", 101)
-            assert.assertStr(m.getLicense(), "", 102)
-            assert.assertEqI(m.authorCount(), 0, 103)
             assert.assertStr(m.getVersion(), "3.2.1", 104)
         }
-        case "non-call entries in object arrays skipped": {
+        case "an entry that is no target stops the manifest": {
             string s = manHead()
             string t = str.concat("new Target(", qq("only"))
             t = qarg(t, "src/m.fly")
@@ -430,11 +444,133 @@ suite ManifestSuite {
             int e = 0
             FlyManifestReader mr = new unique FlyManifestReader()
             Manifest m = mr.read(s, e)
-            assert.assertEqI(e, 0, 105)
-            assert.assertEqI(m.targetCount(), 1, 106)
-            Target t0 = m.targetAt(0)
-            assert.assertStr(t0.getName(), "only", 107)
+            assert.assertEqI(e, 212, 105)
+            assert.assertEqI(mr.issueCount(), 2, 106)
+            assert.assertEqI(m.targetCount(), 1, 107)
             assert.assertEqI(m.depCount(), 0, 108)
+        }
+    }
+
+    // What a manifest writes is checked against the fly.meta schema
+    // (fly-lang/fly#299). Each case reads one manifest whose fields start at
+    // line 4 and looks at the first issue: `<error> <issues> <line>:<col> <what>`.
+    void fieldCheckTest() {
+        case "an unknown field of the manifest": {
+            assert.assertStr(firstIssue("    string nme = \"x\""),
+                    "212 1 4:12 unknown field 'nme' in the manifest", 1101)
+            assert.assertStr(firstIssue("    string[] hooks = { \"a\" }"),
+                    "212 1 4:14 unknown field 'hooks' in the manifest", 1102)
+        }
+        case "an unknown field of a target": {
+            assert.assertStr(firstIssue(str.concat("    Target[] targets = {\n",
+                    "        { name = \"a\", srcDir = { \"src\" } }\n    }")),
+                    "212 1 5:23 unknown field 'srcDir' in a target", 1103)
+        }
+        case "an unknown field of a profile": {
+            assert.assertStr(firstIssue(str.concat("    Profile[] profiles = {\n",
+                    "        { name = \"release\", optLvl = 2 }\n    }")),
+                    "212 1 5:29 unknown field 'optLvl' in a profile", 1104)
+        }
+        case "a value of the wrong shape": {
+            assert.assertStr(firstIssue("    string name = 42"),
+                    "212 1 4:19 field 'name' of the manifest takes a string", 1105)
+            assert.assertStr(firstIssue("    string[] authors = \"solo\""),
+                    "212 1 4:24 field 'authors' of the manifest takes a list of strings", 1106)
+            assert.assertStr(firstIssue("    Target[] targets = { { name = \"a\", srcDirs = \"src\" } }"),
+                    "212 1 4:50 field 'srcDirs' of a target takes a list of strings", 1107)
+            assert.assertStr(firstIssue("    Target[] targets = { { name = \"a\", flags = { 1 } } }"),
+                    "212 1 4:48 field 'flags' of a target takes a list of strings", 1108)
+            assert.assertStr(firstIssue("    Profile[] profiles = { { name = \"p\", lto = 1 } }"),
+                    "212 1 4:48 field 'lto' of a profile takes true or false", 1109)
+            assert.assertStr(firstIssue("    Profile[] profiles = { { name = 3 } }"),
+                    "212 1 4:37 field 'name' of a profile takes a string", 1110)
+            assert.assertStr(firstIssue("    Target[] targets = \"app\""),
+                    "212 1 4:24 targets are a list, '{ { name = ..., ... }, ... }'", 1111)
+        }
+        case "the optimisation level is 0 to 3": {
+            assert.assertStr(firstIssue("    Profile[] profiles = { { name = \"p\", optLevel = 7 } }"),
+                    "212 1 4:53 field 'optLevel' of a profile takes 0, 1, 2 or 3", 1112)
+            assert.assertStr(firstIssue("    Profile[] profiles = { { name = \"p\", optLevel = true } }"),
+                    "212 1 4:53 field 'optLevel' of a profile takes 0, 1, 2 or 3", 1113)
+            assert.assertStr(firstIssue("    Profile[] profiles = { { name = \"p\", optLevel = 3 } }"), "0 0", 1114)
+        }
+        case "the name of the package": {
+            assert.assertStr(firstIssue("    string name = \"My App\""),
+                    "212 1 4:19 'My App' is not a package name (lower-case letters, digits, '-' and '_')", 1115)
+            assert.assertStr(firstIssue("    string name = \"\""),
+                    "212 1 4:19 '' is not a package name (lower-case letters, digits, '-' and '_')", 1116)
+            assert.assertStr(firstIssue("    string name = \"my-app_2\""), "0 0", 1117)
+        }
+        case "a version is its author's": {
+            assert.assertStr(firstIssue("    string version = \"1.0.0.RC1-SNAPSHOT_linux\""), "0 0", 1118)
+            assert.assertStr(firstIssue("    string version = \"2026.11\""), "0 0", 1119)
+            assert.assertStr(firstIssue("    string version = \"1.0 beta\""),
+                    "212 1 4:22 '1.0 beta' is not a version (letters, digits, '.', '-' and '_')", 1120)
+        }
+        case "lib and os take their own values": {
+            assert.assertStr(firstIssue("    Target[] targets = { { name = \"a\", lib = \"shared\" } }"),
+                    "212 1 4:46 'shared' is not a kind of library (static, dynamic or both)", 1121)
+            assert.assertStr(firstIssue("    Target[] targets = { new Target(\"a\", \"a.fly\", \"shared\") }"),
+                    "212 1 4:26 'shared' is not a kind of library (static, dynamic or both)", 1122)
+            assert.assertStr(firstIssue("    Target[] targets = { { name = \"a\", os = \"window\" } }"),
+                    "212 1 4:45 'window' is not an operating system (linux, windows or macos)", 1123)
+            assert.assertStr(firstIssue("    Target[] targets = { { name = \"a\", os = \"macos\", lib = \"both\" } }"),
+                    "0 0", 1124)
+        }
+        case "a name is written once": {
+            assert.assertStr(firstIssue("    string name = \"a\"\n    string name = \"b\""),
+                    "212 1 5:12 field 'name' is written twice", 1125)
+            assert.assertStr(firstIssue("    Target[] targets = { { name = \"a\", dir = \"x\", dir = \"y\" } }"),
+                    "212 1 4:51 field 'dir' is written twice", 1126)
+            assert.assertStr(firstIssue(str.concat("    Target[] targets = {\n        { name = \"a\" },\n",
+                    "        { name = \"a\" }\n    }")),
+                    "212 1 6:9 target 'a' is declared twice", 1127)
+            assert.assertStr(firstIssue(str.concat("    Profile[] profiles = {\n        { name = \"p\" },\n",
+                    "        { name = \"p\" }\n    }")),
+                    "212 1 6:9 profile 'p' is declared twice", 1128)
+            assert.assertStr(firstIssue(str.concat("    Dependency[] dependencies = {\n",
+                    "        new Dependency(\"d\", \"1\"),\n        new Dependency(\"d\", \"2\")\n    }")),
+                    "212 1 6:9 dependency 'd' is declared twice", 1129)
+        }
+        case "a target, a profile and a dependency need a name": {
+            assert.assertStr(firstIssue("    Target[] targets = { { path = \"a.fly\" } }"),
+                    "212 1 4:26 a target needs a name", 1130)
+            assert.assertStr(firstIssue("    Profile[] profiles = { { optLevel = 1 } }"),
+                    "212 1 4:28 a profile needs a name", 1131)
+            assert.assertStr(firstIssue("    Dependency[] dependencies = { new Dependency(\"\", \"1\") }"),
+                    "212 1 4:35 a dependency needs a name", 1132)
+        }
+        case "the positional forms take strings": {
+            assert.assertStr(firstIssue("    Target[] targets = { new Target(\"a\", \"b\", \"\", \"x\") }"),
+                    "212 1 4:26 a target is written '{ name = ..., ... }' or 'new Target(name, path, lib)'", 1133)
+            assert.assertStr(firstIssue("    Dependency[] dependencies = { new Dependency(\"d\", 1) }"),
+                    "212 1 4:35 a dependency is written 'new Dependency(name, version, ...)', from 1 to 8 strings",
+                    1134)
+        }
+        case "every issue is reported, in the order written": {
+            string src = "namespace app\nclass M : fly.meta.Manifest {\n    string nme = \"x\"\n"
+            src = str.concat(src, "    string version = \"1 2\"\n")
+            src = str.concat(src, "    Target[] targets = { { name = \"a\", srcDir = { \"s\" }, os = \"bsd\" } }\n}\n")
+            int e = 0
+            FlyManifestReader mr = new unique FlyManifestReader()
+            Manifest m = mr.read(src, e)
+            assert.assertEqI(e, 212, 1135)
+            assert.assertEqI(mr.issueCount(), 4, 1136)
+            assert.assertEqI(mr.issueAt(0).getLine(), 3, 1137)
+            assert.assertEqI(mr.issueAt(1).getLine(), 4, 1138)
+            assert.assertStr(mr.issueAt(2).getMessage(), "unknown field 'srcDir' in a target", 1139)
+            assert.assertStr(mr.issueAt(3).getMessage(),
+                    "'bsd' is not an operating system (linux, windows or macos)", 1140)
+            assert.assertEqI(m.targetCount(), 0, 1141)
+        }
+        case "a reader forgets the issues of the manifest before": {
+            int e = 0
+            FlyManifestReader mr = new unique FlyManifestReader()
+            Manifest bad = mr.read("class M : fly.meta.Manifest {\n    string nme = \"x\"\n}\n", e)
+            assert.assertEqI(mr.issueCount(), 1, 1142)
+            Manifest good = mr.read(fullManifestSrc(), e)
+            assert.assertEqI(e, 0, 1143)
+            assert.assertEqI(mr.issueCount(), 0, 1144)
         }
     }
 
@@ -688,18 +824,18 @@ suite ManifestSuite {
             assert.assertFalse(fly.compiler.manifest.nameValid("a b"), 220)
             assert.assertFalse(fly.compiler.manifest.nameValid("a.b"), 221)
         }
-        case "versionValid is strict MAJOR.MINOR.PATCH": {
+        case "versionValid: letters, digits, '.', '-' and '_'": {
             assert.assertTrue(fly.compiler.manifest.versionValid("1.2.3"), 222)
             assert.assertTrue(fly.compiler.manifest.versionValid("0.0.0"), 223)
             assert.assertTrue(fly.compiler.manifest.versionValid("10.20.30"), 224)
-            assert.assertFalse(fly.compiler.manifest.versionValid("1.2"), 225)
-            assert.assertFalse(fly.compiler.manifest.versionValid("1.2.3.4"), 226)
-            assert.assertFalse(fly.compiler.manifest.versionValid("1..3"), 227)
+            assert.assertTrue(fly.compiler.manifest.versionValid("1.2"), 225)
+            assert.assertTrue(fly.compiler.manifest.versionValid("1.2.3.4"), 226)
+            assert.assertTrue(fly.compiler.manifest.versionValid("1.2.3-rc"), 227)
             assert.assertFalse(fly.compiler.manifest.versionValid(""), 228)
-            assert.assertFalse(fly.compiler.manifest.versionValid("a.b.c"), 229)
-            assert.assertFalse(fly.compiler.manifest.versionValid("1.2."), 230)
-            assert.assertFalse(fly.compiler.manifest.versionValid(".1.2"), 231)
-            assert.assertFalse(fly.compiler.manifest.versionValid("1.2.3-rc"), 232)
+            assert.assertTrue(fly.compiler.manifest.versionValid("1.0.0.RC1-SNAPSHOT_linux"), 229)
+            assert.assertFalse(fly.compiler.manifest.versionValid("1.0 beta"), 230)
+            assert.assertFalse(fly.compiler.manifest.versionValid("1.0+build"), 231)
+            assert.assertFalse(fly.compiler.manifest.versionValid("^1.2"), 232)
         }
     }
 

@@ -33,7 +33,9 @@ public string manifestPath() {
 
 // loadManifest — read ./Manifest.fly (or ./manifest.fly), a class extending
 // fly.meta.Manifest, with the compiler's own parser. errOut: 0 ok, 2 = missing,
-// else the reader code (210 parse error / 211 no fly.meta.Manifest class).
+// else the reader code (210 parse error / 211 no fly.meta.Manifest class / 212
+// the manifest does not respect the schema: each issue is printed here, as
+// `Manifest.fly:<line>:<col>: error: <what>`).
 public Manifest loadManifest(int errOut) {
     string path = manifestPath()
     if str.isEmpty(path) {
@@ -44,8 +46,26 @@ public Manifest loadManifest(int errOut) {
     int e = 0
     FlyManifestReader r = new unique FlyManifestReader()
     Manifest m = r.read(src, e)
+    int i = 0
+    while i < r.issueCount() {
+        ManifestIssue mi = r.issueAt(i)
+        string at = str.concat(path, str.concat(":", str.convert(mi.getLine())))
+        at = str.concat(at, str.concat(":", str.convert(mi.getCol())))
+        io.printErrLn(str.concat(at, str.concat(": error: ", mi.getMessage())))
+        i = i + 1
+    }
     errOut = e
     return m
+}
+
+// manifestError — the line a command ends on when loadManifest failed with `e`.
+public void manifestError(const int e) {
+    if e == 212 {
+        io.printErrLn("error: Manifest.fly is not valid")
+        return
+    }
+    string where = "no valid Manifest.fly / manifest.fly in the current directory"
+    io.printErrLn(str.concat("error: ", str.concat(where, " (a class extending fly.meta.Manifest)")))
 }
 
 public int cmdVersion() {
@@ -107,7 +127,7 @@ public int cmdBuild(const string profile, const string targetKey, const bool for
     int e = 0
     Manifest m = loadManifest(e)
     if e != 0 {
-        io.printErrLn("error: no valid Manifest.fly / manifest.fly in the current directory (a class extending fly.meta.Manifest)")
+        manifestError(e)
         return e
     }
     string prof = profile
@@ -137,7 +157,7 @@ public int cmdRun(const string profile, const string binKey, const bool force) {
     int e = 0
     Manifest m = loadManifest(e)
     if e != 0 {
-        io.printErrLn("error: no valid Manifest.fly / manifest.fly (a class extending fly.meta.Manifest)")
+        manifestError(e)
         return e
     }
     string prof = profile
@@ -173,7 +193,7 @@ public int cmdTest(const string profile, const bool force) {
     int e = 0
     Manifest m = loadManifest(e)
     if e != 0 {
-        io.printErrLn("error: no valid Manifest.fly / manifest.fly (a class extending fly.meta.Manifest)")
+        manifestError(e)
         return e
     }
     string prof = profile
@@ -357,7 +377,12 @@ public class RealFetcher : ManifestFetcher {
         int e = 0
         Manifest m = this.git.readManifest(name, fr.getLocalPath(), e)
         if e != 0 {
-            this.errors.add(str.concat("no Manifest.fly in fetched package '", str.concat(name, "'")))
+            if e == 212 {
+                string bad = str.concat("the Manifest.fly of fetched package '", str.concat(name, "' is not valid: "))
+                this.errors.add(str.concat(bad, this.git.getManifestIssue()))
+            } else {
+                this.errors.add(str.concat("no Manifest.fly in fetched package '", str.concat(name, "'")))
+            }
             return null
         }
         return m
@@ -420,7 +445,7 @@ public int cmdLock() {
     int e = 0
     Manifest m = loadManifest(e)
     if e != 0 {
-        io.printErrLn("error: no valid Manifest.fly / manifest.fly (a class extending fly.meta.Manifest)")
+        manifestError(e)
         return e
     }
     return doLock(m, manifestPath())
@@ -432,7 +457,7 @@ public int cmdAdd(const string name, const string gitUrl, const string tag, cons
     int e = 0
     Manifest m = loadManifest(e)
     if e != 0 {
-        io.printErrLn("error: no valid Manifest.fly / manifest.fly (a class extending fly.meta.Manifest)")
+        manifestError(e)
         return e
     }
 
@@ -475,7 +500,7 @@ public int cmdRemove(const string name) {
     int e = 0
     Manifest m = loadManifest(e)
     if e != 0 {
-        io.printErrLn("error: no valid Manifest.fly / manifest.fly (a class extending fly.meta.Manifest)")
+        manifestError(e)
         return e
     }
     if m.removeDep(name) == false {
@@ -493,7 +518,7 @@ public int cmdWhy(const string name) {
     int e = 0
     Manifest _m = loadManifest(e)
     if e != 0 {
-        io.printErrLn("error: no valid Manifest.fly / manifest.fly (a class extending fly.meta.Manifest)")
+        manifestError(e)
         return e
     }
     int le = 0

@@ -630,10 +630,22 @@ public class LspAnalyzer {
         // all errors - the named form of a target is not an expression of the
         // language, and outside the Fly tree the fly.meta schema is not among
         // the installed headers. So it is checked as the build reads it: its
-        // syntax, reported above (fly-lang/fly#298).
+        // syntax, reported above (fly-lang/fly#298), and what its fields say
+        // against the fly.meta schema - the reader's issues, each at the place
+        // it is written (fly-lang/fly#299).
         string base = path.basename(file)
         if str.equals(base, "Manifest.fly") || str.equals(base, "manifest.fly") {
             if this.isProjectManifest(file) {
+                int me = 0
+                FlyManifestReader mr = new unique FlyManifestReader()
+                Manifest mm = mr.read(src, me)
+                int mi = 0
+                while mi < mr.issueCount() {
+                    ManifestIssue it = mr.issueAt(mi)
+                    result.add(new LspDiag(it.getLine(), it.getCol(), 1, it.getMessage(), file))
+                    mi = mi + 1
+                }
+                delete mm
                 this.navValid = false
                 return result
             }

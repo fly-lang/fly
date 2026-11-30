@@ -121,6 +121,16 @@ void main() {
     }
 }
 "@ | Set-Content -NoNewline -Encoding ascii "$D/progs/examples/two/main.fly"
+# A manifest that writes a field the schema does not have (fly-lang/fly#299):
+# `srcDir` for `srcDirs`. Opened, it publishes that, at the place it is written.
+New-Item -ItemType Directory -Force "$D/badmf" | Out-Null
+@"
+class Bad : fly.meta.Manifest {
+    Target[] targets = {
+        { name = "app", srcDir = { "src" } }
+    }
+}
+"@ | Set-Content -NoNewline -Encoding ascii "$D/badmf/Manifest.fly"
 $PROGS = 'examples/one/main.fly', 'examples/two/main.fly', 'examples/one/part/util.fly', 'src/main.fly', 'Manifest.fly'
 
 function Frame([string]$json) {
@@ -166,6 +176,8 @@ $progsUri = "file:///" + ($DirAbs.Replace([char]92, [char]47)) + "/progs/"
 foreach ($prog in $PROGS) {
     $bytes += Frame('{"jsonrpc":"2.0","method":"textDocument/didOpen","params":{"textDocument":{"uri":"' + $progsUri + $prog + '"}}}')
 }
+$badUri = "file:///" + ($DirAbs.Replace([char]92, [char]47)) + "/badmf/Manifest.fly"
+$bytes += Frame('{"jsonrpc":"2.0","method":"textDocument/didOpen","params":{"textDocument":{"uri":"' + $badUri + '"}}}')
 $bytes += Frame('{"jsonrpc":"2.0","id":2,"method":"shutdown"}')
 $bytes += Frame('{"jsonrpc":"2.0","method":"exit"}')
 
@@ -197,12 +209,13 @@ for ($i = 0; $i -lt $outBytes.Length - 3; $i++) {
     if ($outBytes[$i] -eq 13 -and $outBytes[$i+1] -eq 10 -and $outBytes[$i+2] -eq 13 -and $outBytes[$i+3] -eq 10) { $frames++ }
 }
 # initialize + 4 publishDiagnostics + -32601 + 16 nav responses + the 4 programs
-# of progs/ and its manifest (one publish each) + shutdown = 28.
+# of progs/ and its manifest (one publish each) + the manifest of badmf/ +
+# shutdown = 29.
 # The 4 publishes: didOpen broken (its own diagnostics), didOpen clean (empty
 # list), didClose broken (the clear), didOpen nav (empty). The didSave with
 # unchanged bytes publishes NOTHING (coalesced) — a growth here means either the
 # coalescing broke or a compile spilled diagnostics onto unrelated files again.
-Check ($frames -eq 28) "28 CRLF-framed messages (got $frames)"
+Check ($frames -eq 29) "29 CRLF-framed messages (got $frames)"
 Check ($outText.Contains('"id":1') -and $outText.Contains('"textDocumentSync":{') -and $outText.Contains('"save":true')) 'initialize answered with sync-object capabilities (save enabled)'
 Check ($outText.Contains('"serverInfo"')) 'serverInfo present'
 Check ($outText.Contains("undefinedFunction")) 'sema diagnostic published for the broken file'
@@ -216,6 +229,9 @@ foreach ($prog in $PROGS) {
     Check ($pn -eq 1 -and $outText.Contains($progsUri + $prog + '","diagnostics":[]')) "progs/$prog is analysed on its own: one publish, no diagnostic"
 }
 Check (-not $outText.Contains('already defined')) 'no program reports the main of another'
+# a manifest is checked against the schema as `fly build` reads it (fly-lang/fly#299)
+$badMsg = (($outText -split 'Content-Length: \d+' | Where-Object { $_.Contains('badmf/Manifest.fly') }) -join '')
+Check ($badMsg.Contains("unknown field 'srcDir' in a target") -and $badMsg.Contains('"line":2,"character":24')) 'a manifest field the schema does not have is published where it is written'
 # ── navigation ────────────────────────────────────────────────────────────────
 $def = ($outText -split 'Content-Length: \d+' | Where-Object { $_ -match '"id":20' })
 # character 4 (0-based) = column 5 = the NAME `square` in "int square(...)".
