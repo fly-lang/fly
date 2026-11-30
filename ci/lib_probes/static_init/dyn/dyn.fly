@@ -1,0 +1,19 @@
+namespace probe.sinit.dyn
+
+// The dynamic library side (this directory is dyn/, so it is built with
+// --lib-dyn): the same across a dynamic library, whose static fields and their
+// initializers live in the library.
+public class Meter {
+
+    public static int started = 0
+    public static int base = Meter.start()
+
+    public static int start() {
+        started = started + 1
+        return 100
+    }
+
+    public static int read() {
+        return base + started
+    }
+}

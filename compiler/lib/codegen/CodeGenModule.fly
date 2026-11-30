@@ -378,6 +378,11 @@ public class CodeGenModule {
                     if CodeGenClass.needsFieldInit(fic) {
                         CodeGenClass.emitFieldInitFn(this, fic)
                     }
+                    // and its static initializers that are not constants
+                    // (fly-lang/fly#256)
+                    if CodeGenClass.hasLazyStatics(fic) {
+                        CodeGenClass.emitStaticInitFns(this, fic)
+                    }
                 }
             }
             fi = fi + 1
@@ -2172,6 +2177,8 @@ public class CodeGenModule {
         llvm.getParam(fn, 0, errSlot)
         List<pointer> noTys = new unique List<pointer>()
         List<pointer> noArgs = new unique List<pointer>()
+        // what the static fields hold is not reported, and is released like the rest
+        this.emitStaticMark()
         pointer n = this.callRt("obj_teardown_begin", i64Ty, noTys, noArgs)
         pointer zero64
         llvm.constInt(i64Ty, 0, false, zero64)
@@ -2243,6 +2250,118 @@ public class CodeGenModule {
         llvm.buildRetVoid(b, rv)
         this.helperLeave(callerBB, savedLoc)
         return fn
+    }
+
+    // staticMarkFn — `@__fly_static_mark()`, internal: tell the object heap what
+    // the static fields hold (fly-lang/fly#256), before it counts the objects
+    // not deleted (the end of main, a suite case). The mark routine of every
+    // registered class hands over the objects its static fields refer to
+    // (CodeGenClass.staticRootsFn); then the release entry of each object
+    // reached (mode 2, the mark) hands over what it owns or holds, until
+    // nothing new comes. Fly has no function values: the calls are generated,
+    // the runtime only walks.
+    public pointer staticMarkFn() {
+        LLVM llvm = this.cg.getLLVM()
+        pointer fn
+        llvm.getNamedFunction(this.module, "__fly_static_mark", fn)
+        if fn != 0 {
+            return fn
+        }
+        pointer voidTy
+        llvm.voidTypeInContext(this.ctx, voidTy)
+        List<pointer> none = new unique List<pointer>()
+        pointer fty
+        this.cg.functionTypeN(voidTy, none, false, fty)
+        llvm.addFunction(this.module, "__fly_static_mark", fty, fn)
+        llvm.setLinkage(fn, 8)
+        pointer savedLoc = this.helperEnter()
+        pointer callerBB = this.helperCaller()
+        pointer b = this.builder
+        pointer ptrTy = this.types.ptrType()
+        pointer i32Ty
+        llvm.int32TypeInContext(this.ctx, i32Ty)
+        pointer i64Ty
+        llvm.int64TypeInContext(this.ctx, i64Ty)
+        pointer entryBB
+        llvm.appendBasicBlockInContext(this.ctx, fn, "entry", entryBB)
+        pointer nodeBB
+        llvm.appendBasicBlockInContext(this.ctx, fn, "node", nodeBB)
+        pointer callBB
+        llvm.appendBasicBlockInContext(this.ctx, fn, "fields", callBB)
+        pointer objBB
+        llvm.appendBasicBlockInContext(this.ctx, fn, "object", objBB)
+        pointer markBB
+        llvm.appendBasicBlockInContext(this.ctx, fn, "mark", markBB)
+        pointer endBB
+        llvm.appendBasicBlockInContext(this.ctx, fn, "end", endBB)
+        llvm.positionBuilderAtEnd(b, entryBB)
+        pointer errSlot = this.freshErrSlot("smerr")
+        List<pointer> noTys = new unique List<pointer>()
+        List<pointer> noArgs = new unique List<pointer>()
+        this.callVoidRt("obj_static_begin", noTys, noArgs)
+        pointer nul
+        llvm.constPointerNull(ptrTy, nul)
+        pointer t0
+        llvm.buildBr(b, nodeBB, t0)
+
+        llvm.positionBuilderAtEnd(b, nodeBB)
+        pointer f = this.callRt("obj_static_node", ptrTy, noTys, noArgs)
+        pointer hasNode
+        llvm.buildICmp(b, 33, f, nul, "hasnode", hasNode)
+        pointer t1
+        llvm.buildCondBr(b, hasNode, callBB, objBB, t1)
+        llvm.positionBuilderAtEnd(b, callBB)
+        pointer cv0
+        this.cg.buildCallN(b, fty, f, noArgs, "", cv0)
+        pointer t2
+        llvm.buildBr(b, nodeBB, t2)
+
+        llvm.positionBuilderAtEnd(b, objBB)
+        pointer o = this.callRt("obj_static_pop", ptrTy, noTys, noArgs)
+        pointer hasObj
+        llvm.buildICmp(b, 33, o, nul, "hasobj", hasObj)
+        pointer t3
+        llvm.buildCondBr(b, hasObj, markBB, endBB, t3)
+        llvm.positionBuilderAtEnd(b, markBB)
+        pointer vt
+        llvm.buildLoad2(b, ptrTy, o, "vt", vt)
+        pointer minus1
+        llvm.constInt(i64Ty, 0 - 1, true, minus1)
+        List<pointer> idx = new unique List<pointer>()
+        idx.add(minus1)
+        pointer entryP
+        this.cg.buildGEP2N(b, ptrTy, vt, idx, "destroyp", entryP)
+        pointer entry
+        llvm.buildLoad2(b, ptrTy, entryP, "destroy", entry)
+        pointer modeV
+        llvm.constInt(i32Ty, 2, false, modeV)
+        List<pointer> dArgs = new unique List<pointer>()
+        dArgs.add(errSlot)
+        dArgs.add(o)
+        dArgs.add(modeV)
+        pointer cv1
+        this.cg.buildCallN(b, this.destroyFnTy(), entry, dArgs, "", cv1)
+        pointer t4
+        llvm.buildBr(b, objBB, t4)
+
+        llvm.positionBuilderAtEnd(b, endBB)
+        pointer rv
+        llvm.buildRetVoid(b, rv)
+        this.helperLeave(callerBB, savedLoc)
+        return fn
+    }
+
+    // emitStaticMark — call @__fly_static_mark at the builder's position.
+    public void emitStaticMark() {
+        LLVM llvm = this.cg.getLLVM()
+        pointer fn = this.staticMarkFn()
+        pointer voidTy
+        llvm.voidTypeInContext(this.ctx, voidTy)
+        List<pointer> none = new unique List<pointer>()
+        pointer fty
+        this.cg.functionTypeN(voidTy, none, false, fty)
+        pointer cv
+        this.cg.buildCallN(this.builder, fty, fn, none, "", cv)
     }
 
     // emitTeardownAtExit — register @__fly_teardown with the C runtime's atexit,

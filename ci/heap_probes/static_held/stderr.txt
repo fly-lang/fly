@@ -1,0 +1,2 @@
+warning: 1 object not deleted (24 B)
+  probe.heap.Part x1, 24 B

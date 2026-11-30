@@ -566,64 +566,131 @@ public class ResolverClass {
             }
         }
 
-        // The initializer (fly-lang/fly#243). An INSTANCE field's runs when the
-        // object is created, before any constructor (CodeGenClass.emitFieldInits),
-        // so it may read `this` and the fields declared before it: `this` is put in
-        // a scope of its own around it. A STATIC field's is the initial value of
-        // its global, so it must fold to a constant (SemaConstFold). Both are
-        // checked like a declaration's initializer.
+        // The initializer is resolved by resolveInit: at once for a class resolved
+        // on its first use, otherwise once every class has its members.
         // A HEADER field's `= 0` only says that the archive's routine sets it
         // (HeaderGen): never resolved, as the real initializer stays out of sight.
         ASTExpr ie = node.getExpr()
         if ie != null && cls.isFromHeader() {
             attr.setHeaderInit(true)
         } elsif ie != null {
-            bool instanceInit = attr.isStatic() == false
-            if instanceInit {
-                r.enterScope()
-                SemaClassInstance ti = cls.getThis()
-                if ti != null {
-                    Symbol thisSym = new Symbol("this", SymbolKind.VAR, ti)
-                    thisSym.setExprRef(ti)
-                    r.addSymbol(thisSym)
-                }
-            }
-            r.setExpectedType(t)            // so `T[] xs = {...}` types the literal
-            // there `this` may only be a receiver, as in a constructor (fly-lang/fly#260)
-            bool savedWatch = r.getThisWatch()
-            r.setThisWatch(instanceInit)
-            ie.accept(r)
-            if instanceInit {
-                r.reportThisValues()
-            }
-            r.setThisWatch(savedWatch)
-            r.setExpectedType(null)
-            SemaExpr init = r.getCurrentExpr()
-            if instanceInit {
-                r.exitScope()
-            }
-            attr.setInitExpr(init)
-            if init != null {
-                checkAssignTypes(r, ie.getLoc(), t, init.getType())
-                checkNarrowing(r, ie.getLoc(), t, init)
-                if attr.isStatic() {
-                    SemaConstFold cf = new SemaConstFold()
-                    SemaConstValue cv = cf.fold(init)
-                    if cv != null {
-                        attr.setConstInit(cv)
-                    } elsif cf.isOverflowed() {
-                        r.diagStr(ie.getLoc(), DiagID.err_sema_static_init_overflow, node.getName())
-                    } else {
-                        r.diagStr(ie.getLoc(), DiagID.err_sema_static_init_not_constant, node.getName())
-                    }
-                    delete cf
-                }
+            attr.setInitPending(true)
+            if r.isDeferringInits() {
+                r.addPendingInit(attr)
+            } else {
+                ResolverClass.resolveInitIsolated(r, attr)
             }
         }
 
         Symbol sym = new Symbol(node.getName(), SymbolKind.ATTRIBUTE, attr)
         sym.setExprRef(attr)
         r.addSymbol(sym)
+    }
+
+    // resolveInitIsolated — resolve the initializer of `attr` in the scope of its
+    // class, whatever is being resolved now, and put the resolver back as it was.
+    public static void resolveInitIsolated(const Resolver r, const SemaClassAttribute attr) {
+        SymbolTable savedScope = r.getCurrentScope()
+        SemaClassType savedClass = r.getCurrentClass()
+        SemaEnumType savedEnum = r.getCurrentEnum()
+        SemaFunctionBase savedFn = r.getCurrentFunction()
+        SemaBlockStmt savedBlock = r.getCurrentSemaBlock()
+        SemaError savedEH = r.getCurrentErrorHandler()
+        SemaModule savedMod = r.getCurrentModule()
+        SemaExpr savedExpr = r.getCurrentExpr()
+        SemaType savedExpected = r.getExpectedType()
+        bool savedWatch = r.getThisWatch()
+
+        SemaClassType cls = attr.getClass()
+        r.setCurrentScope(cls.getSymbols())
+        r.setCurrentClass(cls)
+        // A call's result goes through a synthetic local, which is listed on the
+        // function being resolved (ResolverCall.synthOutVar; a call resolved
+        // with none has no value). An initializer is in no function: a method of
+        // its class stands in, as the list is only where the local is kept.
+        SemaFunctionBase holder = cls.getDefaultConstructor()
+        if holder == null {
+            List<SemaClassMethod> ms = cls.getMethodList()
+            if ms.size() > 0 {
+                holder = ms.get(0)
+            }
+        }
+        if holder != null {
+            r.setCurrentFunctionBase(holder)
+        }
+        SemaModule ownMod = cls.getModule()
+        if ownMod != null {
+            r.setCurrentModule(ownMod)
+        }
+        ResolverClass.resolveInit(r, attr)
+
+        r.setCurrentScope(savedScope)
+        r.setCurrentClass(savedClass)
+        r.setCurrentEnum(savedEnum)
+        r.setCurrentFunctionBase(savedFn)
+        r.setCurrentSemaBlock(savedBlock)
+        r.setCurrentErrorHandler(savedEH)
+        r.setCurrentModule(savedMod)
+        r.setCurrentExpr(savedExpr)
+        r.setExpectedType(savedExpected)
+        r.setThisWatch(savedWatch)
+    }
+
+    // resolveInit — a field's initializer. An INSTANCE field's runs when the
+    // object is created, before any constructor (CodeGenClass.emitFieldInits,
+    // fly-lang/fly#243), so it may read `this` and the fields declared before
+    // it: `this` is put in a scope of its own around it. A STATIC field's that
+    // folds to a constant (SemaConstFold) is the initial value of its global;
+    // any other runs on the first use of such a field of the class, in
+    // declaration order (CodeGenClass.emitStaticInitFns, fly-lang/fly#256).
+    // Both are checked like a declaration's initializer.
+    public static void resolveInit(const Resolver r, const SemaClassAttribute attr) {
+        attr.setInitPending(false)
+        SemaClassType cls = attr.getClass()
+        ASTVar node = attr.getAST()
+        ASTExpr ie = node.getExpr()
+        SemaType t = attr.getType()
+        bool instanceInit = attr.isStatic() == false
+        if instanceInit {
+            r.enterScope()
+            SemaClassInstance ti = cls.getThis()
+            if ti != null {
+                Symbol thisSym = new Symbol("this", SymbolKind.VAR, ti)
+                thisSym.setExprRef(ti)
+                r.addSymbol(thisSym)
+            }
+        }
+        r.setExpectedType(t)            // so `T[] xs = {...}` types the literal
+        // there `this` may only be a receiver, as in a constructor (fly-lang/fly#260)
+        bool savedWatch = r.getThisWatch()
+        r.setThisWatch(instanceInit)
+        ie.accept(r)
+        if instanceInit {
+            r.reportThisValues()
+        }
+        r.setThisWatch(savedWatch)
+        r.setExpectedType(null)
+        SemaExpr init = r.getCurrentExpr()
+        if instanceInit {
+            r.exitScope()
+        }
+        attr.setInitExpr(init)
+        if init != null {
+            checkAssignTypes(r, ie.getLoc(), t, init.getType())
+            checkNarrowing(r, ie.getLoc(), t, init)
+            if attr.isStatic() {
+                SemaConstFold cf = new SemaConstFold()
+                SemaConstValue cv = cf.fold(init)
+                if cv != null {
+                    attr.setConstInit(cv)
+                } elsif cf.isOverflowed() {
+                    r.diagStr(ie.getLoc(), DiagID.err_sema_static_init_overflow, node.getName())
+                } else {
+                    node.setLazyInit(true)
+                }
+                delete cf
+            }
+        }
     }
 
     // method — visit(ASTMethod): build the method shell + signature (params +

@@ -56,6 +56,26 @@ class ObjHeapState {
     public ObjHeapState() { }
 }
 
+// ObjStaticState — what the static fields hold (fly-lang/fly#256). An object a
+// static field refers to, and what that object owns or holds, lives to the end
+// of the program by design: it is not counted as "not deleted", per case or at
+// the end of main, and the release passes still release it. The generated code
+// registers one node per class with static object fields ({ next, mark routine },
+// obj_static_add); before each count it walks them (obj_static_begin,
+// obj_static_node, obj_static_pop) and obj_mark_child records what they reach in
+// `log`, using the child bit as "seen" until the count clears it.
+class ObjStaticState {
+    static pointer head = 0         // the registered nodes, newest first
+    static pointer cursor = 0       // obj_static_node's position
+    static int collecting = 0       // obj_mark_child records into the log
+    static pointer log = 0          // the objects reached, in order
+    static long cap = 0
+    static long count = 0
+    static long next = 0            // obj_static_pop's position
+    static long bytes = 0           // their slot bytes (the live totals' measure)
+    public ObjStaticState() { }
+}
+
 // obj_quiet — the toolchain's switch (compiler, fly-lsp, fly-registry): no report
 // of objects not deleted, per case or at exit, and no release pass — the system
 // takes the memory back. Until the toolchain deletes what it allocates.
@@ -842,11 +862,15 @@ public void obj_case_begin() {
     ohLive(0, n)
     long bytes = 0
     ohLive(1, bytes)
-    ObjHeapState.caseLive = n
-    ObjHeapState.caseBytes = bytes
+    ObjHeapState.caseLive = n - ObjStaticState.count
+    ObjHeapState.caseBytes = bytes - ObjStaticState.bytes
+    ohStaticClear()
 }
 
 public void obj_case_end() {
+    long held = ObjStaticState.count
+    long heldBytes = ObjStaticState.bytes
+    ohStaticClear()
     if ObjHeapState.quiet != 0 {
         return
     }
@@ -854,11 +878,11 @@ public void obj_case_end() {
     ohLive(0, n)
     long bytes = 0
     ohLive(1, bytes)
-    n = n - ObjHeapState.caseLive
+    n = n - held - ObjHeapState.caseLive
     if n <= 0 {
         return
     }
-    bytes = bytes - ObjHeapState.caseBytes
+    bytes = bytes - heldBytes - ObjHeapState.caseBytes
     ohLit("      warning: ")
     ohDec(n)
     if n == 1 {
@@ -868,6 +892,176 @@ public void obj_case_end() {
     }
     ohDec(bytes)
     ohLit(" B)\n")
+}
+
+// ── static fields (fly-lang/fly#256) ─────────────────────────────────────────
+
+// obj_static_add — register a class's node: { next, mark routine }. The routine
+// calls obj_mark_child on each static field of the class that refers to an object.
+public void obj_static_add(const pointer node) {
+    bool locked = ObjHeapState.threaded != 0 && ObjHeapState.state == 1
+    if locked {
+        ohLock()
+    }
+    fly.llvm.ptrPokeLong(node, 0, (long)ObjStaticState.head)
+    ObjStaticState.head = node
+    if locked {
+        ohUnlock()
+    }
+}
+
+// obj_static_begin — start a walk of what the static fields hold. The generated
+// code then calls every routine obj_static_node hands out, and the release entry
+// (mode 2, the mark) of every object obj_static_pop hands out.
+public void obj_static_begin() {
+    ObjStaticState.cursor = 0
+    ObjStaticState.count = 0
+    ObjStaticState.next = 0
+    ObjStaticState.bytes = 0
+    if ObjHeapState.state != 1 || ObjHeapState.quiet != 0 {
+        return
+    }
+    ObjStaticState.cursor = ObjStaticState.head
+    ObjStaticState.collecting = 1
+}
+
+// obj_static_node — the mark routine of the next registered node, 0 after the last.
+public void obj_static_node(pointer out) {
+    out = 0
+    pointer n = ObjStaticState.cursor
+    if n == 0 {
+        return
+    }
+    long nx = 0
+    fly.llvm.ptrReadLong(n, 0, nx)
+    long fn = 0
+    fly.llvm.ptrReadLong(n, 8, fn)
+    ObjStaticState.cursor = nx
+    out = fn
+}
+
+// obj_static_pop — the next recorded object whose own fields are still to be
+// walked (one built by this compiler), 0 when the walk is over.
+public void obj_static_pop(pointer out) {
+    out = 0
+    while ObjStaticState.next < ObjStaticState.count {
+        pointer e = ObjStaticState.log + ObjStaticState.next * 8
+        long a = 0
+        fly.llvm.ptrReadLong(e, 0, a)
+        ObjStaticState.next = ObjStaticState.next + 1
+        pointer o = a
+        pointer ti = 0
+        ohTypeInfo(o, ti)
+        if ti != 0 {
+            out = o
+            return
+        }
+    }
+    ObjStaticState.collecting = 0
+}
+
+// ohStaticRecord — the walk reached `a`, in span `s` of kind `kind`: record it
+// once, when it is a live object.
+private void ohStaticRecord(const pointer s, const long a, const int kind) {
+    long bytes = 0
+    if kind == 1 {
+        int idx = 0
+        ohSlot(s, a, idx)
+        if idx < 0 {
+            return
+        }
+        bool live = false
+        ohBit(s + 128, idx, live)
+        if live == false {
+            return
+        }
+        int bmBytes = 0
+        fly.llvm.ptrReadInt(s, 84, bmBytes)
+        bool seen = false
+        ohBit(s + 128 + 2 * bmBytes, idx, seen)
+        if seen {
+            return
+        }
+        ohSetBit(s + 128 + 2 * bmBytes, idx, true)
+        int slotSize = 0
+        fly.llvm.ptrReadInt(s, 8, slotSize)
+        bytes = slotSize
+    } elsif kind == 2 {
+        int live2 = 0
+        fly.llvm.ptrReadInt(s, 16, live2)
+        if live2 == 0 {
+            return
+        }
+        int seen2 = 0
+        fly.llvm.ptrReadInt(s, 76, seen2)
+        if seen2 != 0 {
+            return
+        }
+        fly.llvm.ptrPokeInt(s, 76, 1)
+        fly.llvm.ptrReadLong(s, 96, bytes)
+    } else {
+        return
+    }
+    if ObjStaticState.count == ObjStaticState.cap {
+        long ncap = ObjStaticState.cap * 2
+        if ncap == 0 {
+            ncap = 64
+        }
+        pointer nb = 0
+        fly.runtime.realloc(ObjStaticState.log, (ulong)(ncap * 8), nb)
+        ObjStaticState.log = nb
+        ObjStaticState.cap = ncap
+    }
+    pointer e = ObjStaticState.log + ObjStaticState.count * 8
+    fly.llvm.ptrPokeLong(e, 0, a)
+    ObjStaticState.count = ObjStaticState.count + 1
+    ObjStaticState.bytes = ObjStaticState.bytes + bytes
+}
+
+// ohStaticClear — the count that used the walk is done: the child bits go back
+// to the teardown's mark pass, the log is empty.
+private void ohStaticClear() {
+    long i = 0
+    while i < ObjStaticState.count {
+        pointer e = ObjStaticState.log + i * 8
+        long a = 0
+        fly.llvm.ptrReadLong(e, 0, a)
+        pointer s = a & (0 - 65536)
+        int kind = 0
+        fly.llvm.ptrReadInt(s, 0, kind)
+        if kind == 1 {
+            int idx = 0
+            ohSlot(s, a, idx)
+            if idx >= 0 {
+                int bmBytes = 0
+                fly.llvm.ptrReadInt(s, 84, bmBytes)
+                ohSetBit(s + 128 + 2 * bmBytes, idx, false)
+            }
+        } elsif kind == 2 {
+            fly.llvm.ptrPokeInt(s, 76, 0)
+        }
+        i = i + 1
+    }
+    ObjStaticState.count = 0
+    ObjStaticState.bytes = 0
+    ObjStaticState.collecting = 0
+}
+
+// ohHeld — whether slot `i` of span `s` was recorded by the walk of the static
+// fields (its child bit, before the teardown's mark pass uses it).
+private void ohHeld(const pointer s, const int i, bool out) {
+    out = false
+    int kind = 0
+    fly.llvm.ptrReadInt(s, 0, kind)
+    if kind == 1 {
+        int bmBytes = 0
+        fly.llvm.ptrReadInt(s, 84, bmBytes)
+        ohBit(s + 128 + 2 * bmBytes, i, out)
+    } elsif kind == 2 {
+        int c = 0
+        fly.llvm.ptrReadInt(s, 76, c)
+        out = c != 0
+    }
 }
 
 // ── output (stderr; the report runs once, allocating is fine) ────────────────
@@ -1173,8 +1367,8 @@ private void ohPrintTable(const pointer tab, const int cap) {
     }
 }
 
-// ohReport — print what is still live, by class; out = how many objects there
-// are (unknown layouts included).
+// ohReport — print what is still live, by class, without what the static fields
+// hold; out = how many objects that is (unknown layouts included).
 private void ohReport(long out) {
     out = 0
     pointer cb = ObjHeapState.base
@@ -1195,7 +1389,11 @@ private void ohReport(long out) {
         while i < n {
             pointer o = 0
             ohSlotObject(sp, i, o)
+            bool held = false
             if o != 0 {
+                ohHeld(sp, i, held)
+            }
+            if o != 0 && held == false {
                 pointer ti = 0
                 ohTypeInfo(o, ti)
                 long bytes = 0
@@ -1224,13 +1422,17 @@ private void ohReport(long out) {
 }
 
 // obj_teardown_begin — the end of `main`: report the objects not deleted, enter
-// teardown, and return how many there are (0: nothing more to do).
+// teardown, and return how many live objects there are to release, those the
+// static fields hold included (0: nothing more to do).
 public void obj_teardown_begin(long out) {
     out = 0
     if ObjHeapState.state != 1 || ObjHeapState.quiet != 0 {
         return
     }
-    ohReport(out)
+    long reported = 0
+    ohReport(reported)
+    ohStaticClear()
+    ohLive(0, out)
     fly.llvm.ptrPokeLong(ObjHeapState.base, 64, 1)
 }
 
@@ -1346,6 +1548,11 @@ public void obj_mark_child(const pointer p) {
     pointer s = a & (0 - 65536)
     int kind = 0
     fly.llvm.ptrReadInt(s, 0, kind)
+    // a walk of the static fields: `p` is reached from one
+    if ObjStaticState.collecting != 0 {
+        ohStaticRecord(s, a, kind)
+        return
+    }
     if kind == 1 {
         int idx = 0
         ohSlot(s, a, idx)

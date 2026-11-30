@@ -54,6 +54,8 @@ public class CodeGenExpr : SemaVisitor {
                            // are the ones a failure leaves on its way to handleSafe
     string lastStrLit      // text of the last string LITERAL gen'd (bridge symbol capture)
     string traceName       // --trace-calls: this function's pretty name; "" = not traced
+    string staticInitOf    // the class whose lazy static initializers are being emitted, or ""
+    int staticInitAt       // the ordinal of the one being emitted
                            // (set by CodeGenTrace.emitEnter, read by the exit hooks)
     pointer returnSlotArg  // NRVO: the hidden return param's slot (ptr to the caller's cell)
     pointer nrvoCell       // NRVO: the bound local's own pointer cell (holds the caller's storage)
@@ -80,6 +82,24 @@ public class CodeGenExpr : SemaVisitor {
         this.lastStrLit = ""
         this.curStmt = null
         this.traceName = ""
+        this.staticInitOf = ""
+        this.staticInitAt = 0
+    }
+
+    // The body of a class's lazy static initializers (CodeGenClass.
+    // emitStaticInitFns): the class (its struct name, "" elsewhere) and the
+    // ordinal of the initializer being emitted.
+    public string getStaticInitOf() {
+        return this.staticInitOf
+    }
+    public void setStaticInitOf(const string name) {
+        this.staticInitOf = name
+    }
+    public int getStaticInitAt() {
+        return this.staticInitAt
+    }
+    public void setStaticInitAt(const int at) {
+        this.staticInitAt = at
     }
     public string getTraceName() {
         return this.traceName
@@ -862,6 +882,22 @@ public class CodeGenExpr : SemaVisitor {
     // GenExpr(SemaClassAttribute). (Own fields only; inherited bare fields resolve
     // through the declaring class's `this`, valid under the flat object layout.)
     public void genAttrAccess(const SemaClassAttribute a) {
+        // a STATIC field named bare inside its class (`count` for `K.count`):
+        // the class's variable, as CodeGenClass.member reaches it. It used to
+        // be read through `this`, which a static method does not have.
+        if a.isStatic() {
+            bool addr = this.addrMode
+            pointer g = CodeGenClass.staticFieldAddr(this, a, addr)
+            if addr {
+                a.setLlvmValue(g)
+            } else {
+                pointer sfty = this.lowerType(a.getType())
+                pointer sfv
+                this.llvm.buildLoad2(this.builder, sfty, g, "sfld", sfv)
+                a.setLlvmValue(sfv)
+            }
+            return
+        }
         SemaClassType cls = a.getClass()
         SemaClassInstance ti = cls.getThis()
         pointer thisSlot = ti.getLlvmAlloca()
@@ -1123,6 +1159,7 @@ public class CodeGenExpr : SemaVisitor {
         // objects the case leaves alive are reported under its result line
         List<pointer> noTy = new unique List<pointer>()
         List<pointer> noArg = new unique List<pointer>()
+        this.cgm.emitStaticMark()
         this.cgm.callVoidRt("obj_case_begin", noTy, noArg)
 
         // Run the body under the fail-fast target (this.errPtr stays the method slot).
@@ -1156,6 +1193,7 @@ public class CodeGenExpr : SemaVisitor {
         resArgs.add(endCode)
         resArgs.add(endMsg)
         this.cgm.callVoidRt("suite_case_result", resTy, resArgs)
+        this.cgm.emitStaticMark()
         this.cgm.callVoidRt("obj_case_end", noTy, noArg)
 
         // On failure, count it and clear the slot before the next case.

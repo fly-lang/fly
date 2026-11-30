@@ -660,6 +660,11 @@ public class ResolverExpr {
         if sowner != null {
             sowner.markUsed()
         }
+        // its initializer first, when it still waits: a constant one is then
+        // known to the initializer that reads it here (SemaConstFold)
+        if sattr.isInitPending() {
+            ResolverClass.resolveInitIsolated(r, sattr)
+        }
         SemaMember sm = SemaBuilder.CreateMemberVar(node, sattr, null)
         sm.setStaticAttr(sattr)
         // a static const is set by its initializer only

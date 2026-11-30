@@ -75,8 +75,9 @@ public class CodeGenClass {
         // attribute's llvmAlloca slot (SemaVar). They also still occupy an
         // instance slot above — wasted bytes, but keeping the layout untouched
         // avoids re-threading fieldIndex/vtable math. The global starts at the
-        // field's initializer, folded to a constant by Sema (fly-lang/fly#243),
-        // or at zero.
+        // field's initializer when Sema folded it to a constant
+        // (fly-lang/fly#243), or at zero: an initializer that is not a constant
+        // runs on first use (emitStaticInitFns, fly-lang/fly#256).
         // The static field of a class read from a header is the ARCHIVE's global:
         // declared here, with no initializer, so both sides read and write one
         // variable (fly-lang/fly#292; a header used to write the field without
@@ -476,6 +477,611 @@ public class CodeGenClass {
             llvm.constNull(gty, v)
         }
         return v
+    }
+
+    // ── static initializers that are not constants (fly-lang/fly#256) ─────────
+    //
+    // A static field whose initializer does not fold to a constant is LAZY: the
+    // first read or write of such a field of a class runs every lazy initializer
+    // of that class, once, in declaration order. A class with lazy statics gets,
+    // in the object that defines it:
+    //   <ns>.<T>.staticinit.done    i8: 1 once every initializer has run
+    //   <ns>.<T>.staticinit.owner   the thread running them (the address of one
+    //                               of its thread-local variables), else null
+    //   <ns>.<T>.staticinit.next    i32: the ordinal of the next one to run
+    //   staticinit.<ns>.<T>(err, k)     the entry (k = the ordinal of the field
+    //                                   being accessed among the lazy ones)
+    //   staticinit.body.<ns>.<T>(err)   the initializers, from `next` on
+    // An access reads `done` and calls the entry while it is 0; the entry fails
+    // like any call. It takes the class (`owner`), runs the body and marks the
+    // class done when the body did not fail: an initializer that fails leaves
+    // `next` on itself, so the fields before it keep their values and the next
+    // access runs it again. Another thread waits for the owner. The owner coming
+    // back in (an initializer calling code that reads a lazy field of the class)
+    // goes on when that field is already initialized (k < next) and fails with
+    // "static initialization cycle" otherwise: no field is read before its
+    // initializer ran. Inside the body an access to a field declared before the
+    // current one, or the store into the current one, needs no check.
+    //
+    // A header marks a lazy static field (`= 0`, HeaderGen): the program then
+    // reads the archive's `done` and calls the archive's entry.
+
+    public static string staticInitName(const SemaClassType cls) {
+        string ns = SemaBuilder.classSymbolNs(cls)
+        string a = str.concat("staticinit.", ns)
+        string b2 = str.concat(a, ".")
+        return str.concat(b2, className(cls))
+    }
+
+    // staticCycleCode — the failure of a static initializer that reads a lazy
+    // field of its class before that field's initializer ran: like any `fail`,
+    // it propagates, can be handled, and sets main's exit status.
+    public static int staticCycleCode() {
+        return 2990
+    }
+
+    public static pointer staticInitFnType(const CodeGenModule cgm) {
+        CodeGenLLVM cg = cgm.getCg()
+        LLVM llvm = cg.getLLVM()
+        pointer voidTy
+        llvm.voidTypeInContext(cgm.getCtx(), voidTy)
+        pointer i32Ty
+        llvm.int32TypeInContext(cgm.getCtx(), i32Ty)
+        List<pointer> ps = new List<pointer>()
+        ps.add(cgm.getTypes().ptrType())        // errPtr
+        ps.add(i32Ty)                           // the field's ordinal
+        pointer fty
+        cg.functionTypeN(voidTy, ps, false, fty)
+        return fty
+    }
+
+    // staticInitFn — the entry of `cls`, declared on first use.
+    public static pointer staticInitFn(const CodeGenModule cgm, const SemaClassType cls) {
+        LLVM llvm = cgm.getCg().getLLVM()
+        string name = staticInitName(cls)
+        pointer fn
+        llvm.getNamedFunction(cgm.getModule(), name, fn)
+        if fn == 0 {
+            llvm.addFunction(cgm.getModule(), name, staticInitFnType(cgm), fn)
+        }
+        return fn
+    }
+
+    // staticState — one of the three state variables of `cls` (`what` is done,
+    // owner or next), declared on first use; emitStaticInitFns defines them.
+    public static pointer staticState(const CodeGenModule cgm, const SemaClassType cls, const string what,
+            const pointer ty) {
+        LLVM llvm = cgm.getCg().getLLVM()
+        string name = str.concat(structName(cls), str.concat(".staticinit.", what))
+        pointer g
+        llvm.getNamedGlobal(cgm.getModule(), name, g)
+        if g == 0 {
+            llvm.addGlobal(cgm.getModule(), ty, name, g)
+        }
+        return g
+    }
+
+    // lazyStaticIndex — the ordinal of `a` among the lazy static fields `cls`
+    // declares, -1 when it is not one.
+    public static int lazyStaticIndex(const SemaClassType cls, const SemaClassAttribute a) {
+        List<SemaClassAttribute> own = cls.getAttributeList()
+        int k = 0
+        int i = 0
+        while i < own.size() {
+            SemaClassAttribute o = own.get(i)
+            if o.isLazyStatic() {
+                if str.equals(o.getName(), a.getName()) {
+                    return k
+                }
+                k = k + 1
+            }
+            i = i + 1
+        }
+        return 0 - 1
+    }
+
+    public static bool hasLazyStatics(const SemaClassType cls) {
+        List<SemaClassAttribute> own = cls.getAttributeList()
+        int i = 0
+        while i < own.size() {
+            SemaClassAttribute o = own.get(i)
+            if o.isLazyStatic() {
+                return true
+            }
+            i = i + 1
+        }
+        return false
+    }
+
+    // emitStaticGuard — before an access to static field `a` (`addr`: its
+    // address is taken, for a store): run the lazy initializers of its class
+    // when they have not all run.
+    public static void emitStaticGuard(const CodeGenExpr cge, const SemaClassAttribute a, const bool addr) {
+        if a.isLazyStatic() == false {
+            return
+        }
+        SemaClassType cls = a.getClass()
+        int k = lazyStaticIndex(cls, a)
+        if k < 0 {
+            return
+        }
+        if str.equals(cge.getStaticInitOf(), structName(cls)) {
+            int cur = cge.getStaticInitAt()
+            if k < cur {
+                return
+            }
+            if k == cur && addr {
+                return
+            }
+        }
+        CodeGenModule cgm = cge.getCgm()
+        CodeGenLLVM cg = cgm.getCg()
+        LLVM llvm = cge.getLLVM()
+        pointer b = cge.getBuilder()
+        pointer i8Ty
+        llvm.int8TypeInContext(cgm.getCtx(), i8Ty)
+        pointer i32Ty
+        llvm.int32TypeInContext(cgm.getCtx(), i32Ty)
+        pointer doneG = staticState(cgm, cls, "done", i8Ty)
+        pointer d
+        llvm.buildLoad2(b, i8Ty, doneG, "sinit.done", d)
+        llvm.setOrdering(d, 7)
+        pointer zero8
+        llvm.constInt(i8Ty, 0, false, zero8)
+        pointer isDone
+        llvm.buildICmp(b, 33, d, zero8, "sinit.isdone", isDone)     // NE
+        pointer runBB = cge.newBlock("sinit.run")
+        pointer okBB = cge.newBlock("sinit.ok")
+        pointer cbr
+        llvm.buildCondBr(b, isDone, okBB, runBB, cbr)
+        cge.position(runBB)
+        pointer kV
+        llvm.constInt(i32Ty, k, false, kV)
+        List<pointer> args = new List<pointer>()
+        args.add(cge.getErrPtr())
+        args.add(kV)
+        pointer cv
+        cg.buildCallN(b, staticInitFnType(cgm), staticInitFn(cgm, cls), args, "", cv)
+        CodeGenError.propagate(cge)
+        cge.br(okBB)
+        cge.position(okBB)
+    }
+
+    // emitStaticInitFns — define the state, the body and the entry of `cls`.
+    // Emitted before any body, so no debug location is current.
+    public static void emitStaticInitFns(const CodeGenModule cgm, const SemaClassType cls) {
+        if cls.getLlvmStructType() == 0 {
+            return
+        }
+        CodeGenLLVM cg = cgm.getCg()
+        LLVM llvm = cg.getLLVM()
+        pointer b = cgm.getBuilder()
+        pointer ctx = cgm.getCtx()
+        pointer ptrTy = cgm.getTypes().ptrType()
+        pointer voidTy
+        llvm.voidTypeInContext(ctx, voidTy)
+        pointer i8Ty
+        llvm.int8TypeInContext(ctx, i8Ty)
+        pointer i32Ty
+        llvm.int32TypeInContext(ctx, i32Ty)
+        pointer i64Ty
+        llvm.int64TypeInContext(ctx, i64Ty)
+        pointer zero8
+        llvm.constInt(i8Ty, 0, false, zero8)
+        pointer one8
+        llvm.constInt(i8Ty, 1, false, one8)
+        pointer zero32
+        llvm.constInt(i32Ty, 0, false, zero32)
+        pointer nullP
+        llvm.constPointerNull(ptrTy, nullP)
+
+        pointer doneG = staticState(cgm, cls, "done", i8Ty)
+        llvm.setInitializer(doneG, zero8)
+        pointer ownerG = staticState(cgm, cls, "owner", ptrTy)
+        llvm.setInitializer(ownerG, nullP)
+        pointer nextG = staticState(cgm, cls, "next", i32Ty)
+        llvm.setInitializer(nextG, zero32)
+
+        // the body: each initializer from `next` on, stored like the assignment
+        // `f = init`; a failure returns with `next` on the one that failed
+        string qual = str.concat(SemaBuilder.classSymbolNs(cls), str.concat(".", className(cls)))
+        List<pointer> bps = new List<pointer>()
+        bps.add(ptrTy)
+        pointer bodyTy
+        cg.functionTypeN(voidTy, bps, false, bodyTy)
+        pointer bodyFn
+        llvm.addFunction(cgm.getModule(), str.concat("staticinit.body.", qual), bodyTy, bodyFn)
+        llvm.setLinkage(bodyFn, 8)
+        pointer bentry
+        llvm.appendBasicBlockInContext(ctx, bodyFn, "entry", bentry)
+        llvm.positionBuilderAtEnd(b, bentry)
+        CodeGenExpr cge = new CodeGenExpr(cgm)
+        pointer berr
+        llvm.getParam(bodyFn, 0, berr)
+        cge.setErrPtr(berr)
+        pointer leSlot
+        llvm.buildAlloca(b, i32Ty, "lasterr", leSlot)
+        llvm.buildStore(b, zero32, leSlot)
+        cge.setLastErrPtr(leSlot)
+        cge.setStaticInitOf(structName(cls))
+        List<SemaClassAttribute> own = cls.getAttributeList()
+        int k = 0
+        int i = 0
+        while i < own.size() {
+            SemaClassAttribute a = own.get(i)
+            if a.isLazyStatic() {
+                SemaExpr init = a.getInitExpr()
+                if init != null && cge.isTerminated() == false {
+                    cge.setStaticInitAt(k)
+                    pointer nx
+                    llvm.buildLoad2(b, i32Ty, nextG, "sinit.next", nx)
+                    pointer kV
+                    llvm.constInt(i32Ty, k, false, kV)
+                    pointer todo
+                    llvm.buildICmp(b, 41, nx, kV, "sinit.todo", todo)       // SLE
+                    pointer runBB = cge.newBlock("sinit.field")
+                    pointer nextBB = cge.newBlock("sinit.after")
+                    pointer cbr
+                    llvm.buildCondBr(b, todo, runBB, nextBB, cbr)
+                    cge.position(runBB)
+                    SemaBinary asg = new SemaBinary(null, a, init, a.getType())
+                    CodeGenExprOps.assign(cge, asg)
+                    delete asg
+                    if cge.isTerminated() == false {
+                        pointer k1
+                        llvm.constInt(i32Ty, k + 1, false, k1)
+                        llvm.buildStore(b, k1, nextG)
+                        cge.br(nextBB)
+                    }
+                    cge.position(nextBB)
+                }
+                k = k + 1
+            }
+            i = i + 1
+        }
+        if cge.isTerminated() == false {
+            pointer bret
+            llvm.buildRetVoid(b, bret)
+        }
+
+        // the entry. Weak, like fieldinit: a generic specialization is emitted by
+        // every object that uses it.
+        pointer fn = staticInitFn(cgm, cls)
+        llvm.setLinkage(fn, 3)
+        cgm.setWeakComdat(fn, staticInitName(cls))
+        pointer entryBB
+        llvm.appendBasicBlockInContext(ctx, fn, "entry", entryBB)
+        pointer tryBB
+        llvm.appendBasicBlockInContext(ctx, fn, "take", tryBB)
+        pointer busyBB
+        llvm.appendBasicBlockInContext(ctx, fn, "busy", busyBB)
+        pointer againBB
+        llvm.appendBasicBlockInContext(ctx, fn, "again", againBB)
+        pointer cycleBB
+        llvm.appendBasicBlockInContext(ctx, fn, "cycle", cycleBB)
+        pointer waitBB
+        llvm.appendBasicBlockInContext(ctx, fn, "wait", waitBB)
+        pointer heldBB
+        llvm.appendBasicBlockInContext(ctx, fn, "held", heldBB)
+        pointer runFnBB
+        llvm.appendBasicBlockInContext(ctx, fn, "run", runFnBB)
+        pointer markBB
+        llvm.appendBasicBlockInContext(ctx, fn, "done", markBB)
+        pointer leaveBB
+        llvm.appendBasicBlockInContext(ctx, fn, "leave", leaveBB)
+        pointer retBB
+        llvm.appendBasicBlockInContext(ctx, fn, "ret", retBB)
+        pointer errP
+        llvm.getParam(fn, 0, errP)
+        pointer kP
+        llvm.getParam(fn, 1, kP)
+        pointer me = cgm.getTestCtxPtr()
+        pointer t0
+        llvm.positionBuilderAtEnd(b, entryBB)
+        llvm.buildBr(b, tryBB, t0)
+
+        // take: owner null -> me
+        llvm.positionBuilderAtEnd(b, tryBB)
+        pointer pair
+        llvm.buildAtomicCmpXchg(b, ownerG, nullP, me, 7, pair)
+        pointer old
+        llvm.buildExtractValue(b, pair, 0, "sinit.old", old)
+        pointer took
+        llvm.buildExtractValue(b, pair, 1, "sinit.took", took)
+        pointer t1
+        llvm.buildCondBr(b, took, heldBB, busyBB, t1)
+
+        // busy: this thread (it came back in), or another one
+        llvm.positionBuilderAtEnd(b, busyBB)
+        pointer mine
+        llvm.buildICmp(b, 32, old, me, "sinit.mine", mine)          // EQ
+        pointer t2
+        llvm.buildCondBr(b, mine, againBB, waitBB, t2)
+
+        llvm.positionBuilderAtEnd(b, againBB)
+        pointer nx2
+        llvm.buildLoad2(b, i32Ty, nextG, "sinit.next", nx2)
+        pointer ready
+        llvm.buildICmp(b, 40, kP, nx2, "sinit.ready", ready)        // SLT
+        pointer t3
+        llvm.buildCondBr(b, ready, retBB, cycleBB, t3)
+
+        llvm.positionBuilderAtEnd(b, cycleBB)
+        CodeGenExpr ecge = new CodeGenExpr(cgm)
+        ecge.setErrPtr(errP)
+        CodeGenError.failWithCode(ecge, staticCycleCode(), str.concat("static initialization cycle: ", qual))
+
+        llvm.positionBuilderAtEnd(b, waitBB)
+        pointer zero64
+        llvm.constInt(i64Ty, 0, false, zero64)
+        pointer nap
+        llvm.constInt(i64Ty, 50000, false, nap)
+        List<pointer> slTys = new List<pointer>()
+        slTys.add(i64Ty)
+        slTys.add(i64Ty)
+        List<pointer> slArgs = new List<pointer>()
+        slArgs.add(zero64)
+        slArgs.add(nap)
+        cgm.callVoidRt("time_sleep", slTys, slArgs)
+        pointer t4
+        llvm.buildBr(b, tryBB, t4)
+
+        // held: another thread may have finished while this one waited
+        llvm.positionBuilderAtEnd(b, heldBB)
+        pointer d
+        llvm.buildLoad2(b, i8Ty, doneG, "sinit.done", d)
+        pointer isDone
+        llvm.buildICmp(b, 33, d, zero8, "sinit.isdone", isDone)     // NE
+        pointer t5
+        llvm.buildCondBr(b, isDone, leaveBB, runFnBB, t5)
+
+        llvm.positionBuilderAtEnd(b, runFnBB)
+        if hasObjectStatics(cls) {
+            emitStaticRootsCall(cgm, cls)
+        }
+        List<pointer> bargs = new List<pointer>()
+        bargs.add(errP)
+        pointer bcv
+        cg.buildCallN(b, bodyTy, bodyFn, bargs, "", bcv)
+        pointer codeP
+        llvm.buildStructGEP2(b, cgm.getErrorTy(), errP, 0, "ecode", codeP)
+        pointer code
+        llvm.buildLoad2(b, i32Ty, codeP, "sinit.code", code)
+        pointer clean
+        llvm.buildICmp(b, 32, code, zero32, "sinit.clean", clean)   // EQ
+        pointer t6
+        llvm.buildCondBr(b, clean, markBB, leaveBB, t6)
+
+        llvm.positionBuilderAtEnd(b, markBB)
+        pointer oldDone
+        llvm.buildAtomicRMW(b, 0, doneG, one8, 7, oldDone)          // xchg
+        pointer t7
+        llvm.buildBr(b, leaveBB, t7)
+
+        llvm.positionBuilderAtEnd(b, leaveBB)
+        pointer oldOwner
+        llvm.buildAtomicRMW(b, 0, ownerG, nullP, 7, oldOwner)       // xchg
+        pointer t8
+        llvm.buildBr(b, retBB, t8)
+
+        llvm.positionBuilderAtEnd(b, retBB)
+        pointer rv
+        llvm.buildRetVoid(b, rv)
+    }
+
+    // ── what the static fields hold (fly-lang/fly#256) ────────────────────────
+    //
+    // An object a static field refers to lives to the end of the program: the
+    // object heap does not count it as "not deleted" (ObjHeap.fly, the static
+    // fields). An object that stores into such a field registers the class once
+    // (`staticroots.<ns>.<T>`, internal to the object): a node { next, mark
+    // routine } whose routine hands the heap every static field of the class
+    // that refers to an object. Weak fields observe, they do not count.
+
+    public static bool holdsObject(const SemaClassAttribute a) {
+        if a.isStatic() == false || a.isWeakRef() {
+            return false
+        }
+        SemaType t = a.getType()
+        if t == null {
+            return false
+        }
+        SemaClassType c = t.asClass()
+        if c == null {
+            return false
+        }
+        return c.getClassKind() != SemaClassKind.STRUCT
+    }
+
+    public static bool hasObjectStatics(const SemaClassType cls) {
+        List<SemaClassAttribute> own = cls.getAttributeList()
+        int i = 0
+        while i < own.size() {
+            if holdsObject(own.get(i)) {
+                return true
+            }
+            i = i + 1
+        }
+        return false
+    }
+
+    // staticRootsFlag — `<ns>.<T>.staticroots.on` (i8, internal): 1 once this
+    // object registered the class.
+    public static pointer staticRootsFlag(const CodeGenModule cgm, const SemaClassType cls) {
+        LLVM llvm = cgm.getCg().getLLVM()
+        string name = str.concat(structName(cls), ".staticroots.on")
+        pointer g
+        llvm.getNamedGlobal(cgm.getModule(), name, g)
+        if g == 0 {
+            pointer i8Ty
+            llvm.int8TypeInContext(cgm.getCtx(), i8Ty)
+            llvm.addGlobal(cgm.getModule(), i8Ty, name, g)
+            pointer zero8
+            llvm.constInt(i8Ty, 0, false, zero8)
+            llvm.setInitializer(g, zero8)
+            llvm.setLinkage(g, 8)
+        }
+        return g
+    }
+
+    // staticRootsFn — `staticroots.<ns>.<T>()`: register the class with the
+    // object heap, once. Built on first use, away from the caller's block.
+    public static pointer staticRootsFn(const CodeGenModule cgm, const SemaClassType cls) {
+        CodeGenLLVM cg = cgm.getCg()
+        LLVM llvm = cg.getLLVM()
+        string qual = str.concat(SemaBuilder.classSymbolNs(cls), str.concat(".", className(cls)))
+        string name = str.concat("staticroots.", qual)
+        pointer fn
+        llvm.getNamedFunction(cgm.getModule(), name, fn)
+        if fn != 0 {
+            return fn
+        }
+        if cls.getLlvmStructType() == 0 {
+            declareStruct(cgm, cls)
+        }
+        pointer b = cgm.getBuilder()
+        pointer ctx = cgm.getCtx()
+        pointer ptrTy = cgm.getTypes().ptrType()
+        pointer voidTy
+        llvm.voidTypeInContext(ctx, voidTy)
+        pointer i8Ty
+        llvm.int8TypeInContext(ctx, i8Ty)
+        List<pointer> none = new List<pointer>()
+        pointer fty
+        cg.functionTypeN(voidTy, none, false, fty)
+        llvm.addFunction(cgm.getModule(), name, fty, fn)
+        llvm.setLinkage(fn, 8)
+        pointer markFn
+        llvm.addFunction(cgm.getModule(), str.concat("staticmark.", qual), fty, markFn)
+        llvm.setLinkage(markFn, 8)
+        pointer flagG = staticRootsFlag(cgm, cls)
+
+        pointer savedLoc = cgm.helperEnter()
+        pointer callerBB = cgm.helperCaller()
+
+        // the mark routine
+        pointer mentry
+        llvm.appendBasicBlockInContext(ctx, markFn, "entry", mentry)
+        llvm.positionBuilderAtEnd(b, mentry)
+        List<SemaClassAttribute> own = cls.getAttributeList()
+        int i = 0
+        while i < own.size() {
+            SemaClassAttribute a = own.get(i)
+            if holdsObject(a) {
+                pointer fv
+                llvm.buildLoad2(b, ptrTy, a.getLlvmAlloca(), "markv", fv)
+                List<pointer> tys = new List<pointer>()
+                tys.add(ptrTy)
+                List<pointer> args = new List<pointer>()
+                args.add(fv)
+                cgm.callVoidRt("obj_mark_child", tys, args)
+            }
+            i = i + 1
+        }
+        pointer mret
+        llvm.buildRetVoid(b, mret)
+
+        // the node, and its registration
+        pointer nullP
+        llvm.constPointerNull(ptrTy, nullP)
+        List<pointer> nodeVals = new List<pointer>()
+        nodeVals.add(nullP)
+        nodeVals.add(markFn)
+        pointer nodeInit
+        cg.constArrayN(ptrTy, nodeVals, nodeInit)
+        pointer nodeTy
+        llvm.arrayType(ptrTy, 2, nodeTy)
+        pointer nodeG
+        llvm.addGlobal(cgm.getModule(), nodeTy, str.concat(structName(cls), ".staticroots"), nodeG)
+        llvm.setInitializer(nodeG, nodeInit)
+        llvm.setLinkage(nodeG, 8)
+
+        pointer entryBB
+        llvm.appendBasicBlockInContext(ctx, fn, "entry", entryBB)
+        pointer addBB
+        llvm.appendBasicBlockInContext(ctx, fn, "add", addBB)
+        pointer endBB
+        llvm.appendBasicBlockInContext(ctx, fn, "end", endBB)
+        llvm.positionBuilderAtEnd(b, entryBB)
+        pointer one8
+        llvm.constInt(i8Ty, 1, false, one8)
+        pointer zero8
+        llvm.constInt(i8Ty, 0, false, zero8)
+        pointer was
+        llvm.buildAtomicRMW(b, 0, flagG, one8, 7, was)              // xchg
+        pointer first
+        llvm.buildICmp(b, 32, was, zero8, "first", first)           // EQ
+        pointer t0
+        llvm.buildCondBr(b, first, addBB, endBB, t0)
+        llvm.positionBuilderAtEnd(b, addBB)
+        List<pointer> aTys = new List<pointer>()
+        aTys.add(ptrTy)
+        List<pointer> aArgs = new List<pointer>()
+        aArgs.add(nodeG)
+        cgm.callVoidRt("obj_static_add", aTys, aArgs)
+        pointer t1
+        llvm.buildBr(b, endBB, t1)
+        llvm.positionBuilderAtEnd(b, endBB)
+        pointer rv
+        llvm.buildRetVoid(b, rv)
+
+        cgm.helperLeave(callerBB, savedLoc)
+        return fn
+    }
+
+    // emitStaticRootsCall — call the registration of `cls` at the builder's
+    // position (the routine checks its own flag).
+    public static void emitStaticRootsCall(const CodeGenModule cgm, const SemaClassType cls) {
+        CodeGenLLVM cg = cgm.getCg()
+        LLVM llvm = cg.getLLVM()
+        pointer fn = staticRootsFn(cgm, cls)
+        pointer voidTy
+        llvm.voidTypeInContext(cgm.getCtx(), voidTy)
+        List<pointer> none = new List<pointer>()
+        pointer fty
+        cg.functionTypeN(voidTy, none, false, fty)
+        pointer cv
+        cg.buildCallN(cgm.getBuilder(), fty, fn, none, "", cv)
+    }
+
+    // emitStaticRoots — before a store into a static field of `cls` that refers
+    // to an object: register the class when this object has not yet.
+    public static void emitStaticRoots(const CodeGenExpr cge, const SemaClassType cls) {
+        CodeGenModule cgm = cge.getCgm()
+        LLVM llvm = cge.getLLVM()
+        pointer b = cge.getBuilder()
+        pointer i8Ty
+        llvm.int8TypeInContext(cgm.getCtx(), i8Ty)
+        pointer flagG = staticRootsFlag(cgm, cls)
+        pointer on
+        llvm.buildLoad2(b, i8Ty, flagG, "sroots.on", on)
+        pointer zero8
+        llvm.constInt(i8Ty, 0, false, zero8)
+        pointer isOn
+        llvm.buildICmp(b, 33, on, zero8, "sroots.ison", isOn)       // NE
+        pointer regBB = cge.newBlock("sroots.reg")
+        pointer okBB = cge.newBlock("sroots.ok")
+        pointer cbr
+        llvm.buildCondBr(b, isOn, okBB, regBB, cbr)
+        cge.position(regBB)
+        emitStaticRootsCall(cgm, cls)
+        cge.br(okBB)
+        cge.position(okBB)
+    }
+
+    // staticFieldAddr — the variable of static field `a`, after what an access
+    // to it needs first: the lazy initializers of its class, and (`addr`: a
+    // store) the registration of a class whose static fields refer to objects.
+    public static pointer staticFieldAddr(const CodeGenExpr cge, const SemaClassAttribute a, const bool addr) {
+        SemaClassType scls = a.getClass()
+        if scls.getLlvmStructType() == 0 {
+            declareStruct(cge.getCgm(), scls)
+        }
+        emitStaticGuard(cge, a, addr)
+        if addr && holdsObject(a) {
+            emitStaticRoots(cge, scls)
+        }
+        return a.getLlvmAlloca()
     }
 
     // buildVTable — emit `@vtable.<ns>.<Class> = constant [N x ptr] [null, m0, …]`.
@@ -1525,11 +2131,7 @@ public class CodeGenClass {
         // llvmAlloca). addr mode hands out the global pointer for assignment.
         SemaClassAttribute sattr = node.getStaticAttr()
         if sattr != null {
-            SemaClassType scls = sattr.getClass()
-            if scls.getLlvmStructType() == 0 {
-                declareStruct(cge.getCgm(), scls)
-            }
-            pointer g = sattr.getLlvmAlloca()
+            pointer g = staticFieldAddr(cge, sattr, addr)
             if addr {
                 node.setLlvmValue(g)
             } else {

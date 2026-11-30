@@ -1,0 +1,25 @@
+namespace probe.statics.shop
+
+import probe.statics.ledger.Ledger
+import probe.statics.ledger.North
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Shop — the other module of StaticInitSuite (fly-lang/fly#256): its static
+// initializer uses the static fields of probe.statics.ledger, which are
+// initialized then, whichever module the program touched first.
+// ─────────────────────────────────────────────────────────────────────────────
+
+public class Shop {
+
+    public static int id = Shop.register()
+
+    public static int register() {
+        Ledger.add("shop")
+        return Ledger.count()
+    }
+}
+
+public class South {
+
+    public static int b = North.a + 1
+}

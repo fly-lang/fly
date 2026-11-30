@@ -1,0 +1,23 @@
+// An initializer that reads a static field of its class whose own initializer
+// has not run yet fails (fly-lang/fly#256): here through the other class, which
+// reads it back. No field is ever read before its initializer ran.
+namespace probe.heap
+
+import fly.os.io
+import fly.str
+
+public class Ping {
+
+    public static int a = Pong.b + 1
+}
+
+public class Pong {
+
+    public static int b = Ping.a + 1
+}
+
+void main() {
+    io.printLn("start")
+    io.printLn(str.convert(Ping.a))
+    io.printLn("not reached")
+}

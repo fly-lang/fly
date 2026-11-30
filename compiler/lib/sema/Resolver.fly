@@ -115,10 +115,19 @@ public class Resolver : ASTVisitor {
     bool thisWatch
     List<ASTIdentifier> thisValues
 
+    // Field initializers wait until every class has its members: an initializer
+    // may call a method declared after it, in its own class or in another
+    // (fly-lang/fly#256). While `deferInits` is on (the member pass of Resolve)
+    // ResolverClass.attribute queues the field here.
+    bool deferInits
+    List<SemaClassAttribute> pendingInits
+
     public Resolver(const Registry reg, const bool testMode) {
         this.reg = reg
         this.testMode = testMode
         this.inBodies = false
+        this.deferInits = false
+        this.pendingInits = new List<SemaClassAttribute>()
         ResolverRun.last = ResolverRun.last + 1
         this.run = ResolverRun.last
         this.currentModuleIsHeader = false
@@ -140,6 +149,13 @@ public class Resolver : ASTVisitor {
         this.seenSigs = new Map<string, List<SemaFunctionBase>>()
         this.thisWatch = false
         this.thisValues = new List<ASTIdentifier>()
+    }
+
+    public bool isDeferringInits() {
+        return this.deferInits
+    }
+    public void addPendingInit(const SemaClassAttribute attr) {
+        this.pendingInits.add(attr)
     }
 
     public bool getThisWatch() {
@@ -975,12 +991,25 @@ public class Resolver : ASTVisitor {
             fi = fi + 1
         }
 
+        this.deferInits = true
         List<SemaClassType> classes = this.reg.getClasses()
         int ci = 0
         while ci < classes.size() {
             SemaClassType cls = classes.get(ci)
             ResolverClass.resolveClassType(this, cls)
             ci = ci + 1
+        }
+        this.deferInits = false
+
+        // the field initializers, now that every class has its members; one may
+        // have been resolved already by an initializer that names its field
+        int pi = 0
+        while pi < this.pendingInits.size() {
+            SemaClassAttribute pa = this.pendingInits.get(pi)
+            if pa.isInitPending() {
+                ResolverClass.resolveInitIsolated(this, pa)
+            }
+            pi = pi + 1
         }
 
         // A specialization first used in a body queues ITS bodies onto this same

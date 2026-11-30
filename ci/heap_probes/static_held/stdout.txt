@@ -1,0 +1,7 @@
+held by nothing
+made by an initializer
+main done
+stored by the code
+held by nothing
+made by an initializer
+its part

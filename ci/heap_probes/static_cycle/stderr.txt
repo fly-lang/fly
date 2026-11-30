@@ -1,0 +1,1 @@
+error 2990: static initialization cycle: probe.heap.Ping

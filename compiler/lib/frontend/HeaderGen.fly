@@ -1237,9 +1237,16 @@ public class HeaderGen {
                         // the type calls the archive's fieldinit routine
                         // (fly-lang/fly#243). An archive whose header says nothing
                         // (one built by an older release) is never called.
+                        // A static field is marked only when its initializer
+                        // is not a constant: the archive's staticinit routine
+                        // runs on the first use of such a field
+                        // (fly-lang/fly#256); a constant one is the value the
+                        // archive's variable starts at.
                         if v.getExpr() != null {
                             if HeaderGen.hasModifier(v.getModifiers(), ASTModifierKind.MOD_STATIC) == false {
                                 h = str.concat(h, " = 0  // set by the archive's field initializer")
+                            } elsif v.isLazyInit() {
+                                h = str.concat(h, " = 0  // set by the archive's static initializer")
                             }
                         }
                         h = str.concat(h, lf)
