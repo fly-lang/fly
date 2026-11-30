@@ -1,8 +1,7 @@
 namespace fly.compiler.sema
 
 // ─────────────────────────────────────────────────────────────────────────────
-// SemaKind — the discriminator for every semantic node (SemaNode.kind), a native
-// Fly `enum` mirroring the C++ `enum class SemaKind` in include/Sema/SemaNode.h.
+// SemaKind — the discriminator for every semantic node (SemaNode.kind).
 // One value per resolved Sema node category: namespaces/imports, the type
 // hierarchy, variables, expressions, top-level functions/methods, enum values,
 // and statements.

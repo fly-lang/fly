@@ -3,18 +3,15 @@ import fly.compiler.basic.*
 import fly.str
 
 // ─────────────────────────────────────────────────────────────────────────────
-// OperatorPrecedence — precedence levels for binary/ternary operators, ported
-// from compiler/Basic/OperatorPrecedence.cpp. Low numbers bind more weakly than
-// high numbers.
+// OperatorPrecedence — precedence levels for binary/ternary operators. Low
+// numbers bind more weakly than high numbers.
 //
-// Divergence from the C++ original: getBinOpPrecedence there switches on the
-// tok::TokenKind punctuator enum, which the self-host lexer does not yet model
-// (punctuators are lexed as TOK_PUNCT carrying their text). So this version is
-// keyed on the operator spelling instead. The C++ template-only cases for `>`
-// and `>>` (GreaterThanIsOperator / CPlusPlus11) are dropped — not applicable.
+// getBinOpPrecedence is keyed on the operator spelling: the Lexer emits every
+// punctuator as TokenKind.PUNCT carrying its text. `>` and `>>` are always
+// operators here (relational and shift).
 // ─────────────────────────────────────────────────────────────────────────────
 
-// Precedence levels — ordinals match the C++ prec::Level values (0..15).
+// Precedence levels, from the weakest to the strongest (ordinals 0..15).
 public enum Prec {
     UNKNOWN,
     COMMA,

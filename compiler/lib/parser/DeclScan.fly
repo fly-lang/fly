@@ -4,9 +4,8 @@ import fly.str
 import fly.llvm
 
 // ─────────────────────────────────────────────────────────────────────────────
-// DeclScan — byte-level scan of a source buffer for its TOP-LEVEL declarations,
-// the self-host mirror of the reference Frontend.cpp::ScanTopLevelDecls. The
-// directory-mode Driver runs it over EVERY source under the root, so it is a
+// DeclScan — byte-level scan of a source buffer for its TOP-LEVEL declarations.
+// The directory-mode Driver runs it over EVERY source under the root, so it is a
 // raw byte scanner working on the string's pointer (fly.llvm.strGetPtr): no
 // Parser/Lexer objects, no per-token allocations — it allocates nothing but the
 // suite names it returns.

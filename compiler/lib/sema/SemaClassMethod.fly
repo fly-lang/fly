@@ -9,7 +9,8 @@ import fly.compiler.sema.SemaVisibilityKind
 import fly.compiler.ast.ASTMethod
 import fly.compiler.sema.SymbolTable
 
-// SemaClassMethod — a resolved class method or constructor. 1:1 with C++.
+// SemaClassMethod — a resolved class method or constructor: its class, the
+// `this` instance, visibility, modifiers and the method it overrides.
 // Field names avoid the Fly modifier keywords (static/final/abstract) — they are
 // suffixed Flag.
 public class SemaClassMethod : SemaFunctionBase {

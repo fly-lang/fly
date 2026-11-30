@@ -8,8 +8,8 @@ import fly.os.io
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Cache — the ~/.fly/cache/<host>/<owner>/<repo>/<rev40>/ store.
-// Port of the reference C++ package manager fetcher/Cache.{h,cpp}. parse_url is hand-rolled (no
-// std::regex): it splits a git URL into host/owner/repo for the directory layout.
+// parseUrl is hand-rolled (no regular expressions): it splits a git URL into
+// host/owner/repo for the directory layout.
 // ─────────────────────────────────────────────────────────────────────────────
 
 // The host/owner/repo triple of a git URL (Fly has no tuples).
@@ -34,7 +34,7 @@ public class UrlParts {
 }
 
 // parseUrl — split a git URL into host/owner/repo. Handles https://, http://,
-// git:// and git@host:owner/repo, strips a trailing .git (Cache.cpp:26-56).
+// git:// and git@host:owner/repo, strips a trailing .git.
 public UrlParts parseUrl(const string gitUrl) {
     string url = gitUrl
     // git@host:owner/repo → host/owner/repo

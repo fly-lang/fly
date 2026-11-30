@@ -21,10 +21,9 @@ import fly.lsp
 
 // ─────────────────────────────────────────────────────────────────────────────
 // LspAnalyzerSuite — coverage of tools/lsp/lib/LspAnalyzer.fly and, through it,
-// LspNav.fly. Port of the reference's LspAnalyzerTest.cpp + LspDocHighlightTest,
-// extended: the reference could only test the BEFORE-COMPILE behaviour (its
-// analyzer needs a full Driver), while this one compiles a real file on disk and
-// then asserts on real navigation results.
+// LspNav.fly. It covers the BEFORE-COMPILE behaviour (queries on a fresh
+// analyzer), then compiles a real file on disk and asserts on real navigation
+// results.
 //
 // The fixture is written once, in FIXTURE_LINES order, and every position in the
 // assertions is expressed in 1-BASED COMPILER coordinates — the same convention
@@ -340,9 +339,8 @@ suite LspAnalyzerSuite {
     // ── before any compile ───────────────────────────────────────────────────
     void beforeCompileTest() {
         case "every query on a fresh analyzer answers empty, never garbage": {
-            // The reference's whole analyzer test file is this contract: an
-            // editor asks before the first didOpen, and must get nothing rather
-            // than a read of uninitialised state.
+            // The contract: an editor asks before the first didOpen, and must
+            // get nothing rather than a read of uninitialised state.
             LspAnalyzer a = new unique LspAnalyzer()
             LspTarget t = a.findTargetAt(1, 1)
             assert.assertEqI(t.kind, 0, 101)
@@ -762,8 +760,8 @@ suite LspAnalyzerSuite {
             fs.dirDeleteAll(navFixtureDir())
         }
         case "typeDefinition of a builtin-typed variable answers nothing": {
-            // int has no declaration site; reference parity is to say so rather
-            // than invent one.
+            // int has no declaration site; the analyzer says so rather than
+            // invent one.
             LspAnalyzer a = compiled()
             assert.assertFalse(a.typeDefinitionOf(a.findTargetAt(8, 9)).ok, 1015)
             fs.dirDeleteAll(navFixtureDir())

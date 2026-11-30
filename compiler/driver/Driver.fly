@@ -39,27 +39,27 @@ int runDriver() {
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
-// Driver — CLI front of the self-host compiler, a 1:1 port of the core of
-// fly/compiler/Driver/Driver.cpp (option parsing + Execute orchestration). Reads
+// Driver — CLI front of the self-host compiler: option parsing and the
+// orchestration of a compile. Reads
 // the command line, loads the input `.fly`, and runs the Frontend, returning a
 // process exit code. The DEFAULT action links an executable (Frontend emits a
 // temp object → ToolChain drives ld.lld).
 //
-// Options follow the reference THREE-AXIS model — see the block in run():
+// Options follow a THREE-AXIS model — see the block in run():
 //   FORMAT  --emit-ll | --emit-bc | --emit-as/-S | (default: object)
 //   STAGE   --no-output | -c | (default: link)
 //   SHAPE   --lib/--lib-static | --lib-dyn/--lib-dynamic
 //
 //   fly [--src-dir <dir>] [-o out] [--emit-ll|--emit-as] [-c|--no-output] [options]
 //
-// DIRECTORY MODE (mirror of the reference): there are NO positional source
+// DIRECTORY MODE: there are NO positional source
 // files — the inputs are discovered from the source root. See discoverInputs.
 // ─────────────────────────────────────────────────────────────────────────────
 
 // discoverySkipsDir — directories the source walks NEVER descend into (B009):
 // hidden dot-dirs (.git, .fly, .claude, …) and `build` (stage outputs carry
-// copied .fly sources). Shared by the driver discovery walk and the frontend
-// dependency walk; the reference mirrors the same rule.
+// copied .fly sources). The driver discovery walk calls it; the frontend
+// dependency walk (Frontend.fly) applies the same rule.
 public bool discoverySkipsDir(const string entry) {
     if str.isEmpty(entry) {
         return false
@@ -160,7 +160,7 @@ public class Driver {
         string rpaths = ";"             // ";dir;" --rpath run-time search paths
         string libInputs = ";"          // ";lib1.a;lib2.a;" — package archives from the -L dir
         string srcInputs = ";"          // ";a.fly;b.fly;" — the DISCOVERED .fly inputs
-        // ── Option model: three INDEPENDENT axes (ported from the reference) ─────────
+        // ── Option model: three INDEPENDENT axes ──────────────────────────────────────
         //   FORMAT  --emit-ll | --emit-bc | --emit-as/-S | (default: object)
         //   STAGE   --no-output (emit nothing) | -c (emit, don't link) | (default: link)
         //   SHAPE   --lib/--lib-static | --lib-dyn/--lib-dynamic — what the LINK produces
@@ -180,11 +180,11 @@ public class Driver {
         // --suite [Name] builds the suite exe AND runs it, fly exiting with the
         // run's code; --test [Method] filters to one test-method. Both take an
         // OPTIONAL value via the `=` form (`--suite=Name`, `--test=Method`) —
-        // clean for a hand-parser, matching the reference's "or use --suite=Name".
+        // clean for a hand-parser: a value is never a separate argument.
         bool suiteRun = false
         string suiteName = ""
         string testFilter = ""
-        // new option state mirroring fly/compiler/Driver/Driver.cpp::BuildOptions
+        // the state of the remaining options
         string codeModel = ""           // --mcmodel
         string threadModel = ""         // --mthread-model
         string statsFile = ""           // --stats-file
@@ -299,7 +299,7 @@ public class Driver {
                     return this.missingValue(a)
                 }
                 logFormat = this.argAt(args, i)
-                // mirror of the reference CLI11 IsMember({"txt","json"}) check
+                // only txt and json are log formats
                 if this.validLogFormat(logFormat) == false {
                     io.printErrLn(str.concat(str.concat("error: invalid --log-format '", logFormat),
                             "' (expected txt or json)"))
@@ -336,7 +336,7 @@ public class Driver {
                 // built on its own (fly-lang/fly#286): see Frontend.resolveSourceDeps.
                 entryFile = this.argAt(args, i)
             } elsif str.equals(a, "--working-dir") {
-                i = i + 1                 // value consumed; FileSystemOptions not ported
+                i = i + 1                 // value consumed and ignored: see the warning
                 if i >= n {
                     return this.missingValue(a)
                 }
@@ -494,9 +494,8 @@ public class Driver {
                 this.printVersion()
                 return 0
             } elsif str.startsWith(a, "-") {
-                // Reference parity (Driver.cpp remaining-args loop): an unknown
-                // option is a hard ERROR, not a warning — a typo must not be
-                // silently ignored.
+                // An unknown option is a hard ERROR, not a warning — a typo
+                // must not be silently ignored.
                 io.printErrLn(str.concat("error: unknown option: ", a))
                 io.printErrLn("Use 'fly --help' for a complete list of options.")
                 return 1
@@ -540,8 +539,7 @@ public class Driver {
                     return this.runPackage(args)
                 }
                 // No positional inputs exist: fly compiles a source DIRECTORY
-                // (--src-dir, default: current directory), never named files —
-                // mirror of the reference directory-mode CLI.
+                // (--src-dir, default: current directory), never named files.
                 io.printErrLn(str.concat(str.concat("error: unexpected argument '", a), "': fly compiles a source directory, use --src-dir <dir> (default: current directory)"))
                 return 1
             }
@@ -550,8 +548,7 @@ public class Driver {
 
         // ── Axis conflicts: diagnosed, never resolved by precedence ───────────
         // The rules live in axisError()/linkStepFor() so DriverCliSuite can test
-        // them directly (the reference tests the same rules through BuildOptions,
-        // which the self-host cannot drive in-process — see the suite's note).
+        // them directly, as functions of the parsed flags, without an argv.
         bool hasOutPath = str.isEmpty(outPath) == false
         int axisErr = this.axisError(createLibrary, isShared, emitFormat, compileOnly, noOutput, hasOutPath)
         if axisErr != 0 {
@@ -574,7 +571,7 @@ public class Driver {
         //   otherwise              → the single file declaring main() (its import
         //                            closure pulls the rest); >1 mains = error;
         //                            0 mains on a NON-linking build = whole dir.
-        // Mirror of the reference Frontend::DiscoverInputs.
+        // discoverInputs applies these rules.
         // --entry short-circuits all of it: the caller names the entry file, so
         // discovery never runs and the "multiple main() functions" error cannot
         // fire. That is what allows a SECOND executable to be built from a tree
@@ -604,8 +601,8 @@ public class Driver {
         input = segAt(discovered, 0)
 
         // Auto-discover the stdlib/runtime dir relative to the running compiler
-        // binary (<install>/bin/fly → <install>/lib), mirroring
-        // fly/compiler/Driver/Driver.cpp (StdLibDir + RuntimeLibDir). Resolves the
+        // binary (<install>/bin/fly → <install>/lib), for both the std sources
+        // (stdLibDir) and the archives (runtimeLibDir). Resolves the
         // real executable path (not argv[0]) via fly.os.env.exePath(), so a
         // bare-name PATH invocation still works. An explicit --runtime-lib-dir
         // takes precedence for the archives.
@@ -673,9 +670,9 @@ public class Driver {
             }
         }
 
-        // Build the CompilerInstance (the C++ Driver::Execute model): bundle the
-        // Frontend/CodeGen/Target options + the source buffer, then run the Frontend.
-        // Mirrors fly/compiler/Driver/Driver.cpp::BuildOptions option plumbing.
+        // Build the CompilerInstance: bundle the Frontend/CodeGen/Target options +
+        // the source buffer, then run the Frontend. Every parsed option is copied
+        // into the options object that owns it.
         CodeGenOptions cgo = new CodeGenOptions()
         cgo.setRuntimeLibDir(runtimeLibDir)
         int nld = segCount(toolchainLibDirs)
@@ -767,10 +764,10 @@ public class Driver {
         fo.setNoWarnings(noWarn)
         fo.setWarningsAsErrors(warnErrors)
         fo.setDisabledWarnings(offWarnings)
-        // Create --out-dir when it is missing. The reference does; the self-host did
-        // not, so aiming --out-dir at a directory that did not exist yet failed late
-        // and opaquely with "object emission failed" — the WRITE was the problem, not
-        // the compile. dirCreateAll is a no-op when the directory already exists.
+        // Create --out-dir when it is missing: otherwise aiming --out-dir at a
+        // directory that does not exist yet fails late and opaquely with "object
+        // emission failed" — the WRITE being the problem, not the compile.
+        // dirCreateAll is a no-op when the directory already exists.
         if str.isEmpty(outDir) == false {
             fs.dirCreateAll(outDir, 493)
         }
@@ -826,8 +823,8 @@ public class Driver {
         // Library mode (--lib): compile every input into ONE merged object (written to
         // the -o path) AND emit a `.fly.h` per public module. The archive itself
         // (fly_*.a) is built by the ci script's `ar` over that object — the compiler
-        // produces object + headers, mirroring `fly/`'s Frontend GenerateHeader +
-        // Archiver split. Frontend.execute merges fo.inputFiles and, when
+        // produces object + headers, and archives nothing itself.
+        // Frontend.execute merges fo.inputFiles and, when
         // fo.getCreateHeader() is set, generates the headers after resolution.
         if createLibrary {
             fo.setBackendAction(1)                      // a library is built from an object, not linked
@@ -846,8 +843,8 @@ public class Driver {
         }
 
         // Link mode (default): the Frontend emits a temp object, then the ToolChain
-        // links it into an executable (or a .so/.dll for --lib-dyn) — mirrors
-        // Driver.cpp::Execute (Frontend emits objects → ToolChain.BuildOutput).
+        // links it into an executable (or a .so/.dll for --lib-dyn): see
+        // linkExecutable (ToolChain.BuildOutput).
         if linkStep {
             // External package archives to link: every .a/.lib at the top level of
             // each -L dir, in the order the dirs were given (positional archive
@@ -864,7 +861,7 @@ public class Driver {
             }
             int lrc = this.linkExecutable(ci, fe.getOutputFile(), libInputs)
             // --suite: after a clean link, RUN the suite binary and adopt its exit
-            // code as fly's own (reference Driver::Execute SuiteRun path). This is
+            // code as fly's own. This is
             // what lets a test script be just `fly Suite.fly --suite`.
             if suiteRun {
                 if lrc == 0 {
@@ -879,7 +876,7 @@ public class Driver {
     }
 
     // ── Input discovery (directory mode) ──────────────────────────────────────
-    // Mirror of the reference Frontend::DiscoverInputs — see the call site in
+    // discoverInputs — choose the inputs under `root`: see the call site in
     // run() for the selection rules. Returns the ";"-list of inputs, or "" after
     // reporting an error. Sets this.discStem when discovery knows a better output
     // stem than the entry file's (suite name / source-root name).
@@ -1297,8 +1294,8 @@ public class Driver {
     }
 
     // linkExecutable — construct a ToolChain from the CompilerInstance and link
-    // `objFile` into the FrontendOptions output (the C++ Driver::Execute
-    // ToolChain.BuildOutput path). Cleans up the intermediate object.
+    // `objFile` into the FrontendOptions output (ToolChain.BuildOutput).
+    // Cleans up the intermediate object.
     public int linkExecutable(const CompilerInstance ci, const string objFile, const string libInputs) {
         TargetOptions topts = ci.getTargetOptions()
         Triple tr = tripleParse(topts.getTriple())
@@ -1358,7 +1355,7 @@ public class Driver {
         return ".ll"
     }
 
-    // normalizeArg — reference Driver.cpp normaliseDashes: a single-dash LONG
+    // normalizeArg — the `--` spelling of an option token: a single-dash LONG
     // option (-debug, -emit-ll, -help, …) is accepted as its `--` spelling.
     // Excluded: true shorts (len ≤ 2) and the attached-value shorts -o -O -j -L -I
     // (-O2, -Lfoo must stay single-dash).
@@ -1394,7 +1391,7 @@ public class Driver {
         return str.concat("-", a)
     }
 
-    // validLogFormat — --log-format accepts txt|json only (reference IsMember).
+    // validLogFormat — --log-format accepts txt|json only.
     public bool validLogFormat(const string f) {
         return str.equals(f, "txt") || str.equals(f, "json")
     }
@@ -1437,7 +1434,7 @@ public class Driver {
         return acc
     }
 
-    // ── The three-axis option rules (reference Driver.cpp::BuildOptions) ─────────
+    // ── The three-axis option rules ──────────────────────────────────────────────
     // Kept as pure functions of the parsed flags: they are the single source of
     // truth for run(), and DriverCliSuite exercises them without an argv.
 
@@ -1640,9 +1637,9 @@ public class Driver {
     }
 
     // ── Package mode (Manifest.fly) ───────────────────────────────────────────────
-    // Formerly class Flyp (the reference C++ package manager Flyp.cpp). runPackage is invoked from run()
-    // when argv[1] is a project subcommand; it dispatches the network-free core
-    // commands (dependency/registry ones report "not yet ported").
+    // runPackage is invoked from run() when argv[1] is a project subcommand; it
+    // dispatches to the cmd* functions of commands.fly (a subcommand with no
+    // implementation goes to cmdNotPorted, which prints a notice).
 
     // flagValue — value following `--name` in argv, or "" if absent.
     public string flagValue(const fly.os.env.StringArray args, const int n, const string flag) {

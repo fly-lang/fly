@@ -551,8 +551,8 @@ public class ResolverExpr {
         }
 
         // Enum property access: `<entry-or-enum-var>.value` (int, the 0-based
-        // index) / `.name` (string). Builds SemaEnumAccessor with exactly one of
-        // {entry, var} set — mirrors the reference's SemaEnumAccessor model.
+        // index) / `.name` (string). Builds a SemaEnumAccessor: with the entry
+        // for a literal receiver, else with the receiver as its parent expr.
         SemaEnumType pen = pt.asEnum()
         if pen != null {
             bool accName = str.equals(node.getName(), "name")
@@ -825,8 +825,8 @@ public class ResolverExpr {
     }
 }
 
-// promoteNumberTypes — rank-based widening (1:1 with C++ Resolver::PromoteNumberTypes):
-// the operand with the higher (or equal) rank wins.
+// promoteNumberTypes — rank-based widening: the operand with the higher rank
+// wins, the left one when the ranks are equal.
 public SemaType promoteNumberTypes(const SemaType left, const SemaType right) {
     if left.getRank() >= right.getRank() {
         return left
@@ -866,7 +866,7 @@ public void checkAssignTypes(const Resolver r, const SourceLocation loc, const S
     } elsif lhs.isArray() {
         ok = rhs.isArray()
     } elsif lhs.isClass() {
-        // integer → class is legal (pointer-sized slots, reference long→class)
+        // integer → class is legal (class handles are pointer-sized slots)
         ok = rhs.isClass() || rhs.isInteger()
         // a class value goes only where its class, or a base or an interface of
         // it, is expected (fly-lang/fly#267): the kind alone let any
@@ -959,8 +959,8 @@ public string qualifiedName(const SemaType t) {
     return label
 }
 
-// checkNarrowing — the VALUE-level half of assignment compatibility, a port of
-// the rank test in the reference SemaValidator::CheckAssignment: a number may be
+// checkNarrowing — the VALUE-level half of assignment compatibility, the rank
+// test (checkAssignTypes is the KIND-level half): a number may be
 // stored into a number type of equal or higher rank, never a lower one. Without
 // it `int n = aLong` compiled and silently kept the low 32 bits.
 //
@@ -972,7 +972,7 @@ public string qualifiedName(const SemaType t) {
 //     typed double, and rounding a written constant is not a hidden loss.
 // Everything else that loses range needs an explicit cast, which checkCastTypes
 // accepts across the whole numeric group. A `bool` target is not a number and is
-// left to checkAssignTypes, as in the reference.
+// left to checkAssignTypes.
 public void checkNarrowing(const Resolver r, const SourceLocation loc, const SemaType lhs, const SemaExpr rhsExpr) {
     if lhs == null {
         return
@@ -1113,16 +1113,15 @@ public bool intLiteralFits(const string raw, const bool neg, const int rank) {
     return mag <= smax
 }
 
-// checkCastTypes — a port of the reference SemaValidator::CheckCast: which
-// `(T)expr` conversions the language actually allows. bool / integer / float
+// checkCastTypes — which `(T)expr` conversions the language allows. bool / integer / float
 // form one mutually-castable numeric group (`pointer` is an integer KIND, so
 // pointer<->long arithmetic keeps working); string, complex and array cast only
 // to themselves; a class or an enum casts only along its own derivation chain.
 // Everything else is rejected HERE — `(pointer)aClassRef` used to sail through
 // sema and die in the backend verifier on `sext ptr to i64`, which reports no
 // source location at all.
-// The reference's lossy-narrowing WARNINGS are deliberately not ported: the
-// self-host has no warning id for them, and they are not what this guard is for.
+// A narrowing cast inside the numeric group gets no warning here: that is not
+// what this guard is for.
 // A null side is skipped — an unresolved expr (already diagnosed) or a `null` /
 // `unset` literal, which carries no type — as are generic type variables, which
 // only take their real type at monomorphization.
@@ -1183,9 +1182,8 @@ public void checkCastTypes(const Resolver r, const SourceLocation loc, const Sem
     r.diagStr2(loc, DiagID.err_sema_invalid_cast, fromType.getName(), toType.getName())
 }
 
-// checkCondition — an `if` / `elsif` / loop / ternary condition must be `bool`
-// (the reference SemaValidator::CheckCondition). The implicit `error` variable
-// already reads as bool. An `int` condition used to resolve and then fail in the
+// checkCondition — an `if` / `elsif` / loop / ternary condition must be `bool`.
+// The implicit `error` variable already reads as bool. An `int` condition used to resolve and then fail in the
 // LLVM verifier (`br` on an i32) with no source location. A null expression or
 // type was diagnosed where it failed to resolve; a generic type variable only
 // takes its real type at monomorphization.
@@ -1210,8 +1208,7 @@ public void checkCondition(const Resolver r, const SourceLocation loc, const Sem
 }
 
 // classMayAccess — may the code being resolved touch a PRIVATE member of
-// `owner`? Only from inside `owner` itself (the reference rule:
-// CurrentClass != &Attr->getClass()). Compared by identity first and by isEquals
+// `owner`? Only from inside `owner` itself. Compared by identity first and by isEquals
 // (name and namespace) second: a generic specialization resolves its methods against its own member
 // copies, but a member inherited into one may still name the template.
 public bool classMayAccess(const Resolver r, const SemaClassType owner) {

@@ -4,18 +4,16 @@ import fly.compiler.basic.*
 import fly.str
 
 // ─────────────────────────────────────────────────────────────────────────────
-// TextDiagnostic — renders a Diagnostic as caret text, a reduced port of
-// fly/Frontend/{DiagnosticRenderer,TextDiagnostic}.cpp folded into one class
-// (the self-host has no abstract-base-with-virtual-hooks pattern; folding avoids
-// adding base virtuals). Produces:
+// TextDiagnostic — renders a Diagnostic as caret text, in one class (no abstract
+// renderer base with virtual hooks). Produces:
 //
 //   <file>:<line>:<col>: <level>: <message>
 //       <source line>
 //                ^~~~
 //
-// Adaptations: MONOCHROME (fly.os.io has no terminal color), no tab expansion /
+// Limits: MONOCHROME (fly.os.io has no terminal color), no tab expansion /
 // UTF-8 column mapping (carets assume 1 col == 1 byte), single ^ + ~ underline
-// across the identifier at the caret (the C++ uses CharSourceRanges).
+// across the identifier at the caret (only the location is used, never a range).
 // ─────────────────────────────────────────────────────────────────────────────
 
 // diagLevelName — display name for a level ("error"/"warning"/…).

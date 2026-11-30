@@ -2,19 +2,17 @@ namespace fly.runtime
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Fly runtime — Windows (x64) backend, over Win32 (kernel32) + UCRT (Rust-style
-// FFI). Ported from fly/runtime/platform/Windows/*.c. On x64 __stdcall == the
-// default convention, so the symbols link undecorated.
+// FFI). On x64 __stdcall == the default convention, so the symbols link
+// undecorated.
 //
-// NOTE: written and compile-checked on Linux; NOT linked or run on Windows (no
-// SDK/toolchain here). Two families cannot be ported faithfully because Fly has
-// no working global/static storage (static class fields miscompile):
-//   • Directory enumeration (fs_getdents) — the C runtime maps virtual dir-fds to
-//     FindFirstFile state via a `static DirCtx s_dirs[16]` table. Without static
-//     state there is no int-fd → 64-bit-handle mapping, so directory LISTING is
-//     UNSUPPORTED here (fs_getdents returns -1; fs_open on a directory returns -1
-//     via _open). Regular-file I/O and stat are unaffected.
-//   • env_args — the C uses g_argc/g_argv (set by env_init). Here they are
-//     recovered statelessly from GetCommandLineA() with a simple quote-aware split.
+// This backend keeps no static state for directories or arguments:
+//   • Directory enumeration — there is no int-fd → 64-bit FindFirstFile HANDLE
+//     table, so the fd protocol is UNSUPPORTED here (fs_getdents returns -1;
+//     fs_open on a directory returns -1 via _wopen). A directory is listed with
+//     dir_open/dir_read/dir_close, whose state lives in a malloc'd context.
+//     Regular-file I/O and stat are unaffected.
+//   • env_args — recovered statelessly from GetCommandLineA() with a simple
+//     quote-aware split; env_init stores nothing.
 // Windows specifics vs POSIX: _open flag values differ (translated); stat via
 // GetFileAttributesExW (fabricated POSIX mode); time via FILETIME/QPC; futex via
 // WaitOnAddress/WakeByAddress; threads via CreateThread. Linked -lkernel32
@@ -779,7 +777,7 @@ public void fs_symlink(const pointer target, const pointer link, int out) {
     }
 }
 public void fs_readlink(const pointer path, const pointer buf, const ulong size, int out) {
-    out = 0 - 1                                        // not implemented on Windows (matches C)
+    out = 0 - 1                                        // not implemented on Windows
 }
 // Directory enumeration is UNSUPPORTED without static dir-fd state (see header).
 public void fs_getdents(const int fd, const pointer buf, const ulong size, int out) {
@@ -1464,7 +1462,7 @@ private void fillSlotLen(const pointer arr_base, const int idx, const pointer sr
 // ── Process / concurrency ─────────────────────────────────────────────────────
 //
 // winCmdLine — the command line of a child, `"exe" arg1 arg2 …` (arg0 quoted with
-// '/' turned into '\', the rest space-separated, as in C), as a fresh UTF-16 buffer
+// '/' turned into '\', the rest space-separated), as a fresh UTF-16 buffer
 // the caller frees. The buffer is sized from the arguments. 0 when the line is
 // longer than CreateProcessW takes: 32767 UTF-16 units, the NUL included.
 private void winCmdLine(const pointer path, const pointer argv, pointer out) {
@@ -2739,8 +2737,7 @@ public void str_slot_size(const pointer arr_base, const int idx, int out) {
 }
 
 // ── Error / suite-runner reporting ───────────────────────────────────────────
-// Mirrors the reference runtime/platform/{Err,Suite}.c. Called ONLY by
-// compiler-generated code: err_print by main's epilogue for an unhandled
+// Called ONLY by compiler-generated code: err_print by main's epilogue for an unhandled
 // error, suite_* by the implicit main() of a `suite` binary.
 
 // Write the NUL-terminated C string at s to fd (no-op for null/empty).

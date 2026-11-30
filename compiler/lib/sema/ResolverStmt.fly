@@ -131,17 +131,16 @@ public class ResolverStmt {
             r.setUniqueSite(null)
             r.setExpectedType(null)
             init = r.getCurrentExpr()
-            // the initializer must be assignable to the declared type (the
-            // reference runs CheckAssignment here; parity for the kind level)
+            // the initializer must be assignable to the declared type: its
+            // kind (checkAssignTypes) and its numeric range (checkNarrowing)
             if init != null {
                 checkAssignTypes(r, ie.getLoc(), slv.getType(), init.getType())
                 checkNarrowing(r, ie.getLoc(), slv.getType(), init)
             }
         }
         // `T[] k` with NEITHER a size NOR an initializer has no length to give it,
-        // so it can only ever be an empty array nobody can fill — the reference has
-        // always rejected it and B048 rule 2 makes that the agreed semantics. The
-        // self-host used to accept it silently and hand back {null, 0}.
+        // so it can only ever be an empty array nobody can fill: it is rejected
+        // (B048 rule 2). It used to be accepted silently and hand back {null, 0}.
         if init == null {
             SemaType dt = slv.getType()
             if dt != null {
@@ -890,7 +889,7 @@ public class ResolverStmt {
 
     // test — inline `test { body }`: STRIPPED entirely when not compiling in test
     // mode (zero IR); otherwise the body resolves in its own scope/block into a
-    // SemaTestStmt (reference Resolver::visit(ASTTestStmt)).
+    // SemaTestStmt.
     public static void testStmt(const Resolver r, const ASTTestStmt node) {
         if r.isTestMode() == false {
             return
@@ -909,7 +908,7 @@ public class ResolverStmt {
     }
 
     // case — standalone `case "label": { body }`: only valid inside a suite
-    // method whose name ends with "Test" (reference Resolver::visit(ASTCaseStmt)).
+    // method whose name ends with "Test"; anywhere else it is a syntax error.
     // The label was recorded by the parser on the AST node; the body resolves in
     // its own scope/block into a SemaCaseStmt.
     public static void caseStmt(const Resolver r, const ASTCaseStmt node) {

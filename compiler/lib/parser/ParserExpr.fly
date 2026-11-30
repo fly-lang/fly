@@ -7,9 +7,8 @@ import fly.data.*
 import fly.str
 
 // ─────────────────────────────────────────────────────────────────────────────
-// ParserExpr — expression parsing, split out of Parser to mirror the C++
-// fly/compiler/Parser/ParserExpr.cpp. Uses STATIC methods that thread the Parser
-// `p` (like the C++ ParserClass/Enum/Function which take a Parser*), so there is
+// ParserExpr — expression parsing, split out of Parser. Uses STATIC methods that
+// thread the Parser `p` (like ParserClass/ParserEnum/ParserFunction), so there is
 // no stored Parser field and thus no Parser<->ParserExpr instance cycle (that
 // cycle crashes the current fly codegen — see task #11). Precedence climbing:
 // assignment → ternary → binary → unary → postfix → primary.
@@ -212,9 +211,7 @@ public class ParserExpr {
             } elsif p.curIsPunct("[") {
                 // Array subscript `base[index]`. It belongs INSIDE the suffix loop,
                 // not after it, so it chains in both directions: `m[i][j]` reads a
-                // nested array and `k[i].f` reaches a field of an element. (The
-                // reference parser cannot chain the second form — here it comes for
-                // free from the loop.)
+                // nested array and `k[i].f` reaches a field of an element.
                 SourceLocation sloc = p.curLoc()
                 p.bump()
                 ASTExpr idx = ParserExpr.parse(p)
@@ -351,7 +348,7 @@ public class ParserExpr {
 
     // parseArrayLiteral — `{ expr (, expr)* }` → ASTArrayValue. A trailing comma and
     // the empty `{}` are accepted. `{ ident = expr, ... }` is a STRUCT literal
-    // (B029, mirroring the reference's ParseValues): ident + `=` can't begin an
+    // (B029): ident + `=` can't begin an
     // array element (assignment isn't a value), so the shape is unambiguous.
     public static ASTExpr parseArrayLiteral(const Parser p) {
         SourceLocation loc = p.curLoc()

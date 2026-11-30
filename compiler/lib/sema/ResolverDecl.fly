@@ -181,7 +181,7 @@ public class ResolverDecl {
         } else {
             // Multi-return: one synthetic `__ret_i` param per declared return type (the
             // function stays void at the ABI level; `return a, b` assigns them in order,
-            // storing through each out pointer). Mirrors the reference.
+            // storing through each out pointer).
             List<ASTType> rts = node.getReturnTypes()
             // Same rule for the multi-return form — doubly wrong here, since
             // emitMainWrapper only ever looks at getReturnType(): the __out_i slots

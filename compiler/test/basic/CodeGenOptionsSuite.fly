@@ -5,7 +5,7 @@ import fly.assert
 import fly.str
 
 // CodeGenOptionsSuite — default option values, the no-builtin function list, and
-// the full directly-declared field surface ported from the C++ CodeGenOptions.h.
+// the setters/getters of its string, scalar and ";"-delimited list fields.
 suite CodeGenOptionsSuite {
 
     void defaultsTest() {

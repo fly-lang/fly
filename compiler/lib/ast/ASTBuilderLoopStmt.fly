@@ -4,7 +4,10 @@ import fly.compiler.basic.*
 import fly.compiler.ast.*
 import fly.data.*
 
-// ASTBuilderLoopStmt — 1:1 port of fly/.../ASTBuilderLoopStmt.cpp.
+// ASTBuilderLoopStmt — fluent builder for a loop statement: Create() appends an empty
+// ASTLoopStmt to the parent block; setInit/setCycle/setPost fill its init statements,
+// condition + body and post statements; VerifyConditionAtEnd() makes the condition be
+// checked after the body.
 public class ASTBuilderLoopStmt {
 
     ASTLoopStmt loopStmt

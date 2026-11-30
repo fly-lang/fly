@@ -21,12 +21,11 @@ import fly.str
 // ─────────────────────────────────────────────────────────────────────────────
 // Registry — central symbol/type registry: the builtin scope, the global scope,
 // the default namespace, the resolved modules and the function bodies pending
-// resolution. 1:1 with C++ Registry.
+// resolution.
 //
-// Stage-5 scope: exact-match function lookup only (numeric-promotion overload
-// resolution is added in Stage 7). Lookup failures return null; diagnostics
-// emission (C++ err_invalid_behavior) is left to the Resolver, which checks the
-// null results — the DiagnosticsEngine is stored for that future wiring.
+// Function lookup is exact first, then promotion-aware (LookupFunction). Lookup
+// failures return null; reporting is left to the Resolver, which checks the null
+// results and reaches the DiagnosticsEngine kept here through getDiags().
 // ─────────────────────────────────────────────────────────────────────────────
 
 public class Registry {
@@ -141,7 +140,7 @@ public class Registry {
             // n.getName() DIRECTLY (not through a `string nm` local): a copied local
             // is auto-freed at loop-iteration end while the namespace would still
             // borrow it, corrupting the stored name. The AST node outlives the Sema
-            // tree, so borrowing its name (as the C++ StringRef does) is safe.
+            // tree, so borrowing its name is safe.
             string path = "ns"
             int i = 0
             while i < names.size() {
@@ -291,8 +290,8 @@ public class Registry {
         return r
     }
 
-    // LookupFunction — overload resolution (Stage 7). Two passes mirroring the C++
-    // Registry::FindFunctionMatches:
+    // LookupFunction — overload resolution. After the multi-return check below
+    // (pass 0), two passes:
     //   1. exact (inheritance-tolerant) match; if several, a strict no-upcast
     //      tie-break picks the most-derived/identical overload;
     //   2. promotion-aware match (numeric widening) as a fallback.

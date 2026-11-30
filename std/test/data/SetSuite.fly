@@ -4,8 +4,8 @@ import fly.data.Set
 
 // ─────────────────────────────────────────────────────────────────────────────
 // SetSuite — exhaustive coverage of fly.data.Set<T> (std/lib/data/set.fly), an
-// open-addressing hash set with tombstones (the Fly analog of C++
-// std::unordered_set<T>). Same table machinery as Map minus the value array, so
+// open-addressing hash set with tombstones (unordered).
+// Same table machinery as Map minus the value array, so
 // the same branch list applies:
 //
 //   add()     stride-init; first-alloc (keys == 0 → cap 8); the REHASH block

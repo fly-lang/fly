@@ -5,14 +5,13 @@ import fly.compiler.ast.*
 import fly.data.*
 
 // ─────────────────────────────────────────────────────────────────────────────
-// ASTBuilder — 1:1 port of fly/include/AST/ASTBuilder.h + ASTBuilder.cpp. A set of
-// static factory methods that construct AST nodes and register them with their
-// parent (Module/Class/Enum/BlockStmt). Adaptations for the bootstrap toolchain:
-//   • CreateModule/CreateHeader take (loc, name) — InputFile is a Frontend type,
-//     not part of the AST port.
-//   • Array/StructValue values use fly.data.List (no llvm StringMap).
-//   • Optional C++ defaults (= nullptr) are explicit params (pass null).
-//   • CreateAssignment/CreateVar are unimplemented in the C++ source → not ported.
+// ASTBuilder — a set of static factory methods that construct AST nodes and
+// register them with their parent (Module/Class/Enum/BlockStmt). Conventions:
+//   • CreateModule/CreateHeader take (loc, name) — the input file is a Frontend
+//     type, not part of the AST.
+//   • An array value takes its elements as a fly.data.List.
+//   • There are no default arguments: an optional one is an explicit param
+//     (pass null).
 // ─────────────────────────────────────────────────────────────────────────────
 
 public class ASTBuilder {

@@ -320,8 +320,7 @@ public class CodeGenExpr : SemaVisitor {
     // ── numeric coercion (shared by decl/assign/arith/compare/args/ternary) ────
     // The resolver computes promoted RESULT types but never inserts operand casts,
     // so every consumer of a gen'd value must bring it to the expected numeric
-    // type itself. These three helpers centralise that (mirrors the reference's
-    // CodeGenExpr::ConvertNumber).
+    // type itself. These three helpers centralise that.
 
     // numWidth — lowered bit width for a numeric rank. Ranks encode width AND
     // signedness (odd = signed of the next even width: short 15→i16, int 31→i32,
@@ -445,8 +444,8 @@ public class CodeGenExpr : SemaVisitor {
             s.accept(this)
             // Fail-fast per case: inside a suite `case`, if a statement left an
             // error in the case's slot, jump to the case end so later statements
-            // never run (reference: visit(SemaBlockStmt) checks after each stmt
-            // while CurrentCaseEndBB is set). Only the FIRST failure of the case
+            // never run (the check follows each statement while caseEndBB is
+            // set). Only the FIRST failure of the case
             // is reported. NOT inside a `handle` block: a callee fail there is
             // the handle's to consume (emitHandle step 3), and jumping to the
             // case end first would report a HANDLED error as a case failure —
@@ -463,7 +462,7 @@ public class CodeGenExpr : SemaVisitor {
         }
         // Leave the scope. On fall-through its locals are freed here; a block that
         // ended in return/fail/break/continue already freed them at that exit
-        // (emitCleanup), mirroring the reference's AllocCleanupStack.
+        // (emitCleanup).
         bool check = false
         if this.terminated == false {
             this.emitFrameCleanup(node)
@@ -532,8 +531,8 @@ public class CodeGenExpr : SemaVisitor {
         }
     }
 
-    // emitCleanup — free the locals of the innermost `n` scopes, innermost first
-    // (reference EmitAllocCleanup): return and fail leave every scope of the
+    // emitCleanup — free the locals of the innermost `n` scopes, innermost first:
+    // return and fail leave every scope of the
     // function, break/continue the ones opened since the loop/switch began.
     public void emitCleanup(const pointer n) {
         pointer depth = this.frames.size()
@@ -878,8 +877,8 @@ public class CodeGenExpr : SemaVisitor {
     // genAttrAccess — a BARE instance-field reference (`fd` for `this.fd`, no explicit
     // `this.`). Unlike a local/param, an attribute has no alloca: its storage is a field
     // of the current method's `this`. Load `this` (its instance slot, set in
-    // genMethodBody), GEP the field, then load/return the address. Mirrors the reference
-    // GenExpr(SemaClassAttribute). (Own fields only; inherited bare fields resolve
+    // genMethodBody), GEP the field, then load/return the address.
+    // (Own fields only; inherited bare fields resolve
     // through the declaring class's `this`, valid under the flat object layout.)
     public void genAttrAccess(const SemaClassAttribute a) {
         // a STATIC field named bare inside its class (`count` for `K.count`):
@@ -983,7 +982,7 @@ public class CodeGenExpr : SemaVisitor {
         this.llvm.constInt(ty, idx, true, c)
         node.setLlvmValue(c)
     }
-    // enum property access — mirrors the reference's GenExpr(SemaEnumAccessor):
+    // enum property access:
     //   .value on a literal entry  → constant i32 index
     //   .value on a variable/chain → the receiver's loaded i32 (the enum IS its value)
     //   .name  on a literal entry  → constant %string
@@ -1124,13 +1123,12 @@ public class CodeGenExpr : SemaVisitor {
     // case — a suite test case: `suite_case_begin(label)`, then the body run under
     // the METHOD's error handler (this.errPtr) with per-statement fail-fast
     // (this.caseEndBB), then `suite_case_result(code, msg)` and, on failure, bump
-    // __fly_suite_failed. __fly_suite_total is bumped up front. Mirrors the
-    // reference CodeGenModule::visit(SemaCaseStmt): the case uses the method's
+    // __fly_suite_failed. __fly_suite_total is bumped up front. The case uses the method's
     // handler (the shared suite %error passed as arg 0) — zeroed on entry, consumed
     // on exit — so a `fail` reached through an assert call OR written directly in
     // the case body both land in it. A direct `fail` (and an index out of range)
-    // jumps to the case end too, like a failing call (fly-lang/fly#263); up to
-    // 0.15.x, as in the reference, it returned from the method and the runner
+    // jumps to the case end too, like a failing call (fly-lang/fly#263); before
+    // 0.16.0 it returned from the method and the runner
     // reported it as a "body" failure, skipping the later cases.
     public void visit(const SemaCaseStmt node) {
         string label = node.getLabel()
@@ -1214,7 +1212,7 @@ public class CodeGenExpr : SemaVisitor {
     // test — an inline `test {}` block, gated at RUN TIME on the thread-local
     // test-context pointer being non-null (the suite runner / --test main holds
     // it open; a production binary leaves it null, so the body is skipped).
-    // Mirrors the reference CodeGenModule::visit(SemaTestStmt); the Resolver
+    // The Resolver
     // already stripped the statement entirely when not compiling under --test.
     public void visit(const SemaTestStmt node) {
         pointer tls = this.cgm.getTestCtxPtr()

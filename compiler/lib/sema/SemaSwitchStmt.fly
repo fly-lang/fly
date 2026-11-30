@@ -8,7 +8,7 @@ import fly.compiler.sema.SemaRuleStmt
 import fly.compiler.ast.ASTStmt
 import fly.data.List
 
-// SemaSwitchStmt — a resolved switch (cases as SemaRuleStmt + optional default). 1:1.
+// SemaSwitchStmt — a resolved switch (cases as SemaRuleStmt + optional default).
 public class SemaSwitchStmt : SemaStmt {
 
     SemaExpr expr

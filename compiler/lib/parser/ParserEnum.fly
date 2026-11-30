@@ -6,8 +6,8 @@ import fly.compiler.parser.*
 import fly.data.*
 
 // ─────────────────────────────────────────────────────────────────────────────
-// ParserEnum — enum declaration parsing, split out of Parser to mirror
-// fly/compiler/Parser/ParserEnum.cpp. Static method threading the Parser `p`.
+// ParserEnum — enum declaration parsing, split out of Parser. Static method
+// threading the Parser `p`.
 // ─────────────────────────────────────────────────────────────────────────────
 
 public class ParserEnum {

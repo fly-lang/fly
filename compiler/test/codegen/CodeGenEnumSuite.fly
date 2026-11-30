@@ -13,10 +13,10 @@ import fly.test.util.*
 
 // ─────────────────────────────────────────────────────────────────────────────
 // CodeGenEnumSuite — enum lowering: each entry is its i32 index, enum vars are
-// i32, comparison via icmp. Faithful port of fly/test/CodeGen/CodeGenEnumTest.cpp
-// (CGEnum / CGEnumAccessorLiteral / CGEnumAccessorVariable).
+// i32, comparison via icmp. One case: an entry constant stored into a variable
+// and compared against other entries.
 //
-// DEFERRED: CGEnumList (Color.list), `.name` accessor.
+// Not covered here: the entry list (Color.list), the `.name` accessor.
 // ─────────────────────────────────────────────────────────────────────────────
 
 suite CodeGenEnumSuite {

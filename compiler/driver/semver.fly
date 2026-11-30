@@ -5,8 +5,8 @@ import fly.data.List
 import fly.str
 
 // ─────────────────────────────────────────────────────────────────────────────
-// SemVer — SemVer triplet + SemVerRange expressions, ported from
-// the reference C++ package manager resolver/VersionConstraint.h + MVSResolver.cpp (SemVer/SemVerRange).
+// SemVer — SemVer triplet + SemVerRange expressions: the versions and version
+// constraints of the package manager (the resolver in mvsresolver.fly orders and matches them).
 //
 // Range syntax (comma = AND): *  1.2.3  ^1.2.3  ~1.2.3 / ~1.2 / ~1  >=x >x <=x <x
 // 1.x / 1.*  >=1.0,<2.0. The operators work on canonical versions (numbers and
@@ -339,7 +339,7 @@ public SemVerRange rangeParse(const string s) {
     return range
 }
 
-// rangeAddAtom — dispatch one trimmed token to atoms (mirrors MVSResolver.cpp:64-118).
+// rangeAddAtom — dispatch one trimmed token to atoms.
 public void rangeAddAtom(SemVerRange range, const string tok) {
     byte b0 = str.byteAt(tok, 0)
     int c0 = b0

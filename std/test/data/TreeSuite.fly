@@ -4,8 +4,8 @@ import fly.data.Tree
 
 // ─────────────────────────────────────────────────────────────────────────────
 // TreeSuite — exhaustive coverage of fly.data.Tree<K,V> (std/lib/data/tree.fly),
-// an ordered map over an UNBALANCED binary search tree (the Fly analog of C++
-// std::map<K,V>). A node is [ key | val | left(8) | right(8) ]; slotCmpT orders
+// an ordered map over an UNBALANCED binary search tree.
+// A node is [ key | val | left(8) | right(8) ]; slotCmpT orders
 // keys (signed for integers, lexicographic for string).
 //
 // Every branch is reached. The delicate one is remove(), which has three shapes

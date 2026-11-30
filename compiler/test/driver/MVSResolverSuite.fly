@@ -8,9 +8,9 @@ import fly.data.List
 import fly.assert
 import fly.str
 
-// Port of the SemVer + MVSResolver portions of the reference C++ package manager test/MVSResolverTest.cpp.
-// (The Cache::parse_url cases belong with the fetcher port.) The C++ lambda fetchers
-// become ManifestFetcher subclasses below.
+// MVSResolverSuite — SemVer parsing and ordering, free (non-canonical) versions, and the
+// minimal-version-selection resolver of the package manager. (parseUrl is tested in CacheSuite.)
+// The resolver reads manifests through a ManifestFetcher; each scenario has its own subclass below.
 
 // Leaf fetcher: every package is a flat manifest with no transitive deps.
 public class LeafFetcher : ManifestFetcher {

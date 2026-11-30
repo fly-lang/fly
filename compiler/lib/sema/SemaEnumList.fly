@@ -7,7 +7,7 @@ import fly.compiler.sema.SemaType
 import fly.compiler.sema.SemaEnumType
 
 // SemaEnumList — the result of the built-in Enum.list() (array of all entries).
-// 1:1 with C++ SemaEnumList.
+// Its type is the array type; it keeps the enum it lists.
 public class SemaEnumList : SemaExpr {
 
     SemaEnumType enumType

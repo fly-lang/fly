@@ -13,9 +13,7 @@ import fly.assert
 //   A. `import my.utils.*` + bare `foo()`        → resolves (wildcard injects the
 //      namespace's symbols into module scope)
 //   B. `import my.utils.*` + prefixed `utils.foo()` → ERROR (a wildcard does NOT
-//      bind the `utils.` prefix — expandNsPath skips wildcard imports; mirrors
-//      the reference, whose ResolveImports never inserts the namespace symbol
-//      for a wildcard)
+//      bind the `utils.` prefix — expandNsPath skips wildcard imports)
 //   C. `import my.utils` + prefixed `utils.foo()` → resolves (a plain import
 //      binds the LAST path segment as the prefix)
 //   D. `import my.utils` + bare `foo()`          → ERROR (a plain import brings

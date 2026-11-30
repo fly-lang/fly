@@ -3,8 +3,8 @@ import fly.assert
 // ─────────────────────────────────────────────────────────────────────────────
 // ExecPrecedenceSuite — EXECUTED checks of the precedence table (bug-hunt
 // Phase 1). The docs (Appendix B) specify ONE shared left-to-right level for
-// || && | & ^ << >> and the reference implements exactly that; since the B011
-// fix the self-host binPrec is FLAT too. From 0.15 two different operators of
+// || && | & ^ << >>, and since the B011 fix the parser's binPrec is FLAT
+// accordingly. From 0.15 two different operators of
 // that level, or a comparison under a bitwise one, need parentheses: the 3xx
 // cases pin the same-operator chains and the parenthesized groupings.
 //
@@ -97,8 +97,8 @@ suite ExecPrecedenceSuite {
             assert.assertTrue(r, 411)                    // (3<5) == true
         }
         case "ternary is looser than the comparison": {
-            // the REFERENCE rejects this line (B013); the self-host follows
-            // the documented grouping (cond ? then : else) and yields 10
+            // B013: the compiler follows the documented grouping
+            // (cond ? then : else) and yields 10
             int r = 1 + 2 == 3 ? 10 : 20
             assert.assertEqI(r, 10, 421)
         }

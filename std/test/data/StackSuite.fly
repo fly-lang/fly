@@ -4,7 +4,7 @@ import fly.data.Stack
 
 // ─────────────────────────────────────────────────────────────────────────────
 // StackSuite — exhaustive coverage of fly.data.Stack<T> (std/lib/data/stack.fly),
-// a LIFO over a contiguous buffer (the Fly analog of C++ std::stack<T>). Branches:
+// a LIFO over a growable contiguous buffer. Branches:
 //
 //   push()    stride-init, first-alloc (items == 0 → mem_alloc), grow
 //             (mem_realloc doubling), no-grow fast path

@@ -10,15 +10,14 @@ import fly.mem
 // ─────────────────────────────────────────────────────────────────────────────
 // Parser — recursive descent over the token stream, building the inheritance AST
 // (ASTModule/ASTNameSpace/ASTImport/ASTClass/ASTEnum/ASTFunction/ASTType/ASTStmt/
-// ASTExpr …). Ported method-for-method from fly/compiler/Parser (Parser.cpp,
-// ParserClass/Enum/Function/Expr.cpp). The C++ creates nodes through ASTBuilder;
-// here nodes are created with their public constructors + setters/adders (the
-// bootstrap equivalent, since ASTBuilder is not ported). Token spellings are
-// matched by routing through the Lexer (the source owner).
+// ASTExpr …). Class, enum, parameter and expression parsing live in the companions
+// ParserClass / ParserEnum / ParserFunction / ParserExpr. Nodes are created
+// through ASTBuilder.Create* (a few directly with their constructors + setters).
+// Token spellings are matched by routing through the Lexer (the source owner).
 // ─────────────────────────────────────────────────────────────────────────────
 
 // binPrec — binary operator precedence (higher binds tighter; 0 = not binary).
-// FLAT levels (doc Appendix B, mirroring the reference getPrecedence — B011):
+// FLAT levels (doc Appendix B — B011):
 // logic, bitwise and shift share ONE left-to-right level, and equality shares
 // the relational level. The old table graduated them C-style, so `4|2&3` was 6
 // (C) instead of 2 (flat) and `true||false&&false` was true instead of false.
@@ -351,8 +350,7 @@ public class Parser {
     // and report whether a plain identifier (the variable name) follows it — i.e.
     // `fly.os.env.StringArray args` and `probe.left.Cell[2] all` are
     // DECLARATIONS, whereas `fly.os.env.argsGet()` (a call), `fly.data.foo` (a
-    // namespaced value) or `shelf.slots[2] = v` (a subscript) is not. Mirrors the
-    // dotted-name branch of the reference Parser::isType.
+    // namespaced value) or `shelf.slots[2] = v` (a subscript) is not.
     public bool qualifiedDeclAhead() {
         bool isDecl = false
         // cur is the first segment; nxt is '.'. Probing starts at the token after
@@ -574,8 +572,8 @@ public class Parser {
     }
 
     // curKind / curIs — bridge the pragmatic Lexer's coarse token to the fine-grained
-    // TokenKind set, so parse methods can test precise kinds 1:1 with the C++ parser's
-    // Tok.is(tok::…). Keywords/punctuators resolve via the spelling tables.
+    // TokenKind set, so parse methods can test a precise kind (a given keyword or
+    // punctuator). Keywords/punctuators resolve via the spelling tables.
     public TokenKind curKind() {
         if this.cur.kind == TokenKind.IDENT {
             return TokenKind.identifier
@@ -1263,8 +1261,7 @@ public class Parser {
     // ── ParseTypeParams ───────────────────────────────────────────────────────
     // Generic type parameter declarations: `<T, U : Bound>`. The bound is parsed
     // ── ParseTypeParams / ParseParams ─────────────────────────────────────────
-    // Delegated to the ParserFunction companion (ParserFunction.fly), mirroring
-    // fly/compiler/Parser/ParserFunction.cpp.
+    // Delegated to the ParserFunction companion (ParserFunction.fly).
     public List<ASTType> parseTypeParams() {
         return ParserFunction.parseTypeParams(this)
     }
@@ -1322,9 +1319,8 @@ public class Parser {
         // void — the Resolver lowers the list into the __out_N params that make up the
         // real ABI, and it drives that off getReturnTypes(). (The header writer used to
         // collapse such a signature to `void name(...)`, which dropped the out slots and
-        // left no caller able to match it; both writers now print the full list. Same
-        // parse path serves sources and headers here, so the reference's separate ParseHeader
-        // fix — which kept only the FIRST type — has no counterpart to port.)
+        // left no caller able to match it; both writers now print the full list. The
+        // same parse path serves sources and headers, so a header signature is read here too.)
         List<ASTType> retTypes = new List<ASTType>()
         retTypes.add(retType)
         while this.curIsPunct(",") {
@@ -1697,7 +1693,7 @@ public class Parser {
     }
 
     // ── case: standalone `case "label": { body }` — a suite test-case step
-    // (reference ParseSuiteCase; distinct from the switch case parsing). Valid
+    // (distinct from the switch case parsing). Valid
     // only inside a suite test-method: Sema validates the context. The label
     // must be a string literal; the body is an optional block-or-statement
     // (empty when the next token is the following `case` or the closing `}`). ──
@@ -1978,8 +1974,8 @@ public class Parser {
     }
 
     // ── ParseExpr ─────────────────────────────────────────────────────────────
-    // Expression parsing lives in the ParserExpr companion (ParserExpr.fly), mirroring
-    // fly/compiler/Parser/ParserExpr.cpp. ParserExpr uses STATIC methods threading `this`
+    // Expression parsing lives in the ParserExpr companion (ParserExpr.fly).
+    // ParserExpr uses STATIC methods threading `this`
     // (no stored Parser field) to avoid the Parser<->companion instance cycle that crashes
     // codegen (task #11).
     public ASTExpr parseExpr() {

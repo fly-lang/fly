@@ -9,7 +9,7 @@ import fly.compiler.ast.ASTModule
 import fly.data.List
 
 // ─────────────────────────────────────────────────────────────────────────────
-// SemaContext — the semantic-analysis entry point, 1:1 with C++ SemaContext.
+// SemaContext — the semantic-analysis entry point.
 // Owns the Registry and drives the Resolver: visit each AST module to declare its
 // symbols, then resolve the function/method bodies. Returns the resolved
 // SemaModule list (the Registry retains ownership).

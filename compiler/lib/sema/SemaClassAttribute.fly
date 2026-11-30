@@ -11,7 +11,8 @@ import fly.compiler.sema.SemaVisibilityKind
 import fly.compiler.sema.SemaConstValue
 import fly.compiler.ast.ASTAttribute
 
-// SemaClassAttribute — a resolved class member variable. 1:1 with C++.
+// SemaClassAttribute — a resolved class member variable: its owning class,
+// visibility, static flag, the class it is inherited from and its initializer.
 public class SemaClassAttribute : SemaVar {
 
     SemaClassType classType

@@ -6,7 +6,8 @@ import fly.compiler.sema.SemaVar
 import fly.compiler.sema.SemaType
 import fly.compiler.ast.ASTVar
 
-// SemaLocalVar — a resolved function/method local variable. 1:1 with C++.
+// SemaLocalVar — a resolved function/method local variable: a SemaVar of kind
+// LOCAL_VAR, with no data of its own.
 public class SemaLocalVar : SemaVar {
     public SemaLocalVar(const ASTVar varAst, const SemaType type) {
         super(varAst, SemaKind.LOCAL_VAR, type)

@@ -3,13 +3,13 @@ namespace fly.compiler.codegen.test.debuginfo
 import fly.assert
 
 // ─────────────────────────────────────────────────────────────────────────────
-// CodeGenDebugInfoSuite — PLACEHOLDER. Faithful port of fly/test/CodeGen/
-// CodeGenDebugInfoTest.cpp is DEFERRED: the self-host emits no DWARF debug info
-// (no DIBuilder / !dbg metadata), and the backend pass pipeline (BackendUtil) is
-// not ported — IR is emitted as text and lowered by clang.
+// CodeGenDebugInfoSuite — PLACEHOLDER: its one case asserts nothing about the
+// compiler. The compiler does emit DWARF line tables under `--debug-symbols`
+// (CodeGenDebug.fly: compile unit, files, subprograms, !dbg locations); no case
+// here checks that metadata yet.
 //
-// Reference scenarios to port once debug info exists (CodeGenDebugInfoTest.cpp):
-//   the 14 DWARF metadata cases (compile unit, functions, locals, types, lines).
+// Scenarios a real suite would cover: the compile unit, one subprogram per
+// function, the line of each statement.
 // ─────────────────────────────────────────────────────────────────────────────
 
 suite CodeGenDebugInfoSuite {

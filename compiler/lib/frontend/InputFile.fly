@@ -7,17 +7,16 @@ import fly.os.path
 import fly.str
 
 // ─────────────────────────────────────────────────────────────────────────────
-// InputFile — an input to the front end, 1:1 with fly/Frontend/InputFile.{h,cpp}.
-// Adapted: the C++ reads via llvm::MemoryBuffer + registers with SourceManager
-// (createFileID); the self-host reads via fly.os.fs into a MemoryBuffer and tags a
-// FileID (the single-buffer SourceManager assigns id 1). The buffer is held here.
+// InputFile — an input to the front end: its file name, stem, kind (FileExt) and,
+// once loaded, its text. The file is read via fly.os.fs into a MemoryBuffer held
+// here and tagged with a FileID (always id 1: the SourceManager has one buffer).
 // ─────────────────────────────────────────────────────────────────────────────
 
 public enum FileExt {
     UNKNOWN, FLY, FLY_H, LIB, OBJ, HEAD
 }
 
-// extOf — classify a filename by extension (the C++ FileExt detection).
+// extOf — classify a filename by extension (".fly.h" is tested before ".fly").
 public FileExt extOf(const string fileName) {
     if str.endsWith(fileName, ".fly.h") {
         return FileExt.FLY_H
@@ -56,7 +55,7 @@ public class InputFile {
     }
 
     // load — read the file from disk into a MemoryBuffer. Returns false if the file
-    // is missing/empty (the C++ reports err_basic_cannot_open_file).
+    // is missing/empty; no diagnostic is reported here, the caller decides.
     public bool load() {
         if fs.exists(this.fileName) == false {
             return false
@@ -65,7 +64,7 @@ public class InputFile {
         return this.loadBuffer(txt)
     }
 
-    // loadBuffer — load from an in-memory source (the C++ Load(StringRef)).
+    // loadBuffer — load from an in-memory source. Returns false if it is empty.
     public bool loadBuffer(const string src) {
         this.buffer = new MemoryBuffer(this.fileName, src)
         this.fid = fileIDGet(1)

@@ -6,11 +6,11 @@ import fly.compiler.basic.*
 import fly.data.List
 import fly.str
 
-// ResolverCall — call resolution companion (decomposed into small helpers; the C++
-// visit(ASTCall) is ~530 lines). Stage-6 scope: exact-match resolution of a free
-// function `f(a)`, an instance method `obj.m(a)`, and a constructor `new C(a)`,
-// with synthetic out-var creation for non-void returns. Overload ranking is
-// Stage 7; super-calls and generic instantiation are Stage 8.
+// ResolverCall — call resolution companion of Resolver, decomposed into small
+// helpers: a free function `f(a)` (bare, namespace-qualified, or a generic
+// template to monomorphize), a method `obj.m(a)`, the `super` forms and a
+// constructor `new C(a)`, with synthetic out-var creation for non-void returns.
+// Overloads are ranked by Registry.LookupFunction.
 public class ResolverCall {
 
     public ResolverCall() { }
@@ -50,7 +50,7 @@ public class ResolverCall {
             List<string> cand = ResolverCall.flattenNsPath(parent)
             if cand != null {
                 // A VALUE symbol (local/param/field) named like the FIRST segment
-                // shadows every namespace interpretation (reference parity): with
+                // shadows every namespace interpretation: with
                 // `LLVM llvm` in scope, `llvm.initX86()` is a method call even
                 // though a source-pulled `namespace llvm.api` registers the root
                 // namespace `llvm`. Same kind set as expandNsPath's own guard.
@@ -686,7 +686,7 @@ public class ResolverCall {
     // (the caller found it where the call names it; null when there is none): infer
     // each type param from the argument types (declaration order), get-or-create
     // the specialization, resolve its signature once and queue its body for
-    // phase-C resolution + codegen (audit V4; mirrors the reference).
+    // phase-C resolution + codegen (audit V4).
     public static SemaCall resolveGenericCall(const Resolver r, const ASTCall node, const List<SemaType> argTypes,
             const SemaFunction tpl) {
         Registry reg = r.getReg()
@@ -724,7 +724,7 @@ public class ResolverCall {
                 aj = aj + 1
             }
             if bound == null {
-                // The reference reports this and stops. Falling through silently is
+                // Report it and stop. Falling through silently is
                 // what let `T make<T>()` — a type parameter that appears only in the
                 // return type, so nothing can bind it — reach codegen as an
                 // unsubstituted TypeParam and crash inside LLVM-C.
@@ -791,17 +791,6 @@ public class ResolverCall {
         return SemaBuilder.CreateCall(node, ResolverCall.callResultType(spec), spec)
     }
 
-    // expandNsPath — resolve a SHORT namespace prefix through the current module's
-    // imports (Java-style semantics, mirroring the reference): the first segment
-    // of `cand` must equal an import's alias — or, for unaliased PLAIN imports,
-    // its LAST path segment (`import fly.assert` → `assert`). On a match, the
-    // import's full path replaces the first segment and the result must name a
-    // registered namespace. WILDCARD imports are SKIPPED: `import fly.str.*`
-    // injects the namespace's symbols for BARE calls and does NOT bind the
-    // `str.` prefix (canonical semantics — the reference's ResolveImports only
-    // inserts the namespace SYMBOL for a plain import). Returns null when nothing
-    // matches, or when the first segment resolves as a VALUE in the current
-    // scope (locals shadow namespace prefixes).
     // checkPrivileged — `fly.llvm.*` (compiler intrinsics) and `fly.runtime.*` (the
     // operating-system primitives) are callable only from the standard library and
     // the toolchain, i.e. from a module whose namespace is `fly` or under `fly.`
@@ -833,6 +822,15 @@ public class ResolverCall {
         r.diagStr(node.getLoc(), DiagID.err_sema_privileged_call, str.concat(target, fn.getName()))
     }
 
+    // expandNsPath — resolve a SHORT namespace prefix through the current module's
+    // imports (Java-style semantics): the first segment of `cand` must equal an
+    // import's alias — or, for unaliased PLAIN imports, its LAST path segment
+    // (`import fly.assert` → `assert`). On a match, the import's full path
+    // replaces the first segment and the result must name a registered
+    // namespace. WILDCARD imports are SKIPPED: `import fly.str.*` injects the
+    // namespace's symbols for BARE calls and does NOT bind the `str.` prefix.
+    // Returns null when nothing matches, or when the first segment resolves as a
+    // VALUE in the current scope (locals shadow namespace prefixes).
     public static List<string> expandNsPath(const Resolver r, const List<string> cand) {
         if cand == null {
             return null
@@ -1119,7 +1117,7 @@ public class ResolverCall {
             return null
         }
         // Header STRUCTS are plain stack objects (alloca + zero); header CLASSES
-        // follow the reference protocol in codegen (malloc + <ns>.<Class>.init_ctor from
+        // follow the object-creation protocol in codegen (malloc + <ns>.<Class>.init_ctor from
         // the archive + mangled ctor) — both constructible now (audit V4 fase 2).
         SymbolTable cscope = cls.getSymbols()
         Symbol csym = reg.LookupFunction(ctorName, argTypes, cscope)

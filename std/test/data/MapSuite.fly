@@ -4,8 +4,8 @@ import fly.data.Map
 
 // ─────────────────────────────────────────────────────────────────────────────
 // MapSuite — exhaustive coverage of fly.data.Map<K,V> (std/lib/data/map.fly), an
-// open-addressing hash map with tombstones (the Fly analog of C++
-// std::unordered_map<K,V>). flags: 0 = empty, 1 = occupied, 2 = tombstone.
+// open-addressing hash map with tombstones (unordered).
+// flags: 0 = empty, 1 = occupied, 2 = tombstone.
 // Every branch is reached:
 //
 //   put()     stride-init; first-alloc (keys == 0 → cap 8); the REHASH block

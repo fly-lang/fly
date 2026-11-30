@@ -9,10 +9,8 @@ import fly.str
 
 // ─────────────────────────────────────────────────────────────────────────────
 // HeaderGen — writes a `.fly.h` declaration file for the PUBLIC API of a module,
-// so a later compilation can `import` its namespace and link the archive. A 1:1
-// port of fly/compiler/Frontend/Frontend.cpp::GenerateHeader (+ typeStr / paramStr
-// / funcSignatureStr). Emitted per ENTRY module by Frontend.execute in --lib/--header
-// mode.
+// so a later compilation can `import` its namespace and link the archive. Emitted
+// per ENTRY module by Frontend.execute in --lib/--header mode.
 //
 // THE RULE, in three lines:
 //   1. a `.fly.h` carries NO bodies — free functions and methods alike are bare
@@ -22,14 +20,14 @@ import fly.str
 //   2. abstractness travels as the `abstract` MODIFIER and nothing else, so an
 //      abstract method survives the round trip (it silently did not before);
 //   3. the TEMPLATES of a module — its generic classes and generic functions —
-//      ship as SOURCE in a `<name>.fly` companion, because monomorphization
-//      re-walks their AST and no compiled form of a template exists. Everything
-//      else in that module stays a declaration in the `.fly.h`, and no name
-//      appears in both files (generate() explains why that is mandatory).
+//      ship as SOURCE inside the same `.fly.h`, after the declarations, because
+//      monomorphization re-walks their AST and no compiled form of a template
+//      exists. Everything else in that module stays a declaration, and no name
+//      is both declared and shipped as source (see generate()).
 //
-// Both shapes land in the same lib dir and are loaded by
-// Frontend.loadLibHeaders, which marks them isHeader: the flag means "external,
-// defined in the archive", not "has a .h extension".
+// The `.fly.h` lands in the lib dir and is loaded by Frontend.loadLibHeaders,
+// which marks its module isHeader: the flag means "external, defined in the
+// archive".
 // ─────────────────────────────────────────────────────────────────────────────
 
 public class HeaderGen {
@@ -86,9 +84,8 @@ public class HeaderGen {
         }
         // An ARRAY renders as `element[size]`, or `element[]` when the size is not
         // a literal. Without this case an array-typed parameter, field or return
-        // came out as the EMPTY STRING and the generated .fly.h was unparseable —
-        // the same defect the reference carried until its own typeStr grew a
-        // TYPE_ARRAY case. The dimensions are written outermost first, the order
+        // came out as the EMPTY STRING and the generated .fly.h was unparseable.
+        // The dimensions are written outermost first, the order
         // the parser reads them in (`int[2][3]` is 2 rows of 3), so the walk
         // goes down the element types and appends one group per level.
         if t.getTypeKind() == ASTTypeKind.TYPE_ARRAY {

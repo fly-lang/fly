@@ -17,9 +17,8 @@ import fly.lsp
 import fly.data.List
 
 // ─────────────────────────────────────────────────────────────────────────────
-// LspProtocolSuite — coverage of tools/lsp/lib/LspProtocol.fly. Port of the
-// reference's LspProtocolTest.cpp, plus the parts that only exist here
-// (parseRendered, the kind maps).
+// LspProtocolSuite — coverage of tools/lsp/lib/LspProtocol.fly: the URI and
+// position conversions, the JSON builders, parseRendered and the kind maps.
 //
 // Every public symbol of the module is exercised. The JSON builders return
 // fly.json node handles: each case serializes with json.write and asserts on

@@ -12,8 +12,7 @@ import fly.mem
 import fly.os.io
 
 // ─────────────────────────────────────────────────────────────────────────────
-// RegistryFetcher — download a package from a REST registry into the cache. Port of
-// the reference C++ package manager fetcher/RegistryFetcher.{h,cpp}.
+// RegistryFetcher — download a package from a REST registry into the cache.
 //
 // NO CURL, and no subprocess of any kind for HTTP: everything goes through
 // fly.net.http, which serves plaintext over fly.net's own sockets and https

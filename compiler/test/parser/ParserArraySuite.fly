@@ -10,8 +10,7 @@ import fly.assert
 // Array parsing — literals `{...}`, array types `T[]`/`T[N]`/`T[][]`, and field/
 // local initializers. Literal structure is read back through the `asArrayValue()`
 // downcast (base ASTNode returns null, ASTArrayValue overrides). Type/decl cases
-// are acceptance-only (`isSuccess`), mirroring the sibling parser suites. Mirrors
-// the reference ParserValueTest / ParserLocalVarTest coverage.
+// are acceptance-only (`isSuccess`), mirroring the sibling parser suites.
 
 // declaredLocals — parse `src` and count the locals its LAST function declares:
 // what tells a statement read as a declaration from one read as an expression

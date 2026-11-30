@@ -9,7 +9,7 @@ import fly.os.env
 
 // ─────────────────────────────────────────────────────────────────────────────
 // GitFetcher — clone/fetch a git dependency into the cache and resolve its ref to a
-// commit. Port of the reference C++ package manager fetcher/GitFetcher.{h,cpp}.
+// commit.
 //
 // NO SHELL, AND NO TAR: git is invoked DIRECTLY through fly.os.proc, archives are
 // unpacked in process by fly.targz, and directory removal goes through

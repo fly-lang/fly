@@ -13,8 +13,8 @@ import fly.registry.RegistryHandler
 import fly.registry.RegResponse
 
 // ─────────────────────────────────────────────────────────────────────────────
-// fly-registry — minimal REST package registry for Fly. Port of
-// tools/registry/FlyRegistry.cpp.
+// fly-registry — minimal REST package registry for Fly: the command line, the
+// listener and the accept loop around RegistryHandler.fly.
 //
 //   GET  /v1/{name}                    → JSON array of available versions
 //   GET  /v1/{name}/{version}          → package metadata (Manifest.fly)
@@ -24,10 +24,10 @@ import fly.registry.RegResponse
 //
 //   fly-registry [--storage DIR] [--port PORT] [--host HOST] [--token TOK]
 //
-// The reference hand-rolls socket setup and a request parser; here both come
-// from std: fly.net for the listener and fly.net.http for parsing (method,
-// path, headers, Content-Length framing). Single-threaded and one request per
-// connection, like the reference — a package registry serving a build is not a
+// Socket setup and request parsing both come from std: fly.net for the
+// listener and fly.net.http for parsing (method, path, headers,
+// Content-Length framing). Single-threaded and one request per
+// connection — a package registry serving a build is not a
 // throughput problem, and threads would need a runtime primitive that does not
 // exist yet.
 //

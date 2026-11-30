@@ -3,7 +3,9 @@ namespace fly.compiler.ast
 import fly.compiler.basic.*
 import fly.compiler.ast.*
 
-// ASTBuilderSwitchStmt — 1:1 port of fly/.../ASTBuilderSwitchStmt.cpp.
+// ASTBuilderSwitchStmt — fluent builder for a switch statement: Create() appends the
+// ASTSwitchStmt (with its expression) to the parent block; addCase()/setDefault() add
+// the case and default blocks.
 public class ASTBuilderSwitchStmt {
 
     ASTSwitchStmt switchStmt

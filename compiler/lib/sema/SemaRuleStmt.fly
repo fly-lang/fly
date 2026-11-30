@@ -4,8 +4,8 @@ import fly.compiler.sema.SemaExpr
 import fly.compiler.sema.SemaStmt
 
 // SemaRuleStmt — a (condition/value, body) pair used for elsif clauses and switch
-// cases. The C++ `struct SemaRuleStmt`, modelled here as a small class so it can
-// live in a List<SemaRuleStmt>.
+// cases. A small standalone class (not a SemaNode), held in a List<SemaRuleStmt>
+// by SemaIfStmt and SemaSwitchStmt.
 public class SemaRuleStmt {
 
     SemaExpr expr

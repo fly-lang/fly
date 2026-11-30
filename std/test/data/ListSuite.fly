@@ -4,7 +4,7 @@ import fly.data.List
 
 // ─────────────────────────────────────────────────────────────────────────────
 // ListSuite — exhaustive coverage of fly.data.List<T> (std/lib/data/list.fly),
-// the Fly analog of C++ std::vector<T>. Every branch of every method is hit:
+// a growable contiguous sequence. Every branch of every method is hit:
 //
 //   add()     stride-init, first-alloc (items == 0 → mem_alloc), grow
 //             (mem_realloc), no-grow fast path

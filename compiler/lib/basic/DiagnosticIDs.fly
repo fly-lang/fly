@@ -4,17 +4,14 @@ import fly.str
 
 // ─────────────────────────────────────────────────────────────────────────────
 // DiagnosticIDs — diagnostic identifiers, their default class/level and message
-// text, ported from include/Basic/DiagnosticIDs.h + DiagnosticKinds.inc.
-//
-// Adapted to Fly: the LLVM scaffolding (RefCountedBase, SFINAE responses, category
-// tables, custom-diag uniquing) is dropped; what remains is the functional surface
-// the parser/lexer need — Level/Severity/Class, an id→description table and an
-// id→default-level mapping. The id set covers the diagnostics the 1:1 Parser port
-// emits (err_parser_*) plus the lexer errors the pragmatic lexer can raise; more
-// ids from the .inc are a mechanical add.
+// text: the DiagLevel / DiagClass enums, the DiagID enum, an id→class mapping
+// (getDiagClass), an id→default-level mapping (getDefaultLevel), an id→description
+// table (getDescription) and the names warnings are switched off by (warningName).
+// The id set covers the parser diagnostics (err_parser_*), the lexer errors
+// (err_lex_*) and the semantic-analysis diagnostics.
 // ─────────────────────────────────────────────────────────────────────────────
 
-// The level of a diagnostic after mapping (DiagnosticIDs::Level).
+// The level of a diagnostic after mapping.
 public enum DiagLevel {
     Ignored,
     Note,
@@ -24,7 +21,7 @@ public enum DiagLevel {
     Fatal
 }
 
-// Diagnostic class (the CLASS_* column in DiagnosticKinds.inc).
+// Diagnostic class: what kind of diagnostic an id is, before it is mapped to a level.
 public enum DiagClass {
     CLASS_NOTE,
     CLASS_REMARK,
@@ -33,7 +30,7 @@ public enum DiagClass {
     CLASS_ERROR
 }
 
-// Diagnostic identifiers (subset: parser + pragmatic-lexer diagnostics).
+// Diagnostic identifiers: parser and lexer diagnostics first, then semantic analysis.
 public enum DiagID {
     err_parser_syntax_error,
     err_parser_identifier_expected,
@@ -140,7 +137,7 @@ public enum DiagID {
     err_sema_private_several_files
 }
 
-// getDiagClass — the class column for a diagnostic id.
+// getDiagClass — the class of a diagnostic id.
 public DiagClass getDiagClass(const DiagID id) {
     if id == DiagID.err_lex_unterminated_block_comment {
         return DiagClass.CLASS_ERROR
@@ -166,7 +163,7 @@ public DiagClass getDiagClass(const DiagID id) {
     if id == DiagID.note_sema_previous_definition {
         return DiagClass.CLASS_NOTE
     }
-    // every other id in this subset is a hard error
+    // every other id is a hard error
     return DiagClass.CLASS_ERROR
 }
 

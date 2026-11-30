@@ -4,7 +4,7 @@ import fly.data.Queue
 
 // ─────────────────────────────────────────────────────────────────────────────
 // QueueSuite — exhaustive coverage of fly.data.Queue<T> (std/lib/data/queue.fly),
-// FIFO over a power-of-two circular buffer (the Fly analog of C++ std::queue<T>).
+// a FIFO over a power-of-two circular buffer.
 // The interesting branches are all about the ring:
 //
 //   enqueue()  stride-init, first-alloc (items == 0), the grow path — which must

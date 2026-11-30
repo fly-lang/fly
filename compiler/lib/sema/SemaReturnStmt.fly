@@ -7,7 +7,7 @@ import fly.compiler.sema.SemaExpr
 import fly.compiler.ast.ASTStmt
 import fly.data.List
 
-// SemaReturnStmt — a return (with optional value, via the out-param model). 1:1.
+// SemaReturnStmt — a return (with optional value, via the out-param model).
 public class SemaReturnStmt : SemaStmt {
 
     SemaExpr expr

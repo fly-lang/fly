@@ -93,8 +93,8 @@ suite ExecStringSuite {
             assert.assertStr(a, "orig", 211)
             assert.assertStr(b, "changed", 212)
         }
-        // NOTE: `const string k = "fixed"` would belong here, but const LOCALS
-        // are rejected by the self-host parser — BUGS.md B022 (reference OK).
+        // NOTE: const LOCALS (`const string k = "fixed"`, B022) are covered by
+        // constLocalTest below.
     }
 
     void outReturnTest() {

@@ -3,9 +3,8 @@ namespace fly.compiler.frontend
 import fly.compiler.basic.*
 
 // ─────────────────────────────────────────────────────────────────────────────
-// ChainedDiagnosticConsumer — forwards each diagnostic to two consumers, 1:1 with
-// fly/Frontend/ChainedDiagnosticConsumer.{h,cpp}. The C++ chains a Primary + a
-// Secondary (e.g. the printer + a buffer); same shape here.
+// ChainedDiagnosticConsumer — forwards each diagnostic to two consumers, a primary
+// then a secondary (e.g. the printer + a log); a null one is skipped.
 // ─────────────────────────────────────────────────────────────────────────────
 
 public class ChainedDiagnosticConsumer : DiagnosticConsumer {

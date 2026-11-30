@@ -11,8 +11,8 @@ import fly.data.List
 import fly.str
 
 // ─────────────────────────────────────────────────────────────────────────────
-// CodeGenCall — lower a SemaCall to the uniform calling convention (from the
-// reference compiler): the callee is `void (errPtr, arg1, …, argN, [outPtr])` with
+// CodeGenCall — lower a SemaCall to Fly's uniform calling convention:
+// the callee is `void (errPtr, arg1, …, argN, [outPtr])` with
 // every operand passed BY POINTER. So the call site:
 //   1) passes the current function's error pointer (LLVM param 0) first,
 //   2) materialises each argument into a fresh alloca and passes that pointer,
@@ -30,8 +30,8 @@ public class CodeGenCall {
         SemaFunctionBase fn = node.getFunction()
 
         // fly.llvm.* calls lower to INLINE IR (no archive symbol exists) and
-        // fly.runtime.* to DIRECT C calls — mirrors the reference's
-        // CodeGenStdLibLLVM / CodeGenStdLibRuntime dispatch (audit V4 fase 2).
+        // fly.runtime.* to DIRECT C calls; both are handled by CodeGenIntrinsics
+        // (audit V4 fase 2).
         if str.equals(fn.getNamespaceName(), "fly.llvm") {
             CodeGenIntrinsics.genLLVM(cge, node)
             return
@@ -96,8 +96,7 @@ public class CodeGenCall {
 
             // Writable (non-const) param + variable arg: pass the ORIGINAL
             // storage address, so callee writes reach the caller's variable —
-            // multi-out functions like math.divmod(q, r) depend on it (audit V4;
-            // mirrors the reference's addArgs output-param fast-path).
+            // multi-out functions like math.divmod(q, r) depend on it (audit V4).
             bool passedDirect = false
             if i < calleeParams.size() {
                 SemaParam cp = calleeParams.get(i)
@@ -122,12 +121,10 @@ public class CodeGenCall {
                     }
                     cpConst = cp2.isConstant()
                 }
-                // Reference ABI: a CONST CLASS/INTERFACE/STRUCT argument is passed BY
+                // Calling convention: a CONST CLASS/INTERFACE/STRUCT argument is passed BY
                 // VALUE — the object pointer itself in the register — NOT wrapped in a
-                // temp. Mirrors fly/ CodeGenExpr::addArgs, which pushes an already-pointer
-                // value directly and only allocas non-pointer values: the reference keys
-                // purely on "the value is already a pointer", so it makes NO class/struct
-                // distinction here. Passing a handle by &temp made an archive callee store
+                // temp. The rule keys on "the value is already a pointer", so it makes NO
+                // class/struct distinction. Passing a handle by &temp made an archive callee store
                 // the temp's ADDRESS (a stack ptr) where the handle belongs → later virtual
                 // dispatch jumped to garbage; keeping STRUCTs off the same rule was that
                 // defect one level down — a `const StructType` arg reached a SEED-built
@@ -166,10 +163,10 @@ public class CodeGenCall {
         }
 
         // (3) out pointer for a non-void return. For a CLASS-kind result the
-        // reference convention is: the out slot holds a POINTER to storage the
-        // callee writes through — STRUCT results get a stack pre-allocation,
-        // CLASS/INTERFACE results a heap one (mirrors addArgs; without it the
-        // archive callee writes through garbage → segfault, audit V4 fase 2).
+        // out slot holds a POINTER: a STRUCT result gets a stack pre-allocation
+        // the callee writes through (without it the callee writes through
+        // garbage → segfault, audit V4 fase 2); a CLASS/INTERFACE slot starts
+        // null and the callee stores its object's pointer there.
         // One slot per synthetic out var, in declaration order; the FIRST is the
         // call's rvalue. Multi-return passes several, so this loops.
         pointer outPtr = 0

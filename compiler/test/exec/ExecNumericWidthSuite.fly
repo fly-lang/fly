@@ -5,8 +5,7 @@ import fly.math
 // ExecNumericWidthSuite — EXECUTED width/signedness semantics (bug-hunt Phase 1).
 // Pins the B010 RULE: widening extends by the SOURCE's signedness — unsigned
 // sources (byte, ushort, uint) ZERO-extend everywhere, cast and comparison
-// alike; signed sources sign-extend. STAGE=0 = reference oracle (aligned by
-// the same fix), STAGE=1/2 = self-host.
+// alike; signed sources sign-extend.
 //
 // Assert codes: 1xx byte, 2xx ushort, 3xx short, 4xx uint/long, 5xx mixed
 // arithmetic.

@@ -4,8 +4,8 @@ import fly.driver.*
 
 import fly.assert
 
-// Port of the reference C++ package manager test/SemVerRangeTest.cpp — SemVer range matching.
-// rangeMatchesStr(range, version) mirrors the gtest `matches(...)` helper.
+// SemVerRangeSuite — SemVer range matching of the package manager (semver.fly).
+// rangeMatchesStr(range, version) parses both strings and tests the version against the range.
 
 suite SemVerRangeSuite {
 

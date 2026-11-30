@@ -7,11 +7,10 @@ import fly.str
 
 // ─────────────────────────────────────────────────────────────────────────────
 // LogDiagnosticPrinter — accumulates a structured machine-readable log of every
-// diagnostic, a reduced port of fly/Frontend/LogDiagnosticPrinter.{h,cpp} (clang
-// emits a plist; we emit JSON or a flat text log). Each entry records
+// diagnostic, serialised as JSON or as a flat text log. Each entry records
 // level/file/line/col/message; toJson()/toText() serialise the collected log.
 //
-// Adapted: line/col are kept pre-rendered as strings (fly.data.List stores `long`,
+// line/col are kept pre-rendered as strings (fly.data.List stores `long`,
 // and fly.str.convert takes an int) — sidesteps the long/int marshalling.
 // ─────────────────────────────────────────────────────────────────────────────
 
@@ -105,7 +104,6 @@ public class LogDiagnosticPrinter : DiagnosticConsumer {
 
     // toTextReport — the full text log written to --log-file: an `inputs:` /
     // `output:` header (when non-empty), a `---` separator, then toText().
-    // Reduced port of the reference LogDiagnosticPrinter::EndSourceFile text shape.
     public string toTextReport(const string inputs, const string output) {
         string res = ""
         if str.isEmpty(inputs) == false {
@@ -124,8 +122,8 @@ public class LogDiagnosticPrinter : DiagnosticConsumer {
     }
 
     // toJsonReport — the full JSON log written to --log-file:
-    // {"inputs":"..","output":"..","diagnostics":[…]} (reference plist reduced;
-    // the `options` block is omitted in this minimal port).
+    // {"inputs":"..","output":"..","diagnostics":[…]} (the compiler options are
+    // not part of the log).
     public string toJsonReport(const string inputs, const string output) {
         string p1 = this.jstr("inputs", this.jsonEscape(inputs))
         string p2 = this.jstr("output", this.jsonEscape(output))

@@ -5,7 +5,8 @@ import fly.driver.*
 import fly.assert
 import fly.str
 
-// Port of the Cache::parse_url cases from MVSResolverTest.cpp.
+// CacheSuite — parseUrl (cache.fly): splitting a git URL (https, ssh, git protocol, with or
+// without `.git`, with a port) into host, owner and repo.
 
 suite CacheSuite {
 

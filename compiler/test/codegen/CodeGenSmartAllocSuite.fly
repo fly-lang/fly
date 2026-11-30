@@ -3,16 +3,14 @@ namespace fly.compiler.codegen.test.smartalloc
 import fly.assert
 
 // ─────────────────────────────────────────────────────────────────────────────
-// CodeGenSmartAllocSuite — PLACEHOLDER. Faithful port of fly/test/CodeGen/
-// CodeGenSmartAllocTest.cpp is DEFERRED: `new unique/shared/weak` aren't parsed
-// in the self-host and genNew treats every `new` as a plain malloc (no refcount,
-// no this-adjusting copy semantics). The non-escaping plain-`new` free case IS
-// covered in CodeGenAllocSuite.
+// CodeGenSmartAllocSuite — PLACEHOLDER: its one case asserts nothing about the
+// compiler. The compiler does parse and lower `new unique/shared/weak`; the only
+// IR check of them today is the `new unique` scope-exit release in
+// CodeGenAllocSuite.
 //
-// Reference scenarios to port once smart pointers exist (CodeGenSmartAllocTest.cpp):
-//   CGUniqueSmartAlloc, CGUniqueSmartAllocLate, CGSharedSmartAlloc,
-//   CGSharedSmartAllocCopy, CGUniqueNestedScopeCleanup, CGSharedNestedScopeCopy,
-//   CGUniqueSmartAllocCopyError, CGWeakSmartAlloc, CGWeakSmartAllocCopy.
+// Scenarios a real suite would cover: a unique owner (declared, assigned late,
+// released in a nested scope, rejected on copy), a shared owner and its copies
+// (also across nested scopes), a weak reference and its copy.
 // ─────────────────────────────────────────────────────────────────────────────
 
 suite CodeGenSmartAllocSuite {

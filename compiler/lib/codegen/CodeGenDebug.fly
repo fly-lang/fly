@@ -13,8 +13,8 @@ import fly.os.path
 import fly.os.env
 
 // ─────────────────────────────────────────────────────────────────────────────
-// CodeGenDebug — DWARF line tables for `--debug-symbols` (the seed's
-// CodeGenModule DBuilder + EmitDebugLocation, through the LLVM-C DIBuilder).
+// CodeGenDebug — DWARF line tables for `--debug-symbols`, built through the
+// LLVM-C DIBuilder.
 //
 // What it describes: one DICompileUnit per module, one DIFile per source file,
 // one DISubprogram per function or method body, and a !dbg location on every

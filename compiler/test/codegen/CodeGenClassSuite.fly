@@ -14,12 +14,10 @@ import fly.test.util.*
 // ─────────────────────────────────────────────────────────────────────────────
 // CodeGenClassSuite — class lowering: struct layout (vtable ptr + fields), the
 // constructor, `new` (malloc + vtable store + ctor call), member access (GEP),
-// and method calls via vtable dispatch. Faithful port of
-// fly/test/CodeGen/CodeGenClassTest.cpp (CGClassAttributes / CGClassGetterMethod /
-// CGClassSetterMethod).
+// method calls via vtable dispatch, and a method call on a call result.
 //
-// DEFERRED (reference cases not yet supported): CGClassStaticAttributes /
-// CGClassStaticMethods (statics), CGAbstractClass, CGFinalClass.
+// Not covered here: static attributes and static methods, abstract classes,
+// final classes.
 // ─────────────────────────────────────────────────────────────────────────────
 
 suite CodeGenClassSuite {
@@ -115,10 +113,10 @@ suite CodeGenClassSuite {
     }
 
     // Method chaining on a call-result: `makeBox(7).get()` calls a method on the
-    // RESULT of a function call. The self-host resolver is type-based (it resolves
-    // the method on the parent expr's return type), so chaining works without the
-    // "bind a temp" workaround the reference compiler needed before its fix. The
-    // cgIR helper already asserts parse-success + module verification.
+    // RESULT of a function call. The resolver is type-based (it resolves the
+    // method on the parent expr's return type), so the source needs no temporary
+    // bound to the result first. The cgIR helper already asserts parse-success +
+    // module verification.
     void chainTest() {
         case "method call on a call-result resolves + dispatches (f(x).g())": {
             string ir = cgIR("

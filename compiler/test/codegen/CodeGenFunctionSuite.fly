@@ -13,9 +13,8 @@ import fly.test.util.*
 
 // ─────────────────────────────────────────────────────────────────────────────
 // CodeGenFunctionSuite — function lowering: the out-param calling convention,
-// parameters, direct calls, recursion, and the C-ABI `main` wrapper. Faithful
-// port of fly/test/CodeGen/CodeGenBaseTest.cpp (CGFuncParamTypes / CGLocalVar* /
-// CGFuncCall / CGFuncCallWithParams / CGMain).
+// parameters, direct calls, recursion, the C-ABI `main` wrapper, and the file
+// tag in the symbols of private functions and classes.
 // ─────────────────────────────────────────────────────────────────────────────
 
 suite CodeGenFunctionSuite {

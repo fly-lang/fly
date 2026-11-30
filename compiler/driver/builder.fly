@@ -14,15 +14,15 @@ import fly.compiler.basic.segCount
 import fly.compiler.basic.segAt
 
 // ─────────────────────────────────────────────────────────────────────────────
-// Builder — invoke the fly compiler to build a manifest's targets. Port of
-// the reference C++ package manager builder/Builder.{h,cpp}, simplified: SEQUENTIAL (the C++ builds
-// targets on a thread pool; Fly has no easy threading here). The C++'s
-// incremental-fingerprint cache IS ported (fingerprint.fly), upgraded: the
-// whole source tree is hashed (not just the entry file), the output artifacts
-// must still exist, and the compiler's own identity is part of the key. A
-// fresh target is skipped ("up-to-date <key>"); --force bypasses. Fingerprints
-// live in <outDir>/.fly/<key>.fp — content hashes only, no mtimes.
-// Lockfile-based -L include paths are a follow-up (needs the Lockfile port).
+// Builder — invoke the fly compiler to build a manifest's targets, one after
+// the other (SEQUENTIAL: no thread pool). The build is incremental, on a
+// fingerprint per target (fingerprint.fly): the whole source tree is hashed
+// (not just the entry file), the output artifacts must still exist, and the
+// compiler's own identity is part of the key. A fresh target is skipped
+// ("up-to-date <key>"); --force bypasses. Fingerprints live in
+// <outDir>/.fly/<key>.fp — content hashes only, no mtimes.
+// The libraries of the project's dependencies reach every compile as -L
+// directories (setDeps, filled by DepBuilder in deps.fly).
 // ─────────────────────────────────────────────────────────────────────────────
 
 public class Builder {

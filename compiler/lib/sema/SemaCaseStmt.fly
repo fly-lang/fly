@@ -6,7 +6,7 @@ import fly.compiler.sema.SemaStmt
 import fly.compiler.sema.SemaBlockStmt
 import fly.compiler.ast.ASTCaseStmt
 
-// SemaCaseStmt — a labelled case body (e.g. a suite test case). 1:1.
+// SemaCaseStmt — a labelled case body (e.g. a suite test case): label + block.
 public class SemaCaseStmt : SemaStmt {
 
     string label

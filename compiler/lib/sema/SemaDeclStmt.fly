@@ -7,7 +7,7 @@ import fly.compiler.sema.SemaLocalVar
 import fly.compiler.sema.SemaExpr
 import fly.compiler.ast.ASTStmt
 
-// SemaDeclStmt — a local variable declaration (with optional initializer). 1:1.
+// SemaDeclStmt — a local variable declaration (with optional initializer).
 public class SemaDeclStmt : SemaStmt {
 
     SemaLocalVar var

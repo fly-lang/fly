@@ -7,7 +7,7 @@ import fly.compiler.sema.SemaLocalVar
 import fly.compiler.ast.ASTStmt
 import fly.data.List
 
-// SemaBlockStmt — a resolved block of statements. 1:1 with C++ SemaBlockStmt.
+// SemaBlockStmt — a resolved block of statements, in source order.
 // `allocs` is the scope's owned heap allocations (class handles from `new`) to free
 // at scope exit (CodeGen Stage 7 — the deferred Allocs list, now implemented).
 public class SemaBlockStmt : SemaStmt {

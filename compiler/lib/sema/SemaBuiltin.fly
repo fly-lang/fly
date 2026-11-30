@@ -13,10 +13,10 @@ import fly.compiler.sema.SemaErrorType
 import fly.compiler.sema.SemaArrayType
 
 // ─────────────────────────────────────────────────────────────────────────────
-// SemaBuiltin — factory for the builtin types. 1:1 with C++ SemaBuiltin, but the
-// getters return a FRESH instance each call instead of a cached singleton: type
-// identity here is by Name (SemaType.isEquals), so two `int` instances compare
-// equal and no shared CodeGen state needs caching.
+// SemaBuiltin — factory for the builtin types. The getters return a FRESH
+// instance each call, not a cached singleton: type identity is by Name
+// (SemaType.isEquals), so two `int` instances compare equal and no shared
+// CodeGen state needs caching.
 // ─────────────────────────────────────────────────────────────────────────────
 
 public class SemaBuiltin {

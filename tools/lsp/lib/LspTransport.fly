@@ -9,7 +9,7 @@ import fly.os.io.Writer
 import fly.os.io.Buf
 
 // ─────────────────────────────────────────────────────────────────────────────
-// LspTransport — stdin/stdout JSON-RPC framing. Port of tools/lsp/LspTransport.
+// LspTransport — stdin/stdout JSON-RPC framing: each message travels as
 //
 //   Content-Length: <N>\r\n
 //   \r\n
@@ -131,7 +131,7 @@ public class LspTransport {
 
     // readMessage — the next framed message BODY, "" at EOF or on a framing
     // error. The caller cannot tell those apart and does not need to: both mean
-    // the session is over (reference parity: readMessage() → nullopt).
+    // the session is over.
     public string readMessage() {
         int contentLength = 0
         bool inHeaders = true

@@ -44,11 +44,11 @@ public void SSL_free(const pointer ssl) {}
 public void SSL_get_verify_result(const pointer ssl, long out) {}
 
 // The allocator, declared HERE rather than taken from runtime.fly.h. This file
-// declares namespace fly.runtime itself, and the self-host resolves a
+// declares namespace fly.runtime itself, and the compiler resolves a
 // fly.runtime.* call against the declarations in the current namespace before it
 // ever consults an imported header — so with no local declaration,
 // `fly.runtime.malloc` did not resolve and stage2 failed to build the backend
-// while stage1 (built by the C++ seed, which falls back to the header) passed.
+// while stage1 (built by the seed of the time, which fell back to the header) passed.
 //
 // But it must NOT be malloc/free. The self-host emits a MANGLED THUNK DEFINITION
 // for every extern declared in namespace fly.runtime, so declaring a name the

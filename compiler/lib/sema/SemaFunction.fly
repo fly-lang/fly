@@ -11,8 +11,8 @@ import fly.compiler.ast.ASTFunction
 import fly.data.List
 import fly.data.Map
 
-// SemaFunction — a resolved standalone function. 1:1 with C++ SemaFunction,
-// including the generic-template machinery (type params + monomorphization cache).
+// SemaFunction — a resolved standalone function: its module, visibility and the
+// generic-template machinery (type params + monomorphization cache).
 public class SemaFunction : SemaFunctionBase {
 
     SemaModule module

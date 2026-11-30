@@ -5,8 +5,7 @@ import fly.assert
 // suite (bug-hunt Phase 1).
 //
 // SYNTAX (B031, converged): unnamed `handle { }` + implicit `error` is the
-// canonical form on BOTH compilers now (the reference synthesizes the implicit
-// var; its named form is legacy). STAGE=0 needs the re-cut seed to go green.
+// canonical form. STAGE=0 needs the re-cut seed to go green.
 // RUNNER (B032, fixed): the per-statement fail-fast check is suppressed inside
 // a `handle` block, so a CAUGHT callee fail no longer fails the case — the
 // 3xx cases below pin that. Cross-frame propagation stays in standalone

@@ -4,7 +4,7 @@ import fly.compiler.parser.*
 import fly.data.*
 import fly.assert
 
-// HelpersSuite — lexer/parser helper functions that survived the AST port:
+// ASTHelpersSuite — the lexer/parser helper functions:
 // keyword & char classification, operator precedence/mapping (binKindFor), and
 // builtin-type / modifier recognition via the Parser cursor.
 suite ASTHelpersSuite {

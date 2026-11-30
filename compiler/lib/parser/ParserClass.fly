@@ -8,9 +8,8 @@ import fly.str
 
 // ─────────────────────────────────────────────────────────────────────────────
 // ParserClass — class/struct/interface/suite declaration parsing, split out of
-// Parser to mirror fly/compiler/Parser/ParserClass.cpp. Static methods threading
-// the Parser `p`. Members (attribute / constructor / method) self-register into
-// the class via ASTBuilder.Create*.
+// Parser. Static methods threading the Parser `p`. Members (attribute /
+// constructor / method) self-register into the class via ASTBuilder.Create*.
 // ─────────────────────────────────────────────────────────────────────────────
 
 public class ParserClass {
@@ -126,8 +125,7 @@ public class ParserClass {
             meth.setNameLoc(nloc)
         } else {
             // Attribute, optionally with a field initializer: `Type name = expr`.
-            // Mirrors the local-var decl path (Parser.parseDecl); the reference
-            // parser did this too (ParserClass.cpp) — the self-host port dropped it.
+            // Mirrors the local-var decl path (Parser.parseDecl).
             ASTExpr init = null
             if p.curIsPunct("=") {
                 p.bump()

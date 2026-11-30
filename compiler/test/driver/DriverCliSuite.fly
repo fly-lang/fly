@@ -99,12 +99,11 @@ suite DriverCliSuite {
         }
     }
 
-    // ── The three-axis option model (ported from the reference DriverTest) ──────────
+    // ── The three-axis option model ─────────────────────────────────────────────────
     // FORMAT (--emit-ll/--emit-bc/--emit-as, default object) · STAGE (--no-output,
     // -c, default link) · SHAPE (--lib/--lib-static, --lib-dyn/--lib-dynamic).
-    // The reference drives these through Driver::BuildOptions; the self-host cannot
-    // build an argv in-process (see the note above), so the rules themselves are
-    // exercised — they are what run() consults.
+    // This suite cannot build an argv in-process (see the note above), so the rules
+    // themselves are exercised — they are what run() consults.
     //
     // emitFormat: 0=.ll 1=object 2=.s   axisError: 0=ok 1..4=the conflict id.
 

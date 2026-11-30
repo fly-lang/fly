@@ -6,8 +6,8 @@ import fly.compiler.sema.SemaExpr
 import fly.compiler.sema.SemaType
 import fly.compiler.ast.ASTCast
 
-// SemaCast — resolved type cast. 1:1 with C++ SemaCast. The expr type carries the
-// target (ToType is also the SemaExpr.type).
+// SemaCast — resolved type cast: the operand and the target type. The expr type
+// carries the target (toType is also the SemaExpr.type).
 public class SemaCast : SemaExpr {
 
     ASTCast castAst

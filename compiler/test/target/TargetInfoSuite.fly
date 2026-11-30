@@ -7,7 +7,7 @@ import fly.str
 // ─────────────────────────────────────────────────────────────────────────────
 // TargetInfoSuite — core target subsystem (compiler/target/): triple parsing,
 // x86_64 TargetInfo population (data layout + widths + endianness), and the
-// invalid-marker path for an architecture that has not been ported.
+// invalid-marker path for an architecture that has no TargetInfo.
 // ─────────────────────────────────────────────────────────────────────────────
 
 suite TargetInfoSuite {

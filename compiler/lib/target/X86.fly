@@ -2,9 +2,8 @@ namespace fly.compiler.target
 import fly.compiler.target.*
 
 // ─────────────────────────────────────────────────────────────────────────────
-// X86 — x86 / x86_64 target descriptions, reduced port of
-// fly/compiler/Basic/Targets/X86.* (Linux/ELF subclasses). Datalayout strings
-// are the canonical LLVM-20 ELF layouts (verified via clang --target=...).
+// X86 — x86 / x86_64 target descriptions (Linux/ELF). Datalayout strings are
+// the canonical LLVM-20 ELF layouts (verified via clang --target=...).
 // ─────────────────────────────────────────────────────────────────────────────
 
 // i386 (32-bit, ILP32, little-endian)

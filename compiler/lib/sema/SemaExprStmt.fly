@@ -6,7 +6,7 @@ import fly.compiler.sema.SemaStmt
 import fly.compiler.sema.SemaExpr
 import fly.compiler.ast.ASTStmt
 
-// SemaExprStmt — an expression used as a statement. 1:1.
+// SemaExprStmt — an expression used as a statement.
 public class SemaExprStmt : SemaStmt {
 
     SemaExpr expr

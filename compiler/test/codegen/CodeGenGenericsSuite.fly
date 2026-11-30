@@ -14,8 +14,7 @@ import fly.test.util.*
 // ─────────────────────────────────────────────────────────────────────────────
 // CodeGenGenericsSuite — generics: a generic TEMPLATE emits no IR; each concrete
 // specialization is emitted with a mangled name (Wrapper<int> → %"..f_t.Wrapper<int>",
-// @"Wrapper<int>_F…"). No direct C++ analog in fly/test/CodeGen (generics codegen is
-// exercised through the self-host monomorphization path).
+// @"Wrapper<int>_F…"), and only once a body uses it.
 // ─────────────────────────────────────────────────────────────────────────────
 
 suite CodeGenGenericsSuite {

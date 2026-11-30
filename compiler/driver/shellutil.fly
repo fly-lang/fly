@@ -9,11 +9,9 @@ import fly.os.env
 // ─────────────────────────────────────────────────────────────────────────────
 // subprocess helpers — NO SHELL.
 //
-// This file used to route every external command through `sh -c "…"`, mirroring
-// the C++ popen()/system() usage. That was dead code on Windows: there is no
-// /bin/sh, and the runtime's CreateProcessA normalises arg0 '/'→'\' into a
-// nonexistent `\bin\sh`, so `fly build`/`fly test`/every git operation silently
-// failed there. Programs are now invoked DIRECTLY through fly.os.proc.
+// Programs are invoked DIRECTLY through fly.os.proc, never through
+// `sh -c "…"`: Windows has no /bin/sh, so a command routed through a shell
+// cannot run there (`fly build`/`fly test`/every git operation would fail).
 //
 // The distinction that matters: invoking a named tool (git) is fine — the user
 // opted into git by writing a git dependency, exactly as they opted into ld.lld

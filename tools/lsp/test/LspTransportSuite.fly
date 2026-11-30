@@ -16,8 +16,7 @@ import fly.lsp
 
 // ─────────────────────────────────────────────────────────────────────────────
 // LspTransportSuite — coverage of tools/lsp/lib/LspTransport.fly and the parts
-// of LspServer.fly that are only observable on the wire. Port of the
-// reference's LspTransportTest.cpp + LspServerTest.cpp.
+// of LspServer.fly that are only observable on the wire.
 //
 // WHAT THIS SUITE CAN AND CANNOT DO, stated plainly. LspTransport is bound to
 // fd 0 and fd 1 at construction: its reader IS this process's stdin. A suite

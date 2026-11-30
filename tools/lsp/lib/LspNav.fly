@@ -7,11 +7,10 @@ import fly.compiler.ast.*
 import fly.compiler.sema.*
 
 // ─────────────────────────────────────────────────────────────────────────────
-// LspNav — the position machinery under every navigation feature. Port of the
-// walker half of tools/lsp/LspAnalyzer.cpp, reshaped for one structural
-// difference in the self-host: THE RESOLVED TREE HAS NO PER-USE IDENTIFIER
-// NODES. Where the C++ AST carries `getSymbol()` on every identifier, here the
-// Resolver collapses an identifier use to the DECLARATION's Sema node
+// LspNav — the position machinery under every navigation feature: the AST
+// walker LspAnalyzer.fly runs for each query. Its shape follows from one
+// property of the compiler: THE RESOLVED TREE HAS NO PER-USE IDENTIFIER
+// NODES. The Resolver collapses an identifier use to the DECLARATION's Sema node
 // (sym.getExprRef()), so use-site positions survive only in the AST. Navigation
 // therefore walks the AST (which has every use site's location) and re-resolves
 // names through the same SymbolTable scopes Sema built — the same lookup the
@@ -201,8 +200,8 @@ public class LspNavVisitor : ASTVisitor {
                 this.foundExpr = node
             }
         }
-        // The receiver chain hangs off getParent(), exactly as the reference
-        // walks it: `a.b.c` enters at the outermost member.
+        // The receiver chain hangs off getParent(): `a.b.c` enters at the
+        // outermost member.
         ASTExpr p = node.getParent()
         if p != null {
             p.accept(this)
@@ -238,7 +237,7 @@ public class LspNavVisitor : ASTVisitor {
                     if before {
                         this.callAt = node
                         // Active parameter: arguments whose start is at or
-                        // before the cursor, minus one (reference parity).
+                        // before the cursor, minus one.
                         int active = 0
                         List<ASTArg> cargs = node.getArgs()
                         int ai = 0

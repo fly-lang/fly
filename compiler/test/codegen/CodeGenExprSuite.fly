@@ -13,11 +13,8 @@ import fly.test.util.*
 
 // ─────────────────────────────────────────────────────────────────────────────
 // CodeGenExprSuite — expression lowering (values, arithmetic, comparison, cast,
-// ternary). Faithful port of the expression cases in the reference
-// fly/test/CodeGen/CodeGenBaseTest.cpp (CGBinaryExpr / CGArithOp / CGComparatorOp /
-// CGTernaryOp). Each case compiles a tiny program and asserts the key LLVM
-// instruction appears in the emitted IR (the self-host analog of the reference's
-// FileCheck), after verifyModule.
+// ternary). Each case compiles a tiny program and asserts the key LLVM
+// instruction appears in the emitted IR, after verifyModule.
 //
 // NOTE: the codegen pipeline must run in a TOP-LEVEL free function, not a suite
 // method — the reference --test codegen SIGSEGVs when a suite method drives the

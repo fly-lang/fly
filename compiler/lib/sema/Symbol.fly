@@ -10,10 +10,10 @@ import fly.data.List
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Symbol — a symbol-table entry: a name, its kind, and a reference to the
-// resolved semantic object it denotes. 1:1 with the C++ `struct Symbol`.
+// resolved semantic object it denotes.
 //
-// The C++ `getRefAs<T>()` template downcast has no Fly analog: `getRef()` returns
-// the SemaNode base; callers narrow by `getKind()` + the concrete node's getters.
+// `getRef()` returns the SemaNode base and is not downcast: callers narrow by
+// `getKind()` + the typed views kept here (getExprRef, getTypeRef, getParamTypes).
 // ─────────────────────────────────────────────────────────────────────────────
 
 public class Symbol {
@@ -99,8 +99,8 @@ public class Symbol {
     }
 
     // Function signature for overload lookup. Set by the Resolver when inserting a
-    // function/method symbol (the C++ recovers this via static_cast on the ref;
-    // Fly has no downcast, so it is carried on the Symbol instead).
+    // function/method symbol (the ref is a SemaNode and is not downcast, so the
+    // signature is carried on the Symbol).
     public List<SemaType> getParamTypes() {
         if this.aliasOf != null {
             return this.aliasOf.getParamTypes()

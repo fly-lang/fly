@@ -19,9 +19,6 @@ import fly.test.util.*
 // implicit `error` variable reads), and consumes the struct code so a handled
 // failure never propagates. `if error` lowers to `lasterr != 0`. The `main`
 // wrapper returns error.code when a failure is left unhandled (exit code).
-// Extends fly/test/CodeGen/CodeGenErrorTest.cpp (whose exit-code model this
-// mirrors; the reference crashes on error-in-condition, so `error` is validated
-// here instead).
 // ─────────────────────────────────────────────────────────────────────────────
 
 suite CodeGenErrorSuite {

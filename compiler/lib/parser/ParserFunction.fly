@@ -7,8 +7,7 @@ import fly.data.*
 
 // ─────────────────────────────────────────────────────────────────────────────
 // ParserFunction — parameter and generic-type-parameter parsing, split out of
-// Parser to mirror fly/compiler/Parser/ParserFunction.cpp. Static methods thread
-// the Parser `p` (no stored field), matching the C++ ParserFunction::ParseParams.
+// Parser. Static methods thread the Parser `p` (no stored field).
 // ─────────────────────────────────────────────────────────────────────────────
 
 public class ParserFunction {

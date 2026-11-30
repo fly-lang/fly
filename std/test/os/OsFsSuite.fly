@@ -46,8 +46,8 @@ string entryNameAt(const fly.os.fs.DirEntries es, const int i) {
 // unblocked by a seed re-cut — the earlier seed's header writer collapsed the signature to
 // `void tempFile(const string, const string)`, leaving no out slots to pass.
 //
-// An earlier reference documented TWO tempFile defects it could not assert
-// (std/test/os_fs_test.fly). Here:
+// An earlier form of this test documented TWO tempFile defects it could not
+// assert. Here:
 //   1. "never appends its unique suffix" — GONE. The suffix vanishes when
 //      `base_ns` comes back negative, i.e. the monotonic-clock int64 overflow
 //      fixed in RuntimeWindows.time_mono_ns; names now come out as
@@ -489,14 +489,14 @@ suite OsFsSuite {
         // ── tempFile: the mixed `string, File` multi-return ──────────────────
         // Out slots supplied as trailing arguments — the lowered ABI, and the only
         // form that reaches the second result. See the header note: both defects
-        // that earlier reference recorded here are gone on this side.
+        // that earlier test recorded here are gone.
         case "tempFile appends a unique suffix to the pattern": {
             string n = ""
             File f = new File()
             fs.tempFile(".", "fly_fs_tmpf_", n, f)
             assert.assertNotEmpty(n, 709)
             // A bare prefix would mean the suffix never got appended — the shape
-            // the reference reports, caused by a negative monotonic clock.
+            // the earlier test reported, caused by a negative monotonic clock.
             assert.assertStrNe(n, "./fly_fs_tmpf_", 710)
             assert.assertStrNe(n, "fly_fs_tmpf_", 711)
             assert.assertTrue(str.len(n) > str.len("fly_fs_tmpf_"), 712)
@@ -505,8 +505,8 @@ suite OsFsSuite {
             fs.del(n)
         }
         case "the File out-slot carries a usable descriptor back": {
-            // A struct out-parameter reaching the caller: the reference reports the
-            // name coming back while the File still held an invalid fd.
+            // A struct out-parameter reaching the caller: the earlier test reported
+            // the name coming back while the File still held an invalid fd.
             string n = ""
             File f = new File()
             fs.tempFile(".", "fly_fs_tmpf2_", n, f)

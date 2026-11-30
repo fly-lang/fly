@@ -106,8 +106,7 @@ suite MultiReturnSuite {
     // `f(x, va, vb)` is the only way to reach the second and later results — the
     // short form binds out[0] and drops the rest. The trailing arguments are the
     // caller's own variables and the callee writes straight into them (a non-const
-    // variable argument is passed BY ADDRESS). This is the form the reference
-    // uses in its own std tests.
+    // variable argument is passed BY ADDRESS).
     void fullFormTest() {
         case "both results land in the caller's variables": {
             int q = 0

@@ -3,8 +3,8 @@ namespace fly.data
 import fly.llvm
 import fly.runtime
 
-// Tree<K,V> — ordered map backed by an unbalanced binary search tree, the Fly
-// analog of C++ std::map<K,V>. Keys are ordered with slotCmpT (signed for integers,
+// Tree<K,V> — ordered map backed by an unbalanced binary search tree.
+// Keys are ordered with slotCmpT (signed for integers,
 // lexicographic for string). Each node is [ key | val | left(8) | right(8) ].
 // Ownership: put clones owned key/value; remove/free release them.
 // Sizes, strides and node-field offsets are `pointer` (the Fly usize).

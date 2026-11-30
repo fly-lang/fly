@@ -10,7 +10,7 @@ import fly.data.List
 // function is taken.
 //
 // Several behaviours here are deliberately asymmetric and are PINNED as-is —
-// they are the reference compiler's semantics, not oversights to "fix" in a test:
+// they are fly.str's defined semantics, not oversights to "fix" in a test:
 //   indexOf(s, "")      →  0        contains(s, "")  →  true
 //   lastIndexOf(s, "")  → -1        count(s, "")     →  0
 //   replace(s, "", to)  →  s        count is NON-OVERLAPPING (advances by |from|)
@@ -334,8 +334,7 @@ suite StrSuite {
             // Undercounting occurrences mis-sizes the destination buffer in BOTH
             // directions: a LONGER replacement makes it too small, so the write loop
             // runs past the allocation (heap overflow); a SHORTER one makes it too
-            // large, so the tail keeps uninitialised bytes. These are the reference's
-            // own cases (std/test/str_test.fly, codes 183-187) kept in step.
+            // large, so the tail keeps uninitialised bytes.
             assert.assertStr(str.replace("aa", "a", "bb"), "bbbb", 540)      // grow
             assert.assertStr(str.replace("aaaa", "aa", "c"), "cc", 541)      // shrink
             assert.assertStr(str.replace("aaab", "a", ""), "b", 542)         // to empty

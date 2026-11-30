@@ -15,9 +15,8 @@ import fly.registry
 
 // ─────────────────────────────────────────────────────────────────────────────
 // RegistryHandlerSuite — coverage of tools/registry/lib/RegistryHandler.fly.
-// Port of the reference's tools/registry/test/RegistryHandlerTest.cpp, adapted
-// to the differences the Fly port made deliberate: metadata is Manifest.fly,
-// extraction is in-process, and both path segments are validated.
+// It pins the handler's design points: metadata is Manifest.fly, extraction is
+// in-process, and both path segments are validated.
 //
 // Every public symbol of the module is exercised: the five free functions
 // (safeSegment, urlDecode, jsonStringArray, strLess, dirNames), RegResponse
@@ -71,7 +70,7 @@ string freshStorage(const string tag) {
 
 suite RegistryHandlerSuite {
 
-    // ── safeSegment: the hardening the reference lacks ───────────────────────
+    // ── safeSegment: the path-segment hardening ──────────────────────────────
     void safeSegmentTest() {
         case "ordinary package and version names are accepted": {
             assert.assertTrue(registry.safeSegment("mypkg"), 101)
@@ -314,9 +313,9 @@ suite RegistryHandlerSuite {
             fs.dirDeleteAll(d)
         }
         case "a TRUNCATED gzip is refused — the reference would have stored it": {
-            // This is the case the in-process extraction buys: the reference
-            // shells out to tar and never validates, so a half-uploaded package
-            // is stored and then served to every client as if it were good.
+            // This is the case the in-process extraction buys: without the
+            // gzip check at publish, a half-uploaded package would be stored
+            // and then served to every client as if it were good.
             string d = freshStorage("truncated")
             RegistryHandler h = new unique RegistryHandler(d, "")
             string tgz = gzipFixture()
@@ -368,7 +367,7 @@ suite RegistryHandlerSuite {
             assert.assertEqI(r.status, 200, 904)
             assert.assertTrue(str.contains(r.body, "mypkg"), 905)
             // Delete the extracted copy: the next GET must recover it from the
-            // stored tarball rather than 404 (reference parity).
+            // stored tarball rather than 404.
             fs.del(h.manifestPath("mypkg", "1.0.0"))
             assert.assertFalse(fs.exists(h.manifestPath("mypkg", "1.0.0")), 906)
             RegResponse again = h.route("GET", "/v1/mypkg/1.0.0", "", "", "")

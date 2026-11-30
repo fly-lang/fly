@@ -20,7 +20,7 @@ import fly.os.io
 
 // ─────────────────────────────────────────────────────────────────────────────
 // CodeGenClass — class lowering (Stage 5a: single classes, no inheritance yet).
-// Layout mirrors the reference compiler: every object is `{ ptr vtable, fields… }`
+// The object layout: every object is `{ ptr vtable, fields… }`
 // (the vtable pointer at slot 0, attributes from slot 1 in declaration order).
 // Each class gets a vtable global `[null, method0, method1, …]` (methodList order);
 // instance method calls dispatch through it (vtable load → slot GEP → indirect
@@ -111,7 +111,7 @@ public class CodeGenClass {
     }
 
     // fieldLlvmType — the LLVM type a FIELD slot uses. A STRUCT-kind field is laid
-    // out INLINE (reference ABI: %Holder = { ptr, %Point }); lowerType would give
+    // out INLINE (the object layout: %Holder = { ptr, %Point }); lowerType would give
     // the opaque pointer used for struct VALUES, and a ptr-sized slot can only
     // hold a pointer to storage the object does not own (the assignment's stack
     // clone — dead on return, the WrapperSuite/Linux garbage reads). Everything
@@ -1086,7 +1086,7 @@ public class CodeGenClass {
 
     // buildVTable — emit `@vtable.<ns>.<Class> = constant [N x ptr] [null, m0, …]`.
     // emitInitCtor — define `ptr <ns>.<Class>.init_ctor(ptr obj)`: zero the instance then store
-    // the vtable at slot 0, returning obj. The reference emits this per class; a program
+    // the vtable at slot 0, returning obj. A program
     // constructing a HEADER class (a non-generic std class via its .fly.h stub) CALLS it
     // (genNew), so fly_std_lib.a must DEFINE it — else `undefined symbol <ns>.<Class>.init_ctor`.
     // LinkOnceODR (weak) so a program that also compiles the class doesn't collide.
@@ -1465,8 +1465,8 @@ public class CodeGenClass {
 
         // Methods (incl. the constructor) of a GENERIC-CLASS specialization (List<string>,
         // Map<string,int>, …) can be emitted by multiple self-host objects (a program AND
-        // fly_std_lib.a). Weak linkage (LinkOnceODR = 3) merges the duplicates. Mirrors the
-        // reference weak-linkage fix; keyed on the class being a specialization. The
+        // fly_std_lib.a). Weak linkage (LinkOnceODR = 3) merges the duplicates;
+        // keyed on the class being a specialization. The
         // comdat makes the dedup real on COFF too (no weak defs there).
         if cls.getGenericTemplate() != null {
             llvm.setLinkage(f, 3)
@@ -1516,7 +1516,7 @@ public class CodeGenClass {
             // CONST CLASS/INTERFACE/STRUCT params arrive BY VALUE (like `this`); bind them
             // through a fresh local slot so body loads read the object, not *object.
             // Everything else keeps the incoming pointer as storage. Mirrors
-            // CodeGenModule.genBody + the reference ABI (see CodeGenCall).
+            // CodeGenModule.genBody + the calling convention (see CodeGenCall).
             SemaType pty = pm.getType()
             bool byValueHandle = false
             if pm.isConstant() {
@@ -1593,8 +1593,8 @@ public class CodeGenClass {
         pointer obj = allocObject(cge, structTy)
 
         if cls.isFromHeader() {
-            // Header classes follow the reference protocol: the archive-defined
-            // `<ns>.<Class>.init_ctor` wires the vtable and the field defaults.
+            // A header class is set up by its archive: the archive-defined
+            // `<ns>.<Class>.init_ctor` (emitInitCtor) zeroes the instance and stores the vtable.
             string icName = initCtorName(cls)
             pointer icFn
             llvm.getNamedFunction(cgm.getModule(), icName, icFn)
@@ -1692,12 +1692,12 @@ public class CodeGenClass {
             return
         }
 
-        // STRUCTs are STACK objects with no vtable (reference ABI): alloca + zero,
+        // STRUCTs are STACK objects with no vtable: alloca + zero,
         // no vtable store, and — for HEADER structs — no constructor call either
-        // (the archive defines none; alloca+zero IS the reference behaviour).
-        // HEADER classes follow the reference protocol instead: malloc +
-        // `<ns>.<Class>.init_ctor(obj)` (archive-defined; wires the REFERENCE vtable and
-        // field defaults with the Itanium layout) + the mangled constructor.
+        // (alloca + zero is the whole construction).
+        // HEADER classes are set up by their archive instead: allocation +
+        // `<ns>.<Class>.init_ctor(obj)` (archive-defined, see emitInitCtor: zeroes the
+        // instance and stores the archive's vtable) + the mangled constructor.
         bool isStruct = cls.getClassKind() == SemaClassKind.STRUCT
         bool headerClass = false
         if isStruct == false {
@@ -1731,7 +1731,7 @@ public class CodeGenClass {
         } else {
             // Zero the instance so fields the constructor does not assign are
             // deterministic across platforms (Windows malloc returns garbage;
-            // Linux zeroes). Mirrors the reference's memset-after-malloc.
+            // Linux zeroes).
             pointer i8Ty
             llvm.int8TypeInContext(cgm.getCtx(), i8Ty)
             pointer zeroVal
@@ -1806,7 +1806,7 @@ public class CodeGenClass {
                     cpConst = cp.isConstant()
                 }
                 // A CONST CLASS/INTERFACE/STRUCT ctor arg is passed BY VALUE (the object
-                // pointer), matching the reference ABI — the same rule as CodeGenCall.
+                // pointer), as the calling convention says — the same rule as CodeGenCall.
                 // Passing it by &temp made the archive ctor (e.g. Frontend(CompilerInstance))
                 // store the temp's ADDRESS as `this.ci` → later virtual dispatch jumped to
                 // garbage, and a `const StructType` ctor param reached a seed-built ctor as
@@ -2047,7 +2047,7 @@ public class CodeGenClass {
                     mpConst = mp2.isConstant()
                 }
                 // A CONST CLASS/INTERFACE/STRUCT arg goes BY VALUE (the object pointer),
-                // matching the reference ABI (same rule as CodeGenCall/genNew). Non-const
+                // as the calling convention says (same rule as CodeGenCall/genNew). Non-const
                 // params keep the by-pointer path.
                 SemaClassType mpcls = null
                 if pTy != null {
@@ -2081,7 +2081,7 @@ public class CodeGenClass {
             pointer oty = cge.lowerType(ot2)
             llvm.buildAlloca(b, oty, "callout", outPtr)
             // CLASS-kind results: pre-allocate the target the callee writes
-            // through (reference out convention — mirrors CodeGenCall)
+            // through (the out convention — mirrors CodeGenCall)
             SemaClassType oc2 = null
             if ot2 != null {
                 oc2 = ot2.asClass()

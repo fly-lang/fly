@@ -4,15 +4,13 @@ import fly.data.List
 import fly.str
 
 // ─────────────────────────────────────────────────────────────────────────────
-// Diagnostic — the diagnostics engine, ported from include/Basic/Diagnostic.h +
-// Diagnostic.cpp. Adapted to Fly: dropped the LLVM-only machinery (RefCountedBase,
-// llvm::Error payload, SFINAE responses); kept the functional surface — a
-// DiagnosticConsumer sink, a fluent DiagnosticBuilder (with %0 formatting and
-// FixItHints), and the DiagnosticsEngine that maps id→level, renders
-// "line:col: level: message", and tracks error/warning counts.
+// Diagnostic — the diagnostics engine: a DiagnosticConsumer sink, a fluent
+// DiagnosticBuilder (with %0 formatting and FixItHints), and the
+// DiagnosticsEngine that maps id→level, renders "line:col: level: message", and
+// tracks error/warning counts.
 //
-// The C++ '<<' builder operator (emit-on-destruction) becomes an explicit
-// builder.emit(); callers write: engine.report(loc, id).addStr(x).emit().
+// Nothing is emitted until the builder's explicit emit(); callers write:
+// engine.report(loc, id).addStr(x).emit().
 // ─────────────────────────────────────────────────────────────────────────────
 
 // formatMessage — substitute %0..%9 placeholders in a description with args[i].
@@ -64,7 +62,6 @@ public FixItHint fixItRemove(const SourceRange range) {
 // the level + location (+ decoded line/col/filename) + the formatted message AND
 // the "line:col: level: message" rendered short form, plus the SourceManager so a
 // rich consumer (TextDiagnosticPrinter) can fetch the source line for a caret.
-// (1:1 with the C++ Diagnostic info passed to DiagnosticConsumer::HandleDiagnostic.)
 public class Diagnostic {
     DiagLevel level
     SourceLocation loc
@@ -115,8 +112,8 @@ public class Diagnostic {
 
 // DiagnosticConsumer — sink for fully-formed diagnostics. The base is a no-op;
 // concrete consumers override handleDiagnostic (vtable dispatch). Receives a rich
-// Diagnostic (the C++ HandleDiagnostic(Level, Diagnostic&) shape) so consumers can
-// render carets; the rendered short form is on Diagnostic.getRendered().
+// Diagnostic so consumers can render carets; the rendered short form is on
+// Diagnostic.getRendered().
 public class DiagnosticConsumer {
     public DiagnosticConsumer() { }
     public void handleDiagnostic(const Diagnostic diag) { }

@@ -5,7 +5,7 @@ import fly.compiler.sema.SemaKind
 import fly.compiler.sema.SemaStmt
 import fly.compiler.ast.ASTStmt
 
-// SemaBreakStmt — a resolved break. 1:1.
+// SemaBreakStmt — a resolved break: no data beyond its AST statement.
 public class SemaBreakStmt : SemaStmt {
     public SemaBreakStmt(const ASTStmt ast) {
         super(SemaKind.STMT_BREAK, ast)

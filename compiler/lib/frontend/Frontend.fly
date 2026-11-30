@@ -16,9 +16,8 @@ import fly.llvm
 import fly.str
 
 // ─────────────────────────────────────────────────────────────────────────────
-// Frontend — drives a compilation through the self-host pipeline reading all of
-// its state from a CompilerInstance, a 1:1 port of fly/compiler/Frontend/
-// Frontend.cpp::Execute() onto the CI model (superseding driver/Frontend.fly):
+// Frontend — drives a compilation through the pipeline, reading all of its state
+// from a CompilerInstance:
 //   parse → resolve → codegen → emit, then expose the emitted artifact via
 //   getOutputFile() so the Driver can hand it to the ToolChain.
 //
@@ -33,9 +32,9 @@ public class Frontend {
     CompilerInstance ci
     string outputFile     // the emitted artifact (object for link mode, else .ll/.o/.s)
     LogDiagnosticPrinter logger   // --log-file collector; null when logging is off
-    // --print-stats / --stats-file counters. The reference prints the FileManager
-    // cache counters; the self-host reads files directly, so the honest numbers
-    // live here: what was parsed, pulled, loaded and walked.
+    // --print-stats / --stats-file counters. Files are read directly (there is no
+    // file cache to count), so the numbers are what this class did: what was
+    // parsed, pulled, loaded and walked.
     int statInputFiles    // entry sources parsed
     int statDepModules    // project modules pulled via imports
     int statHeaderModules // .fly.h header modules loaded
@@ -159,8 +158,8 @@ public class Frontend {
         return rc
     }
 
-    // printStats — the --print-stats block, on stderr (reference PrintStats shape,
-    // with the numbers the self-host can honestly produce — see the field note).
+    // printStats — the --print-stats block, on stderr: a title line, then the
+    // counters (see the field note).
     public void printStats() {
         io.printErrLn("*** Compilation Stats:")
         io.printErrLn(str.concat(str.convert(this.statInputFiles),
@@ -188,7 +187,7 @@ public class Frontend {
     }
 
     // writeStatsFile — write statsJson() to the --stats-file path; failure warns
-    // and is non-fatal (reference warn_fe_unable_to_open_stats_file).
+    // and is non-fatal.
     public void writeStatsFile(const string path) {
         fs.writeStr(path, this.statsJson(), 420)
         if fs.exists(path) == false {
@@ -255,7 +254,7 @@ public class Frontend {
         opts.setDisabledWarnings(fo.getDisabledWarnings())
         TextDiagnosticPrinter printer = new TextDiagnosticPrinter()
         // --log-file: chain the stderr printer with the log collector so every
-        // Sema diagnostic reaches both (reference ChainedDiagnosticConsumer).
+        // Sema diagnostic reaches both.
         DiagnosticConsumer consumer = printer
         if this.logger != null {
             consumer = new ChainedDiagnosticConsumer(printer, this.logger)
@@ -290,7 +289,7 @@ public class Frontend {
             mods.add(entryMods.get(emi))
             emi = emi + 1
         }
-        // 2b) Import-based source discovery (port of Frontend.cpp::ResolveSourceDeps).
+        // 2b) Import-based source discovery (resolveSourceDeps).
         // A fly project is compiled from its root: the CURRENT directory by default,
         // overridden by a single --src-dir. Runs BEFORE Sema so pulled modules resolve
         // together with the entry. The directory walk inside is lazy — programs whose
@@ -325,8 +324,8 @@ public class Frontend {
         }
 
         // 2c) headers (--lib / --header): emit a `.fly.h` per ENTRY module now that
-        // resolution has run (return/field/param types are known). Ports the reference
-        // Frontend GenerateHeader; the archive is built by the ci script over the object.
+        // resolution has run (return/field/param types are known). HeaderGen writes
+        // them; the archive is built by the ci script over the object.
         if fo.getCreateHeader() {
             List<string> hpaths = new List<string>()
             if this.headerPaths(entryMods, fo.getOutDir(), hpaths) == false {
@@ -389,7 +388,7 @@ public class Frontend {
                     return 1
                 }
             } elsif action == 4 {
-                // real LLVM bitcode (--emit-bc), reference Backend_EmitBC
+                // real LLVM bitcode (--emit-bc)
                 bool bok = cgm.emitBitcodeChecked(outPath)
                 if bok == false {
                     io.printErrLn(str.concat("error: cannot write LLVM bitcode to ", outPath))
@@ -415,7 +414,7 @@ public class Frontend {
 
     // loadLibHeaders — parse every `.fly.h` under the stdlib dir (auto-discovered
     // <exe>/../lib) and each -L dir into a header ASTModule, appended to `mods` ahead
-    // of the entry module. Mirrors fly/compiler/Frontend/Frontend.cpp::LoadLibHeaders.
+    // of the entry module.
     // Header modules carry the declarations that let a user program's `import fly.*`
     // resolve; their symbols are tagged fromHeader (by the Resolver) and linked from
     // fly_std_lib.a rather than defined. No-op when no lib dirs are configured.
@@ -585,8 +584,8 @@ public class Frontend {
         }
     }
 
-    // ── resolveSourceDeps — port of fly/compiler/Frontend/Frontend.cpp::
-    // ResolveSourceDeps. BFS-walks the parsed modules' imports and parses each
+    // ── resolveSourceDeps — import-based source discovery.
+    // BFS-walks the parsed modules' imports and parses each
     // matching project source into `mods` (which grows, so pulled modules' own
     // imports are visited in turn). The namespace → file map comes from a RECURSIVE
     // walk of the project root (cwd by default, --src-dir overrides) run LAZILY:
@@ -715,7 +714,7 @@ public class Frontend {
                     }
                     // A plain/alias import is `Namespace.Symbol`: its last component
                     // is the symbol, not a namespace segment. Fall back to the
-                    // closest parent that IS a mapped namespace (cpp: drop-last loop)
+                    // closest parent that IS a mapped namespace (the drop-last loop)
                     // — but only when neither the namespace itself NOR any of its
                     // DESCENDANTS is mapped (an `import my` finding my.utils below
                     // must not be rewritten away).
@@ -743,8 +742,7 @@ public class Frontend {
                     }
                     // ONLY when no file declares the exact namespace, pull its
                     // DESCENDANTS (`import my` / `import my.*` must discover
-                    // my.utils from source — port of the reference descendant
-                    // pull). When the exact namespace IS declared, its files
+                    // my.utils from source). When the exact namespace IS declared, its files
                     // alone are the import's meaning: pulling descendants too
                     // would drag sibling trees in (e.g. the compiler's own
                     // `fly.compiler.codegen.*` TEST suites into a compiler
@@ -949,7 +947,7 @@ public class Frontend {
     }
 
     // extractNs — "namespace foo.bar" from the first non-comment, non-blank line
-    // (mirror of Frontend.cpp::extractFileNamespace). Empty when the file has no
+    // (a textual scan, no parse). Empty when the file has no
     // namespace declaration: the file is in the default namespace, which no import names.
     public string extractNs(const string path) {
         string src = fs.readStr(path)
@@ -1152,8 +1150,8 @@ public class Frontend {
 
     // flushLog — write the collected diagnostics to --log-file in the requested
     // format. Nothing is written when logging is off or no diagnostic was seen
-    // (reference EndSourceFile early-out); an unwritable path warns and the
-    // compilation result stands (reference warn_fe_cc_log_diagnostics_failure).
+    // (a clean compilation leaves no log file); an unwritable path warns and the
+    // compilation result stands.
     public void flushLog(const FrontendOptions fo) {
         if this.logger == null {
             return

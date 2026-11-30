@@ -334,7 +334,7 @@ public class ResolverClass {
 
     // resolveClassTypeIsolated — resolve a (generic specialization) class while
     // preserving the enclosing resolution context, since resolveClassType overwrites
-    // the "current" fields and does not restore them (1:1 with C++).
+    // the "current" fields and does not restore them.
     public static void resolveClassTypeIsolated(const Resolver r, const SemaClassType spec) {
         SymbolTable savedScope = r.getCurrentScope()
         SemaClassType savedClass = r.getCurrentClass()
@@ -715,9 +715,7 @@ public class ResolverClass {
         // carrying an explicit `abstract` modifier: nothing defines it anywhere,
         // least of all the archive. CreateClassMethod does NOT read that
         // modifier (only visibility/static/final), so the flag has to be taken
-        // from the AST right here — the reference makes the same exclusion, in
-        // ParserClass::ParseMethod, when it decides whether to synthesize the
-        // empty body that keeps a header method concrete.
+        // from the AST right here.
         // The CLASS is what remembers where it came from. Methods resolve in
         // PHASE B (resolveClassType, driven from Resolver.Resolve over the
         // registry), long after the module walk ended and reset the resolver's
@@ -850,7 +848,7 @@ public class ResolverClass {
 
         // Queue the body for Phase C — except for a generic TEMPLATE's methods (a
         // template with no GenericTemplate back-pointer): only its specializations
-        // produce resolvable bodies (T → concrete), like the C++ IsGenericTemplate guard.
+        // produce resolvable bodies (T → concrete).
         if meth.isAbstract() == false {
             bool isTemplate = false
             if cls.isGeneric() {

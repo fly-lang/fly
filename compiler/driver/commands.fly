@@ -10,11 +10,11 @@ import fly.compiler.basic.*
 import fly.os.proc
 
 // ─────────────────────────────────────────────────────────────────────────────
-// commands — the subcommand implementations. Port of the network-free core
-// of the reference C++ package manager cli/Commands.cpp: init, version, build, run, test, clean.
-// The dependency/registry commands (add/remove/update/lock/why/deploy/…) need the
-// GitFetcher + RegistryFetcher(JSON) + Lockfile + resolver wiring and print a
-// "not yet ported" notice for now.
+// commands — the implementations of the project subcommands: init, version,
+// build, run, test, clean, and the dependency ones lock, add, remove, why (over
+// GitFetcher, RegistryFetcher, Lockfile and the resolver). The remaining
+// subcommands (update/deploy/…) are not implemented: cmdNotPorted prints a
+// notice for them.
 // ─────────────────────────────────────────────────────────────────────────────
 
 // manifestPath — the project manifest in the current directory: `Manifest.fly`
@@ -620,7 +620,7 @@ public int cmdWhy(const string name) {
     return 0
 }
 
-// cmdNotPorted — placeholder for the still-unported commands (update/upgrade/
+// cmdNotPorted — placeholder for the commands not implemented (update/upgrade/
 // deploy/vendor/search/publish/workspace/doctor).
 public int cmdNotPorted(const string name) {
     io.printErrLn(str.concat(name, ": not yet ported to fly"))

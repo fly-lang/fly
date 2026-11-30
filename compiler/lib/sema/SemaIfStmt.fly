@@ -8,7 +8,7 @@ import fly.compiler.sema.SemaRuleStmt
 import fly.compiler.ast.ASTStmt
 import fly.data.List
 
-// SemaIfStmt — a resolved if / elsif* / else. 1:1 (Elsif clauses are SemaRuleStmt).
+// SemaIfStmt — a resolved if / elsif* / else (elsif clauses are SemaRuleStmt).
 public class SemaIfStmt : SemaStmt {
 
     SemaExpr cond

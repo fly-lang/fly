@@ -7,7 +7,7 @@ import fly.os.fs
 import fly.data.List
 
 // ─────────────────────────────────────────────────────────────────────────────
-// LspServer — request routing + main loop. Port of tools/lsp/LspServer.
+// LspServer — request routing + main loop of fly-lsp.
 //
 // Lifecycle contract (LSP 3.x):
 //   • before `initialize`, every REQUEST gets error -32002 and every
@@ -285,8 +285,8 @@ public class LspServer {
     }
 
     void onShutdown(const string idJson) {
-        // Reference parity: shutdown already arms the exit — a client that never
-        // sends the final `exit` still lets the process end.
+        // Shutdown already arms the exit — a client that never sends the final
+        // `exit` still lets the process end.
         this.exited = true
         this.transport.sendResult(idJson, 0)      // 0 → serialized as null
     }
@@ -810,8 +810,8 @@ public class LspServer {
     }
 
     void onImplementation(const string idJson, const pointer msg) {
-        // Reference parity: implementations are served as the symbol's
-        // references (LspServer.cpp delegates exactly the same way).
+        // Implementations are served as the symbol's references: every use of
+        // the name in the open file (collectUses).
         string path = this.extractPath(msg)
         this.ensureCompiled(path)
         LspTarget t = this.analyzer.findTargetAt(this.extractLine(msg), this.extractCol(msg))

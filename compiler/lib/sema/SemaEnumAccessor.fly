@@ -10,7 +10,6 @@ import fly.compiler.sema.SemaVar
 
 // SemaEnumAccessor — a built-in enum property access (.name / .value) on a
 // literal entry or an enum-typed variable. Exactly one of {entry, var} is set.
-// 1:1 with C++ SemaEnumAccessor.
 public class SemaEnumAccessor : SemaExpr {
 
     SemaEnumType enumType

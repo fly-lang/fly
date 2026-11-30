@@ -7,7 +7,7 @@ import fly.compiler.ast.ASTImport
 import fly.compiler.ast.ASTName
 import fly.data.List
 
-// SemaImport — a resolved import and the symbols it brings into scope. 1:1 with C++.
+// SemaImport — a resolved import and the symbols it brings into scope.
 public class SemaImport : SemaNode {
 
     ASTImport importAst

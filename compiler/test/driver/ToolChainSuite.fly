@@ -8,7 +8,7 @@ import fly.assert
 import fly.str
 
 // ─────────────────────────────────────────────────────────────────────────────
-// ToolChainSuite — the ported ToolChain decision logic (no real linking): the
+// ToolChainSuite — the ToolChain decision logic (no real linking): the
 // arch→ld-emulation table, the PIE truth table, ARM endianness, OS lib dir, the
 // compiler-rt suffix, and the ";"-delimited list helpers. Constructing a
 // ToolChain needs no DiagnosticsEngine for these (null is fine — only the link

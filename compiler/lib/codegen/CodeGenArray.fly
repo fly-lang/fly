@@ -12,8 +12,8 @@ import fly.data.List
 import fly.str
 
 // ─────────────────────────────────────────────────────────────────────────────
-// CodeGenArray — lowering for native arrays. Representation (mirrors the C++
-// reference): `%array = { ptr data, i64 len }`, a fat pointer — field 0 is the
+// CodeGenArray — lowering for native arrays. Representation:
+// `%array = { ptr data, i64 len }`, a fat pointer — field 0 is the
 // heap data buffer (null when empty), field 1 the element count. Static
 // companions keep each CodeGenExpr.visit() a one-liner (large visit bodies trip
 // the self-host "Broken function" codegen bug).
@@ -26,8 +26,8 @@ public class CodeGenArray {
     // arrayValue — an array literal `{e0, e1, ...}` as a %array struct VALUE:
     //   empty  → { null, 0 }        (no allocation)
     //   n > 0  → malloc(n*sizeof(elem)); store each element; { data, n }
-    // BOTH fields are written (unlike the reference, which omits len for literals —
-    // that would make literal-array for-in read a garbage length).
+    // BOTH fields are written: a literal without its len would make a for-in over
+    // it read a garbage length.
     public static void arrayValue(const CodeGenExpr cge, const SemaArrayValue node) {
         LLVM llvm = cge.getLLVM()
         pointer b = cge.getBuilder()
@@ -119,9 +119,8 @@ public class CodeGenArray {
     //
     // `T[N]` means N ZERO-INITIALISED elements (B048 rule 1): malloc N*sizeof(T),
     // memset it and store {data, N}, so a for-in runs N times. This used to emit
-    // {null, 0} for every shape, which made `int[3] k` an EMPTY array — the
-    // reference iterated it 3 times and the self-host 0, a silent divergence in
-    // perfectly ordinary code.
+    // {null, 0} for every shape, which made `int[3] k` an EMPTY array: a for-in
+    // over it ran 0 times instead of 3, silently, in perfectly ordinary code.
     // `T[0]` keeps the {null, 0} form: zero elements needs no buffer, and it is the
     // natural limit case (B048 rule 3).
     // `T[]` with no initializer is rejected in Sema (B048 rule 2); the {null, 0}
@@ -145,7 +144,7 @@ public class CodeGenArray {
         // codebase documents that adding one MIS-DISPATCHES under the bootstrap
         // (the vtable-shift gotcha next to isVarExpr, probed 2026-07-04). Allocating
         // zero bytes is observably the same empty array — len is 0, so a for-in runs
-        // zero times — it just differs from the reference in IR shape, not meaning.
+        // zero times — only the IR shape differs from the {null, 0} form, not the meaning.
 
         // `T[N][M] x` has one size per dimension, outermost first (fly-lang/fly#271).
         // Every size is evaluated ONCE, before anything is allocated: a size that is
@@ -852,7 +851,7 @@ public class CodeGenArray {
     //   an ARGUMENT — a borrow, released by nobody;
     //   the FOR-IN ITEM — a view, which never enters the alloc list at all.
     //
-    // MEMBER is included, unlike the reference: `int[] j = obj.rows` without a
+    // MEMBER is included: `int[] j = obj.rows` without a
     // retain gives `j` a scope-exit release on a buffer `obj` still points at. A
     // retain too many leaks; a retain too few corrupts.
     public static void retainValueIfLValue(const CodeGenExpr cge, const pointer arrVal, const SemaExpr rhs) {

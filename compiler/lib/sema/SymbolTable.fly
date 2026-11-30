@@ -7,13 +7,10 @@ import fly.data.List
 
 // ─────────────────────────────────────────────────────────────────────────────
 // SymbolTable — a hierarchical scope: name → list of symbols (overloads share a
-// name), with a parent and child scopes. 1:1 port of C++ SymbolTable, with the
-// LLVM StringMap<SmallVector<Symbol*>> modelled as Map<string, List<Symbol>>.
+// name), with a parent and child scopes. The table is a Map<string, List<Symbol>>.
 //
-// NOTE: insert()'s duplicate detection for FUNCTION symbols compares parameter
-// signatures, which needs SemaFunctionBase (ported in a later stage). Until then
-// functions are appended without the signature dedup; non-function duplicates are
-// rejected as in C++.
+// insert() rejects a duplicate: a FUNCTION with the same parameter signature as
+// one already stored under the name, or any other same-named symbol.
 // ─────────────────────────────────────────────────────────────────────────────
 
 public class SymbolTable {
@@ -32,9 +29,9 @@ public class SymbolTable {
 
     // insert — add a symbol; returns false if it duplicates an existing entry.
     // Functions are deduped by exact parameter signature (overloads with a
-    // different signature are kept); other kinds dedup by name. Mirrors C++
-    // SymbolTable::insert — important so re-injecting a module's own symbols
-    // (the implicit same-namespace import) is a safe no-op.
+    // different signature are kept); other kinds dedup by name. Important so
+    // re-injecting a module's own symbols (the implicit same-namespace import)
+    // is a safe no-op.
     public bool insert(const Symbol sym) {
         string nm = sym.getName()
         bool ok = true

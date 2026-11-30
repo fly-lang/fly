@@ -825,7 +825,7 @@ public class Manifest {
     }
 }
 
-// ── validation (hand-rolled; the C++ uses std::regex) ─────────────────────────
+// ── validation (hand-rolled character checks, no regex) ───────────────────────
 
 // nameValid — non-empty, all chars in [a-z0-9_-].
 public bool nameValid(const string s) {
@@ -985,7 +985,7 @@ public string requirementIssue(const string req) {
 // ── parse ─────────────────────────────────────────────────────────────────────
 
 // defaultProfile — the built-in defaults (release lowers debug-info/assertions,
-// raises opt-level); everything else keeps the debug defaults (Manifest.cpp:51-58).
+// raises opt-level); everything else keeps the debug defaults.
 public BuildProfile defaultProfile(const string name) {
     BuildProfile p = new BuildProfile()
     if str.equals(name, "release") {

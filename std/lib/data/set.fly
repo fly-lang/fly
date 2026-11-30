@@ -3,8 +3,8 @@ namespace fly.data
 import fly.llvm
 import fly.runtime
 
-// Set<T> — hash set with open addressing + tombstones, the Fly analog of
-// C++ std::unordered_set<T>. Keys are hashed with slotHashT and compared with
+// Set<T> — unordered hash set with open addressing + tombstones; a key is stored
+// at most once. Keys are hashed with slotHashT and compared with
 // slotCmpT (lexicographic for string). Ownership: add deep-clones owned keys
 // (string); remove/free release them. flags: 0=empty, 1=occupied, 2=tombstone.
 // Sizes, capacities, strides and bucket cursors are `pointer` (the Fly usize);

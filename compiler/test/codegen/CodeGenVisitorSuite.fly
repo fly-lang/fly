@@ -11,7 +11,7 @@ import fly.assert
 // CodeGenVisitorSuite — the SemaVisitor double-dispatch the whole CodeGen layer
 // rides on: a base-typed SemaStmt → visit(SemaDeclStmt), and the decl's init
 // SemaExpr → visit(SemaIntValue) (a 3-level skip SemaIntValue→SemaValue→SemaExpr).
-// This is the self-host's `accept(SemaVisitor)` wiring, not a direct C++ analog.
+// This is the `accept(SemaVisitor)` wiring every Sema node implements.
 // (No CodeGen here, so the walk runs inline in the case.)
 // ─────────────────────────────────────────────────────────────────────────────
 

@@ -23,9 +23,7 @@ import fly.assert
 //     produces — survives being built and read back field by field,
 //   * the same for Lockfile / LockedPackage.
 //
-// Array fields are read with `for x in arr`: Fly arrays support literals and
-// for-in, but NOT subscripting (`arr[i]`) or `.length` — that is reference
-// parity, not an omission here.
+// Array fields are written as array literals and read back with `for x in arr`.
 //
 // This is the schema's compile-and-shape contract: if a field is renamed,
 // retyped or dropped, this suite stops compiling, which is the point.

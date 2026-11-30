@@ -3,10 +3,9 @@ namespace fly.compiler.ast
 import fly.compiler.ast.*
 
 // ─────────────────────────────────────────────────────────────────────────────
-// ASTVisitor — the visitor interface, a 1:1 port of fly/include/AST/ASTVisitor.h
-// (a pure-abstract class in C++). Ported as a Fly `interface`: one `visit`
-// overload per concrete AST node type. A walker implements this interface and
-// the node families dispatch to it (the C++ classes call `accept(ASTVisitor&)`).
+// ASTVisitor — the visitor interface: one `visit` overload per concrete AST node
+// type. A walker implements this interface and each node dispatches to it from
+// its `accept(ASTVisitor)` method.
 // ─────────────────────────────────────────────────────────────────────────────
 
 public interface ASTVisitor {

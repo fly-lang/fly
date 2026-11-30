@@ -50,9 +50,8 @@ public class CodeGenStmt {
                     // the first scope exit frees it under the other name. This is
                     // one of TWO retain sites — the other is CodeGenExprOps.assign —
                     // because a declaration with an initializer and a plain
-                    // assignment are independent paths here (the reference routes
-                    // both through one). Missing this one breaks the commonest
-                    // shape of all.
+                    // assignment are independent paths here. Missing this one
+                    // breaks the commonest shape of all.
                     CodeGenArray.retainValueIfLValue(cge, av, ainit)
                     llvm.buildStore(b, av, aalloca)
                     // declared only now: see the scalar branch below
@@ -172,9 +171,8 @@ public class CodeGenStmt {
                 // A STRUCT variable is a POINTER CELL, so it needs STORAGE to point
                 // at: a second alloca of the struct body, zeroed, installed in the
                 // cell. Nulling the cell instead (what every other type wants, see
-                // below) left `P p  p.x = 3` writing through null. This mirrors the
-                // reference CodeGenVar::Alloca(), where the T->isStructTy() branch
-                // adds the data alloca for STRUCT-kind class types only — CLASS and
+                // below) left `P p  p.x = 3` writing through null. The data alloca
+                // is added for STRUCT-kind class types only — CLASS and
                 // INTERFACE are heap handles and keep the null store, both because a
                 // declared-but-unassigned handle must read as null and because the
                 // scope-exit cleanup would otherwise free a garbage pointer. Struct

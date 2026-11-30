@@ -57,8 +57,8 @@ string blob(const int n) {
 // Payloads stay small enough (<= 4 KiB against a >= 64 KiB socket buffer) that a
 // single-threaded ping-pong cannot deadlock.
 //
-// STAGE=0 CANNOT run this suite on Windows: the pinned 0.13.x seed's C++
-// ToolChain links user programs and knows nothing about -lws2_32. That is
+// STAGE=0 CANNOT run this suite on Windows: the ToolChain of the seed pinned when
+// this suite was written links user programs and knows nothing about -lws2_32. That is
 // expected, not a defect — run it at STAGE=1 or STAGE=2.
 //
 // Assert codes: 1xx addressing, 2xx resolution, 3xx socket lifecycle,

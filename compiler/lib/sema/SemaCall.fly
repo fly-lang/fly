@@ -11,7 +11,8 @@ import fly.compiler.ast.ASTCall
 import fly.compiler.ast.ASTCallKind
 import fly.data.List
 
-// SemaCall — a resolved function/method/constructor call. 1:1 with C++ SemaCall.
+// SemaCall — a resolved function/method/constructor call: the callee, the
+// resolved arguments, the error handler and the synthetic out slots.
 // Function/out-var are wired by the builder/resolver after construction.
 public class SemaCall : SemaExpr {
 

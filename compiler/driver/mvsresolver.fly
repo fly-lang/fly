@@ -6,11 +6,10 @@ import fly.str
 
 // ─────────────────────────────────────────────────────────────────────────────
 // MVSResolver — Minimal Version Selection over the dependency graph.
-// Port of the reference C++ package manager resolver/{MVSResolver,DependencyGraph}.{h,cpp}.
 //
-// The C++ `FetchManifestFn` std::function callback becomes an abstract
-// ManifestFetcher class with a virtual fetch(name, dep) → Manifest (null = not
-// found); test mocks subclass it. std::map<name,…> → ordered Lists with linear
+// The manifest of a package is asked of a ManifestFetcher: a class whose
+// fetch(name, dep) → Manifest (null = not found) is overridden by the caller;
+// test mocks subclass it. Per-name tables are ordered Lists with linear
 // lookup (small graphs). SemVer/semverParse come from semver.fly (same namespace).
 //
 // NB: everything is a METHOD, never a free function returning a class with an

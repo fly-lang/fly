@@ -50,8 +50,8 @@ suite SemaArraySuite {
         }
         // B048 rule 2: `T[]` with NEITHER a size NOR an initializer is an ERROR.
         // It has no length to give it, so it could only ever be an empty array that
-        // nothing can fill. This case used to assert the opposite — the self-host
-        // accepted it silently while the reference had always rejected it.
+        // nothing can fill. This case used to assert the opposite, when the
+        // compiler accepted it silently.
         case "unsized int[] a without an initializer is rejected": {
             bool err = resolveSrc("void f() { int[] a }", 7)
             assert.assertTrue(err, 17)

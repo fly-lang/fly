@@ -4,8 +4,7 @@ import fly.assert
 // ExecTernarySuite — EXECUTED conditional-expression semantics (bug-hunt
 // Phase 1): selection, nesting/associativity, laziness of the arms, and
 // non-int value types. Conditions are bound to locals first where possible —
-// the bare `a == b ? x : y` form is B013 (reference rejects it) and is pinned
-// once in ExecPrecedenceSuite.
+// the bare `a == b ? x : y` form (B013) is pinned once in ExecPrecedenceSuite.
 //
 // Assert codes: 1xx selection, 2xx nesting, 3xx laziness, 4xx value types.
 // ─────────────────────────────────────────────────────────────────────────────

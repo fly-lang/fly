@@ -24,10 +24,10 @@ import fly.compiler.manifest.*
 
 // ─────────────────────────────────────────────────────────────────────────────
 // LspAnalyzer — compiler integration: compile() plus the navigation features.
-// Port of tools/lsp/LspAnalyzer.cpp, reshaped around one structural difference
-// (see LspNav.fly's header): identifier uses are re-resolved by NAME through the
-// SymbolTable scopes Sema built, because the self-host's resolved tree keeps no
-// per-use nodes.
+// Its shape follows from one property of the compiler's resolved tree (see
+// LspNav.fly's header): identifier uses are re-resolved by NAME through the
+// SymbolTable scopes Sema built, because the resolved tree keeps no per-use
+// nodes.
 //
 // The pipeline REPLICATES Frontend.executeImpl up to Sema and stops there — no
 // codegen, no output: parse → loadLibHeaders (so `import fly.*` resolves against
@@ -1077,8 +1077,8 @@ public class LspAnalyzer {
     // function table itself holds only parameters), so the search is: up the
     // parent chain, then DOWN into the children, then the registry's global
     // route. The downward leg can cross a sibling block's scope — Fly's
-    // no-shadowing style keeps that harmless in practice, and it is the
-    // documented approximation of this port.
+    // no-shadowing style keeps that harmless in practice, and it is a
+    // documented approximation (KNOWN LIMITS in the file header).
     Symbol resolveName(const SymbolTable scope, const string name) {
         Symbol sym = null
         if scope != null {
@@ -2147,7 +2147,7 @@ public class LspAnalyzer {
 
     // typeDefinitionOf — the declaration of the TARGET'S TYPE. A variable of a
     // class type jumps to the class; a class jumps to itself; builtins have no
-    // declaration and answer nothing (reference parity).
+    // declaration and answer nothing.
     public LspLoc typeDefinitionOf(const LspTarget t) {
         LspLoc loc = new LspLoc()
         if this.navValid == false {

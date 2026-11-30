@@ -2,10 +2,8 @@ namespace fly.compiler.basic
 import fly.compiler.basic.*
 
 // ─────────────────────────────────────────────────────────────────────────────
-// CharInfo — ASCII character classification, ported from
-// compiler/Basic/CharInfo.cpp/.h. The C++ original uses a 256-entry bitmask
-// table (InfoTable); here the predicates are direct range checks over a byte
-// code (int 0..255), which is equivalent for ASCII and simpler.
+// CharInfo — ASCII character classification. The predicates are direct range
+// checks over a byte code (int 0..255); no lookup table is needed for ASCII.
 //
 // These replace the ad-hoc char predicates that used to live in
 // Parser/Token.fly (isSpaceCode/isDigitCode/isAlphaCode/isAlnumCode); the Lexer

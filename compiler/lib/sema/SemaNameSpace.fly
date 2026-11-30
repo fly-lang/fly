@@ -7,7 +7,7 @@ import fly.compiler.sema.SymbolTable
 import fly.compiler.ast.ASTName
 import fly.data.List
 
-// SemaNameSpace — a resolved namespace with its own symbol scope. 1:1 with C++.
+// SemaNameSpace — a resolved namespace with its own symbol scope.
 //
 // `symbols` holds what every file of the namespace sees. A top-level `private`
 // function or type belongs to its file only (fly-lang/fly#265): it is kept out

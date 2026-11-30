@@ -4,10 +4,9 @@ import fly.data.List
 import fly.str
 
 // ─────────────────────────────────────────────────────────────────────────────
-// PartialDiagnostic — a diagnostic captured for deferred emission, ported from
-// include/Basic/PartialDiagnostic.h. It records the id, location and arguments so
-// the diagnostic can be raised later through a DiagnosticsEngine. Adapted to Fly:
-// the LLVM storage-allocator pooling is dropped; arguments are a List<string>.
+// PartialDiagnostic — a diagnostic captured for deferred emission. It records the
+// id, location and arguments so the diagnostic can be raised later through a
+// DiagnosticsEngine (emitWith). Arguments are kept as a List<string>.
 // ─────────────────────────────────────────────────────────────────────────────
 
 public class PartialDiagnostic {

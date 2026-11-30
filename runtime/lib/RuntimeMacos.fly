@@ -3,7 +3,7 @@ namespace fly.runtime
 // ─────────────────────────────────────────────────────────────────────────────
 // Fly runtime — macOS (arm64/x86-64) backend, over libSystem (Rust-style FFI).
 // Every OS interaction is an extern-C call to a libSystem symbol (macOS offers no
-// stable raw syscalls). Ported from fly/runtime/platform/macOS/*.c.
+// stable raw syscalls).
 //
 // NOTE: written and compile-checked on Linux; NOT runtime-tested on macOS (no SDK
 // available here). Differences from the Linux backend it mirrors:
@@ -1729,8 +1729,7 @@ public void str_slot_size(const pointer arr_base, const int idx, int out) {
 }
 
 // ── Error / suite-runner reporting ───────────────────────────────────────────
-// Mirrors the reference runtime/platform/{Err,Suite}.c. Called ONLY by
-// compiler-generated code: err_print by main's epilogue for an unhandled
+// Called ONLY by compiler-generated code: err_print by main's epilogue for an unhandled
 // error, suite_* by the implicit main() of a `suite` binary.
 
 // Write the NUL-terminated C string at s to fd (no-op for null/empty).

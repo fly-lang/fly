@@ -11,29 +11,28 @@ import fly.os.io
 import fly.str
 
 // ─────────────────────────────────────────────────────────────────────────────
-// ToolChain — faithful 1:1 port of fly/compiler/Driver/ToolChain.cpp (+ .h):
-// build the platform linker command line (arch/OS dispatch, crt objects, dynamic
-// linker, lib paths, system libs) and link.
+// ToolChain — build the platform linker command line (arch/OS dispatch, crt
+// objects, dynamic linker, lib paths, system libs) and link.
 //
-// Self-host adaptations (the language/runtime can't do these 1:1):
-//   • In-process LLD → subprocess. The C++ calls lld::{elf,coff,macho}::link(args)
-//     (the LLD library). The self-host has no LLD binding, so it builds the SAME
-//     argument list and EXECs the LLD binary `ld.lld`/`ld64.lld`/`lld-link`
-//     (fallback `ld`) via fly.os.proc.exec.
-//   • llvm::vfs / llvm::sys::path → fly.os.fs.exists / fly.os.path.join.
+// How it works:
+//   • The linker is a subprocess: there is no LLD binding, so the argument list
+//     is built here and the LLD binary `ld.lld`/`ld64.lld`/`lld-link` (fallback
+//     `ld`/`link`) is run via fly.os.proc.exec (runLinker).
+//   • Files are probed with fly.os.fs.exists, paths built with fly.os.path.join.
 //   • Windows VS/SDK discovery (COM + registry) is not expressible in pure Fly:
-//     getUniversalCRTLibraryPath / getWindowsSDKLibraryPath are stubs (false).
-//     LinkWindows structure is kept; it is inert on the Linux self-host.
-//   • The external Archiver (CreateLibrary path, Archiver.cpp — not in scope) is
-//     stubbed: BuildOutput's library branch returns false.
-//   • Diag.Report (location-less toolchain errors) → fly.os.io.printErrLn.
-//   • FLY_LLVM_VERSION_MAJOR / FLY_LLVM_DIR (read by the C++ reference) are NOT read
-//     by the self-host: llvmMajor() is hardcoded "20" and the LLVM lib dir is fixed
-//     (getLLVMLibDir / system /usr/lib/llvm-20). The Windows sysroot / LLVM-lib
-//     overrides are CLI flags (--mingw-sysroot / --llvm-lib-dir), NOT env vars — the
-//     compiler takes no env config; the ci scripts pass the flags.
+//     getUniversalCRTLibraryPath / getWindowsSDKLibraryPath are stubs (false), so
+//     LinkWindows (the -msvc triple) adds no VS/SDK library path.
+//   • Nothing is archived here: BuildOutput's library branch reports an error and
+//     returns false (Driver.run never links a --lib build; the Frontend writes
+//     its object).
+//   • Toolchain errors carry no source location: they go to fly.os.io.printErrLn.
+//   • No environment variable configures the toolchain (PATH alone is read, to
+//     find a linker): llvmMajor() is hardcoded "20" and the LLVM lib dir is probed
+//     next to the fly binary (getLLVMLibDir). The Windows sysroot / LLVM-lib
+//     overrides are CLI flags (--mingw-sysroot / --llvm-lib-dir), NOT env vars;
+//     the ci scripts pass the flags.
 //
-// SmallVector<std::string> CmdArgs → a fly.os.proc ArgList handle, accumulated
+// The command line is a fly.os.proc ArgList handle, accumulated
 // with argsAdd and run with exec (the program name is exec's `path`, not arg 0).
 // ─────────────────────────────────────────────────────────────────────────────
 
@@ -45,8 +44,8 @@ public string llvmMajor() {
     return "20"
 }
 
-// envPathSeparator — the $PATH list separator for host os name `osName`
-// (llvm::sys::EnvPathSeparator in the reference): ";" on Windows, whose PATH
+// envPathSeparator — the $PATH list separator for host os name `osName`:
+// ";" on Windows, whose PATH
 // entries are drive paths like "C:\...", ":" everywhere else. Pure, so
 // ToolChainSuite can pin both branches.
 public string envPathSeparator(const string osName) {
@@ -74,7 +73,7 @@ public string windowsArtifactPath(const string outFile, const bool buildDll) {
     if buildDll {
         ext = ".dll"
     }
-    // case-insensitive, like the reference's ends_with_insensitive: Windows
+    // case-insensitive (the name is lowered before the test): Windows
     // paths are case-insensitive and `-o App.EXE` must not gain a second suffix.
     string lower = str.toLower(outFile)
     if str.endsWith(lower, ext) {
@@ -193,8 +192,8 @@ public class ToolChain {
     }
 
     // resolveProg — resolve a program name to a full path via $PATH. The runtime's
-    // proc_exec is raw execve (no PATH search, unlike the C++'s in-process LLD, which
-    // never spawned), so the linker must be an absolute path. "" if not found.
+    // proc_exec is raw execve (no PATH search), so the linker must be an
+    // absolute path. "" if not found.
     // The list separator is the HOST's (envPathSeparator: ";" on Windows, ":"
     // elsewhere — splitting a Windows PATH on ":" cuts at every drive letter and
     // the search can never hit), and on Windows each dir is probed for `name`
@@ -248,8 +247,8 @@ public class ToolChain {
     }
 
     // ── runLinker — exec `prog` (fallback `alt`) with the built ArgList. Returns
-    // true on a 0 exit code. Replaces the in-process lld::*::link(args) call;
-    // resolves the binary against $PATH (execve needs a full path).
+    // true on a 0 exit code. Resolves the binary against $PATH (execve needs a
+    // full path).
     //
     // The LLD linker bundled next to the fly executable (<exe_dir>/<prog>, e.g.
     // <exe_dir>/ld.lld — or lld-link.exe on Windows — the linker the release ships)
@@ -317,16 +316,16 @@ public class ToolChain {
         }
     }
 
-    // ── BuildOutput — top-level dispatcher (cpp:72-108) ───────────────────────
+    // ── BuildOutput — top-level dispatcher ────────────────────────────────────
     public bool BuildOutput(const string inFilesSemi, const FrontendOptions frontendOpts) {
         string outFileName = frontendOpts.getOutputFile()
         // A generated .fly.h is a standalone artifact, never an input to the linker.
         // Only the archive path used to filter it, so every LINKING build that also
         // emitted a header (--lib-dyn, or --header alongside a normal link) handed
-        // lld the .fly.h and died with "unknown file type". (reference parity.)
+        // lld the .fly.h and died with "unknown file type".
         string objFiles = this.dropHeaders(inFilesSemi)
         if frontendOpts.getCreateLibrary() {
-            // Archiver (Archiver.cpp) is not ported — library archiving unavailable.
+            // The ToolChain archives nothing: a --lib build is not linked (Driver.run).
             io.printErrLn("error: library archiving (Archiver) not ported in the self-host")
             return false
         }
@@ -349,7 +348,7 @@ public class ToolChain {
 
     // dropHeaders — the ";"-list without any generated `.fly.h`. Those are
     // declaration files, not objects; handing one to the linker aborts the build
-    // with "unknown file type". (reference ToolChain.cpp::BuildOutput parity.)
+    // with "unknown file type".
     public string dropHeaders(const string filesSemi) {
         string kept = ";"
         int n = segCount(filesSemi)
@@ -364,7 +363,7 @@ public class ToolChain {
         return kept
     }
 
-    // ── LinkLinux — the core (cpp:793-1019) ───────────────────────────────────
+    // ── LinkLinux — the core ──────────────────────────────────────────────────
     public bool LinkLinux(const string inFilesSemi, const string outFile, const FrontendOptions frontendOpts) {
         pointer h = proc.argsNew()
 
@@ -601,7 +600,7 @@ public class ToolChain {
         return ok
     }
 
-    // ── LinkDarwin (cpp:749-791) ──────────────────────────────────────────────
+    // ── LinkDarwin ────────────────────────────────────────────────────────────
     //
     // ld64.lld needs what Apple's `ld` gets from clang: the architecture, the
     // platform with its minimum and SDK versions, and the SDK root where
@@ -693,7 +692,7 @@ public class ToolChain {
         return ok
     }
 
-    // ── LinkWindows (cpp:499-608) — structural; SDK discovery stubbed ─────────
+    // ── LinkWindows — the -msvc triple (lld-link); SDK discovery stubbed ──────
     public bool LinkWindows(const string inFilesSemi, const string outFile) {
         pointer h = proc.argsNew()
         // A dynamic library (--lib-dyn) is a .dll produced with /dll — which also
@@ -714,8 +713,8 @@ public class ToolChain {
         proc.argsAdd(h, "/defaultlib:kernel32")
         proc.argsAdd(h, "/defaultlib:ws2_32")   // Winsock (runtime net_*)
 
-        // VS toolchain + UCRT + Windows SDK lib paths are discovered via COM/
-        // registry in the C++ — not expressible in pure Fly, so stubbed (skipped).
+        // VS toolchain + UCRT + Windows SDK lib paths would be discovered via COM/
+        // registry — not expressible in pure Fly, so stubbed (skipped).
         string ucrt = ""
         if this.getUniversalCRTLibraryPath() == true {
             proc.argsAdd(h, ucrt)
@@ -792,7 +791,7 @@ public class ToolChain {
         // NOTE: -static / -pie are NOT honored here — this path otherwise links a
         // console .exe (crt2.o startup); those link modes are implemented only on the
         // ELF/Linux path. --lib-dyn IS honoured: it passes --shared and names the
-        // artifact .dll, matching what LinkWindows does with /dll (reference parity).
+        // artifact .dll, matching what LinkWindows does with /dll.
         bool buildDll = this.codeGenOpts.getShared()
         pointer h = proc.argsNew()
         if buildDll {
@@ -928,7 +927,7 @@ public class ToolChain {
     }
 
     // llvmLibDirCandidates — the probe list relative to the fly binary's dir, as
-    // a ";"-separated list in probe order (reference Driver.cpp: <exe>/llvm/lib,
+    // a ";"-separated list in probe order (<exe>/llvm/lib,
     // <exe>/../llvm/lib, <exe>/../../llvm/lib). Pure, so ToolChainSuite can pin
     // the order without touching the filesystem.
     public string llvmLibDirCandidates(const string exeDir) {
@@ -957,8 +956,8 @@ public class ToolChain {
 
     // getLLVMLibDir — locate the dir holding the LLVM import lib (LLVM-20.lib, the
     // stage0 alias of LLVM-C.lib) so `-lLLVM-20` (emitted for codegen-using
-    // programs) resolves on Windows, where there is no system LLVM. Probe order
-    // mirrors the reference Driver.cpp: the --llvm-lib-dir override, then
+    // programs) resolves on Windows, where there is no system LLVM. Probe
+    // order: the --llvm-lib-dir override, then
     // <exe_dir>/llvm/lib (release bundle), <exe_dir>/../llvm/lib, and
     // <exe_dir>/../../llvm/lib (dev: build/stage$STAGE/bin → build/llvm/lib).
     // "" if none found (ordinary programs don't need LLVM).
@@ -1004,7 +1003,7 @@ public class ToolChain {
         return this.t.getArch() == Arch.ARMEB
     }
 
-    // getLDMOption — arch → ld emulation name ("" = unknown). (cpp:1031-1086)
+    // getLDMOption — arch → ld emulation name ("" = unknown).
     public string getLDMOption() {
         Arch a = this.t.getArch()
         if a == Arch.X86 {
@@ -1105,7 +1104,7 @@ public class ToolChain {
         return ""
     }
 
-    // getMultiarch — Debian multiarch dir guess, probed via fs.exists. (cpp:1134)
+    // getMultiarch — Debian multiarch dir guess, probed via fs.exists.
     public string getMultiarch() {
         Arch a = this.t.getArch()
         bool isAndroid = this.t.isAndroid()
@@ -1207,7 +1206,7 @@ public class ToolChain {
         return this.t.getTriple()
     }
 
-    // getOSLibDir — lib / lib64 / lib32 / libx32. (cpp:1260-1301)
+    // getOSLibDir — lib / lib64 / lib32 / libx32.
     public string getOSLibDir() {
         Arch a = this.t.getArch()
         if a == Arch.X86 || a == Arch.PPC {
@@ -1226,7 +1225,7 @@ public class ToolChain {
         }
     }
 
-    // CreatePathList — the ";"-delimited library search path list. (cpp:1303-1366)
+    // CreatePathList — the ";"-delimited library search path list.
     public string CreatePathList() {
         string list = ";"
         string multiarch = this.getMultiarch()
@@ -1262,9 +1261,9 @@ public class ToolChain {
             list = segAppend(list, usrLibArch)
         }
 
-        // GCC dir (libgcc_eh.a etc.). The C++ scans the directory for the newest
-        // version subdir; the self-host appends the base dir plus a fixed probe of
-        // the common major-version subdirs (where libgcc*/crt* actually live).
+        // GCC dir (libgcc_eh.a etc.): the base dir plus a fixed probe of the
+        // major-version subdirs 15 down to 9 (where libgcc*/crt* actually live),
+        // rather than a scan of the directory.
         string gccBase = path.join("/usr/lib/gcc", multiarch)
         if fs.exists(gccBase) {
             list = segAppend(list, gccBase)
@@ -1476,7 +1475,7 @@ public class ToolChain {
         }
     }
 
-    // GetCompilerRTBuiltinsPath — libclang_rt.builtins for the target. (cpp:1383)
+    // GetCompilerRTBuiltinsPath — libclang_rt.builtins for the target.
     public string GetCompilerRTBuiltinsPath() {
         string suffix = archToCompilerRTSuffix(this.t.getArch())
         if str.isEmpty(suffix) {

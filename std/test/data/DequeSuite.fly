@@ -4,8 +4,8 @@ import fly.data.Deque
 
 // ─────────────────────────────────────────────────────────────────────────────
 // DequeSuite — exhaustive coverage of fly.data.Deque<T> (std/lib/data/deque.fly),
-// a double-ended queue over a power-of-two circular buffer (the Fly analog of
-// C++ std::deque<T>). Branches, all of them ring arithmetic:
+// a double-ended queue over a power-of-two circular buffer.
+// Branches, all of them ring arithmetic:
 //
 //   pushBack()   stride-init, first-alloc, grow (linearise a wrapped range),
 //                tail advance `(tail + 1) & (cap - 1)`

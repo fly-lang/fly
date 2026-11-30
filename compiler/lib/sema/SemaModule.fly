@@ -8,7 +8,7 @@ import fly.compiler.ast.ASTModule
 import fly.data.List
 
 // SemaModule — top-level resolved module: its namespace, imports and declarations.
-// 1:1 with C++ SemaModule (a standalone class, not a SemaNode).
+// A standalone class, not a SemaNode.
 public class SemaModule {
 
     ASTModule moduleAst

@@ -12,8 +12,9 @@ import fly.compiler.ast.ASTEnum
 import fly.data.List
 import fly.data.Map
 
-// SemaEnumType — a resolved enum type. 1:1 with C++ SemaEnumType. Base enums are
-// modelled as a List (the C++ StringMap is only iterated, never keyed).
+// SemaEnumType — a resolved enum type: its entries (by name, and in order as
+// nodes), its base enums, visibility and comment. Base enums are a List: they
+// are only iterated, never looked up by name.
 public class SemaEnumType : SemaType {
 
     ASTEnum enumAst

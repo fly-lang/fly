@@ -7,12 +7,11 @@ import fly.data.Map
 import fly.str
 
 // ─────────────────────────────────────────────────────────────────────────────
-// SemaBuilder — static factory for every Sema node, 1:1 with C++ SemaBuilder.
-// Modifier-derived flags come from SemaBuilderModifiers; builtin types from
-// SemaBuiltin. Adaptations: numeric literals keep their text and are typed by a
-// simplified rule (float if it contains '.', else int — full APInt bit-width
-// inference is deferred); generic specialization factories are stubbed until
-// Stage 8.
+// SemaBuilder — static factory for every Sema node, generic specializations
+// included. Modifier-derived flags come from SemaBuilderModifiers; builtin types
+// from SemaBuiltin. Numeric literals keep their text and are typed by a simple
+// rule (CreateNumberValue): double with a '.' or a decimal exponent, else int,
+// widened when the value does not fit an int.
 // ─────────────────────────────────────────────────────────────────────────────
 
 public class SemaBuilder {
@@ -95,8 +94,8 @@ public class SemaBuilder {
     }
 
     // CreateFunctionSpecialization — get-or-create the monomorphized SemaFunction
-    // for a generic template + concrete type args (audit V4; mirrors the
-    // reference). The spec scope rebinds each T → its concrete type and shares
+    // for a generic template + concrete type args (audit V4).
+    // The spec scope rebinds each T → its concrete type and shares
     // the template's ASTFunction; memoized on the template by mangle key. The
     // spec is NEVER fromHeader — its body is monomorphized locally even when the
     // template came from a .fly.h.
@@ -426,7 +425,7 @@ public class SemaBuilder {
     }
 
     public static SemaEnumEntry CreateEnumEntry(const SemaEnumType en, const ASTEnumEntry ast) {
-        // the entry's type is the ENUM itself (as in the reference): overloads
+        // the entry's type is the ENUM itself: overloads
         // with enum params must match, and `entry.value/.name` accessor
         // resolution keys off pt.asEnum(). Enums still lower to i32 in codegen.
         SemaEnumEntry entry = new SemaEnumEntry(ast, en)

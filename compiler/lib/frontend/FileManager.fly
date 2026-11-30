@@ -4,9 +4,9 @@ import fly.compiler.frontend.*
 import fly.os.fs
 
 // ─────────────────────────────────────────────────────────────────────────────
-// FileManager — reads files into MemoryBuffers, the bootstrap analog of the C++
-// llvm::vfs-backed FileManager. Adapted to fly.os.fs (no VFS, no FileEntry cache,
-// no canonicalisation); just exists() + getFile() reading via fly.os.fs.readStr.
+// FileManager — reads files into MemoryBuffers through fly.os.fs. No virtual file
+// system, no cache of read files, no path canonicalisation: just exists() +
+// getFile() reading via fly.os.fs.readStr.
 // ─────────────────────────────────────────────────────────────────────────────
 
 public class FileManager {

@@ -12,37 +12,37 @@ import fly.os.path
 import fly.data.List
 
 // ─────────────────────────────────────────────────────────────────────────────
-// RegistryHandler — the registry's core logic, no sockets. Port of
-// tools/registry/{include,lib}/RegistryHandler.{h,cpp}.
+// RegistryHandler — the registry's core logic, no sockets: route() takes a
+// parsed request and returns the response.
 //
-// API (unchanged from the reference, and exactly what the 0.14.x driver's
-// registryfetcher speaks):
+// API (exactly what the driver's RegistryFetcher,
+// compiler/driver/registryfetcher.fly, speaks):
 //   GET  /v1/{name}                    → JSON array of available versions
 //   GET  /v1/{name}/{version}          → package metadata
 //   GET  /v1/{name}/{version}/download → source tarball (.tar.gz)
 //   POST /v1/{name}/{version}          → upload a source tarball
 //   GET  /v1/search?q={query}          → JSON array of matching package names
 //
-// Two deliberate departures from the C++:
-//   • the metadata file is Manifest.fly — that is what a 0.14.x package tree
+// Two design points:
+//   • the metadata file is Manifest.fly — that is what a package tree
 //     carries and what readManifest() on the client side parses;
-//   • extraction is IN-PROCESS via fly.targz (the reference shells out to `tar`
-//     with a triple fallback of layouts — the exact dependency this codebase
-//     spent a phase deleting). gzip is therefore also VERIFIED (CRC + ISIZE):
-//     a truncated upload is rejected at publish instead of stored corrupt.
+//   • extraction is IN-PROCESS via fly.targz, with no `tar` subprocess (an
+//     external dependency this codebase spent a phase deleting). gzip is
+//     therefore also VERIFIED (CRC + ISIZE): a truncated upload is rejected
+//     at publish instead of stored corrupt.
 //
-// And one hardening the reference lacks: {name} and {version} become FILESYSTEM
+// And one hardening: {name} and {version} become FILESYSTEM
 // path segments, so both are validated (no separators, no '..', no leading
 // dot) — without this, `GET /v1/..%2f..%2fetc/passwd` walks out of the storage
 // directory. Rejected as 400.
 //
-// Storage layout (reference parity):
+// Storage layout:
 //   <storage>/<name>/<version>.tar.gz          the published tarball
 //   <storage>/<name>/<version>/Manifest.fly    extracted metadata
 // ─────────────────────────────────────────────────────────────────────────────
 
 // RegResponse — status + content type + body; toHttp() serializes with
-// Connection: close, matching the reference's one-request-per-connection model.
+// Connection: close, matching the server's one-request-per-connection model.
 public class RegResponse {
     public int status
     public string contentType
@@ -220,7 +220,7 @@ public class RegistryHandler {
     // <storage>/<name>/<version>/Manifest.fly. Accepts the manifest at the
     // archive root or exactly one directory deep ("pkg/Manifest.fly"), the two
     // layouts real archives use. Quietly does nothing when absent — metadata
-    // then answers 404, same as the reference.
+    // then answers 404 (getMetadata).
     void extractManifest(const string name, const string version) {
         string tb = this.tarballPath(name, version)
         if fs.exists(tb) == false {
@@ -324,9 +324,9 @@ public class RegistryHandler {
         if str.isEmpty(body) {
             return new RegResponse(400, "text/plain", "empty body")
         }
-        // The reference stores whatever arrives; here a payload that is not a
-        // VALID gzip member is rejected up front — a truncated upload would
-        // otherwise be served back to every client as a "good" package.
+        // A payload that is not a VALID gzip member is rejected up front — a
+        // truncated upload would otherwise be stored and served back to every
+        // client as a "good" package.
         if targz.isGzip(body) == false {
             return new RegResponse(400, "text/plain", "body is not a gzip archive")
         }
@@ -369,8 +369,7 @@ public class RegistryHandler {
         return new RegResponse(200, "application/json", jsonStringArray(matches))
     }
 
-    // sortStrings — in-place selection sort (byte order, like the reference's
-    // std::sort on std::string).
+    // sortStrings — in-place selection sort in byte order (strLess).
     void sortStrings(List<string> xs) {
         int n = (int)xs.size()
         int i = 0
@@ -437,8 +436,7 @@ public class RegistryHandler {
         name = urlDecode(name)
         version = urlDecode(version)
 
-        // The hardening the reference lacks: both segments become filesystem
-        // path components.
+        // The hardening: both segments become filesystem path components.
         if safeSegment(name) == false {
             return new RegResponse(400, "text/plain", "bad request")
         }

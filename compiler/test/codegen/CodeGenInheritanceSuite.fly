@@ -14,12 +14,11 @@ import fly.test.util.*
 // ─────────────────────────────────────────────────────────────────────────────
 // CodeGenInheritanceSuite — single inheritance (flattened layout + per-class
 // vtable with overrides in-place) + virtual dispatch through a base-typed
-// receiver. Faithful port of fly/test/CodeGen/CodeGenClassTest.cpp
-// (CGClassExtendsClass / CGClassBaseFieldAccess / CGClassOverrideDispatch).
+// receiver, access to inherited fields, and `delete` through the release entry
+// of the dynamic class.
 //
-// DEFERRED: CGClassMultiLevelUpcast / CGClassUpcastBaseFieldWrite (multiple
-// inheritance, secondary vtables + this-adjusting thunks), CGClassExtendsStruct /
-// CGClassExtendsInterface, super calls.
+// Not covered here: multi-level upcasts and writes to a base field through an
+// upcast, a class extending a struct or an interface, super calls.
 // ─────────────────────────────────────────────────────────────────────────────
 
 suite CodeGenInheritanceSuite {
@@ -76,7 +75,7 @@ suite CodeGenInheritanceSuite {
     // class DEFINED here (flat) is CONSUMED elsewhere via its `.fly.h` header — a
     // mismatch corrupts every object crossing the archive boundary. (2026-07-19:
     // a `fly build` heap-corruption hunt showed how easily these two layouts drift;
-    // interface-implementing classes additionally rely on the reference/Itanium
+    // interface-implementing classes additionally rely on the Itanium-style
     // nested layout — see os_io_test — so any change here must keep BOTH paths and
     // all suites green + a full stage0→2 re-bootstrap passing.)
     void layoutTest() {

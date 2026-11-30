@@ -3,9 +3,9 @@ namespace fly.data
 import fly.llvm
 import fly.runtime
 
-// Map<K,V> — hash map with open addressing + tombstones, the Fly analog of
-// C++ std::unordered_map<K,V>. Keys hashed with slotHashT, compared with slotCmpT.
-// Ownership: keys and values each follow the C++/Rust model independently — owned
+// Map<K,V> — unordered hash map with open addressing + tombstones.
+// Keys hashed with slotHashT, compared with slotCmpT.
+// Ownership: keys and values each follow the same rule independently — owned
 // values (string) are cloned on insert and freed on update/remove/free; trivial
 // values are copied; handles are borrowed. flags: 0=empty, 1=occupied, 2=tombstone.
 //

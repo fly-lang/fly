@@ -13,13 +13,12 @@ import fly.test.util.*
 
 // ─────────────────────────────────────────────────────────────────────────────
 // CodeGenStringSuite — string literal lowering: `string` = %string { ptr, i32 }
-// (the size field is i32 in the REFERENCE ABI — archive strings carry an i32 len);
-// a literal becomes a private [N x i8] global + a constant { ptr, len }. Faithful
-// port of fly/test/CodeGen/CodeGenStringTest.cpp (CGDefaultStringLocalVar /
-// CGDefaultStringLocalVarAssignValue — the literal cases).
+// (the size field is i32 in the ABI of compiled Fly code — archive strings carry
+// an i32 len); a literal becomes a private [N x i8] global + a constant
+// { ptr, len }. One case: a string local initialized with a literal.
 //
-// DEFERRED (needs the string runtime / fly.llvm intrinsic lowering): CGString-
-// ConcatNonConst / CGStringConcatConst / CGStringReassignConcat.
+// Not covered here: string concatenation (of constants, of non-constants, and
+// reassigning a string to a concatenation).
 // ─────────────────────────────────────────────────────────────────────────────
 
 suite CodeGenStringSuite {

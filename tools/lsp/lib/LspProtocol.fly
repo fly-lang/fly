@@ -7,10 +7,11 @@ import fly.data.List
 import fly.compiler.sema.SymbolKind
 
 // ─────────────────────────────────────────────────────────────────────────────
-// LspProtocol — LSP type mapping. Port of tools/lsp/{include,lib}/LspProtocol.
+// LspProtocol — LSP type mapping: URI ↔ path conversion and the builders of
+// the JSON values the server sends.
 //
-// The reference builds llvm::json objects; here every builder returns a fly.json
-// node handle (an opaque pointer). Ownership follows fly.json's rule: `put`/`add`
+// Every builder returns a fly.json node handle (an opaque pointer). Ownership
+// follows fly.json's rule: `put`/`add`
 // take ownership of the child, and freeing the root frees the whole tree — so a
 // node is attached to exactly one parent and only roots are ever freed.
 //
@@ -40,8 +41,8 @@ public class LspDiag {
 }
 
 // uriToPath — "file:///c%3A/x/y.fly" → "c:/x/y.fly", "file:///home/u/y.fly" →
-// "/home/u/y.fly". The reference strips the scheme and nothing else; real
-// editors percent-encode the drive colon, so the decode is not optional here.
+// "/home/u/y.fly". Stripping the scheme is not enough: real editors
+// percent-encode the drive colon, so the decode is not optional.
 public string uriToPath(const string uri) {
     string s = uri
     if str.startsWith(s, "file://") {

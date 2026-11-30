@@ -10,19 +10,17 @@ import fly.compiler.sema.semaFloatRank
 import fly.str as s   // aliased: this class defines a str() method
 
 // ─────────────────────────────────────────────────────────────────────────────
-// SemaType — the resolved type hierarchy, a 1:1 port of include/Sema/SemaType.h.
-// SemaType is the base; the builtin scalar types, arrays, and generic type
-// parameters extend it. SemaClassType / SemaEnumType (which depend on the symbol
-// table and module nodes) are ported alongside those once they exist.
+// SemaType — the resolved type hierarchy. SemaType is the base; the builtin
+// scalar types, arrays, and generic type parameters extend it in this file.
+// SemaClassType / SemaEnumType (which depend on the symbol table and module
+// nodes) have their own files.
 //
-// Adaptations from C++: the CodeGenType back-pointer is dropped (no self-hosted
-// CodeGen yet); type identity (`isEquals`) compares the type Name directly rather
-// than the std::hash-of-name Id the C++ uses, plus, for a class or an enum, the
-// namespace it is declared in (fly-lang/fly#264).
+// Type identity (`isEquals`) compares the type Name directly plus, for a class
+// or an enum, the namespace it is declared in (fly-lang/fly#264).
 // ─────────────────────────────────────────────────────────────────────────────
 
-// Bit widths used as numeric promotion ranks. The parity also encodes signedness
-// (even = unsigned), matching the C++ SemaIntTypeKind underlying values.
+// Bit widths used as numeric promotion ranks (semaIntRank, SemaRank.fly). The
+// parity also encodes signedness (even = unsigned).
 public enum SemaIntTypeKind {
     TYPE_BYTE,    // 8  (unsigned)
     TYPE_USHORT,  // 16 (unsigned)

@@ -6,7 +6,7 @@ import fly.compiler.sema.SemaStmt
 import fly.compiler.sema.SemaExpr
 import fly.compiler.ast.ASTStmt
 
-// SemaDeleteStmt — a resolved delete(expr). 1:1.
+// SemaDeleteStmt — a resolved delete(expr): the expression to delete.
 public class SemaDeleteStmt : SemaStmt {
 
     SemaExpr expr

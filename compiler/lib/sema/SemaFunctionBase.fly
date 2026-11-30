@@ -18,9 +18,9 @@ import fly.compiler.sema.SemaClassType
 import fly.data.List
 import fly.str
 
-// SemaFunctionBase — common base of standalone functions and class methods. 1:1
-// with C++ SemaFunctionBase (minus CodeGenFunctionBase). Holds the local scope,
-// parameters, return type, locals, error handler, fallibility and body.
+// SemaFunctionBase — common base of standalone functions and class methods.
+// Holds the local scope, parameters, return type, locals, error handler,
+// fallibility and body, plus the LLVM function codegen creates for it.
 public class SemaFunctionBase : SemaNode {
 
     SymbolTable scope

@@ -7,9 +7,9 @@ import fly.compiler.sema.SemaType
 import fly.compiler.sema.SemaCall
 
 // ─────────────────────────────────────────────────────────────────────────────
-// SemaExpr — base of every resolved expression, a 1:1 port of C++ SemaExpr
-// (minus the CodeGenExpr back-pointer). Carries the resolved Type and a
-// parent/child link used to thread member/call chains.
+// SemaExpr — base of every resolved expression. Carries the resolved Type, a
+// parent/child link used to thread member/call chains, the LLVM value codegen
+// produced for it, and the ownership flags below.
 // ─────────────────────────────────────────────────────────────────────────────
 
 public class SemaExpr : SemaNode {
@@ -153,8 +153,8 @@ public class SemaExpr : SemaNode {
         this.child = child
     }
 
-    // setParent — link this expr under `parent` and make this its child (the C++
-    // setParent sets both directions).
+    // setParent — link this expr under `parent` and make this its child (both
+    // directions are set).
     public void setParent(const SemaExpr parent) {
         this.parent = parent
         parent.setChild(this)

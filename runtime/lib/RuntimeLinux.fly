@@ -7,10 +7,9 @@ namespace fly.runtime
 // resolved by -lc/-lm at link); the bodied functions are the fly.runtime API,
 // emitted as unmangled C-ABI symbols (see CodeGenFunction C-ABI mode).
 //
-// Status: cleanly-portable subset (mem, io, fs, time, proc_exit, basic env,
-// str_slot). The environ/argv-iteration env_* helpers and the concurrency
-// primitives (thread_spawn/futex/atomics) and proc_exec are still served by the C
-// runtime archive until ported — this file does not yet replace it wholesale.
+// Covers mem, io, fs, dir_*, time, env (including the argv/environ listing),
+// proc_exec, the concurrency primitives (thread_spawn/futex/atomics), net,
+// str_slot, and the error/suite/crash reporting.
 // ─────────────────────────────────────────────────────────────────────────────
 
 // ── libc externs (empty body → pure `call @name`, resolved by -lc/-lm) ────────
@@ -294,8 +293,8 @@ public void dir_close(const pointer ctx) {
     fly.runtime.mem_free(ctx, 4)
 }
 
-// stat helpers — glibc `struct stat` (x86-64) matches the kernel layout used by the
-// C runtime: st_mode @ offset 24 (i32), st_size @ offset 48 (i64). Buffer is 144 B.
+// stat helpers — glibc `struct stat` (x86-64) matches the kernel layout:
+// st_mode @ offset 24 (i32), st_size @ offset 48 (i64). Buffer is 144 B.
 public void fs_size(const pointer path, long out) {
     pointer st = 0
     fly.runtime.malloc(144, st)
@@ -438,9 +437,7 @@ public void time_sleep(const long sec, const long nsec) {
 
 // ── Environment ──────────────────────────────────────────────────────────────
 //
-// Fly has no working global/static storage (static class fields miscompile to an
-// undefined symbol, and there are no module globals), so the C runtime's
-// g_argc/g_argv/environ-global pattern can't be mirrored. Instead:
+// This backend stores no argc/argv/environ of its own (env_init is a no-op):
 //   • single lookups use libc directly (getenv/getcwd/uname) — no global needed;
 //   • listing args/env reads /proc/self/{cmdline,environ} (NUL-separated records),
 //     which needs no process-global state and no env_init.
@@ -689,8 +686,8 @@ public void env_args_fill(const pointer arr_base, const int count) {
 
 // liveEnviron — libc's `environ` (char**, NULL-terminated): the LIVE environment,
 // which setenv/unsetenv update. /proc/self/environ is only the snapshot the
-// kernel took at exec, so listing from it missed every variable set since (the
-// C runtime this replaced read `environ`; OsEnvSuite 604 caught the difference).
+// kernel took at exec, so listing from it missed every variable set since
+// (OsEnvSuite 604 caught the difference).
 // Fly cannot name a data symbol, so the address comes from
 // dlsym(RTLD_DEFAULT = 0, "environ") — libc exports dlsym since glibc 2.34.
 // 0 when that fails (e.g. a static link); callers then fall back to /proc.
@@ -806,8 +803,8 @@ public void env_all_fill(const pointer arr_base, const int count) {
     fly.runtime.free(cp)
 }
 
-// env_init — the reference compiler's main wrapper calls this; the /proc-based
-// arg/env access needs no stored state, so it is a no-op (kept non-empty so it
+// env_init — the generated main wrapper calls this with argc/argv; the arg/env
+// access above needs no stored state, so it is a no-op (kept non-empty so it
 // emits as a defined C-ABI symbol rather than an unresolved extern).
 public void env_init(const int argc, const pointer argv) {
     int _unused = argc
@@ -824,7 +821,8 @@ public void env_delete(const pointer key, int out) {
 // ── Process / concurrency ─────────────────────────────────────────────────────
 //
 // proc_exec: fork + execv (execv inherits the current environ, so no environ
-// global is needed) + waitpid, decoding the wait status like the C runtime.
+// global is needed) + waitpid. Returns the child's exit code, 128+signo when a
+// signal killed it, -1 when fork or waitpid fails (127 when execv fails).
 public void proc_exec(const pointer path, const pointer argv, int out) {
     int pid = 0
     fly.runtime.fork(pid)
@@ -1848,8 +1846,7 @@ public void str_slot_size(const pointer arr_base, const int idx, int out) {
 }
 
 // ── Error / suite-runner reporting ───────────────────────────────────────────
-// Mirrors the reference runtime/platform/{Err,Suite}.c. Called ONLY by
-// compiler-generated code: err_print by main's epilogue for an unhandled
+// Called ONLY by compiler-generated code: err_print by main's epilogue for an unhandled
 // error, suite_* by the implicit main() of a `suite` binary.
 
 // Write the NUL-terminated C string at s to fd (no-op for null/empty).

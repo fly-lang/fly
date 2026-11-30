@@ -8,21 +8,19 @@ import fly.data.Map
 import fly.str
 
 // ─────────────────────────────────────────────────────────────────────────────
-// Resolver — the AST→Sema walker, an ASTVisitor (1:1 port of C++ Resolver). It
-// builds SemaModule/Function/Class/etc. from the parsed AST, threading the
-// resolution context through mutable "current" fields.
+// Resolver — the AST→Sema walker, an ASTVisitor. It builds
+// SemaModule/Function/Class/etc. from the parsed AST, threading the resolution
+// context through mutable "current" fields.
 //
-// Stage-6 scope: the monomorphic, non-generic core — modules, namespaces,
-// standalone functions (params/return/body), builtin & named types, literal
-// values, identifier/binary expressions, and block/decl/expr/return statements.
-// Classes/enums/methods, calls, member access, control-flow statements, generics
-// (Stage 8) and overload promotion (Stage 7) are stubbed and filled in next.
+// This class holds the context, the module-level visits, the resolve driver
+// (Resolve) and the diagnostics helpers; the visits of declarations, classes,
+// types, expressions, calls and statements delegate to the companions
+// ResolverDecl, ResolverClass, ResolverType, ResolverExpr, ResolverCall and
+// ResolverStmt.
 //
-// Adaptation: where C++ stashes a resolved node on the AST node's Symbol slot,
-// this port returns it via currentExpr / currentType / currentVar, consumed by
-// the caller immediately after node.accept(this). Diagnostics emission is
-// deferred (valid programs resolve; error reporting comes with the Stage-6
-// completion). The result-passing model is single-threaded, like the C++ visitor.
+// A visit hands its result back via currentExpr / currentType / currentVar,
+// consumed by the caller immediately after node.accept(this). The
+// result-passing model is single-threaded.
 // ─────────────────────────────────────────────────────────────────────────────
 
 // ResolverRun — monotonic resolve-run ids. A static attribute lowers to a
@@ -607,8 +605,7 @@ public class Resolver : ASTVisitor {
     // registerInNamespace — also publish a top-level symbol in the file's namespace
     // table, so sibling files in the same namespace can see it via the implicit
     // same-namespace import; the default namespace like any other
-    // (fly-lang/fly#278). Mirrors the C++ dual registration (Resolver.cpp insert
-    // into CurrentNameSpace->getSymbols()).
+    // (fly-lang/fly#278).
     public void registerInNamespace(const Symbol sym) {
         SemaNameSpace ns = this.currentNameSpace
         if ns != null {
@@ -967,7 +964,7 @@ public class Resolver : ASTVisitor {
     public void Resolve() {
         // Phase 1 — resolve every module's imports (explicit + the implicit
         // same-namespace import) now that the visit pass has fully populated every
-        // namespace table. Mirrors C++ Resolver::Resolve() Phase 1.
+        // namespace table.
         List<SemaModule> mods = this.reg.getModules()
         int mi = 0
         while mi < mods.size() {
@@ -1071,9 +1068,8 @@ public class Resolver : ASTVisitor {
     // resolveImports — populate a module's scope with the symbols it can reference
     // unqualified: each explicit wildcard import's target namespace, PLUS the file's
     // OWN namespace (the implicit same-namespace import — no `import` needed for
-    // sibling files). 1:1 with C++ Resolver::ResolveImports. Additive: insert()
-    // dedups, so the module's own symbols are skipped and nothing already resolvable
-    // regresses.
+    // sibling files). Additive: insert() dedups, so the module's own symbols are
+    // skipped and nothing already resolvable regresses.
     public void resolveImports(const SemaModule module) {
         SymbolTable modScope = module.getSymbols()
 

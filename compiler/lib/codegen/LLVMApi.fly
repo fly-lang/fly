@@ -1356,8 +1356,7 @@ public class LLVM {
         // stage2 fly.exe overflowed the stack in scanTopLevelDecls scanning a
         // large source: ~1 MB of call-site temps in one frame). Emit every alloca
         // in the function's ENTRY block instead: a fixed frame slot, allocated
-        // once and reused per execution — mirroring the reference compiler's
-        // CreateEntryAlloca (CodeGenExpr.cpp) and its prologue AllocaLocalVars.
+        // once and reused per execution.
         // Safe to restore with positionBuilderAtEnd: this codegen only ever
         // appends at block ends (positionBuilderBefore is never used).
         pointer cur = 0

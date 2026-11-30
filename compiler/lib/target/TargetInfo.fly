@@ -2,26 +2,23 @@ namespace fly.compiler.target
 import fly.compiler.target.*
 
 // ─────────────────────────────────────────────────────────────────────────────
-// TargetInfo — machine description consumed by codegen, a reduced port of
-// fly/include/Basic/TargetInfo.h + the CreateTargetInfo / AllocateTarget factory
-// in fly/compiler/Basic/Targets.cpp. It holds the parsed Triple, the LLVM data
-// layout string, endianness and the scalar type widths for the selected arch.
+// TargetInfo — machine description consumed by codegen. It holds the parsed
+// Triple, the LLVM data layout string, endianness and the scalar type widths
+// for the selected arch.
 //
-// The full C++ class also drives feature maps, ABI selection, calling
-// conventions and target builtins; the self-host bootstrap (module-level target
-// only — codegen keeps hardcoded widths) needs just the triple + data layout to
-// stamp onto the LLVM module, so the rest is intentionally dropped.
+// It carries no feature maps, ABI selection, calling conventions or target
+// builtins: the compiler needs the triple + data layout to stamp onto the LLVM
+// module, and of the widths codegen reads the pointer width (CodeGenType).
 //
 // `targetInfoCreate` dispatches on Triple.getArch() to the per-family populate
 // functions (target/<Family>.fly). An unknown arch yields an invalid TargetInfo
-// (isValid()==false) and the Frontend reports it — mirroring AllocateTarget
-// returning nullptr for an unknown arch.
+// (isValid()==false) and the Frontend reports it.
 //
 // Each populate fills the instance through `applyData`, which sets the data
 // layout + pointer width + endianness + int/long widths and the near-universal
 // defaults (bool 8, long long 64, float 32, double 64). The exotic deviations
-// the bootstrap doesn't care about (e.g. AVR double=32) are left at default;
-// codegen never reads these widths (module-level target only).
+// (e.g. AVR double=32) are left at default: the compiler does not read those
+// widths.
 // ─────────────────────────────────────────────────────────────────────────────
 
 public class TargetInfo {
@@ -107,10 +104,9 @@ public class TargetInfo {
     }
 }
 
-// targetInfoCreate — build a TargetInfo from the parsed triple inside `opts`
-// (TargetInfo::CreateTargetInfo + AllocateTarget, reduced to a flat dispatch on
-// the arch). x86_64 → populated; anything else → its family populate; unknown →
-// invalid marker for the Frontend to report.
+// targetInfoCreate — build a TargetInfo from the triple inside `opts`: parse it,
+// then a flat dispatch on the arch to its family populate. An unknown arch is
+// left as the invalid marker for the Frontend to report.
 public TargetInfo targetInfoCreate(const TargetOptions opts) {
     Triple t = tripleParse(opts.getTriple())
     TargetInfo ti = new TargetInfo(t)

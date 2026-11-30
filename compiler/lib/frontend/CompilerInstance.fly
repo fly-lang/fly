@@ -5,14 +5,12 @@ import fly.compiler.basic.*
 import fly.compiler.target.*
 
 // ─────────────────────────────────────────────────────────────────────────────
-// CompilerInstance — the central holder of compiler state, 1:1 with
-// fly/Frontend/CompilerInstance.{h,cpp}: Diags + FileManager + SourceManager +
-// FrontendOptions + CodeGenOptions + TargetOptions.
+// CompilerInstance — the central holder of compiler state: Diags + FileManager +
+// SourceManager + FrontendOptions + CodeGenOptions + TargetOptions.
 //
-// Adapted: the C++ createSourceManager() builds an empty SourceManager that
-// InputFiles populate via createFileID; the self-host SourceManager is buffer-
-// based (constructed with {filename, text}), so createSourceManager takes the
-// main input's name + text (set by the Frontend once the entry file is read).
+// The SourceManager is buffer-based (constructed with {filename, text}), so
+// createSourceManager takes the main input's name + text (set by the Frontend
+// once the entry file is read); until then getSourceManager() is null.
 // ─────────────────────────────────────────────────────────────────────────────
 
 public class CompilerInstance {

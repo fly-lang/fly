@@ -10,7 +10,7 @@ import fly.os.io
 
 // ─────────────────────────────────────────────────────────────────────────────
 // CodeGenIntrinsics — `fly.llvm.*` calls in USER programs lower to inline IR
-// (audit V4 fase 2; the reference does this in CodeGenStdLibLLVM). These
+// (audit V4 fase 2). These
 // functions have NO archive symbols — without interception the call would
 // resolve in sema and then fail at link. Convention: no error param, results
 // travel through the trailing non-const OUT parameter (its storage address).
@@ -71,7 +71,7 @@ public class CodeGenIntrinsics {
         }
         if str.equals(bn, "strMake") {
             // build a %string {ptr, i32} from (pointer, size) and store it whole
-            // (the size arg is already int/i32 — the field width, reference ABI)
+            // (the size arg is already int/i32 — the width of the %string size field)
             CodeGenModule cgm2 = cge.getCgm()
             pointer pval = cge.gen(args.get(0))
             pointer ptrTy = cge.ptrType()
@@ -204,7 +204,7 @@ public class CodeGenIntrinsics {
         // slot*T — the generic raw-buffer element intrinsics behind fly.data
         // containers. Calls arrive as monomorphized SPECIALIZATIONS, so the arg
         // and out types are concrete. Owned values (string) are deep-cloned on
-        // poke/read and freed on slotFreeT (mirrors CodeGenStdLibLLVM).
+        // poke/read and freed on slotFreeT.
         if str.equals(bn, "slotSizeT") {
             SemaExpr sample = args.get(0)
             pointer ety = cge.lowerType(sample.getType())
@@ -265,7 +265,7 @@ public class CodeGenIntrinsics {
             // slotCmpT(const pointer buf, const int off, const T key, int out):
             // 3-WAY compare of the stored element vs key, 0 = EQUAL (memcmp-style
             // — map.fly/tree.fly probe with `if c == 0`). Strings lexicographic
-            // (memcmp + length tiebreak), other types signed -1/0/1. Reference ABI.
+            // (memcmp + length tiebreak), other types signed -1/0/1.
             pointer cp = CodeGenIntrinsics.slotAddr(cge, args.get(0), args.get(1))
             SemaExpr cke = args.get(2)
             pointer ckty = cge.lowerType(cke.getType())
@@ -317,8 +317,8 @@ public class CodeGenIntrinsics {
 
         // ── Math intrinsics → `llvm.<name>.f64` (double math) / `llvm.<name>.i64`
         //    (integer bit ops). N double inputs, result stored through the trailing
-        //    `out` param. Mirrors fly/ CodeGenStdLibLLVM's generic-intrinsic fallback
-        //    (fmin→minnum, fmax→maxnum name mapping). ─────────────────────────────────
+        //    `out` param. The name is the LLVM intrinsic's, except fmin→minnum and
+        //    fmax→maxnum. ────────────────────────────────────────────────────────────
         if CodeGenIntrinsics.nameIn(bn, ";fabs;ceil;cos;exp;exp2;floor;log;log10;log2;round;sin;sqrt;tan;trunc;") {
             CodeGenIntrinsics.floatMath(cge, node, bn, 1)
             return
@@ -752,7 +752,7 @@ public class CodeGenIntrinsics {
     }
 
     // valueCmp — i32 3-way compare (-1/0/+1, 0 = equal) of stored vs key, the
-    // slotCmpT contract (mirrors the reference CodeGenStdLibLLVM): strings are
+    // slotCmpT contract: strings are
     // lexicographic via memcmp on the shared prefix with a length tiebreak;
     // everything else signed select. `stored` and `key` are both of type `t`.
     public static pointer valueCmp(const CodeGenExpr cge, const pointer stored, const pointer key, const SemaType t) {
@@ -998,8 +998,8 @@ public class CodeGenIntrinsics {
         llvm.buildAlloca(b, strTy, "cslt", slot)
 
         // Empty string owns no heap: store {null, 0} and skip malloc entirely, so
-        // an empty clone never allocates. Aligns with the reference GenStringClone
-        // and the "empty = {null,0}, no heap" model (free(null) is a no-op).
+        // an empty clone never allocates. This is the
+        // "empty = {null,0}, no heap" model (free(null) is a no-op).
         pointer i32t
         llvm.int32TypeInContext(cgm.getCtx(), i32t)
         pointer zero32

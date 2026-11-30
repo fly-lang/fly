@@ -16,14 +16,11 @@ import fly.str
 
 // ─────────────────────────────────────────────────────────────────────────────
 // CodeGenModule — owns the LLVM context/module/builder and drives lowering of the
-// resolved SemaModule tree. Function calling convention (from the reference
-// compiler): every Fly function lowers to an LLVM function returning VOID whose
+// resolved SemaModule tree. Fly's calling convention:
+// every Fly function lowers to an LLVM function returning VOID whose
 // params are all pointers — first a hidden error-handler pointer, then each Fly
 // parameter (the synthetic trailing `out` for a non-void return is already in the
 // Sema params list). The body stores the result into the out pointer and `ret`s.
-//
-// Stage 1 emits only the function SHELL (signature + entry + ret void); the body
-// (expressions/statements) lands in Stages 2–3.
 // ─────────────────────────────────────────────────────────────────────────────
 
 public class CodeGenModule {
@@ -34,7 +31,7 @@ public class CodeGenModule {
     pointer module
     pointer builder
     pointer errorTy        // the `%error = { i32 code, ptr str, ptr obj }` named struct
-    pointer stringTy       // the `%string = { ptr, i32 size }` named struct (REFERENCE ABI:
+    pointer stringTy       // the `%string = { ptr, i32 size }` named struct (the string layout:
                            // archive strings carry an i32 length — reading i64 pulls garbage)
     pointer arrayTy        // the `%array = { ptr data, i64 len }` named struct (native arrays)
     pointer freeFn         // lazily-declared `void @free(ptr)` (libc); null until first use
@@ -348,7 +345,7 @@ public class CodeGenModule {
         }
         // 1d) vtables (need method fn handles). A header-origin class's vtable lives
         // in the linked archive — skip its definition here (declarations only).
-        // STRUCTs have no vtable at all (reference ABI). SUITEs get a vtable too
+        // STRUCTs have no vtable at all. SUITEs get a vtable too
         // (B018): the runner instantiates the suite and passes it as `this`, so
         // helper-method dispatch and field access need the real object layout.
         // Their init_ctor stays SKIPPED: the runner inlines the init instead
@@ -421,7 +418,7 @@ public class CodeGenModule {
         }
 
         // Entry-point emission — exactly ONE `@main` per module:
-        //   * SUITE(s) present → the implicit test runner (reference EmitSuite).
+        //   * SUITE(s) present → the implicit test runner (emitTestMain).
         //     A `main` that discovery pulled in alongside (the driver suites pull
         //     driver/lib/Driver.fly) stays an ordinary mangled function — wrapping
         //     it would run the pulled program instead of the tests.
@@ -453,8 +450,7 @@ public class CodeGenModule {
         // --suite <sel>: keep only the selected suites — by bare name, by
         // qualified ns.Name, or by NAMESPACE prefix (matchesSuiteSel), so
         // several suites can share a compilation without the runner colliding
-        // on them (reference EmitSuite's early-return). Empty filter = every
-        // suite.
+        // on them. Empty filter = every suite.
         string want = ""
         if this.codeGenOpts != null {
             want = this.codeGenOpts.getSuiteName()
@@ -476,10 +472,10 @@ public class CodeGenModule {
     }
 
     // getTestCtxPtr — the thread-local `__fly_test_ctx_ptr` gate that inline
-    // `test {}` blocks null-check at run time (reference GetOrCreateTestCtxPtr).
+    // `test {}` blocks null-check at run time.
     // Always emitted as a LinkOnceODR DEFINITION (null initializer) so every
     // object that references it can also stand alone — the linker merges the
-    // duplicates (the reference's declaration-only branch can leave the symbol
+    // duplicates (a bare declaration would leave the symbol
     // undefined when a test{} block links without any suite).
     public pointer getTestCtxPtr() {
         LLVM llvm = this.cg.getLLVM()
@@ -501,7 +497,7 @@ public class CodeGenModule {
     }
 
     // testCtxSentinel — the non-null `inttoptr(i64 1)` stored into the TLS gate
-    // while tests run (reference EmitSuite sentinel).
+    // while tests run.
     public pointer testCtxSentinel() {
         LLVM llvm = this.cg.getLLVM()
         pointer i64t
@@ -514,7 +510,7 @@ public class CodeGenModule {
         return s
     }
 
-    // ── fail-based suite reporting (reference EmitSuite + Suite.c) ────────────
+    // ── fail-based suite reporting ─────────────────────────────────────────────
     // The per-case counters are i32 module GLOBALS: a case increments them from
     // inside its test-METHOD function, and the runner main() reads them back, so
     // they must be shared across functions. LinkOnceODR + comdat so several
@@ -897,7 +893,6 @@ public class CodeGenModule {
     // slot escaped OUTSIDE every case (a `fail` in the method body itself, or a
     // setup/teardown fail). Report it as a step failure, count it (also as a case
     // when countAsCase), then clear it. Leaves the builder at the continuation.
-    // Mirrors the reference CheckEscaped lambda.
     public void emitCheckEscaped(const pointer w, const pointer errSlot, const string label, const bool countAsCase,
             const pointer failedG, const pointer totalG) {
         LLVM llvm = this.cg.getLLVM()
@@ -937,19 +932,17 @@ public class CodeGenModule {
         llvm.positionBuilderAtEnd(this.builder, contBB)
     }
 
-    // emitTestMain — the implicit test entry for a SUITE compilation (reference
-    // EmitSuite): `i32 @main(i32 argc, ptr argv)` that, per suite, calls
-    // setup() → every *Test method (SOURCE order — the reference iterates its
-    // StringMap in hash order; source order is deterministic and intentional) →
-    // teardown(). Suite methods follow the normal method ABI
-    // `void (errPtr, this, params…)`: the shared zeroed %error is arg 0, `this`
-    // and any params are null (suites have no instance state). The TLS test gate
-    // holds the sentinel while the tests run. Always `ret 0`: the failure
-    // protocol is fly.assert's proc_exit(code) mid-run (reference parity).
-    // Divergences from the reference, both deliberate: argc/argv + env_init are
-    // forwarded like emitMainWrapper (suites may read fly.os.env), and MULTIPLE
-    // suites in one module share this single runner instead of colliding on a
-    // second @main definition.
+    // emitTestMain — the implicit test entry for a SUITE compilation:
+    // `i32 @main(i32 argc, ptr argv)` that, per suite, calls
+    // setup() → every *Test method (SOURCE order: deterministic and
+    // intentional) → teardown(), which always runs. Suite methods follow the
+    // normal method ABI `void (errPtr, this, params…)`: the shared zeroed %error
+    // is arg 0, `this` is the suite instance built here on the stack (B018), any
+    // declared params are null. The TLS test gate holds the sentinel while the
+    // tests run. Returns 1 if any case or step of any suite failed, 0 otherwise.
+    // argc/argv + env_init are forwarded like emitMainWrapper (suites may read
+    // fly.os.env), and MULTIPLE suites in one module share this single runner
+    // instead of colliding on a second @main definition.
     public void emitTestMain(const List<SemaClassType> suites) {
         LLVM llvm = this.cg.getLLVM()
         pointer i32
@@ -1029,8 +1022,8 @@ public class CodeGenModule {
             SemaClassMethod teardownM = null
             List<SemaClassMethod> testMs = new unique List<SemaClassMethod>()
             // --test <Method>: run only the named test-method. Matches the bare
-            // name or the name+"Test" form, so `--test foo` selects `fooTest`
-            // (reference EmitSuite's TestFilter check). Empty = every *Test method.
+            // name or the name+"Test" form, so `--test foo` selects `fooTest`.
+            // Empty = every *Test method.
             string tf = ""
             if this.codeGenOpts != null {
                 tf = this.codeGenOpts.getTestFilter()
@@ -1170,7 +1163,7 @@ public class CodeGenModule {
     }
 
     // emitSuiteMethodCall — `call m(errSlot, this, null…)` (method ABI; the
-    // reference CallMethod passes the shared handler as arg 0). `thisPtr` is
+    // shared handler is arg 0). `thisPtr` is
     // the REAL suite instance (B018) so fields and helper dispatch work in
     // suite methods; declared params (rare) are padded with null.
     // emitStepFailCheck — after a suite step that runs before the methods (the
@@ -1363,7 +1356,7 @@ public class CodeGenModule {
         pointer eiCall
         this.cg.buildCallN(this.builder, eiTy, eiFn, eiArgs, "", eiCall)
 
-        // %error err = { 0, null, null } — zero ALL three fields (reference parity)
+        // %error err = { 0, null, null } — zero ALL three fields
         pointer errSlot
         llvm.buildAlloca(this.builder, this.errorTy, "err", errSlot)
         this.emitCrashInit(errSlot)
@@ -1584,13 +1577,13 @@ public class CodeGenModule {
             pointer arg
             llvm.getParam(f, i + 1, arg)
             // A CONST CLASS/INTERFACE/STRUCT param is passed BY VALUE — `arg` IS the
-            // object pointer, not a pointer to it (reference ABI; see CodeGenCall). Bind
+            // object pointer, not a pointer to it (calling convention; see CodeGenCall). Bind
             // it via a fresh local slot holding that pointer (exactly how `this` is bound)
             // so body loads read the object, not *object. Every other param (non-pointer,
             // or non-const by-reference) keeps the incoming pointer as its storage — a
             // load through it yields the value. STRUCTs belong on the by-value side like
-            // the rest: the reference's CodeGenVar::getValue() returns the raw argument
-            // for ANY const struct-typed param, so excluding them here made a self-host
+            // the rest: a caller passes the raw object pointer for ANY const
+            // struct-typed param (CodeGenCall), so excluding them here made the
             // callee read one indirection too deep from a seed-built caller.
             SemaType pty = pm.getType()
             bool byValueHandle = false
@@ -1910,7 +1903,7 @@ public class CodeGenModule {
         return str.concat(a, n)
     }
 
-    // builtinCode — the reference's MangleTypeMap (name → code, with leading '_').
+    // builtinCode — the mangling code of a builtin type (name → code, with leading '_').
     public string builtinCode(const string n) {
         if str.equals(n, "bool") {
             return "_b"
@@ -3415,7 +3408,7 @@ public class CodeGenModule {
     }
 
     // emitBitcodeChecked — write the module as LLVM bitcode (.bc); false when the
-    // file could not be written. Mirrors the reference Backend_EmitBC action.
+    // file could not be written.
     public bool emitBitcodeChecked(const string filename) {
         LLVM llvm = this.cg.getLLVM()
         bool ok = false
@@ -3424,9 +3417,9 @@ public class CodeGenModule {
     }
 
     // configureTarget — stamp the LLVM module with the target triple + data layout
-    // from `ti` (mirrors fly/compiler/CodeGen/CodeGenModule.cpp setTargetTriple /
-    // setDataLayout). After this the emitted .ll carries `target triple` and
-    // `target datalayout` lines; before, the module had neither.
+    // from `ti`, and record what the rest of the codegen asks about the target
+    // (Mach-O, Windows, pointer width). After this the emitted .ll carries
+    // `target triple` and `target datalayout` lines; before, the module had neither.
     public void configureTarget(const TargetInfo ti) {
         LLVM llvm = this.cg.getLLVM()
         llvm.setTarget(this.module, ti.getTripleStr())
@@ -3438,10 +3431,10 @@ public class CodeGenModule {
     }
 
     // emitObjectOrAsm — emit `this.module` to `filename` as an object (fileType 1)
-    // or assembly (fileType 0) via an LLVM TargetMachine. Mirrors the reference
-    // compiler's BackendUtil path: look up the target, build a TargetMachine,
+    // or assembly (fileType 0) via an LLVM TargetMachine: register the backend
+    // for the triple's arch, look up the target, build a TargetMachine,
     // override the module data layout with the machine's exact layout, then emit.
-    // Sets `ok` = true on success. Requires the X86 backend to be registered.
+    // Sets `ok` = true on success.
     public void emitObjectOrAsm(const TargetInfo ti, const string filename, const int fileType, bool ok) {
         LLVM llvm = this.cg.getLLVM()
 
@@ -3477,7 +3470,7 @@ public class CodeGenModule {
             return
         }
 
-        // Use the machine's exact data layout (matches the reference compiler).
+        // Use the machine's exact data layout.
         pointer dl = 0
         llvm.createTargetDataLayout(tm, dl)
         llvm.setModuleDataLayout(this.module, dl)

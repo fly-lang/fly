@@ -323,14 +323,13 @@ public class CodeGenExprOps {
     // operands are coerced to the node's promoted type first (the resolver only
     // sets the RESULT type; without the casts `long + intLiteral` emits a mixed
     // i64/i32 instruction and module verification fails). div/rem/shr follow the
-    // operand signedness like the reference (udiv/urem/lshr for unsigned).
+    // operand signedness (udiv/urem/lshr for unsigned).
     public static void arith(const CodeGenExpr cge, const SemaBinary node, const ASTBinaryKind k) {
         SemaExpr left = node.getLeft()
         SemaExpr right = node.getRight()
         // string + string → CONCAT (a fresh malloc'd buffer), not an integer `add`.
         // The `+` operator IS Fly string concatenation (fly.str.concat is `out = a + b`);
-        // without this the arith path emits `add %string` → invalid IR. Mirrors the
-        // reference GenBinaryArith → GenStringConcat dispatch.
+        // without this the arith path emits `add %string` → invalid IR.
         if k == ASTBinaryKind.OP_BINARY_ARITH_ADD {
             SemaType lts = left.getType()
             SemaType rts = right.getType()
@@ -559,7 +558,7 @@ public class CodeGenExprOps {
     }
 
     // toArithKind — the arithmetic kind a compound assignment lowers through
-    // (`a += b` → OP_BINARY_ARITH_ADD), mirroring the reference toCompoundArith.
+    // (`a += b` → OP_BINARY_ARITH_ADD).
     public static ASTBinaryKind toArithKind(const ASTBinaryKind ck) {
         if ck == ASTBinaryKind.OP_BINARY_ASSIGN_ADD {
             return ASTBinaryKind.OP_BINARY_ARITH_ADD
@@ -659,7 +658,7 @@ public class CodeGenExprOps {
     // true; `||`: left false). Both operands may have side effects, so eager
     // evaluation is wrong (it made `a && f()` always call f()). Lowered as branches
     // merging through an i1 slot — buildPhi has no addIncoming binding here (see
-    // ternary/stringEq). Mirrors the reference GenBinary LOGIC_AND/OR.
+    // ternary/stringEq).
     public static void logic(const CodeGenExpr cge, const SemaBinary node, const ASTBinaryKind k) {
         SemaExpr left = node.getLeft()
         SemaExpr right = node.getRight()
@@ -701,8 +700,8 @@ public class CodeGenExprOps {
     }
 
     // stringConcat — `a + b` on two %string values → a fresh malloc'd buffer holding
-    // the concatenation, wrapped in a new %string {ptr, i32 size}. Ports the reference
-    // GenStringConcat: extract (ptr,size) from each, total = s1+s2, malloc(total),
+    // the concatenation, wrapped in a new %string {ptr, i32 size}.
+    // Steps: extract (ptr,size) from each, total = s1+s2, malloc(total),
     // memcpy both halves, build the result struct. The buffer is owned (freed on scope
     // exit / overwrite by the string-ownership logic, like any fresh string).
     public static void stringConcat(const CodeGenExpr cge, const SemaBinary node) {
@@ -840,7 +839,7 @@ public class CodeGenExprOps {
     // comparison type is the rank-promotion of the two operand types (the node's
     // own type stays the left operand's — see ResolverExpr); both operands are
     // coerced to it, and the integer predicate follows its signedness (unsigned
-    // for byte/ushort/uint/ulong/pointer, like the reference).
+    // for byte/ushort/uint/ulong/pointer).
     public static void compare(const CodeGenExpr cge, const SemaBinary node, const ASTBinaryKind k) {
         SemaExpr left = node.getLeft()
         SemaExpr right = node.getRight()
@@ -853,8 +852,7 @@ public class CodeGenExprOps {
 
         // String ==/!= : icmp on the %string aggregate is invalid IR. Compare the
         // sizes, and only when they match memcmp the bytes; merge through a bool slot
-        // (buildPhi has no addIncoming binding — see ternary). Mirrors the reference
-        // GenBinaryCompare string path.
+        // (buildPhi has no addIncoming binding — see ternary).
         if lt != null {
             if rt != null {
                 if lt.isString() {

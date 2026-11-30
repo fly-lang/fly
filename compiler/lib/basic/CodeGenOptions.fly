@@ -3,22 +3,20 @@ import fly.compiler.basic.*
 import fly.str
 
 // ─────────────────────────────────────────────────────────────────────────────
-// CodeGenOptions — a 1:1 port of the directly-declared members of the reference
-// fly/include/Basic/CodeGenOptions.h (the link/target/debug/coverage/profile/
-// LTO/remark fields). The ~200 bitfield knobs generated from CodeGenOptions.def
-// (sanitizer/XRay/TLS/DWARF tuning, …) are intentionally NOT ported — the
-// self-host LLVM-C-API backend never reads them.
+// CodeGenOptions — the code-generation and link options of one compilation: the
+// link/target/debug/coverage/profile/LTO/remark fields, each with its getter
+// and setter.
 //
-// Representation conventions (matching the bootstrap):
-//   • std::vector<std::string> → a single ";a;b;" string (fly.data.List stores
+// Representation conventions:
+//   • a list of strings → a single ";a;b;" string (fly.data.List stores
 //     `long`, so List<string> is avoided); addX appends, getX returns the raw
-//     string, callers iterate with the driver's segCount/segAt.
-//   • enums with no value type here (Reloc::Model, DenormalMode) → the canonical
-//     string ("static"/"pic"/… ; "ieee").
-//   • SanitizerSet (SanitizeRecover/Trap) → ";"-delimited sanitizer names.
-//   • the 3 shared_ptr<Regex> remark patterns → their pattern strings;
-//     vector<uint8_t> CmdArgs / Argv0 → strings; BitcodeFileToLink list →
-//     ";"-delimited filenames (per-file attrs dropped); CommandLineArgs skipped.
+//     string, callers iterate with segCount/segAt (basic/StrList.fly).
+//   • relocation model and denormal mode → the canonical string
+//     ("static"/"pic"/… ; "ieee").
+//   • the sanitizer sets (sanitizeRecover/sanitizeTrap) → ";"-delimited
+//     sanitizer names.
+//   • the 3 remark patterns → their pattern strings; cmdArgs / argv0 → strings;
+//     the bitcode files to link → ";"-delimited filenames.
 // ─────────────────────────────────────────────────────────────────────────────
 
 public class CodeGenOptions {
@@ -26,7 +24,7 @@ public class CodeGenOptions {
     bool isStatic
     bool isShared
     bool testMode
-    // --suite [Name] / --test [Method] filters (reference CodeGenOpts parity).
+    // --suite [Name] / --test [Method] filters.
     // Empty = no filter. suiteName restricts which SUITE gets the implicit main();
     // testFilter restricts which *Test method inside it runs.
     string suiteName
@@ -532,7 +530,7 @@ public class CodeGenOptions {
         this.optimizationRemarkAnalysisPattern = s
     }
 
-    // ── linker options (consumed by the ToolChain port) ──
+    // ── linker options (consumed by driver/ToolChain.fly) ──
     public void addLinkerOption(const string flag) {
         this.linkerOptions = str.concat(this.linkerOptions, str.concat(flag, ";"))
     }

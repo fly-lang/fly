@@ -4,10 +4,9 @@ import fly.compiler.basic.*
 import fly.data.List
 
 // ─────────────────────────────────────────────────────────────────────────────
-// TextDiagnosticBuffer — buffers diagnostics by level for later replay, 1:1 with
-// fly/Frontend/TextDiagnosticBuffer.{h,cpp}. The C++ keeps ordered (loc,text) lists
-// per level; here we store the rendered short form, partitioned into errors /
-// warnings / notes, plus an "all" stream that preserves emission order.
+// TextDiagnosticBuffer — buffers diagnostics by level for later reading. It stores
+// the rendered short form of each one, partitioned into errors / warnings /
+// notes, plus an "all" stream that preserves emission order.
 // ─────────────────────────────────────────────────────────────────────────────
 
 public class TextDiagnosticBuffer : DiagnosticConsumer {
@@ -37,9 +36,8 @@ public class TextDiagnosticBuffer : DiagnosticConsumer {
         }
     }
 
-    // flushTo — replay every buffered diagnostic to another consumer (the C++
-    // FlushDiagnostics drives a DiagnosticsEngine; we forward the stored Diagnostics'
-    // rendered text). Kept minimal: replays nothing structurally, callers read lists.
+    // There is no replay to another consumer: only the rendered text is stored, and
+    // callers read the lists through the accessors below.
     public int errorCount() {
         return (int)this.errors.size()
     }
