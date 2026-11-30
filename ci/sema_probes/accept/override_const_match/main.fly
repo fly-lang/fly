@@ -1,0 +1,42 @@
+class Box {
+    public int v
+}
+
+class A {
+    public int run(const int n, int out) {
+        out = n
+        return n + 1
+    }
+}
+
+// const declared as the overridden method: accepted, and the call through A works
+class B : A {
+    public int run(const int n, int out) {
+        out = n * 10
+        return n + 2
+    }
+}
+
+interface Sink {
+    void put(const Box b)
+}
+
+class S : Sink {
+    public void put(const Box b) {
+        b.v = 7
+    }
+}
+
+void main() {
+    A a = new unique B()
+    int o = 0
+    if a.run(1, o) != 3 || o != 10 {
+        fail 1, "run through the base"
+    }
+    Box x = new unique Box()
+    Sink s = new unique S()
+    s.put(x)
+    if x.v != 7 {
+        fail 2, "put through the interface"
+    }
+}

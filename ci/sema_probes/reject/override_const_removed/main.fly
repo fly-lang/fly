@@ -1,0 +1,20 @@
+class A {
+    public int run(const int n) {
+        return n + 1
+    }
+}
+
+// const removed: a call through A passes n by value, B would read it by reference
+class B : A {
+    public int run(int n) {
+        n = n + 2
+        return n
+    }
+}
+
+void main() {
+    A a = new unique B()
+    if a.run(1) != 3 {
+        fail 1, "run"
+    }
+}

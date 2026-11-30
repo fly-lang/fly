@@ -100,6 +100,8 @@ public enum DiagID {
     err_sema_final_method_overridden,
     err_sema_final_class_subclassed,
     err_sema_private_override,
+    err_sema_override_const,
+    note_sema_overridden_method,
     err_sema_break_outside_loop,
     err_sema_continue_outside_loop,
     err_sema_var_redefinition,
@@ -165,6 +167,9 @@ public DiagClass getDiagClass(const DiagID id) {
         return DiagClass.CLASS_WARNING
     }
     if id == DiagID.note_sema_previous_definition {
+        return DiagClass.CLASS_NOTE
+    }
+    if id == DiagID.note_sema_overridden_method {
         return DiagClass.CLASS_NOTE
     }
     // every other id is a hard error
@@ -467,6 +472,12 @@ public string getDescription(const DiagID id) {
     }
     if id == DiagID.err_sema_private_override {
         return "private method '%0' cannot override '%0' of '%1'"
+    }
+    if id == DiagID.err_sema_override_const {
+        return "parameter '%0' differs in 'const' from the method it overrides of '%1': 'const' decides how an argument is passed, so an override declares it as that method does"
+    }
+    if id == DiagID.note_sema_overridden_method {
+        return "the method '%0' it overrides is declared here"
     }
     if id == DiagID.err_sema_break_outside_loop {
         return "'break' can only appear inside a loop or a switch"

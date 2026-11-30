@@ -457,6 +457,50 @@ public class ResolverClass {
         }
     }
 
+    // checkOverrideConst — `const` decides how an argument is passed (a const one
+    // by value, a non-const one by reference, as the callee may write it back), and
+    // a call through the method table is built from the method it names: an
+    // override, or a method implementing an interface method, must declare const
+    // on each parameter as `base` does, or it reads its arguments one indirection
+    // off (fly-lang/fly#304). The explicit parameters only: the hidden return slots
+    // follow the return types, which must match anyway.
+    public static void checkOverrideConst(const Resolver r, const SemaClassMethod meth,
+            const SemaClassMethod base) {
+        if base.isStatic() {
+            return
+        }
+        List<SemaParam> mp = meth.getParams()
+        List<SemaParam> bp = base.getParams()
+        int n = (int)mp.size() - meth.getOutParamCount()
+        int nb = (int)bp.size() - base.getOutParamCount()
+        if nb < n {
+            n = nb
+        }
+        string owner = "?"
+        SemaClassType oc = base.getClass()
+        if oc != null {
+            owner = oc.getName()
+        }
+        bool noted = false
+        int i = 0
+        while i < n {
+            SemaParam p = mp.get(i)
+            SemaParam q = bp.get(i)
+            if p.isConstant() != q.isConstant() {
+                ASTVar pa = p.getAST()
+                r.diagStr2(pa.getNameLoc(), DiagID.err_sema_override_const, p.getName(), owner)
+                if noted == false {
+                    ASTFunction ba = base.getAST()
+                    if ba != null {
+                        r.diagStr(ba.getLoc(), DiagID.note_sema_overridden_method, base.getName())
+                    }
+                    noted = true
+                }
+            }
+            i = i + 1
+        }
+    }
+
     // inheritedMethod — the method with this name and these explicit parameter
     // types that `cls` inherits from a base class or an interface, any depth; null
     // if none. Constructors and `private` methods are not inherited.
@@ -831,6 +875,11 @@ public class ResolverClass {
                         owner = oc.getName()
                     }
                     r.diagStr2(node.getLoc(), DiagID.err_sema_private_override, mn, owner)
+                }
+            } elsif meth.isStatic() == false {
+                SemaClassMethod base = ResolverClass.inheritedMethod(cls, mn, meth.getParamTypes())
+                if base != null {
+                    ResolverClass.checkOverrideConst(r, meth, base)
                 }
             }
         }
