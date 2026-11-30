@@ -1187,4 +1187,53 @@ suite LspAnalyzerSuite {
             fs.dirDeleteAll(progFixtureDir())
         }
     }
+
+    // ── a project's manifest is read, not compiled (16xx) ───────────────────
+    //
+    // `fly build` parses a Manifest.fly and takes the fields of the class that
+    // extends fly.meta.Manifest: no analysis. Analysed as a source, every
+    // manifest was all errors (fly-lang/fly#298): the named form of a target is
+    // not an expression of the language, and the fly.meta schema is not among
+    // the headers a toolchain installs.
+    void manifestTest() {
+        case "a valid manifest, targets in the named form, publishes nothing": {
+            writeProgFixture()
+            LspAnalyzer a = new unique LspAnalyzer()
+            List<LspDiag> d = a.compileFile("lsp_suite_fx_prog/Manifest.fly")
+            assert.assertEqI((int)d.size(), 0, 1601)
+            fs.dirDeleteAll(progFixtureDir())
+        }
+        case "a manifest with library directories and no namespace publishes nothing": {
+            fs.dirCreateAll("lsp_suite_fx_mf", 493)
+            string mf = "import fly.meta.*\n\nclass Manifest : fly.meta.Manifest {\n    string name = \"app\"\n"
+            mf = str.concat(mf, "    Profile[] profiles = {\n        { name = \"dist\", optLevel = 2 }\n    }\n")
+            mf = str.concat(mf, "    Target[] targets = { new Target(\"app\", \"src/main.fly\", \"\") }\n}\n")
+            fs.writeStr("lsp_suite_fx_mf/Manifest.fly", mf, 420)
+            LspAnalyzer a = new unique LspAnalyzer()
+            List<LspDiag> d = a.compileFile("lsp_suite_fx_mf/Manifest.fly")
+            assert.assertEqI((int)d.size(), 0, 1602)
+            fs.dirDeleteAll("lsp_suite_fx_mf")
+        }
+        case "a syntax error in a manifest is reported, with its line": {
+            fs.dirCreateAll("lsp_suite_fx_mf", 493)
+            string mf = "class Manifest : fly.meta.Manifest {\n    string name = \"app\"\n    Target[] targets = {\n}\n"
+            fs.writeStr("lsp_suite_fx_mf/Manifest.fly", mf, 420)
+            LspAnalyzer a = new unique LspAnalyzer()
+            List<LspDiag> d = a.compileFile("lsp_suite_fx_mf/Manifest.fly")
+            assert.assertTrue(d.size() > 0, 1603)
+            assert.assertTrue(d.get(0).line >= 3, 1604)
+            fs.dirDeleteAll("lsp_suite_fx_mf")
+        }
+        case "a source that is only NAMED Manifest.fly is analysed like any source": {
+            // compiler/lib/manifest/Manifest.fly is such a file: no class of it
+            // extends fly.meta.Manifest.
+            fs.dirCreateAll("lsp_suite_fx_mf", 493)
+            string src = "namespace fxmf.model\n\npublic int broken() {\n    return noSuchName\n}\n"
+            fs.writeStr("lsp_suite_fx_mf/Manifest.fly", src, 420)
+            LspAnalyzer a = new unique LspAnalyzer()
+            List<LspDiag> d = a.compileFile("lsp_suite_fx_mf/Manifest.fly")
+            assert.assertTrue(d.size() > 0, 1605)
+            fs.dirDeleteAll("lsp_suite_fx_mf")
+        }
+    }
 }

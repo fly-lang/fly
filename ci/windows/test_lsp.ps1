@@ -82,7 +82,8 @@ class Point {
 # `main` under one manifest. Each is compiled with what the toolchain would be
 # given to build it: src/main.fly with the project (its default namespace being
 # src/ alone), an example with its own directory, a helper below an example
-# with that example.
+# with that example. The manifest itself is read as `fly build` reads it, not
+# compiled (fly-lang/fly#298): opened, it publishes nothing.
 New-Item -ItemType Directory -Force "$D/progs/src", "$D/progs/examples/one/part", "$D/progs/examples/two" | Out-Null
 @"
 class Progs : fly.meta.Manifest {
@@ -120,7 +121,7 @@ void main() {
     }
 }
 "@ | Set-Content -NoNewline -Encoding ascii "$D/progs/examples/two/main.fly"
-$PROGS = 'examples/one/main.fly', 'examples/two/main.fly', 'examples/one/part/util.fly', 'src/main.fly'
+$PROGS = 'examples/one/main.fly', 'examples/two/main.fly', 'examples/one/part/util.fly', 'src/main.fly', 'Manifest.fly'
 
 function Frame([string]$json) {
     $body = [System.Text.Encoding]::UTF8.GetBytes($json)
@@ -196,12 +197,12 @@ for ($i = 0; $i -lt $outBytes.Length - 3; $i++) {
     if ($outBytes[$i] -eq 13 -and $outBytes[$i+1] -eq 10 -and $outBytes[$i+2] -eq 13 -and $outBytes[$i+3] -eq 10) { $frames++ }
 }
 # initialize + 4 publishDiagnostics + -32601 + 16 nav responses + the 4 programs
-# of progs/ (one publish each) + shutdown = 27.
+# of progs/ and its manifest (one publish each) + shutdown = 28.
 # The 4 publishes: didOpen broken (its own diagnostics), didOpen clean (empty
 # list), didClose broken (the clear), didOpen nav (empty). The didSave with
 # unchanged bytes publishes NOTHING (coalesced) — a growth here means either the
 # coalescing broke or a compile spilled diagnostics onto unrelated files again.
-Check ($frames -eq 27) "27 CRLF-framed messages (got $frames)"
+Check ($frames -eq 28) "28 CRLF-framed messages (got $frames)"
 Check ($outText.Contains('"id":1') -and $outText.Contains('"textDocumentSync":{') -and $outText.Contains('"save":true')) 'initialize answered with sync-object capabilities (save enabled)'
 Check ($outText.Contains('"serverInfo"')) 'serverInfo present'
 Check ($outText.Contains("undefinedFunction")) 'sema diagnostic published for the broken file'

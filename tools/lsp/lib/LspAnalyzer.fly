@@ -624,6 +624,21 @@ public class LspAnalyzer {
             return result
         }
 
+        // A project's manifest is read, not compiled: `fly build` parses it and
+        // takes the fields of the class that extends fly.meta.Manifest
+        // (FlyManifestReader), with no analysis. Analysed as a source it was
+        // all errors - the named form of a target is not an expression of the
+        // language, and outside the Fly tree the fly.meta schema is not among
+        // the installed headers. So it is checked as the build reads it: its
+        // syntax, reported above (fly-lang/fly#298).
+        string base = path.basename(file)
+        if str.equals(base, "Manifest.fly") || str.equals(base, "manifest.fly") {
+            if this.isProjectManifest(file) {
+                this.navValid = false
+                return result
+            }
+        }
+
         // 2) sema — executeImpl's steps with our own consumer.
         DiagnosticOptions opts = new DiagnosticOptions()
         LspDiagnosticConsumer consumer = new LspDiagnosticConsumer()

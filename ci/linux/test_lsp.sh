@@ -71,7 +71,8 @@ EOF
 # `main` under one manifest. Each is compiled with what the toolchain would be
 # given to build it: src/main.fly with the project (its default namespace being
 # src/ alone), an example with its own directory, a helper below an example
-# with that example.
+# with that example. The manifest itself is read as `fly build` reads it, not
+# compiled (fly-lang/fly#298): opened, it publishes nothing.
 mkdir -p "$D/progs/src" "$D/progs/examples/one/part" "$D/progs/examples/two"
 cat > "$D/progs/Manifest.fly" << 'EOF'
 class Progs : fly.meta.Manifest {
@@ -152,7 +153,7 @@ SESSION="$D/session.bin"
     frame '{"jsonrpc":"2.0","id":42,"method":"textDocument/definition","params":{'"$NTD"',"position":{"line":12,"character":15}}}'
     frame '{"jsonrpc":"2.0","id":43,"method":"textDocument/hover","params":{'"$NTD"',"position":{"line":12,"character":15}}}'
     # programs of one project, each opened in turn (fly-lang/fly#282)
-    for prog in examples/one/main.fly examples/two/main.fly examples/one/part/util.fly src/main.fly; do
+    for prog in examples/one/main.fly examples/two/main.fly examples/one/part/util.fly src/main.fly Manifest.fly; do
         frame '{"jsonrpc":"2.0","method":"textDocument/didOpen","params":{"textDocument":{"uri":"'"file://$DIRABS/progs/$prog"'"}}}'
     done
     frame '{"jsonrpc":"2.0","id":2,"method":"shutdown"}'
@@ -170,11 +171,11 @@ check() {  # check <0|1> <label>
 
 check "$([ $RC -eq 0 ] && echo 1 || echo 0)" "process exited 0"
 # initialize + 4 publishDiagnostics + -32601 + 16 nav responses + the 4 programs
-# of progs/ (one publish each) + shutdown = 27.
+# of progs/ and its manifest (one publish each) + shutdown = 28.
 FRAMES=$(grep -c $'Content-Length' "$OUT")
-check "$([ "$FRAMES" -eq 27 ] && echo 1 || echo 0)" "27 framed messages (got $FRAMES)"
+check "$([ "$FRAMES" -eq 28 ] && echo 1 || echo 0)" "28 framed messages (got $FRAMES)"
 CRLF=$(od -An -tx1 "$OUT" | tr -d ' \n' | grep -o '0d0a0d0a' | wc -l)
-check "$([ "$CRLF" -eq 27 ] && echo 1 || echo 0)" "frame terminators are real CRLFCRLF (got $CRLF)"
+check "$([ "$CRLF" -eq 28 ] && echo 1 || echo 0)" "frame terminators are real CRLFCRLF (got $CRLF)"
 check "$(grep -q '"id":1' "$OUT" && grep -q '"textDocumentSync":{' "$OUT" && grep -q '"save":true' "$OUT" && echo 1 || echo 0)" "initialize answered with sync-object capabilities (save enabled)"
 check "$(grep -q '"serverInfo"' "$OUT" && echo 1 || echo 0)" "serverInfo present"
 check "$(grep -q 'undefinedFunction' "$OUT" && echo 1 || echo 0)" "sema diagnostic published for the broken file"
@@ -184,7 +185,7 @@ check "$([ "$BOPEN" -ge 2 ] && echo 1 || echo 0)" "broken file published twice (
 check "$(grep -q '\-32601' "$OUT" && echo 1 || echo 0)" "unknown request answered -32601"
 check "$(grep -q '"id":2,"result":null' "$OUT" && echo 1 || echo 0)" "shutdown answered null"
 # programs of one project: each published once, clean, and nothing about another
-for prog in examples/one/main.fly examples/two/main.fly examples/one/part/util.fly src/main.fly; do
+for prog in examples/one/main.fly examples/two/main.fly examples/one/part/util.fly src/main.fly Manifest.fly; do
     PN=$(grep -o "file://$DIRABS/progs/$prog" "$OUT" | wc -l)
     check "$([ "$PN" -eq 1 ] && grep -q "file://$DIRABS/progs/$prog\",\"diagnostics\":\[\]" "$OUT" && echo 1 || echo 0)" "progs/$prog is analysed on its own: one publish, no diagnostic"
 done
