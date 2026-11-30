@@ -66,7 +66,7 @@ if (-not (Test-Path 'build/stage0/bin/fly.exe' -PathType Leaf)) {
 if (-not (Test-Path 'build/stage0/lib/llvm.fly.h')) {
     Write-Host "error: build\stage0\lib\llvm.fly.h missing - run stage0.ps1 first."; exit 1
 }
-Remove-Item $BIN, $LIB, $WORK, 'build/stage1/.fly' -Recurse -Force -ErrorAction SilentlyContinue
+Remove-Item $BIN, $LIB, $WORK, 'build/stage1/.fly', 'build/stage1/.state' -Recurse -Force -ErrorAction SilentlyContinue
 New-Item -ItemType Directory -Force $BIN, $LIB, $WORK | Out-Null
 # The working copy: the sources the root Manifest.fly names, copied (not linked:
 # a junction into the tree from build\ would let a recursive delete of build\
@@ -91,8 +91,9 @@ Copy-Item 'build/stage0/lib/llvm.fly.h' "$TLIB/llvm.fly.h" -Force
 $script:SRC = $T
 
 # Invoke-FlyBuild FLY KEY [-Force] - `fly build` one Manifest target.
-function Invoke-FlyBuild([string]$fly, [string]$key, [switch]$Force) {
+function Invoke-FlyBuild([string]$fly, [string]$key, [switch]$Force, [string]$OutDir = '') {
     $extra = @(); if ($Force) { $extra += '--force' }
+    if ($OutDir) { $extra += '--out-dir', $OutDir }
     $flyAbs = (Resolve-Path $fly).Path
     Write-Host "stage1: fly build --profile $FLY_PROFILE --target $key ($(Split-Path $fly -Leaf), in $WORK)"
     Push-Location $WORK
@@ -152,9 +153,9 @@ Invoke-FlyBuild $FLY0 'fly'
 if (-not (Test-Path "$T/fly.exe")) { Write-Host "error: $T\fly.exe was not linked."; exit 1 }
 Copy-Item "$T/fly.exe" "$BIN/fly.exe" -Force
 # The `fly.meta.package` module the seed's Builder wrote for the compiler, where
-# stage 2 keeps its own (build\stage2\.fly\gen\fly): test_compiler and test_tools
+# stage 2 keeps its own (build\stage2\.state\gen\fly; the seed still writes .fly): test_compiler and test_tools
 # compile the compiler sources with the stage's copy.
-$PKG = 'build/stage1/.fly/gen/fly'
+$PKG = 'build/stage1/.state/gen/fly'
 New-Item -ItemType Directory -Force $PKG | Out-Null
 Copy-Item "$T/.fly/gen/fly/package.fly" "$PKG/package.fly" -Force
 
@@ -170,7 +171,9 @@ if ($env:FLY_BUNDLE_LLVM -eq '1') {
 }
 
 # -- the std again, built by the stage-1 fly (which honours `dir`) --------------------
-Invoke-FlyBuild "$BIN/fly.exe" 'std' -Force
+# Into the seed's output directory, named: a fly of 0.16 writes .fly\<profile> by
+# default (fly-lang/fly#285), the seed target\<profile>.
+Invoke-FlyBuild "$BIN/fly.exe" 'std' -Force -OutDir (Resolve-Path $T).Path
 $script:SRC = $TLIB
 Install-Artifact 'fly_std_lib.lib'
 Install-Headers

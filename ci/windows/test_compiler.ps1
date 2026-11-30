@@ -70,7 +70,7 @@ $STAGE_FLY  = "build/$STAGE_PREV/bin/fly.exe"
 $FLY = if ($env:FLY) { $env:FLY } else { $STAGE_FLY }
 # The `fly.meta.package` module the compiler sources import (Version.fly), as
 # `fly build` wrote it for the stage's own compiler from Manifest.fly.
-$PKG = "build/$STAGE_PREV/.fly/gen/fly"
+$PKG = "build/$STAGE_PREV/.state/gen/fly"
 if (-not (Test-Path "$PKG/package.fly" -PathType Leaf)) {
     Write-Host "error: $PKG\package.fly missing - run ci\windows\$STAGE_PREV.ps1 first."
     exit 1

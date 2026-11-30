@@ -192,8 +192,8 @@ if [ "$PORT" -ne 0 ]; then
     # the program that imports it links it and runs.
     build_in consumer; brc=$?
     check "$([ $brc -eq 0 ] && echo 1 || echo 0)" "fly build of a project with a registry dependency ($(tail -1 "$D/consumer/build.log"))"
-    check "$(ls "$D/consumer/target/debug/deps/mypkg" 2>/dev/null | grep -q 'mypkg' && echo 1 || echo 0)" "the dependency is built under the project's output (target/debug/deps/mypkg)"
-    cr="$("$D/consumer/target/debug/consumer" 2>&1 || true)"
+    check "$(ls "$D/consumer/.fly/debug/deps/mypkg" 2>/dev/null | grep -q 'mypkg' && echo 1 || echo 0)" "the dependency is built under the project's output (target/debug/deps/mypkg)"
+    cr="$("$D/consumer/.fly/debug/consumer" 2>&1 || true)"
     check "$([ "$cr" = "mypkg answers 42" ] && echo 1 || echo 0)" "the program calls a function of the dependency (printed: $cr)"
     build_in consumer; brc=$?
     check "$([ $brc -eq 0 ] && grep -q 'up-to-date consumer' "$D/consumer/build.log" && echo 1 || echo 0)" "a second build finds everything up to date"
@@ -201,7 +201,7 @@ if [ "$PORT" -ne 0 ]; then
     lock_with consumer_fresh '^1.0'
     rm -f "$D/consumer_fresh/Lock.fly"; rm -rf "$STORAGE/cache_consumer_fresh"
     build_in consumer_fresh; brc=$?
-    fr="$("$D/consumer_fresh/target/debug/consumer" 2>&1 || true)"
+    fr="$("$D/consumer_fresh/.fly/debug/consumer" 2>&1 || true)"
     check "$([ $brc -eq 0 ] && [ -f "$D/consumer_fresh/Lock.fly" ] && [ "$fr" = "mypkg answers 42" ] && echo 1 || echo 0)" "with no Lock.fly the build resolves, fetches and writes it ($(tail -1 "$D/consumer_fresh/build.log"))"
 fi
 kill "$SRV" 2>/dev/null; wait "$SRV" 2>/dev/null

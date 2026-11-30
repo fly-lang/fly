@@ -20,7 +20,7 @@ import fly.compiler.basic.segAt
 // (not just the entry file), the output artifacts must still exist, and the
 // compiler's own identity is part of the key. A fresh target is skipped
 // ("up-to-date <key>"); --force bypasses. Fingerprints live in
-// <outDir>/.fly/<key>.fp — content hashes only, no mtimes.
+// <outDir>/.state/<key>.fp — content hashes only, no mtimes.
 // The libraries of the project's dependencies reach every compile as -L
 // directories (setDeps, filled by DepBuilder in deps.fly).
 // ─────────────────────────────────────────────────────────────────────────────
@@ -32,7 +32,7 @@ public class Builder {
     string targetTriple
     string flyBinary
     bool force
-    string outRoot          // --out-dir: the output directory instead of target/<profile>
+    string outRoot          // --out-dir: the output directory instead of .fly/<profile>
     bool keepObjects        // --keep-objects: executables keep their object (--keep-object)
     List<string> depLibDirs // the libraries of the project's dependencies, one -L each (DepBuilder)
     string depStamp         // a hash of what those directories hold, for the fingerprints
@@ -146,13 +146,16 @@ public class Builder {
         return "fly"
     }
 
-    // outDir — ABSOLUTE target/<profile>[/<triple>] or target/test. Absolute so
-    // the `cd out_dir` in invokeFly does not break relative source/output paths.
+    // outDir — ABSOLUTE .fly/<profile>[/<triple>] or .fly/test, unless --out-dir
+    // names another directory. Everything Fly writes for a project goes below
+    // `.fly/` (fly-lang/fly#285): one directory to ignore, which the source walk
+    // skips like every dot directory. Lock.fly alone stays next to Manifest.fly.
+    // Absolute so the `cd out_dir` in invokeFly does not break relative paths.
     public string outDir() {
         if str.isEmpty(this.outRoot) == false {
             return path.absolute(this.outRoot)
         }
-        string rel = "target"
+        string rel = ".fly"
         if this.isTest {
             rel = path.join(rel, "test")
         } else {
@@ -692,15 +695,18 @@ public class Builder {
 
     // ── Incremental fingerprint cache ────────────────────────────────────────
 
-    // fpDir / fpPath — fingerprint files live under <outDir>/.fly/<key>.fp, so
-    // debug/release (separate outDirs) are isolated for free and `fly clean`
-    // sweeps them with target/.
+    // fpDir / fpPath — a build's own state lives under <outDir>/.state: the
+    // fingerprints (<key>.fp), the staged `files` of a target (src/) and the
+    // generated package modules (gen/). Per output directory, so debug/release
+    // are isolated for free and `fly clean` sweeps them with .fly/. (It was
+    // <outDir>/.fly, which became .fly/<profile>/.fly once the outputs moved
+    // into .fly/ - fly-lang/fly#285.)
     //
     // The leading dot is what keeps them out of the way: discoverySkipsDir
     // refuses to descend into ANY dot-directory, so nothing here can ever be
-    // mistaken for a project source.
+    // mistaken for a project source, whatever --out-dir names.
     public string fpDir() {
-        return path.join(this.outDir(), ".fly")
+        return path.join(this.outDir(), ".state")
     }
 
     public string fpPath(const string key) {

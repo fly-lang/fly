@@ -142,7 +142,12 @@ public class Fingerprint {
             string entry = str.fromBytes(namePtr, nameLen)
             string full = path.join(dir, entry)
             if path.isDir(full) {
-                pending.add(full)
+                // what the source walk never enters is no source of the build:
+                // dot directories (.fly/ holds the outputs, .state/ a build's
+                // own files) and `build` (fly-lang/fly#285)
+                if discoverySkipsDir(entry) == false {
+                    pending.add(full)
+                }
             } elsif str.endsWith(entry, ".fly") {
                 files.add(full)
             }

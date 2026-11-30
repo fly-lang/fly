@@ -109,9 +109,20 @@ try {
     $rc = $LASTEXITCODE
 } finally { Pop-Location }
 if ($rc -ne 0) { Write-Host '  FAIL  fly build of a project'; Get-Content "$J/build.log" | Select-Object -Last 10; exit 1 }
-$pr = & "$J/target/debug/pkgdemo.exe" 2>&1 | Out-String
+$pr = & "$J/.fly/debug/pkgdemo.exe" 2>&1 | Out-String
 if ($pr.Trim() -ne 'pkgdemo 3.2.1') { Write-Host "  FAIL  fly.meta.package: the program printed '$($pr.Trim())'"; exit 1 }
 Write-Host '  ok    a program reads its manifest: fly.meta.package name() and version()'
+
+# A project's builds write below .fly/ alone (fly-lang/fly#285): the output in
+# .fly\<profile>, a build's own state in .fly\<profile>\.state; no target\.
+# `fly clean` removes .fly\.
+if (-not (Test-Path "$J/.fly/debug/.state") -or (Test-Path "$J/target")) {
+    Write-Host '  FAIL  the build did not write below .fly/ alone:'; Get-ChildItem -Force $J | ForEach-Object { $_.Name }; exit 1
+}
+Push-Location $J
+try { & $FLY clean *> $null } finally { Pop-Location }
+if ((Test-Path "$J/.fly") -or -not (Test-Path "$J/Manifest.fly")) { Write-Host '  FAIL  fly clean left .fly/ or took the manifest'; exit 1 }
+Write-Host '  ok    a project''s builds write below .fly/ alone, and fly clean removes it'
 
 # A manifest is checked against the fly.meta schema (fly-lang/fly#299): a field
 # it does not declare - `srcDir` for `srcDirs` - stops the build, with the place
@@ -150,7 +161,7 @@ try {
     $brc = $LASTEXITCODE
 } finally { Pop-Location }
 if ($brc -ne 0) { Write-Host '  FAIL  fly build of the project once its manifest is right'; Get-Content "$B/build.log" | Select-Object -Last 10; exit 1 }
-$bv = & "$B/target/debug/pkgbad.exe" 2>&1 | Out-String
+$bv = & "$B/.fly/debug/pkgbad.exe" 2>&1 | Out-String
 if ($bv.Trim() -ne 'pkgbad 3.2.1.RC1-SNAPSHOT_demo') { Write-Host "  FAIL  a free-form version: the program printed '$($bv.Trim())'"; exit 1 }
 Write-Host '  ok    a version is its author''s: 3.2.1.RC1-SNAPSHOT_demo'
 
@@ -206,13 +217,13 @@ function Invoke-AppBuild([string]$Log) {
     }
 }
 if ((Invoke-AppBuild "$P/build.log") -ne 0) { Write-Host '  FAIL  fly build of a project with a path dependency'; Get-Content "$P/build.log" | Select-Object -Last 10; exit 1 }
-$dr = (& "$P/app/target/debug/app.exe" 2>&1 | Out-String).Trim()
+$dr = (& "$P/app/.fly/debug/app.exe" 2>&1 | Out-String).Trim()
 if ($dr -ne 'hello') { Write-Host "  FAIL  a path dependency: the program printed '$dr'"; exit 1 }
 if (-not (Test-Path "$P/app/Lock.fly")) { Write-Host '  FAIL  the build did not write Lock.fly'; exit 1 }
 Write-Host '  ok    a project builds with a path dependency, and calls it'
 $greetSource.Replace('"hello"', '"ciao"') | Set-Content "$P/greet/src/greet.fly" -Encoding UTF8
 if ((Invoke-AppBuild "$P/build2.log") -ne 0) { Write-Host '  FAIL  the second build'; Get-Content "$P/build2.log" | Select-Object -Last 10; exit 1 }
-$dr = (& "$P/app/target/debug/app.exe" 2>&1 | Out-String).Trim()
+$dr = (& "$P/app/.fly/debug/app.exe" 2>&1 | Out-String).Trim()
 if ($dr -ne 'ciao') { Write-Host "  FAIL  a changed dependency: the program printed '$dr'"; Get-Content "$P/build2.log"; exit 1 }
 Write-Host '  ok    a changed source of the dependency rebuilds it and the program'
 $null = Invoke-AppBuild "$P/build3.log"

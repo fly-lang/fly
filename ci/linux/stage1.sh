@@ -69,7 +69,7 @@ fi
 
 [ -x build/stage0/bin/fly ] || { echo "error: stage0 compiler missing — run ci/linux/stage0.sh first." >&2; exit 1; }
 [ -f build/stage0/lib/llvm.fly.h ] || { echo "error: build/stage0/lib/llvm.fly.h missing — run stage0.sh first." >&2; exit 1; }
-rm -rf "$BIN" "$LIB" "$WORK" build/stage1/.fly
+rm -rf "$BIN" "$LIB" "$WORK" build/stage1/.fly build/stage1/.state
 mkdir -p "$BIN" "$LIB" "$WORK"
 # The working copy: the sources the root Manifest.fly names, copied (not linked:
 # a link into the tree from build/ would let a recursive delete of build/ reach
@@ -155,9 +155,9 @@ fly_build "$FLY0" fly
 [ -x "$T/fly" ] || { echo "error: $T/fly was not linked." >&2; exit 1; }
 cp -f "$T/fly" "$BIN/fly"
 # The `fly.meta.package` module the seed's Builder wrote for the compiler, where
-# stage 2 keeps its own (build/stage2/.fly/gen/fly): test_compiler and test_tools
+# stage 2 keeps its own (build/stage2/.state/gen/fly; the seed still writes .fly): test_compiler and test_tools
 # compile the compiler sources with the stage's copy.
-PKG=build/stage1/.fly/gen/fly
+PKG=build/stage1/.state/gen/fly
 mkdir -p "$PKG"
 cp -f "$T/.fly/gen/fly/package.fly" "$PKG/package.fly"
 
@@ -179,7 +179,9 @@ if [ "${FLY_BUNDLE_LLVM:-0}" = "1" ]; then
 fi
 
 # ── the std again, built by the stage-1 fly (which honours `dir`) ─────────────
-fly_build "$BIN/fly" std --force
+# Into the seed's output directory, named: a fly of 0.16 writes .fly/<profile> by
+# default (fly-lang/fly#285), the seed target/<profile>.
+fly_build "$BIN/fly" std --force --out-dir "$(cd "$T" && pwd)"
 SRC="$TLIB"
 install_archive fly_std_lib.a
 install_headers

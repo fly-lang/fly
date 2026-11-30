@@ -54,7 +54,7 @@ STAGE_FLY="build/$STAGE_PREV/bin/fly"
 FLY="${FLY:-$STAGE_FLY}"
 # The `fly.meta.package` module the compiler sources import (Version.fly), as
 # `fly build` wrote it for the stage's own compiler from Manifest.fly.
-PKG="build/$STAGE_PREV/.fly/gen/fly"
+PKG="build/$STAGE_PREV/.state/gen/fly"
 [ -f "$PKG/package.fly" ] || { echo "error: $PKG/package.fly missing — run ci/linux/$STAGE_PREV.sh first." >&2; exit 1; }
 
 # Both stages link the SAME fork LLVM, so a difference between the runs is never

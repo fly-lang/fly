@@ -115,9 +115,18 @@ if ! (cd "$J" && "$FLY" build > "$J/build.log" 2>&1); then
     tail -10 "$J/build.log"
     exit 1
 fi
-pr="$("$J/target/debug/pkgdemo" 2>&1 || true)"
+pr="$("$J/.fly/debug/pkgdemo" 2>&1 || true)"
 [ "$pr" = "pkgdemo 3.2.1" ] || { echo "  FAIL  fly.meta.package: the program printed '$pr'"; exit 1; }
 echo "  ok    a program reads its manifest: fly.meta.package name() and version()"
+
+# A project's builds write below .fly/ alone (fly-lang/fly#285): the output in
+# .fly/<profile>, a build's own state in .fly/<profile>/.state; no target/.
+# `fly clean` removes .fly/.
+[ -d "$J/.fly/debug/.state" ] && [ ! -e "$J/target" ] \
+    || { echo "  FAIL  the build did not write below .fly/ alone:"; ls -a "$J"; exit 1; }
+(cd "$J" && "$FLY" clean > /dev/null 2>&1) || { echo "  FAIL  fly clean"; exit 1; }
+[ ! -e "$J/.fly" ] && [ -f "$J/Manifest.fly" ] || { echo "  FAIL  fly clean left .fly/ or took the manifest"; exit 1; }
+echo "  ok    a project's builds write below .fly/ alone, and fly clean removes it"
 
 # A manifest is checked against the fly.meta schema (fly-lang/fly#299): a field
 # it does not declare - `srcDir` for `srcDirs` - stops the build, with the place
@@ -153,7 +162,7 @@ if ! (cd "$B" && "$FLY" build > "$B/build.log" 2>&1); then
     tail -10 "$B/build.log"
     exit 1
 fi
-bv="$("$B/target/debug/pkgbad" 2>&1 || true)"
+bv="$("$B/.fly/debug/pkgbad" 2>&1 || true)"
 [ "$bv" = "pkgbad 3.2.1.RC1-SNAPSHOT_demo" ] || { echo "  FAIL  a free-form version: the program printed '$bv'"; exit 1; }
 echo "  ok    a version is its author's: 3.2.1.RC1-SNAPSHOT_demo"
 
@@ -199,13 +208,13 @@ if ! (cd "$P/app" && FLYLANG_CACHE="$P/cache" "$FLY" build > "$P/build.log" 2>&1
     tail -10 "$P/build.log"
     exit 1
 fi
-dr="$("$P/app/target/debug/app" 2>&1 || true)"
+dr="$("$P/app/.fly/debug/app" 2>&1 || true)"
 [ "$dr" = "hello" ] || { echo "  FAIL  a path dependency: the program printed '$dr'"; exit 1; }
 [ -f "$P/app/Lock.fly" ] || { echo "  FAIL  the build did not write Lock.fly"; exit 1; }
 echo "  ok    a project builds with a path dependency, and calls it"
 sed -i.bak 's/"hello"/"ciao"/' "$P/greet/src/greet.fly"; rm -f "$P/greet/src/greet.fly.bak"
 (cd "$P/app" && FLYLANG_CACHE="$P/cache" "$FLY" build > "$P/build2.log" 2>&1) || { echo "  FAIL  the second build"; tail -10 "$P/build2.log"; exit 1; }
-dr="$("$P/app/target/debug/app" 2>&1 || true)"
+dr="$("$P/app/.fly/debug/app" 2>&1 || true)"
 [ "$dr" = "ciao" ] || { echo "  FAIL  a changed dependency: the program printed '$dr'"; cat "$P/build2.log"; exit 1; }
 echo "  ok    a changed source of the dependency rebuilds it and the program"
 (cd "$P/app" && FLYLANG_CACHE="$P/cache" "$FLY" build > "$P/build3.log" 2>&1) || true

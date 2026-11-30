@@ -54,13 +54,17 @@ private string hostPath(const string p) {
 suite BuilderSuite {
 
     void outDirTest() {
-        case "outDir is target/<profile> and target/test": {
+        case "outDir is .fly/<profile> and .fly/test, the state below it": {
             Manifest m = new Manifest()
             Builder b = new unique Builder(m, "debug", false)
-            assert.assertTrue(str.contains(b.outDir(), "target"), 1)
-            assert.assertTrue(str.contains(b.outDir(), "debug"), 2)
+            assert.assertStr(b.outDir(), path.absolute(".fly/debug"), 1)
+            assert.assertStr(b.fpDir(), path.absolute(".fly/debug/.state"), 2)
             Builder bt = new unique Builder(m, "debug", true)
-            assert.assertTrue(str.contains(bt.outDir(), "test"), 3)
+            assert.assertStr(bt.outDir(), path.absolute(".fly/test"), 3)
+            Builder bo = new unique Builder(m, "debug", false)
+            bo.setOutRoot("out")
+            assert.assertStr(bo.outDir(), path.absolute("out"), 680)
+            assert.assertStr(bo.fpDir(), path.absolute("out/.state"), 681)
         }
         case "buildTarget on a missing key returns false": {
             Manifest m = new Manifest()
@@ -171,9 +175,9 @@ suite BuilderSuite {
             Builder b = new unique Builder(m, "debug", false)
             bool ok = b.buildAll()                     // execs fly to compile src/main.fly
             // the emitted binary (Windows appends .exe; POSIX doesn't)
-            bool built = fs.exists("target/debug/hello.exe")
+            bool built = fs.exists(".fly/debug/hello.exe")
             if built == false {
-                built = fs.exists("target/debug/hello")
+                built = fs.exists(".fly/debug/hello")
             }
 
             // restore + clean up BEFORE asserting: a failing assert aborts the
@@ -252,7 +256,7 @@ suite BuilderSuite {
             Target t = m.targetAt(0)
 
             bool ok1 = b.buildAll()                    // cold: compiles + saves fp
-            bool fpThere = fs.exists("target/debug/.fly/hello.fp")
+            bool fpThere = fs.exists(".fly/debug/.state/hello.fp")
             // freshness via the direct API (no mtime flakiness)
             string comp1 = b.computeFpFor(t)
             bool fresh1 = b.isUpToDate(b.fpPath("hello"), comp1) && b.artifactsExist(t)
@@ -400,7 +404,7 @@ suite BuilderSuite {
             fs.writeStr(path.join(src, "libx.so.1"), "1", 420)
             fs.writeStr(path.join(src, "libx.so.2"), "2", 420)
             fs.writeStr(path.join(src, "other.so.3"), "3", 420)
-            // the Builder's output is cwd-relative (target/<profile>): run in the scratch
+            // the Builder's output is cwd-relative (.fly/<profile>): run in the scratch
             string home = env.cwdGet()
             env.cwdSet(root)
             Manifest m = new Manifest()
@@ -568,11 +572,11 @@ suite BuilderSuite {
 
             env.cwdSet(proj)
             int rc1 = driver.cmdTest("", false)        // cold: builds and runs the two suites
-            bool exeX = fs.exists("target/test/x/FooSuite") || fs.exists("target/test/x/FooSuite.exe")
-            bool exeY = fs.exists("target/test/y/FooSuite") || fs.exists("target/test/y/FooSuite.exe")
-            bool exeFlat = fs.exists("target/test/FooSuite") || fs.exists("target/test/FooSuite.exe")
-            bool fpX = fs.exists("target/test/.fly/x/FooSuite.fp")
-            bool fpY = fs.exists("target/test/.fly/y/FooSuite.fp")
+            bool exeX = fs.exists(".fly/test/x/FooSuite") || fs.exists(".fly/test/x/FooSuite.exe")
+            bool exeY = fs.exists(".fly/test/y/FooSuite") || fs.exists(".fly/test/y/FooSuite.exe")
+            bool exeFlat = fs.exists(".fly/test/FooSuite") || fs.exists(".fly/test/FooSuite.exe")
+            bool fpX = fs.exists(".fly/test/.state/x/FooSuite.fp")
+            bool fpY = fs.exists(".fly/test/.state/y/FooSuite.fp")
             // what cmdTest asks before compiling a suite again
             int e = 0
             Manifest m = driver.loadManifest(e)
@@ -659,9 +663,9 @@ suite BuilderSuite {
             if fs.exists("ran.log") {
                 ran1 = fs.readStr("ran.log")
             }
-            bool exeTop = fs.exists("target/test/TopSuite") || fs.exists("target/test/TopSuite.exe")
-            bool exeX = fs.exists("target/test/x/FooSuite") || fs.exists("target/test/x/FooSuite.exe")
-            bool exeY = fs.exists("target/test/y/FooSuite") || fs.exists("target/test/y/FooSuite.exe")
+            bool exeTop = fs.exists(".fly/test/TopSuite") || fs.exists(".fly/test/TopSuite.exe")
+            bool exeX = fs.exists(".fly/test/x/FooSuite") || fs.exists(".fly/test/x/FooSuite.exe")
+            bool exeY = fs.exists(".fly/test/y/FooSuite") || fs.exists(".fly/test/y/FooSuite.exe")
             // what cmdTest asks before compiling a suite again
             int e = 0
             Manifest m = driver.loadManifest(e)

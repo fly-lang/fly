@@ -135,7 +135,7 @@ class Manifest : fly.meta.Manifest {
 
 // cmdBuild — read the manifest, build all targets (or one with `targetKey`).
 // `force` bypasses the incremental fingerprint cache (see Builder); `outDir`
-// (--out-dir) replaces target/<profile> as the output directory; `keepObjects`
+// (--out-dir) replaces .fly/<profile> as the output directory; `keepObjects`
 // (--keep-objects) keeps every executable's object next to it.
 public int cmdBuild(const string profile, const string targetKey, const bool force, const string outDir,
         const bool keepObjects) {
@@ -207,7 +207,7 @@ public int cmdRun(const string profile, const string binKey, const bool force) {
 //
 // A suite is named by its path below the project (Builder.suiteKey): the output
 // directory mirrors the tree, `x/FooSuite.fly` → <out-dir>/x/FooSuite[.exe] and
-// <out-dir>/.fly/x/FooSuite.fp, and the result lines print `x/FooSuite`. Two
+// <out-dir>/.state/x/FooSuite.fp, and the result lines print `x/FooSuite`. Two
 // suite files of one name in two directories used to share one executable and
 // one fingerprint file (fly-lang/fly#279).
 public int cmdTest(const string profile, const bool force) {
@@ -326,12 +326,13 @@ public int cmdTest(const string profile, const bool force) {
     }
 }
 
-// cmdClean — remove build artifacts (all of target/, or target/<profile>).
+// cmdClean — remove what the builds of the project wrote: all of .fly/, or
+// .fly/<profile> (fly-lang/fly#285). Lock.fly stays: it is committed.
 public int cmdClean(const string profile) {
     if str.isEmpty(profile) {
-        fs.dirDeleteAll("target")
+        fs.dirDeleteAll(".fly")
     } else {
-        fs.dirDeleteAll(str.concat("target/", profile))
+        fs.dirDeleteAll(path.join(".fly", profile))
     }
     io.printLn("cleaned build artifacts")
     return 0

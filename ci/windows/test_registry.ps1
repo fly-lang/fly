@@ -236,8 +236,8 @@ try {
         $brc = Invoke-Build 'consumer'
         $blog = (Get-Text (Join-Path $STORAGE 'consumer/build.log')).Trim()
         Check ($brc -eq 0) "fly build of a project with a registry dependency ($(($blog -split "`n")[-1]))"
-        Check ([bool](Get-ChildItem (Join-Path $STORAGE 'consumer/target/debug/deps/mypkg') -Filter 'mypkg*' -ErrorAction SilentlyContinue)) "the dependency is built under the project's output (target/debug/deps/mypkg)"
-        $cexe = Join-Path $STORAGE 'consumer/target/debug/consumer.exe'
+        Check ([bool](Get-ChildItem (Join-Path $STORAGE 'consumer/.fly/debug/deps/mypkg') -Filter 'mypkg*' -ErrorAction SilentlyContinue)) "the dependency is built under the project's output (target/debug/deps/mypkg)"
+        $cexe = Join-Path $STORAGE 'consumer/.fly/debug/consumer.exe'
         $cr = if (Test-Path $cexe) { (& $cexe 2>&1 | Out-String).Trim() } else { '' }
         Check ($cr -eq 'mypkg answers 42') "the program calls a function of the dependency (printed: $cr)"
         $brc = Invoke-Build 'consumer'
@@ -247,7 +247,7 @@ try {
         Remove-Item (Join-Path $STORAGE 'consumer_fresh/Lock.fly') -Force -ErrorAction SilentlyContinue
         Remove-Item (Join-Path $STORAGE 'cache_consumer_fresh') -Recurse -Force -ErrorAction SilentlyContinue
         $brc = Invoke-Build 'consumer_fresh'
-        $fexe = Join-Path $STORAGE 'consumer_fresh/target/debug/consumer.exe'
+        $fexe = Join-Path $STORAGE 'consumer_fresh/.fly/debug/consumer.exe'
         $fr = if (Test-Path $fexe) { (& $fexe 2>&1 | Out-String).Trim() } else { '' }
         Check ($brc -eq 0 -and (Test-Path (Join-Path $STORAGE 'consumer_fresh/Lock.fly')) -and $fr -eq 'mypkg answers 42') "with no Lock.fly the build resolves, fetches and writes it ($(((Get-Text (Join-Path $STORAGE 'consumer_fresh/build.log')).Trim() -split "`n")[-1]))"
     }
