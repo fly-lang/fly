@@ -19,7 +19,7 @@ namespace fly.meta
 public class Dependency {
     string name         // dependency name (was the [dependencies] table key)
     string version      // semver requirement, e.g. "^1.2.0" (registry deps)
-    string registry     // registry alias (from [repo]); empty = default registry
+    string registry     // name of one of the manifest's `registries`; empty = its default `registry`
     string git          // git URL (git deps)
     string tag          // git tag  ref (git deps; one of tag/branch/rev)
     string branch       // git branch ref
@@ -70,6 +70,14 @@ public class Profile {
     string debugPrefixMap    // "OLD=NEW" written into the debug info (@out = output dir)
 }
 
+// Registry — a server packages are fetched from, under the name the manifest and
+// its dependencies call it by (fly-lang/fly#300):
+// `{ name = "central", url = "https://..." }`.
+public class Registry {
+    string name         // the name a dependency, or `registry`, calls it by
+    string url          // where it answers
+}
+
 // Manifest — the project root ([package] plus every sub-section). This is the
 // class a project's Manifest.fly declares and populates with literal initializers.
 // A field this class does not declare is an error where the manifest is read
@@ -83,7 +91,7 @@ public class Manifest {
     string   flyVersion     // required fly toolchain version ([package].fly-version)
     string   homepage
     string   repository
-    string   registry       // default registry alias ([package].registry)
+    string   registry       // the registry of a dependency that names none (one of `registries`)
     string[] authors         // [package].authors
 
     // sub-sections (lists → native arrays)
@@ -91,6 +99,7 @@ public class Manifest {
     Dependency[] dependencies     // [dependencies]
     Dependency[] devDependencies  // [dev-dependencies]
     Profile[]    profiles         // [profiles.*]
+    Registry[]   registries       // the registries dependencies are fetched from
     string[]     linkLibs         // [link].libs
 }
 

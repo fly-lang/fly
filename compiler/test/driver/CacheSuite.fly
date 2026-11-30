@@ -3,6 +3,7 @@ namespace fly.driver.test
 import fly.driver.*
 
 import fly.assert
+import fly.str
 
 // Port of the Cache::parse_url cases from MVSResolverTest.cpp.
 
@@ -30,6 +31,13 @@ suite CacheSuite {
             assert.assertStr(u.getHost(), "host.org", 8)
             assert.assertStr(u.getOwner(), "o", 9)
             assert.assertStr(u.getRepo(), "r", 10)
+        }
+        case "a host with a port is a directory without ':'": {
+            Cache c = new unique Cache()
+            string p = c.entryPath("http://127.0.0.1:5000", "mypkg/1.0.0")
+            string below = str.substring(p, str.len(c.getRoot()), str.len(p))
+            assert.assertFalse(str.contains(below, ":"), 11)
+            assert.assertTrue(str.contains(below, "127.0.0.1_5000"), 12)
         }
     }
 }

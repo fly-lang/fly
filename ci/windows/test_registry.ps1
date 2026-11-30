@@ -146,6 +146,71 @@ $r = Split-Response (Invoke-Registry (Build-Request 'POST' '/v1/other/9.9.9' @{ 
 Check ($r.Head -match '400') 'a non-gzip publish body is rejected with 400'
 Check (-not (Test-Path (Join-Path $STORAGE 'other/9.9.9.tar.gz'))) 'the rejected upload left nothing on disk'
 
+# 10. a project fetches its dependency from the registry (fly-lang/fly#300).
+# The registry holds mypkg 1.0.0 and, published here, the free version
+# 1.0.0-RC1. A project names the registry in its manifest (`registries`, and
+# `registry` for the dependencies that name none) and `fly lock` resolves:
+# `^1.0` takes 1.0.0 - an operator never selects a free version - and
+# `1.0.0-RC1`, written in full, takes that one.
+$r = Split-Response (Invoke-Registry (Build-Request 'POST' '/v1/mypkg/1.0.0-RC1' @{ Authorization = "Bearer $TOKEN" } $tarball))
+Check ($r.Head -match '201') 'a free version (1.0.0-RC1) is published'
+
+$FLYBIN = Join-Path (Split-Path $EXE) 'fly.exe'
+$psi = New-Object System.Diagnostics.ProcessStartInfo
+$psi.FileName = $EXE
+$psi.Arguments = "--storage `"$STORAGE`" --host 127.0.0.1 --port 0 --token $TOKEN"
+$psi.RedirectStandardOutput = $true
+$psi.UseShellExecute = $false
+$srv = [System.Diagnostics.Process]::Start($psi)
+$port = 0
+while ($true) {
+    $line = $srv.StandardOutput.ReadLine()
+    if ($null -eq $line) { break }
+    if ($line -match 'ready\s*:\s*port\s+(\d+)') { $port = [int]$Matches[1]; break }
+}
+Check ($port -ne 0) "the registry serves on a port ($port)"
+
+# a project whose one dependency is mypkg; returns fly lock's exit code
+function Invoke-Lock([string]$Name, [string]$Requirement) {
+    $dir = Join-Path $STORAGE $Name
+    New-Item -ItemType Directory -Force $dir | Out-Null
+    $manifest = @"
+class Consumer : fly.meta.Manifest {
+    string name = "consumer"
+    string version = "0.1.0"
+    Registry[] registries = { { name = "local", url = "http://127.0.0.1:$port" } }
+    string registry = "local"
+    Dependency[] dependencies = { new Dependency("mypkg", "$Requirement") }
+}
+"@
+    $manifest | Set-Content (Join-Path $dir 'Manifest.fly') -Encoding UTF8
+    $env:FLYLANG_CACHE = Join-Path $STORAGE "cache_$Name"
+    Push-Location $dir
+    try {
+        & $FLYBIN lock *> lock.log
+        return $LASTEXITCODE
+    } finally {
+        Pop-Location
+        Remove-Item Env:FLYLANG_CACHE
+    }
+}
+function Get-Text([string]$Path) { if (Test-Path $Path) { Get-Content $Path -Raw } else { '' } }
+try {
+    if ($port -ne 0) {
+        $lrc = Invoke-Lock 'consumer' '^1.0'
+        $lock = Get-Text (Join-Path $STORAGE 'consumer/Lock.fly')
+        Check ($lrc -eq 0 -and $lock) "fly lock resolves a dependency from the project's registry ($((Get-Text (Join-Path $STORAGE 'consumer/lock.log')).Trim()))"
+        Check ($lock.Contains('"mypkg"') -and $lock.Contains('"1.0.0"') -and -not $lock.Contains('RC1')) '^1.0 locks mypkg 1.0.0, never the free 1.0.0-RC1'
+        Check ([bool](Get-ChildItem (Join-Path $STORAGE 'cache_consumer') -Recurse -Filter Manifest.fly -ErrorAction SilentlyContinue)) 'the package is unpacked in the cache'
+        $lrc = Invoke-Lock 'consumer_rc' '1.0.0-RC1'
+        Check ($lrc -eq 0 -and (Get-Text (Join-Path $STORAGE 'consumer_rc/Lock.fly')).Contains('"1.0.0-RC1"')) "a free version is had by writing it in full ($((Get-Text (Join-Path $STORAGE 'consumer_rc/lock.log')).Trim()))"
+        $lrc = Invoke-Lock 'consumer_none' '^7.0'
+        Check ($lrc -ne 0 -and (Get-Text (Join-Path $STORAGE 'consumer_none/lock.log')).Contains('no version of mypkg satisfies')) 'a requirement no version satisfies is an error'
+    }
+} finally {
+    if (-not $srv.HasExited) { $srv.Kill() }
+}
+
 if ($failed -ne 0) { Write-Host 'test_registry: FAILED'; exit 1 }
 Write-Host 'test_registry: all checks passed'
 exit 0

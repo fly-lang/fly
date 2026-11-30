@@ -101,7 +101,10 @@ public class Cache {
     // entryPath — <root>/<host>/<owner>/<repo>/<rev40>
     public string entryPath(const string gitUrl, const string rev40) {
         UrlParts u = parseUrl(gitUrl)
-        string a = path.join(this.root, u.getHost())
+        // A host may carry a port (`127.0.0.1:5000`), and `:` cannot be in a
+        // file name on Windows: the directory is `127.0.0.1_5000`
+        // (fly-lang/fly#300 - a registry on a port could not be cached there).
+        string a = path.join(this.root, str.replace(u.getHost(), ":", "_"))
         string b = path.join(a, u.getOwner())
         string c = path.join(b, u.getRepo())
         return path.join(c, rev40)

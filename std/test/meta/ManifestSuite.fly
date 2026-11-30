@@ -1,6 +1,7 @@
 import fly.meta.Dependency
 import fly.meta.Target
 import fly.meta.Profile
+import fly.meta.Registry
 import fly.meta.Manifest
 import fly.meta.LockedPackage
 import fly.meta.Lockfile
@@ -214,6 +215,24 @@ suite ManifestSuite {
             }
             assert.assertStr(a, "runtime-dep", 212)
             assert.assertStr(b, "dev-dep", 213)
+        }
+        case "a Registry[] field": {
+            Manifest m = new unique Manifest()
+            Registry central = new unique Registry()
+            central.name = "central"
+            central.url = "https://registry.invalid"
+            Registry corp = new unique Registry()
+            corp.name = "corp"
+            corp.url = "https://corp.invalid/fly"
+            m.registries = {central, corp}
+            m.registry = "central"
+            string seen = ""
+            for r in m.registries {
+                seen = str.concat(seen, str.concat(r.name, str.concat("=", r.url)))
+                seen = str.concat(seen, "|")
+            }
+            assert.assertStr(seen, "central=https://registry.invalid|corp=https://corp.invalid/fly|", 216)
+            assert.assertStr(m.registry, "central", 217)
         }
         case "a Profile[] field": {
             Manifest m = new unique Manifest()

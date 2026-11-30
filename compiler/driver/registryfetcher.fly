@@ -7,6 +7,8 @@ import fly.json
 import fly.targz
 import fly.net.http
 import fly.os.fs
+import fly.os.path
+import fly.mem
 import fly.os.io
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -102,11 +104,7 @@ public class RegistryFetcher {
             if json.isString(el) {
                 string s = json.asString(el)
                 if str.isEmpty(s) == false {
-                    byte b0 = str.byteAt(s, 0)
-                    int c = b0
-                    if c >= 48 && c <= 57 { // starts with a digit
-                        vers.add(s)
-                    }
+                    vers.add(s)
                 }
             }
             i = i + 1
@@ -115,9 +113,15 @@ public class RegistryFetcher {
         return vers
     }
 
-    // resolveVersion — exact req → normalised; else max version satisfying the
-    // range. Returns "" if nothing matches (caller reports the error).
+    // resolveVersion — a free version (`1.0.0-RC1`, `nightly`) → that very text;
+    // an exact canonical one → normalised; else the highest CANONICAL version
+    // satisfying the range: a free version has no order and no operator selects
+    // it, `*` included (fly-lang/fly#300). Returns "" if nothing matches (caller
+    // reports the error).
     public string resolveVersion(const string registryUrl, const string pkg, const string req) {
+        if requirementIsFree(req) {
+            return str.trim(req)
+        }
         // exact "v?d.d.d" → normalise
         if this.isExact(req) {
             SemVer sv = semverParse(req)
@@ -131,7 +135,7 @@ public class RegistryFetcher {
         while i < vers.size() {
             string vstr = vers.get(i)
             SemVer sv = semverParse(vstr)
-            if range.matches(sv) {
+            if sv.isFree() == false && range.matches(sv) {
                 if str.isEmpty(bestStr) || sv.gt(best) {
                     best = sv
                     bestStr = vstr
@@ -226,12 +230,46 @@ public class RegistryFetcher {
         return r
     }
 
+    // packageRoot — where the package unpacked in `entry` has its Manifest.fly:
+    // `entry` itself, or the one directory below it an archive made as
+    // `pkg/Manifest.fly` puts everything in - the two shapes the registry takes
+    // at publish. `entry` when neither holds one (fly-lang/fly#300: only the
+    // first shape was looked at, and a package of the second had "no
+    // Manifest.fly").
+    public string packageRoot(const string entry) {
+        if fs.exists(path.join(entry, "Manifest.fly")) {
+            return entry
+        }
+        fly.os.fs.DirEntries de = fs.dirRead(entry)
+        pointer items = de.items
+        if items == 0 {
+            return entry
+        }
+        // DirEntry stride is 56 bytes: name.ptr at +0, name.size at +8 (the walk
+        // of Frontend.scanSrcDir).
+        int n = (int)de.len
+        string found = entry
+        int i = 0
+        while i < n {
+            int off = i * 56
+            pointer namePtr = mem.readPtr(items, off)
+            int nameLen = mem.readInt(items, off + 8)
+            string below = path.join(entry, str.fromBytes(namePtr, nameLen))
+            if fs.exists(path.join(below, "Manifest.fly")) {
+                found = below
+            }
+            i = i + 1
+        }
+        return found
+    }
+
     // fill — populate a FetchResult from a cache entry (rev==version for registry).
     public void fill(FetchResult r, const string version, const string entry) {
+        string pkgRoot = this.packageRoot(entry)
         r.setRev(version)
         r.setVersion(version)
-        r.setLocalPath(entry)
-        string tomlPath = str.concat(entry, "/Manifest.fly")
+        r.setLocalPath(pkgRoot)
+        string tomlPath = str.concat(pkgRoot, "/Manifest.fly")
         if fs.exists(tomlPath) {
             r.setChecksum(fly.driver.sha256File(tomlPath))
         }

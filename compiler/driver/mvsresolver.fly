@@ -217,8 +217,10 @@ public class MVSResolver {
         }
     }
 
-    // select — pick the constraint to resolve for a package (max semver among
-    // tags; branch/rev must agree; differing URLs → E001). null on conflict.
+    // select — pick the constraint to resolve for a package (max version among
+    // canonical tags; branch/rev must agree; differing URLs → E001). A free tag
+    // (`nightly`, `v1.0.0-rc1`) has no order: it agrees with the same tag and
+    // conflicts with any other (fly-lang/fly#300). null on conflict.
     public Constraint select(const string name, const ConstraintGroup grp) {
         int n = grp.count()
         if n == 0 {
@@ -240,8 +242,18 @@ public class MVSResolver {
         while j < n {
             Constraint c = grp.at(j)
             if c.getDep().getRefKind() == 0 {              // Tag
+                bool freeTags = false
+                if best != null {
+                    bool anyFree = c.getSemver().isFree() || best.getSemver().isFree()
+                    freeTags = anyFree && best.getDep().getRefKind() == 0
+                }
                 if best == null {
                     best = c
+                } elsif freeTags {
+                    if c.getSemver().eq(best.getSemver()) == false {
+                        this.errors.add(new ResolveError(true, name))
+                        return null
+                    }
                 } elsif c.getSemver().gt(best.getSemver()) {
                     best = c
                 }

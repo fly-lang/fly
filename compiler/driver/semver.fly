@@ -1,5 +1,6 @@
 namespace fly.driver
 
+import fly.compiler.manifest.*
 import fly.data.List
 import fly.str
 
@@ -8,19 +9,33 @@ import fly.str
 // the reference C++ package manager resolver/VersionConstraint.h + MVSResolver.cpp (SemVer/SemVerRange).
 //
 // Range syntax (comma = AND): *  1.2.3  ^1.2.3  ~1.2.3 / ~1.2 / ~1  >=x >x <=x <x
-// 1.x / 1.*  >=1.0,<2.0. Parse failures degrade to 0.0.0 / an "any" range.
+// 1.x / 1.*  >=1.0,<2.0. The operators work on canonical versions (numbers and
+// dots); a free version (`1.0.0-RC1`, `nightly`) is matched by its own text
+// alone (fly-lang/fly#300).
 // ─────────────────────────────────────────────────────────────────────────────
 
-// A comparable major.minor.patch triplet.
+// A version. Two kinds (fly-lang/fly#300):
+//
+//   - CANONICAL: numbers and dots alone — `1`, `1.2`, `1.2.3`, `1.2.3.4` (a
+//     leading `v` is dropped: `v1.2.3` is 1.2.3). It has an order, number by
+//     number, a missing one counting 0, and it is what `^`, `~`, `>=` and the
+//     other operators of a requirement work on.
+//   - FREE: anything else an author writes — `1.0.0-RC1`, `2026.11-beta`,
+//     `nightly`. It has no order: it is equal to the same text and to nothing
+//     else, no operator selects it, and it is had by writing it in full.
 public class SemVer {
     int major
     int minor
     int patch
+    List<int> more       // the numbers after the third, in order
+    string free          // the text of a free version; empty for a canonical one
 
     public SemVer(const int ma, const int mi, const int pa) {
         this.major = ma
         this.minor = mi
         this.patch = pa
+        this.more = new List<int>()
+        this.free = ""
     }
 
     public int getMajor() {
@@ -33,38 +48,94 @@ public class SemVer {
         return this.patch
     }
 
+    // The numbers after major.minor.patch.
+    public int moreCount() {
+        return (int)this.more.size()
+    }
+    public int moreAt(const int idx) {
+        if idx < this.more.size() {
+            return this.more.get(idx)
+        }
+        return 0
+    }
+    public void addMore(const int n) {
+        this.more.add(n)
+    }
+
+    public bool isFree() {
+        return fly.str.isEmpty(this.free) == false
+    }
+    public string getFree() {
+        return this.free
+    }
+    public void setFree(const string text) {
+        this.free = text
+    }
+
     // fully-qualified: inside a method named `str` the short prefix is shadowed
     public string str() {
+        if this.isFree() {
+            return this.free
+        }
         string a = fly.str.convert(this.major)
         string b = fly.str.concat(a, ".")
         string c = fly.str.concat(b, fly.str.convert(this.minor))
         string d = fly.str.concat(c, ".")
-        return fly.str.concat(d, fly.str.convert(this.patch))
+        string s = fly.str.concat(d, fly.str.convert(this.patch))
+        int i = 0
+        while i < this.more.size() {
+            s = fly.str.concat(s, fly.str.concat(".", fly.str.convert(this.more.get(i))))
+            i = i + 1
+        }
+        return s
+    }
+
+    // cmpInt — 0 if a < b, 1 if equal, 2 if a > b.
+    int cmpInt(const int a, const int b) {
+        if a < b {
+            return 0
+        }
+        if a > b {
+            return 2
+        }
+        return 1
     }
 
     // cmp — 0 if this < o, 1 if equal, 2 if this > o (no negative literals: the
-    // reference parser rejects `-1` in an expression). Lexicographic on the triplet.
+    // reference parser rejects `-1` in an expression). Number by number. A free
+    // version has no order: two of them are equal when their text is, and any
+    // other pair involving one compares as "less", so that no `>=` or `>` takes
+    // a free version in — callers that order versions ask isFree() first.
     public int cmp(const SemVer o) {
-        if this.major != o.getMajor() {
-            if this.major < o.getMajor() {
-                return 0
-            } else {
-                return 2
+        if this.isFree() || o.isFree() {
+            if fly.str.equals(this.free, o.getFree()) {
+                return 1
             }
+            return 0
         }
-        if this.minor != o.getMinor() {
-            if this.minor < o.getMinor() {
-                return 0
-            } else {
-                return 2
-            }
+        int c = this.cmpInt(this.major, o.getMajor())
+        if c != 1 {
+            return c
         }
-        if this.patch != o.getPatch() {
-            if this.patch < o.getPatch() {
-                return 0
-            } else {
-                return 2
+        c = this.cmpInt(this.minor, o.getMinor())
+        if c != 1 {
+            return c
+        }
+        c = this.cmpInt(this.patch, o.getPatch())
+        if c != 1 {
+            return c
+        }
+        int n = this.moreCount()
+        if o.moreCount() > n {
+            n = o.moreCount()
+        }
+        int i = 0
+        while i < n {
+            c = this.cmpInt(this.moreAt(i), o.moreAt(i))
+            if c != 1 {
+                return c
             }
+            i = i + 1
         }
         return 1
     }
@@ -97,7 +168,12 @@ public class Atom {
         this.ver = v
     }
 
+    // A free version matches the atom that names it and no other: it has no
+    // order for an operator to work on.
     public bool matches(const SemVer v) {
+        if v.isFree() || this.ver.isFree() {
+            return this.op == 1 && v.cmp(this.ver) == 1
+        }
         if this.op == 0 {
             return true
         }
@@ -174,49 +250,57 @@ public int parseUIntAt(const string s, int pos) {
     return v
 }
 
-// semverParse — strips a leading v/V, reads major[.minor[.patch]]; 0.0.0 on failure.
+// semverParse — a canonical version (a leading v/V dropped) as its numbers, any
+// other text as a free version holding that text.
 public SemVer semverParse(const string s) {
+    if versionIsCanonical(s) == false {
+        SemVer f = new SemVer(0, 0, 0)
+        f.setFree(s)
+        return f
+    }
     int pos = 0
     int n = str.len(s)
-    if n > 0 {
-        byte b0 = str.byteAt(s, 0)
-        if b0 == 118 || b0 == 86 { // 'v' | 'V'
-            pos = 1
-        }
+    byte b0 = str.byteAt(s, 0)
+    if b0 == 118 || b0 == 86 { // 'v' | 'V'
+        pos = 1
     }
-    int ma = parseUIntAt(s, pos)
-    // advance past the digits just consumed, then optional '.'
-    while pos < n {
-        byte b = str.byteAt(s, pos)
-        if b < 48 || b > 57 {
-            break
+    List<int> extra = new unique List<int>()
+    int ma = 0
+    int mi = 0
+    int pa = 0
+    int idx = 0
+    int cur = 0
+    while pos <= n {
+        bool atEnd = pos == n
+        int c = 46
+        if atEnd == false {
+            byte b = str.byteAt(s, pos)
+            c = b
+        }
+        if c == 46 {                                 // '.' or the end: one number read
+            if idx == 0 {
+                ma = cur
+            } elsif idx == 1 {
+                mi = cur
+            } elsif idx == 2 {
+                pa = cur
+            } else {
+                extra.add(cur)
+            }
+            idx = idx + 1
+            cur = 0
+        } else {
+            cur = cur * 10 + (c - 48)
         }
         pos = pos + 1
     }
-    int mi = 0
-    int pa = 0
-    if pos < n {
-        byte d = str.byteAt(s, pos)
-        if d == 46 {                                 // '.'
-            pos = pos + 1
-            mi = parseUIntAt(s, pos)
-            while pos < n {
-                byte b = str.byteAt(s, pos)
-                if b < 48 || b > 57 {
-                    break
-                }
-                pos = pos + 1
-            }
-            if pos < n {
-                byte e = str.byteAt(s, pos)
-                if e == 46 {                         // '.'
-                    pos = pos + 1
-                    pa = parseUIntAt(s, pos)
-                }
-            }
-        }
+    SemVer r = new SemVer(ma, mi, pa)
+    int k = 0
+    while k < extra.size() {
+        r.addMore(extra.get(k))
+        k = k + 1
     }
-    return new SemVer(ma, mi, pa)
+    return r
 }
 
 // rangeParse — parse a range expression into a SemVerRange (empty/"*" → any).

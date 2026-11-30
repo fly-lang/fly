@@ -358,10 +358,17 @@ public class RealFetcher : ManifestFetcher {
     public Manifest fetch(const string name, const GitDep dep) {
         FetchResult fr = null
         if dep.isRegistryDep() {
-            string url = this.root.getRepo(dep.getRegistryName())
+            // The registry the dependency names, else the default of the
+            // project being built; its address is among that project's
+            // `registries` (fly-lang/fly#300).
+            string reg = dep.getRegistryName()
+            if str.isEmpty(reg) {
+                reg = this.root.getDefaultRegistry()
+            }
+            string url = this.root.getRepo(reg)
             if str.isEmpty(url) {
-                this.errors.add(str.concat("unknown registry alias '",
-                        str.concat(dep.getRegistryName(), "' (declare it in [repo])")))
+                string what = str.concat("dependency '", str.concat(name, "': registry '"))
+                this.errors.add(str.concat(what, str.concat(reg, "' is not one of the project's 'registries'")))
                 return null
             }
             fr = this.reg.fetch(name, dep, url)
@@ -380,8 +387,11 @@ public class RealFetcher : ManifestFetcher {
             if e == 212 {
                 string bad = str.concat("the Manifest.fly of fetched package '", str.concat(name, "' is not valid: "))
                 this.errors.add(str.concat(bad, this.git.getManifestIssue()))
-            } else {
+            } elsif e == 1 {
                 this.errors.add(str.concat("no Manifest.fly in fetched package '", str.concat(name, "'")))
+            } else {
+                string what = "' does not parse, or holds no class extending fly.meta.Manifest"
+                this.errors.add(str.concat("the Manifest.fly of fetched package '", str.concat(name, what)))
             }
             return null
         }
@@ -418,9 +428,17 @@ public int doLock(const Manifest root, const string tomlPath) {
         ResolvedPackage rp = resolved.get(k)
         LockedPackage p = new LockedPackage()
         p.setName(rp.getName())
-        p.setVersion(rp.getVersion())
+        // The version of a package from a registry is the one the registry
+        // gave for its requirement (the resolver orders git tags, and knows
+        // none here): it used to be locked as 0.0.0 (fly-lang/fly#300).
+        string lockedVersion = rp.getVersion()
+        FetchResult got = fetcher.resultFor(rp.getName())
+        if str.isEmpty(rp.getGitUrl()) && got != null {
+            lockedVersion = got.getVersion()
+        }
+        p.setVersion(lockedVersion)
         if str.isEmpty(rp.getGitUrl()) {
-            p.setSource(str.concat("registry+", str.concat(rp.getName(), str.concat("/", rp.getVersion()))))
+            p.setSource(str.concat("registry+", str.concat(rp.getName(), str.concat("/", lockedVersion))))
         } else {
             p.setSource(str.concat("git+", rp.getGitUrl()))
         }

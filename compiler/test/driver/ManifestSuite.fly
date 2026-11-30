@@ -19,7 +19,7 @@ import fly.assert
 // and the tag>branch>rev precedence). Plus the reader edge cases (plain `Manifest`
 // base, skipped junk entries), the error paths (no manifest class → 211, parse
 // error → 210), the serialize() round-trips (manifest AND lock), the Manifest
-// model itself (hasDep/getDep/removeDep, repos, profiles, TestConfig, workspace,
+// model itself (hasDep/getDep/removeDep, registries, profiles,
 // hooks), nameValid/versionValid, the Lockfile (FlyLockReader, find, isStale,
 // readLock) and the commands glue (manifestPath, loadManifest, save, cmdInit).
 //
@@ -101,6 +101,8 @@ string depKindsSrc() {
     d = str.concat(d, ", ")
     d = str.concat(d, dep8("pwin", "", "", "https://g/w.git", "", "", "", "vendor/x"))
     string s = manHead()
+    s = str.concat(s, fld("Registry[] registries", "{ { name = \"myreg\", url = \"https://reg.example\" } }"))
+    s = str.concat(s, fld("string registry", qq("myreg")))
     s = str.concat(s, fld("Dependency[] dependencies", str.concat("{ ", str.concat(d, " }"))))
     return str.concat(s, "}")
 }
@@ -123,6 +125,14 @@ string firstIssue(const string body) {
     return r
 }
 
+// reqIssue — firstIssue of a manifest with a default registry and one dependency,
+// `json`, whose version requirement is `req` (the dependency is on line 6).
+string reqIssue(const string req) {
+    string body = "    Registry[] registries = { { name = \"c\", url = \"u\" } }\n    string registry = \"c\"\n"
+    body = str.concat(body, "    Dependency[] dependencies = { new Dependency(\"json\", \"")
+    return firstIssue(str.concat(body, str.concat(req, "\") }")))
+}
+
 // fullManifestSrc — a Manifest.fly exercising every declarable field.
 string fullManifestSrc() {
     string s = nlc("namespace app")
@@ -136,6 +146,7 @@ string fullManifestSrc() {
     s = str.concat(s, nlc(str.concat("  string homepage = ", qq("https://example.com"))))
     s = str.concat(s, nlc(str.concat("  string repository = ", qq("https://git.example.com/myapp"))))
     s = str.concat(s, nlc(str.concat("  string registry = ", qq("central"))))
+    s = str.concat(s, nlc("  Registry[] registries = { { name = \"central\", url = \"https://reg.example\" } }"))
     // string[] authors = {"alice", "bob"}
     string au = str.concat("  string[] authors = { ", str.concat(qq("alice"), str.concat(", ", qq("bob"))))
     s = str.concat(s, nlc(str.concat(au, " }")))
@@ -219,9 +230,12 @@ suite ManifestSuite {
             DepEntry d0 = m.depAt(0)
             assert.assertStr(d0.getName(), "bar", 32)
             GitDep g = d0.getDep()
-            // no explicit [repo] alias → default-registry dep: registryName stays
-            // empty (isRegistryDep() flags an ALIAS, not the kind), but the package
-            // name + version requirement are recorded.
+            // no registry named → it comes from the manifest's default `registry`:
+            // registryName stays empty, the package name + version requirement
+            // are recorded.
+            assert.assertTrue(g.isRegistryDep(), 37)
+            assert.assertStr(g.getRegistryName(), "", 38)
+            assert.assertStr(m.getRepo(m.getDefaultRegistry()), "https://reg.example", 39)
             assert.assertStr(g.getPkgName(), "bar", 33)
             assert.assertStr(g.getVersionReq(), "^1.2", 34)
             assert.assertFalse(g.isGitDep(), 35)
@@ -317,14 +331,14 @@ suite ManifestSuite {
             Manifest m = mr.read(depKindsSrc(), e)
             assert.assertEqI(e, 0, 63)
             assert.assertEqI(m.depCount(), 8, 64)
-            // name-only dep: version defaults "*", no kind flag set
+            // name-only dep: version defaults "*", from the default registry
             DepEntry d0 = m.depAt(0)
             GitDep g0 = d0.getDep()
             assert.assertStr(g0.getPkgName(), "solo", 65)
             assert.assertStr(g0.getVersionReq(), "*", 66)
             assert.assertFalse(g0.isGitDep(), 67)
             assert.assertFalse(g0.isPathDep(), 68)
-            assert.assertFalse(g0.isRegistryDep(), 69)
+            assert.assertTrue(g0.isRegistryDep(), 69)
             // explicit registry alias
             DepEntry d1 = m.depAt(1)
             GitDep g1 = d1.getDep()
@@ -376,6 +390,8 @@ suite ManifestSuite {
     void devDepsTest() {
         case "devDependencies land in devDeps, not deps": {
             string s = manHead()
+            s = str.concat(s, fld("Registry[] registries", "{ { name = \"r\", url = \"https://reg.example\" } }"))
+            s = str.concat(s, fld("string registry", qq("r")))
             string d1 = dep8("mainx", "^1", "", "", "", "", "", "")
             s = str.concat(s, fld("Dependency[] dependencies", str.concat("{ ", str.concat(d1, " }"))))
             string d2 = dep8("devx", "^2", "", "", "", "", "", "")
@@ -530,7 +546,7 @@ suite ManifestSuite {
                     "212 1 6:9 profile 'p' is declared twice", 1128)
             assert.assertStr(firstIssue(str.concat("    Dependency[] dependencies = {\n",
                     "        new Dependency(\"d\", \"1\"),\n        new Dependency(\"d\", \"2\")\n    }")),
-                    "212 1 6:9 dependency 'd' is declared twice", 1129)
+                    "212 2 6:9 dependency 'd' is declared twice", 1129)
         }
         case "a target, a profile and a dependency need a name": {
             assert.assertStr(firstIssue("    Target[] targets = { { path = \"a.fly\" } }"),
@@ -585,6 +601,8 @@ suite ManifestSuite {
             src.setHomepage("https://rt.example")
             src.setRepository("https://git.example/rt")
             src.setDefaultRegistry("central")
+            src.addRepo("central", "https://reg.example")
+            src.addRepo("corp", "https://corp.example/fly")
             src.addAuthor("a1")
             src.addAuthor("a2")
             src.addLinkLib("z")
@@ -625,6 +643,9 @@ suite ManifestSuite {
             assert.assertStr(back.getHomepage(), "https://rt.example", 116)
             assert.assertStr(back.getRepository(), "https://git.example/rt", 117)
             assert.assertStr(back.getDefaultRegistry(), "central", 118)
+            assert.assertEqI(back.repoCount(), 2, 290)
+            assert.assertStr(back.getRepo("central"), "https://reg.example", 291)
+            assert.assertStr(back.getRepo("corp"), "https://corp.example/fly", 292)
             assert.assertEqI(back.authorCount(), 2, 119)
             assert.assertStr(back.authorAt(0), "a1", 120)
             assert.assertStr(back.authorAt(1), "a2", 121)
@@ -763,44 +784,7 @@ suite ManifestSuite {
         }
     }
 
-    void testConfigTest() {
-        case "TestConfig suites + flags": {
-            Manifest m = new unique Manifest()
-            TestConfig tc = m.getTest()
-            assert.assertEqI(tc.suiteCount(), 0, 190)
-            assert.assertFalse(tc.getParallel(), 191)
-            assert.assertFalse(tc.getFailFast(), 192)
-            tc.addSuite("ASuite")
-            tc.addSuite("BSuite")
-            tc.setParallel(true)
-            tc.setFailFast(true)
-            TestConfig tc2 = m.getTest()
-            assert.assertEqI(tc2.suiteCount(), 2, 193)
-            assert.assertStr(tc2.suiteAt(1), "BSuite", 194)
-            assert.assertTrue(tc2.getParallel(), 195)
-            assert.assertTrue(tc2.getFailFast(), 196)
-        }
-    }
-
-    void workspaceHooksTest() {
-        case "workspace members flip isWorkspaceRoot": {
-            Manifest m = new unique Manifest()
-            assert.assertFalse(m.isWorkspaceRoot(), 197)
-            assert.assertEqI(m.memberCount(), 0, 198)
-            m.addMember("pkgs/a")
-            m.addMember("pkgs/b")
-            assert.assertTrue(m.isWorkspaceRoot(), 199)
-            assert.assertEqI(m.memberCount(), 2, 200)
-            assert.assertStr(m.memberAt(0), "pkgs/a", 201)
-            assert.assertStr(m.memberAt(1), "pkgs/b", 202)
-        }
-        case "build hooks": {
-            Manifest m = new unique Manifest()
-            assert.assertStr(m.getPreBuild(), "", 203)
-            m.setHooks("pre.sh", "post.sh")
-            assert.assertStr(m.getPreBuild(), "pre.sh", 204)
-            assert.assertStr(m.getPostBuild(), "post.sh", 205)
-        }
+    void targetModelTest() {
         case "Target accessors + bin/lib flags": {
             Target t = new unique Target("k", "n", "src/p.fly", "static")
             assert.assertStr(t.getKey(), "k", 206)
@@ -836,6 +820,73 @@ suite ManifestSuite {
             assert.assertFalse(fly.compiler.manifest.versionValid("1.0 beta"), 230)
             assert.assertFalse(fly.compiler.manifest.versionValid("1.0+build"), 231)
             assert.assertFalse(fly.compiler.manifest.versionValid("^1.2"), 232)
+        }
+    }
+
+    // Registries and the requirements of dependencies (fly-lang/fly#300). As in
+    // fieldCheckTest: the fields start at line 4, the first issue is looked at.
+    void registryCheckTest() {
+        case "a dependency comes from the registry it names, or from the default": {
+            assert.assertStr(firstIssue(str.concat("    Registry[] registries = { { name = \"c\", url = \"u\" } }\n",
+                    "    string registry = \"c\"\n    Dependency[] dependencies = { new Dependency(\"json\") }")),
+                    "0 0", 1150)
+            assert.assertStr(firstIssue(str.concat("    Registry[] registries = { { name = \"c\", url = \"u\" } }\n",
+                    "    Dependency[] dependencies = { new Dependency(\"json\", \"^1.2\", \"c\") }")),
+                    "0 0", 1151)
+        }
+        case "the fields are read in any order": {
+            assert.assertStr(firstIssue(str.concat("    Dependency[] dependencies = { new Dependency(\"json\") }\n",
+                    "    string registry = \"c\"\n    Registry[] registries = { { name = \"c\", url = \"u\" } }")),
+                    "0 0", 1152)
+        }
+        case "a dependency with no registry needs a default": {
+            assert.assertStr(firstIssue("    Dependency[] dependencies = { new Dependency(\"json\", \"^1.2\") }"),
+                    str.concat("212 1 4:35 dependency 'json' names no registry, git or path,",
+                    " and the manifest has no default 'registry'"), 1153)
+        }
+        case "a registry that is named is one of the registries": {
+            assert.assertStr(firstIssue("    Dependency[] dependencies = { new Dependency(\"j\", \"1\", \"corp\") }"),
+                    "212 1 4:35 registry 'corp' is not one of 'registries'", 1154)
+            assert.assertStr(firstIssue("    string registry = \"central\""),
+                    "212 1 4:23 registry 'central' is not one of 'registries'", 1155)
+        }
+        case "a git or a path dependency needs no registry": {
+            assert.assertStr(firstIssue(str.concat("    Dependency[] dependencies = {\n",
+                    "        new Dependency(\"g\", \"\", \"\", \"https://g/x.git\", \"nightly\") }")),
+                    "0 0", 1156)
+        }
+        case "the fields of a registry": {
+            assert.assertStr(firstIssue("    Registry[] registries = { { name = \"c\", uri = \"x\" } }"),
+                    "212 1 4:45 unknown field 'uri' in a registry", 1157)
+            assert.assertStr(firstIssue("    Registry[] registries = { { name = \"c\" } }"),
+                    "212 1 4:31 registry 'c' needs a url", 1158)
+            assert.assertStr(firstIssue("    Registry[] registries = { { url = \"u\" } }"),
+                    "212 1 4:31 a registry needs a name", 1159)
+            assert.assertStr(firstIssue("    Registry[] registries = { { name = \"c\", url = 1 } }"),
+                    "212 1 4:51 field 'url' of a registry takes a string", 1160)
+            string two = "    Registry[] registries = { { name = \"c\", url = \"u\" }, { name = \"c\", url = \"v\" } }"
+            assert.assertStr(firstIssue(two),
+                    "212 1 4:58 registry 'c' is declared twice", 1161)
+            assert.assertStr(firstIssue("    Registry[] registries = \"central\""),
+                    "212 1 4:29 registries are a list, '{ { name = ..., url = ... }, ... }'", 1162)
+        }
+        case "a requirement: operators on numbers and dots, or one version by its text": {
+            assert.assertStr(reqIssue("^1.2"), "0 0", 1163)
+            assert.assertStr(reqIssue(">=1.0,<2.0"), "0 0", 1164)
+            assert.assertStr(reqIssue("1.x"), "0 0", 1165)
+            assert.assertStr(reqIssue("1.2.3.4"), "0 0", 1166)
+            assert.assertStr(reqIssue("1.0.0-RC1"), "0 0", 1167)
+            assert.assertStr(reqIssue("nightly"), "0 0", 1168)
+            assert.assertStr(reqIssue("*"), "0 0", 1169)
+        }
+        case "an operator does not apply to a free version": {
+            string noOrder = "applies an operator to a version that is not numbers and dots"
+            assert.assertStr(reqIssue("^1.0.0-RC1"),
+                    str.concat("212 1 6:35 the version '^1.0.0-RC1' of dependency 'json' ", noOrder), 1170)
+            assert.assertStr(reqIssue(">=nightly"),
+                    str.concat("212 1 6:35 the version '>=nightly' of dependency 'json' ", noOrder), 1171)
+            assert.assertStr(reqIssue("1.0 beta"), str.concat("212 1 6:35 the version '1.0 beta' of dependency 'json' ",
+                    "is not a version (letters, digits, '.', '-' and '_') nor a requirement on one"), 1172)
         }
     }
 

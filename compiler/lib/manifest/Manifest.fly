@@ -76,8 +76,10 @@ public class GitDep {
     public bool isPathDep() {
         return str.isEmpty(this.path) == false
     }
+    // A dependency that names neither a path nor a git repository comes from a
+    // registry: the one it names, else the manifest's default (`registry`).
     public bool isRegistryDep() {
-        return str.isEmpty(this.registryName) == false
+        return str.isEmpty(this.path) && str.isEmpty(this.gitUrl)
     }
     public bool isGitDep() {
         return str.isEmpty(this.gitUrl) == false
@@ -261,41 +263,6 @@ public class Target {
     }
 }
 
-// [test] — suite-based test configuration.
-public class TestConfig {
-    List<string> suites
-    bool parallel
-    bool failFast
-
-    public TestConfig() {
-        this.suites = new List<string>()
-        this.parallel = false
-        this.failFast = false
-    }
-
-    public void addSuite(const string s) {
-        this.suites.add(s)
-    }
-    public int suiteCount() {
-        return (int)this.suites.size()
-    }
-    public string suiteAt(const int idx) {
-        return this.suites.get(idx)
-    }
-    public bool getParallel() {
-        return this.parallel
-    }
-    public bool getFailFast() {
-        return this.failFast
-    }
-    public void setParallel(const bool v) {
-        this.parallel = v
-    }
-    public void setFailFast(const bool v) {
-        this.failFast = v
-    }
-}
-
 // Ordered name→GitDep entry (dependencies / dev-dependencies).
 public class DepEntry {
     string name
@@ -356,16 +323,11 @@ public class Manifest {
     string defaultRegistry
     List<string> authors
     List<Target> targets
-    TestConfig tst                 // `test` is a reserved keyword
     List<DepEntry> deps
     List<DepEntry> devDeps
     List<StrEntry> repos
     List<ProfileEntry> profiles
     List<string> linkLibs
-    List<string> wsMembers         // workspace members (empty = not a workspace root)
-    bool isWorkspace
-    string preBuild
-    string postBuild
 
     public Manifest() {
         this.name = ""
@@ -378,16 +340,11 @@ public class Manifest {
         this.defaultRegistry = ""
         this.authors = new List<string>()
         this.targets = new List<Target>()
-        this.tst = new TestConfig()
         this.deps = new List<DepEntry>()
         this.devDeps = new List<DepEntry>()
         this.repos = new List<StrEntry>()
         this.profiles = new List<ProfileEntry>()
         this.linkLibs = new List<string>()
-        this.wsMembers = new List<string>()
-        this.isWorkspace = false
-        this.preBuild = ""
-        this.postBuild = ""
     }
 
     public string getName() {
@@ -459,10 +416,6 @@ public class Manifest {
         return this.targets.get(idx)
     }
 
-    public TestConfig getTest() {
-        return this.tst
-    }
-
     public void addLinkLib(const string l) {
         this.linkLibs.add(l)
     }
@@ -471,31 +424,6 @@ public class Manifest {
     }
     public string linkLibAt(const int idx) {
         return this.linkLibs.get(idx)
-    }
-
-    public bool isWorkspaceRoot() {
-        return this.isWorkspace
-    }
-    public void addMember(const string m) {
-        this.wsMembers.add(m)
-        this.isWorkspace = true
-    }
-    public int memberCount() {
-        return (int)this.wsMembers.size()
-    }
-    public string memberAt(const int idx) {
-        return this.wsMembers.get(idx)
-    }
-
-    public void setHooks(const string pre, const string post) {
-        this.preBuild = pre
-        this.postBuild = post
-    }
-    public string getPreBuild() {
-        return this.preBuild
-    }
-    public string getPostBuild() {
-        return this.postBuild
     }
 
     // dependency access (ordered, linear lookup)
@@ -541,7 +469,7 @@ public class Manifest {
         return null
     }
 
-    // repo aliases
+    // registries, by name (fly.meta.Manifest.registries)
     public void addRepo(const string n, const string url) {
         this.repos.add(new StrEntry(n, url))
     }
@@ -636,8 +564,12 @@ public class Manifest {
         s = str.concat(s, str.concat("import fly.meta.*", nl))
         s = str.concat(s, nl)
         s = str.concat(s, str.concat("class Manifest : fly.meta.Manifest {", nl))
-        s = str.concat(s, this.scalarField("name", this.name, q, nl))
-        s = str.concat(s, this.scalarField("version", this.version, q, nl))
+        if str.isEmpty(this.name) == false {
+            s = str.concat(s, this.scalarField("name", this.name, q, nl))
+        }
+        if str.isEmpty(this.version) == false {
+            s = str.concat(s, this.scalarField("version", this.version, q, nl))
+        }
         if str.isEmpty(this.description) == false {
             s = str.concat(s, this.scalarField("description", this.description, q, nl))
         }
@@ -662,6 +594,9 @@ public class Manifest {
         if this.linkLibs.size() > 0 {
             s = str.concat(s, this.strArray("string[] linkLibs", this.linkLibs, q, nl))
         }
+        if this.repos.size() > 0 {
+            s = str.concat(s, this.registryArray(q, nl))
+        }
         if this.deps.size() > 0 {
             s = str.concat(s, this.depArray("dependencies", this.deps, q, nl))
         }
@@ -676,6 +611,24 @@ public class Manifest {
         }
         s = str.concat(s, str.concat("}", nl))
         return s
+    }
+
+    // registryArray — `  Registry[] registries = { { name = "central", url = "..." } }`.
+    string registryArray(const string q, const string nl) {
+        string a = str.concat("  Registry[] registries = {", nl)
+        int i = 0
+        while i < this.repos.size() {
+            StrEntry e = this.repos.get(i)
+            string l = str.concat("    { name = ", str.concat(q, str.concat(e.getName(), q)))
+            l = str.concat(l, str.concat(", url = ", str.concat(q, str.concat(e.getValue(), q))))
+            l = str.concat(l, " }")
+            if i + 1 < this.repos.size() {
+                l = str.concat(l, ",")
+            }
+            a = str.concat(a, str.concat(l, nl))
+            i = i + 1
+        }
+        return str.concat(a, str.concat("  }", nl))
     }
 
     // profileArray — `  Profile[] profiles = { { name = "dist", optLevel = 0, ... } }`,
@@ -916,6 +869,117 @@ public bool versionValid(const string s) {
         i = i + 1
     }
     return true
+}
+
+// versionIsCanonical — numbers and dots alone, no empty number: `1`, `1.2`,
+// `1.2.3.4`; a leading `v`/`V` is allowed (`v1.2.3`). Anything else is a free
+// version.
+public bool versionIsCanonical(const string s) {
+    int n = str.len(s)
+    int i = 0
+    if n > 0 {
+        byte b0 = str.byteAt(s, 0)
+        if b0 == 118 || b0 == 86 { // 'v' | 'V'
+            i = 1
+        }
+    }
+    int digits = 0
+    while i < n {
+        byte b = str.byteAt(s, i)
+        int c = b
+        if c >= 48 && c <= 57 {
+            digits = digits + 1
+        } elsif c == 46 {                            // '.'
+            if digits == 0 {
+                return false
+            }
+            digits = 0
+        } else {
+            return false
+        }
+        i = i + 1
+    }
+    return digits > 0
+}
+
+// requirementIsFree — is `req` one free version, to be had by that very text?
+// Not a canonical version, not `*`, no operator, no `,`, no `1.x` shorthand.
+public bool requirementIsFree(const string req) {
+    string t = str.trim(req)
+    if str.isEmpty(t) || str.equals(t, "*") {
+        return false
+    }
+    if str.contains(t, ",") {
+        return false
+    }
+    byte b0 = str.byteAt(t, 0)
+    int c0 = b0
+    if c0 == 94 || c0 == 126 || c0 == 60 || c0 == 62 {   // ^ ~ < >
+        return false
+    }
+    if versionIsCanonical(t) {
+        return false
+    }
+    if str.endsWith(t, ".x") || str.endsWith(t, ".*") {
+        return false
+    }
+    return true
+}
+
+// requirementIssue — what is wrong with the version requirement of a
+// dependency, or "" (fly-lang/fly#300). A requirement is `*`, one version
+// (canonical or free: had by that very text), or operators on canonical
+// versions joined by `,` (`^1.2`, `~1.2.3`, `>=1.0,<2.0`, `1.x`). An operator
+// on a free version asks for an order it does not have.
+public string requirementIssue(const string req) {
+    string t = str.trim(req)
+    if str.isEmpty(t) || str.equals(t, "*") {
+        return ""
+    }
+    if requirementIsFree(t) {
+        if versionValid(t) {
+            return ""
+        }
+        return "is not a version (letters, digits, '.', '-' and '_') nor a requirement on one"
+    }
+    int n = str.len(t)
+    int start = 0
+    int i = 0
+    while i <= n {
+        bool atEnd = i == n
+        bool isComma = false
+        if atEnd == false {
+            byte b = str.byteAt(t, i)
+            isComma = b == 44
+        }
+        if atEnd || isComma {
+            string tok = str.trim(str.substring(t, start, i))
+            int skip = 0
+            int tl = str.len(tok)
+            bool more = true
+            while more && skip < tl {
+                byte ob = str.byteAt(tok, skip)
+                int oc = ob
+                more = oc == 94 || oc == 126 || oc == 60 || oc == 62   // ^ ~ < >
+                if oc == 61 && skip > 0 {                              // the = of >= and <=
+                    more = true
+                }
+                if more {
+                    skip = skip + 1
+                }
+            }
+            string ver = str.substring(tok, skip, tl)
+            if str.endsWith(ver, ".x") || str.endsWith(ver, ".*") {
+                ver = str.substring(ver, 0, str.len(ver) - 2)
+            }
+            if versionIsCanonical(ver) == false {
+                return "applies an operator to a version that is not numbers and dots"
+            }
+            start = i + 1
+        }
+        i = i + 1
+    }
+    return ""
 }
 
 // ── parse ─────────────────────────────────────────────────────────────────────

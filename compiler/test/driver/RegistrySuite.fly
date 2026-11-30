@@ -23,5 +23,10 @@ suite RegistrySuite {
             RegistryFetcher rf = new unique RegistryFetcher(new Cache())
             assert.assertStr(rf.resolveVersion("http://x", "pkg", "v2.5.9"), "2.5.9", 6)
         }
+        case "a free version is had by its text, without asking for the list": {
+            RegistryFetcher rf = new unique RegistryFetcher(new Cache())
+            assert.assertStr(rf.resolveVersion("http://x", "pkg", "nightly"), "nightly", 7)
+            assert.assertStr(rf.resolveVersion("http://x", "pkg", "1.0.0-RC1"), "1.0.0-RC1", 8)
+        }
     }
 }

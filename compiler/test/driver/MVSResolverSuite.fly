@@ -75,6 +75,79 @@ suite MVSResolverSuite {
         }
     }
 
+    // Canonical versions (numbers and dots) have an order; a free version is
+    // equal to its own text and to nothing else (fly-lang/fly#300).
+    void versionKindsTest() {
+        case "a canonical version is its numbers, as many as written": {
+            assert.assertFalse(semverParse("1.2.3.4").isFree(), 50)
+            assert.assertStr(semverParse("1.2.3.4").str(), "1.2.3.4", 51)
+            assert.assertTrue(semverParse("1.2.3.4").gt(semverParse("1.2.3")), 52)
+            assert.assertTrue(semverParse("1.2.3.0").eq(semverParse("1.2.3")), 53)
+            assert.assertTrue(semverParse("1.2.3.10").gt(semverParse("1.2.3.9")), 54)
+            assert.assertStr(semverParse("2026.11").str(), "2026.11.0", 55)
+            assert.assertTrue(semverParse("1").eq(semverParse("v1.0.0")), 56)
+        }
+        case "anything else is a free version: its text, no order": {
+            SemVer rc = semverParse("1.0.0-RC1")
+            assert.assertTrue(rc.isFree(), 57)
+            assert.assertStr(rc.str(), "1.0.0-RC1", 58)
+            assert.assertTrue(rc.eq(semverParse("1.0.0-RC1")), 59)
+            assert.assertFalse(rc.eq(semverParse("1.0.0")), 60)
+            assert.assertFalse(rc.gt(semverParse("0.9.0")), 61)
+            assert.assertFalse(rc.gte(semverParse("0.9.0")), 62)
+            assert.assertTrue(semverParse("nightly").isFree(), 63)
+            assert.assertTrue(semverParse("1..2").isFree(), 64)
+            assert.assertTrue(semverParse("1.2.").isFree(), 65)
+        }
+        case "no operator takes a free version in": {
+            assert.assertTrue(rangeMatchesStr("^1.0", "1.0.0.1"), 66)
+            assert.assertFalse(rangeMatchesStr("^1.0", "1.0.0-RC1"), 67)
+            assert.assertFalse(rangeMatchesStr(">=0.0.0", "nightly"), 68)
+            assert.assertFalse(rangeMatchesStr("<9", "nightly"), 69)
+            assert.assertTrue(rangeMatchesStr("nightly", "nightly"), 70)
+            assert.assertFalse(rangeMatchesStr("nightly", "nightly2"), 71)
+            assert.assertTrue(rangeMatchesStr("1.0.0-RC1", "1.0.0-RC1"), 72)
+            assert.assertFalse(rangeMatchesStr("1.0.0", "1.0.0-RC1"), 73)
+        }
+        case "which requirement is one free version": {
+            assert.assertTrue(requirementIsFree("nightly"), 74)
+            assert.assertTrue(requirementIsFree("1.0.0-RC1"), 75)
+            assert.assertFalse(requirementIsFree("1.0.0"), 76)
+            assert.assertFalse(requirementIsFree("^1.0"), 77)
+            assert.assertFalse(requirementIsFree("*"), 78)
+            assert.assertFalse(requirementIsFree("1.x"), 79)
+            assert.assertFalse(requirementIsFree(">=1.0,<2.0"), 80)
+        }
+    }
+
+    void freeTagTest() {
+        case "two free tags of one package agree only when they are the same": {
+            MVSResolver r = new unique MVSResolver(false)
+            Manifest root = new Manifest()
+            root.setName("root")
+            root.setVersion("0.1.0")
+            root.addDep("libA", tagDep("https://host/A.git", "nightly"))
+            root.addDep("libB", tagDep("https://host/B.git", "v1.0.0"))
+            MaxVerFetcher f = new MaxVerFetcher()
+            List<ResolvedPackage> res = r.resolve(root, f)
+            assert.assertFalse(r.errorsEmpty(), 81)
+            assert.assertEqL((long)res.size(), 0, 82)
+            assert.assertTrue(r.errorAt(0).getIsConflict(), 83)
+        }
+        case "a free tag alone resolves to its text": {
+            MVSResolver r = new unique MVSResolver(false)
+            Manifest root = new Manifest()
+            root.setName("root")
+            root.setVersion("0.1.0")
+            root.addDep("libA", tagDep("https://host/A.git", "v1.0.0-rc1"))
+            LeafFetcher f = new LeafFetcher()
+            List<ResolvedPackage> res = r.resolve(root, f)
+            assert.assertTrue(r.errorsEmpty(), 84)
+            ResolvedPackage rp = r.findResolved(res, "libA")
+            assert.assertStr(rp.getVersion(), "v1.0.0-rc1", 85)
+        }
+    }
+
     void singleDepTest() {
         case "single tag dep resolves to its version": {
             MVSResolver r = new unique MVSResolver(false)

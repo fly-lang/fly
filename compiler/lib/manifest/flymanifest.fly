@@ -55,9 +55,17 @@ public class ManifestIssue {
 public class FlyManifestReader {
 
     List<ManifestIssue> issues
+    List<string> depRegistries           // the registry each registry dependency names ("" = the default)
+    List<string> depNames                // ... its name
+    List<SourceLocation> depLocs         // ... and where it is written
+    SourceLocation defaultRegistryLoc    // where `registry` is written; null when it is not
 
     public FlyManifestReader() {
         this.issues = new List<ManifestIssue>()
+        this.depRegistries = new List<string>()
+        this.depNames = new List<string>()
+        this.depLocs = new List<SourceLocation>()
+        this.defaultRegistryLoc = null
     }
 
     // The issues of the manifest read last (error 212), in source order.
@@ -73,6 +81,10 @@ public class FlyManifestReader {
     // 212 = the manifest does not respect the schema (see issueCount/issueAt).
     public Manifest read(const string src, int errOut) {
         this.issues.clear()
+        this.depRegistries.clear()
+        this.depNames.clear()
+        this.depLocs.clear()
+        this.defaultRegistryLoc = null
         Parser p = new unique Parser(src)
         ASTModule mod = p.parseModule("Manifest")
         if p.isSuccess() == false {
@@ -174,11 +186,38 @@ public class FlyManifestReader {
             }
             i = i + 1
         }
+        this.checkRegistries(m)
+    }
+
+    // checkRegistries — once every field is read (they come in any order): the
+    // default `registry` and the registry of each dependency that comes from one
+    // are among `registries` (fly-lang/fly#300).
+    void checkRegistries(const Manifest m) {
+        string def = m.getDefaultRegistry()
+        if this.defaultRegistryLoc != null && str.isEmpty(def) == false {
+            if str.isEmpty(m.getRepo(def)) {
+                this.issue(this.defaultRegistryLoc, this.msg3("registry '", def, "' is not one of 'registries'"))
+                return
+            }
+        }
+        int i = 0
+        while i < this.depRegistries.size() {
+            string reg = this.depRegistries.get(i)
+            if str.isEmpty(reg) {
+                if str.isEmpty(def) {
+                    string head = this.msg3("dependency '", this.depNames.get(i), "' names no registry, git or path,")
+                    this.issue(this.depLocs.get(i), str.concat(head, " and the manifest has no default 'registry'"))
+                }
+            } elsif str.isEmpty(m.getRepo(reg)) {
+                this.issue(this.depLocs.get(i), this.msg3("registry '", reg, "' is not one of 'registries'"))
+            }
+            i = i + 1
+        }
     }
 
     // manifestField — the kind of a field of fly.meta.Manifest: 1 = string,
-    // 2 = list of strings, 3 = dependencies, 4 = targets, 5 = profiles, 0 = the
-    // schema declares no such field.
+    // 2 = list of strings, 3 = dependencies, 4 = targets, 5 = profiles,
+    // 6 = registries, 0 = the schema declares no such field.
     int manifestField(const string name) {
         if str.equals(name, "name") || str.equals(name, "version") || str.equals(name, "description") {
             return 1
@@ -201,6 +240,9 @@ public class FlyManifestReader {
         if str.equals(name, "profiles") {
             return 5
         }
+        if str.equals(name, "registries") {
+            return 6
+        }
         return 0
     }
 
@@ -218,6 +260,9 @@ public class FlyManifestReader {
         if kind == 1 {
             if this.wantStr(init, name, "the manifest") == false {
                 return
+            }
+            if str.equals(name, "registry") {
+                this.defaultRegistryLoc = init.getLoc()
             }
             this.readScalar(name, init, m)
             return
@@ -241,7 +286,70 @@ public class FlyManifestReader {
             this.readTargets(init, m)
             return
         }
-        this.readProfiles(init, m)
+        if kind == 5 {
+            this.readProfiles(init, m)
+            return
+        }
+        this.readRegistries(init, m)
+    }
+
+    // readRegistries — `{ { name = "central", url = "https://..." }, ... }`: the
+    // servers dependencies are fetched from, each under the name it is called by.
+    void readRegistries(const ASTExpr e, const Manifest m) {
+        string shape = "a registry is written '{ name = ..., url = ... }'"
+        ASTArrayValue arr = e.asArrayValue()
+        if arr == null {
+            this.issue(e.getLoc(), "registries are a list, '{ { name = ..., url = ... }, ... }'")
+            return
+        }
+        List<string> seenNames = new unique List<string>()
+        List<ASTExpr> vals = arr.getValues()
+        int i = 0
+        while i < vals.size() {
+            ASTStructValue sv = vals.get(i).asStructValue()
+            if sv == null {
+                this.issue(vals.get(i).getLoc(), shape)
+            } elsif this.registryFieldsOk(sv) {
+                string rn = this.fieldStr(sv, "name")
+                string ru = this.fieldStr(sv, "url")
+                if str.isEmpty(rn) {
+                    this.issue(vals.get(i).getLoc(), "a registry needs a name")
+                } elsif str.isEmpty(ru) {
+                    this.issue(vals.get(i).getLoc(), this.msg3("registry '", rn, "' needs a url"))
+                } elsif this.seen(seenNames, rn) {
+                    this.issue(vals.get(i).getLoc(), this.msg3("registry '", rn, "' is declared twice"))
+                } else {
+                    m.addRepo(rn, ru)
+                }
+            }
+            i = i + 1
+        }
+    }
+
+    // registryFieldsOk — the fields of a registry are `name` and `url`, strings,
+    // each written once.
+    bool registryFieldsOk(const ASTStructValue sv) {
+        bool ok = true
+        List<string> names = sv.getNames()
+        List<ASTExpr> exprs = sv.getExprs()
+        List<SourceLocation> locs = sv.getNameLocs()
+        List<string> written = new unique List<string>()
+        int i = 0
+        while i < names.size() {
+            string fn = names.get(i)
+            bool known = str.equals(fn, "name") || str.equals(fn, "url")
+            if known == false {
+                this.issue(locs.get(i), this.msg3("unknown field '", fn, "' in a registry"))
+                ok = false
+            } elsif this.seen(written, fn) {
+                this.issue(locs.get(i), this.msg3("field '", fn, "' is written twice"))
+                ok = false
+            } elsif this.wantStr(exprs.get(i), fn, "a registry") == false {
+                ok = false
+            }
+            i = i + 1
+        }
+        return ok
     }
 
     // readScalar — a string field of the package; `name` and `version` are checked.
@@ -450,17 +558,36 @@ public class FlyManifestReader {
                 } else {
                     g.setRegistry(dreg, dn, dv)
                 }
+                string reqIssue = ""
+                if g.isRegistryDep() {
+                    reqIssue = requirementIssue(dv)
+                }
                 if str.isEmpty(dn) {
                     this.issue(call.getLoc(), "a dependency needs a name")
                 } elsif this.seen(names, dn) {
                     this.issue(call.getLoc(), this.msg3("dependency '", dn, "' is declared twice"))
+                } elsif str.isEmpty(reqIssue) == false {
+                    string head = this.msg3("the version '", dv, "' of dependency '")
+                    this.issue(call.getLoc(), str.concat(head, this.msg3(dn, "' ", reqIssue)))
                 } elsif dev {
                     m.addDevDep(dn, g)
+                    this.noteRegistryDep(g, dn, call.getLoc())
                 } else {
                     m.addDep(dn, g)
+                    this.noteRegistryDep(g, dn, call.getLoc())
                 }
             }
             i = i + 1
+        }
+    }
+
+    // noteRegistryDep — remember a dependency that comes from a registry, for
+    // checkRegistries.
+    void noteRegistryDep(const GitDep g, const string name, const SourceLocation loc) {
+        if g.isRegistryDep() {
+            this.depRegistries.add(g.getRegistryName())
+            this.depNames.add(name)
+            this.depLocs.add(loc)
         }
     }
 
