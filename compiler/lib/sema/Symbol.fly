@@ -25,6 +25,7 @@ public class Symbol {
     SemaExpr exprRef            // the ref as a SemaExpr, for VAR/LOCAL_VAR/PARAM (else null)
     SemaType typeRef            // the ref as a SemaType, for BUILTIN_TYPE/CLASS/ENUM (else null)
     bool used                   // a name lookup found it (the unused-variable warning)
+    bool written                // a PARAM the body writes itself (the missing-const warning)
     SourceLocation declLoc      // where a LOCAL_VAR was declared (its name), else null
     Symbol aliasOf              // `import ns.X as Y`: the symbol Y stands for, else null
     SemaModule privateTo        // a top-level `private` function or type: its file, else null
@@ -34,6 +35,7 @@ public class Symbol {
         this.kind = kind
         this.ref = ref
         this.used = false
+        this.written = false
         this.declLoc = null
         this.aliasOf = null
         this.privateTo = null
@@ -88,6 +90,16 @@ public class Symbol {
         if this.aliasOf != null {
             this.aliasOf.setUsed(u)
         }
+    }
+
+    // A parameter the body writes itself (`p = …`, `p++`, a receiver, an out
+    // argument, `delete p`). Read by the missing-const warning (fly-lang/fly#259).
+    public bool isWritten() {
+        return this.written
+    }
+
+    public void setWritten(const bool w) {
+        this.written = w
     }
 
     public SourceLocation getDeclLoc() {

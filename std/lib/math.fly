@@ -478,7 +478,7 @@ private ulong rngRotl(const ulong x, const int k) {
     return (x << kl) | (x >> r)
 }
 
-public ulong rngNext(fly_rng rng) {
+public ulong rngNext(const fly_rng rng) {
     ulong res
     ulong r = fly.math.rngRotl(fly.math.wrapMulUL(rng.s1, 5), 7)
     res = fly.math.wrapMulUL(r, 9)
@@ -500,7 +500,7 @@ private ulong splitmix(const ulong s) {
     return z ^ (z >> 31)
 }
 
-public void randSeed(fly_rng rng, const ulong seed) {
+public void randSeed(const fly_rng rng, const ulong seed) {
     ulong s = seed
     ulong z = 0
     s = fly.math.wrapAddUL(s, 0x9e3779b97f4a7c15)
@@ -517,7 +517,7 @@ public void randSeed(fly_rng rng, const ulong seed) {
     rng.s3 = z
 }
 
-public double randFloat(fly_rng rng) {
+public double randFloat(const fly_rng rng) {
     ulong r = fly.math.rngNext(rng)
     ulong m = r >> 11
     // 53 bits: exactly what a double's mantissa holds, so the conversion is exact
@@ -525,7 +525,7 @@ public double randFloat(fly_rng rng) {
     return d * 1.1102230246251565e-16
 }
 
-public long randInt(fly_rng rng, const long a, const long b) {
+public long randInt(const fly_rng rng, const long a, const long b) {
     long lo = a
     long hi = b
     if lo > hi {
@@ -545,7 +545,7 @@ public long randInt(fly_rng rng, const long a, const long b) {
     }
 }
 
-public double randNormal(fly_rng rng, const double mu, const double sigma) {
+public double randNormal(const fly_rng rng, const double mu, const double sigma) {
     double u1 = fly.math.randFloat(rng)
     double u2 = fly.math.randFloat(rng)
     if u1 <= 0.0 {

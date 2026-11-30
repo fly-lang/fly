@@ -331,6 +331,9 @@ public class ResolverDecl {
             r.setThisWatch(savedWatch)
             r.setNrvoName("")
             fb.setBody(r.getLastBlock())
+            if body.getContent().size() > 0 {
+                ResolverDecl.warnMissingConst(r, fb)
+            }
 
             // Every declared return value must be produced on every path. The walk
             // itself answered that: ResolverStmt marks each statement it resolves
@@ -347,6 +350,74 @@ public class ResolverDecl {
         }
     }
 
+    // warnMissingConst — the parameters a body never writes (fly-lang/fly#259): a
+    // non-const parameter is an output, whose caller's variable the callee may
+    // write, so one never written belongs as `const`. Written means the parameter
+    // itself, as `const` protects it: a field or an element written through it
+    // (`p.x = 1`, `p[i] = 1`) leaves it unwritten. Not reported: a name starting
+    // with `_`; a template or a specialization of a generic function or class; a
+    // function of fly.runtime or fly.llvm, where const decides the C signature; a
+    // method with a slot in the method table, whose parameters must declare const as
+    // the method it overrides and every override does (fly-lang/fly#304).
+    public static void warnMissingConst(const Resolver r, const SemaFunctionBase fb) {
+        if fb.isFromHeader() {
+            return
+        }
+        SemaModule mod = r.getCurrentModule()
+        if mod != null {
+            SemaNameSpace ns = mod.getNameSpace()
+            if ns != null {
+                string nsName = ns.getName()
+                if str.equals(nsName, "fly.runtime") || str.equals(nsName, "fly.llvm") {
+                    return
+                }
+            }
+        }
+        SemaFunction ff = fb.asFunction()
+        if ff != null {
+            if ff.getTypeParams().size() > 0 || ff.getGenericTemplate() != null {
+                return
+            }
+        }
+        SemaClassMethod m = fb.asClassMethod()
+        if m != null {
+            SemaClassType mc = m.getClass()
+            if mc != null {
+                if mc.getTypeParams().size() > 0 || mc.getGenericTemplate() != null {
+                    return
+                }
+            }
+            bool slot = m.isStatic() == false && m.isConstructor() == false
+            if slot && m.getVisibility() == SemaVisibilityKind.PRIVATE {
+                slot = false
+            }
+            if slot && m.isFinal() {
+                slot = false
+            }
+            if slot {
+                return
+            }
+        }
+        List<Symbol> syms = fb.getSymbols().getAllSymbols()
+        int i = 0
+        while i < syms.size() {
+            Symbol s = syms.get(i)
+            if s.getKind() == SymbolKind.PARAM && s.getDeclLoc() != null && s.isWritten() == false {
+                SemaExpr pe = s.getExprRef()
+                bool quiet = str.startsWith(s.getName(), "_")
+                if pe != null {
+                    if pe.isConstVar() {
+                        quiet = true
+                    }
+                }
+                if quiet == false {
+                    r.diagStr(s.getDeclLoc(), DiagID.warn_sema_param_missing_const, s.getName())
+                }
+            }
+            i = i + 1
+        }
+    }
+
     // param — visit(ASTParam): resolve the type, build the SemaParam, register it.
     public static void param(const Resolver r, const ASTParam node) {
         ASTType at = node.getType()
@@ -358,6 +429,7 @@ public class ResolverDecl {
         r.setCurrentVar(sp)
         Symbol sym = new Symbol(node.getName(), SymbolKind.PARAM, sp)
         sym.setExprRef(sp)
+        sym.setDeclLoc(node.getNameLoc())
         r.addSymbol(sym)
     }
 

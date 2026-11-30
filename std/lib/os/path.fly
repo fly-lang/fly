@@ -175,7 +175,7 @@ public string join(const string rawBase, const string rawComp) {
 // joinN of {"a", "b", "c"} is join(join("a", "b"), "c"). An empty array gives "".
 // The array is only READ: each segment is copied, never adopted — the slots
 // stay the caller's to release.
-public string joinN(fly.os.env.StringArray parts) {
+public string joinN(const fly.os.env.StringArray parts) {
     string res = ""
     pointer base = parts.items
     int count = (int)parts.count

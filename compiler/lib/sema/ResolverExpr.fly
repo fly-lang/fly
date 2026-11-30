@@ -269,6 +269,7 @@ public class ResolverExpr {
                             checkNarrowing(r, node.getOpLocation(), left.getType(), right)
                         }
                     }
+                    ResolverExpr.noteParamWrite(r, l)
                     // A `const` local, parameter or field is read-only (a field
                     // outside the one write constFieldLocked allows). Only the
                     // variable ITSELF is protected: `p.x = 1` through a const `p`
@@ -348,6 +349,7 @@ public class ResolverExpr {
                 writes = true
             }
             if writes {
+                ResolverExpr.noteParamWrite(r, e)
                 if writesConst(r, e, inner) {
                     string un = "?"
                     ASTIdentifier uid = e.asIdentifier()
@@ -715,6 +717,30 @@ public class ResolverExpr {
     // A const local, parameter or member expression carries the flag itself; a
     // field named bare inside a method (`v = 1`) resolves to the attribute shared
     // by every use, which cannot carry a per-site flag, so it is judged here.
+    // noteParamWrite — `target` is written: the left side of an assignment, the
+    // operand of ++/--, a receiver of a multi-assignment, a variable passed to a
+    // non-const parameter, the operand of delete. When it is a parameter named bare,
+    // the parameter is marked written, for the missing-const warning at the end of
+    // the body (fly-lang/fly#259). A field or an element (`p.x`, `p[i]`) does not
+    // mark `p`: const protects the variable, not what it refers to.
+    public static void noteParamWrite(const Resolver r, const ASTExpr target) {
+        ASTIdentifier id = target.asIdentifier()
+        if id == null {
+            return
+        }
+        if id.getParent() != null {
+            return
+        }
+        List<Symbol> syms = r.getCurrentScope().lookupInParents(id.getName())
+        if syms == null {
+            return
+        }
+        Symbol s = syms.get(0)
+        if s.getKind() == SymbolKind.PARAM {
+            s.setWritten(true)
+        }
+    }
+
     public static bool writesConst(const Resolver r, const ASTExpr ast, const SemaExpr left) {
         if left.isConstVar() {
             return true

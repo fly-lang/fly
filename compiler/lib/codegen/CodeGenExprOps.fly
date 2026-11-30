@@ -803,7 +803,7 @@ public class CodeGenExprOps {
     // keeps a string clones it. Remember its value while the args are gen'd, and
     // free the buffer once the call returns. A non-const parameter is excluded:
     // the callee may reassign it, which frees the buffer on its side.
-    public static void noteArgTemp(List<pointer> temps, const SemaExpr a, const pointer av) {
+    public static void noteArgTemp(const List<pointer> temps, const SemaExpr a, const pointer av) {
         if a.isOwnedStrTemp() == false {
             return
         }

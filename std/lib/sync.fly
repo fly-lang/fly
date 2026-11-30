@@ -68,7 +68,7 @@ public Mutex newMutex() {
     return res
 }
 
-public void mutexLock(Mutex m) {
+public void mutexLock(const Mutex m) {
     bool done = false
     while done == false {
         int old = fly.sync.atomicCas(m.ptr, 0, 1)
@@ -80,14 +80,14 @@ public void mutexLock(Mutex m) {
     }
 }
 
-public void mutexUnlock(Mutex m) {
+public void mutexUnlock(const Mutex m) {
     fly.sync.atomicStore(m.ptr, 0)
     int one = 1
     int ignored = 0
     fly.runtime.futex_wake(m.ptr, one, ignored)
 }
 
-public bool mutexTryLock(Mutex m) {
+public bool mutexTryLock(const Mutex m) {
     int old = fly.sync.atomicCas(m.ptr, 0, 1)
     return old == 0
 }
@@ -108,7 +108,7 @@ public RWMutex newRWMutex() {
     return res
 }
 
-public void rwmutexRlock(RWMutex rw) {
+public void rwmutexRlock(const RWMutex rw) {
     bool done = false
     while done == false {
         int s = fly.sync.atomicLoad(rw.state_ptr)
@@ -124,7 +124,7 @@ public void rwmutexRlock(RWMutex rw) {
     }
 }
 
-public void rwmutexRunlock(RWMutex rw) {
+public void rwmutexRunlock(const RWMutex rw) {
     int old = fly.sync.atomicAdd(rw.state_ptr, 0 - 1)
     if old == 1 {
         int w = fly.sync.atomicLoad(rw.waiters_ptr)
@@ -136,7 +136,7 @@ public void rwmutexRunlock(RWMutex rw) {
     }
 }
 
-public void rwmutexWlock(RWMutex rw) {
+public void rwmutexWlock(const RWMutex rw) {
     int ignored = fly.sync.atomicAdd(rw.waiters_ptr, 1)
     bool done = false
     while done == false {
@@ -151,7 +151,7 @@ public void rwmutexWlock(RWMutex rw) {
     }
 }
 
-public void rwmutexWunlock(RWMutex rw) {
+public void rwmutexWunlock(const RWMutex rw) {
     fly.sync.atomicStore(rw.state_ptr, 0)
     int all = 2147483647
     int ignored = 0
@@ -170,11 +170,11 @@ public WaitGroup newWaitGroup() {
     return res
 }
 
-public void wgAdd(WaitGroup wg, const int n) {
+public void wgAdd(const WaitGroup wg, const int n) {
     int _ignored = fly.sync.atomicAdd(wg.ptr, n)
 }
 
-public void wgDone(WaitGroup wg) {
+public void wgDone(const WaitGroup wg) {
     // fetch_add returns old value; old==1 means counter just reached 0
     int old = fly.sync.atomicAdd(wg.ptr, 0 - 1)
     if old == 1 {
@@ -184,7 +184,7 @@ public void wgDone(WaitGroup wg) {
     }
 }
 
-public void wgWait(WaitGroup wg) {
+public void wgWait(const WaitGroup wg) {
     bool done = false
     while done == false {
         int v = fly.sync.atomicLoad(wg.ptr)
@@ -213,7 +213,7 @@ public Once newOnce() {
 
 // onceAcquire returns true to exactly the first caller.
 // All other callers block until onceRelease() is called.
-public bool onceAcquire(Once o) {
+public bool onceAcquire(const Once o) {
     bool res
     bool done = false
     while done == false {
@@ -237,7 +237,7 @@ public bool onceAcquire(Once o) {
 }
 
 // onceRelease marks initialisation done and unblocks all waiters.
-public void onceRelease(Once o) {
+public void onceRelease(const Once o) {
     fly.sync.atomicStore(o.ptr, 2)
     int all = 2147483647
     int ignored = 0
@@ -258,7 +258,7 @@ public Semaphore newSemaphore(const int initial) {
     return res
 }
 
-public void semaphoreAcquire(Semaphore s) {
+public void semaphoreAcquire(const Semaphore s) {
     bool done = false
     while done == false {
         int v = fly.sync.atomicLoad(s.ptr)
@@ -273,13 +273,13 @@ public void semaphoreAcquire(Semaphore s) {
     }
 }
 
-public void semaphoreRelease(Semaphore s) {
+public void semaphoreRelease(const Semaphore s) {
     int ignored = fly.sync.atomicAdd(s.ptr, 1)
     int one = 1
     fly.runtime.futex_wake(s.ptr, one, ignored)
 }
 
-public bool semaphoreTryAcquire(Semaphore s) {
+public bool semaphoreTryAcquire(const Semaphore s) {
     int v = fly.sync.atomicLoad(s.ptr)
     if v > 0 {
         int old = fly.sync.atomicCas(s.ptr, v, v - 1)
@@ -295,14 +295,14 @@ public bool semaphoreTryAcquire(Semaphore s) {
 // unlocked, a wait group drained). Each clears the handle, so freeing twice is a
 // no-op rather than a double free.
 
-public void mutexFree(Mutex m) {
+public void mutexFree(const Mutex m) {
     if m.ptr != 0 {
         fly.runtime.mem_free(m.ptr, 4)
     }
     m.ptr = 0
 }
 
-public void rwMutexFree(RWMutex rw) {
+public void rwMutexFree(const RWMutex rw) {
     if rw.state_ptr != 0 {
         fly.runtime.mem_free(rw.state_ptr, 4)
     }
@@ -313,21 +313,21 @@ public void rwMutexFree(RWMutex rw) {
     rw.waiters_ptr = 0
 }
 
-public void waitGroupFree(WaitGroup wg) {
+public void waitGroupFree(const WaitGroup wg) {
     if wg.ptr != 0 {
         fly.runtime.mem_free(wg.ptr, 4)
     }
     wg.ptr = 0
 }
 
-public void onceFree(Once o) {
+public void onceFree(const Once o) {
     if o.ptr != 0 {
         fly.runtime.mem_free(o.ptr, 4)
     }
     o.ptr = 0
 }
 
-public void semaphoreFree(Semaphore s) {
+public void semaphoreFree(const Semaphore s) {
     if s.ptr != 0 {
         fly.runtime.mem_free(s.ptr, 4)
     }

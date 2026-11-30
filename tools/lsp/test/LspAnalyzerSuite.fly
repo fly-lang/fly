@@ -394,6 +394,22 @@ suite LspAnalyzerSuite {
             assert.assertEqI(imports, 1, 210)
             fs.dirDeleteAll(navFixtureDir())
         }
+        case "a parameter never modified is a warning on its name (missing-const)": {
+            string dir = "lsp_suite_fx_const"
+            fs.dirCreateAll(dir, 493)
+            string p = "lsp_suite_fx_const/twice.fly"
+            string src = "int twice(int n) {\n    return n * 2\n}\n\nvoid main() {\n"
+            src = str.concat(src, "    if twice(2) != 4 {\n        fail 1, \"twice\"\n    }\n}\n")
+            fs.writeStr(p, src, 420)
+            LspAnalyzer a = new unique LspAnalyzer()
+            List<LspDiag> d = a.compileFile(p)
+            assert.assertEqI((int)d.size(), 1, 1611)
+            LspDiag w = d.get(0)
+            assert.assertEqI(w.severity, 2, 1612)
+            assert.assertEqI(w.line, 1, 1613)
+            assert.assertTrue(str.contains(w.message, "parameter 'n' is never modified"), 1614)
+            fs.dirDeleteAll(dir)
+        }
         case "a sema error is reported with its real position": {
             string dir = "lsp_suite_fx_broken"
             fs.dirCreateAll(dir, 493)

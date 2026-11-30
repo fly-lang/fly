@@ -625,6 +625,10 @@ public class ResolverCall {
                     // writes it back into the caller's variable, so the value flows the
                     // other way (`ptrReadLong(p, i, aPointer)` stores a long into a pointer)
                     ResolverCall.checkOutNarrowing(r, ae.getLoc(), ax.getType(), p.getType())
+                    ASTExpr oe = ae.asExpr()
+                    if oe != null {
+                        ResolverExpr.noteParamWrite(r, oe)
+                    }
                 }
             }
             i = i + 1
@@ -648,6 +652,7 @@ public class ResolverCall {
             ASTNode rn = ra.getExpr()
             ASTExpr re = rn.asExpr()
             if rx != null && re != null {
+                ResolverExpr.noteParamWrite(r, re)
                 if ResolverExpr.writesConst(r, re, rx) {
                     string rname = "?"
                     ASTIdentifier rid = re.asIdentifier()

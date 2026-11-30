@@ -1566,7 +1566,8 @@ public class Driver {
         io.printErrLn("  -w, --no-warning  report no warning")
         io.printErrLn("  --warnings-as-errors  a warning fails the build like an error")
         io.printErrLn("  --no-warn=NAME  switch off a warning: unused-variable, unused-import, shadow,")
-        io.printErrLn("                  lossy-conversion, non-exhaustive-switch, header-private")
+        io.printErrLn("                  lossy-conversion, non-exhaustive-switch, header-private,")
+        io.printErrLn("                  missing-const")
         io.printErrLn("  --version       print version")
         io.printErrLn("  --help          display this help")
     }

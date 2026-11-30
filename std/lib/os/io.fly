@@ -338,7 +338,7 @@ private long writeFd(const int fd, const pointer p, const ulong n) {
 
 // bufFree releases a Buf's memory and empties it, so a second call is harmless.
 // Every Buf returned by readAll, readExact, peek or fs.read owns its bytes.
-public void bufFree(Buf b) {
+public void bufFree(const Buf b) {
     if b.ptr != 0 {
         fly.runtime.mem_free(b.ptr, b.cap)
     }
@@ -369,7 +369,7 @@ public Writer fileWriter(const int fd) {
 
 // readAll reads from r until EOF and returns all data in a freshly allocated Buf.
 // Grows the buffer exponentially to amortise allocations.
-public Buf readAll(Reader r) {
+public Buf readAll(const Reader r) {
     Buf res
     // byte counts are ulong end to end (Buf.size/cap and read()'s n are ulong)
     ulong cap = 4096
@@ -418,7 +418,7 @@ public Buf readAll(Reader r) {
 // fewer bytes than asked for. The returned Buf's `size` is the only sentinel — a
 // size < n means EOF (or an error) arrived first, and a size of 0 with n > 0
 // means the stream was already finished.
-public Buf readExact(Reader r, const ulong n) {
+public Buf readExact(const Reader r, const ulong n) {
     Buf res = new Buf()
     ulong cap = n
     if cap == 0 {
@@ -479,7 +479,7 @@ public bool setBinaryMode(const int fd) {
 
 // readLine reads bytes from r one at a time until '\n' or EOF and returns the
 // line content (without the trailing newline) as a Fly string.
-public string readLine(Reader r) {
+public string readLine(const Reader r) {
     string res = ""
     int cap = 256
     pointer buf = 0
@@ -525,7 +525,7 @@ public string readLine(Reader r) {
 // readLines reads all lines from r until EOF and returns them as a StringArray.
 // Each entry does not include the trailing newline.  An empty trailing line is
 // not appended if the stream ends exactly on a '\n'.
-public fly.os.env.StringArray readLines(Reader r) {
+public fly.os.env.StringArray readLines(const Reader r) {
     fly.os.env.StringArray res
     int arr_cap = 16
     pointer arr = 0
@@ -599,7 +599,7 @@ public fly.os.env.StringArray readLines(Reader r) {
 
 // writeAll writes all bytes of buf to w in a single call.
 // Returns true on success, false if the write returned an error.
-public bool writeAll(Writer w, Buf buf) {
+public bool writeAll(const Writer w, Buf buf) {
     long written = 0
     written = w.write(buf, buf.size)
     return written >= 0
@@ -607,7 +607,7 @@ public bool writeAll(Writer w, Buf buf) {
 
 // writeString writes the bytes of Fly string s to Writer w.
 // Returns true on success, false if the write returned an error.
-public bool writeString(Writer w, const string s) {
+public bool writeString(const Writer w, const string s) {
     pointer ptr = 0
     int size = 0
     fly.llvm.strGetPtr(s, ptr)
@@ -624,7 +624,7 @@ public bool writeString(Writer w, const string s) {
 
 // readerNew wraps inner in a BufReader with an internal buffer of cap bytes
 // (cap 0 → a 4 KiB default).
-public BufReader readerNew(Reader inner, const ulong cap) {
+public BufReader readerNew(const Reader inner, const ulong cap) {
     pointer want = cap
     if want == 0 {
         want = 4096
@@ -644,7 +644,7 @@ public BufReader readerNew(Reader inner, const ulong cap) {
 // returned Buf BORROWS the reader's internal storage: it is valid only until the
 // next read/fill/close and must not be freed by the caller. A short result (or
 // size 0 at EOF) is normal — peek never spans more than one bufferful.
-public Buf peek(BufReader r, const ulong n) {
+public Buf peek(const BufReader r, const ulong n) {
     Buf res = new Buf()
     if r.available() == 0 {
         r.refill()
@@ -663,7 +663,7 @@ public Buf peek(BufReader r, const ulong n) {
 
 // fill refills the BufReader's internal buffer from its inner Reader once the
 // buffered bytes have all been consumed. A no-op while data is still pending.
-public void fill(BufReader r) {
+public void fill(const BufReader r) {
     if r.available() == 0 {
         r.refill()
     }
@@ -672,7 +672,7 @@ public void fill(BufReader r) {
 // bufReadLine reads one newline-terminated line from a BufReader, returning it
 // WITHOUT the trailing LF (a trailing CR is dropped too, so CRLF input works).
 // Returns "" at EOF. Spans refills, so a line may exceed the buffer size.
-public string bufReadLine(BufReader r) {
+public string bufReadLine(const BufReader r) {
     string res = ""
     pointer cap = 128
     pointer acc = 0
@@ -717,7 +717,7 @@ public string bufReadLine(BufReader r) {
 
 // writerNew wraps inner in a BufWriter with an internal buffer of cap bytes
 // (cap 0 → a 4 KiB default).
-public BufWriter writerNew(Writer inner, const ulong cap) {
+public BufWriter writerNew(const Writer inner, const ulong cap) {
     pointer want = cap
     if want == 0 {
         want = 4096
@@ -734,41 +734,41 @@ public BufWriter writerNew(Writer inner, const ulong cap) {
 
 // bufWrite writes the valid bytes of buf into the BufWriter, flushing to the
 // inner Writer as the internal buffer fills.
-public void bufWrite(BufWriter w, Buf buf) {
+public void bufWrite(const BufWriter w, Buf buf) {
     w.write(buf, buf.size)
 }
 
 // bufFlush drains the BufWriter's internal buffer into its inner Writer.
-public void bufFlush(BufWriter w) {
+public void bufFlush(const BufWriter w) {
     w.flush()
 }
 
 // bufRead — read up to n bytes from a BufReader into buf. Free-function form of
 // BufReader.read; see the ABI note on BufReader for why callers outside this
 // namespace must use these wrappers rather than the methods.
-public long bufRead(BufReader r, Buf buf, const ulong n) {
+public long bufRead(const BufReader r, Buf buf, const ulong n) {
     return r.read(buf, n)
 }
 
 // bufAvailable — bytes currently buffered and not yet consumed.
-public ulong bufAvailable(BufReader r) {
+public ulong bufAvailable(const BufReader r) {
     return (ulong)r.available()
 }
 
 // bufClose — release the read-ahead buffer and close the inner Reader.
-public void bufClose(BufReader r) {
+public void bufClose(const BufReader r) {
     r.close()
 }
 
 // bufWriterClose — flush anything pending, release the buffer, close the inner
 // Writer. Always prefer this over dropping the writer: buffered bytes would be lost.
-public void bufWriterClose(BufWriter w) {
+public void bufWriterClose(const BufWriter w) {
     w.close()
 }
 
 // copy copies all bytes from Reader src to Writer dst using an 8 KiB chunk buffer.
 // Writes the total byte count into out_copied.
-public long copy(Reader src, Writer dst) {
+public long copy(const Reader src, const Writer dst) {
     int chunk_sz = 8192
     pointer tmp = 0
     fly.runtime.mem_alloc((ulong)chunk_sz, tmp)
@@ -807,7 +807,7 @@ public long copy(Reader src, Writer dst) {
 
 // copyN copies at most n bytes from src to dst using an 8 KiB chunk buffer.
 // Stops at n bytes or EOF, whichever comes first.  Writes actual count to out_copied.
-public long copyN(Reader src, Writer dst, const ulong n) {
+public long copyN(const Reader src, const Writer dst, const ulong n) {
     int chunk_sz = 8192
     pointer tmp = 0
     fly.runtime.mem_alloc((ulong)chunk_sz, tmp)
@@ -853,12 +853,12 @@ public long copyN(Reader src, Writer dst, const ulong n) {
 
 // pipe copies all bytes from pipe_r to pipe_w until EOF.
 // Returns the total number of bytes copied (same as copy).
-public long pipe(Reader pipe_r, Writer pipe_w) {
+public long pipe(const Reader pipe_r, const Writer pipe_w) {
     return copy(pipe_r, pipe_w)
 }
 
 // writeNL writes a single newline byte (0x0A) to w.
-public void writeNL(Writer w) {
+public void writeNL(const Writer w) {
     pointer buf = 0
     fly.runtime.mem_alloc(1, buf)
     fly.llvm.strPoke(buf, 0, 10)

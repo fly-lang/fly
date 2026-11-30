@@ -340,7 +340,7 @@ public SemVerRange rangeParse(const string s) {
 }
 
 // rangeAddAtom — dispatch one trimmed token to atoms.
-public void rangeAddAtom(SemVerRange range, const string tok) {
+public void rangeAddAtom(const SemVerRange range, const string tok) {
     byte b0 = str.byteAt(tok, 0)
     int c0 = b0
     int len = str.len(tok)

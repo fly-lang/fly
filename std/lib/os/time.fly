@@ -190,7 +190,7 @@ public Time monotonic() {
 
 // sleep suspends execution for at least the duration d.
 // Negative or zero durations return immediately.
-public void sleep(Duration d) {
+public void sleep(const Duration d) {
     long ns = d.nsec
     if ns <= 0 {
         return
@@ -203,7 +203,7 @@ public void sleep(Duration d) {
 
 // since returns the Duration elapsed since t (i.e., now − t).
 // Uses the wall clock; may not be monotonic.
-public Duration since(Time t) {
+public Duration since(const Time t) {
     Duration res = new Duration()
     long total_ns = 0
     fly.runtime.time_now_ns(total_ns)
@@ -218,7 +218,7 @@ public Duration since(Time t) {
 
 // diff returns the Duration from time a to time b (i.e., b − a).
 // Negative if b is before a.
-public Duration diff(Time a, Time b) {
+public Duration diff(const Time a, const Time b) {
     Duration res = new Duration()
     long ns_per_sec = 1000000000
     long sec_diff = b.sec - a.sec
@@ -228,7 +228,7 @@ public Duration diff(Time a, Time b) {
 }
 
 // add returns t advanced by duration d.
-public Time add(Time t, Duration d) {
+public Time add(const Time t, const Duration d) {
     Time res = new Time()
     long ns_per_sec = 1000000000
     long total_nsec = t.nsec + d.nsec
@@ -244,7 +244,7 @@ public Time add(Time t, Duration d) {
 }
 
 // compare returns -1 if a < b, 0 if a == b, and 1 if a > b.
-public int compare(Time a, Time b) {
+public int compare(const Time a, const Time b) {
     if a.sec < b.sec {
         return 0 - 1
     }
@@ -261,12 +261,12 @@ public int compare(Time a, Time b) {
 }
 
 // unix extracts the Unix timestamp (seconds since 1970-01-01 00:00:00 UTC) from t.
-public long unix(Time t) {
+public long unix(const Time t) {
     return t.sec
 }
 
 // unixNano extracts the Unix timestamp as total nanoseconds since the Unix epoch.
-public long unixNano(Time t) {
+public long unixNano(const Time t) {
     long ns_per_sec = 1000000000
     return t.sec * ns_per_sec + t.nsec
 }
@@ -300,7 +300,7 @@ public Time fromUnixNano(const long nsec) {
 //   "2006" → 4-digit year, "01" → month, "02" → day,
 //   "15"   → hour (24h),   "04" → minute, "05" → second.
 // All other bytes are emitted verbatim.
-public string format(Time t, const string pattern) {
+public string format(const Time t, const string pattern) {
     string res = ""
     long days = t.sec / 86400
     long sec_of_day = t.sec - days * 86400
@@ -804,26 +804,26 @@ public long parseToSec(const string s, const string pattern) {
 }
 
 // durationSecs returns the whole-second count of duration d.
-public long durationSecs(Duration d) {
+public long durationSecs(const Duration d) {
     long ns_per_sec = 1000000000
     return d.nsec / ns_per_sec
 }
 
 // durationMillis returns the duration d expressed in whole milliseconds.
-public long durationMillis(Duration d) {
+public long durationMillis(const Duration d) {
     long ns_per_ms = 1000000
     return d.nsec / ns_per_ms
 }
 
 // durationMicros returns the duration d expressed in whole microseconds.
-public long durationMicros(Duration d) {
+public long durationMicros(const Duration d) {
     long ns_per_us = 1000
     return d.nsec / ns_per_us
 }
 
 // durationFormat formats a Duration as a human-readable string.
 // Examples: "1h30m05s", "500ms", "200us", "5ns", "0s".
-public string durationFormat(Duration d) {
+public string durationFormat(const Duration d) {
     string res = ""
     long ns = d.nsec
     if ns < 0 {

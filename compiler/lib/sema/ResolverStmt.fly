@@ -954,6 +954,7 @@ public class ResolverStmt {
         if re == null {
             return
         }
+        ResolverExpr.noteParamWrite(r, e)
         string why = deleteTargetProblem(re)
         // a const field named bare (`delete f` in a method) carries no flag of its
         // own: writesConst judges it like the assignment does

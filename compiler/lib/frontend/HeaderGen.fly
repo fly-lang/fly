@@ -1097,8 +1097,8 @@ public class HeaderGen {
     // noteName — a type name written in module `at`: when it means a non-public
     // type of the library that is not in `needed` yet, add it and queue its
     // declaration.
-    public static void noteName(const List<ASTModule> mods, const int at, const string name, List<string> needed,
-            List<int> workMods, List<ASTNode> workNodes) {
+    public static void noteName(const List<ASTModule> mods, const int at, const string name, const List<string> needed,
+            const List<int> workMods, const List<ASTNode> workNodes) {
         int home = HeaderGen.typeHome(mods, at, name)
         if home < 0 {
             return
@@ -1122,8 +1122,8 @@ public class HeaderGen {
     // is taken as named there. As in appendPrivateDeps, an unrelated identifier
     // of the same name declares a type nobody needed; a missing one would leave
     // the header unreadable.
-    public static void noteWords(const List<ASTModule> mods, const int at, const string text, List<string> needed,
-            List<int> workMods, List<ASTNode> workNodes) {
+    public static void noteWords(const List<ASTModule> mods, const int at, const string text, const List<string> needed,
+            const List<int> workMods, const List<ASTNode> workNodes) {
         if str.isEmpty(text) {
             return
         }
