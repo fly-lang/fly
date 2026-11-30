@@ -24,21 +24,21 @@ Set-Location (Resolve-Path (Join-Path $PSScriptRoot '..\..'))
 $SEL = if ($args.Count -gt 0 -and $args[0]) { $args[0] } elseif ($env:FLY_TEST_SUITE) { $env:FLY_TEST_SUITE } else { '' }
 
 $STAGE = if ($env:STAGE) { $env:STAGE } else { '2' }
-$FLY = if ($env:FLY) { $env:FLY } else { "build/stage$STAGE/bin/fly.exe" }
+$FLY = if ($env:FLY) { $env:FLY } else { ".fly/bootstrap/stage$STAGE/bin/fly.exe" }
 if (-not (Test-Path $FLY -PathType Leaf)) { Write-Host "error: compiler '$FLY' not found."; exit 1 }
 $FLY = (Resolve-Path $FLY).Path
 # The compiler's front end as a library, built by the stage (build_stage2).
-$CLIB = "build/stage$STAGE/lib/compiler"
+$CLIB = ".fly/bootstrap/stage$STAGE/lib/compiler"
 if (-not (Test-Path "$CLIB/fly_compiler_lib.lib" -PathType Leaf)) {
     Write-Host "error: $CLIB\fly_compiler_lib.lib missing - run ci\windows\stage$STAGE.ps1 first."; exit 1
 }
 
 # The compiler library reaches CodeGen, so the suite executables import
 # LLVM-C.dll; they run from $OUT, not next to it.
-$llvmBin = Join-Path (Get-Location) 'build\llvm\bin'
+$llvmBin = Join-Path (Get-Location) '.fly\bootstrap\llvm\bin'
 if (Test-Path (Join-Path $llvmBin 'LLVM-C.dll')) { $env:PATH = "$llvmBin;$env:PATH" }
 
-$OUT = 'build/test'
+$OUT = '.fly/bootstrap/test'
 $STD = 'std/lib'
 New-Item -ItemType Directory -Force $OUT | Out-Null
 

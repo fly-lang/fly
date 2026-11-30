@@ -30,7 +30,7 @@
 #   program must find, through the header alone, each function the library
 #   defines (two overloads on two classes of one short name, fly-lang/fly#288).
 #
-# ci/abi_probes/<name>/  lib/ by build/stage0 (the seed, the previous release):
+# ci/abi_probes/<name>/  lib/ by .fly/bootstrap/stage0 (the seed, the previous release):
 #   the calling convention across releases. SUSPENDED on this series
 #   (SEED_NAMES_AGREE): from 0.16 a parameter of class, struct or enum type is
 #   spelled with its namespace in a symbol (`_C9probe.Rec`, fly-lang/fly#288;
@@ -47,13 +47,13 @@ cd "$(dirname "$0")/../.."
 SEED_NAMES_AGREE=0
 
 STAGE="${STAGE:-2}"
-FLY="${FLY:-build/stage$STAGE/bin/fly}"
+FLY="${FLY:-.fly/bootstrap/stage$STAGE/bin/fly}"
 [ -x "$FLY" ] || { echo "error: compiler '$FLY' not found."; exit 1; }
 FLY="$(cd "$(dirname "$FLY")" && pwd)/$(basename "$FLY")"
 
 # The seed. Deliberately NOT overridable by $FLY - the point of its probes is
 # that the two sides are DIFFERENT compilers.
-SEED='build/stage0/bin/fly'
+SEED='.fly/bootstrap/stage0/bin/fly'
 if [ "$SEED_NAMES_AGREE" -eq 1 ]; then
     [ -x "$SEED" ] || { echo "error: seed compiler '$SEED' not found - run ci/linux/stage0.sh first."; exit 1; }
     SEED="$(cd "$(dirname "$SEED")" && pwd)/$(basename "$SEED")"
@@ -63,7 +63,7 @@ fi
 # to the compiler under test (its LLVM and lldb libraries are not linked).
 STDLIB="$(dirname "$(dirname "$FLY")")/lib"
 
-OUT='build/test/abi'
+OUT='.fly/bootstrap/test/abi'
 mkdir -p "$OUT"
 
 failed=0

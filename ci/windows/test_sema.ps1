@@ -34,11 +34,11 @@ Set-Location (Resolve-Path (Join-Path $PSScriptRoot '..\..'))
 
 $STAGE = if ($env:STAGE) { $env:STAGE } else { '2' }
 $env:STAGE = $STAGE
-$FLY = if ($env:FLY) { $env:FLY } else { "build/stage$STAGE/bin/fly.exe" }
+$FLY = if ($env:FLY) { $env:FLY } else { ".fly/bootstrap/stage$STAGE/bin/fly.exe" }
 if (-not (Test-Path $FLY -PathType Leaf)) { Write-Host "error: compiler '$FLY' not found."; exit 1 }
 $FLY = (Resolve-Path $FLY).Path
 
-$OUT = 'build/test/sema'
+$OUT = '.fly/bootstrap/test/sema'
 New-Item -ItemType Directory -Force $OUT | Out-Null
 $failed = 0
 $count = 0
@@ -66,7 +66,7 @@ foreach ($probe in Get-ChildItem 'ci/sema_probes/reject' -Directory | Sort-Objec
 }
 
 # -- seed verdicts ------------------------------------------------------------
-# The same reject probes, judged by the SEED (build\stage0). The seed compiles
+# The same reject probes, judged by the SEED (.fly\bootstrap\stage0). The seed compiles
 # the whole tree at stage 1, so what it accepts and refuses is part of the
 # language's effective definition - and every difference from the self-host must
 # be a recorded decision, not an accident. A probe the seed is known to accept
@@ -79,8 +79,8 @@ foreach ($probe in Get-ChildItem 'ci/sema_probes/reject' -Directory | Sort-Objec
 # protected_* and private_static*/private_super: protected and private on every
 # member path; const_static*, const_field_{bare,init,other,super,delete}: a const
 # field written outside the one constructor write it allows).
-$SEED = 'build/stage0/bin/fly.exe'
-$SEEDLIB = 'build/stage1/lib'
+$SEED = '.fly/bootstrap/stage0/bin/fly.exe'
+$SEEDLIB = '.fly/bootstrap/stage1/lib'
 if ((Test-Path $SEED -PathType Leaf) -and (Test-Path $SEEDLIB)) {
     $SEED = (Resolve-Path $SEED).Path
     $SEEDLIB = (Resolve-Path $SEEDLIB).Path
@@ -102,7 +102,7 @@ if ((Test-Path $SEED -PathType Leaf) -and (Test-Path $SEEDLIB)) {
         }
     }
 } else {
-    Write-Host "  skip  seed verdicts - build\stage0 or build\stage1\lib not present"
+    Write-Host "  skip  seed verdicts - .fly\bootstrap\stage0 or .fly\bootstrap\stage1\lib not present"
 }
 
 foreach ($probe in Get-ChildItem 'ci/sema_probes/accept' -Directory | Sort-Object Name) {

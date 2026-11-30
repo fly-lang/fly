@@ -9,7 +9,7 @@ import fly.meta.*
 //
 // Built after the root, into the same output directory, from this directory:
 //
-//     fly build --profile dist --out-dir <root>/build/stage2
+//     fly build --profile dist --out-dir <root>/.fly/bootstrap/stage2
 //
 // which is what ci/*/build_stage2 runs (`@out` below is that directory). The
 // suites of test/ are run by ci/*/test_tools.
@@ -50,6 +50,6 @@ class Manifest : fly.meta.Manifest {
     Target[] targets = {
         { name = "fly-lsp", dir = "bin", srcDirs = { "lib" }, entry = "lib/FlyLsp.fly",
           libDirs = { "@out/lib", "@out/lib/compiler" }, rpaths = { "$ORIGIN/../lib" },
-          flags = { "--runtime-lib-dir", "@out/lib", "--llvm-lib-dir", "../../build/llvm/lib" } }
+          flags = { "--runtime-lib-dir", "@out/lib", "--llvm-lib-dir", "../../.fly/bootstrap/llvm/lib" } }
     }
 }

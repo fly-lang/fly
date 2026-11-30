@@ -536,7 +536,7 @@ public class ToolChain {
         // LLVM lib dir, so programs using the LLVM C-API (the compiler's own
         // CodeGen/Target test suites reference `libLLVM-20.so` → `-lLLVM-20`)
         // link. With the fork LLVM there is no apt/system libLLVM anywhere:
-        // it lives next to fly (release bundle) or in build/llvm/lib (dev) —
+        // it lives next to fly (release bundle) or in .fly/bootstrap/llvm/lib (dev) —
         // same probe as LinkWindowsGNU. Skipped if absent: ordinary user
         // programs don't reference LLVM.
         string llvmLibDir = this.getLLVMLibDir()
@@ -645,7 +645,7 @@ public class ToolChain {
         this.addLibDirs(h, "-L")
         // LLVM lib dir, so programs using the LLVM C-API (the compiler's own
         // CodeGen/Target test suites, `-lLLVM-20`) link: next to fly (release
-        // bundle) or build/llvm/lib (dev), as in LinkLinux. Skipped if absent.
+        // bundle) or .fly/bootstrap/llvm/lib (dev), as in LinkLinux. Skipped if absent.
         string llvmLibDir = this.getLLVMLibDir()
         if str.isEmpty(llvmLibDir) == false {
             proc.argsAdd(h, str.concat("-L", llvmLibDir))
@@ -814,7 +814,7 @@ public class ToolChain {
         // CodeGen/Target test suites reference `libLLVM-20.so` → `-lLLVM-20`) link.
         // Windows has no system LLVM (on Linux `-lLLVM-20` resolves from the
         // apt-installed system libdir enumerated by CreatePathList); here it lives
-        // next to fly.exe (release) or in build/llvm/lib (dev). Skipped if absent —
+        // next to fly.exe (release) or in .fly/bootstrap/llvm/lib (dev). Skipped if absent —
         // ordinary user programs don't reference LLVM.
         string llvmLibDir = this.getLLVMLibDir()
         if str.isEmpty(llvmLibDir) == false {
@@ -901,7 +901,7 @@ public class ToolChain {
 
     // getMingwSysrootDir — locate the bundled mingw/UCRT sysroot: the --mingw-sysroot
     // override, else <exe_dir>/mingw (release layout), else <exe_dir>/../../mingw (dev
-    // build: build/stage$STAGE/bin → build/mingw). "" if none found. The compiler is
+    // build: .fly/bootstrap/stage$STAGE/bin → .fly/bootstrap/mingw). "" if none found. The compiler is
     // driven only by CLI flags — no env var here; the ci scripts pass the flag.
     public string getMingwSysrootDir() {
         string ovr = this.codeGenOpts.getMingwSysrootDir()
@@ -941,8 +941,8 @@ public class ToolChain {
 
     // builtinsCandidates — where libclang_rt.builtins.a may sit relative to the fly
     // binary's dir, ";"-separated in probe order: the bundle's
-    // <exe>/../lib/clang/<major>/lib/<triple>/ (a release, and build/stage<N>), then
-    // the fork LLVM's tree for a dev build (build/stage<N>/bin → build/llvm). Pure,
+    // <exe>/../lib/clang/<major>/lib/<triple>/ (a release, and .fly/bootstrap/stage<N>), then
+    // the fork LLVM's tree for a dev build (.fly/bootstrap/stage<N>/bin → .fly/bootstrap/llvm). Pure,
     // so ToolChainSuite can pin the order without touching the filesystem.
     public string builtinsCandidates(const string exeDir, const string major, const string triple) {
         string rel = path.join(path.join(path.join(path.join("lib", "clang"), major), "lib"), triple)
@@ -959,7 +959,7 @@ public class ToolChain {
     // programs) resolves on Windows, where there is no system LLVM. Probe
     // order: the --llvm-lib-dir override, then
     // <exe_dir>/llvm/lib (release bundle), <exe_dir>/../llvm/lib, and
-    // <exe_dir>/../../llvm/lib (dev: build/stage$STAGE/bin → build/llvm/lib).
+    // <exe_dir>/../../llvm/lib (dev: .fly/bootstrap/stage$STAGE/bin → .fly/bootstrap/llvm/lib).
     // "" if none found (ordinary programs don't need LLVM).
     public string getLLVMLibDir() {
         string ovr = this.codeGenOpts.getLlvmLibDir()
@@ -1490,9 +1490,9 @@ public class ToolChain {
 
         // 0) next to the fly binary — the release bundle ships the archive as
         //    <exe>/../lib/clang/<major>/lib/<triple>/, and a dev build finds the
-        //    fork LLVM's copy under build/llvm. Before these, a Linux user needed
+        //    fork LLVM's copy under .fly/bootstrap/llvm. Before these, a Linux user needed
         //    a system LLVM 20 to link anything, and the bootstrap made one with
-        //    `sudo ln -s build/llvm /usr/lib/llvm-20`.
+        //    `sudo ln -s .fly/bootstrap/llvm /usr/lib/llvm-20`.
         string exe = env.exePath()
         if str.isEmpty(exe) == false {
             string rest = this.builtinsCandidates(path.dirname(exe), major, tripleDir)

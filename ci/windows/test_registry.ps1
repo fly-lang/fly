@@ -23,7 +23,7 @@ $ErrorActionPreference = 'Stop'
 Set-Location (Resolve-Path (Join-Path $PSScriptRoot '..\..'))
 
 $STAGE = if ($env:STAGE) { $env:STAGE } else { '2' }
-$EXE = "build/stage$STAGE/bin/fly-registry.exe"
+$EXE = ".fly/bootstrap/stage$STAGE/bin/fly-registry.exe"
 if (-not (Test-Path $EXE)) { Write-Host "error: '$EXE' not found - run ci/windows/stage2.ps1 first."; exit 1 }
 $EXE = (Resolve-Path $EXE).Path
 
@@ -31,7 +31,7 @@ $FIX = 'std/test/fixtures/regpkg.tar.gz'
 if (-not (Test-Path $FIX)) { Write-Host "error: fixture '$FIX' not found."; exit 1 }
 $tarball = [System.IO.File]::ReadAllBytes((Resolve-Path $FIX).Path)
 
-$D = "build/stage$STAGE/registry_test"
+$D = ".fly/bootstrap/stage$STAGE/registry_test"
 Remove-Item $D -Recurse -Force -ErrorAction SilentlyContinue
 New-Item -ItemType Directory -Force $D | Out-Null
 $STORAGE = (Resolve-Path $D).Path

@@ -28,11 +28,11 @@ cd "$(dirname "$0")/../.."
 
 STAGE="${STAGE:-2}"
 export STAGE
-FLY="${FLY:-build/stage$STAGE/bin/fly}"
+FLY="${FLY:-.fly/bootstrap/stage$STAGE/bin/fly}"
 [ -x "$FLY" ] || { echo "error: compiler '$FLY' not found."; exit 1; }
 FLY="$(cd "$(dirname "$FLY")" && pwd)/$(basename "$FLY")"
 
-OUT=build/test/heap
+OUT=.fly/bootstrap/test/heap
 mkdir -p "$OUT"
 failed=0
 count=0

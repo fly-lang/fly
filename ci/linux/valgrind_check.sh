@@ -15,7 +15,7 @@
 # resolveSourceDeps string double-free), so Valgrind wraps the fly COMPILE.
 #
 # Runnable locally (./ci/linux/valgrind_check.sh) and from build-linux.yml.
-# Env: FLY=<compiler> (default build/stage1/bin/fly); VG_SUITES="a.fly b.fly …"
+# Env: FLY=<compiler> (default .fly/bootstrap/stage1/bin/fly); VG_SUITES="a.fly b.fly …"
 #      to scope it; VG_LIMIT=N to cap how many suites run (0 = all).
 # Exit: 0 = clean, 1 = at least one suite tripped memcheck. NOTE: a full sweep
 #       under Valgrind is slow (the compiler runs libLLVM) — expect minutes.
@@ -23,7 +23,7 @@
 set -uo pipefail
 cd "$(dirname "$0")/../.."
 
-FLY="${FLY:-build/stage1/bin/fly}"
+FLY="${FLY:-.fly/bootstrap/stage1/bin/fly}"
 if [ ! -x "$FLY" ]; then
     echo "error: '$FLY' not found — run ci/linux/stage1.sh first" >&2
     echo "       (FLY_DEBUG_SYMBOLS=1 in the build gives source-line frames)." >&2
@@ -34,7 +34,7 @@ if ! command -v valgrind >/dev/null 2>&1; then
     exit 1
 fi
 
-OUT=build/vgcheck; mkdir -p "$OUT"
+OUT=.fly/bootstrap/vgcheck; mkdir -p "$OUT"
 STD=std/lib
 LIMIT="${VG_LIMIT:-0}"
 

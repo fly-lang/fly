@@ -39,12 +39,12 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      # The fork LLVM for macOS arm64 (build/llvm). Same rule as Linux: bump the
+      # The fork LLVM for macOS arm64 (.fly/bootstrap/llvm). Same rule as Linux: bump the
       # -vN suffix whenever stage0.sh extracts a different file set.
       - name: Cache fork LLVM
         uses: actions/cache@v4
         with:
-          path: build/llvm
+          path: .fly/bootstrap/llvm
           key: fly-llvm-20.1.8-macos-arm64-v1
 
       - name: Stage 0 (bootstrap fly + fork LLVM)
@@ -93,10 +93,10 @@ jobs:
       - name: Check the bundle is self-contained
         run: |
           bad=""
-          for f in build/stage2/bin/* build/stage2/lib/*.dylib; do
+          for f in .fly/bootstrap/stage2/bin/* .fly/bootstrap/stage2/lib/*.dylib; do
             [ -f "$f" ] || continue
             file "$f" | grep -q Mach-O || continue
-            deps=$(otool -L "$f" | tail -n +2 | grep -E '/opt/homebrew|/usr/local|/Users/|build/llvm' || true)
+            deps=$(otool -L "$f" | tail -n +2 | grep -E '/opt/homebrew|/usr/local|/Users/|.fly/bootstrap/llvm' || true)
             [ -n "$deps" ] && bad="$bad$f:\n$deps\n"
           done
           if [ -n "$bad" ]; then printf "non-portable dependencies:\n$bad"; exit 1; fi
@@ -110,12 +110,15 @@ jobs:
 
       - uses: actions/upload-artifact@v4
         with:
+          # the outputs live below .fly/, a hidden directory, which upload-artifact
+          # leaves out unless told (fly-lang/fly#303)
+          include-hidden-files: true
           name: ${{ steps.artifact.outputs.artifact_name }}
           # lib/compiler (the compiler as a library, for the tools) is left out:
           # a release does not ship it.
           path: |
-            build/stage2/bin
-            build/stage2/lib
-            !build/stage2/lib/compiler
+            .fly/bootstrap/stage2/bin
+            .fly/bootstrap/stage2/lib
+            !.fly/bootstrap/stage2/lib/compiler
           if-no-files-found: error
           overwrite: true

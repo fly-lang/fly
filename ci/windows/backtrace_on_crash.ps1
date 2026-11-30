@@ -7,7 +7,7 @@
 #
 # Usage (from ci/windows or the repo root):
 #   pwsh ci/windows/backtrace_on_crash.ps1 <target.exe> [args...]
-#   $env:CRASH_EXE = 'build/test/SomeSuite.exe'; pwsh ci/windows/backtrace_on_crash.ps1
+#   $env:CRASH_EXE = '.fly/bootstrap/test/SomeSuite.exe'; pwsh ci/windows/backtrace_on_crash.ps1
 # With no target it prints usage and exits 0 (it is a diagnostic on an
 # already-failed step, so it never fails the build).
 #
@@ -53,10 +53,10 @@ $IMG = Split-Path $TARGET -Leaf                              # 'foo.exe' - the i
 $MODNAME = [IO.Path]::GetFileNameWithoutExtension($TARGET)   # 'foo' - the module prefix cdb prints on frames
 
 # A fly-compiled target loads LLVM-C.dll (pulled via fly.compiler.*). Put
-# build/llvm/bin on PATH so both it and cdb launching the target find the DLL
+# .fly/bootstrap/llvm/bin on PATH so both it and cdb launching the target find the DLL
 # (else Windows pops a STATUS_DLL_NOT_FOUND dialog and the run hangs). Mirrors
 # test_compiler.ps1.
-$llvmBin = Join-Path (Get-Location) 'build\llvm\bin'
+$llvmBin = Join-Path (Get-Location) '.fly\bootstrap\llvm\bin'
 if (Test-Path (Join-Path $llvmBin 'LLVM-C.dll')) { $env:PATH = "$llvmBin;$env:PATH" }
 
 function Find-Tool($name, $extraPaths) {
@@ -151,7 +151,7 @@ function Symbolize-Stack($lines) {
     }
 }
 
-$LOG = 'build/crashdumps'; New-Item -ItemType Directory -Force $LOG | Out-Null
+$LOG = '.fly/bootstrap/crashdumps'; New-Item -ItemType Directory -Force $LOG | Out-Null
 
 # cdb command + flags depend on the mode:
 #  * PageHeap: the fault is a noncontinuable Application-Verifier STOP (int 3).

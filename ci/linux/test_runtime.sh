@@ -16,8 +16,8 @@ set -uo pipefail
 cd "$(dirname "$0")/../.."
 . ci/linux/platform.sh
 
-# Scratch for per-test binaries/logs; under build/ but outside the stage dirs.
-OUT=build/test
+# Scratch for per-test binaries/logs; under .fly/bootstrap/ but outside the stage dirs.
+OUT=.fly/bootstrap/test
 STD=std/lib
 mkdir -p "$OUT"
 
@@ -26,7 +26,7 @@ mkdir -p "$OUT"
 # (argv[0]), so the value is resolved to an absolute path here (a slash-less
 # override is resolved through PATH).
 # -- Stage plumbing: WHICH compiler runs the tests. ----------------------------
-# STAGE=N runs the suites with build/stageN's own compiler — each stage tests the
+# STAGE=N runs the suites with .fly/bootstrap/stageN's own compiler — each stage tests the
 # compiler it just produced, so every step of the bootstrap is covered:
 #   STAGE=0  GONE. The seed had a CLI test runner (--test/--suite) that the
 #            reference dropped in 0.13.15, so no stage runs the suites with it;
@@ -40,18 +40,18 @@ mkdir -p "$OUT"
 # results while the stage2 binary is still miscompiled. $FLY overrides all.
 STAGE="${STAGE:-2}"
 STAGE_PREV="stage$STAGE"
-STAGE_FLY="build/$STAGE_PREV/bin/fly"
+STAGE_FLY=".fly/bootstrap/$STAGE_PREV/bin/fly"
 FLY="${FLY:-$STAGE_FLY}"
 
 # Both stages link the SAME fork LLVM, so a difference between the runs is never
 # the LLVM underneath. stage0.sh exports LIBRARY_PATH through $GITHUB_ENV in CI; a
 # local shell that did not source it still needs the dir, or `-lLLVM-20` fails.
-if [ -d build/llvm/lib ]; then
+if [ -d .fly/bootstrap/llvm/lib ]; then
     case ":${LIBRARY_PATH:-}:" in
-        *":$PWD/build/llvm/lib:"*) ;;
-        *) export LIBRARY_PATH="$PWD/build/llvm/lib:${LIBRARY_PATH:-}" ;;
+        *":$PWD/.fly/bootstrap/llvm/lib:"*) ;;
+        *) export LIBRARY_PATH="$PWD/.fly/bootstrap/llvm/lib:${LIBRARY_PATH:-}" ;;
     esac
-    prepend_loader_path "$PWD/build/llvm/lib"
+    prepend_loader_path "$PWD/.fly/bootstrap/llvm/lib"
 fi
 case "$FLY" in
     /*) ;;                    # absolute — keep as given

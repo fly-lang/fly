@@ -23,12 +23,12 @@ $ErrorActionPreference = 'Continue'
 $PSNativeCommandUseErrorActionPreference = $false
 Set-Location (Resolve-Path (Join-Path $PSScriptRoot '..\..'))
 
-$OUT = "build/test"
+$OUT = ".fly/bootstrap/test"
 $STD = "std/lib"
 New-Item -ItemType Directory -Force $OUT | Out-Null
 
 # -- Stage plumbing: WHICH compiler runs the tests. ----------------------------
-# STAGE=N runs the suites with build\stageN's own compiler — each stage tests the
+# STAGE=N runs the suites with .fly\bootstrap\stageN's own compiler — each stage tests the
 # compiler it just produced, so every step of the bootstrap is covered:
 #   STAGE=0  GONE. The seed had a CLI test runner (--test/--suite) that the
 #            reference dropped in 0.13.15, so no stage runs the suites with it;
@@ -42,21 +42,21 @@ New-Item -ItemType Directory -Force $OUT | Out-Null
 # results while the stage2 binary is still miscompiled. $env:FLY overrides all.
 $STAGE = if ($env:STAGE) { $env:STAGE } else { '2' }
 $STAGE_PREV = "stage$STAGE"
-$STAGE_FLY  = "build/$STAGE_PREV/bin/fly.exe"
+$STAGE_FLY  = ".fly/bootstrap/$STAGE_PREV/bin/fly.exe"
 $FLY = if ($env:FLY) { $env:FLY } else { $STAGE_FLY }
 
 # Both stages link the SAME fork LLVM, so a difference between the runs is never
 # the LLVM underneath. stage0.ps1 exports LIB through $GITHUB_ENV in CI; a local
 # shell that did not dot-source it still needs the dir on LIB, or lld-link fails
 # with "could not open 'LLVM-20.lib'".
-$llvmLib = Join-Path (Get-Location) 'build\llvm\lib'
+$llvmLib = Join-Path (Get-Location) '.fly\bootstrap\llvm\lib'
 if (Test-Path $llvmLib) {
     if ($env:LIB -notlike "*$llvmLib*") { $env:LIB = "$llvmLib;$env:LIB" }
 }
 # Also put the LLVM bin dir on PATH: the self-host fly.exe loads LLVM-C.dll (and
 # its siblings) at RUNTIME from there, and the fork ld.lld lives there too. Without
 # it a fresh shell gets 0xC0000135 (DLL not found) or "linker not found".
-$llvmBin = Join-Path (Get-Location) 'build\llvm\bin'
+$llvmBin = Join-Path (Get-Location) '.fly\bootstrap\llvm\bin'
 if (Test-Path $llvmBin) {
     if ($env:PATH -notlike "*$llvmBin*") { $env:PATH = "$llvmBin;$env:PATH" }
 }
@@ -89,9 +89,9 @@ $flyLibDir = Join-Path (Split-Path -Parent $FLY) '..\lib'
 $extras = @(
     (Join-Path $flyLibDir 'fly_tls_stub.lib'),
     (Join-Path $flyLibDir 'fly_tls_stub.a'),
-    'build\mingw\builtins\libclang_rt.builtins-x86_64.a',
-    'build\mingw\lib\libws2_32.a',
-    'build\mingw\lib\libwinhttp.a'
+    '.fly\bootstrap\mingw\builtins\libclang_rt.builtins-x86_64.a',
+    '.fly\bootstrap\mingw\lib\libws2_32.a',
+    '.fly\bootstrap\mingw\lib\libwinhttp.a'
 )
 $extrasDir = "$OUT/_seed_link"
 foreach ($f in $extras) {

@@ -107,20 +107,20 @@ suite BuilderSuite {
             // CI runs these suites at every stage: prefer stage2, then stage1 (STAGE=1
             // runs BEFORE stage2.ps1), then the stage0 seed (STAGE=0 runs BEFORE
             // stage1.ps1, when only the downloaded bootstrap exists).
-            string bin = str.concat(repo, "/build/stage2/bin")
+            string bin = str.concat(repo, "/.fly/bootstrap/stage2/bin")
             bool have = fs.exists(str.concat(bin, "/fly"))
             if have == false {
                 have = fs.exists(str.concat(bin, "/fly.exe"))
             }
             if have == false {
-                bin = str.concat(repo, "/build/stage1/bin")
+                bin = str.concat(repo, "/.fly/bootstrap/stage1/bin")
                 have = fs.exists(str.concat(bin, "/fly"))
                 if have == false {
                     have = fs.exists(str.concat(bin, "/fly.exe"))
                 }
             }
             if have == false {
-                bin = str.concat(repo, "/build/stage0/bin")
+                bin = str.concat(repo, "/.fly/bootstrap/stage0/bin")
             }
             env.set("FLYLANG_BIN", bin)
 
@@ -197,20 +197,20 @@ suite BuilderSuite {
     void incrementalTest() {
         case "fingerprint cache: skip when fresh, rebuild on edit, --force": {
             string repo = env.cwdGet()
-            string bin = str.concat(repo, "/build/stage2/bin")
+            string bin = str.concat(repo, "/.fly/bootstrap/stage2/bin")
             bool have = fs.exists(str.concat(bin, "/fly"))
             if have == false {
                 have = fs.exists(str.concat(bin, "/fly.exe"))
             }
             if have == false {
-                bin = str.concat(repo, "/build/stage1/bin")
+                bin = str.concat(repo, "/.fly/bootstrap/stage1/bin")
                 have = fs.exists(str.concat(bin, "/fly"))
                 if have == false {
                     have = fs.exists(str.concat(bin, "/fly.exe"))
                 }
             }
             if have == false {
-                bin = str.concat(repo, "/build/stage0/bin")
+                bin = str.concat(repo, "/.fly/bootstrap/stage0/bin")
             }
             env.set("FLYLANG_BIN", bin)
 
@@ -384,7 +384,7 @@ suite BuilderSuite {
             Manifest m = new Manifest()
             Builder b = new unique Builder(m, "debug", false)
             Target c = new Target("bundle", "bundle", "", "")
-            c.getCopy().add("build/llvm/bin/ld.lld")
+            c.getCopy().add(".fly/bootstrap/llvm/bin/ld.lld")
             assert.assertTrue(b.copyOnly(c), 544)
             Target withSrc = new Target("tool", "tool", "", "")
             withSrc.getSrcDirs().add("tools/x")
@@ -548,13 +548,13 @@ suite BuilderSuite {
         }
         case "two suites of one file name in two directories: both built, both up to date": {
             string repo = env.cwdGet()
-            string bin = str.concat(repo, "/build/stage2/bin")
+            string bin = str.concat(repo, "/.fly/bootstrap/stage2/bin")
             bool have = fs.exists(str.concat(bin, "/fly"))
             if have == false {
                 have = fs.exists(str.concat(bin, "/fly.exe"))
             }
             if have == false {
-                bin = str.concat(repo, "/build/stage1/bin")
+                bin = str.concat(repo, "/.fly/bootstrap/stage1/bin")
             }
             env.set("FLYLANG_BIN", bin)
 
@@ -616,13 +616,13 @@ suite BuilderSuite {
     void suiteAloneTest() {
         case "a suite next to the manifest and two same-named suites below: all pass, each alone": {
             string repo = env.cwdGet()
-            string bin = str.concat(repo, "/build/stage2/bin")
+            string bin = str.concat(repo, "/.fly/bootstrap/stage2/bin")
             bool have = fs.exists(str.concat(bin, "/fly"))
             if have == false {
                 have = fs.exists(str.concat(bin, "/fly.exe"))
             }
             if have == false {
-                bin = str.concat(repo, "/build/stage1/bin")
+                bin = str.concat(repo, "/.fly/bootstrap/stage1/bin")
             }
             env.set("FLYLANG_BIN", bin)
 

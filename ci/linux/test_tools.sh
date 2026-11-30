@@ -14,16 +14,16 @@ cd "$(dirname "$0")/../.."
 
 SEL="${1:-${FLY_TEST_SUITE:-}}"
 STAGE="${STAGE:-2}"
-FLY="${FLY:-build/stage$STAGE/bin/fly}"
+FLY="${FLY:-.fly/bootstrap/stage$STAGE/bin/fly}"
 [ -x "$FLY" ] || { echo "error: compiler '$FLY' not found."; exit 1; }
 FLY="$(cd "$(dirname "$FLY")" && pwd)/$(basename "$FLY")"
 # The compiler's front end as a library, built by the stage (build_stage2): the
 # LSP suites link it as fly-lsp does, and name LLVM for it (fly-lang/fly#296).
 # The tools are packages of their own; each suite is built from its tool's directory.
-CLIB="build/stage$STAGE/lib/compiler"
+CLIB=".fly/bootstrap/stage$STAGE/lib/compiler"
 [ -f "$CLIB/fly_compiler_lib.a" ] || { echo "error: $CLIB/fly_compiler_lib.a missing — run ci/linux/stage$STAGE.sh first."; exit 1; }
 
-OUT="build/test"
+OUT=".fly/bootstrap/test"
 STD="std/lib"
 mkdir -p "$OUT"
 

@@ -20,7 +20,7 @@
 #   * bundle build (lldb.exe next to fly.exe) - the SHIPPED layout. With
 #     FLY_BUNDLE_LLVM=1 a missing lldb.exe is a FAILURE: the artifact would be
 #     incomplete. This is what CI runs.
-#   * plain dev build - the debugger stage0 provisions into build\llvm\bin, the
+#   * plain dev build - the debugger stage0 provisions into .fly\bootstrap\llvm\bin, the
 #     very files the bundle copies. This used to SKIP, which meant a dev
 #     build never exercised the DWARF round-trip at all.
 #     Only the shipped LAYOUT is left untested here, and only CI can test it.
@@ -34,15 +34,15 @@ Set-Location (Resolve-Path (Join-Path $PSScriptRoot '..\..'))
 $STAGE = if ($env:STAGE) { $env:STAGE } else { '2' }
 # $BIN is the directory holding the debugger under test - lldb.exe AND
 # lldb-dap.exe (check 3) - so the two always come from the same layout.
-$BIN = "build/stage$STAGE/bin"
+$BIN = ".fly/bootstrap/stage$STAGE/bin"
 $DBG = "$BIN/lldb.exe"
-$FLY = "build/stage$STAGE/bin/fly.exe"
+$FLY = ".fly/bootstrap/stage$STAGE/bin/fly.exe"
 
 if (-not (Test-Path $DBG -PathType Leaf)) {
     if ($env:FLY_BUNDLE_LLVM -eq '1') {
         Write-Host "error: $DBG missing but FLY_BUNDLE_LLVM=1 - the bundle is incomplete."; exit 1
     }
-    $llvmBin = 'build/llvm/bin'
+    $llvmBin = '.fly/bootstrap/llvm/bin'
     if (-not (Test-Path "$llvmBin/lldb.exe" -PathType Leaf)) {
         Write-Host "test_dbg: skipped (no lldb next to fly.exe nor in $llvmBin - run ci\windows\stage0.ps1)"; exit 0
     }
@@ -54,7 +54,7 @@ if (-not (Test-Path $FLY -PathType Leaf)) {
     Write-Host "error: '$FLY' not found - build stage $STAGE first."; exit 1
 }
 
-$OUT = 'build/test/dbg'
+$OUT = '.fly/bootstrap/test/dbg'
 New-Item -ItemType Directory -Force $OUT | Out-Null
 
 # -- 1. version -----------------------------------------------------------------

@@ -29,14 +29,14 @@ Set-Location (Resolve-Path (Join-Path $PSScriptRoot '..\..'))
 
 $STAGE = if ($env:STAGE) { $env:STAGE } else { '2' }
 $env:STAGE = $STAGE
-$FLY = if ($env:FLY) { $env:FLY } else { "build/stage$STAGE/bin/fly.exe" }
+$FLY = if ($env:FLY) { $env:FLY } else { ".fly/bootstrap/stage$STAGE/bin/fly.exe" }
 if (-not (Test-Path $FLY -PathType Leaf)) { Write-Host "error: compiler '$FLY' not found."; exit 1 }
 $FLY = (Resolve-Path $FLY).Path
-# The compiler loads LLVM-C.dll at run time and reaches ld.lld from build\llvm\bin.
-$llvmBin = Join-Path (Get-Location) 'build\llvm\bin'
+# The compiler loads LLVM-C.dll at run time and reaches ld.lld from .fly\bootstrap\llvm\bin.
+$llvmBin = Join-Path (Get-Location) '.fly\bootstrap\llvm\bin'
 if ((Test-Path $llvmBin) -and ($env:PATH -notlike "*$llvmBin*")) { $env:PATH = "$llvmBin;$env:PATH" }
 
-$OUT = 'build/test/heap'
+$OUT = '.fly/bootstrap/test/heap'
 New-Item -ItemType Directory -Force $OUT | Out-Null
 
 # norm - a file's text with CR dropped and the trailing newlines trimmed

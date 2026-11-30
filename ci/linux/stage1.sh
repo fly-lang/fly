@@ -2,27 +2,27 @@
 # ─────────────────────────────────────────────────────────────────────────────
 # stage1.sh — stage 1 of the Rust-style staged bootstrap (Linux and macOS):
 #
-#   stage0  the downloaded seed + its precompiled lib (build/stage0, set up by
+#   stage0  the downloaded seed + its precompiled lib (.fly/bootstrap/stage0, set up by
 #           stage0.sh — which also fetches LLVM). From 0.16 the seed is the
 #           0.15.2 self-host release, the first one that can build Fly with
 #           `fly build`.
 #   stage1  THIS SCRIPT: the seed runs `fly build` on the root Manifest.fly —
 #           runtime, TLS archives, std, compiler, one target at a time — and
-#           the results are laid out in build/stage1. THEN the suites run with
-#           build/stage1/bin/fly, the compiler this stage just produced.
-#   stage2  stage2.sh: build/stage1/bin/fly rebuilds the shipped artifacts
-#           into build/stage2/ (the self-hosting fixpoint check).
+#           the results are laid out in .fly/bootstrap/stage1. THEN the suites run with
+#           .fly/bootstrap/stage1/bin/fly, the compiler this stage just produced.
+#   stage2  stage2.sh: .fly/bootstrap/stage1/bin/fly rebuilds the shipped artifacts
+#           into .fly/bootstrap/stage2/ (the self-hosting fixpoint check).
 #
 # `fly build` (0.16): up to 0.15 this stage drove the seed with one hand-written
 # `fly --lib` / `fly -c` per artifact and linked fly by hand (those scripts are
 # gone since 0.16). Now the Manifest describes the artifacts and
 # the seed's own Builder compiles and links them, the same way any Fly project
 # is built. Profile `stage1` (`stage1-debug` with FLY_DEBUG_SYMBOLS=1), output
-# build/stage1/work/target/<profile> (written `target/<profile>` below, relative
+# .fly/bootstrap/stage1/work/target/<profile> (written `target/<profile>` below, relative
 # to the working copy); see the profiles in Manifest.fly.
 #
 # One target per `fly build --target`, laid out after each: the seed runs from
-# the hardlink build/stage1/bin/fly0, so its <exe>/../lib is build/stage1/lib
+# the hardlink .fly/bootstrap/stage1/bin/fly0, so its <exe>/../lib is .fly/bootstrap/stage1/lib
 # (never the seed's own lib, whose std headers would clash with the in-tree
 # std), and every target finds there the headers of the ones before it —
 # the runtime's for TLS and std, the std headers for the compiler. `fly build`
@@ -32,7 +32,7 @@
 # The seed (0.15.2) knows neither `dir` nor `rpaths` and writes every target
 # flat into target/<profile>, but expands `@out/lib` — where the targets find
 # the libraries before them — to target/<profile>/lib: that directory is kept a
-# mirror of build/stage1/lib. The stage-1 fly honours `dir`, so the std it
+# mirror of .fly/bootstrap/stage1/lib. The stage-1 fly honours `dir`, so the std it
 # rebuilds lands in target/<profile>/lib.
 #
 # After the link, the std is built AGAIN by the fly just produced: the seed's
@@ -51,13 +51,13 @@ export STAGE=1
 . ci/linux/platform.sh
 
 STAGE1_TESTS="${FLY_STAGE1_TESTS:-1}"
-BIN=build/stage1/bin
-LIB=build/stage1/lib
+BIN=.fly/bootstrap/stage1/bin
+LIB=.fly/bootstrap/stage1/lib
 PROFILE=stage1; [ "${FLY_DEBUG_SYMBOLS:-0}" = "1" ] && PROFILE=stage1-debug
 # The seed's `fly build` (0.15.2) writes target/<profile> below the directory it
 # runs in, and has no --out-dir: it runs in a working copy of the sources under
-# build/, so building Fly writes nothing outside build/ (fly-lang/fly#247).
-WORK=build/stage1/work
+# .fly/bootstrap/, so building Fly writes nothing outside .fly/bootstrap/ (fly-lang/fly#247).
+WORK=.fly/bootstrap/stage1/work
 T="$WORK/target/$PROFILE"
 TLIB="$T/lib"
 AR="${AR:-ar}"
@@ -67,25 +67,25 @@ else
     OSKEY=linux
 fi
 
-[ -x build/stage0/bin/fly ] || { echo "error: stage0 compiler missing — run ci/linux/stage0.sh first." >&2; exit 1; }
-[ -f build/stage0/lib/llvm.fly.h ] || { echo "error: build/stage0/lib/llvm.fly.h missing — run stage0.sh first." >&2; exit 1; }
-rm -rf "$BIN" "$LIB" "$WORK" build/stage1/.fly build/stage1/.state
+[ -x .fly/bootstrap/stage0/bin/fly ] || { echo "error: stage0 compiler missing — run ci/linux/stage0.sh first." >&2; exit 1; }
+[ -f .fly/bootstrap/stage0/lib/llvm.fly.h ] || { echo "error: .fly/bootstrap/stage0/lib/llvm.fly.h missing — run stage0.sh first." >&2; exit 1; }
+rm -rf "$BIN" "$LIB" "$WORK" .fly/bootstrap/stage1/.fly .fly/bootstrap/stage1/.state
 mkdir -p "$BIN" "$LIB" "$WORK"
 # The working copy: the sources the root Manifest.fly names, copied (not linked:
-# a link into the tree from build/ would let a recursive delete of build/ reach
-# the sources), and the manifest, whose one path into build/ - the LLVM libraries
+# a link into the tree from .fly/bootstrap/ would let a recursive delete of .fly/bootstrap/ reach
+# the sources), and the manifest, whose one path into .fly/bootstrap/ - the LLVM libraries
 # the compiler links - is made absolute.
 cp -R compiler std runtime "$WORK/"
-LLVM_LIB="$(cd build/llvm/lib && pwd)"
-sed "s|\"--llvm-lib-dir\", \"build/llvm/lib\"|\"--llvm-lib-dir\", \"$LLVM_LIB\"|" Manifest.fly > "$WORK/Manifest.fly"
+LLVM_LIB="$(cd .fly/bootstrap/llvm/lib && pwd)"
+sed "s|\"--llvm-lib-dir\", \".fly/bootstrap/llvm/lib\"|\"--llvm-lib-dir\", \"$LLVM_LIB\"|" Manifest.fly > "$WORK/Manifest.fly"
 grep -q "\"--llvm-lib-dir\", \"$LLVM_LIB\"" "$WORK/Manifest.fly" \
     || { echo "error: the working Manifest.fly does not name $LLVM_LIB" >&2; exit 1; }
 mkdir -p "$TLIB"
 FLY0="$BIN/fly0"
-ln -f build/stage0/bin/fly "$FLY0" 2>/dev/null || cp -f build/stage0/bin/fly "$FLY0"
+ln -f .fly/bootstrap/stage0/bin/fly "$FLY0" 2>/dev/null || cp -f .fly/bootstrap/stage0/bin/fly "$FLY0"
 # The LLVM C API declarations every Fly compiler build needs.
-cp -f build/stage0/lib/llvm.fly.h "$LIB/llvm.fly.h"
-cp -f build/stage0/lib/llvm.fly.h "$TLIB/llvm.fly.h"
+cp -f .fly/bootstrap/stage0/lib/llvm.fly.h "$LIB/llvm.fly.h"
+cp -f .fly/bootstrap/stage0/lib/llvm.fly.h "$TLIB/llvm.fly.h"
 # Where the target just built left its output: flat for the seed, lib/ for the
 # stage-1 fly (switched before the rebuild below).
 SRC="$T"
@@ -100,7 +100,7 @@ fly_build() {
         || { echo "error: fly build --target $key failed" >&2; exit 1; }
 }
 
-# install_archive NAME — the built library NAME → build/stage1/lib/NAME (and the
+# install_archive NAME — the built library NAME → .fly/bootstrap/stage1/lib/NAME (and the
 # target/<profile>/lib mirror), as a real archive: the object `fly build`
 # writes under that name becomes its member.
 install_archive() {
@@ -110,11 +110,11 @@ install_archive() {
     if [ "$(head -c 7 "$src")" = '!<arch>' ]; then
         cp -f "$src" "$LIB/$1"
     else
-        local o="build/tmp_stage1/${1%.a}.o"
-        mkdir -p build/tmp_stage1
+        local o=".fly/bootstrap/tmp_stage1/${1%.a}.o"
+        mkdir -p .fly/bootstrap/tmp_stage1
         cp -f "$src" "$o"
         "$AR" rcs "$LIB/$1" "$o"
-        rm -rf build/tmp_stage1
+        rm -rf .fly/bootstrap/tmp_stage1
     fi
     cp -f "$LIB/$1" "$TLIB/$1"
 }
@@ -155,21 +155,21 @@ fly_build "$FLY0" fly
 [ -x "$T/fly" ] || { echo "error: $T/fly was not linked." >&2; exit 1; }
 cp -f "$T/fly" "$BIN/fly"
 # The `fly.meta.package` module the seed's Builder wrote for the compiler, where
-# stage 2 keeps its own (build/stage2/.state/gen/fly; the seed still writes .fly): test_compiler and test_tools
+# stage 2 keeps its own (.fly/bootstrap/stage2/.state/gen/fly; the seed still writes .fly): test_compiler and test_tools
 # compile the compiler sources with the stage's copy.
-PKG=build/stage1/.state/gen/fly
+PKG=.fly/bootstrap/stage1/.state/gen/fly
 mkdir -p "$PKG"
 cp -f "$T/.fly/gen/fly/package.fly" "$PKG/package.fly"
 
 # ── the LLVM pieces, by the stage-1 fly (the Manifest's copy targets) ─────────
-# Into build/stage1 as stage 2 lays them out; the seed knows no copy targets.
+# Into .fly/bootstrap/stage1 as stage 2 lays them out; the seed knows no copy targets.
 # The stage-1 fly carries no RUNPATH: it finds libLLVM through the loader path
 # stage0.sh exports. Always the compiler-rt builtins (Linux; libSystem has them
 # on macOS), linked into every program fly produces; with FLY_BUNDLE_LLVM=1 also
 # libLLVM, the linker and the debugger.
 llvm_copy() {
-    echo "stage1: fly build --profile $PROFILE --target $1 --out-dir build/stage1 (fly)"
-    "$BIN/fly" build --profile "$PROFILE" --target "$1" --out-dir build/stage1 \
+    echo "stage1: fly build --profile $PROFILE --target $1 --out-dir .fly/bootstrap/stage1 (fly)"
+    "$BIN/fly" build --profile "$PROFILE" --target "$1" --out-dir .fly/bootstrap/stage1 \
         || { echo "error: fly build --target $1 failed" >&2; exit 1; }
 }
 is_macos || llvm_copy llvm-linux-builtins
@@ -187,9 +187,9 @@ install_archive fly_std_lib.a
 install_headers
 
 # ── the stage-1 suites, bottom-up (runtime → std → compiler) ──────────────────
-# No FLY override: at STAGE=1 the test scripts default to build/stage1/bin/fly.
+# No FLY override: at STAGE=1 the test scripts default to .fly/bootstrap/stage1/bin/fly.
 [ "$STAGE1_TESTS" = 0 ] || ./ci/linux/test_runtime.sh
 [ "$STAGE1_TESTS" = 0 ] || ./ci/linux/test_std.sh
 [ "$STAGE1_TESTS" = 0 ] || ./ci/linux/test_compiler.sh
 
-echo "stage1: done — build/stage1/bin/fly"
+echo "stage1: done — .fly/bootstrap/stage1/bin/fly"

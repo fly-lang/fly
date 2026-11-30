@@ -8,10 +8,10 @@ cd "$(dirname "$0")/../.."
 . ci/linux/platform.sh
 
 STAGE="${STAGE:-2}"
-EXE="build/stage$STAGE/bin/fly-lsp"
+EXE=".fly/bootstrap/stage$STAGE/bin/fly-lsp"
 [ -x "$EXE" ] || { echo "error: '$EXE' not found - run ci/linux/stage2.sh first."; exit 1; }
 
-D="build/stage$STAGE/lsp_test"
+D=".fly/bootstrap/stage$STAGE/lsp_test"
 mkdir -p "$D"
 DIRABS="$(cd "$D" && pwd)"
 # Each fixture is a project of its own (a directory with a Manifest.fly): the

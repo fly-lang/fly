@@ -59,37 +59,37 @@ jobs:
         uses: actions/download-artifact@v4
         with:
           name: linux-artifact-${{ steps.artifact.outputs.suffix }}
-          path: build/linux
+          path: .fly/bootstrap/linux
 
       - name: Download Windows artifact
         uses: actions/download-artifact@v4
         with:
           name: windows-artifact-${{ steps.artifact.outputs.suffix }}
-          path: build/windows
+          path: .fly/bootstrap/windows
 
       - name: Download macOS artifact
         uses: actions/download-artifact@v4
         with:
           name: macos-artifact-${{ steps.artifact.outputs.suffix }}
-          path: build/macos
+          path: .fly/bootstrap/macos
 
       - name: Package Linux
         run: |
-          cd build/linux
+          cd .fly/bootstrap/linux
           # download-artifact@v4 drops the Unix executable bit; restore it.
           chmod +x bin/*
           tar -czvf "$GITHUB_WORKSPACE/fly-${{ steps.version.outputs.version }}-${{ env.LINUX_FILE }}" *
 
       - name: Package macOS
         run: |
-          cd build/macos
+          cd .fly/bootstrap/macos
           # download-artifact@v4 drops the Unix executable bit; restore it.
           chmod +x bin/*
           tar -czvf "$GITHUB_WORKSPACE/fly-${{ steps.version.outputs.version }}-${{ env.MACOS_FILE }}" *
 
       - name: Package Windows
         run: |
-          cd build/windows
+          cd .fly/bootstrap/windows
           zip -r "$GITHUB_WORKSPACE/fly-${{ steps.version.outputs.version }}-${{ env.WIN_FILE }}" *
 
       - name: Verify artifacts

@@ -18,9 +18,9 @@ set -uo pipefail
 cd "$(dirname "$0")/../.."
 . ci/linux/platform.sh
 
-# Scratch for per-suite test binaries/logs; under build/ but separate from
+# Scratch for per-suite test binaries/logs; under .fly/bootstrap/ but separate from
 # the stage dirs so it doesn't sit next to the release artifact.
-OUT=build/test
+OUT=.fly/bootstrap/test
 STD=std/lib
 mkdir -p "$OUT"
 
@@ -36,7 +36,7 @@ mkdir -p /tmp/cg
 # executable path (argv[0]), so the value is resolved to an absolute path here
 # (a slash-less override is resolved through PATH).
 # -- Stage plumbing: WHICH compiler runs the tests. ----------------------------
-# STAGE=N runs the suites with build/stageN's own compiler — each stage tests the
+# STAGE=N runs the suites with .fly/bootstrap/stageN's own compiler — each stage tests the
 # compiler it just produced, so every step of the bootstrap is covered:
 #   STAGE=0  GONE. The seed had a CLI test runner (--test/--suite) that the
 #            reference dropped in 0.13.15, so no stage runs the suites with it;
@@ -50,22 +50,22 @@ mkdir -p /tmp/cg
 # results while the stage2 binary is still miscompiled. $FLY overrides all.
 STAGE="${STAGE:-2}"
 STAGE_PREV="stage$STAGE"
-STAGE_FLY="build/$STAGE_PREV/bin/fly"
+STAGE_FLY=".fly/bootstrap/$STAGE_PREV/bin/fly"
 FLY="${FLY:-$STAGE_FLY}"
 # The `fly.meta.package` module the compiler sources import (Version.fly), as
 # `fly build` wrote it for the stage's own compiler from Manifest.fly.
-PKG="build/$STAGE_PREV/.state/gen/fly"
+PKG=".fly/bootstrap/$STAGE_PREV/.state/gen/fly"
 [ -f "$PKG/package.fly" ] || { echo "error: $PKG/package.fly missing — run ci/linux/$STAGE_PREV.sh first." >&2; exit 1; }
 
 # Both stages link the SAME fork LLVM, so a difference between the runs is never
 # the LLVM underneath. stage0.sh exports LIBRARY_PATH through $GITHUB_ENV in CI; a
 # local shell that did not source it still needs the dir, or `-lLLVM-20` fails.
-if [ -d build/llvm/lib ]; then
+if [ -d .fly/bootstrap/llvm/lib ]; then
     case ":${LIBRARY_PATH:-}:" in
-        *":$PWD/build/llvm/lib:"*) ;;
-        *) export LIBRARY_PATH="$PWD/build/llvm/lib:${LIBRARY_PATH:-}" ;;
+        *":$PWD/.fly/bootstrap/llvm/lib:"*) ;;
+        *) export LIBRARY_PATH="$PWD/.fly/bootstrap/llvm/lib:${LIBRARY_PATH:-}" ;;
     esac
-    prepend_loader_path "$PWD/build/llvm/lib"
+    prepend_loader_path "$PWD/.fly/bootstrap/llvm/lib"
 fi
 case "$FLY" in
     /*) ;;                    # absolute — keep as given

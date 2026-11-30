@@ -32,11 +32,11 @@ set -u
 cd "$(dirname "$0")/../.."
 
 STAGE="${STAGE:-2}"
-FLY="${FLY:-build/stage$STAGE/bin/fly}"
+FLY="${FLY:-.fly/bootstrap/stage$STAGE/bin/fly}"
 [ -x "$FLY" ] || { echo "error: compiler '$FLY' not found."; exit 1; }
 FLY="$(cd "$(dirname "$FLY")" && pwd)/$(basename "$FLY")"
 
-OUT="build/test/sema"
+OUT=".fly/bootstrap/test/sema"
 mkdir -p "$OUT"
 failed=0
 count=0
@@ -63,7 +63,7 @@ for probe in ci/sema_probes/reject/*/; do
 done
 
 # -- seed verdicts ------------------------------------------------------------
-# The same reject probes, judged by the SEED (build/stage0). The seed compiles
+# The same reject probes, judged by the SEED (.fly/bootstrap/stage0). The seed compiles
 # the whole tree at stage 1, so what it accepts and refuses is part of the
 # language's effective definition - and every difference from the self-host must
 # be a recorded decision, not an accident. A probe the seed is known to accept
@@ -76,8 +76,8 @@ done
 # protected_* and private_static*/private_super: protected and private on every
 # member path; const_static*, const_field_{bare,init,other,super,delete}: a const
 # field written outside the one constructor write it allows).
-SEED="build/stage0/bin/fly"
-SEEDLIB="build/stage1/lib"
+SEED=".fly/bootstrap/stage0/bin/fly"
+SEEDLIB=".fly/bootstrap/stage1/lib"
 if [ -x "$SEED" ] && [ -d "$SEEDLIB" ]; then
     SEED="$(cd "$(dirname "$SEED")" && pwd)/$(basename "$SEED")"
     SEEDLIB="$(cd "$SEEDLIB" && pwd)"
@@ -98,7 +98,7 @@ if [ -x "$SEED" ] && [ -d "$SEEDLIB" ]; then
         fi
     done
 else
-    echo "  skip  seed verdicts - build/stage0 or build/stage1/lib not present"
+    echo "  skip  seed verdicts - .fly/bootstrap/stage0 or .fly/bootstrap/stage1/lib not present"
 fi
 
 for probe in ci/sema_probes/accept/*/; do

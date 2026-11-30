@@ -29,7 +29,7 @@
 #   program must find, through the header alone, each function the library
 #   defines (two overloads on two classes of one short name, fly-lang/fly#288).
 #
-# ci/abi_probes/<name>/  lib/ by build\stage0 (the seed, the previous release):
+# ci/abi_probes/<name>/  lib/ by .fly\bootstrap\stage0 (the seed, the previous release):
 #   the calling convention across releases. SUSPENDED on this series
 #   ($SEED_NAMES_AGREE): from 0.16 a parameter of class, struct or enum type is
 #   spelled with its namespace in a symbol (`_C9probe.Rec`, fly-lang/fly#288;
@@ -48,13 +48,13 @@ Set-Location (Resolve-Path (Join-Path $PSScriptRoot '..\..'))
 $SEED_NAMES_AGREE = $false
 
 $STAGE = if ($env:STAGE) { $env:STAGE } else { '2' }
-$FLY = if ($env:FLY) { $env:FLY } else { "build/stage$STAGE/bin/fly.exe" }
+$FLY = if ($env:FLY) { $env:FLY } else { ".fly/bootstrap/stage$STAGE/bin/fly.exe" }
 if (-not (Test-Path $FLY -PathType Leaf)) { Write-Host "error: compiler '$FLY' not found."; exit 1 }
 $FLY = (Resolve-Path $FLY).Path
 
 # The seed. Not overridable by $env:FLY - the whole point of its probes is that
 # the two sides are DIFFERENT compilers.
-$SEED = 'build/stage0/bin/fly.exe'
+$SEED = '.fly/bootstrap/stage0/bin/fly.exe'
 if ($SEED_NAMES_AGREE) {
     if (-not (Test-Path $SEED -PathType Leaf)) {
         Write-Host "error: seed compiler '$SEED' not found - run ci\windows\stage0.ps1 first."; exit 1
@@ -62,8 +62,8 @@ if ($SEED_NAMES_AGREE) {
     $SEED = (Resolve-Path $SEED).Path
 }
 
-# The self-host loads LLVM-C.dll at runtime and reaches ld.lld from build\llvm\bin.
-$llvmBin = Join-Path (Get-Location) 'build\llvm\bin'
+# The self-host loads LLVM-C.dll at runtime and reaches ld.lld from .fly\bootstrap\llvm\bin.
+$llvmBin = Join-Path (Get-Location) '.fly\bootstrap\llvm\bin'
 if (Test-Path $llvmBin) {
     if ($env:PATH -notlike "*$llvmBin*") { $env:PATH = "$llvmBin;$env:PATH" }
 }
@@ -72,7 +72,7 @@ if (Test-Path $llvmBin) {
 # to the compiler under test (its LLVM and lldb libraries are not linked).
 $STDLIB = Join-Path (Split-Path (Split-Path $FLY -Parent) -Parent) 'lib'
 
-$OUT = 'build/test/abi'
+$OUT = '.fly/bootstrap/test/abi'
 New-Item -ItemType Directory -Force $OUT | Out-Null
 
 $failed = 0

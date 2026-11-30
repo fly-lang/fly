@@ -1,11 +1,11 @@
 # -----------------------------------------------------------------------------
 # stage0.ps1 - set up stage 0 of the staged bootstrap on Windows:
 #
-#   * the LLVM pieces (fly-lang/llvm release, built from upstream llvm/llvm-project) -> build\llvm
+#   * the LLVM pieces (fly-lang/llvm release, built from upstream llvm/llvm-project) -> .fly\bootstrap\llvm
 #     LLVM-C.lib (link import lib) + LLVM-C.dll (runtime) + lld-link.exe (the
 #     COFF linker the release bundles). No package manager; the MSVC toolchain
 #     + Windows SDK come from ilammy/msvc-dev-cmd in the workflow.
-#   * the pinned bootstrap `fly` release ($FLY_VERSION below) -> build\stage0
+#   * the pinned bootstrap `fly` release ($FLY_VERSION below) -> .fly\bootstrap\stage0
 #     (bin\ + precompiled lib\)
 #
 # stage1.ps1 / stage2.ps1 build on top of these (see the stage map in stage1.ps1).
@@ -75,9 +75,9 @@ $FLY_VERSION  = if ($env:FLY_VERSION)  { $env:FLY_VERSION }  else { "0.15.2" }
 # Resolve everything against the PROJECT ROOT (this script lives in ci\windows\,
 # two levels down) so the downloads land next to the build regardless of the
 # caller's cwd, and without changing it (this script is dot-sourced locally). All
-# prerequisites go under build\: LLVM in build\llvm, the bootstrap in build\stage0.
+# prerequisites go under .fly\bootstrap\: LLVM in .fly\bootstrap\llvm, the bootstrap in .fly\bootstrap\stage0.
 $repoRoot = (Resolve-Path (Join-Path $PSScriptRoot '..\..')).Path
-$buildDir = Join-Path $repoRoot 'build'
+$buildDir = Join-Path $repoRoot '.fly/bootstrap'
 $llvmLib  = Join-Path $buildDir 'llvm\lib'
 $llvmBin  = Join-Path $buildDir 'llvm\bin'
 $flyDir   = Join-Path $buildDir 'stage0'
@@ -174,7 +174,7 @@ Copy-Item "$llvmLib\LLVM-C.lib" "$llvmLib\LLVM-20.lib" -Force
 # against llvm-mingw's UCRT import libs + CRT startup objects + compiler-rt
 # builtins — NO Visual Studio, NO Windows SDK. From the ~190 MB llvm-mingw release
 # we keep only x86_64-w64-mingw32/lib/ (~62 MB) + libclang_rt.builtins-x86_64.a,
-# staged under build\mingw (cache it in CI keyed on $MINGW_VERSION). The linker is
+# staged under .fly\bootstrap\mingw (cache it in CI keyed on $MINGW_VERSION). The linker is
 # the fork's own lld invoked as ld.lld (GNU flavour) — extracted above from the
 # LLVM artifact under its original name. Set $env:MINGW_ZIP to a local zip to
 # skip the download.
@@ -205,7 +205,7 @@ if (-not (Test-MingwSysroot)) {
     } finally { $mz.Dispose() }
     if (-not $env:MINGW_ZIP -and (Test-Path (Join-Path $buildDir 'mingw.zip'))) { Remove-Item (Join-Path $buildDir 'mingw.zip') }
 }
-Assert-LdLld                                   # build\llvm\bin\ld.lld.exe (extracted from the LLVM artifact)
+Assert-LdLld                                   # .fly\bootstrap\llvm\bin\ld.lld.exe (extracted from the LLVM artifact)
 
 # === fly bootstrap (stage 0) =================================================
 
@@ -303,7 +303,7 @@ if ($have -ne $FLY_VERSION) {
 # === Environment =============================================================
 # The toolchain propagates %LIB% as /libpath: entries to lld-link, so put the
 # LLVM lib dir on LIB; put its bin on PATH so LLVM-C.dll loads at runtime.
-# The build/test scripts derive their compiler from $env:STAGE (see stage1.ps1 /
+# The .fly/bootstrap/test scripts derive their compiler from $env:STAGE (see stage1.ps1 /
 # stage2.ps1) - no $FLY export needed.
 if ($env:GITHUB_ENV) {
     "LIB=$llvmLib;$env:LIB" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8

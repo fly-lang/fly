@@ -57,18 +57,18 @@ int runDriver() {
 // ─────────────────────────────────────────────────────────────────────────────
 
 // discoverySkipsDir — directories the source walks NEVER descend into (B009):
-// hidden dot-dirs (.git, .fly, .claude, …) and `build` (stage outputs carry
-// copied .fly sources). The driver discovery walk calls it; the frontend
-// dependency walk (Frontend.fly) applies the same rule.
+// the ones whose name starts with a dot - .fly (everything Fly writes for a
+// project, and the bootstrap of Fly in .fly/bootstrap), .git, .vscode, a
+// build's .state below any --out-dir. One rule since fly-lang/fly#303: a
+// directory named `build` was skipped too, only because the bootstrap wrote
+// copies of the sources there. The driver discovery walk calls it; the
+// frontend dependency walk (Frontend.fly) and the fingerprint walk apply it.
 public bool discoverySkipsDir(const string entry) {
     if str.isEmpty(entry) {
         return false
     }
     byte b0 = str.byteAt(entry, 0)
-    if b0 == 46 { // '.'
-        return true
-    }
-    return str.equals(entry, "build")
+    return b0 == 46 // '.'
 }
 
 // declLastDot — index of the last '.' in `s`, -1 when none.
@@ -994,7 +994,7 @@ public class Driver {
     // The per-entry work lives in scanOneDirAt, called with a SCALAR index only:
     // every string argument at a call site inside this loop would cost a dynamic
     // call-site alloca under the pinned seed's codegen, and a repo-sized walk
-    // (build/ has tens of thousands of entries) overflows the stack. The helper's
+    // (.fly/bootstrap/ has tens of thousands of entries) overflows the stack. The helper's
     // frame — which does carry those temps, bounded per directory — dies at
     // every return.
     public string collectFlySources(const string root) {
@@ -1043,7 +1043,7 @@ public class Driver {
                     this.discFailed = true
                 }
             } elsif path.isDir(full) {
-                // B009: hidden dirs (.git, .fly, .claude, …) and build/ are
+                // B009: hidden dirs (.git, .fly, .claude, …) and .fly/bootstrap/ are
                 // never project sources — a stray .fly inside them used to
                 // break root discovery with "multiple main()".
                 if discoverySkipsDir(entry) == false {

@@ -51,7 +51,7 @@ jobs:
         id: llvm-cache
         uses: actions/cache@v4
         with:
-          path: build/llvm
+          path: .fly/bootstrap/llvm
           # Version pin lives in ci/windows/stage0.ps1 ($LLVM_VERSION); keep this
           # key in sync when bumping it so a new LLVM invalidates the cache, and
           # bump the -vN suffix whenever stage0's extracted file list changes: a
@@ -61,27 +61,27 @@ jobs:
 
       # The mingw/UCRT sysroot (import libs + CRT startup + compiler-rt builtins)
       # that fly links against — no Visual Studio. stage0.ps1 fetches it from
-      # mstorsjo/llvm-mingw into build/mingw (~62 MB). Cache keyed on MINGW_VERSION
+      # mstorsjo/llvm-mingw into .fly/bootstrap/mingw (~62 MB). Cache keyed on MINGW_VERSION
       # (ci/windows/gnu_common.ps1); bump both together.
       - name: Cache mingw/UCRT sysroot (llvm-mingw)
         id: mingw-cache
         uses: actions/cache@v4
         with:
-          path: build/mingw
+          path: .fly/bootstrap/mingw
           key: fly-mingw-20260616-ucrt-x64
 
       # ── Rust-style staged bootstrap (see ci/windows/stage1.ps1; mirrors the
       #    Linux pipeline in ci/linux/) ─────────────────────────────────────────
       # stage0  ci/windows/stage0.ps1: the downloaded bootstrap compiler ($FLY_VERSION) +
-      #         its precompiled lib → build\stage0, and the fork LLVM pieces
-      #         (LLVM-C.lib/.dll + lld-link.exe) → build\llvm. No package manager.
+      #         its precompiled lib → .fly\bootstrap\stage0, and the fork LLVM pieces
+      #         (LLVM-C.lib/.dll + lld-link.exe) → .fly\bootstrap\llvm. No package manager.
       # stage1  ci/windows/stage1.ps1: stage0 builds runtime(seed), std, compiler
       #         and driver FROM IN-TREE SOURCES and links the first fly.exe, all
-      #         into build\stage1 (build-only). The std ships from this stage
+      #         into .fly\bootstrap\stage1 (build-only). The std ships from this stage
       #         (reference class ABI).
-      # stage2  ci/windows/stage2.ps1: build\stage1\bin\fly.exe recompiles the
+      # stage2  ci/windows/stage2.ps1: .fly\bootstrap\stage1\bin\fly.exe recompiles the
       #         compiler + driver (one monolithic object) into the SHIPPED
-      #         build\stage2. A stage-2 failure is FATAL, as on Linux: there is
+      #         .fly\bootstrap\stage2. A stage-2 failure is FATAL, as on Linux: there is
       #         no fallback to the stage1 artifacts, so what gets uploaded is
       #         always the self-host-built compiler.
       # FLY_BUNDLE_LLVM=1 ships a self-contained toolchain next to fly.exe:
@@ -179,8 +179,11 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always() && steps.test_compiler.outcome == 'failure'
         with:
+          # the outputs live below .fly/, a hidden directory, which upload-artifact
+          # leaves out unless told (fly-lang/fly#303)
+          include-hidden-files: true
           name: windows-crashdumps
-          path: build/crashdumps
+          path: .fly/bootstrap/crashdumps
           if-no-files-found: ignore
 
       # Every build: the bootstrap fixpoint. The shipped stage2 compiler recompiles
@@ -195,7 +198,7 @@ jobs:
         run: .\ci\windows\stage3.ps1
 
       # Every build: what ships is REPRODUCIBLE. Stage 2 is rebuilt from scratch
-      # with the same stage-1 compiler and every file of build\stage2\{bin,lib} must
+      # with the same stage-1 compiler and every file of .fly\bootstrap\stage2\{bin,lib} must
       # come out byte-identical (stage 3 only compares the compiler object). Costs
       # one more build of runtime, std, compiler and tools. BLOCKING.
       - name: Reproducible build check
@@ -213,14 +216,17 @@ jobs:
 
       - uses: actions/upload-artifact@v4
         with:
+          # the outputs live below .fly/, a hidden directory, which upload-artifact
+          # leaves out unless told (fly-lang/fly#303)
+          include-hidden-files: true
           name: ${{ steps.artifact.outputs.artifact_name }}
-          # Both dirs: the artifact root is their common ancestor (build/stage2),
+          # Both dirs: the artifact root is their common ancestor (.fly/bootstrap/stage2),
           # so it preserves the bin/ + lib/ layout the release archive needs.
           # lib/compiler (the compiler as a library, for the tools) is left out:
           # a release does not ship it.
           path: |
-            build/stage2/bin
-            build/stage2/lib
-            !build/stage2/lib/compiler
+            .fly/bootstrap/stage2/bin
+            .fly/bootstrap/stage2/lib
+            !.fly/bootstrap/stage2/lib/compiler
           if-no-files-found: error
           overwrite: true

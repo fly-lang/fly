@@ -2,27 +2,27 @@
 # stage1.ps1 - stage 1 of the Rust-style staged bootstrap (Windows mirror of
 # ci/linux/stage1.sh):
 #
-#   stage0  the downloaded seed + its precompiled lib (build\stage0, set up by
+#   stage0  the downloaded seed + its precompiled lib (.fly\bootstrap\stage0, set up by
 #           stage0.ps1 - which also fetches LLVM). From 0.16 the seed is the
 #           0.15.2 self-host release, the first one that can build Fly with
 #           `fly build`.
 #   stage1  THIS SCRIPT: the seed runs `fly build` on the root Manifest.fly -
 #           runtime, TLS archives, std, compiler, one target at a time - and
-#           the results are laid out in build\stage1. THEN the suites run with
-#           build\stage1\bin\fly.exe, the compiler this stage just produced.
-#   stage2  stage2.ps1: build\stage1\bin\fly.exe rebuilds the shipped artifacts
-#           into build\stage2 (the self-hosting fixpoint check).
+#           the results are laid out in .fly\bootstrap\stage1. THEN the suites run with
+#           .fly\bootstrap\stage1\bin\fly.exe, the compiler this stage just produced.
+#   stage2  stage2.ps1: .fly\bootstrap\stage1\bin\fly.exe rebuilds the shipped artifacts
+#           into .fly\bootstrap\stage2 (the self-hosting fixpoint check).
 #
 # `fly build` (0.16): up to 0.15 this stage drove the seed with one hand-written
 # `fly --lib` / `fly -c` per artifact and linked fly.exe by hand (those scripts
 # are gone since 0.16). Now the Manifest describes the artifacts
 # and the seed's own Builder compiles and links them, the same way any Fly
 # project is built. Profile `stage1` (`stage1-debug` with FLY_DEBUG_SYMBOLS=1),
-# output build\stage1\work\target\<profile> (written `target\<profile>` below,
+# output .fly\bootstrap\stage1\work\target\<profile> (written `target\<profile>` below,
 # relative to the working copy); see the profiles in Manifest.fly.
 #
 # One target per `fly build --target`, laid out after each: the seed runs from
-# the hardlink build\stage1\bin\fly0.exe, so its <exe>\..\lib is build\stage1\lib
+# the hardlink .fly\bootstrap\stage1\bin\fly0.exe, so its <exe>\..\lib is .fly\bootstrap\stage1\lib
 # (never the seed's own lib, whose std headers would clash with the in-tree
 # std), and every target finds there the headers of the ones before it -
 # the runtime's for TLS and std, the std headers for the compiler.
@@ -30,7 +30,7 @@
 # The seed (0.15.2) knows neither `dir` nor `rpaths` and writes every target
 # flat into target\<profile>, but expands `@out/lib` - where the targets find
 # the libraries before them - to target\<profile>\lib: that directory is kept a
-# mirror of build\stage1\lib. The stage-1 fly honours `dir`, so the std it
+# mirror of .fly\bootstrap\stage1\lib. The stage-1 fly honours `dir`, so the std it
 # rebuilds lands in target\<profile>\lib.
 #
 # After the link, the std is built AGAIN by the fly just produced: the seed's
@@ -50,42 +50,42 @@ $env:STAGE = '1'
 
 $stage1Tests = if ($env:FLY_STAGE1_TESTS) { $env:FLY_STAGE1_TESTS } else { '1' }
 
-$BIN = 'build/stage1/bin'
-$LIB = 'build/stage1/lib'
+$BIN = '.fly/bootstrap/stage1/bin'
+$LIB = '.fly/bootstrap/stage1/lib'
 $FLY_PROFILE = if ($env:FLY_DEBUG_SYMBOLS -eq '1') { 'stage1-debug' } else { 'stage1' }
 # The seed's `fly build` (0.15.2) writes target\<profile> below the directory it
 # runs in, and has no --out-dir: it runs in a working copy of the sources under
-# build\, so building Fly writes nothing outside build\ (fly-lang/fly#247).
-$WORK = 'build/stage1/work'
+# .fly\bootstrap\, so building Fly writes nothing outside .fly\bootstrap\ (fly-lang/fly#247).
+$WORK = '.fly/bootstrap/stage1/work'
 $T = "$WORK/target/$FLY_PROFILE"
 $TLIB = "$T/lib"
 
-if (-not (Test-Path 'build/stage0/bin/fly.exe' -PathType Leaf)) {
+if (-not (Test-Path '.fly/bootstrap/stage0/bin/fly.exe' -PathType Leaf)) {
     Write-Host "error: stage0 compiler missing - run ci\windows\stage0.ps1 first."; exit 1
 }
-if (-not (Test-Path 'build/stage0/lib/llvm.fly.h')) {
-    Write-Host "error: build\stage0\lib\llvm.fly.h missing - run stage0.ps1 first."; exit 1
+if (-not (Test-Path '.fly/bootstrap/stage0/lib/llvm.fly.h')) {
+    Write-Host "error: .fly\bootstrap\stage0\lib\llvm.fly.h missing - run stage0.ps1 first."; exit 1
 }
-Remove-Item $BIN, $LIB, $WORK, 'build/stage1/.fly', 'build/stage1/.state' -Recurse -Force -ErrorAction SilentlyContinue
+Remove-Item $BIN, $LIB, $WORK, '.fly/bootstrap/stage1/.fly', '.fly/bootstrap/stage1/.state' -Recurse -Force -ErrorAction SilentlyContinue
 New-Item -ItemType Directory -Force $BIN, $LIB, $WORK | Out-Null
 # The working copy: the sources the root Manifest.fly names, copied (not linked:
-# a junction into the tree from build\ would let a recursive delete of build\
-# reach the sources), and the manifest, whose one path into build\ - the LLVM
+# a junction into the tree from .fly\bootstrap\ would let a recursive delete of .fly\bootstrap\
+# reach the sources), and the manifest, whose one path into .fly\bootstrap\ - the LLVM
 # libraries the compiler links - is made absolute.
 foreach ($d in 'compiler', 'std', 'runtime') { Copy-Item $d "$WORK/$d" -Recurse -Force }
-$llvmLib = (Resolve-Path 'build/llvm/lib').Path.Replace('\', '/')
-$flag = '"--llvm-lib-dir", "build/llvm/lib"'
+$llvmLib = (Resolve-Path '.fly/bootstrap/llvm/lib').Path.Replace('\', '/')
+$flag = '"--llvm-lib-dir", ".fly/bootstrap/llvm/lib"'
 $manifest = Get-Content 'Manifest.fly' -Raw
 if (-not $manifest.Contains($flag)) { Write-Host "error: Manifest.fly does not hold $flag"; exit 1 }
 [System.IO.File]::WriteAllText((Join-Path (Resolve-Path $WORK).Path 'Manifest.fly'),
     $manifest.Replace($flag, "`"--llvm-lib-dir`", `"$llvmLib`""))
 New-Item -ItemType Directory -Force $TLIB | Out-Null
 $FLY0 = "$BIN/fly0.exe"
-try { New-Item -ItemType HardLink -Path $FLY0 -Target (Resolve-Path 'build/stage0/bin/fly.exe').Path -ErrorAction Stop | Out-Null }
-catch { Copy-Item 'build/stage0/bin/fly.exe' $FLY0 -Force }
+try { New-Item -ItemType HardLink -Path $FLY0 -Target (Resolve-Path '.fly/bootstrap/stage0/bin/fly.exe').Path -ErrorAction Stop | Out-Null }
+catch { Copy-Item '.fly/bootstrap/stage0/bin/fly.exe' $FLY0 -Force }
 # The LLVM C API declarations every Fly compiler build needs.
-Copy-Item 'build/stage0/lib/llvm.fly.h' "$LIB/llvm.fly.h" -Force
-Copy-Item 'build/stage0/lib/llvm.fly.h' "$TLIB/llvm.fly.h" -Force
+Copy-Item '.fly/bootstrap/stage0/lib/llvm.fly.h' "$LIB/llvm.fly.h" -Force
+Copy-Item '.fly/bootstrap/stage0/lib/llvm.fly.h' "$TLIB/llvm.fly.h" -Force
 # Where the target just built left its output: flat for the seed, lib\ for the
 # stage-1 fly (switched before the rebuild below).
 $script:SRC = $T
@@ -104,7 +104,7 @@ function Invoke-FlyBuild([string]$fly, [string]$key, [switch]$Force, [string]$Ou
     if ($rc -ne 0) { Write-Host "error: fly build --target $key failed (exit $rc)"; exit 1 }
 }
 
-# Install-File SRC NAME - a file into build\stage1\lib and into its
+# Install-File SRC NAME - a file into .fly\bootstrap\stage1\lib and into its
 # target\<profile>\lib mirror (unless SRC already is the mirror's copy).
 function Install-File([string]$src, [string]$name) {
     Copy-Item $src "$LIB/$name" -Force
@@ -114,7 +114,7 @@ function Install-File([string]$src, [string]$name) {
     }
 }
 
-# Install-Artifact NAME - the built library NAME -> build\stage1\lib\NAME.
+# Install-Artifact NAME - the built library NAME -> .fly\bootstrap\stage1\lib\NAME.
 function Install-Artifact([string]$name) {
     if (-not (Test-Path "$script:SRC/$name")) { Write-Host "error: $script:SRC\$name was not built."; exit 1 }
     Install-File "$script:SRC/$name" $name
@@ -153,20 +153,20 @@ Invoke-FlyBuild $FLY0 'fly'
 if (-not (Test-Path "$T/fly.exe")) { Write-Host "error: $T\fly.exe was not linked."; exit 1 }
 Copy-Item "$T/fly.exe" "$BIN/fly.exe" -Force
 # The `fly.meta.package` module the seed's Builder wrote for the compiler, where
-# stage 2 keeps its own (build\stage2\.state\gen\fly; the seed still writes .fly): test_compiler and test_tools
+# stage 2 keeps its own (.fly\bootstrap\stage2\.state\gen\fly; the seed still writes .fly): test_compiler and test_tools
 # compile the compiler sources with the stage's copy.
-$PKG = 'build/stage1/.state/gen/fly'
+$PKG = '.fly/bootstrap/stage1/.state/gen/fly'
 New-Item -ItemType Directory -Force $PKG | Out-Null
 Copy-Item "$T/.fly/gen/fly/package.fly" "$PKG/package.fly" -Force
 
 # -- the LLVM bundle (FLY_BUNDLE_LLVM=1), by the stage-1 fly --------------------------
 # The Manifest's copy target llvm-windows: LLVM-C.dll, ld.lld.exe, the debugger and
-# the mingw sysroot into build\stage1\bin, as stage 2 lays them out. The seed knows
+# the mingw sysroot into .fly\bootstrap\stage1\bin, as stage 2 lays them out. The seed knows
 # no copy targets; the stage-1 fly runs here on the LLVM-C.dll that stage 0 put on
-# PATH (build\llvm\bin).
+# PATH (.fly\bootstrap\llvm\bin).
 if ($env:FLY_BUNDLE_LLVM -eq '1') {
-    Write-Host "stage1: fly build --profile $FLY_PROFILE --target llvm-windows --out-dir build\stage1 (fly.exe)"
-    & "$BIN/fly.exe" build --profile $FLY_PROFILE --target llvm-windows --out-dir build/stage1
+    Write-Host "stage1: fly build --profile $FLY_PROFILE --target llvm-windows --out-dir .fly\bootstrap\stage1 (fly.exe)"
+    & "$BIN/fly.exe" build --profile $FLY_PROFILE --target llvm-windows --out-dir .fly/bootstrap/stage1
     if ($LASTEXITCODE -ne 0) { Write-Host "error: fly build --target llvm-windows failed (exit $LASTEXITCODE)"; exit 1 }
 }
 
@@ -180,7 +180,7 @@ Install-Headers
 
 # -- the stage-1 suites, bottom-up (runtime -> std -> compiler) ---------------------
 # No $env:FLY override: at STAGE=1 the test scripts default to
-# build\stage1\bin\fly.exe. test_compiler is the largest set and the one most
+# .fly\bootstrap\stage1\bin\fly.exe. test_compiler is the largest set and the one most
 # likely to catch a stage-1 codegen defect.
 if ($stage1Tests -ne '0') {
     foreach ($step in 'test_runtime', 'test_std', 'test_compiler') {
@@ -189,5 +189,5 @@ if ($stage1Tests -ne '0') {
     }
 }
 
-Write-Host "stage1: done - build\stage1\bin\fly.exe"
+Write-Host "stage1: done - .fly\bootstrap\stage1\bin\fly.exe"
 exit 0

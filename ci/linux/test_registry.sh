@@ -10,7 +10,7 @@ set -u
 cd "$(dirname "$0")/../.."
 
 STAGE="${STAGE:-2}"
-EXE="build/stage$STAGE/bin/fly-registry"
+EXE=".fly/bootstrap/stage$STAGE/bin/fly-registry"
 [ -x "$EXE" ] || { echo "error: '$EXE' not found - run ci/linux/stage2.sh first."; exit 1; }
 EXE="$(cd "$(dirname "$EXE")" && pwd)/$(basename "$EXE")"
 
@@ -18,7 +18,7 @@ FIX="std/test/fixtures/regpkg.tar.gz"
 [ -f "$FIX" ] || { echo "error: fixture '$FIX' not found."; exit 1; }
 FIXABS="$(cd "$(dirname "$FIX")" && pwd)/$(basename "$FIX")"
 
-D="build/stage$STAGE/registry_test"
+D=".fly/bootstrap/stage$STAGE/registry_test"
 rm -rf "$D"; mkdir -p "$D"
 STORAGE="$(cd "$D" && pwd)"
 TOKEN="secret-token"

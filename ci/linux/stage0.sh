@@ -2,10 +2,10 @@
 # -----------------------------------------------------------------------------
 # stage0.sh — set up stage 0 of the staged bootstrap on Linux:
 #
-#   • the LLVM toolchain (fly-lang/llvm release, built from upstream llvm/llvm-project) → build/llvm
+#   • the LLVM toolchain (fly-lang/llvm release, built from upstream llvm/llvm-project) → .fly/bootstrap/llvm
 #     libLLVM.so + ld.lld + llvm-config + compiler-rt builtins. NO system
 #     package manager: everything the build needs comes from this tarball.
-#   • the pinned bootstrap `fly` release ($FLY_VERSION below) → build/stage0
+#   • the pinned bootstrap `fly` release ($FLY_VERSION below) → .fly/bootstrap/stage0
 #     (bin/ + precompiled lib/)
 #
 # stage1.sh / stage2.sh build on top of these (see the stage map in stage1.sh).
@@ -74,7 +74,7 @@ ROOT="$(cd "$SCRIPT_DIR/../.." && pwd)"
 # What the tree may use is bounded by what 0.15.2 can compile.
 FLY_VERSION="${FLY_VERSION:-0.15.2}"
 
-BUILD_DIR="$ROOT/build"
+BUILD_DIR="$ROOT/.fly/bootstrap"
 STAGE0_DIR="$BUILD_DIR/stage0"
 FLY_BIN="$STAGE0_DIR/bin/fly"
 
@@ -93,7 +93,7 @@ fi
 # LLVM_ENABLE_LIBXML2=OFF + compiler-rt): a libLLVM.so with no external deps, the
 # lld linker, and libclang_rt.builtins.a — which the fly ToolChain links into every
 # executable it produces (this used to come from an apt LLVM; see the symlink below).
-# The tarball is ~1 GB; cache build/llvm in CI. The bundle build additionally needs
+# The tarball is ~1 GB; cache .fly/bootstrap/llvm in CI. The bundle build additionally needs
 # the lld static archives + LLVM/lld headers.
 LLVM_VERSION="${LLVM_VERSION:-20.1.8}"
 FORK_LLVM="$BUILD_DIR/llvm"
@@ -178,14 +178,14 @@ fi
 # errors out without them) — fail loudly here rather than at the first test link.
 if [ ! -f "$RT_BUILTINS" ]; then
     echo "error: $RT_BUILTINS missing — the fork LLVM tarball did not provide compiler-rt." >&2
-    echo "       (delete build/llvm and rerun; if it persists the fork release lacks compiler-rt)" >&2
+    echo "       (delete .fly/bootstrap/llvm and rerun; if it persists the fork release lacks compiler-rt)" >&2
     [ "$SOURCED" -eq 0 ] && exit 1 || return 1
 fi
 
 # No system LLVM, and no `sudo`: the self-host ToolChain finds the compiler-rt
 # builtins next to its own binary (stage 1 and 2 copy them into
-# build/stage<N>/lib/clang/…, the layout the release ships) or in build/llvm.
-# This used to `sudo ln -s build/llvm /usr/lib/llvm-20` so the ToolChain's
+# .fly/bootstrap/stage<N>/lib/clang/…, the layout the release ships) or in .fly/bootstrap/llvm.
+# This used to `sudo ln -s .fly/bootstrap/llvm /usr/lib/llvm-20` so the ToolChain's
 # system-path probe would hit — which also hid that a release without the
 # builtins could link nothing on a host without LLVM 20.
 
@@ -289,7 +289,7 @@ if [ "$have" != "$FLY_VERSION" ]; then
 fi
 
 # --- Environment -------------------------------------------------------------
-# The build/test scripts derive their compiler from $STAGE (see stage1.sh /
+# The .fly/bootstrap/test scripts derive their compiler from $STAGE (see stage1.sh /
 # stage2.sh) — no $FLY export needed. Only the fork LLVM is wired up: its bin on
 # PATH (ld.lld, llvm-config), its lib on LIBRARY_PATH (the `-lLLVM-20` link) and
 # LD_LIBRARY_PATH (the non-bundled staged `fly` loads libLLVM.so at run time).

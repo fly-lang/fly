@@ -1,14 +1,14 @@
 #!/usr/bin/env bash
 # ─────────────────────────────────────────────────────────────────────────────
 # stage2.sh — stage 2 of the staged bootstrap (see the stage map in stage1.sh):
-# the fly built by stage1 (build/stage1/bin/fly) produces the SHIPPED artifacts
-# into build/stage2/ — this is what CI uploads and the release packages.
+# the fly built by stage1 (.fly/bootstrap/stage1/bin/fly) produces the SHIPPED artifacts
+# into .fly/bootstrap/stage2/ — this is what CI uploads and the release packages.
 #
 # From 0.16 the stage is `fly build`: on the root Manifest.fly, then on the
 # manifest of each tool (tools/lsp, tools/registry: packages of their own)
 # (build_stage2.sh, shared with repro_check.sh):
 #
-#   build/stage1/bin/fly build --profile dist[-debug] --out-dir build/stage2 --keep-objects
+#   .fly/bootstrap/stage1/bin/fly build --profile dist[-debug] --out-dir .fly/bootstrap/stage2 --keep-objects
 #
 # runtime, TLS archives, std, compiler, the compiler as a library (lib/compiler,
 # not shipped), then fly-lsp and fly-registry linking those, all compiled
@@ -19,7 +19,7 @@
 # they said.
 #
 # A failed stage-2 build is FATAL: there is no fallback to the stage-1
-# artifacts. build/stage2 is what the release packages verbatim.
+# artifacts. .fly/bootstrap/stage2 is what the release packages verbatim.
 # ─────────────────────────────────────────────────────────────────────────────
 set -euo pipefail
 cd "$(dirname "$0")/../.."
@@ -29,10 +29,10 @@ export STAGE=2
 
 # ── the guards: properties of the artifact no suite can see ──────────────────
 #
-# The tools are PRODUCTS of the toolchain and ship from build/stage2/bin; a tool
+# The tools are PRODUCTS of the toolchain and ship from .fly/bootstrap/stage2/bin; a tool
 # failure here is a real failure of the artifact.
 # test_dbg: the debugger is PROVISIONED (copied by the Manifest's copy targets
-# from the fork LLVM), not compiled — but it ships from build/stage2/bin like
+# from the fork LLVM), not compiled — but it ships from .fly/bootstrap/stage2/bin like
 # the tools, so it is verified here with them.
 # test_abi: the calling conventions of the compiler that ships must match the
 # seed's (a library and a program compiled by different releases link together).
@@ -41,7 +41,7 @@ export STAGE=2
 # test_heap: the object heap reports, at the end of main, the objects a program
 # never deleted, and releases them (fly-lang/fly#235).
 # test_leaks: programs that free their temporaries stay under a memory ceiling.
-# test_fly_build: build/stage2 is a toolchain of its own (bare environment, no
+# test_fly_build: .fly/bootstrap/stage2 is a toolchain of its own (bare environment, no
 # option), and a project built with `fly build` reads its own manifest.
 ./ci/linux/test_lsp.sh
 ./ci/linux/test_registry.sh
@@ -54,4 +54,4 @@ bash ./ci/linux/test_heap.sh
 ./ci/linux/test_dbg.sh
 bash ./ci/linux/test_fly_build.sh
 
-echo "stage2: done — build/stage2/bin/fly"
+echo "stage2: done — .fly/bootstrap/stage2/bin/fly"

@@ -15,19 +15,19 @@
 # bug that the suites — which only ever run one compiler — cannot see.
 #
 # From 0.16 stage 3 is the same `fly build` as stage 2 (build_stage2.sh), for
-# the compiler target only, run by the stage-2 fly into build/stage3:
+# the compiler target only, run by the stage-2 fly into .fly/bootstrap/stage3:
 #
-#   build/stage2/bin/fly build --profile dist[-debug] --out-dir build/stage3 --target fly --keep-objects
+#   .fly/bootstrap/stage2/bin/fly build --profile dist[-debug] --out-dir .fly/bootstrap/stage3 --target fly --keep-objects
 #
-# build/stage3/lib starts as a copy of build/stage2/lib, so the compiler links
+# .fly/bootstrap/stage3/lib starts as a copy of .fly/bootstrap/stage2/lib, so the compiler links
 # and reads headers exactly as at stage 2. What is compared: the compiler's
-# OBJECT, bin/fly.o (stage 2 keeps its own in build/stage2/obj), the output of
+# OBJECT, bin/fly.o (stage 2 keeps its own in .fly/bootstrap/stage2/obj), the output of
 # the compile before the link — the compiler's own product; the linked exe adds
 # what the linker records (on Mach-O the path of that object). The profile's
 # prefix map writes the package root, the compiling fly's lib/ and the output
 # directory the same way at both stages, so the two can be compared at all.
 #
-# stage3 does NOT touch build/stage2 (that is what ships). On a mismatch it
+# stage3 does NOT touch .fly/bootstrap/stage2 (that is what ships). On a mismatch it
 # builds ONCE MORE with the same stage2 compiler to tell apart the two causes:
 # stage3a != stage3b means the compiler is not deterministic (no verdict — fix
 # that first), stage3a == stage3b != stage2 means a genuine fixpoint failure.
@@ -40,8 +40,8 @@ set -euo pipefail
 cd "$(dirname "$0")/../.."
 . ci/linux/platform.sh
 
-FLY2=build/stage2/bin/fly
-OBJ2=build/stage2/obj/fly.o
+FLY2=.fly/bootstrap/stage2/bin/fly
+OBJ2=.fly/bootstrap/stage2/obj/fly.o
 for need in "$FLY2" "$OBJ2"; do
     [ -f "$need" ] || { echo "error: '$need' missing — run ci/linux/stage2.sh first." >&2; exit 1; }
 done
@@ -52,7 +52,7 @@ compile_fly() {
     local dir="$1"
     rm -rf "$dir"
     mkdir -p "$dir"
-    cp -R build/stage2/lib "$dir/lib"
+    cp -R .fly/bootstrap/stage2/lib "$dir/lib"
     "$FLY2" build --profile "$PROFILE" --out-dir "$dir" --target fly --keep-objects > "$dir/build.log" 2>&1 || true
     if [ ! -f "$dir/bin/fly.o" ]; then
         echo "error: stage3 compiler not built; see $dir/build.log:" >&2
@@ -66,9 +66,9 @@ size() { wc -c < "$1" | tr -d ' '; }
 
 echo "stage3: compiling the compiler with the stage2 fly (fixpoint check, profile $PROFILE) ..."
 start=$SECONDS
-compile_fly build/stage3
+compile_fly .fly/bootstrap/stage3
 echo "stage3: built in $((SECONDS - start))s"
-OBJ3=build/stage3/bin/fly.o
+OBJ3=.fly/bootstrap/stage3/bin/fly.o
 h2="$(sha "$OBJ2")"; h3="$(sha "$OBJ3")"
 echo "  stage2 fly.o  $h2  ($(size "$OBJ2") bytes)"
 echo "  stage3 fly.o  $h3  ($(size "$OBJ3") bytes)"
@@ -78,17 +78,17 @@ if [ "$h2" = "$h3" ]; then
 fi
 
 echo "stage3: objects differ — building once more to classify ..."
-compile_fly build/stage3_repeat
-OBJ3B=build/stage3_repeat/bin/fly.o
+compile_fly .fly/bootstrap/stage3_repeat
+OBJ3B=.fly/bootstrap/stage3_repeat/bin/fly.o
 h3b="$(sha "$OBJ3B")"
 echo "  stage3' fly.o $h3b  ($(size "$OBJ3B") bytes)"
 if [ "$h3" != "$h3b" ]; then
     echo "stage3: INCONCLUSIVE — the stage2 compiler is not deterministic (two runs on the same input differ)."
-    echo "        make it deterministic first; compare build/stage3/bin/fly.o and build/stage3_repeat/bin/fly.o."
+    echo "        make it deterministic first; compare .fly/bootstrap/stage3/bin/fly.o and .fly/bootstrap/stage3_repeat/bin/fly.o."
     exit 2
 fi
 echo "stage3: FAILED — the fixpoint is broken: the stage2 compiler generates different code than the"
 echo "        stage1 compiler that built it, from the same sources."
 echo "        $(cmp "$OBJ2" "$OBJ3" 2>&1 | head -1) (sizes $(size "$OBJ2") vs $(size "$OBJ3"))."
-echo "        inspect: nm / objdump -d on build/stage2/obj/fly.o vs build/stage3/bin/fly.o"
+echo "        inspect: nm / objdump -d on .fly/bootstrap/stage2/obj/fly.o vs .fly/bootstrap/stage3/bin/fly.o"
 exit 1

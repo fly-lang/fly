@@ -82,9 +82,9 @@ Fly builds itself in three stages:
 
 | Stage | What happens |
 |---|---|
-| 0 | downloads the pinned seed (Fly 0.15.2) and LLVM into `build/` |
+| 0 | downloads the pinned seed (Fly 0.15.2) and LLVM into `.fly/bootstrap/` |
 | 1 | the seed runs `fly build` on this tree's `Manifest.fly`, one target at a time (runtime, std, compiler), and links the first `fly`; the suites then run under it |
-| 2 | that `fly` runs `fly build --profile dist --out-dir build/stage2`: runtime, std, compiler, tools and the LLVM pieces, then every guard; `build/stage2` is what a release ships |
+| 2 | that `fly` runs `fly build --profile dist --out-dir .fly/bootstrap/stage2`: runtime, std, compiler, tools and the LLVM pieces, then every guard; `.fly/bootstrap/stage2` is what a release ships |
 
 The seed version is pinned in `ci/linux/stage0.sh` and `ci/windows/stage0.ps1`.
 
@@ -101,7 +101,7 @@ cd fly
 ```
 
 No system LLVM and no `sudo` are needed: everything LLVM-related comes from the
-LLVM archive in `build/llvm` (upstream LLVM, built by
+LLVM archive in `.fly/bootstrap/llvm` (upstream LLVM, built by
 [fly-lang/llvm](https://github.com/fly-lang/llvm)), and a release carries the
 compiler-rt builtins it links into every program.
 
@@ -133,7 +133,7 @@ cd fly
 .\ci\windows\stage2.ps1
 ```
 
-The result is `build/stage2/bin/fly` (`fly.exe` on Windows).
+The result is `.fly/bootstrap/stage2/bin/fly` (`fly.exe` on Windows).
 
 #### Useful switches
 

@@ -144,7 +144,7 @@ public class Fingerprint {
             if path.isDir(full) {
                 // what the source walk never enters is no source of the build:
                 // dot directories (.fly/ holds the outputs, .state/ a build's
-                // own files) and `build` (fly-lang/fly#285)
+                // own files) (fly-lang/fly#285, fly-lang/fly#303)
                 if discoverySkipsDir(entry) == false {
                     pending.add(full)
                 }

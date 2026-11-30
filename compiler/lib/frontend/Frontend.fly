@@ -887,22 +887,17 @@ public class Frontend {
             string entry = str.fromBytes(namePtr, nameLen)
             string full = path.join(dir, entry)
             // mode 0: the listing names the entry and its lstat failed. Not under
-            // a name the walk never enters (a dot-name, build).
+            // a name the walk never enters (a dot-name).
             if mem.readInt(items, off + 40) == 0 {
-                if str.byteAt(entry, 0) != 46 && str.equals(entry, "build") == false {
+                if str.byteAt(entry, 0) != 46 {
                     this.reportUnreadable(full, false)
                 }
             } elsif path.isDir(full) {
-                // B009: hidden dot-dirs and build/ are never sources (mirror
-                // of the driver discovery walk — fly.driver.discoverySkipsDir).
-                bool skipDir = false
+                // B009: a directory whose name starts with a dot is never a source
+                // directory (.fly, .git, ...; mirror of the driver discovery walk,
+                // fly.driver.discoverySkipsDir - fly-lang/fly#303)
                 byte b0 = str.byteAt(entry, 0)
-                if b0 == 46 {
-                    skipDir = true
-                } elsif str.equals(entry, "build") {
-                    skipDir = true
-                }
-                if skipDir == false {
+                if b0 != 46 {
                     this.scanSrcDir(full, mapNs, mapPath, known)
                 }
             } elsif str.endsWith(entry, ".fly") {

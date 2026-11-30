@@ -3,12 +3,12 @@
 # test_fly_build.sh - the toolchain `fly build` built is one of its own.
 # Linux/macOS mirror of ci/windows/test_fly_build.ps1.
 #
-# From 0.16 stage 2 IS `fly build --profile dist --out-dir build/stage2` on the
+# From 0.16 stage 2 IS `fly build --profile dist --out-dir .fly/bootstrap/stage2` on the
 # root Manifest.fly (runtime, TLS archives, std, compiler, tools and the LLVM
-# pieces a release ships), so build/stage<N> must be a complete release laid
+# pieces a release ships), so .fly/bootstrap/stage<N> must be a complete release laid
 # out as bin/ and lib/. Then, in a bare environment (PATH=/usr/bin:/bin, no
 # LD_LIBRARY_PATH / DYLD_LIBRARY_PATH / LIBRARY_PATH, no option pointing into
-# build/):
+# .fly/bootstrap/):
 #   1. the stage's fly starts - libLLVM is found through its RUNPATH
 #      ($ORIGIN/../lib) alone - and reports the version Manifest.fly declares;
 #   2. that fly compiles and runs a program with what lies next to it alone:
@@ -26,8 +26,8 @@ cd "$(dirname "$0")/../.."
 . ci/linux/platform.sh
 
 STAGE="${STAGE:-2}"
-FLY="$(cd "build/stage$STAGE/bin" && pwd)/fly"
-OUT=build/test/fly_build
+FLY="$(cd ".fly/bootstrap/stage$STAGE/bin" && pwd)/fly"
+OUT=.fly/bootstrap/test/fly_build
 rm -rf "$OUT"
 mkdir -p "$OUT"
 
@@ -43,7 +43,7 @@ done
 echo "  ok    the tools' manifests declare the version of Manifest.fly ($VERSION)"
 
 # -- the layout of the release ----------------------------------------------------
-R="build/stage$STAGE"
+R=".fly/bootstrap/stage$STAGE"
 WANT="bin/fly bin/fly-lsp bin/fly-registry bin/lldb bin/lldb-dap lib/fly_std_lib.a lib/fly_runtime_lib.a"
 WANT="$WANT lib/fly_tls_stub.a lib/fly_tls_lib.a lib/llvm.fly.h lib/str.fly.h"
 if is_macos; then
@@ -56,7 +56,7 @@ for a in $WANT; do
 done
 echo "  ok    $R holds bin/ (fly, tools, linker, debugger) and lib/ (archives, headers, LLVM)"
 
-# bare COMMAND... — run it with nothing found through build/ or a loader path.
+# bare COMMAND... — run it with nothing found through .fly/bootstrap/ or a loader path.
 bare() {
     env -u LD_LIBRARY_PATH -u DYLD_LIBRARY_PATH -u LIBRARY_PATH PATH=/usr/bin:/bin "$@"
 }
