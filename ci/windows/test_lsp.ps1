@@ -77,6 +77,51 @@ class Point {
 }
 "@ | Set-Content -NoNewline -Encoding ascii "$D/navfix/navfix.fly"
 
+# Programs of one project (fly-lang/fly#282): a manifest whose target is src/,
+# and under examples/ two programs of their own, all with no namespace - three
+# `main` under one manifest. Each is compiled with what the toolchain would be
+# given to build it: src/main.fly with the project (its default namespace being
+# src/ alone), an example with its own directory, a helper below an example
+# with that example.
+New-Item -ItemType Directory -Force "$D/progs/src", "$D/progs/examples/one/part", "$D/progs/examples/two" | Out-Null
+@"
+class Progs : fly.meta.Manifest {
+    Target[] targets = {
+        { name = "app", srcDirs = { "src" } }
+    }
+}
+"@ | Set-Content -NoNewline -Encoding ascii "$D/progs/Manifest.fly"
+@"
+void main() {
+    int v = 1
+    if v != 1 {
+        fail 1, "src"
+    }
+}
+"@ | Set-Content -NoNewline -Encoding ascii "$D/progs/src/main.fly"
+@"
+void main() {
+    int v = twice(2)
+    if v != 4 {
+        fail 1, "one"
+    }
+}
+"@ | Set-Content -NoNewline -Encoding ascii "$D/progs/examples/one/main.fly"
+@"
+int twice(const int n) {
+    return n * 2
+}
+"@ | Set-Content -NoNewline -Encoding ascii "$D/progs/examples/one/part/util.fly"
+@"
+void main() {
+    int v = 2
+    if v != 2 {
+        fail 1, "two"
+    }
+}
+"@ | Set-Content -NoNewline -Encoding ascii "$D/progs/examples/two/main.fly"
+$PROGS = 'examples/one/main.fly', 'examples/two/main.fly', 'examples/one/part/util.fly', 'src/main.fly'
+
 function Frame([string]$json) {
     $body = [System.Text.Encoding]::UTF8.GetBytes($json)
     $hdr  = [System.Text.Encoding]::ASCII.GetBytes("Content-Length: $($body.Length)`r`n`r`n")
@@ -115,6 +160,11 @@ $bytes += Frame('{"jsonrpc":"2.0","id":40,"method":"textDocument/definition","pa
 $bytes += Frame('{"jsonrpc":"2.0","id":41,"method":"textDocument/hover","params":{' + $ntd + ',"position":{"line":11,"character":15}}}')
 $bytes += Frame('{"jsonrpc":"2.0","id":42,"method":"textDocument/definition","params":{' + $ntd + ',"position":{"line":12,"character":15}}}')
 $bytes += Frame('{"jsonrpc":"2.0","id":43,"method":"textDocument/hover","params":{' + $ntd + ',"position":{"line":12,"character":15}}}')
+# programs of one project, each opened in turn (fly-lang/fly#282)
+$progsUri = "file:///" + ($DirAbs.Replace([char]92, [char]47)) + "/progs/"
+foreach ($prog in $PROGS) {
+    $bytes += Frame('{"jsonrpc":"2.0","method":"textDocument/didOpen","params":{"textDocument":{"uri":"' + $progsUri + $prog + '"}}}')
+}
 $bytes += Frame('{"jsonrpc":"2.0","id":2,"method":"shutdown"}')
 $bytes += Frame('{"jsonrpc":"2.0","method":"exit"}')
 
@@ -145,12 +195,13 @@ $frames = 0
 for ($i = 0; $i -lt $outBytes.Length - 3; $i++) {
     if ($outBytes[$i] -eq 13 -and $outBytes[$i+1] -eq 10 -and $outBytes[$i+2] -eq 13 -and $outBytes[$i+3] -eq 10) { $frames++ }
 }
-# initialize + 4 publishDiagnostics + -32601 + 16 nav responses + shutdown = 23.
+# initialize + 4 publishDiagnostics + -32601 + 16 nav responses + the 4 programs
+# of progs/ (one publish each) + shutdown = 27.
 # The 4 publishes: didOpen broken (its own diagnostics), didOpen clean (empty
 # list), didClose broken (the clear), didOpen nav (empty). The didSave with
 # unchanged bytes publishes NOTHING (coalesced) — a growth here means either the
 # coalescing broke or a compile spilled diagnostics onto unrelated files again.
-Check ($frames -eq 23) "23 CRLF-framed messages (got $frames)"
+Check ($frames -eq 27) "27 CRLF-framed messages (got $frames)"
 Check ($outText.Contains('"id":1') -and $outText.Contains('"textDocumentSync":{') -and $outText.Contains('"save":true')) 'initialize answered with sync-object capabilities (save enabled)'
 Check ($outText.Contains('"serverInfo"')) 'serverInfo present'
 Check ($outText.Contains("undefinedFunction")) 'sema diagnostic published for the broken file'
@@ -158,6 +209,12 @@ Check ($outText.Contains($cleanUri + '","diagnostics":[]')) 'clean file publishe
 Check (($outText -split [regex]::Escape($brokenUri)).Count -ge 3) 'broken file published twice (diagnostics, then the didClose clear)'
 Check ($outText.Contains('-32601')) 'unknown request answered -32601'
 Check ($outText.Contains('"id":2,"result":null')) 'shutdown answered null'
+# programs of one project: each published once, clean, and nothing about another
+foreach ($prog in $PROGS) {
+    $pn = ($outText -split [regex]::Escape($progsUri + $prog)).Count - 1
+    Check ($pn -eq 1 -and $outText.Contains($progsUri + $prog + '","diagnostics":[]')) "progs/$prog is analysed on its own: one publish, no diagnostic"
+}
+Check (-not $outText.Contains('already defined')) 'no program reports the main of another'
 # ── navigation ────────────────────────────────────────────────────────────────
 $def = ($outText -split 'Content-Length: \d+' | Where-Object { $_ -match '"id":20' })
 # character 4 (0-based) = column 5 = the NAME `square` in "int square(...)".

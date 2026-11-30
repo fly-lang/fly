@@ -66,6 +66,50 @@ class Point {
 }
 EOF
 
+# Programs of one project (fly-lang/fly#282): a manifest whose target is src/,
+# and under examples/ two programs of their own, all with no namespace - three
+# `main` under one manifest. Each is compiled with what the toolchain would be
+# given to build it: src/main.fly with the project (its default namespace being
+# src/ alone), an example with its own directory, a helper below an example
+# with that example.
+mkdir -p "$D/progs/src" "$D/progs/examples/one/part" "$D/progs/examples/two"
+cat > "$D/progs/Manifest.fly" << 'EOF'
+class Progs : fly.meta.Manifest {
+    Target[] targets = {
+        { name = "app", srcDirs = { "src" } }
+    }
+}
+EOF
+cat > "$D/progs/src/main.fly" << 'EOF'
+void main() {
+    int v = 1
+    if v != 1 {
+        fail 1, "src"
+    }
+}
+EOF
+cat > "$D/progs/examples/one/main.fly" << 'EOF'
+void main() {
+    int v = twice(2)
+    if v != 4 {
+        fail 1, "one"
+    }
+}
+EOF
+cat > "$D/progs/examples/one/part/util.fly" << 'EOF'
+int twice(const int n) {
+    return n * 2
+}
+EOF
+cat > "$D/progs/examples/two/main.fly" << 'EOF'
+void main() {
+    int v = 2
+    if v != 2 {
+        fail 1, "two"
+    }
+}
+EOF
+
 BROKEN_URI="file://$DIRABS/broken/broken.fly"
 CLEAN_URI="file://$DIRABS/clean/clean.fly"
 
@@ -107,6 +151,10 @@ SESSION="$D/session.bin"
     frame '{"jsonrpc":"2.0","id":41,"method":"textDocument/hover","params":{'"$NTD"',"position":{"line":11,"character":15}}}'
     frame '{"jsonrpc":"2.0","id":42,"method":"textDocument/definition","params":{'"$NTD"',"position":{"line":12,"character":15}}}'
     frame '{"jsonrpc":"2.0","id":43,"method":"textDocument/hover","params":{'"$NTD"',"position":{"line":12,"character":15}}}'
+    # programs of one project, each opened in turn (fly-lang/fly#282)
+    for prog in examples/one/main.fly examples/two/main.fly examples/one/part/util.fly src/main.fly; do
+        frame '{"jsonrpc":"2.0","method":"textDocument/didOpen","params":{"textDocument":{"uri":"'"file://$DIRABS/progs/$prog"'"}}}'
+    done
     frame '{"jsonrpc":"2.0","id":2,"method":"shutdown"}'
     frame '{"jsonrpc":"2.0","method":"exit"}'
 } > "$SESSION"
@@ -121,11 +169,12 @@ check() {  # check <0|1> <label>
 }
 
 check "$([ $RC -eq 0 ] && echo 1 || echo 0)" "process exited 0"
-# initialize + 4 publishDiagnostics + -32601 + 16 nav responses + shutdown = 23.
+# initialize + 4 publishDiagnostics + -32601 + 16 nav responses + the 4 programs
+# of progs/ (one publish each) + shutdown = 27.
 FRAMES=$(grep -c $'Content-Length' "$OUT")
-check "$([ "$FRAMES" -eq 23 ] && echo 1 || echo 0)" "23 framed messages (got $FRAMES)"
+check "$([ "$FRAMES" -eq 27 ] && echo 1 || echo 0)" "27 framed messages (got $FRAMES)"
 CRLF=$(od -An -tx1 "$OUT" | tr -d ' \n' | grep -o '0d0a0d0a' | wc -l)
-check "$([ "$CRLF" -eq 23 ] && echo 1 || echo 0)" "frame terminators are real CRLFCRLF (got $CRLF)"
+check "$([ "$CRLF" -eq 27 ] && echo 1 || echo 0)" "frame terminators are real CRLFCRLF (got $CRLF)"
 check "$(grep -q '"id":1' "$OUT" && grep -q '"textDocumentSync":{' "$OUT" && grep -q '"save":true' "$OUT" && echo 1 || echo 0)" "initialize answered with sync-object capabilities (save enabled)"
 check "$(grep -q '"serverInfo"' "$OUT" && echo 1 || echo 0)" "serverInfo present"
 check "$(grep -q 'undefinedFunction' "$OUT" && echo 1 || echo 0)" "sema diagnostic published for the broken file"
@@ -134,6 +183,12 @@ BOPEN=$(grep -o "$BROKEN_URI" "$OUT" | wc -l)
 check "$([ "$BOPEN" -ge 2 ] && echo 1 || echo 0)" "broken file published twice (diagnostics, then the didClose clear)"
 check "$(grep -q '\-32601' "$OUT" && echo 1 || echo 0)" "unknown request answered -32601"
 check "$(grep -q '"id":2,"result":null' "$OUT" && echo 1 || echo 0)" "shutdown answered null"
+# programs of one project: each published once, clean, and nothing about another
+for prog in examples/one/main.fly examples/two/main.fly examples/one/part/util.fly src/main.fly; do
+    PN=$(grep -o "file://$DIRABS/progs/$prog" "$OUT" | wc -l)
+    check "$([ "$PN" -eq 1 ] && grep -q "file://$DIRABS/progs/$prog\",\"diagnostics\":\[\]" "$OUT" && echo 1 || echo 0)" "progs/$prog is analysed on its own: one publish, no diagnostic"
+done
+check "$(grep -q 'already defined' "$OUT" && echo 0 || echo 1)" "no program reports the main of another"
 # navigation — each response carries its id, so a per-id grep pins the payload.
 # character 4 (0-based) = column 5 = the NAME `square` in "int square(...)".
 # It used to be character 0 — the return type — because a declaration node's

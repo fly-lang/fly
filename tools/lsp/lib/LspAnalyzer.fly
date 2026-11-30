@@ -2,6 +2,7 @@ namespace fly.lsp
 
 import fly.str
 import fly.data.List
+import fly.mem
 import fly.os.fs
 import fly.os.env
 import fly.os.io
@@ -244,14 +245,23 @@ public class LspAnalyzer {
     //   2. else the workspace root from `initialize`;
     //   3. else the file's own directory (the historical behaviour).
     public string resolveRoot(const string file) {
-        string dir = path.dirname(file)
-        string probe = dir
+        string proj = this.projectDir(file)
+        if str.isEmpty(proj) == false {
+            return proj
+        }
+        if str.isEmpty(this.projectRoot) == false {
+            return this.projectRoot
+        }
+        return path.dirname(file)
+    }
+
+    // projectDir — the nearest ancestor directory of `file` holding a real
+    // project manifest, or "" when there is none.
+    public string projectDir(const string file) {
+        string probe = path.dirname(file)
         int guard = 0
         while str.isEmpty(probe) == false && guard < 64 {
-            if this.isProjectManifest(path.join(probe, "Manifest.fly")) {
-                return probe
-            }
-            if this.isProjectManifest(path.join(probe, "manifest.fly")) {
+            if str.isEmpty(this.manifestIn(probe)) == false {
                 return probe
             }
             string up = path.dirname(probe)
@@ -262,10 +272,211 @@ public class LspAnalyzer {
             }
             guard = guard + 1
         }
-        if str.isEmpty(this.projectRoot) == false {
-            return this.projectRoot
+        return ""
+    }
+
+    // slashed — `p` with `/` for every separator, so two paths compare by text.
+    string slashed(const string p) {
+        return str.replace(p, "\\", "/")
+    }
+
+    // isUnder — is `file` below the directory `dir`? Both by text, `/`-separated.
+    bool isUnder(const string file, const string dir) {
+        string d = this.slashed(dir)
+        if str.endsWith(d, "/") == false {
+            d = str.concat(d, "/")
         }
-        return dir
+        return str.startsWith(this.slashed(file), d)
+    }
+
+    // targetDirs — the source directories of the target `file` belongs to, in
+    // the manifest of `proj`: the first target with `file` under one of its
+    // `srcDirs`, in the directory of one of its `files`, or in the directory of
+    // its `path` - and then every such directory of that target, which is what a
+    // build of it reads. Empty: `file` is under no target's sources. A manifest
+    // that names no target, or that does not parse, says nothing about where the
+    // sources are: the project directory itself is the answer.
+    public List<string> targetDirs(const string proj, const string file) {
+        List<string> dirs = new List<string>()
+        string mf = this.manifestIn(proj)
+        if str.isEmpty(mf) {
+            dirs.add(proj)
+            return dirs
+        }
+        int e = 0
+        FlyManifestReader r = new unique FlyManifestReader()
+        Manifest m = r.read(fs.readStr(mf), e)
+        if e != 0 || m.targetCount() == 0 {
+            dirs.add(proj)
+            delete m
+            return dirs
+        }
+        bool found = false
+        int ti = 0
+        while found == false && ti < m.targetCount() {
+            Target t = m.targetAt(ti)
+            List<string> cand = new unique List<string>()
+            List<string> sd = t.getSrcDirs()
+            int si = 0
+            while si < sd.size() {
+                string s = sd.get(si)
+                if str.isEmpty(s) || str.equals(s, ".") {
+                    cand.add(proj)
+                } else {
+                    cand.add(path.join(proj, s))
+                }
+                si = si + 1
+            }
+            List<string> fl = t.getFiles()
+            int fi = 0
+            while fi < fl.size() {
+                cand.add(path.dirname(path.join(proj, fl.get(fi))))
+                fi = fi + 1
+            }
+            if cand.size() == 0 && str.isEmpty(t.getPath()) == false {
+                cand.add(path.dirname(path.join(proj, t.getPath())))
+            }
+            int ci = 0
+            while found == false && ci < cand.size() {
+                found = this.isUnder(file, cand.get(ci))
+                ci = ci + 1
+            }
+            if found {
+                ci = 0
+                while ci < cand.size() {
+                    dirs.add(cand.get(ci))
+                    ci = ci + 1
+                }
+            }
+            ti = ti + 1
+        }
+        delete m
+        return dirs
+    }
+
+    // declaresProgram — does this source declare `main()`: is it the entry of a
+    // program? Read by lines, not parsed: the answer must not change while the
+    // file is being edited and does not parse.
+    public bool declaresProgram(const string file) {
+        string src = fs.readStr(file)
+        string nl = "\n"
+        int n = str.len(src)
+        int pos = 0
+        bool hasMain = false
+        while pos < n && hasMain == false {
+            string rest = str.substring(src, pos, n)
+            int rel = str.indexOf(rest, nl)
+            int end = n
+            if rel >= 0 {
+                end = pos + rel
+            }
+            string line = str.trimLeft(str.substring(src, pos, end))
+            if str.startsWith(line, "public ") {
+                int ll = str.len(line)
+                line = str.trimLeft(str.substring(line, 7, ll))
+            }
+            if str.startsWith(line, "void main(") || str.startsWith(line, "int main(") {
+                hasMain = true
+            }
+            pos = end + 1
+        }
+        return hasMain
+    }
+
+    // holdsProgram — does `dir` itself (not its subdirectories) hold the entry
+    // of a program (declaresProgram)?
+    public bool holdsProgram(const string dir) {
+        fly.os.fs.DirEntries de = fs.dirRead(dir)
+        pointer items = de.items
+        if items == 0 {
+            return false
+        }
+        // DirEntry stride is 56 bytes: name.ptr at +0, name.size at +8 (the walk
+        // of Frontend.scanSrcDir).
+        int n = (int)de.len
+        bool found = false
+        int i = 0
+        while i < n && found == false {
+            int off = i * 56
+            pointer namePtr = mem.readPtr(items, off)
+            int nameLen = mem.readInt(items, off + 8)
+            string entry = str.fromBytes(namePtr, nameLen)
+            if str.endsWith(entry, ".fly") {
+                found = this.declaresProgram(path.join(dir, entry))
+            }
+            i = i + 1
+        }
+        return found
+    }
+
+    // programDir — the directory of the program `file` belongs to, for a file of
+    // the project `proj` that is NOT under a source directory of its manifest:
+    // the nearest directory, from the file's own up to (not including) the
+    // project's, that holds the entry of a program (a `main()`); when none does,
+    // the file's own directory. It is the directory `fly build` is given to
+    // build that program - an example, a probe - on its own.
+    public string programDir(const string proj, const string file) {
+        string own = path.dirname(file)
+        string probe = own
+        int guard = 0
+        while str.isEmpty(probe) == false && str.equals(probe, proj) == false && guard < 64 {
+            if this.holdsProgram(probe) {
+                return probe
+            }
+            string up = path.dirname(probe)
+            if str.equals(up, probe) {
+                probe = ""
+            } else {
+                probe = up
+            }
+            guard = guard + 1
+        }
+        return own
+    }
+
+    // compileRoot — the source root `file` is compiled with (fly-lang/fly#282):
+    // what the toolchain would be given to build it.
+    //   - no project manifest above it: resolveRoot (workspace, else its directory);
+    //   - a suite file: the project, as `fly test` builds a suite (its imports are
+    //     looked for in the whole project);
+    //   - a file under a source directory of one of the manifest's targets
+    //     (targetDirs): the project - with the default namespace taken from that
+    //     target's directories alone (compileFile);
+    //   - any other file: the directory of its program (programDir).
+    // Since the files with no namespace are one namespace, read together, the
+    // project root gave such a file - a probe, an example - every other program
+    // of the tree: each `main` already defined, and one syntax error anywhere
+    // stopping the analysis of all. The answer depends on the files alone, never
+    // on which file was opened first.
+    public string compileRoot(const string file, const bool isSuite) {
+        string proj = this.projectDir(file)
+        if str.isEmpty(proj) {
+            return this.resolveRoot(file)
+        }
+        if isSuite {
+            return proj
+        }
+        List<string> td = this.targetDirs(proj, file)
+        if td.size() > 0 {
+            return proj
+        }
+        return this.programDir(proj, file)
+    }
+
+    // declaresSuite — does the module declare a `suite` at top level?
+    bool declaresSuite(const ASTModule m) {
+        List<ASTNode> nodes = m.getNodes()
+        int i = 0
+        while i < nodes.size() {
+            ASTClass c = nodes.get(i).asClass()
+            if c != null {
+                if c.getClassKind() == ASTClassKind.SUITE {
+                    return true
+                }
+            }
+            i = i + 1
+        }
+        return false
     }
 
     // manifestIn — the project manifest of `dir`, or "" when it holds none.
@@ -427,11 +638,32 @@ public class LspAnalyzer {
         // Fly resolves imports by scanning the source roots, so with only that
         // directory every namespace that lives in a sibling one comes back
         // "unknown type" — the whole import graph of a real project. The root is
-        // resolved per file: nearest Manifest.fly, else the workspace root from
-        // `initialize`, else the file's directory (resolveRoot).
-        string root = this.resolveRoot(file)
+        // resolved per file (compileRoot): the project of the nearest
+        // Manifest.fly - or, for a file outside the manifest's source directories,
+        // the directory of its program - else the workspace root from
+        // `initialize`, else the file's directory.
+        //
+        // A suite file is built as `fly test` builds it (fly-lang/fly#286): on its
+        // own, reading what it imports and never another suite's file, and in
+        // test mode, which is what analyses the suite's cases.
+        bool isSuite = this.declaresSuite(m)
+        fo.setSuiteEntry(isSuite)
+        string root = this.compileRoot(file, isSuite)
         if str.isEmpty(root) == false {
             fo.addSrcDir(root)
+            // A file of a target, compiled with the whole project to resolve its
+            // imports: its default namespace is the one of the target's own
+            // source directories, as in a build of that target - not the
+            // programs that lie elsewhere in the project (examples, probes).
+            string proj = this.projectDir(file)
+            if isSuite == false && str.equals(root, proj) {
+                List<string> td = this.targetDirs(proj, file)
+                int di = 0
+                while di < td.size() {
+                    fo.addDefaultNsDir(td.get(di))
+                    di = di + 1
+                }
+            }
             // the libraries the project links, as its manifest names them
             List<string> pl = this.projectLibDirs(root)
             int pi = 0
@@ -490,7 +722,7 @@ public class LspAnalyzer {
         if depsOk {
             Time t3 = time.monotonic()
             SemaContext ctx = new unique SemaContext(diags)
-            List<SemaModule> res = ctx.Resolve(mods, false)
+            List<SemaModule> res = ctx.Resolve(mods, isSuite)
             if tm {
                 this.phase("4-sema-resolve", t3)
                 this.phase("TOTAL", t0)
