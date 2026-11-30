@@ -18,7 +18,8 @@
 # gone since 0.16). Now the Manifest describes the artifacts and
 # the seed's own Builder compiles and links them, the same way any Fly project
 # is built. Profile `stage1` (`stage1-debug` with FLY_DEBUG_SYMBOLS=1), output
-# target/<profile>; see the profiles in Manifest.fly.
+# build/stage1/work/target/<profile> (written `target/<profile>` below, relative
+# to the working copy); see the profiles in Manifest.fly.
 #
 # One target per `fly build --target`, laid out after each: the seed runs from
 # the hardlink build/stage1/bin/fly0, so its <exe>/../lib is build/stage1/lib
@@ -53,7 +54,11 @@ STAGE1_TESTS="${FLY_STAGE1_TESTS:-1}"
 BIN=build/stage1/bin
 LIB=build/stage1/lib
 PROFILE=stage1; [ "${FLY_DEBUG_SYMBOLS:-0}" = "1" ] && PROFILE=stage1-debug
-T="target/$PROFILE"
+# The seed's `fly build` (0.15.2) writes target/<profile> below the directory it
+# runs in, and has no --out-dir: it runs in a working copy of the sources under
+# build/, so building Fly writes nothing outside build/ (fly-lang/fly#247).
+WORK=build/stage1/work
+T="$WORK/target/$PROFILE"
 TLIB="$T/lib"
 AR="${AR:-ar}"
 if is_macos; then
@@ -64,8 +69,18 @@ fi
 
 [ -x build/stage0/bin/fly ] || { echo "error: stage0 compiler missing — run ci/linux/stage0.sh first." >&2; exit 1; }
 [ -f build/stage0/lib/llvm.fly.h ] || { echo "error: build/stage0/lib/llvm.fly.h missing — run stage0.sh first." >&2; exit 1; }
-rm -rf "$BIN" "$LIB" "$T" build/stage1/.fly
-mkdir -p "$BIN" "$LIB" "$TLIB"
+rm -rf "$BIN" "$LIB" "$WORK" build/stage1/.fly
+mkdir -p "$BIN" "$LIB" "$WORK"
+# The working copy: the sources the root Manifest.fly names, copied (not linked:
+# a link into the tree from build/ would let a recursive delete of build/ reach
+# the sources), and the manifest, whose one path into build/ - the LLVM libraries
+# the compiler links - is made absolute.
+cp -R compiler std runtime "$WORK/"
+LLVM_LIB="$(cd build/llvm/lib && pwd)"
+sed "s|\"--llvm-lib-dir\", \"build/llvm/lib\"|\"--llvm-lib-dir\", \"$LLVM_LIB\"|" Manifest.fly > "$WORK/Manifest.fly"
+grep -q "\"--llvm-lib-dir\", \"$LLVM_LIB\"" "$WORK/Manifest.fly" \
+    || { echo "error: the working Manifest.fly does not name $LLVM_LIB" >&2; exit 1; }
+mkdir -p "$TLIB"
 FLY0="$BIN/fly0"
 ln -f build/stage0/bin/fly "$FLY0" 2>/dev/null || cp -f build/stage0/bin/fly "$FLY0"
 # The LLVM C API declarations every Fly compiler build needs.
@@ -77,9 +92,11 @@ SRC="$T"
 
 # fly_build FLY KEY [--force] — `fly build` one Manifest target.
 fly_build() {
-    local fly="$1" key="$2"; shift 2
-    echo "stage1: fly build --profile $PROFILE --target $key ($(basename "$fly"))"
-    "$fly" build --profile "$PROFILE" --target "$key" "$@" \
+    local fly key
+    fly="$(cd "$(dirname "$1")" && pwd)/$(basename "$1")"
+    key="$2"; shift 2
+    echo "stage1: fly build --profile $PROFILE --target $key ($(basename "$fly"), in $WORK)"
+    (cd "$WORK" && "$fly" build --profile "$PROFILE" --target "$key" "$@") \
         || { echo "error: fly build --target $key failed" >&2; exit 1; }
 }
 

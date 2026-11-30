@@ -18,7 +18,8 @@
 # are gone since 0.16). Now the Manifest describes the artifacts
 # and the seed's own Builder compiles and links them, the same way any Fly
 # project is built. Profile `stage1` (`stage1-debug` with FLY_DEBUG_SYMBOLS=1),
-# output target\<profile>; see the profiles in Manifest.fly.
+# output build\stage1\work\target\<profile> (written `target\<profile>` below,
+# relative to the working copy); see the profiles in Manifest.fly.
 #
 # One target per `fly build --target`, laid out after each: the seed runs from
 # the hardlink build\stage1\bin\fly0.exe, so its <exe>\..\lib is build\stage1\lib
@@ -52,7 +53,11 @@ $stage1Tests = if ($env:FLY_STAGE1_TESTS) { $env:FLY_STAGE1_TESTS } else { '1' }
 $BIN = 'build/stage1/bin'
 $LIB = 'build/stage1/lib'
 $FLY_PROFILE = if ($env:FLY_DEBUG_SYMBOLS -eq '1') { 'stage1-debug' } else { 'stage1' }
-$T = "target/$FLY_PROFILE"
+# The seed's `fly build` (0.15.2) writes target\<profile> below the directory it
+# runs in, and has no --out-dir: it runs in a working copy of the sources under
+# build\, so building Fly writes nothing outside build\ (fly-lang/fly#247).
+$WORK = 'build/stage1/work'
+$T = "$WORK/target/$FLY_PROFILE"
 $TLIB = "$T/lib"
 
 if (-not (Test-Path 'build/stage0/bin/fly.exe' -PathType Leaf)) {
@@ -61,8 +66,20 @@ if (-not (Test-Path 'build/stage0/bin/fly.exe' -PathType Leaf)) {
 if (-not (Test-Path 'build/stage0/lib/llvm.fly.h')) {
     Write-Host "error: build\stage0\lib\llvm.fly.h missing - run stage0.ps1 first."; exit 1
 }
-Remove-Item $BIN, $LIB, $T, 'build/stage1/.fly' -Recurse -Force -ErrorAction SilentlyContinue
-New-Item -ItemType Directory -Force $BIN, $LIB, $TLIB | Out-Null
+Remove-Item $BIN, $LIB, $WORK, 'build/stage1/.fly' -Recurse -Force -ErrorAction SilentlyContinue
+New-Item -ItemType Directory -Force $BIN, $LIB, $WORK | Out-Null
+# The working copy: the sources the root Manifest.fly names, copied (not linked:
+# a junction into the tree from build\ would let a recursive delete of build\
+# reach the sources), and the manifest, whose one path into build\ - the LLVM
+# libraries the compiler links - is made absolute.
+foreach ($d in 'compiler', 'std', 'runtime') { Copy-Item $d "$WORK/$d" -Recurse -Force }
+$llvmLib = (Resolve-Path 'build/llvm/lib').Path.Replace('\', '/')
+$flag = '"--llvm-lib-dir", "build/llvm/lib"'
+$manifest = Get-Content 'Manifest.fly' -Raw
+if (-not $manifest.Contains($flag)) { Write-Host "error: Manifest.fly does not hold $flag"; exit 1 }
+[System.IO.File]::WriteAllText((Join-Path (Resolve-Path $WORK).Path 'Manifest.fly'),
+    $manifest.Replace($flag, "`"--llvm-lib-dir`", `"$llvmLib`""))
+New-Item -ItemType Directory -Force $TLIB | Out-Null
 $FLY0 = "$BIN/fly0.exe"
 try { New-Item -ItemType HardLink -Path $FLY0 -Target (Resolve-Path 'build/stage0/bin/fly.exe').Path -ErrorAction Stop | Out-Null }
 catch { Copy-Item 'build/stage0/bin/fly.exe' $FLY0 -Force }
@@ -76,9 +93,14 @@ $script:SRC = $T
 # Invoke-FlyBuild FLY KEY [-Force] - `fly build` one Manifest target.
 function Invoke-FlyBuild([string]$fly, [string]$key, [switch]$Force) {
     $extra = @(); if ($Force) { $extra += '--force' }
-    Write-Host "stage1: fly build --profile $FLY_PROFILE --target $key ($(Split-Path $fly -Leaf))"
-    & $fly build --profile $FLY_PROFILE --target $key @extra
-    if ($LASTEXITCODE -ne 0) { Write-Host "error: fly build --target $key failed (exit $LASTEXITCODE)"; exit 1 }
+    $flyAbs = (Resolve-Path $fly).Path
+    Write-Host "stage1: fly build --profile $FLY_PROFILE --target $key ($(Split-Path $fly -Leaf), in $WORK)"
+    Push-Location $WORK
+    try {
+        & $flyAbs build --profile $FLY_PROFILE --target $key @extra
+        $rc = $LASTEXITCODE
+    } finally { Pop-Location }
+    if ($rc -ne 0) { Write-Host "error: fly build --target $key failed (exit $rc)"; exit 1 }
 }
 
 # Install-File SRC NAME - a file into build\stage1\lib and into its
