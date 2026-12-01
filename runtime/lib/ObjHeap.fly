@@ -76,9 +76,10 @@ class ObjStaticState {
     public ObjStaticState() { }
 }
 
-// obj_quiet — the toolchain's switch (compiler, fly-lsp, fly-registry): no report
-// of objects not deleted, per case or at exit, and no release pass — the system
-// takes the memory back. Until the toolchain deletes what it allocates.
+// obj_quiet — no report of objects not deleted, per case or at exit, and no
+// release pass: the system takes the memory back. It was the toolchain's switch
+// until fly, fly-lsp and fly-registry deleted what they allocate (fly-lang/fly#238);
+// nothing calls it any more, and it goes once the suites do too.
 public void obj_quiet() {
     ObjHeapState.quiet = 1
 }

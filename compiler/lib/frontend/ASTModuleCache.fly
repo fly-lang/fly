@@ -1,6 +1,8 @@
 namespace fly.compiler.frontend
 
 import fly.compiler.ast.ASTModule
+import fly.compiler.basic.Pool
+import fly.data.List
 import fly.data.Map
 import fly.os.fs
 import fly.os.fs.Stat
@@ -28,6 +30,13 @@ import fly.os.fs.Stat
 // Only successfully parsed modules are stored, so a hit never has to re-report
 // diagnostics. The cache is OPT-IN (Frontend.setModuleCache): a one-shot CLI
 // compile parses each module once anyway and would only pay the bookkeeping.
+//
+// The cache owns what it stores (fly-lang/fly#238): each module comes with the
+// pool of its file (ASTModule.getPool), and deleting the cache deletes them. A
+// module replaced by a newer parse is RETIRED, not deleted: the analysis that
+// read it may still be alive (a language server keeps the last one for
+// navigation) and refers to its nodes. Its owner calls dropRetired() once that
+// analysis is gone.
 // ─────────────────────────────────────────────────────────────────────────────
 
 // CachedModule — a parsed module plus the file identity it was parsed from.
@@ -49,18 +58,36 @@ public class CachedModule {
 public class ASTModuleCache {
 
     Map<string, CachedModule> byPath
+    List<CachedModule> entries      // what byPath holds, to delete it
+    List<Pool> retired              // the pools of the modules replaced since dropRetired
     int hits
     int misses
 
     public ASTModuleCache() {
-        this.byPath = new Map<string, CachedModule>()
+        this.byPath = new unique Map<string, CachedModule>()
+        this.entries = new unique List<CachedModule>()
+        this.retired = new unique List<Pool>()
         this.hits = 0
         this.misses = 0
     }
 
+    public void free() {
+        this.dropRetired()
+        int i = (int)this.entries.size() - 1
+        while i >= 0 {
+            CachedModule c = this.entries.get(i)
+            Pool p = c.mod.getPool()
+            if p != null {
+                delete p
+            }
+            delete c
+            i = i - 1
+        }
+    }
+
     // lookup — the module parsed from this path, still matching the file on
     // disk; null when absent or out of date. A miss leaves the stale entry in
-    // place: store() overwrites it right after.
+    // place: store() replaces it right after.
     public ASTModule lookup(const string path) {
         if this.byPath.has(path) == false {
             this.misses = this.misses + 1
@@ -76,9 +103,42 @@ public class ASTModuleCache {
         return null
     }
 
+    // store — keep `m` (and the pool of its file) for this path; a module stored
+    // before for it is retired.
     public void store(const string path, const ASTModule m) {
+        if this.byPath.has(path) {
+            CachedModule old = this.byPath.get(path)
+            Pool p = old.mod.getPool()
+            if p != null {
+                this.retired.add(p)
+            }
+            int i = 0
+            bool found = false
+            while found == false && i < (int)this.entries.size() {
+                if this.entries.get(i) == old {
+                    this.entries.remove(i)
+                    found = true
+                }
+                i = i + 1
+            }
+            delete old
+        }
         Stat st = fs.stat(path)
-        this.byPath.put(path, new CachedModule(m, st.size, st.mtime_sec, st.mtime_nsec))
+        CachedModule c = new CachedModule(m, st.size, st.mtime_sec, st.mtime_nsec)
+        this.byPath.put(path, c)
+        this.entries.add(c)
+    }
+
+    // dropRetired — delete the modules store() replaced: no analysis refers to
+    // them any more.
+    public void dropRetired() {
+        int i = (int)this.retired.size() - 1
+        while i >= 0 {
+            Pool p = this.retired.get(i)
+            delete p
+            i = i - 1
+        }
+        this.retired.clear()
     }
 
     public int getHits() {

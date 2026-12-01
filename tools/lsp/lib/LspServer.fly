@@ -36,14 +36,14 @@ public class LspServer {
     List<string> diagFiles       // files carrying squiggles from the last publish
 
     public LspServer() {
-        this.transport = new LspTransport()
-        this.analyzer = new LspAnalyzer()
+        this.transport = new unique LspTransport()
+        this.analyzer = new unique LspAnalyzer()
         this.initialized = false
         this.exited = false
-        this.openFiles = new List<string>()
+        this.openFiles = new unique List<string>()
         this.compiledPath = ""
         this.compiledCrc = 0
-        this.diagFiles = new List<string>()
+        this.diagFiles = new unique List<string>()
     }
 
     // run — blocks until exit or stdin closes.
@@ -338,7 +338,7 @@ public class LspServer {
         if str.isEmpty(path) {
             return
         }
-        List<string> keep = new List<string>()
+        List<string> keep = new unique List<string>()
         int i = 0
         while i < this.openFiles.size() {
             string f = this.openFiles.get(i)
@@ -433,6 +433,7 @@ public class LspServer {
         // only with a true whole-project check (rust-analyzer clears the previous
         // workspace set exactly because its cargo check IS workspace-wide).
         this.diagFiles = files
+        dropDiags(diags)
     }
 
     // ── navigation ───────────────────────────────────────────────────────────
@@ -448,7 +449,8 @@ public class LspServer {
         if str.equals(path, this.compiledPath) {
             return
         }
-        List<LspDiag> _ignored = this.analyzer.compileFile(path)
+        List<LspDiag> ignored = this.analyzer.compileFile(path)
+        dropDiags(ignored)
         this.compiledPath = path
         // Keep the coalescing state truthful: this compile saw these bytes, so
         // a later didSave with unchanged content can skip its own recompile.
@@ -504,16 +506,21 @@ public class LspServer {
         this.ensureCompiled(path)
         LspTarget t = this.analyzer.findTargetAt(this.extractLine(msg), this.extractCol(msg))
         if t.kind == 0 {
+            delete t
             this.transport.sendResult(idJson, 0)
             return
         }
         LspLoc loc = this.analyzer.declLocationOf(t)
         if loc.ok == false {
+            delete loc
+            delete t
             this.transport.sendResult(idJson, 0)
             return
         }
         this.transport.sendResult(idJson,
             this.mkLocation(loc.file, loc.line, loc.col, str.len(t.name)))
+        delete loc
+        delete t
     }
 
     void onHover(const string idJson, const pointer msg) {
@@ -521,6 +528,7 @@ public class LspServer {
         this.ensureCompiled(path)
         LspTarget t = this.analyzer.findTargetAt(this.extractLine(msg), this.extractCol(msg))
         string md = this.analyzer.hoverOf(t)
+        delete t
         if str.isEmpty(md) {
             this.transport.sendResult(idJson, 0)
             return
@@ -555,6 +563,7 @@ public class LspServer {
                 if dl.ok {
                     json.add(arr, this.mkLocation(dl.file, dl.line, dl.col, str.len(t.name)))
                 }
+                delete dl
             }
             List<LspUse> uses = this.analyzer.collectUses(t.name)
             int i = 0
@@ -563,7 +572,9 @@ public class LspServer {
                 json.add(arr, this.mkLocation(path, u.line, u.col, u.len))
                 i = i + 1
             }
+            dropUses(uses)
         }
+        delete t
         this.transport.sendResult(idJson, arr)
     }
 
@@ -586,7 +597,9 @@ public class LspServer {
                 json.add(arr, h)
                 i = i + 1
             }
+            dropUses(uses)
         }
+        delete t
         this.transport.sendResult(idJson, arr)
     }
 
@@ -612,6 +625,7 @@ public class LspServer {
             json.add(arr, o)
             i = i + 1
         }
+        dropSyms(syms)
         this.transport.sendResult(idJson, arr)
     }
 
@@ -625,6 +639,7 @@ public class LspServer {
             json.add(arr, fly.lsp.mkDocumentLink(links.get(i)))
             i = i + 1
         }
+        dropLinks(links)
         this.transport.sendResult(idJson, arr)
     }
 
@@ -642,6 +657,7 @@ public class LspServer {
             json.add(arr, o)
             i = i + 1
         }
+        dropFolds(folds)
         this.transport.sendResult(idJson, arr)
     }
 
@@ -660,6 +676,7 @@ public class LspServer {
             json.add(arr, o)
             i = i + 1
         }
+        dropSyms(items)
         this.transport.sendResult(idJson, arr)
     }
 
@@ -668,6 +685,7 @@ public class LspServer {
         this.ensureCompiled(path)
         LspSignature sig = this.analyzer.signatureAt(this.extractLine(msg), this.extractCol(msg))
         if sig.ok == false {
+            delete sig
             this.transport.sendResult(idJson, 0)
             return
         }
@@ -688,6 +706,7 @@ public class LspServer {
         json.put(result, "signatures", sigs)
         json.put(result, "activeSignature", json.newInt(0))
         json.put(result, "activeParameter", json.newInt(sig.active))
+        delete sig
         this.transport.sendResult(idJson, result)
     }
 
@@ -746,6 +765,7 @@ public class LspServer {
             prevCol = col0
             j = j + 1
         }
+        dropSyms(sorted)
         pointer result = json.newObject()
         json.put(result, "data", data)
         this.transport.sendResult(idJson, result)
@@ -789,6 +809,7 @@ public class LspServer {
             json.add(arr, o)
             i = i + 1
         }
+        dropSyms(hints)
         this.transport.sendResult(idJson, arr)
     }
 
@@ -797,16 +818,21 @@ public class LspServer {
         this.ensureCompiled(path)
         LspTarget t = this.analyzer.findTargetAt(this.extractLine(msg), this.extractCol(msg))
         if t.kind == 0 {
+            delete t
             this.transport.sendResult(idJson, 0)
             return
         }
         LspLoc loc = this.analyzer.typeDefinitionOf(t)
         if loc.ok == false {
+            delete loc
+            delete t
             this.transport.sendResult(idJson, 0)
             return
         }
         this.transport.sendResult(idJson,
             this.mkLocation(loc.file, loc.line, loc.col, str.len(t.varTypeName)))
+        delete loc
+        delete t
     }
 
     void onImplementation(const string idJson, const pointer msg) {
@@ -824,7 +850,9 @@ public class LspServer {
                 json.add(arr, this.mkLocation(path, u.line, u.col, u.len))
                 i = i + 1
             }
+            dropUses(uses)
         }
+        delete t
         this.transport.sendResult(idJson, arr)
     }
 
@@ -854,6 +882,7 @@ public class LspServer {
             json.add(arr, o)
             i = i + 1
         }
+        dropSyms(syms)
         this.transport.sendResult(idJson, arr)
     }
 }

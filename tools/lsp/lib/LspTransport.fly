@@ -114,6 +114,12 @@ public class LspTransport {
         this.outW = io.fileWriter(1)
     }
 
+    // free — the reader and the writer only: the descriptors stay open.
+    public void free() {
+        delete this.inR
+        delete this.outW
+    }
+
     // readByte — the next byte of stdin as 0..255, or -1 at EOF.
     int readByte() {
         Buf b = io.readExact(this.inR, 1)

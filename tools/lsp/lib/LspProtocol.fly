@@ -287,7 +287,7 @@ public LspDiag parseRendered(const string s, const string file) {
 // its previous squiggles. First-seen order; diagnostics with an empty file name
 // (none today) are skipped rather than invented.
 public List<string> diagFileSet(const List<LspDiag> diags, const string always) {
-    List<string> files = new List<string>()
+    List<string> files = new unique List<string>()
     int i = 0
     while i < diags.size() {
         LspDiag d = diags.get(i)

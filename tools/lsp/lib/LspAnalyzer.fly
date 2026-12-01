@@ -112,7 +112,7 @@ public class LspSignature {
     public LspSignature() {
         this.ok = false
         this.label = ""
-        this.params = new List<string>()
+        this.params = new unique List<string>()
         this.active = 0
     }
 }
@@ -124,7 +124,7 @@ public class LspDiagnosticConsumer : DiagnosticConsumer {
 
     public LspDiagnosticConsumer() {
         super()
-        this.diags = new List<LspDiag>()
+        this.diags = new unique List<LspDiag>()
     }
 
     public void handleDiagnostic(const Diagnostic diag) {
@@ -144,6 +144,121 @@ public class LspDiagnosticConsumer : DiagnosticConsumer {
     }
 }
 
+// LspRun — what one analysis builds and the navigation reads afterwards
+// (fly-lang/fly#238): the open file's module (with the pool of its file), the
+// Sema context, and what the context was built with. The analyzer keeps the
+// last good one and deletes it when the next analysis is over.
+public class LspRun {
+    public ASTModule entry          // the open file's module; its pool is deleted with the run
+    public SemaContext ctx          // null: the analysis stopped before Sema
+    DiagnosticOptions opts
+    LspDiagnosticConsumer consumer
+    public SourceManager sm
+    DiagnosticsEngine diags
+    FrontendOptions fo
+    CodeGenOptions cgo
+    TargetOptions topts
+    CompilerInstance ci
+
+    public LspRun(const ASTModule entry, const string file, const string src) {
+        this.entry = entry
+        this.ctx = null
+        this.opts = new DiagnosticOptions()
+        this.consumer = new LspDiagnosticConsumer()
+        this.sm = new SourceManager(file, src)
+        this.diags = new DiagnosticsEngine(this.opts, this.consumer, this.sm)
+        this.fo = new FrontendOptions("")
+        this.cgo = new CodeGenOptions()
+        this.topts = new TargetOptions(target.hostTripleStr())
+        this.ci = new CompilerInstance(this.diags, this.fo, this.cgo, this.topts)
+    }
+
+    // free — the Sema context first (its nodes refer to the trees), then the
+    // open file's tree, then what they were built with.
+    public void free() {
+        if this.ctx != null {
+            delete this.ctx
+        }
+        if this.entry != null {
+            Pool p = this.entry.getPool()
+            if p != null {
+                delete p
+            }
+        }
+        delete this.ci
+        delete this.topts
+        delete this.cgo
+        delete this.fo
+        delete this.diags
+        delete this.sm
+        delete this.consumer
+        delete this.opts
+    }
+}
+
+// drop* — delete a list the analyzer returned, with what it holds: the caller
+// owns both (fly-lang/fly#238).
+public void dropDiags(List<LspDiag> xs) {
+    int i = (int)xs.size() - 1
+    while i >= 0 {
+        LspDiag x = xs.get(i)
+        delete x
+        i = i - 1
+    }
+    delete xs
+}
+
+public void dropSyms(List<LspSym> xs) {
+    int i = (int)xs.size() - 1
+    while i >= 0 {
+        LspSym x = xs.get(i)
+        delete x
+        i = i - 1
+    }
+    delete xs
+}
+
+public void dropUses(List<LspUse> xs) {
+    int i = (int)xs.size() - 1
+    while i >= 0 {
+        LspUse x = xs.get(i)
+        delete x
+        i = i - 1
+    }
+    delete xs
+}
+
+public void dropFolds(List<LspFold> xs) {
+    int i = (int)xs.size() - 1
+    while i >= 0 {
+        LspFold x = xs.get(i)
+        delete x
+        i = i - 1
+    }
+    delete xs
+}
+
+public void dropLinks(List<LspLink> xs) {
+    int i = (int)xs.size() - 1
+    while i >= 0 {
+        LspLink x = xs.get(i)
+        delete x
+        i = i - 1
+    }
+    delete xs
+}
+
+// dropModule — delete a module the analysis does not keep, with the pool of its
+// file.
+void dropModule(const ASTModule m) {
+    if m != null {
+        Pool p = m.getPool()
+        if p != null {
+            delete p
+        }
+    }
+}
+
 public class LspAnalyzer {
     string stdLibDir
     string projectRoot             // workspace root from `initialize`; "" = none
@@ -155,7 +270,7 @@ public class LspAnalyzer {
     ASTModule navAst               // the open file's AST module
     List<SemaModule> navSema       // every resolved module (headers included)
     Registry navReg
-    SemaContext navCtx             // the analysis navReg and navSema belong to: replaced by the next one
+    LspRun navRun                  // the analysis the nav* fields belong to: replaced by the next one
     // lazy per-file SourceManagers for declaration sites in OTHER files
     List<string> smFiles
     List<SourceManager> smCache
@@ -185,10 +300,41 @@ public class LspAnalyzer {
         this.navAst = null
         this.navSema = null
         this.navReg = null
-        this.navCtx = null
-        this.smFiles = new List<string>()
-        this.smCache = new List<SourceManager>()
-        this.modCache = new ASTModuleCache()
+        this.navRun = null
+        this.smFiles = new unique List<string>()
+        this.smCache = new unique List<SourceManager>()
+        this.modCache = new unique ASTModuleCache()
+    }
+
+    // free — the last analysis before the cache: it refers to the cached trees.
+    public void free() {
+        this.dropNav()
+        this.dropSmCache()
+    }
+
+    // dropNav — delete the analysis the navigation reads; nothing to navigate.
+    void dropNav() {
+        if this.navRun != null {
+            delete this.navRun
+        }
+        this.navRun = null
+        this.navValid = false
+        this.navSm = null
+        this.navAst = null
+        this.navSema = null
+        this.navReg = null
+    }
+
+    // dropSmCache — delete the SourceManagers built for other files.
+    void dropSmCache() {
+        int i = (int)this.smCache.size() - 1
+        while i >= 0 {
+            SourceManager sm = this.smCache.get(i)
+            delete sm
+            i = i - 1
+        }
+        this.smCache.clear()
+        this.smFiles.clear()
     }
 
     // setProjectRoot — the workspace root the client announced at `initialize`.
@@ -300,7 +446,7 @@ public class LspAnalyzer {
     // that names no target, or that does not parse, says nothing about where the
     // sources are: the project directory itself is the answer.
     public List<string> targetDirs(const string proj, const string file) {
-        List<string> dirs = new List<string>()
+        List<string> dirs = new unique List<string>()
         string mf = this.manifestIn(proj)
         if str.isEmpty(mf) {
             dirs.add(proj)
@@ -530,7 +676,7 @@ public class LspAnalyzer {
     // tools of Fly link the compiler's front end - has every name of that
     // library unknown. No manifest, or one that does not parse: none.
     public List<string> projectLibDirs(const string root) {
-        List<string> dirs = new List<string>()
+        List<string> dirs = new unique List<string>()
         string mf = this.manifestIn(root)
         if str.isEmpty(mf) {
             return dirs
@@ -592,7 +738,7 @@ public class LspAnalyzer {
     // list means the file is clean. A file that cannot be read yields one error
     // diagnostic at 1:1 rather than an empty (i.e. "all good") answer.
     public List<LspDiag> compileFile(const string file) {
-        List<LspDiag> result = new List<LspDiag>()
+        List<LspDiag> result = new unique List<LspDiag>()
         string src = fs.readStr(file)
         if str.isEmpty(src) {
             result.add(new LspDiag(1, 1, 1, "cannot read file", file))
@@ -624,6 +770,7 @@ public class LspAnalyzer {
             if result.size() == 0 {
                 result.add(new LspDiag(1, 1, 1, "parse failed", file))
             }
+            dropModule(m)
             return result
         }
 
@@ -649,18 +796,18 @@ public class LspAnalyzer {
                     mi = mi + 1
                 }
                 delete mm
+                dropModule(m)
                 this.navValid = false
                 return result
             }
         }
 
-        // 2) sema — executeImpl's steps with our own consumer.
-        DiagnosticOptions opts = new DiagnosticOptions()
-        LspDiagnosticConsumer consumer = new LspDiagnosticConsumer()
-        SourceManager sm = new SourceManager(file, src)
-        DiagnosticsEngine diags = new DiagnosticsEngine(opts, consumer, sm)
-
-        FrontendOptions fo = new FrontendOptions("")
+        // 2) sema — executeImpl's steps with our own consumer. The run owns the
+        // open file's module from here on.
+        LspRun run = new LspRun(m, file, src)
+        LspDiagnosticConsumer consumer = run.consumer
+        DiagnosticsEngine diags = run.diags
+        FrontendOptions fo = run.fo
         if str.isEmpty(this.stdLibDir) == false {
             fo.setStdLibDir(this.stdLibDir)
         }
@@ -713,9 +860,7 @@ public class LspAnalyzer {
             }
         }
 
-        CodeGenOptions cgo = new CodeGenOptions()
-        TargetOptions topts = new TargetOptions(target.hostTripleStr())
-        CompilerInstance ci = new CompilerInstance(diags, fo, cgo, topts)
+        CompilerInstance ci = run.ci
         ci.createFileManager()
         ci.createSourceManager(file, src)
         Frontend fe = new unique Frontend(ci)
@@ -723,13 +868,13 @@ public class LspAnalyzer {
 
         // The open file's own namespace must not also be loaded from a header —
         // same shadowing rule executeImpl applies to --lib builds.
-        List<string> entryNs = new List<string>()
+        List<string> entryNs = new unique List<string>()
         ASTNameSpace ns0 = m.getNameSpace()
         if ns0 != null {
             entryNs.add(fe.joinNames(ns0.getNames()))
         }
 
-        List<ASTModule> mods = new List<ASTModule>()
+        List<ASTModule> mods = new unique List<ASTModule>()
         Time t1 = time.monotonic()
         fe.loadLibHeaders(fo, mods, entryNs)
         if tm {
@@ -748,33 +893,42 @@ public class LspAnalyzer {
         // Navigation state is refreshed even when sema reported errors: the
         // parts that DID resolve are exactly what an editor wants to keep
         // navigating while the user is mid-edit.
-        this.navValid = false
+        //
+        // The previous analysis goes now (fly-lang/fly#238), and only then the
+        // cached modules this one replaced: its Sema nodes referred to them.
+        this.dropNav()
+        this.dropSmCache()
+        List<SemaModule> res = null
         if depsOk {
             Time t3 = time.monotonic()
             // the context outlives this call: navigation reads its registry and
-            // its modules until the next analysis replaces it (fly-lang/fly#238)
-            this.navCtx = new unique SemaContext(diags)
-            List<SemaModule> res = this.navCtx.Resolve(mods, isSuite)
-            this.navCtx.endRun()
+            // its modules until the next analysis replaces it
+            run.ctx = new SemaContext(diags)
+            res = run.ctx.Resolve(mods, isSuite)
+            run.ctx.endRun()
             if tm {
                 this.phase("4-sema-resolve", t3)
                 this.phase("TOTAL", t0)
             }
-            this.navValid = true
-            this.navPath = file
-            this.navSm = sm
-            this.navAst = m
-            this.navSema = res
-            this.navReg = this.navCtx.getReg()
-            this.smFiles = new List<string>()
-            this.smCache = new List<SourceManager>()
         }
+        this.modCache.dropRetired()
 
         List<LspDiag> semaDiags = consumer.getDiags()
         int si = 0
         while si < semaDiags.size() {
             result.add(semaDiags.get(si))
             si = si + 1
+        }
+        if depsOk {
+            this.navRun = run
+            this.navValid = true
+            this.navPath = file
+            this.navSm = run.sm
+            this.navAst = m
+            this.navSema = res
+            this.navReg = run.ctx.getReg()
+        } else {
+            delete run
         }
         return result
     }
@@ -940,6 +1094,7 @@ public class LspAnalyzer {
                 List<string> chain = this.nsChainOf(v.foundExpr.getParent())
                 if chain != null {
                     sym = this.lookupInNamespace(chain, t.name)
+                    delete chain
                 }
             }
         }
@@ -1185,6 +1340,9 @@ public class LspAnalyzer {
             return null
         }
         SemaNameSpace ns = this.navReg.lookupNameSpaceByStrings(full)
+        if full != chain {
+            delete full
+        }
         if ns == null {
             return null
         }
@@ -1814,7 +1972,14 @@ public class LspAnalyzer {
             }
             i = i + 1
         }
-        return v.uses
+        // the uses go to the caller; the visitor deletes what its list holds
+        int ui = 0
+        while ui < v.uses.size() {
+            result.add(v.uses.get(ui))
+            ui = ui + 1
+        }
+        v.uses.clear()
+        return result
     }
 
     // ── signature help ───────────────────────────────────────────────────────
@@ -1869,7 +2034,7 @@ public class LspAnalyzer {
         }
         ASTFunction fn = this.enclosingAstFn(line)
         SymbolTable scope = this.scopeOfAstFn(fn)
-        List<string> seen = new List<string>()
+        List<string> seen = new unique List<string>()
         // Locals first: they live in the DESCENDANT block scopes.
         if scope != null {
             this.collectScopeTree(scope, seen, result)

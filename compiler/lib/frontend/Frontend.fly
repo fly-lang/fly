@@ -168,6 +168,8 @@ public class Frontend {
     }
 
     public void free() {
+        // what a caller of the steps (a language server) left: no cache took it
+        this.releasePools()
         if this.target != null {
             delete this.target
         }
@@ -510,14 +512,14 @@ public class Frontend {
         List<ASTModule> one = new unique List<ASTModule>()
         one.add(hm)
         List<string> decl = this.topLevelNames(one)
+        bool found = false
         int i = 0
-        while i < decl.size() {
-            if this.listHas(names, decl.get(i)) {
-                return true
-            }
+        while found == false && i < decl.size() {
+            found = this.listHas(names, decl.get(i))
             i = i + 1
         }
-        return false
+        delete decl
+        return found
     }
 
     // reportUnreadable — a walk met a directory it cannot list, or an entry a

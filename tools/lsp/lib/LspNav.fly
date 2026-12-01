@@ -84,8 +84,17 @@ public class LspCallInfo {
         this.name = name
         this.line = line
         this.col = col
-        this.args = new List<LspUse>()
+        this.args = new unique List<LspUse>()
         this.node = null
+    }
+
+    public void free() {
+        int i = (int)this.args.size() - 1
+        while i >= 0 {
+            LspUse u = this.args.get(i)
+            delete u
+            i = i - 1
+        }
     }
 }
 
@@ -150,10 +159,26 @@ public class LspNavVisitor : ASTVisitor {
         this.foundLine = 0
         this.foundCol = 0
         this.foundExpr = null
-        this.uses = new List<LspUse>()
+        this.uses = new unique List<LspUse>()
         this.callAt = null
         this.callActiveParam = 0
-        this.calls = new List<LspCallInfo>()
+        this.calls = new unique List<LspCallInfo>()
+    }
+
+    // free — the uses and the calls still in the lists (fly-lang/fly#238).
+    public void free() {
+        int i = (int)this.uses.size() - 1
+        while i >= 0 {
+            LspUse u = this.uses.get(i)
+            delete u
+            i = i - 1
+        }
+        i = (int)this.calls.size() - 1
+        while i >= 0 {
+            LspCallInfo c = this.calls.get(i)
+            delete c
+            i = i - 1
+        }
     }
 
     // hit — does (targetLine, targetCol) fall inside [col, col+len) on `line`?
