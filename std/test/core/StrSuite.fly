@@ -522,6 +522,7 @@ suite StrSuite {
             List<string> cs = str.chars(s)
             assert.assertEqI((int)cs.size(), 4, 913)
             assert.assertStr(cs.get(3), emoji, 914)
+            delete cs
         }
         case "an invalid byte is one character, U+FFFD": {
             string lone = "\x80"                                    // stray continuation
@@ -579,12 +580,17 @@ suite StrSuite {
             assert.assertStr(two.get(1), "value", 1006)
             List<string> cs = str.split("xyz", "")
             assert.assertEqI((int)cs.size(), 3, 1007)
+            delete cs
+            delete two
+            delete one
+            delete p
         }
         case "join puts the separator between parts": {
             List<string> p = str.split("a b c", " ")
             assert.assertStr(str.join(p, "-"), "a-b-c", 1011)
-            List<string> none = new List<string>()
+            List<string> none = new unique List<string>()
             assert.assertStr(str.join(none, ","), "", 1012)
+            delete p
         }
         case "compare orders byte by byte, a prefix first": {
             assert.assertEqI(str.compare("abc", "abd"), 0 - 1, 1021)

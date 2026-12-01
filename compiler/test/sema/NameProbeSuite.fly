@@ -93,7 +93,7 @@ suite NameProbeSuite {
             assert.assertEqI((int)nodes.size(), 1, 2)
 
             ASTNode n0 = nodes.get(0)
-            NameProbe probe = new NameProbe()
+            NameProbe probe = new unique NameProbe()
             n0.accept(probe)
 
             // this-adjusted node reads its params list correctly

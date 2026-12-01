@@ -27,7 +27,7 @@ suite OverloadSuite {
             ASTModule m = p.parseModule("t")
             assert.assertTrue(p.isSuccess(), 1)
 
-            List<ASTModule> modules = new List<ASTModule>()
+            List<ASTModule> modules = new unique List<ASTModule>()
             modules.add(m)
             DiagnosticsEngine diags = p.getDiags()
             SemaContext ctx = new unique SemaContext(diags)
@@ -56,7 +56,7 @@ suite OverloadSuite {
             ASTModule m = p.parseModule("t")
             assert.assertTrue(p.isSuccess(), 10)
 
-            List<ASTModule> modules = new List<ASTModule>()
+            List<ASTModule> modules = new unique List<ASTModule>()
             modules.add(m)
             DiagnosticsEngine diags = p.getDiags()
             SemaContext ctx = new unique SemaContext(diags)

@@ -29,7 +29,7 @@ bool resolveErr(const string libSrc, const string mainSrc) {
     ASTModule ma = pa.parseModule("lib")
     Parser pb = new unique Parser(mainSrc)
     ASTModule mb = pb.parseModule("main")
-    List<ASTModule> mods = new List<ASTModule>()
+    List<ASTModule> mods = new unique List<ASTModule>()
     mods.add(ma)
     mods.add(mb)
     DiagnosticsEngine diags = pa.getDiags()

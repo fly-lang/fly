@@ -34,7 +34,7 @@ suite FrontendStatsSuite {
         }
         case "inputsJoined joins the input list with spaces": {
             Frontend fe = new unique Frontend(null)
-            FrontendOptions fo = new FrontendOptions("prog")
+            FrontendOptions fo = new unique FrontendOptions("prog")
             assert.assertStr(fe.inputsJoined(fo), "", 20)
             fo.addInputFile("a.fly")
             fo.addInputFile("b.fly")

@@ -263,6 +263,7 @@ public class Frontend {
         if inCount <= 0 {
             Parser p = new unique Parser(src)
             ASTModule m = p.parseModule(name)
+            p.takeTree(m)
             this.keepPool(m)
             if p.isSuccess() == false {
                 this.printDiags(p.getSink())
@@ -281,6 +282,7 @@ public class Frontend {
                 }
                 Parser pk = new unique Parser(isrc)
                 ASTModule mk = pk.parseModule(ipath)
+                pk.takeTree(mk)
                 this.keepPool(mk)
                 if pk.isSuccess() == false {
                     this.printDiags(pk.getSink())
@@ -596,6 +598,7 @@ public class Frontend {
                         // silently did nothing, and header diagnostics reported
                         // a name instead of a file.
                         ASTModule parsed = hp.parseModule(full)
+                        hp.takeTree(parsed)
                         if hp.isSuccess() && this.modCache != null {
                             this.modCache.store(full, parsed)
                         } else {
@@ -874,6 +877,7 @@ public class Frontend {
                         }
                         Parser dp = new unique Parser(src)
                         dm = dp.parseModule(p)
+                        dp.takeTree(dm)
                         if dp.isSuccess() && this.modCache != null {
                             this.modCache.store(p, dm)
                         } else {

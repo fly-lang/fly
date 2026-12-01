@@ -852,6 +852,7 @@ public string reverse(const string s) {
         res = fly.str.concat(res, cs.get(i))
         i = i - 1
     }
+    delete cs
     return res
 }
 
@@ -884,6 +885,7 @@ private string padding(const int have, const int width, const string fill) {
         res = fly.str.concat(res, fc.get(k % nf))
         k = k + 1
     }
+    delete fc
     return res
 }
 

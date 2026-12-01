@@ -339,7 +339,7 @@ suite ListSuite {
         }
         case "class handles are borrowed, not cloned": {
             List<Cell> lc = new unique List<Cell>()
-            Cell c = new Cell(1)
+            Cell c = new unique Cell(1)
             lc.add(c)
             c.v = 99                                   // visible through the list
             Cell got = lc.get(0)

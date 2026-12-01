@@ -25,7 +25,7 @@ suite SemaContextSuite {
             ASTModule m = p.parseModule("t")
             assert.assertTrue(p.isSuccess(), 1)
 
-            List<ASTModule> modules = new List<ASTModule>()
+            List<ASTModule> modules = new unique List<ASTModule>()
             modules.add(m)
             DiagnosticsEngine diags = p.getDiags()
             SemaContext ctx = new unique SemaContext(diags)
@@ -74,7 +74,7 @@ suite SemaContextSuite {
             ASTModule m = p.parseModule("t")
             assert.assertTrue(p.isSuccess(), 20)
 
-            List<ASTModule> modules = new List<ASTModule>()
+            List<ASTModule> modules = new unique List<ASTModule>()
             modules.add(m)
             DiagnosticsEngine diags = p.getDiags()
             SemaContext ctx = new unique SemaContext(diags)
@@ -102,7 +102,7 @@ suite SemaContextSuite {
             ASTModule m = p.parseModule("t")
             assert.assertTrue(p.isSuccess(), 30)
 
-            List<ASTModule> modules = new List<ASTModule>()
+            List<ASTModule> modules = new unique List<ASTModule>()
             modules.add(m)
             DiagnosticsEngine diags = p.getDiags()
             SemaContext ctx = new unique SemaContext(diags)
@@ -133,7 +133,7 @@ suite SemaContextSuite {
             ASTModule m = p.parseModule("t")
             assert.assertTrue(p.isSuccess(), 40)
 
-            List<ASTModule> modules = new List<ASTModule>()
+            List<ASTModule> modules = new unique List<ASTModule>()
             modules.add(m)
             DiagnosticsEngine diags = p.getDiags()
             SemaContext ctx = new unique SemaContext(diags)
@@ -163,7 +163,7 @@ suite SemaContextSuite {
             ASTModule m = p.parseModule("t")
             assert.assertTrue(p.isSuccess(), 50)
 
-            List<ASTModule> modules = new List<ASTModule>()
+            List<ASTModule> modules = new unique List<ASTModule>()
             modules.add(m)
             DiagnosticsEngine diags = p.getDiags()
             SemaContext ctx = new unique SemaContext(diags)
@@ -197,7 +197,7 @@ suite SemaContextSuite {
             ASTModule m = p.parseModule("t")
             assert.assertTrue(p.isSuccess(), 60)
 
-            List<ASTModule> modules = new List<ASTModule>()
+            List<ASTModule> modules = new unique List<ASTModule>()
             modules.add(m)
             DiagnosticsEngine diags = p.getDiags()
             SemaContext ctx = new unique SemaContext(diags)
@@ -229,7 +229,7 @@ suite SemaContextSuite {
             ASTModule m = p.parseModule("t")
             assert.assertTrue(p.isSuccess(), 70)
 
-            List<ASTModule> modules = new List<ASTModule>()
+            List<ASTModule> modules = new unique List<ASTModule>()
             modules.add(m)
             DiagnosticsEngine diags = p.getDiags()
             SemaContext ctx = new unique SemaContext(diags)
@@ -255,7 +255,7 @@ suite SemaContextSuite {
             ASTModule m = p.parseModule("t")
             assert.assertTrue(p.isSuccess(), 80)
 
-            List<ASTModule> modules = new List<ASTModule>()
+            List<ASTModule> modules = new unique List<ASTModule>()
             modules.add(m)
             DiagnosticsEngine diags = p.getDiags()
             SemaContext ctx = new unique SemaContext(diags)
@@ -286,7 +286,7 @@ suite SemaContextSuite {
             ASTModule m = p.parseModule("t")
             assert.assertTrue(p.isSuccess(), 90)
 
-            List<ASTModule> modules = new List<ASTModule>()
+            List<ASTModule> modules = new unique List<ASTModule>()
             modules.add(m)
             DiagnosticsEngine diags = p.getDiags()
             SemaContext ctx = new unique SemaContext(diags)

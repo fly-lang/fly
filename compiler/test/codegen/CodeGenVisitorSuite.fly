@@ -83,7 +83,7 @@ suite CodeGenVisitorSuite {
         case "accept(SemaVisitor) reaches decl + int value": {
             Parser p = new unique Parser("int f() { int x = 5  return x }")
             ASTModule m = p.parseModule("t")
-            List<ASTModule> mods = new List<ASTModule>()
+            List<ASTModule> mods = new unique List<ASTModule>()
             mods.add(m)
             DiagnosticsEngine diags = p.getDiags()
             SemaContext ctx = new unique SemaContext(diags)
@@ -96,7 +96,7 @@ suite CodeGenVisitorSuite {
             List<SemaStmt> content = body.getContent()
             SemaStmt s0 = content.get(0)
 
-            Probe probe = new Probe()
+            Probe probe = new unique Probe()
             s0.accept(probe)
             assert.assertTrue(probe.getDeclSeen(), 1)
             assert.assertTrue(probe.getIntSeen(), 2)

@@ -81,7 +81,7 @@ public class Formatter {
     public string layoutPass(const string src) {
         Parser p = new unique Parser(src)
         p.setRecordBlocks(true)
-        p.keepTree(p.parseModule("<fmt>"))
+        ASTModule _ignored = p.parseModule("<fmt>")
         if p.isSuccess() == false {
             // say why: line:col and message of each parse error
             StoringDiagnosticConsumer sink = p.getSink()
@@ -155,7 +155,7 @@ public class Formatter {
     public string tidyPass(const string src) {
         Parser p = new unique Parser(src)
         p.setRecordBlocks(true)
-        p.keepTree(p.parseModule("<fmt>"))
+        ASTModule _ignored = p.parseModule("<fmt>")
         if p.isSuccess() == false {
             this.ok = false
             return src
@@ -242,7 +242,7 @@ public class Formatter {
     public string wrapPass(const string src) {
         Parser p = new unique Parser(src)
         p.setRecordBlocks(true)
-        p.keepTree(p.parseModule("<fmt>"))
+        ASTModule _ignored = p.parseModule("<fmt>")
         if p.isSuccess() == false {
             this.ok = false
             return src

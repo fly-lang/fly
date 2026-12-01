@@ -1,3 +1,4 @@
+import fly.compiler.basic.*
 import fly.compiler.sema.*
 import fly.data.List
 import fly.assert
@@ -12,21 +13,23 @@ suite SymbolTableSuite {
 
     void symbolTest() {
         case "Symbol accessors + isVarKind": {
+            Pool casePool = openPool()
             SemaNode r = new SemaNode(SemaKind.VALUE)
-            Symbol s = new unique Symbol("x", SymbolKind.LOCAL_VAR, r)
+            Symbol s = new Symbol("x", SymbolKind.LOCAL_VAR, r)
             assert.assertStr(s.getName(), "x", 1)
             assert.assertTrue(s.getKind() == SymbolKind.LOCAL_VAR, 2)
             assert.assertTrue(s.isVarKind(), 3)
             assert.assertTrue(s.getRef() == r, 4)
 
-            Symbol fn = new unique Symbol("f", SymbolKind.FUNCTION, r)
+            Symbol fn = new Symbol("f", SymbolKind.FUNCTION, r)
             assert.assertTrue(fn.isVarKind() == false, 5)
         }
     }
 
     void insertLookupTest() {
         case "insert + lookup in scope": {
-            SymbolTable t = new unique SymbolTable(null)
+            Pool casePool = openPool()
+            SymbolTable t = new SymbolTable(null)
             SemaNode r = new SemaNode(SemaKind.VALUE)
             bool ok = t.insert(new Symbol("x", SymbolKind.LOCAL_VAR, r))
             assert.assertTrue(ok, 10)
@@ -37,7 +40,8 @@ suite SymbolTableSuite {
             assert.assertTrue(miss == null, 13)
         }
         case "duplicate non-function rejected; functions append": {
-            SymbolTable t = new unique SymbolTable(null)
+            Pool casePool = openPool()
+            SymbolTable t = new SymbolTable(null)
             SemaNode r = new SemaNode(SemaKind.VALUE)
             bool ok1 = t.insert(new Symbol("v", SymbolKind.VAR, r))
             bool ok2 = t.insert(new Symbol("v", SymbolKind.VAR, r))
@@ -55,6 +59,7 @@ suite SymbolTableSuite {
 
     void scopeChainTest() {
         case "pushScope + lookupInParents": {
+            Pool casePool = openPool()
             SymbolTable root = new SymbolTable(null)
             SemaNode r = new SemaNode(SemaKind.VALUE)
             t_ins(root, "g", SymbolKind.LOCAL_VAR, r)
@@ -73,6 +78,7 @@ suite SymbolTableSuite {
 
     void typeLookupTest() {
         case "lookupTypeInParents skips function-only scopes": {
+            Pool casePool = openPool()
             SemaNode rc = new SemaNode(SemaKind.TYPE_CLASS)
             SemaNode rf = new SemaNode(SemaKind.FUNCTION)
             SymbolTable root = new SymbolTable(null)

@@ -10,11 +10,13 @@ suite LexerEdgeSuite {
 
     void emptyTest() {
         case "empty input": {
+            Pool casePool = openPool()
             Lexer lx = newLexer("")
             Token t = lx.next()
             assert.assertTrue(t.kind == TokenKind.EOF, 1)
         }
         case "whitespace only": {
+            Pool casePool = openPool()
             Lexer lx = newLexer("   ")
             Token t = lx.next()
             assert.assertTrue(t.kind == TokenKind.EOF, 2)
@@ -23,12 +25,14 @@ suite LexerEdgeSuite {
 
     void operatorTest() {
         case "three-char operator": {
+            Pool casePool = openPool()
             Lexer lx = newLexer("<<=")
             Token t = lx.next()
             assert.assertTrue(t.kind == TokenKind.PUNCT, 3)
             assert.assertStr(lx.tokenText(t), "<<=", 4)
         }
         case "brackets": {
+            Pool casePool = openPool()
             Lexer lx = newLexer("[]")
             Token a = lx.next()
             assert.assertStr(lx.tokenText(a), "[", 5)
@@ -39,6 +43,7 @@ suite LexerEdgeSuite {
 
     void unknownTest() {
         case "stray byte": {
+            Pool casePool = openPool()
             Lexer lx = newLexer("$")
             Token t = lx.next()
             assert.assertTrue(t.kind == TokenKind.UNKNOWN, 7)
@@ -49,6 +54,7 @@ suite LexerEdgeSuite {
     // continuation. The literals below embed a real newline; \\ is one backslash.
     void noSpliceTest() {
         case "line comment trailing backslash does not continue": {
+            Pool casePool = openPool()
             Lexer lx = newLexer("// c \\
 x")
             Token t = lx.next()
@@ -58,6 +64,7 @@ x")
             assert.assertTrue(e.kind == TokenKind.EOF, 10)
         }
         case "block comment ends only at literal star-slash": {
+            Pool casePool = openPool()
             Lexer lx = newLexer("/* b *\\
 / z */ w")
             Token t = lx.next()
@@ -66,6 +73,7 @@ x")
             assert.assertTrue(e.kind == TokenKind.EOF, 12)
         }
         case "backslash outside comment is a stray token": {
+            Pool casePool = openPool()
             Lexer lx = newLexer("a \\\\\nb")                  // a, two backslashes, a newline, b
             Token t1 = lx.next()
             assert.assertStr(lx.tokenText(t1), "a", 13)

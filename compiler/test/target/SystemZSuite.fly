@@ -9,10 +9,12 @@ suite SystemZSuite {
         case "systemz / s390x (BE 64)": {
             assert.assertTrue(archFromName("s390x") == Arch.SYSTEMZ, 1)
             assert.assertTrue(archFromName("systemz") == Arch.SYSTEMZ, 2)
-            TargetInfo a = targetInfoCreate(new TargetOptions("s390x-unknown-linux-gnu"))
+            TargetOptions aOpts = new unique TargetOptions("s390x-unknown-linux-gnu")
+            TargetInfo a = targetInfoCreate(aOpts)
             assert.assertStr(a.getDataLayout(), "E-m:e-i1:8:16-i8:8:16-i64:64-f128:64-v128:64-a:8:16-n32:64", 3)
             assert.assertEqI(a.getPointerWidth(), 64, 4)
             assert.assertTrue(a.isBigEndian(), 5)
+            delete a
         }
     }
 

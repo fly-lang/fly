@@ -1,5 +1,6 @@
 namespace fly.driver.test
 
+import fly.compiler.basic.Pool
 import fly.driver.*
 
 import fly.assert
@@ -12,7 +13,10 @@ suite RegistrySuite {
 
     void exactTest() {
         case "isExact classification": {
-            RegistryFetcher rf = new unique RegistryFetcher(new Cache())
+            Pool casePool = new unique Pool()
+            casePool.activate()
+            Cache cache = new unique Cache()
+            RegistryFetcher rf = new unique RegistryFetcher(cache)
             assert.assertTrue(rf.isExact("1.2.3"), 1)
             assert.assertTrue(rf.isExact("v1.2.3"), 2)
             assert.assertFalse(rf.isExact("^1.2.3"), 3)
@@ -20,11 +24,17 @@ suite RegistrySuite {
             assert.assertFalse(rf.isExact("1.2"), 5)
         }
         case "resolveVersion normalises an exact req without network": {
-            RegistryFetcher rf = new unique RegistryFetcher(new Cache())
+            Pool casePool = new unique Pool()
+            casePool.activate()
+            Cache cache = new unique Cache()
+            RegistryFetcher rf = new unique RegistryFetcher(cache)
             assert.assertStr(rf.resolveVersion("http://x", "pkg", "v2.5.9"), "2.5.9", 6)
         }
         case "a free version is had by its text, without asking for the list": {
-            RegistryFetcher rf = new unique RegistryFetcher(new Cache())
+            Pool casePool = new unique Pool()
+            casePool.activate()
+            Cache cache = new unique Cache()
+            RegistryFetcher rf = new unique RegistryFetcher(cache)
             assert.assertStr(rf.resolveVersion("http://x", "pkg", "nightly"), "nightly", 7)
             assert.assertStr(rf.resolveVersion("http://x", "pkg", "1.0.0-RC1"), "1.0.0-RC1", 8)
         }

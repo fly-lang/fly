@@ -154,7 +154,7 @@ public class Parser {
     List<SourceLocation> mixLocs // ambiguous operator mixes found (see ParserExpr.checkMix),
     List<string> mixArgs         // reported when the module ends: "id;a;b" per entry
     Pool pool                // the pool of this file, until parseModule hands it to the module
-    Pool keptPool            // a tree the parser keeps (keepTree): deleted with the parser
+    Pool keptPool            // the tree of the module parsed, until a caller takes it (takeTree)
 
     public Parser(const string src) {
         // what the parser builds joins the pool of the file (fly-lang/fly#238)
@@ -1015,23 +1015,27 @@ public class Parser {
             }
         }
         this.flushMixes()
-        // the module takes the pool: deleting it drops the module
+        // the module holds the pool (deleting it drops the module); the parser
+        // deletes it too, unless a caller takes the tree
         m.setPool(this.pool)
         this.pool.deactivate()
+        this.keptPool = this.pool
         this.pool = null
         return m
     }
 
-    // keepTree — the module is used only while the parser lives (a formatter, a
-    // manifest or lock file reader): its tree goes with the parser.
-    public void keepTree(const ASTModule m) {
-        if m != null {
-            this.keptPool = m.getPool()
+    // takeTree — the caller keeps `m` past the parser (a compile, a cache, a
+    // language server): from here on it deletes the tree, m.getPool(). Without
+    // it the tree goes with the parser, which is what a formatter, a manifest
+    // or lock file reader and a test want.
+    public void takeTree(const ASTModule m) {
+        if m != null && this.keptPool == m.getPool() {
+            this.keptPool = null
         }
     }
 
-    // free — a pool no module took (parseModule never ran), or a tree the parser
-    // keeps, goes with the parser.
+    // free — a pool no module took (parseModule never ran), or the tree of the
+    // module parsed when no caller took it, goes with the parser.
     public void free() {
         if this.pool != null {
             delete this.pool

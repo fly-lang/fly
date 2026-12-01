@@ -53,6 +53,15 @@ public class PoolState {
     }
 }
 
+// openPool — a new pool, already active: what is built until it goes joins it.
+// Its owner deletes it (`Pool scope = openPool()`), and with it the members: a
+// command of the driver, a test case that builds nodes by hand.
+public Pool openPool() {
+    Pool p = new unique Pool()
+    p.activate()
+    return p
+}
+
 public class Pool {
 
     List<Pooled> items      // the members, in the order they were built

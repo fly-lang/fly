@@ -188,14 +188,14 @@ suite GenericsSuite {
     // ── Wrapper<Point>: a class instance as a type argument (handle) ─────────
     void classArgumentTest() {
         case "the wrapped handle refers to the same object": {
-            Point pt = new Point(3, 4)
+            Point pt = new unique Point(3, 4)
             Wrapper<Point> w = new unique Wrapper<Point>(pt)
             Point got = w.get()
             assert.assertEqI(got.x, 3, 401)
             assert.assertEqI(got.y, 4, 402)
         }
         case "mutations through the original are visible": {
-            Point pt = new Point(3, 4)
+            Point pt = new unique Point(3, 4)
             Wrapper<Point> w = new unique Wrapper<Point>(pt)
             pt.x = 30
             // Hoisted: the reference cannot type `w.get().x` as an argument
@@ -204,14 +204,14 @@ suite GenericsSuite {
             assert.assertEqI(got.x, 30, 403)
         }
         case "mutations through the wrapper are visible outside": {
-            Point pt = new Point(3, 4)
+            Point pt = new unique Point(3, 4)
             Wrapper<Point> w = new unique Wrapper<Point>(pt)
             w.get().y = 40
             assert.assertEqI(pt.y, 40, 404)
         }
         case "set swaps the referenced object": {
-            Point a = new Point(1, 1)
-            Point b = new Point(2, 2)
+            Point a = new unique Point(1, 1)
+            Point b = new unique Point(2, 2)
             Wrapper<Point> w = new unique Wrapper<Point>(a)
             // Hoisted: chained call member access as an argument is untyped on
             // the reference (see above).
@@ -299,7 +299,7 @@ suite GenericsSuite {
             assert.assertEqI(p.first(), 70, 612)
         }
         case "a class handle as a type parameter": {
-            Point pt = new Point(5, 6)
+            Point pt = new unique Point(5, 6)
             Pair<Point, int> p = new unique Pair<Point, int>(pt, 1)
             // Hoisted: chained call member access as an argument is untyped on
             // the reference (see above).
@@ -330,14 +330,14 @@ suite GenericsSuite {
             assert.assertStr(b.second(), "b", 706)
         }
         case "a generic nested inside a generic": {
-            Wrapper<int> inner = new Wrapper<int>(5)
+            Wrapper<int> inner = new unique Wrapper<int>(5)
             Wrapper<Wrapper<int> > outer = new unique Wrapper<Wrapper<int> >(inner)
             assert.assertEqI(outer.get().get(), 5, 707)
             inner.set(6)
             assert.assertEqI(outer.get().get(), 6, 708)
         }
         case "a Pair holding a Wrapper": {
-            Wrapper<int> w = new Wrapper<int>(3)
+            Wrapper<int> w = new unique Wrapper<int>(3)
             Pair<Wrapper<int>, string> p = new unique Pair<Wrapper<int>, string>(w, "tag")
             assert.assertEqI(p.first().get(), 3, 709)
             assert.assertStr(p.second(), "tag", 710)

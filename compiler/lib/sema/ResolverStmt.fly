@@ -693,7 +693,7 @@ public class ResolverStmt {
         slp.addInit(ivDecl)
 
         // 4) cond: __forin_b < __forin_a.size()   (synthetic AST, resolved normally)
-        List<ASTExpr> noArgs = new List<ASTExpr>()
+        List<ASTExpr> noArgs = new unique List<ASTExpr>()
         ASTExpr sizeCall = ASTBuilder.CreateCall(loc, "size", noArgs, ASTCallKind.CALL_DIRECT,
                 ASTBuilder.CreateIdentifier(loc, xsName, null))
         ASTExpr condAst = ASTBuilder.CreateBinary(loc, ASTBinaryKind.OP_BINARY_COMPARE_LT,
@@ -709,7 +709,7 @@ public class ResolverStmt {
         Symbol itSym = new Symbol(itemName, SymbolKind.LOCAL_VAR, itVar)
         itSym.setExprRef(itVar)
         r.addSymbol(itSym)
-        List<ASTExpr> getArgs = new List<ASTExpr>()
+        List<ASTExpr> getArgs = new unique List<ASTExpr>()
         getArgs.add(ASTBuilder.CreateIdentifier(loc, ivName, null))
         ASTExpr getCall = ASTBuilder.CreateCall(loc, "get", getArgs, ASTCallKind.CALL_DIRECT,
                 ASTBuilder.CreateIdentifier(loc, xsName, null))
@@ -729,7 +729,7 @@ public class ResolverStmt {
                 ASTBuilder.CreateIdentifier(loc, ivName, null), ASTBuilder.CreateNumberValue(loc, "1"))
         postStmt.setExpr(ASTBuilder.CreateBinary(loc, ASTBinaryKind.OP_BINARY_ASSIGN,
                 ASTBuilder.CreateIdentifier(loc, ivName, null), incr))
-        List<ASTStmt> postList = new List<ASTStmt>()
+        List<ASTStmt> postList = new unique List<ASTStmt>()
         postList.add(postStmt)
         SemaBlockStmt postCap = ResolverStmt.captureStmts(r, postList)
         List<SemaStmt> postC = postCap.getContent()

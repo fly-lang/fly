@@ -55,7 +55,7 @@ suite BuilderSuite {
 
     void outDirTest() {
         case "outDir is .fly/<profile> and .fly/test, the state below it": {
-            Manifest m = new Manifest()
+            Manifest m = new unique Manifest()
             Builder b = new unique Builder(m, "debug", false)
             assert.assertStr(b.outDir(), path.absolute(".fly/debug"), 1)
             assert.assertStr(b.fpDir(), path.absolute(".fly/debug/.state"), 2)
@@ -67,21 +67,21 @@ suite BuilderSuite {
             assert.assertStr(bo.fpDir(), path.absolute("out/.state"), 681)
         }
         case "buildTarget on a missing key returns false": {
-            Manifest m = new Manifest()
+            Manifest m = new unique Manifest()
             Builder b = new unique Builder(m, "debug", false)
             assert.assertFalse(b.buildTarget("no_such_target"), 4)
         }
         case "built-in release profile gives -O3 without debug symbols": {
             // Regression: with no [profiles] in the manifest, `--release` used to
             // fall back to the debug defaults (-O0 --debug-symbols).
-            Manifest m = new Manifest()
+            Manifest m = new unique Manifest()
             Builder br = new unique Builder(m, "release", false)
             assert.assertStr(br.profileFlags(), "-O3", 7)
             Builder bd = new unique Builder(m, "debug", false)
             assert.assertStr(bd.profileFlags(), "-O0 --debug-symbols", 8)
         }
         case "a manifest-declared profile overrides the built-in": {
-            Manifest m = new Manifest()
+            Manifest m = new unique Manifest()
             BuildProfile p = new BuildProfile()
             p.setOptLevel(2)
             m.addProfile("release", p)
@@ -92,7 +92,7 @@ suite BuilderSuite {
             // Regression: buildTarget once passed `--shared`, which the driver
             // dropped — under the unknown-option hard error every dynamic lib
             // build would fail. The flag contract is pinned here.
-            Manifest m = new Manifest()
+            Manifest m = new unique Manifest()
             Builder b = new unique Builder(m, "debug", false)
             assert.assertStr(b.libShapeFlag(true), "--lib-dyn", 5)
             assert.assertStr(b.libShapeFlag(false), "--lib", 6)
@@ -191,6 +191,7 @@ suite BuilderSuite {
             assert.assertStr(name, "hello", 13)
             assert.assertTrue(ok, 14)
             assert.assertTrue(built, 15)
+            delete m
         }
     }
 
@@ -288,13 +289,14 @@ suite BuilderSuite {
             assert.assertTrue(ok3, 27)                 // rebuild after edit
             assert.assertTrue(fresh3, 28)              // fresh again after rebuild
             assert.assertTrue(ok4, 29)                 // --force still succeeds
+            delete m
         }
     }
 
     // ── named-form targets (0.15.2) ──────────────────────────────────────────
     void namedTargetTest() {
         case "an executable's package module carries name, version, description": {
-            Manifest m = new Manifest()
+            Manifest m = new unique Manifest()
             m.setName("demo")
             m.setVersion("2.3.4")
             m.setDescription("a demo")
@@ -306,7 +308,7 @@ suite BuilderSuite {
             assert.assertTrue(str.contains(t, "public string description() {"), 504)
         }
         case "a quote or backslash in a manifest value is escaped": {
-            Manifest m = new Manifest()
+            Manifest m = new unique Manifest()
             string q = "\""
             m.setName("x")
             m.setVersion("1.0.0")
@@ -316,7 +318,7 @@ suite BuilderSuite {
             assert.assertTrue(str.contains(b.packageModule(), str.concat(bs, q)), 505)
         }
         case "os filter, @out, artifact names and source roots": {
-            Manifest m = new Manifest()
+            Manifest m = new unique Manifest()
             Builder b = new unique Builder(m, "debug", false)
             Target other = new Target("t", "t", "", "")
             if str.equals(b.hostOs(), "windows") {
@@ -328,7 +330,8 @@ suite BuilderSuite {
             Target here = new Target("h", "h", "", "")
             here.setOs(b.hostOs())
             assert.assertFalse(b.skipsHost(here), 512)
-            assert.assertFalse(b.skipsHost(new Target("a", "a", "", "")), 513)
+            Target any = new unique Target("a", "a", "", "")
+            assert.assertFalse(b.skipsHost(any), 513)
             assert.assertStr(b.expandOut("-L@out"), str.concat("-L", b.outDir()), 514)
 
             Target lib = new Target("std", "std", "", "static")
@@ -345,6 +348,10 @@ suite BuilderSuite {
             assert.assertStr(roots.get(2), b.genDir(bin), 519)
             List<string> lroots = b.targetRoots(lib)               // a library: no package module
             assert.assertEqI((int)lroots.size(), 1, 520)
+            delete bin
+            delete lib
+            delete here
+            delete other
         }
         case "the fingerprint lists files sorted, whatever the directory order": {
             string root = path.join(builderTmp(), "fly_fp_sort")
@@ -370,7 +377,7 @@ suite BuilderSuite {
     // ── dir, copy, rpaths (0.16) ─────────────────────────────────────────────
     void layoutTest() {
         case "dir puts the artifact in a subdirectory of the output": {
-            Manifest m = new Manifest()
+            Manifest m = new unique Manifest()
             Builder b = new unique Builder(m, "debug", false)
             Target lib = new Target("std", "std", "", "static")
             lib.setArtifact("fly_std_lib")
@@ -379,9 +386,10 @@ suite BuilderSuite {
             assert.assertStr(b.targetOut(lib), path.join(b.outDir(), "lib"), 542)
             string want = path.join(path.join(b.outDir(), "lib"), str.concat("fly_std_lib", b.archiveExt()))
             assert.assertStr(b.namedArtifact(lib), want, 543)
+            delete lib
         }
         case "a target of copies alone compiles nothing": {
-            Manifest m = new Manifest()
+            Manifest m = new unique Manifest()
             Builder b = new unique Builder(m, "debug", false)
             Target c = new Target("bundle", "bundle", "", "")
             c.getCopy().add(".fly/bootstrap/llvm/bin/ld.lld")
@@ -390,7 +398,10 @@ suite BuilderSuite {
             withSrc.getSrcDirs().add("tools/x")
             withSrc.getCopy().add("README.md")
             assert.assertFalse(b.copyOnly(withSrc), 545)
-            assert.assertFalse(b.copyOnly(new Target("app", "app", "src/main.fly", "")), 546)
+            Target app = new unique Target("app", "app", "src/main.fly", "")
+            assert.assertFalse(b.copyOnly(app), 546)
+            delete withSrc
+            delete c
         }
         case "copyFiles: a file, a tree, a pattern; a missing file fails": {
             string root = path.join(builderTmp(), "fly_builder_copy")
@@ -407,7 +418,7 @@ suite BuilderSuite {
             // the Builder's output is cwd-relative (.fly/<profile>): run in the scratch
             string home = env.cwdGet()
             env.cwdSet(root)
-            Manifest m = new Manifest()
+            Manifest m = new unique Manifest()
             Builder b = new unique Builder(m, "debug", false)
             Target t = new Target("bundle", "bundle", "", "")
             t.setDir("lib")
@@ -434,9 +445,11 @@ suite BuilderSuite {
             assert.assertTrue(x2, 555)
             assert.assertFalse(other, 556)
             assert.assertFalse(badOk, 557)
+            delete bad
+            delete t
         }
         case "the fingerprint sees dir and rpaths": {
-            Manifest m = new Manifest()
+            Manifest m = new unique Manifest()
             Builder b = new unique Builder(m, "debug", false)
             Target t = new Target("fly", "fly", "", "")
             t.setDir("bin")
@@ -444,17 +457,21 @@ suite BuilderSuite {
             string l = b.targetLine(t)
             assert.assertTrue(str.contains(l, "dir=bin"), 558)
             assert.assertTrue(str.contains(l, "rpaths=$ORIGIN/../lib"), 559)
+            delete t
         }
         case "a prefix map of several pairs, placeholders expanded": {
-            Manifest m = new Manifest()
+            Manifest m = new unique Manifest()
             Builder b = new unique Builder(m, "debug", false)
             b.setOutRoot("fly_out_probe")
             List<string> pairs = b.prefixMapPairs("@root=.;@out=out")
             assert.assertEqI((int)pairs.size(), 2, 561)
             assert.assertStr(pairs.get(0), str.concat(env.cwdGet(), "=."), 562)
             assert.assertStr(pairs.get(1), str.concat(b.outDir(), "=out"), 563)
-            assert.assertEqI((int)b.prefixMapPairs("").size(), 0, 564)
+            List<string> none = b.prefixMapPairs("")
+            assert.assertEqI((int)none.size(), 0, 564)
             assert.assertStr(b.outDir(), path.absolute("fly_out_probe"), 565)
+            delete none
+            delete pairs
         }
     }
 
@@ -464,16 +481,16 @@ suite BuilderSuite {
     // The dependencies of a project (fly-lang/fly#301).
     void dependencyTest() {
         case "the libraries of the dependencies are part of every fingerprint": {
-            Manifest m = new Manifest()
+            Manifest m = new unique Manifest()
             Builder b = new unique Builder(m, "debug", false)
             assert.assertTrue(str.contains(b.fpHeader("bin", "app"), "deps -\n"), 620)
-            List<string> dirs = new List<string>()
+            List<string> dirs = new unique List<string>()
             dirs.add("/x/deps/json")
             b.setDeps(dirs, "abc123")
             assert.assertTrue(str.contains(b.fpHeader("bin", "app"), "deps abc123\n"), 621)
         }
         case "a package gives its library targets, and where they land": {
-            Manifest m = new Manifest()
+            Manifest m = new unique Manifest()
             m.addTarget(new Target("tool", "tool", "src/tool.fly", ""))
             Target lib = new Target("json", "json", "", "static")
             lib.setDir("lib")
@@ -487,7 +504,7 @@ suite BuilderSuite {
             assert.assertStr(out.get(0), path.join(b.outDir(), "lib"), 623)
         }
         case "a project with no dependency has nothing to prepare": {
-            Manifest m = new Manifest()
+            Manifest m = new unique Manifest()
             DepBuilder db = new unique DepBuilder(m, "debug", false)
             assert.assertFalse(db.hasWork(), 624)
             assert.assertEqI(db.prepare(), 0, 625)
@@ -538,7 +555,7 @@ suite BuilderSuite {
     // a fingerprint, so a second `fly test` finds both up to date.
     void suiteKeyTest() {
         case "a suite's key is its path below the project, without .fly": {
-            Manifest m = new Manifest()
+            Manifest m = new unique Manifest()
             Builder b = new unique Builder(m, "debug", true)
             assert.assertStr(b.suiteKey("./x/FooSuite.fly"), "x/FooSuite", 573)
             assert.assertStr(b.suiteKey(hostPath(".\\x\\y\\FooSuite.fly")), "x/y/FooSuite", 574)
@@ -601,6 +618,7 @@ suite BuilderSuite {
             assert.assertTrue(freshX, 584)             // y's build did not replace x's fingerprint
             assert.assertTrue(freshY, 585)
             assert.assertEqI(rc2, 0, 586)
+            delete m
         }
     }
 
@@ -694,6 +712,7 @@ suite BuilderSuite {
             assert.assertTrue(freshY, 607)
             assert.assertEqI(rc2, 0, 608)
             assert.assertStr(ran2, "top;x;y;top;x;y;", 609)
+            delete m
         }
     }
 
@@ -729,11 +748,12 @@ suite BuilderSuite {
             assert.assertStr(path.basename(segAt(all, 2)), "two.so", 596)
         }
         case "a dynamic library target is named with the system's extension": {
-            Manifest m = new Manifest()
+            Manifest m = new unique Manifest()
             Builder b = new unique Builder(m, "debug", false)
             Target lib = new Target("dyn", "dyn", "", "dynamic")
             lib.setArtifact("dyn")
             assert.assertTrue(str.endsWith(b.namedArtifact(lib), str.concat("dyn", b.dynLibExt())), 597)
+            delete lib
         }
     }
 }

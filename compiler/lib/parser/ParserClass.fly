@@ -111,6 +111,7 @@ public class ParserClass {
             p.bump()
         } else {
             p.reportErr(DiagID.err_parser_identifier_expected)
+            delete mmods            // no member took the modifiers
             return
         }
         if p.curIsPunct("(") {

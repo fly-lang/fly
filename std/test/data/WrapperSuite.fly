@@ -129,7 +129,7 @@ suite WrapperSuite {
             assert.assertNull(w.get(), 303)
         }
         case "class handle is borrowed, not cloned": {
-            Node n = new Node(1)
+            Node n = new unique Node(1)
             Wrapper<Node> w = new unique Wrapper<Node>(n)
             n.v = 99                                   // visible through the box
             Node got = w.get()
@@ -138,8 +138,8 @@ suite WrapperSuite {
             assert.assertEqI(n.v, 7, 305)
         }
         case "set swaps the referenced object": {
-            Node a = new Node(1)
-            Node b = new Node(2)
+            Node a = new unique Node(1)
+            Node b = new unique Node(2)
             Wrapper<Node> w = new unique Wrapper<Node>(a)
             // Hoisted: the reference cannot type `w.get().v` as an argument
             // (chained call member access), and the seed compiles this suite
@@ -191,7 +191,7 @@ suite WrapperSuite {
             assert.assertEqI(got.x, 5, 317)
         }
         case "nested wrapper": {
-            Wrapper<int> inner = new Wrapper<int>(5)
+            Wrapper<int> inner = new unique Wrapper<int>(5)
             Wrapper<Wrapper<int> > outer = new unique Wrapper<Wrapper<int> >(inner)
             assert.assertEqI(outer.get().get(), 5, 311)
             inner.set(6)

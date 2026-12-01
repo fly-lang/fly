@@ -23,7 +23,7 @@ public string cgIRTarget(const string src, const string triple) {
     Parser p = new unique Parser(src)
     ASTModule m = p.parseModule("t")
     assert.assertTrue(p.isSuccess(), 90)
-    List<ASTModule> mods = new List<ASTModule>()
+    List<ASTModule> mods = new unique List<ASTModule>()
     mods.add(m)
     // Twin of TestUtil.cgIR, and it needs the same guard: resolve with a REAL
     // engine (a null one swallows every semantic error, so a bad source reached
@@ -38,13 +38,15 @@ public string cgIRTarget(const string src, const string triple) {
         fail 92, "cgIRTarget: source did not resolve"
     }
     CodeGenModule cgm = new unique CodeGenModule("t")
-    TargetInfo ti = targetInfoCreate(new TargetOptions(triple))
+    TargetOptions tiOpts = new unique TargetOptions(triple)
+    TargetInfo ti = targetInfoCreate(tiOpts)
     cgm.configureTarget(ti)              // sets pointer width for pointer
     cgm.generate(ctx.getReg())
     bool ok = false
     cgm.verify(ok)
     assert.assertTrue(ok, 91)
     cgm.emitIR("/tmp/cg/pointer.ll")
+    delete ti
     return fs.readStr("/tmp/cg/pointer.ll")
 }
 

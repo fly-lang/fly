@@ -15,41 +15,68 @@ import fly.str
 // error paths reference it).
 // ─────────────────────────────────────────────────────────────────────────────
 
-public ToolChain tcFor(const string triple) {
-    return new ToolChain(null, tripleParse(triple), new CodeGenOptions())
+// TestChain — a ToolChain with the Triple and the options it was built with,
+// which a ToolChain does not own: deleting the TestChain deletes the three.
+class TestChain {
+    public ToolChain tc
+    Triple t
+    CodeGenOptions o
+
+    public TestChain(const string triple) {
+        this.t = tripleParse(triple)
+        this.o = new CodeGenOptions()
+        this.tc = new ToolChain(null, this.t, this.o)
+    }
+
+    public void free() {
+        delete this.tc
+        delete this.o
+        delete this.t
+    }
 }
 
 suite ToolChainSuite {
 
     void ldmTest() {
         case "getLDMOption maps arch → ld emulation": {
-            ToolChain x64 = tcFor("x86_64-unknown-linux-gnu")
+            TestChain x64Chain = new unique TestChain("x86_64-unknown-linux-gnu")
+            ToolChain x64 = x64Chain.tc
             assert.assertStr(x64.getLDMOption(), "elf_x86_64", 1)
-            ToolChain a64 = tcFor("aarch64-unknown-linux-gnu")
+            TestChain a64Chain = new unique TestChain("aarch64-unknown-linux-gnu")
+            ToolChain a64 = a64Chain.tc
             assert.assertStr(a64.getLDMOption(), "aarch64linux", 2)
-            ToolChain rv = tcFor("riscv64-unknown-linux-gnu")
+            TestChain rvChain = new unique TestChain("riscv64-unknown-linux-gnu")
+            ToolChain rv = rvChain.tc
             assert.assertStr(rv.getLDMOption(), "elf64lriscv", 3)
-            ToolChain arm = tcFor("arm-unknown-linux-gnueabi")
+            TestChain armChain = new unique TestChain("arm-unknown-linux-gnueabi")
+            ToolChain arm = armChain.tc
             assert.assertStr(arm.getLDMOption(), "armelf_linux_eabi", 4)
-            ToolChain armeb = tcFor("armeb-unknown-linux-gnueabi")
+            TestChain armebChain = new unique TestChain("armeb-unknown-linux-gnueabi")
+            ToolChain armeb = armebChain.tc
             assert.assertStr(armeb.getLDMOption(), "armelfb_linux_eabi", 5)
-            ToolChain sz = tcFor("s390x-unknown-linux-gnu")
+            TestChain szChain = new unique TestChain("s390x-unknown-linux-gnu")
+            ToolChain sz = szChain.tc
             assert.assertStr(sz.getLDMOption(), "elf64_s390", 6)
-            ToolChain x86 = tcFor("i686-unknown-linux-gnu")
+            TestChain x86Chain = new unique TestChain("i686-unknown-linux-gnu")
+            ToolChain x86 = x86Chain.tc
             assert.assertStr(x86.getLDMOption(), "elf_i386", 7)
         }
     }
 
     void miscTest() {
         case "isArmBigEndian / getOSLibDir / compiler-rt suffix": {
-            ToolChain armeb = tcFor("armeb-unknown-linux-gnueabi")
+            TestChain armebChain = new unique TestChain("armeb-unknown-linux-gnueabi")
+            ToolChain armeb = armebChain.tc
             assert.assertTrue(armeb.isArmBigEndian(), 10)
-            ToolChain x64 = tcFor("x86_64-unknown-linux-gnu")
+            TestChain x64Chain = new unique TestChain("x86_64-unknown-linux-gnu")
+            ToolChain x64 = x64Chain.tc
             assert.assertFalse(x64.isArmBigEndian(), 11)
             assert.assertStr(x64.getOSLibDir(), "lib64", 12)
-            ToolChain x86 = tcFor("i686-unknown-linux-gnu")
+            TestChain x86Chain = new unique TestChain("i686-unknown-linux-gnu")
+            ToolChain x86 = x86Chain.tc
             assert.assertStr(x86.getOSLibDir(), "lib32", 13)
-            ToolChain rv32 = tcFor("riscv32-unknown-linux-gnu")
+            TestChain rv32Chain = new unique TestChain("riscv32-unknown-linux-gnu")
+            ToolChain rv32 = rv32Chain.tc
             assert.assertStr(rv32.getOSLibDir(), "lib32", 14)
             assert.assertStr(archToCompilerRTSuffix(Arch.X86_64), "x86_64", 15)
             assert.assertStr(archToCompilerRTSuffix(Arch.AARCH64), "aarch64", 16)
@@ -58,18 +85,22 @@ suite ToolChainSuite {
 
     void pieTest() {
         case "getPIE truth table (PIE unless Shared/Static)": {
-            CodeGenOptions o1 = new CodeGenOptions()
-            ToolChain a = new unique ToolChain(null, tripleParse("x86_64-unknown-linux-gnu"), o1)
+            CodeGenOptions o1 = new unique CodeGenOptions()
+            Triple tr1 = tripleParse("x86_64-unknown-linux-gnu")
+            ToolChain a = new unique ToolChain(null, tr1, o1)
             assert.assertFalse(a.getPIE(), 20)                 // default: no PIE
             o1.setPie(true)
             assert.assertTrue(a.getPIE(), 21)                  // PIE enabled
             o1.setStatic(true)
             assert.assertFalse(a.getPIE(), 22)                 // static cancels PIE
-            CodeGenOptions o2 = new CodeGenOptions()
+            CodeGenOptions o2 = new unique CodeGenOptions()
             o2.setPie(true)
             o2.setShared(true)
-            ToolChain b = new unique ToolChain(null, tripleParse("x86_64-unknown-linux-gnu"), o2)
+            Triple tr2 = tripleParse("x86_64-unknown-linux-gnu")
+            ToolChain b = new unique ToolChain(null, tr2, o2)
             assert.assertFalse(b.getPIE(), 23)                 // shared cancels PIE
+            delete tr2
+            delete tr1
         }
     }
 
@@ -84,12 +115,14 @@ suite ToolChainSuite {
 
     void archiveGuardTest() {
         case "B13: missing fly archives are reported before linking": {
-            CodeGenOptions o = new CodeGenOptions()
+            CodeGenOptions o = new unique CodeGenOptions()
             o.setRuntimeLibDir("/nonexistent-fly-libdir")
-            ToolChain tc = new unique ToolChain(null, tripleParse("x86_64-unknown-linux-gnu"), o)
+            Triple tr3 = tripleParse("x86_64-unknown-linux-gnu")
+            ToolChain tc = new unique ToolChain(null, tr3, o)
             assert.assertFalse(tc.requireFlyArchives(), 40)
             assert.assertStr(tc.GetStdLibPath(), "", 41)
             assert.assertStr(tc.GetRuntimeLibPath(), "", 42)
+            delete tr3
         }
     }
 
@@ -103,12 +136,14 @@ suite ToolChainSuite {
 
     void llvmProbeTest() {
         case "llvmLibDirCandidates probes exe, parent and grandparent (reference order)": {
-            ToolChain tc = tcFor("x86_64-unknown-linux-gnu")
+            TestChain tcChain = new unique TestChain("x86_64-unknown-linux-gnu")
+            ToolChain tc = tcChain.tc
             string lst = tc.llvmLibDirCandidates("/opt/fly/bin")
             assert.assertStr(lst, "/opt/fly/bin/llvm/lib;/opt/fly/llvm/lib;/opt/llvm/lib", 60)
         }
         case "builtinsCandidates: the bundle's lib/clang first, then .fly/bootstrap/llvm": {
-            ToolChain tc = tcFor("x86_64-unknown-linux-gnu")
+            TestChain tcChain = new unique TestChain("x86_64-unknown-linux-gnu")
+            ToolChain tc = tcChain.tc
             string lst = tc.builtinsCandidates("/opt/fly/bin", "20", "x86_64-unknown-linux-gnu")
             string want = "/opt/fly/lib/clang/20/lib/x86_64-unknown-linux-gnu/libclang_rt.builtins.a;/opt/llvm/lib/clang/20/lib/x86_64-unknown-linux-gnu/libclang_rt.builtins.a"
             assert.assertStr(lst, want, 61)
@@ -148,12 +183,16 @@ suite ToolChainSuite {
             assert.assertFalse(mingw.isWindowsMSVC(), 53)
             Triple lin = tripleParse("x86_64-unknown-linux-gnu")
             assert.assertFalse(lin.isOSWindows(), 54)
+            delete lin
+            delete mingw
+            delete msvc
         }
     }
 
     void rpathTest() {
         case "--rpath: $ORIGIN stays on ELF, becomes @loader_path on Mach-O": {
-            ToolChain tc = tcFor("x86_64-unknown-linux-gnu")
+            TestChain tcChain = new unique TestChain("x86_64-unknown-linux-gnu")
+            ToolChain tc = tcChain.tc
             assert.assertStr(tc.rpathFor("$ORIGIN/../lib", false), "$ORIGIN/../lib", 90)
             assert.assertStr(tc.rpathFor("$ORIGIN/../lib", true), "@loader_path/../lib", 91)
             assert.assertStr(tc.rpathFor("/opt/llvm/lib", true), "/opt/llvm/lib", 92)
@@ -200,7 +239,8 @@ suite ToolChainSuite {
             assert.assertStr(segAt(o.getDynLibs(), 1), "out/b.so", 108)
         }
         case "a linked dynamic library is searched next to the program": {
-            ToolChain tc = tcFor("x86_64-unknown-linux-gnu")
+            TestChain tcChain = new unique TestChain("x86_64-unknown-linux-gnu")
+            ToolChain tc = tcChain.tc
             // nothing dynamic: the --rpath list as given
             assert.assertStr(tc.effectiveRpaths(";", ";"), ";", 109)
             assert.assertStr(tc.effectiveRpaths(";/opt/x;", ";"), ";/opt/x;", 110)

@@ -28,7 +28,7 @@ public bool buildAddVerifies() {
     llvm.moduleCreateWithNameInContext("m", ctx, mod)
     pointer i32
     llvm.int32TypeInContext(ctx, i32)
-    List<pointer> params = new List<pointer>()
+    List<pointer> params = new unique List<pointer>()
     params.add(i32)
     params.add(i32)
     pointer fnTy

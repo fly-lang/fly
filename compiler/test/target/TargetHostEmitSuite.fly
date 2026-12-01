@@ -28,7 +28,8 @@ suite TargetHostEmitSuite {
             }
 
             string tri = hostTripleStr()
-            TargetInfo ti = targetInfoCreate(new TargetOptions(tri))
+            TargetOptions tiOpts = new unique TargetOptions(tri)
+            TargetInfo ti = targetInfoCreate(tiOpts)
             if ti.isValid() == false {
                 assert.assertTrue(true, 2)
                 return
@@ -40,7 +41,7 @@ suite TargetHostEmitSuite {
             Parser p = new unique Parser("void main() { }")
             ASTModule m = p.parseModule("hostemit")
             assert.assertTrue(p.isSuccess(), 3)
-            List<ASTModule> mods = new List<ASTModule>()
+            List<ASTModule> mods = new unique List<ASTModule>()
             mods.add(m)
             // Resolve with a real engine and refuse to lower a source that did not
             // resolve — this is a private copy of what cgIR does, and with `null`
@@ -61,6 +62,7 @@ suite TargetHostEmitSuite {
             bool ok = false
             cgm.emitObjectOrAsm(ti, "/tmp/cg/hostemit.o", 1, ok)
             assert.assertTrue(ok, 5)
+            delete ti
         }
     }
 }

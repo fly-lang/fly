@@ -54,6 +54,11 @@ public class InputFile {
         this.loaded = false
     }
 
+    // free — the FileID is this file's (fly-lang/fly#238)
+    public void free() {
+        delete this.fid
+    }
+
     // load — read the file from disk into a MemoryBuffer. Returns false if the file
     // is missing/empty; no diagnostic is reported here, the caller decides.
     public bool load() {
@@ -66,7 +71,8 @@ public class InputFile {
 
     // loadBuffer — load from an in-memory source. Returns false if it is empty.
     public bool loadBuffer(const string src) {
-        this.buffer = new MemoryBuffer(this.fileName, src)
+        this.buffer = new unique MemoryBuffer(this.fileName, src)
+        delete this.fid
         this.fid = fileIDGet(1)
         this.loaded = true
         return str.isEmpty(src) == false

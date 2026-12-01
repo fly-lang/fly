@@ -178,21 +178,33 @@ suite OverrideSuite {
     // ── through parameters and return values ─────────────────────────────────
     void indirectTest() {
         case "dispatch through a base-typed parameter": {
-            assert.assertEqI(sidesOf(new Square()), 4, 401)
-            assert.assertEqI(sidesOf(new Triangle()), 3, 402)
-            assert.assertEqI(sidesOf(new Shape()), 0, 403)
-            assert.assertEqI(sidesOf(new Leaf()), 5, 404)
-            assert.assertEqI(sidesOf(new Deep()), 7, 405)
+            Square sq = new unique Square()
+            assert.assertEqI(sidesOf(sq), 4, 401)
+            Triangle tr = new unique Triangle()
+            assert.assertEqI(sidesOf(tr), 3, 402)
+            Shape sh = new unique Shape()
+            assert.assertEqI(sidesOf(sh), 0, 403)
+            Leaf lf = new unique Leaf()
+            assert.assertEqI(sidesOf(lf), 5, 404)
+            Deep dp = new unique Deep()
+            assert.assertEqI(sidesOf(dp), 7, 405)
         }
         case "dispatch through a returned base reference": {
-            assert.assertEqI(pick(0).sides(), 4, 406)
-            assert.assertEqI(pick(1).sides(), 3, 407)
-            assert.assertEqI(pick(2).sides(), 0, 408)
+            Shape a = pick(0)
+            assert.assertEqI(a.sides(), 4, 406)
+            Shape b = pick(1)
+            assert.assertEqI(b.sides(), 3, 407)
+            Shape c = pick(2)
+            assert.assertEqI(c.sides(), 0, 408)
+            delete c
+            delete b
+            delete a
         }
         case "a returned reference stored, then dispatched": {
             Shape s = pick(0)
             assert.assertEqI(s.sides(), 4, 409)
             assert.assertEqI(sidesOf(s), 4, 410)
+            delete s
         }
     }
 

@@ -116,6 +116,7 @@ suite ExecClassSuite {
             ExecHolder h = new unique ExecHolder(c)
             c.bump()
             assert.assertEqI(h.peek(), 42, 301)          // holder aliases the object
+            delete c
         }
     }
 

@@ -1,5 +1,6 @@
 namespace fly.driver.test
 
+import fly.compiler.basic.Pool
 import fly.driver.*
 
 import fly.assert
@@ -12,28 +13,38 @@ suite CacheSuite {
 
     void parseUrlTest() {
         case "https url": {
+            Pool casePool = new unique Pool()
+            casePool.activate()
             UrlParts u = parseUrl("https://github.com/example/mylib.git")
             assert.assertStr(u.getHost(), "github.com", 1)
             assert.assertStr(u.getOwner(), "example", 2)
             assert.assertStr(u.getRepo(), "mylib", 3)
         }
         case "ssh url": {
+            Pool casePool = new unique Pool()
+            casePool.activate()
             UrlParts u = parseUrl("git@github.com:example/mylib.git")
             assert.assertStr(u.getHost(), "github.com", 4)
             assert.assertStr(u.getOwner(), "example", 5)
             assert.assertStr(u.getRepo(), "mylib", 6)
         }
         case "no .git suffix": {
+            Pool casePool = new unique Pool()
+            casePool.activate()
             UrlParts u = parseUrl("https://github.com/example/mylib")
             assert.assertStr(u.getRepo(), "mylib", 7)
         }
         case "git protocol": {
+            Pool casePool = new unique Pool()
+            casePool.activate()
             UrlParts u = parseUrl("git://host.org/o/r.git")
             assert.assertStr(u.getHost(), "host.org", 8)
             assert.assertStr(u.getOwner(), "o", 9)
             assert.assertStr(u.getRepo(), "r", 10)
         }
         case "a host with a port is a directory without ':'": {
+            Pool casePool = new unique Pool()
+            casePool.activate()
             Cache c = new unique Cache()
             string p = c.entryPath("http://127.0.0.1:5000", "mypkg/1.0.0")
             string below = str.substring(p, str.len(c.getRoot()), str.len(p))

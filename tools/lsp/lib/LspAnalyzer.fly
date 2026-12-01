@@ -751,6 +751,7 @@ public class LspAnalyzer {
         // 1) parse
         Parser p = new unique Parser(src)
         ASTModule m = p.parseModule(file)
+        p.takeTree(m)
         if tm {
             this.phase("1-parse-entry", t0)
         }

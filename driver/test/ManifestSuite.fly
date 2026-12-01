@@ -122,6 +122,7 @@ string firstIssue(const string body) {
         string at = str.concat(str.convert(mi.getLine()), str.concat(":", str.convert(mi.getCol())))
         r = str.concat(r, str.concat(" ", str.concat(at, str.concat(" ", mi.getMessage()))))
     }
+    delete m
     return r
 }
 
@@ -187,6 +188,7 @@ suite ManifestSuite {
             assert.assertStr(m.getHomepage(), "https://example.com", 7)
             assert.assertStr(m.getRepository(), "https://git.example.com/myapp", 8)
             assert.assertStr(m.getDefaultRegistry(), "central", 9)
+            delete m
         }
     }
 
@@ -201,6 +203,7 @@ suite ManifestSuite {
             assert.assertEqI(m.linkLibCount(), 2, 14)
             assert.assertStr(m.linkLibAt(0), "m", 15)
             assert.assertStr(m.linkLibAt(1), "pthread", 16)
+            delete m
         }
     }
 
@@ -218,6 +221,7 @@ suite ManifestSuite {
             assert.assertStr(t1.getName(), "mylib", 25)
             assert.assertStr(t1.getLib(), "static", 26)
             assert.assertTrue(t1.isLib(), 27)
+            delete m
         }
     }
 
@@ -240,6 +244,7 @@ suite ManifestSuite {
             assert.assertStr(g.getVersionReq(), "^1.2", 34)
             assert.assertFalse(g.isGitDep(), 35)
             assert.assertFalse(g.isPathDep(), 36)
+            delete m
         }
     }
 
@@ -253,17 +258,21 @@ suite ManifestSuite {
             FlyManifestReader mr = new unique FlyManifestReader()
             Manifest m = mr.read(src, e)
             assert.assertEqI(e, 211, 41)
+            delete m
         }
         case "parse error → 210": {
             int e = 0
             FlyManifestReader mr = new unique FlyManifestReader()
             Manifest m = mr.read("namespace x  class C : Manifest { @@@ }", e)
             assert.assertEqI(e, 210, 42)
+            delete m
         }
     }
 
     void lockTest() {
         case "FlyLockReader round-trips a Lock.fly": {
+            Pool casePool = new unique Pool()
+            casePool.activate()
             string s = nlc("namespace pkg.lock")
             s = str.concat(s, nlc("import fly.meta.*"))
             s = str.concat(s, nlc("class Lockfile : fly.meta.Lockfile {"))
@@ -321,6 +330,7 @@ suite ManifestSuite {
             assert.assertEqI(rc, 0, 60)
             assert.assertEqI(e, 0, 61)
             assert.assertStr(stamped, flyVersion(), 62)
+            delete m
         }
     }
 
@@ -346,6 +356,7 @@ suite ManifestSuite {
             assert.assertStr(g1.getRegistryName(), "myreg", 71)
             assert.assertStr(g1.getPkgName(), "rdep", 72)
             assert.assertStr(g1.getVersionReq(), "^1.0", 73)
+            delete m
         }
         case "git deps: tag, branch, rev + tag>branch precedence": {
             int e = 0
@@ -369,6 +380,7 @@ suite ManifestSuite {
             GitDep g5 = d5.getDep()
             assert.assertEqI(g5.getRefKind(), 0, 82)
             assert.assertStr(g5.getRefValue(), "v9", 83)
+            delete m
         }
         case "path deps win over git": {
             int e = 0
@@ -384,6 +396,7 @@ suite ManifestSuite {
             assert.assertTrue(g7.isPathDep(), 87)
             assert.assertFalse(g7.isGitDep(), 88)
             assert.assertStr(g7.getPath(), "vendor/x", 89)
+            delete m
         }
     }
 
@@ -408,6 +421,7 @@ suite ManifestSuite {
             GitDep g = dd.getDep()
             assert.assertStr(g.getVersionReq(), "^2", 94)
             assert.assertFalse(m.hasDep("devx"), 95)
+            delete m
         }
     }
 
@@ -422,6 +436,7 @@ suite ManifestSuite {
             Manifest m = mr.read(s, e)
             assert.assertEqI(e, 0, 96)
             assert.assertStr(m.getName(), "plain", 97)
+            delete m
         }
         case "manifest class found after a non-manifest class": {
             string s = nlc("namespace x")
@@ -434,6 +449,7 @@ suite ManifestSuite {
             Manifest m = mr.read(s, e)
             assert.assertEqI(e, 0, 98)
             assert.assertStr(m.getName(), "second", 99)
+            delete m
         }
         case "a field with no value says nothing": {
             string s = manHead()
@@ -446,6 +462,7 @@ suite ManifestSuite {
             assert.assertEqI(e, 0, 100)
             assert.assertStr(m.getName(), "", 101)
             assert.assertStr(m.getVersion(), "3.2.1", 104)
+            delete m
         }
         case "an entry that is no target stops the manifest": {
             string s = manHead()
@@ -464,6 +481,7 @@ suite ManifestSuite {
             assert.assertEqI(mr.issueCount(), 2, 106)
             assert.assertEqI(m.targetCount(), 1, 107)
             assert.assertEqI(m.depCount(), 0, 108)
+            delete m
         }
     }
 
@@ -578,6 +596,7 @@ suite ManifestSuite {
             assert.assertStr(mr.issueAt(3).getMessage(),
                     "'bsd' is not an operating system (linux, windows or macos)", 1140)
             assert.assertEqI(m.targetCount(), 0, 1141)
+            delete m
         }
         case "a reader forgets the issues of the manifest before": {
             int e = 0
@@ -587,6 +606,8 @@ suite ManifestSuite {
             Manifest good = mr.read(fullManifestSrc(), e)
             assert.assertEqI(e, 0, 1143)
             assert.assertEqI(mr.issueCount(), 0, 1144)
+            delete good
+            delete bad
         }
     }
 
@@ -689,6 +710,7 @@ suite ManifestSuite {
             Target t1 = back.targetAt(1)
             assert.assertStr(t1.getLib(), "static", 146)
             assert.assertTrue(t1.isLib(), 147)
+            delete back
         }
     }
 
@@ -781,6 +803,8 @@ suite ManifestSuite {
             assert.assertEqI(dbg.getOptLevel(), 0, 186)
             assert.assertTrue(dbg.getDebugInfo(), 187)
             assert.assertTrue(dbg.getAssertions(), 188)
+            delete dbg
+            delete rel
         }
     }
 
@@ -892,6 +916,8 @@ suite ManifestSuite {
 
     void lockReaderTest() {
         case "trailing dep args + scalar getters": {
+            Pool casePool = new unique Pool()
+            casePool.activate()
             string s = nlc("namespace pkg.lock")
             s = str.concat(s, nlc("import fly.meta.*"))
             s = str.concat(s, nlc("class Lockfile : fly.meta.Lockfile {"))
@@ -933,7 +959,9 @@ suite ManifestSuite {
             assert.assertStr(a.depAt(1), "y ^2", 243)
         }
         case "find locates a package by name": {
-            Lockfile lf = new unique Lockfile()
+            Pool casePool = new unique Pool()
+            casePool.activate()
+            Lockfile lf = new Lockfile()
             LockedPackage p = new LockedPackage()
             p.setName("alpha")
             p.setVersion("1.0.0")
@@ -950,7 +978,9 @@ suite ManifestSuite {
 
     void lockRoundTripTest() {
         case "serialize → read back preserves packages + deps": {
-            Lockfile src = new unique Lockfile()
+            Pool casePool = new unique Pool()
+            casePool.activate()
+            Lockfile src = new Lockfile()
             src.setFlyVersion("0.14.5")
             src.setTomlChecksum("sha256:manifest")
             LockedPackage p = new LockedPackage()
@@ -989,7 +1019,7 @@ suite ManifestSuite {
             string fp = path.join(tmpBase(), "man_suite_stale.txt")
             fs.writeStr(fp, "manifest body", 420)
             string h = driver.sha256File(fp)
-            Lockfile lf = new unique Lockfile()
+            Lockfile lf = new Lockfile()
             bool s1 = lf.isStale(fp)
             lf.setTomlChecksum(h)
             bool s2 = lf.isStale(fp)
@@ -1003,17 +1033,20 @@ suite ManifestSuite {
             assert.assertFalse(s2, 261)
             assert.assertTrue(s3, 262)
             assert.assertTrue(s4, 263)
+            delete lf
         }
     }
 
     void readLockFileTest() {
         case "readLock: missing → empty, written → parsed back": {
+            Pool casePool = new unique Pool()
+            casePool.activate()
             string fp = path.join(tmpBase(), "man_suite_Lock.fly")
             fs.del(fp)
             int e1 = 0
             Lockfile missing = driver.readLock(fp, e1)
             int cMissing = missing.packageCount()
-            Lockfile src = new unique Lockfile()
+            Lockfile src = new Lockfile()
             src.setFlyVersion("0.14.5")
             src.setTomlChecksum("sha256:m")
             LockedPackage p = new LockedPackage()
@@ -1067,6 +1100,8 @@ suite ManifestSuite {
             assert.assertEqI(e1, 0, 273)
             assert.assertStr(n1, "pathapp", 274)
             assert.assertStr(v1, "0.2.0", 275)
+            delete m1
+            delete none
         }
         case "lowercase manifest.fly is accepted": {
             string repo = env.cwdGet()
@@ -1090,6 +1125,7 @@ suite ManifestSuite {
             assert.assertNotEmpty(p2, 276)
             assert.assertEqI(e2, 0, 277)
             assert.assertStr(n2, "lcapp", 278)
+            delete m2
         }
     }
 
@@ -1132,6 +1168,7 @@ suite ManifestSuite {
             assert.assertStr(tp, "src/main.fly", 287)
             assert.assertTrue(tb, 288)
             assert.assertEqI(rc2, 3, 289)
+            delete m
         }
     }
 
@@ -1177,6 +1214,7 @@ suite ManifestSuite {
             assert.assertStr(n.getFlags().get(1), "-O1", 1014)
             // the positional form still reads, next to it
             assert.assertStr(m.targetAt(1).getPath(), "src/main.fly", 1015)
+            delete m
         }
         case "reads named-form profiles; a field left out keeps the default": {
             string s = nlc("import fly.meta.*")
@@ -1199,6 +1237,7 @@ suite ManifestSuite {
             assert.assertEqI(r.getOptLevel(), 3, 1026)          // release default kept
             assert.assertFalse(r.getDebugInfo(), 1027)
             assert.assertStr(r.getDebugPrefixMap(), "@out=lib", 1028)
+            delete m
         }
         case "serialize writes named targets and profiles back": {
             Manifest m = new unique Manifest()
@@ -1227,6 +1266,7 @@ suite ManifestSuite {
             BuildProfile bp = b.getProfile("dist")
             assert.assertEqI(bp.getOptLevel(), 1, 1037)
             assert.assertTrue(bp.getWarningsAsErrors(), 1038)
+            delete b
         }
         case "the repository's own Manifest.fly is the compiler's version": {
             // The root Manifest.fly is the single source of the version: the build
@@ -1241,6 +1281,7 @@ suite ManifestSuite {
                 assert.assertStr(m.getVersion(), flyVersion(), 1043)
                 assert.assertTrue(m.targetCount() >= 10, 1044)
                 assert.assertTrue(m.hasProfile("dist"), 1045)
+                delete m
             }
         }
         case "reads dir, copy and rpaths (0.16)": {
@@ -1274,6 +1315,7 @@ suite ManifestSuite {
             assert.assertStr(l.getDir(), "lib", 1056)
             assert.assertEqI((int)l.getCopy().size(), 2, 1057)
             assert.assertStr(l.getCopy().get(1), "build/mingw", 1058)
+            delete m
         }
         case "serialize writes dir, copy and rpaths back": {
             Manifest m = new unique Manifest()
@@ -1297,6 +1339,7 @@ suite ManifestSuite {
             // a target of copies alone keeps the named form (no path, no sources)
             assert.assertEqI((int)b.targetAt(1).getCopy().size(), 1, 1065)
             assert.assertStr(b.targetAt(1).getCopy().get(0), "build/llvm/bin/ld.lld", 1066)
+            delete b
         }
     }
 }

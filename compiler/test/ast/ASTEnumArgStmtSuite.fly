@@ -10,13 +10,14 @@ suite ASTEnumArgStmtSuite {
 
     void enumTest() {
         case "ASTEnum + ASTEnumEntry": {
+            Pool casePool = openPool()
             SourceLocation loc = slGetFileLoc(0)
             List<ASTModifier> mods = new List<ASTModifier>()
             List<ASTType> bases = new List<ASTType>()
             ASTEnum e = new ASTEnum(loc, "Color", mods, bases)
             assert.assertStr(e.getName(), "Color", 1)
             assert.assertTrue(e.getKind() == ASTKind.ENUM, 2)
-            ASTEnumEntry en = new unique ASTEnumEntry(loc, e, "GREEN")
+            ASTEnumEntry en = new ASTEnumEntry(loc, e, "GREEN")
             en.setIndex(2)
             assert.assertStr(en.getName(), "GREEN", 3)
             assert.assertTrue(en.getIndex() == 2, 4)
@@ -24,6 +25,7 @@ suite ASTEnumArgStmtSuite {
             assert.assertTrue(en.getExprKind() == ASTExprKind.EXPR_VALUE, 6)
         }
         case "enum kind names": {
+            Pool casePool = openPool()
             assert.assertStr(ASTKind.ENUM.name, "ENUM", 7)
             assert.assertStr(ASTKind.ENUM_ENTRY.name, "ENUM_ENTRY", 8)
             assert.assertStr(ASTKind.ARG.name, "ARG", 9)
@@ -32,9 +34,10 @@ suite ASTEnumArgStmtSuite {
 
     void argTest() {
         case "ASTArg extends ASTBase, holds expr + index + str()": {
+            Pool casePool = openPool()
             SourceLocation loc = slGetFileLoc(0)
             ASTNode expr = new ASTIdentifier(loc, "x")
-            ASTArg a = new unique ASTArg(loc, expr, 1)
+            ASTArg a = new ASTArg(loc, expr, 1)
             assert.assertTrue(a.getKind() == ASTKind.ARG, 10)
             assert.assertTrue(a.getIndex() == 1, 11)
             assert.assertTrue(a.getExpr() != null, 12)
@@ -44,8 +47,9 @@ suite ASTEnumArgStmtSuite {
 
     void stmtTest() {
         case "ASTCaseStmt: value + body": {
+            Pool casePool = openPool()
             SourceLocation loc = slGetFileLoc(0)
-            ASTCaseStmt c = new unique ASTCaseStmt(loc)
+            ASTCaseStmt c = new ASTCaseStmt(loc)
             ASTExpr value = new ASTIdentifier(loc, "x")
             ASTBlockStmt body = new ASTBlockStmt(loc)
             c.setExpr(value)
@@ -55,16 +59,18 @@ suite ASTEnumArgStmtSuite {
             assert.assertTrue(c.getStmt() != null, 16)
         }
         case "ASTTestStmt: block body": {
+            Pool casePool = openPool()
             SourceLocation loc = slGetFileLoc(0)
-            ASTTestStmt t = new unique ASTTestStmt(loc)
+            ASTTestStmt t = new ASTTestStmt(loc)
             ASTBlockStmt body = new ASTBlockStmt(loc)
             t.setBody(body)
             assert.assertTrue(t.getStmtKind() == ASTStmtKind.STMT_TEST, 17)
             assert.assertTrue(t.getBody() != null, 18)
         }
         case "ASTRuleStmt: guard + body": {
+            Pool casePool = openPool()
             SourceLocation loc = slGetFileLoc(0)
-            ASTRuleStmt r = new unique ASTRuleStmt(loc, ASTStmtKind.STMT_RULE)
+            ASTRuleStmt r = new ASTRuleStmt(loc, ASTStmtKind.STMT_RULE)
             ASTExpr guard = new ASTIdentifier(loc, "g")
             ASTBlockStmt body = new ASTBlockStmt(loc)
             r.setExpr(guard)
@@ -73,6 +79,7 @@ suite ASTEnumArgStmtSuite {
             assert.assertTrue(r.getExpr() != null, 20)
         }
         case "distinct stmt kinds": {
+            Pool casePool = openPool()
             assert.assertFalse(ASTStmtKind.STMT_CASE == ASTStmtKind.STMT_TEST, 21)
             assert.assertFalse(ASTStmtKind.STMT_TEST == ASTStmtKind.STMT_RULE, 22)
             assert.assertFalse(ASTStmtKind.STMT_RULE == ASTStmtKind.STMT_DELETE, 23)

@@ -8,10 +8,12 @@ suite LanaiSuite {
     void metadataTest() {
         case "lanai (BE 32)": {
             assert.assertTrue(archFromName("lanai") == Arch.LANAI, 1)
-            TargetInfo a = targetInfoCreate(new TargetOptions("lanai-unknown-unknown"))
+            TargetOptions aOpts = new unique TargetOptions("lanai-unknown-unknown")
+            TargetInfo a = targetInfoCreate(aOpts)
             assert.assertStr(a.getDataLayout(), "E-m:e-p:32:32-i64:64-a:0:32-n32-S64", 2)
             assert.assertEqI(a.getPointerWidth(), 32, 3)
             assert.assertTrue(a.isBigEndian(), 4)
+            delete a
         }
     }
 

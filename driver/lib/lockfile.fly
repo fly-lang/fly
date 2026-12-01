@@ -214,7 +214,6 @@ public class FlyLockReader {
     public Lockfile read(const string src, int errOut) {
         Parser p = new unique Parser(src)
         ASTModule mod = p.parseModule("Lock")
-        p.keepTree(mod)
         if p.isSuccess() == false {
             errOut = 210
             return new Lockfile()

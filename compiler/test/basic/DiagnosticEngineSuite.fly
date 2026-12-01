@@ -9,6 +9,7 @@ suite DiagnosticEngineSuite {
 
     void idsTest() {
         case "description + level + class": {
+            Pool casePool = openPool()
             assert.assertStr(getDescription(DiagID.err_parser_multiple_namespace),
                 "a file can contain only one 'namespace' declaration", 1)
             assert.assertTrue(getDefaultLevel(DiagID.err_parser_syntax_error) == DiagLevel.Error, 2)
@@ -20,13 +21,15 @@ suite DiagnosticEngineSuite {
 
     void formatTest() {
         case "%0 substitution": {
-            List<string> args = new List<string>()
+            Pool casePool = openPool()
+            List<string> args = new unique List<string>()
             args.add("class")
             string m = formatMessage(getDescription(DiagID.err_parser_invalid_id), args)
             assert.assertStr(m, "'class' is a reserved keyword and cannot be used as an identifier", 10)
         }
         case "no-placeholder description passes through": {
-            List<string> args = new List<string>()
+            Pool casePool = openPool()
+            List<string> args = new unique List<string>()
             string m = formatMessage("plain message", args)
             assert.assertStr(m, "plain message", 11)
         }
@@ -34,8 +37,9 @@ suite DiagnosticEngineSuite {
 
     void engineTest() {
         case "report error increments count + renders line:col": {
-            DiagnosticOptions opts = new DiagnosticOptions()
-            StoringDiagnosticConsumer sink = new StoringDiagnosticConsumer()
+            Pool casePool = openPool()
+            DiagnosticOptions opts = new unique DiagnosticOptions()
+            StoringDiagnosticConsumer sink = new unique StoringDiagnosticConsumer()
             SourceManager sm = newSourceManager("t", "func bad here")
             DiagnosticsEngine eng = new unique DiagnosticsEngine(opts, sink, sm)
             assert.assertFalse(eng.hasErrorOccurred(), 20)
@@ -56,9 +60,10 @@ suite DiagnosticEngineSuite {
 
     void optionsTest() {
         case "ignoreWarnings suppresses; counts unaffected": {
-            DiagnosticOptions opts = new DiagnosticOptions()
+            Pool casePool = openPool()
+            DiagnosticOptions opts = new unique DiagnosticOptions()
             opts.setIgnoreWarnings(true)
-            StoringDiagnosticConsumer sink = new StoringDiagnosticConsumer()
+            StoringDiagnosticConsumer sink = new unique StoringDiagnosticConsumer()
             SourceManager sm = newSourceManager("t", "x")
             DiagnosticsEngine eng = new unique DiagnosticsEngine(opts, sink, sm)
             // errors are still reported regardless of ignoreWarnings
@@ -71,10 +76,11 @@ suite DiagnosticEngineSuite {
 
     void partialTest() {
         case "PartialDiagnostic replays through engine": {
-            DiagnosticOptions opts = new DiagnosticOptions()
-            StoringDiagnosticConsumer sink = new StoringDiagnosticConsumer()
+            Pool casePool = openPool()
+            DiagnosticOptions opts = new unique DiagnosticOptions()
+            StoringDiagnosticConsumer sink = new unique StoringDiagnosticConsumer()
             SourceManager sm = newSourceManager("t", "abc")
-            DiagnosticsEngine eng = new DiagnosticsEngine(opts, sink, sm)
+            DiagnosticsEngine eng = new unique DiagnosticsEngine(opts, sink, sm)
             PartialDiagnostic pd = new unique PartialDiagnostic(DiagID.err_parser_invalid_id, slGetFileLoc(0))
             pd.addStr("int")
             pd.emitWith(eng)
@@ -85,6 +91,7 @@ suite DiagnosticEngineSuite {
 
     void fixItTest() {
         case "fix-it hints construct": {
+            Pool casePool = openPool()
             SourceLocation loc = slGetFileLoc(5)
             FixItHint ins = fixItInsert(loc, ";")
             assert.assertStr(ins.getInsertText(), ";", 50)
@@ -93,6 +100,12 @@ suite DiagnosticEngineSuite {
             assert.assertStr(rep.getInsertText(), "out", 51)
             FixItHint rem = fixItRemove(r)
             assert.assertStr(rem.getInsertText(), "", 52)
+            delete rem
+            delete rep
+            delete r
+            SourceRange ir = ins.getRange()     // fixItInsert made it; a hint does not own its range
+            delete ir
+            delete ins
         }
     }
 }

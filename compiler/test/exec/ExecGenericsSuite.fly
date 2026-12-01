@@ -82,6 +82,7 @@ suite ExecGenericsSuite {
             ExecBeast a = new ExecBeast()
             ExecPen<ExecBeast> p = new unique ExecPen<ExecBeast>(a)
             assert.assertEqI(p.count(), 4, 301)
+            delete a
         }
     }
 
@@ -91,6 +92,7 @@ suite ExecGenericsSuite {
             ExecBox<ExecBeast> b = new unique ExecBox<ExecBeast>(a)
             ExecBeast back = b.get()
             assert.assertEqI(back.legs(), 4, 401)
+            delete a
         }
     }
 }

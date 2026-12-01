@@ -33,7 +33,7 @@ public string cgIR(const string src) {
     // with it, instead of one legible failure. ANY invalid input reproduced it,
     // so each newly added diagnostic would have tripped over it again.
     DiagnosticsEngine diags = p.getDiags()
-    List<ASTModule> mods = new List<ASTModule>()
+    List<ASTModule> mods = new unique List<ASTModule>()
     mods.add(m)
     SemaContext ctx = new unique SemaContext(diags)
     List<SemaModule> mres = ctx.Resolve(mods, false)
@@ -62,7 +62,7 @@ public bool resolveSrc(const string src, const int tag) {
     ASTModule m = p.parseModule("t")
     assert.assertTrue(p.isSuccess(), tag)
     DiagnosticsEngine diags = p.getDiags()
-    List<ASTModule> modules = new List<ASTModule>()
+    List<ASTModule> modules = new unique List<ASTModule>()
     modules.add(m)
     SemaContext ctx = new unique SemaContext(diags)
     List<SemaModule> resolved = ctx.Resolve(modules, false)
@@ -80,7 +80,7 @@ public bool resolveHeaderSrc(const string src, const int tag) {
     assert.assertTrue(p.isSuccess(), tag)
     m.setHeader(true)
     DiagnosticsEngine diags = p.getDiags()
-    List<ASTModule> modules = new List<ASTModule>()
+    List<ASTModule> modules = new unique List<ASTModule>()
     modules.add(m)
     SemaContext ctx = new unique SemaContext(diags)
     List<SemaModule> resolved = ctx.Resolve(modules, false)

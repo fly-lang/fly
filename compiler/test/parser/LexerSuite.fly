@@ -10,6 +10,7 @@ suite LexerSuite {
 
     void identKeywordTest() {
         case "ident vs keyword": {
+            Pool casePool = openPool()
             Lexer lx = newLexer("foo class bar")
             Token t1 = lx.next()
             assert.assertTrue(t1.kind == TokenKind.IDENT, 1)
@@ -23,6 +24,7 @@ suite LexerSuite {
             assert.assertTrue(t4.kind == TokenKind.EOF, 7)
         }
         case "underscore digits": {
+            Pool casePool = openPool()
             Lexer lx = newLexer("_x1 a2b")
             Token t1 = lx.next()
             assert.assertStr(lx.tokenText(t1), "_x1", 8)
@@ -33,6 +35,7 @@ suite LexerSuite {
 
     void literalTest() {
         case "number": {
+            Pool casePool = openPool()
             Lexer lx = newLexer("42 3.14")
             Token t1 = lx.next()
             assert.assertTrue(t1.kind == TokenKind.NUMBER, 10)
@@ -41,6 +44,7 @@ suite LexerSuite {
             assert.assertStr(lx.tokenText(t2), "3.14", 12)
         }
         case "char literal": {
+            Pool casePool = openPool()
             Lexer lx = newLexer("'a'")
             Token t1 = lx.next()
             assert.assertTrue(t1.kind == TokenKind.CHAR, 13)
@@ -50,6 +54,7 @@ suite LexerSuite {
 
     void operatorTest() {
         case "maximal munch": {
+            Pool casePool = openPool()
             Lexer lx = newLexer("a == b += 1 << 2")
             Token a = lx.next()
             assert.assertStr(lx.tokenText(a), "a", 15)
@@ -65,6 +70,7 @@ suite LexerSuite {
             assert.assertStr(lx.tokenText(shl), "<<", 21)
         }
         case "braces": {
+            Pool casePool = openPool()
             Lexer lx = newLexer("(){}")
             Token p1 = lx.next()
             assert.assertStr(lx.tokenText(p1), "(", 22)
@@ -78,6 +84,7 @@ suite LexerSuite {
 
     void commentTest() {
         case "block comment": {
+            Pool casePool = openPool()
             Lexer lx = newLexer("x /* mid */ y")
             Token a = lx.next()
             assert.assertStr(lx.tokenText(a), "x", 26)
@@ -87,6 +94,7 @@ suite LexerSuite {
             assert.assertTrue(e.kind == TokenKind.EOF, 28)
         }
         case "line comment to eof": {
+            Pool casePool = openPool()
             Lexer lx = newLexer("p // trailing comment")
             Token a = lx.next()
             assert.assertStr(lx.tokenText(a), "p", 29)
@@ -94,6 +102,7 @@ suite LexerSuite {
             assert.assertTrue(e.kind == TokenKind.EOF, 30)
         }
         case "col tracking": {
+            Pool casePool = openPool()
             // Tokens carry a SourceLocation (byte offset); line/col are decoded
             // from the same buffer via SourceManager.
             Lexer lx = newLexer("ab cd")

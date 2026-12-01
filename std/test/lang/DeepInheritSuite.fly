@@ -185,6 +185,7 @@ suite DeepInheritSuite {
             D o = new D(Kind.LEAF, 1, 2, 3, 4)
             assert.assertEqI(rootA(o), 1, 304)
             assert.assertEqI(reachOf(o), 6, 305)
+            delete o
         }
         case "a write through one reference is visible through another": {
             D o = new D(Kind.LEAF, 1, 2, 3, 4)
@@ -200,6 +201,7 @@ suite DeepInheritSuite {
             assert.assertEqI(c.reach(), 6, 308)
             assert.assertEqI(c.kindVal(), 0, 309)      // Kind.NONE == 0
             assert.assertEqI(rootA(c), 1, 310)
+            delete c
         }
     }
 

@@ -110,6 +110,7 @@ public class FlyManifestReader {
         this.defaultRegistryLoc = null
         Parser p = new unique Parser(src)
         ASTModule mod = p.parseModule("Manifest")
+        p.takeTree(mod)
         this.pool = mod.getPool()
         if p.isSuccess() == false {
             errOut = 210
@@ -586,13 +587,17 @@ public class FlyManifestReader {
                 if g.isRegistryDep() {
                     reqIssue = requirementIssue(dv)
                 }
+                // a dependency refused here is not the manifest's: it goes now
                 if str.isEmpty(dn) {
                     this.issue(call.getLoc(), "a dependency needs a name")
+                    delete g
                 } elsif this.seen(names, dn) {
                     this.issue(call.getLoc(), this.msg3("dependency '", dn, "' is declared twice"))
+                    delete g
                 } elsif str.isEmpty(reqIssue) == false {
                     string head = this.msg3("the version '", dv, "' of dependency '")
                     this.issue(call.getLoc(), str.concat(head, this.msg3(dn, "' ", reqIssue)))
+                    delete g
                 } elsif dev {
                     m.addDevDep(dn, g)
                     this.noteRegistryDep(g, dn, call.getLoc())
@@ -660,8 +665,10 @@ public class FlyManifestReader {
             if t != null {
                 if str.isEmpty(t.getName()) {
                     this.issue(el.getLoc(), "a target needs a name")
+                    delete t
                 } elsif this.seen(names, t.getName()) {
                     this.issue(el.getLoc(), this.msg3("target '", t.getName(), "' is declared twice"))
+                    delete t
                 } else {
                     m.addTarget(t)
                 }
@@ -884,8 +891,10 @@ public class FlyManifestReader {
                 p.setDebugPrefixMap(this.fieldStr(sv, "debugPrefixMap"))
                 if str.isEmpty(pn) {
                     this.issue(vals.get(i).getLoc(), "a profile needs a name")
+                    delete p
                 } elsif this.seen(names, pn) {
                     this.issue(vals.get(i).getLoc(), this.msg3("profile '", pn, "' is declared twice"))
+                    delete p
                 } else {
                     m.addProfile(pn, p)
                 }

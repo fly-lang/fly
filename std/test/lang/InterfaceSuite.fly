@@ -150,19 +150,19 @@ suite InterfaceSuite {
     // ── through parameters and return values ─────────────────────────────────
     void parameterTest() {
         case "a const interface parameter": {
-            Box b = new Box(10)
-            Tri t = new Tri(20)
+            Box b = new unique Box(10)
+            Tri t = new unique Tri(20)
             assert.assertEqI(viaConst(b), 4, 301)
             assert.assertEqI(viaConst(t), 3, 302)
         }
         case "a non-const interface parameter": {
-            Box b = new Box(10)
-            Tri t = new Tri(20)
+            Box b = new unique Box(10)
+            Tri t = new unique Tri(20)
             assert.assertEqI(viaParam(b), 4, 303)
             assert.assertEqI(viaParam(t), 3, 304)
         }
         case "an interface-typed local passed on as a parameter": {
-            Shape s = new Tri(1)
+            Shape s = new unique Tri(1)
             assert.assertEqI(viaConst(s), 3, 305)
             assert.assertEqI(viaParam(s), 3, 306)
         }
@@ -171,10 +171,16 @@ suite InterfaceSuite {
             assert.assertEqI(a.sides(), 4, 307)
             Shape b = makeShape(false)
             assert.assertEqI(b.sides(), 3, 308)
+            delete b
+            delete a
         }
         case "a returned interface passed straight into a parameter": {
-            assert.assertEqI(viaConst(makeShape(true)), 4, 309)
-            assert.assertEqI(viaConst(makeShape(false)), 3, 310)
+            Shape a = makeShape(true)
+            assert.assertEqI(viaConst(a), 4, 309)
+            Shape b = makeShape(false)
+            assert.assertEqI(viaConst(b), 3, 310)
+            delete b
+            delete a
         }
     }
 
@@ -195,7 +201,7 @@ suite InterfaceSuite {
             delete t
         }
         case "through parameters of each interface type": {
-            Tagged t = new Tagged(5)
+            Tagged t = new unique Tagged(5)
             assert.assertEqI(viaConst(t), 6, 406)
             assert.assertEqI(tagOf(t), 99, 407)
         }
@@ -213,6 +219,7 @@ suite InterfaceSuite {
             Shape s = d
             assert.assertEqI(s.sides(), 4, 503)
             assert.assertEqI(viaConst(d), 4, 504)
+            delete d
         }
         case "a derived class can override the inherited implementation": {
             Overriding o = new Overriding(8)
@@ -220,6 +227,7 @@ suite InterfaceSuite {
             Shape s = o
             assert.assertEqI(s.sides(), 8, 506)         // most-derived wins
             assert.assertEqI(viaConst(o), 8, 507)
+            delete o
         }
         case "the base is unaffected by the derived override": {
             Box b = new unique Box(1)

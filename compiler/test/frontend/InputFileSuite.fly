@@ -38,9 +38,9 @@ suite InputFileSuite {
 
     void compilerInstanceTest() {
         case "CompilerInstance bundles the components": {
-            FrontendOptions fo = new FrontendOptions("out")
-            CodeGenOptions cgo = new CodeGenOptions()
-            TargetOptions to = new TargetOptions("x86_64-unknown-linux-gnu")
+            FrontendOptions fo = new unique FrontendOptions("out")
+            CodeGenOptions cgo = new unique CodeGenOptions()
+            TargetOptions to = new unique TargetOptions("x86_64-unknown-linux-gnu")
             CompilerInstance ci = new unique CompilerInstance(null, fo, cgo, to)
             ci.createFileManager()
             ci.createSourceManager("m.fly", "void main() {}")
