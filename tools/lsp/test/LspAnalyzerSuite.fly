@@ -175,7 +175,7 @@ void writeRootFixture() {
     fs.dirCreateAll("lsp_suite_fx_root/lib", 493)
     // A REAL project manifest: resolveRoot accepts a Manifest.fly only when it
     // extends fly.meta.Manifest, because ordinary sources carry that name too
-    // (compiler/driver/Manifest.fly). It is also parsed by the source scan,
+    // (compiler/lib/manifest/Manifest.fly). It is also parsed by the source scan,
     // so it must be valid Fly.
     string mf = "namespace fxroot.manifest\n\nclass Manifest : fly.meta.Manifest {\n}\n"
     fs.writeStr("lsp_suite_fx_root/Manifest.fly", mf, 420)

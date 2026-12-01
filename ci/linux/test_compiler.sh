@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # ─────────────────────────────────────────────────────────────────────────────
-# test_compiler.sh — run every compiler/test/**/*Suite.fly against the compiler
-# sources, without a package manifest. Single-file build: each suite is the entry; source
+# test_compiler.sh — run every compiler/test/**/*Suite.fly and
+# driver/test/**/*Suite.fly against the compiler and driver sources, without a package manifest. Single-file build: each suite is the entry; source
 # discovery is implicit (a fly project compiles from the CURRENT directory — the
 # repo root here), so the import graph pulls fly.compiler.*, fly.test.util, … into
 # one module while std namespaces stay archive-linked (the -L pass registers them
@@ -10,8 +10,10 @@
 # report lands in the captured log; `--out-dir` sends the executable and its
 # intermediate objects into $OUT.
 #
-# Scope: ONLY compiler/test (the compiler's own unit suites). The std, driver, and
-# std and tool suites run in their own scripts — see the note at the bottom of this file.
+# Scope: compiler/test and driver/test (the driver and the package manager, a
+# package beside the compiler, fly-lang/fly#306), one build per tree. The std,
+# runtime and tool suites run in their own scripts — see the note at the bottom
+# of this file.
 # ─────────────────────────────────────────────────────────────────────────────
 set -uo pipefail
 # Scripts live in ci/linux/; operate from the project root (two levels up).
@@ -107,12 +109,12 @@ suite_sel_match() {                      # $1=file $2=basename → 0 when select
 }
 
 selected=""
-for suite in $(find compiler/test -name '*Suite.fly' | sort); do
+for suite in $(find compiler/test driver/test -name '*Suite.fly' | sort); do
     name=$(basename "$suite" .fly)
     if suite_sel_match "$suite" "$name"; then selected="$selected $suite"; fi
 done
 if [ -z "$(echo "$selected" | tr -d ' ')" ]; then
-    echo "error: no suite or namespace matches '$SEL' under compiler/test" >&2
+    echo "error: no suite or namespace matches '$SEL' under compiler/test or driver/test" >&2
     exit 1
 fi
 
@@ -122,14 +124,36 @@ fi
 # Per-suite loop kept for FLY_TEST_PER_SUITE=1 (debugging). It no longer covers
 # STAGE=0 — the seed has no test runner since 0.13.15, so no stage runs the
 # suites with it.
+# The source roots, one build each: a build discovers its suites under its
+# FIRST --src-dir only, and the driver's suites also read the compiler's
+# sources (fly-lang/fly#306). A root with no selected suite is skipped.
+src_args() {
+    case "$1" in
+        driver) echo "--src-dir driver --src-dir compiler" ;;
+        *)      echo "--src-dir compiler" ;;
+    esac
+}
+
 if [ "${FLY_TEST_PER_SUITE:-}" != "1" ]; then
-    log="$OUT/_oneshot.log"
-    if [ -n "$SEL" ]; then
-        "$FLY" --suite="$SEL" --src-dir compiler --src-dir "$PKG" -o test_all --out-dir "$OUT" -L "$STD" >"$log" 2>&1
-    else
-        "$FLY" --suite --src-dir compiler --src-dir "$PKG" -o test_all --out-dir "$OUT" -L "$STD" >"$log" 2>&1
-    fi
-    code=$?
+    logs=""
+    code=0
+    for root in compiler driver; do
+        case " $selected " in
+            *" $root/test/"*) ;;
+            *) continue ;;
+        esac
+        log="$OUT/_oneshot_$root.log"
+        logs="$logs $log"
+        # shellcheck disable=SC2046
+        if [ -n "$SEL" ]; then
+            "$FLY" --suite="$SEL" $(src_args "$root") --src-dir "$PKG" -o "test_$root" --out-dir "$OUT" -L "$STD" >"$log" 2>&1
+        else
+            "$FLY" --suite $(src_args "$root") --src-dir "$PKG" -o "test_$root" --out-dir "$OUT" -L "$STD" >"$log" 2>&1
+        fi
+        rc=$?
+        [ "$rc" -ne 0 ] && code=$rc
+    done
+    log="$(echo $logs)"
 
     pass=0
     fail=0
@@ -146,19 +170,19 @@ if [ "${FLY_TEST_PER_SUITE:-}" != "1" ]; then
             echo "  RUN  FAIL     $name ($nfail failed)"
             fail=$((fail + 1))
         fi
-    done < <(grep -E '^suite [A-Za-z0-9_]+: [0-9]+ cases, [0-9]+ passed, [0-9]+ failed' "$log" \
+    done < <(cat $log | grep -E '^suite [A-Za-z0-9_]+: [0-9]+ cases, [0-9]+ passed, [0-9]+ failed' \
              | sed -E 's/^suite ([A-Za-z0-9_]+):.*, ([0-9]+) failed$/\1 \2/' \
              | sort -k1,1 -k2,2nr | sort -u -k1,1 || true)
 
     if [ -z "$(echo "$reported" | tr -d ' ')" ]; then
         # No report at all = the compile broke: show the diagnostics.
         echo "  COMPILE FAIL  (exit $code) - $log"
-        grep -m6 -E 'error:|broken|abort' "$log" | sed 's/^/      /' || tail -6 "$log" | sed 's/^/      /'
+        cat $log | grep -m6 -E 'error:|broken|abort' | sed 's/^/      /' || cat $log | tail -6 | sed 's/^/      /'
         exit 1
     fi
 
     if [ "$fail" -gt 0 ]; then
-        grep -m12 -E 'FAIL\(' "$log" | sed 's/^/      /' || true
+        cat $log | grep -m12 -E 'FAIL\(' | sed 's/^/      /' || true
     fi
 
     # Crash containment: a suite that dies kills the shared runner, so the
@@ -187,10 +211,13 @@ for suite in $selected; do
     # run's code (or the compile failure). --suite stays LAST: its value is
     # optional, so in the reference CLI a following positional would be
     # swallowed as the suite name. DIRECTORY CLI (every stage): the suite is
-    # discovered by name from the compiler/ tree (suite names repeat across
-    # trees — ManifestSuite also exists in std/test — and compiler/ as the root
-    # keeps the driver/compiler imports resolving from source).
-    if "$FLY" --suite="$name" --src-dir compiler --src-dir "$PKG" -o "test_$name" --out-dir "$OUT" -L "$STD" >"$log" 2>&1; then
+    # discovered by name from its own tree, compiler/ or driver/ (suite names
+    # repeat across trees — ManifestSuite also exists in std/test); a driver
+    # suite also reads the compiler's sources.
+    root=compiler
+    case "$suite" in driver/test/*) root=driver ;; esac
+    # shellcheck disable=SC2046
+    if "$FLY" --suite="$name" $(src_args "$root") --src-dir "$PKG" -o "test_$name" --out-dir "$OUT" -L "$STD" >"$log" 2>&1; then
         echo "  PASS          $name"
         pass=$((pass + 1))
     else
@@ -214,9 +241,8 @@ for suite in $selected; do
     fi
 done
 
-# The driver + package-manager suites now live under compiler/test/driver (the
-# driver is compiled INTO the compiler monolithically), so they run here too -
-# there is no separate test_driver step anymore.
+# The driver + package-manager suites live under driver/test (fly-lang/fly#306)
+# and run here too, in a build of their own: there is no separate test_driver step.
 # Sibling test scripts run the other targets as separate workflow steps:
 #   test_std.sh        — std/test/**/*Suite.fly (std library)
 #   test_runtime.sh    — runtime/test/*Suite.fly (per-platform runtime)

@@ -20,9 +20,9 @@ string bytesUpTo(const int n) {
 // ─────────────────────────────────────────────────────────────────────────────
 // HashSuite — fly.hash (std/lib/hash.fly): SHA-256 and CRC-32, pure Fly.
 //
-// The SHA-256 implementation MOVED here from compiler/driver/shellutil.fly,
+// The SHA-256 implementation MOVED here from the driver's shellutil.fly,
 // which sat ABOVE std and so kept it out of std's own reach. fly.driver now holds
-// one-line forwarders, and the compiler's ChecksumSuite still covers those — this
+// one-line forwarders, and the driver's ChecksumSuite still covers those — this
 // suite covers the implementation.
 //
 // The vectors are the canonical ones, chosen for what they exercise rather than

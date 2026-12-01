@@ -72,11 +72,18 @@ New-Item -ItemType Directory -Force $BIN, $LIB, $WORK | Out-Null
 # a junction into the tree from .fly\bootstrap\ would let a recursive delete of .fly\bootstrap\
 # reach the sources), and the manifest, whose one path into .fly\bootstrap\ - the LLVM
 # libraries the compiler links - is made absolute.
-foreach ($d in 'compiler', 'std', 'runtime') { Copy-Item $d "$WORK/$d" -Recurse -Force }
+foreach ($d in 'compiler', 'driver', 'std', 'runtime') { Copy-Item $d "$WORK/$d" -Recurse -Force }
 $llvmLib = (Resolve-Path '.fly/bootstrap/llvm/lib').Path.Replace('\', '/')
 $flag = '"--llvm-lib-dir", ".fly/bootstrap/llvm/lib"'
 $manifest = Get-Content 'Manifest.fly' -Raw
 if (-not $manifest.Contains($flag)) { Write-Host "error: Manifest.fly does not hold $flag"; exit 1 }
+# SEED (v0.15.2): the fly program is the driver linked with the compiler
+# library (fly-lang/fly#306), but an archive the seed writes leaves the
+# generic fly.llvm slot helpers it uses undefined, so the seed compiles the
+# fly target from both trees at once. Drop with the next seed.
+$linked = 'srcDirs = { "driver/lib" }, libDirs = { "@out/lib", "@out/lib/compiler" }, linkLibs = { "LLVM-20" },'
+if (-not $manifest.Contains($linked)) { Write-Host "error: Manifest.fly does not hold the fly target's $linked"; exit 1 }
+$manifest = $manifest.Replace($linked, 'srcDirs = { "driver/lib", "compiler/lib" }, libDirs = { "@out/lib" },')
 [System.IO.File]::WriteAllText((Join-Path (Resolve-Path $WORK).Path 'Manifest.fly'),
     $manifest.Replace($flag, "`"--llvm-lib-dir`", `"$llvmLib`""))
 New-Item -ItemType Directory -Force $TLIB | Out-Null

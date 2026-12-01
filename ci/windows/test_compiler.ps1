@@ -1,5 +1,6 @@
 # -----------------------------------------------------------------------------
-# test_compiler.ps1 - run every compiler/test/**/*Suite.fly (Windows).
+# test_compiler.ps1 - run every compiler/test/**/*Suite.fly and
+# driver/test/**/*Suite.fly (Windows).
 # PowerShell port of test_compiler.sh.
 #
 # Single-file build: each suite is the entry; source discovery is implicit (a fly
@@ -10,10 +11,9 @@
 # lands in the captured log; `--out-dir` sends the executable and its
 # intermediate objects into $OUT.
 #
-# Scope: compiler/test - which now INCLUDES the driver + package-manager suites
-# under compiler/test/driver (the driver is compiled INTO the compiler
-# monolithically, so there is no separate test_driver step). std and runtime
-# suites run in their own scripts (test_std.ps1 / test_runtime.ps1).
+# Scope: compiler/test and driver/test (the driver and the package manager,
+# a package beside the compiler, fly-lang/fly#306), one build per tree. std
+# and runtime suites run in their own scripts (test_std.ps1 / test_runtime.ps1).
 # -----------------------------------------------------------------------------
 
 # Optional SELECTOR (first argument, or $env:FLY_TEST_SUITE): a suite name, a
@@ -106,7 +106,7 @@ if (-not (Test-Path $FLY -PathType Leaf)) {
 }
 $FLY = (Resolve-Path $FLY).Path
 
-$suites = Get-ChildItem -Recurse -Filter *Suite.fly compiler/test | Sort-Object FullName
+$suites = Get-ChildItem -Recurse -Filter *Suite.fly compiler/test, driver/test | Sort-Object FullName
 
 # ── Selector ──────────────────────────────────────────────────────────────────
 # $SEL narrows the run: bare suite name, ns.SuiteName, or a namespace (its
@@ -128,7 +128,7 @@ function Test-SuiteSelMatch([string]$file, [string]$name, [string]$sel) {
 
 $selected = @($suites | Where-Object { Test-SuiteSelMatch $_.FullName $_.BaseName $SEL })
 if ($selected.Count -eq 0) {
-    Write-Host "error: no suite or namespace matches '$SEL' under compiler/test"
+    Write-Host "error: no suite or namespace matches '$SEL' under compiler/test or driver/test"
     exit 1
 }
 
@@ -142,14 +142,28 @@ if ($selected.Count -eq 0) {
 # has no test runner since 0.13.15, so no stage runs the suites with it.
 $perSuite = ($env:FLY_TEST_PER_SUITE -eq '1')
 
+# The source roots, one build each: a build discovers its suites under its
+# FIRST --src-dir only, and the driver's suites also read the compiler's
+# sources (fly-lang/fly#306). A root with no selected suite is skipped.
+$ROOTS = [ordered]@{ 'compiler' = @('--src-dir', 'compiler'); 'driver' = @('--src-dir', 'driver', '--src-dir', 'compiler') }
+
 if (-not $perSuite) {
-    $log = "$OUT/_oneshot.log"
-    if ($SEL) {
-        & $FLY --suite=$SEL --src-dir compiler --src-dir $PKG -o test_all --out-dir $OUT -L $STD *> $log
-    } else {
-        & $FLY --suite --src-dir compiler --src-dir $PKG -o test_all --out-dir $OUT -L $STD *> $log
+    $logs = @()
+    $code = 0
+    foreach ($root in $ROOTS.Keys) {
+        $inRoot = @($selected | Where-Object { $_.FullName -like "*[\/]$root[\/]test[\/]*" })
+        if ($inRoot.Count -eq 0) { continue }
+        $log = "$OUT/_oneshot_$root.log"
+        $logs += $log
+        $srcArgs = $ROOTS[$root]
+        if ($SEL) {
+            & $FLY --suite=$SEL @srcArgs --src-dir $PKG -o "test_$root" --out-dir $OUT -L $STD *> $log
+        } else {
+            & $FLY --suite @srcArgs --src-dir $PKG -o "test_$root" --out-dir $OUT -L $STD *> $log
+        }
+        if ($LASTEXITCODE -ne 0) { $code = $LASTEXITCODE }
     }
-    $code = $LASTEXITCODE
+    $log = $logs
 
     # Per-suite results from the runner's own report lines, DEDUPED by name with
     # the worst failure count kept (a self-spawning suite — see OsProcSuite —
@@ -174,7 +188,7 @@ if (-not $perSuite) {
 
     if ($reported.Count -eq 0) {
         # No report at all = the compile broke: show the diagnostics.
-        Write-Host "  COMPILE FAIL  (exit $code) - $log"
+        Write-Host "  COMPILE FAIL  (exit $code) - $($log -join ', ')"
         $hits = Select-String -Path $log -Pattern 'error:|broken|abort' | Select-Object -First 6
         if ($hits) { $hits | ForEach-Object { "      $($_.Line)" } }
         else { Get-Content -Tail 6 $log | ForEach-Object { "      $_" } }
@@ -209,10 +223,12 @@ foreach ($suite in $selected) {
 
     # One-shot per suite: --suite=Name compiles AND runs; fly's exit code is the
     # run's code (or the compile failure). DIRECTORY CLI (every stage): the suite
-    # is discovered by name from the compiler/ tree (suite names repeat across
-    # trees — ManifestSuite also exists in std/test — and compiler/ as the root
-    # keeps the driver/compiler imports resolving from source).
-    & $FLY --suite=$name --src-dir compiler --src-dir $PKG -o "test_$name" --out-dir $OUT -L $STD *> $log
+    # is discovered by name from its own tree, compiler/ or driver/ (suite names
+    # repeat across trees — ManifestSuite also exists in std/test); a driver
+    # suite also reads the compiler's sources.
+    $root = if ($suite.FullName -like '*[\/]driver[\/]test[\/]*') { 'driver' } else { 'compiler' }
+    $srcArgs = $ROOTS[$root]
+    & $FLY --suite=$name @srcArgs --src-dir $PKG -o "test_$name" --out-dir $OUT -L $STD *> $log
     if ($LASTEXITCODE -eq 0) {
         Write-Host "  PASS          $name"
         $pass++

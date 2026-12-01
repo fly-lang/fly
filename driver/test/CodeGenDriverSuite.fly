@@ -1,4 +1,4 @@
-namespace fly.compiler.codegen.test.driver
+namespace fly.driver.test.codegen
 
 import fly.compiler.frontend.*
 import fly.driver.*

@@ -75,9 +75,20 @@ mkdir -p "$BIN" "$LIB" "$WORK"
 # a link into the tree from .fly/bootstrap/ would let a recursive delete of .fly/bootstrap/ reach
 # the sources), and the manifest, whose one path into .fly/bootstrap/ - the LLVM libraries
 # the compiler links - is made absolute.
-cp -R compiler std runtime "$WORK/"
+cp -R compiler driver std runtime "$WORK/"
 LLVM_LIB="$(cd .fly/bootstrap/llvm/lib && pwd)"
-sed "s|\"--llvm-lib-dir\", \".fly/bootstrap/llvm/lib\"|\"--llvm-lib-dir\", \"$LLVM_LIB\"|" Manifest.fly > "$WORK/Manifest.fly"
+# SEED (v0.15.2): the fly program is the driver linked with the compiler
+# library (fly-lang/fly#306), but an archive the seed writes leaves the
+# generic fly.llvm slot helpers it uses undefined, so the seed compiles the
+# fly target from both trees at once. Drop with the next seed.
+LINKED='srcDirs = { "driver/lib" }, libDirs = { "@out/lib", "@out/lib/compiler" }, linkLibs = { "LLVM-20" },'
+MONO='srcDirs = { "driver/lib", "compiler/lib" }, libDirs = { "@out/lib" },'
+grep -qF "$LINKED" Manifest.fly \
+    || { echo "error: Manifest.fly does not hold the fly target's $LINKED" >&2; exit 1; }
+sed -e "s|\"--llvm-lib-dir\", \".fly/bootstrap/llvm/lib\"|\"--llvm-lib-dir\", \"$LLVM_LIB\"|" \
+    -e "s|$LINKED|$MONO|" Manifest.fly > "$WORK/Manifest.fly"
+grep -qF "$MONO" "$WORK/Manifest.fly" \
+    || { echo "error: the working Manifest.fly does not build fly from both trees" >&2; exit 1; }
 grep -q "\"--llvm-lib-dir\", \"$LLVM_LIB\"" "$WORK/Manifest.fly" \
     || { echo "error: the working Manifest.fly does not name $LLVM_LIB" >&2; exit 1; }
 mkdir -p "$TLIB"

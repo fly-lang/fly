@@ -27,7 +27,8 @@ class Manifest : fly.meta.Manifest {
     // bin/ (fly, the linker, the debugger and, on Windows, the mingw sysroot) and
     // lib/ (runtime, TLS and std archives with their headers, the LLVM shared
     // libraries). In order: runtime (one per OS) and the TLS archives, the
-    // standard library, the compiler, then the LLVM pieces stage 0 fetched into
+    // standard library, the compiler library, the fly program (the driver
+    // linked with it), then the LLVM pieces stage 0 fetched into
     // .fly/bootstrap/ (copy targets). A library lands in lib/ with its headers, where the
     // targets after it find it (`@out/lib`). The executables find lib/ at run
     // time through `$ORIGIN/../lib` (Linux and macOS; Windows looks next to the
@@ -81,13 +82,20 @@ class Manifest : fly.meta.Manifest {
           files = { "runtime/lib/TlsSchannel.fly" }, libDirs = { "@out/lib" } },
         { name = "std", lib = "static", artifact = "fly_std_lib", dir = "lib",
           srcDirs = { "std/lib" }, libDirs = { "@out/lib" } },
-        { name = "fly", dir = "bin", srcDirs = { "compiler" }, libDirs = { "@out/lib" }, rpaths = { "$ORIGIN/../lib" },
-          flags = { "--runtime-lib-dir", "@out/lib", "--llvm-lib-dir", ".fly/bootstrap/llvm/lib" } },
-        // The compiler's front end (compiler/lib: no driver, no entry) as a library,
-        // for the tools that link it: tools/lsp. In a directory of its own, which
-        // no build reads unless it names it (`-L`), and which a release leaves out.
+        // The compiler (compiler/lib: front end and code generation, no entry) as
+        // a library, for the programs that link it: fly, just below, and
+        // tools/lsp. In a directory of its own, which no build reads unless it
+        // names it (`-L`), and which a release leaves out.
         { name = "compiler", lib = "static", artifact = "fly_compiler_lib", dir = "lib/compiler",
           srcDirs = { "compiler/lib" }, libDirs = { "@out/lib" } },
+        // The fly program: the driver (driver/lib: Driver.fly the entry, the
+        // commands, the package manager) linked with the compiler library
+        // (fly-lang/fly#306). The library's header does not carry the LLVM it
+        // calls, so the target names it.
+        { name = "fly", dir = "bin",
+          srcDirs = { "driver/lib" }, libDirs = { "@out/lib", "@out/lib/compiler" }, linkLibs = { "LLVM-20" },
+          rpaths = { "$ORIGIN/../lib" },
+          flags = { "--runtime-lib-dir", "@out/lib", "--llvm-lib-dir", ".fly/bootstrap/llvm/lib" } },
 
         // The LLVM pieces a release ships, from .fly/bootstrap/ (stage 0). A `*` pattern
         // may match nothing (an optional file); a plain path must exist.

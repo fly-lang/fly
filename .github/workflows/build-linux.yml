@@ -136,11 +136,11 @@ jobs:
           STAGE: "2"
         run: ./ci/linux/test_std.sh
 
-      # Compiler unit suites - now INCLUDES the driver + package-manager suites
-      # under compiler/test/driver (CLI parsing, Manifest/lockfile, semver/MVS
-      # resolver, registry, ToolChain, cache/checksum/json): the driver is
-      # compiled INTO the compiler monolithically, so there is no separate
-      # test_driver step anymore.
+      # Compiler unit suites, and the driver + package-manager suites of
+      # driver/test (CLI parsing, Manifest/lockfile, semver/MVS resolver,
+      # registry, ToolChain, cache/checksum/json) in the same build: the driver
+      # is a package beside the compiler (fly-lang/fly#306) and its suites
+      # compile the compiler's sources too.
       - name: Test self-host compiler
         env:
           STAGE: "2"

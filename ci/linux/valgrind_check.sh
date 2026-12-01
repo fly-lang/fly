@@ -9,7 +9,7 @@
 #
 # By default it sweeps EVERY test suite for a full safety net — all three trees
 # are now `suite`/`case` programs compiled with --test:
-#   compiler/test/**/*Suite.fly (incl. driver)
+#   compiler/test/**/*Suite.fly   driver/test/**/*Suite.fly
 #   std/test/**/*Suite.fly        runtime/test/*Suite.fly
 # The memory bug is in the COMPILER while it compiles each test (e.g. the
 # resolveSourceDeps string double-free), so Valgrind wraps the fly COMPILE.
@@ -44,6 +44,7 @@ if [ -n "${VG_SUITES:-}" ]; then
 else
     SUITES="$(
         { find compiler/test -name '*Suite.fly'
+          find driver/test   -name '*Suite.fly'
           find std/test      -name '*Suite.fly' 2>/dev/null
           find runtime/test  -name '*Suite.fly' 2>/dev/null
         } | sort )"
@@ -66,15 +67,17 @@ for suite in $SUITES; do
     # valgrind has no --trace-children, so only the COMPILE is memchecked, as
     # before); a plain main()-style VG_SUITES override compiles its directory.
     # The source root is the suite's OWN tree: suite names repeat across trees
-    # (e.g. ManifestSuite exists in both compiler/test and std/test).
+    # (e.g. ManifestSuite exists in both driver/test and std/test). A driver
+    # suite also reads the compiler's sources.
     case "$suite" in
-        compiler/*) SRCROOT=compiler ;;
-        std/*)      SRCROOT=std ;;
-        runtime/*)  SRCROOT=runtime/test ;;
-        *)          SRCROOT="$(dirname "$suite")" ;;
+        compiler/*) SRCROOT=(--src-dir compiler) ;;
+        driver/*)   SRCROOT=(--src-dir driver --src-dir compiler) ;;
+        std/*)      SRCROOT=(--src-dir std) ;;
+        runtime/*)  SRCROOT=(--src-dir runtime/test) ;;
+        *)          SRCROOT=(--src-dir "$(dirname "$suite")") ;;
     esac
     if case "$suite" in *Suite.fly) true ;; *) false ;; esac; then
-        FLY_ARGS=(--suite="$name" --src-dir "$SRCROOT" -o "t_${name}" --out-dir "$OUT" -L "$STD")
+        FLY_ARGS=(--suite="$name" "${SRCROOT[@]}" -o "t_${name}" --out-dir "$OUT" -L "$STD")
     else
         FLY_ARGS=(--src-dir "$(dirname "$suite")" -o "t_${name}" --out-dir "$OUT" -L "$STD")
     fi

@@ -9,7 +9,7 @@ import fly.math
 // ─────────────────────────────────────────────────────────────────────────────
 // fly.hash — content hashes, pure Fly with no FFI and no subprocess.
 //
-// Moved here from compiler/driver/shellutil.fly, which is ABOVE std in the
+// Moved here from the driver's shellutil.fly, which is ABOVE std in the
 // layering: std could not reach it, even though registry checksums, HTTP digest
 // auth, build fingerprints and any user program all want it. fly.driver now
 // forwards to this module in one line each, so every existing caller is
