@@ -52,7 +52,6 @@ class ObjHeapState {
     static long top = 0             // end of the region (state 3: still ours, ignored)
     static long caseLive = 0        // obj_case_begin's snapshot
     static long caseBytes = 0
-    static int quiet = 0            // obj_quiet: no report, no release at exit
     public ObjHeapState() { }
 }
 
@@ -74,14 +73,6 @@ class ObjStaticState {
     static long next = 0            // obj_static_pop's position
     static long bytes = 0           // their slot bytes (the live totals' measure)
     public ObjStaticState() { }
-}
-
-// obj_quiet — no report of objects not deleted, per case or at exit, and no
-// release pass: the system takes the memory back. It was the toolchain's switch
-// until fly, fly-lsp and fly-registry deleted what they allocate (fly-lang/fly#238);
-// nothing calls it any more, and it goes once the suites do too.
-public void obj_quiet() {
-    ObjHeapState.quiet = 1
 }
 
 // objHeapThreaded — called by thread_spawn before the first thread starts.
@@ -872,9 +863,6 @@ public void obj_case_end() {
     long held = ObjStaticState.count
     long heldBytes = ObjStaticState.bytes
     ohStaticClear()
-    if ObjHeapState.quiet != 0 {
-        return
-    }
     long n = 0
     ohLive(0, n)
     long bytes = 0
@@ -919,7 +907,7 @@ public void obj_static_begin() {
     ObjStaticState.count = 0
     ObjStaticState.next = 0
     ObjStaticState.bytes = 0
-    if ObjHeapState.state != 1 || ObjHeapState.quiet != 0 {
+    if ObjHeapState.state != 1 {
         return
     }
     ObjStaticState.cursor = ObjStaticState.head
@@ -1427,7 +1415,7 @@ private void ohReport(long out) {
 // static fields hold included (0: nothing more to do).
 public void obj_teardown_begin(long out) {
     out = 0
-    if ObjHeapState.state != 1 || ObjHeapState.quiet != 0 {
+    if ObjHeapState.state != 1 {
         return
     }
     long reported = 0
