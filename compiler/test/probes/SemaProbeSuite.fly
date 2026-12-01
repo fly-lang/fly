@@ -31,7 +31,9 @@ import fly.data.List
 // (.fly/bootstrap/stage0), with the std headers of stage 1. The seed compiles
 // the whole tree at stage 1, so what it accepts is part of the language's
 // effective definition: a probe it is known to accept carries a
-// seed-accepts.txt saying why, anything else must be refused by both.
+// seed-accepts.txt saying why, anything else must be refused by both. A probe
+// the seed hangs or crashes on carries a seed-skip.txt saying why, and is not
+// given to it: no run of a process here has a time limit.
 // ─────────────────────────────────────────────────────────────────────────────
 
 // rejectProbes — every reject probe refused, with its diagnostic. Returns the
@@ -99,6 +101,13 @@ string seedVerdicts() {
         string what = str.concat("seed/", name)
         string src = path.join(root, name)
         bool known = fs.exists(path.join(src, "seed-accepts.txt"))
+        // a probe the seed hangs or crashes on is not given to it at all
+        string skip = path.join(src, "seed-skip.txt")
+        if fs.exists(skip) {
+            ok(str.concat(what, str.concat(" skipped - ", str.trim(readText(skip)))))
+            i = i + 1
+            continue
+        }
         string dir = freshOut("sema/seed", name)
         List<string> args = new List<string>()
         args.add("--src-dir")

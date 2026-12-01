@@ -11,11 +11,27 @@ public class ResolverType {
 
     public ResolverType() { }
 
+    // builtin — a builtin type. `void` is the return type of a function or a
+    // method and nothing else (fly-lang/fly#50): a variable, a parameter, a
+    // field, an array element, a generic argument, a cast or one value of a
+    // multi-return is an error. The resolver names the one type node allowed to
+    // be `void` while it resolves a signature (Resolver.voidReturn).
     public static void builtin(const Resolver r, const ASTBuiltinType node) {
         ASTBuiltinTypeKind k = node.getBuiltinKind()
         SemaType t = SemaBuiltin.getIntType()
         if k == ASTBuiltinTypeKind.TYPE_VOID {
             t = SemaBuiltin.getVoidType()
+            if r.isVoidReturn(node) == false {
+                // once per node (a multi-return value is resolved again for its
+                // synthetic out parameter), then read as `int`, so that nothing
+                // downstream is built on a `void` value (`List<void>` would
+                // specialize a class around it)
+                if r.isVoidReported(node) == false {
+                    r.diag(node.getLoc(), DiagID.err_sema_void_type)
+                    r.setVoidReported(node)
+                }
+                t = SemaBuiltin.getIntType()
+            }
         } elsif k == ASTBuiltinTypeKind.TYPE_BOOL {
             t = SemaBuiltin.getBoolType()
         } elsif k == ASTBuiltinTypeKind.TYPE_BYTE {

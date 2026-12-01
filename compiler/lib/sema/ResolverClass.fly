@@ -811,7 +811,10 @@ public class ResolverClass {
 
         ASTType rt = node.getReturnType()
         if rt != null {
+            // the one place a `void` is written (fly-lang/fly#50)
+            r.setVoidReturn(rt)
             rt.accept(r)
+            r.setVoidReturn(null)
             SemaType rtt = r.getCurrentType()
             meth.setReturnType(rtt)
             bool isVoidRet = false

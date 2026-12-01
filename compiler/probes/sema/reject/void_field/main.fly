@@ -1,0 +1,7 @@
+// fly-lang/fly#50: `void` is not the type of a field.
+class Box {
+    void v
+}
+
+void main() {
+}

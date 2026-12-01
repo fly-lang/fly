@@ -1,0 +1,7 @@
+// fly-lang/fly#50: `void` is not one of the values of a multi-return.
+int, void f() {
+    return 1
+}
+
+void main() {
+}

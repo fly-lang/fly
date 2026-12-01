@@ -1,0 +1,1 @@
+The seed (v0.15.2) takes `void` as the type of a value; the rule is new in 0.16 (fly-lang/fly#50).

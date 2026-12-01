@@ -1,0 +1,6 @@
+// fly-lang/fly#50: `void` is not a generic argument.
+import fly.data.List
+
+void main() {
+    List<void> xs = new unique List<void>()
+}

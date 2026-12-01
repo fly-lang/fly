@@ -63,6 +63,8 @@ public class Resolver : ASTVisitor {
     // result kind because Fly has no downcast to recover the concrete type)
     SemaExpr currentExpr
     SemaType currentType
+    ASTType voidReturn
+    ASTType voidReported
     SemaVar currentVar
     SemaParam currentParam
     SemaLocalVar currentLocalVar
@@ -396,6 +398,23 @@ public class Resolver : ASTVisitor {
     }
     public void setCurrentType(const SemaType t) {
         this.currentType = t
+    }
+
+    // voidReturn — the return type node of the signature being resolved, the
+    // only type node that may be `void` (fly-lang/fly#50); null otherwise.
+    public void setVoidReturn(const ASTType t) {
+        this.voidReturn = t
+    }
+    public bool isVoidReturn(const ASTType t) {
+        return this.voidReturn != null && this.voidReturn == t
+    }
+    // voidReported — the last `void` node reported, so a type node resolved twice
+    // is reported once.
+    public void setVoidReported(const ASTType t) {
+        this.voidReported = t
+    }
+    public bool isVoidReported(const ASTType t) {
+        return this.voidReported != null && this.voidReported == t
     }
     public SemaVar getCurrentVar() {
         return this.currentVar
