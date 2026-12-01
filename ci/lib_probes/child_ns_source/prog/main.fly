@@ -1,0 +1,24 @@
+namespace probe.prog
+
+// `import probe.meta.package` names a source namespace below the library's
+// probe.meta, not a symbol of its header: it must be read from source
+// (fly-lang/fly#307: it was taken as header-served and `package` was unknown).
+// `import probe.meta.Target` is a symbol of the header and stays with it.
+import probe.meta.package
+import probe.meta.Target
+import probe.meta
+
+void main() {
+    if package.version() != "1.2.3" {
+        fail 1, "package.version()"
+    }
+    Target t = new Target()
+    t.name = "app"
+    if t.name != "app" {
+        fail 2, "Target.name"
+    }
+    delete t
+    if meta.depth() != 1 {
+        fail 3, "meta.depth()"
+    }
+}

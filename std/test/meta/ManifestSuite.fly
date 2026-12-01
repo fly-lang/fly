@@ -9,7 +9,7 @@ import fly.str
 import fly.assert
 
 // ─────────────────────────────────────────────────────────────────────────────
-// ManifestSuite — fly.meta (std/lib/meta/Manifest.fly), the Fly-native package
+// ManifestSuite — fly.meta (std/lib/meta.fly), the Fly-native package
 // manifest schema. This module had no test at all before.
 //
 // The classes are pure data: fields, no methods, no initializers. So what there

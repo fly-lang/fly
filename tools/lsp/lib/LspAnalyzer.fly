@@ -206,7 +206,7 @@ public class LspAnalyzer {
     // isProjectManifest — is this Manifest.fly a PROJECT manifest?
     //
     // The name alone proves nothing: the compiler tree ships ordinary sources
-    // called Manifest.fly (compiler/driver/Manifest.fly, std/meta/Manifest.fly),
+    // called Manifest.fly (compiler/lib/manifest/Manifest.fly),
     // and mistaking one for a root scopes the project to that directory. Nor is
     // the mere mention of the base class enough — the driver's own Manifest.fly
     // names it in comments AND emits it inside a string literal, since its job

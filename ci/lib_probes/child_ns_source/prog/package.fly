@@ -1,0 +1,6 @@
+namespace probe.meta.package
+
+// The program's own namespace under the library's probe.meta.
+public string version() {
+    return "1.2.3"
+}

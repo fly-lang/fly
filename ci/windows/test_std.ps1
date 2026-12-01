@@ -199,7 +199,7 @@ foreach ($t in $selected) {
     # One-shot: --suite compiles AND runs; fly's exit code is the run's code (or
     # the compile failure). DIRECTORY CLI (every stage): the suite is discovered
     # by name from the source root — `std`, not std/test, so the fly.meta SOURCE
-    # under std/lib/meta stays pullable (suite names also repeat across trees:
+    # in std/lib/meta.fly stays pullable (suite names also repeat across trees:
     # ManifestSuite exists in compiler/test too).
     # --target: gnu/UCRT, matching the bootstrap's build steps (see one-shot above).
     & $FLY --suite=$name --target x86_64-w64-windows-gnu --src-dir std -o "std_$name" --out-dir $OUT -L $STD @EXTRA_L *> $log

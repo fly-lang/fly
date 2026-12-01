@@ -737,13 +737,17 @@ public class Frontend {
 
                 // Header-served import (matched as-is, or — for plain
                 // `Namespace.Symbol` imports — via a parent namespace): the symbols
-                // link from archives, nothing to pull.
+                // link from archives, nothing to pull. Via a parent only when that
+                // header declares the symbol: `import fly.meta.package` names the
+                // project's own namespace under the std's `fly.meta`, and it must
+                // be pulled from source.
                 bool headerServed = this.listHas(headerNs, ns)
                 if headerServed == false && imp.isWildcard() == false {
                     string hcand = this.dropLastSegment(ns)
                     while str.isEmpty(hcand) == false {
                         if this.listHas(headerNs, hcand) {
-                            headerServed = true
+                            string sym = str.substring(ns, str.len(hcand) + 1, str.len(ns))
+                            headerServed = this.headerDeclares(mods, hcand, sym)
                             break
                         }
                         string hcand2 = this.dropLastSegment(hcand)
@@ -1056,6 +1060,52 @@ public class Frontend {
             return ""
         }
         return str.substring(ns, 0, dot)
+    }
+
+    // headerDeclares — does a header module of namespace `ns` declare `name` at
+    // top level (a class, struct, interface, enum, function or variable)?
+    public bool headerDeclares(const List<ASTModule> mods, const string ns, const string name) {
+        int i = 0
+        while i < mods.size() {
+            ASTModule m = mods.get(i)
+            ASTNameSpace mns = m.getNameSpace()
+            if m.isHeader() && mns != null {
+                if str.equals(this.joinNames(mns.getNames()), ns) {
+                    List<ASTNode> nodes = m.getNodes()
+                    int j = 0
+                    while j < nodes.size() {
+                        if str.equals(this.topLevelName(nodes.get(j)), name) {
+                            return true
+                        }
+                        j = j + 1
+                    }
+                }
+            }
+            i = i + 1
+        }
+        return false
+    }
+
+    // topLevelName — the name a top-level declaration introduces; "" for any
+    // other node.
+    public string topLevelName(const ASTNode nd) {
+        ASTClass c = nd.asClass()
+        if c != null {
+            return c.getName()
+        }
+        ASTFunction f = nd.asFunction()
+        if f != null {
+            return f.getName()
+        }
+        ASTEnum e = nd.asEnum()
+        if e != null {
+            return e.getName()
+        }
+        ASTVar v = nd.asVar()
+        if v != null {
+            return v.getName()
+        }
+        return ""
     }
 
     // hasDescendant — true when any list entry starts with `ns` + ".".
