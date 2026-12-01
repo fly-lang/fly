@@ -84,7 +84,7 @@ public class RegistryFetcher {
 
     // listVersions — GET <registry>/v1/<pkg> → JSON array → the version strings.
     public List<string> listVersions(const string registryUrl, const string pkg) {
-        List<string> vers = new List<string>()
+        List<string> vers = new unique List<string>()
         string url = str.concat(registryUrl, str.concat("/v1/", pkg))
         string body = this.httpGet(url)
         int e = 0

@@ -18,7 +18,7 @@ import fly.str
 // column counts from the last '\n'.
 // ─────────────────────────────────────────────────────────────────────────────
 
-public class SourceManager {
+public class SourceManager : Pooled {
     string filename
     string buffer
     int len
@@ -33,10 +33,11 @@ public class SourceManager {
     bool linesBuilt
 
     public SourceManager(const string filename, const string buffer) {
+        super()
         this.filename = filename
         this.buffer = buffer
         this.len = str.len(buffer)
-        this.lineStarts = new List<int>()
+        this.lineStarts = new unique List<int>()
         this.linesBuilt = false
     }
 

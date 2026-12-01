@@ -122,7 +122,7 @@ public class CodeGenTrace {
         llvm.int32TypeInContext(ctx, i32t)
         pointer lenC
         llvm.constInt(i32t, str.len(name), false, lenC)
-        List<pointer> fields = new List<pointer>()
+        List<pointer> fields = new unique List<pointer>()
         fields.add(g)
         fields.add(lenC)
         pointer strTy = cgm.getStringTy()
@@ -140,10 +140,10 @@ public class CodeGenTrace {
         llvm.buildStore(b, ez, errSlot)
 
         pointer ptrTy = cgm.getTypes().ptrType()
-        List<pointer> ptys = new List<pointer>()
+        List<pointer> ptys = new unique List<pointer>()
         ptys.add(ptrTy)
         ptys.add(ptrTy)
-        List<pointer> args = new List<pointer>()
+        List<pointer> args = new unique List<pointer>()
         args.add(errSlot)
         args.add(strSlot)
         cgm.callVoidRt(sym, ptys, args)

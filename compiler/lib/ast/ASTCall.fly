@@ -34,10 +34,10 @@ public class ASTCall : ASTExpr {
         super(loc, ASTExprKind.EXPR_CALL)
         this.name = name
         this.callKind = callKind
-        this.args = new List<ASTArg>()
-        this.typeArgs = new List<ASTType>()
+        this.args = new unique List<ASTArg>()
+        this.typeArgs = new unique List<ASTType>()
         this.multiRecvCount = 0
-        this.qualifier = new List<ASTName>()
+        this.qualifier = new unique List<ASTName>()
     }
 
     public string getName() {

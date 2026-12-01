@@ -52,15 +52,25 @@ public class DepBuilder {
         this.includeDev = includeDev
         this.force = false
         this.outBase = ""
-        this.names = new List<string>()
-        this.versions = new List<string>()
-        this.dirs = new List<string>()
-        this.manifests = new List<Manifest>()
-        this.order = new List<string>()
-        this.visiting = new List<string>()
-        this.libDirs = new List<string>()
+        this.names = new unique List<string>()
+        this.versions = new unique List<string>()
+        this.dirs = new unique List<string>()
+        this.manifests = new unique List<Manifest>()
+        this.order = new unique List<string>()
+        this.visiting = new unique List<string>()
+        this.libDirs = new unique List<string>()
         this.stamp = ""
         this.missing = ""
+    }
+
+    // free — the manifests of the dependencies are the builder's own (fly-lang/fly#238).
+    public void free() {
+        int i = 0
+        while i < this.manifests.size() {
+            Manifest m = this.manifests.get(i)
+            delete m
+            i = i + 1
+        }
     }
 
     public void setForce(const bool f) {
@@ -172,8 +182,14 @@ public class DepBuilder {
         this.names.clear()
         this.versions.clear()
         this.dirs.clear()
+        int mi = 0
+        while mi < this.manifests.size() {
+            Manifest om = this.manifests.get(mi)
+            delete om
+            mi = mi + 1
+        }
         this.manifests.clear()
-        Cache cache = new Cache()
+        Cache cache = new unique Cache()
         int i = 0
         while i < lf.packageCount() {
             LockedPackage p = lf.packageAt(i)
@@ -187,13 +203,14 @@ public class DepBuilder {
             FlyManifestReader r = new unique FlyManifestReader()
             Manifest m = r.read(fs.readStr(mf), e)
             if e != 0 {
+                delete m
                 this.missing = p.getName()
                 return false
             }
             this.names.add(p.getName())
             this.versions.add(p.getVersion())
             this.dirs.add(dir)
-            this.manifests.add(m)
+            this.manifests.add(m)     // deleted by free()
             i = i + 1
         }
         return true
@@ -264,7 +281,7 @@ public class DepBuilder {
             Builder b = new unique Builder(this.manifests.get(idx), this.profile, false)
             b.setOutRoot(path.join(this.outBase, name))
             b.setForce(this.force)
-            b.setDeps(this.copyOf(this.libDirs), this.stampOf(this.libDirs))
+            b.setDeps(this.libDirs, this.stampOf(this.libDirs))
             int built = b.buildLibs()
             List<string> made = b.libOutDirs()
             env.cwdSet(back)
@@ -288,16 +305,6 @@ public class DepBuilder {
         }
         this.stamp = this.stampOf(this.libDirs)
         return rc
-    }
-
-    List<string> copyOf(const List<string> xs) {
-        List<string> c = new List<string>()
-        int i = 0
-        while i < xs.size() {
-            c.add(xs.get(i))
-            i = i + 1
-        }
-        return c
     }
 
     // stampOf — one hash of the files in the library directories: a dependency

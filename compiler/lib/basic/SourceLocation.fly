@@ -86,7 +86,7 @@ public bool fileIDGe(const FileID a, const FileID b) {
 // Encodes a location as an opaque offset into the manager's global input view.
 // The top bit (MacroIDBit) flags a macro-expansion location; the rest is the
 // offset. `int` encoding (see the header note).
-public class SourceLocation {
+public class SourceLocation : Pooled {
     int id
     // The buffer this offset points into. An offset alone is ambiguous as soon
     // as one compilation holds more than one file: Sema resolves every module
@@ -97,6 +97,7 @@ public class SourceLocation {
     SourceManager sm
 
     public SourceLocation(const int id) {
+        super()
         this.id = id
         this.sm = null
     }
@@ -344,6 +345,13 @@ public class PresumedLoc {
         this.line = ln
         this.col = co
         this.includeLoc = il
+    }
+
+    // free — the FileID is the PresumedLoc's own (fly-lang/fly#238).
+    public void free() {
+        if this.id != null {
+            delete this.id
+        }
     }
 
     public bool isInvalid() {

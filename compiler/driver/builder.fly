@@ -36,8 +36,10 @@ public class Builder {
     bool keepObjects        // --keep-objects: executables keep their object (--keep-object)
     List<string> depLibDirs // the libraries of the project's dependencies, one -L each (DepBuilder)
     string depStamp         // a hash of what those directories hold, for the fingerprints
+    BuildProfile fallback   // the built-in profile activeProfile hands out, when the manifest has none
 
     public Builder(const Manifest m, const string prof, const bool testMode) {
+        this.fallback = null
         this.manifest = m
         this.profile = prof
         this.isTest = testMode
@@ -46,15 +48,21 @@ public class Builder {
         this.force = false
         this.outRoot = ""
         this.keepObjects = false
-        this.depLibDirs = new List<string>()
+        this.depLibDirs = new unique List<string>()
         this.depStamp = ""
     }
 
     // setDeps — the directories of the dependencies' libraries (headers and
     // archives): every compile of this build is given each with -L, and their
     // stamp is part of every fingerprint (fly-lang/fly#301).
+    // setDeps — copies the directories: the list is the builder's own.
     public void setDeps(const List<string> dirs, const string stamp) {
-        this.depLibDirs = dirs
+        this.depLibDirs.clear()
+        int i = 0
+        while i < dirs.size() {
+            this.depLibDirs.add(dirs.get(i))
+            i = i + 1
+        }
         this.depStamp = stamp
     }
 
@@ -79,7 +87,7 @@ public class Builder {
 
     // libOutDirs — where the library targets leave their headers and archives.
     public List<string> libOutDirs() {
-        List<string> dirs = new List<string>()
+        List<string> dirs = new unique List<string>()
         int i = 0
         while i < this.manifest.targetCount() {
             Target t = this.manifest.targetAt(i)
@@ -175,7 +183,17 @@ public class Builder {
         if this.manifest.hasProfile(this.profile) {
             return this.manifest.getProfile(this.profile)
         }
-        return fly.compiler.manifest.defaultProfile(this.profile)
+        if this.fallback == null {
+            this.fallback = fly.compiler.manifest.defaultProfile(this.profile)
+        }
+        return this.fallback
+    }
+
+    // free — the built-in profile is the builder's own (fly-lang/fly#238).
+    public void free() {
+        if this.fallback != null {
+            delete this.fallback
+        }
     }
 
     // profileFlags — "-O<n> [--debug-symbols]" from the active profile.
@@ -217,7 +235,7 @@ public class Builder {
     // `/bin/sh`→`\bin\sh`, absent → exit 127). Direct exec also needs no shellQuote
     // (each arg is passed verbatim, never re-parsed by a shell). Returns true on exit 0.
     public bool invokeFly(const string source, const string output, const string extra) {
-        List<string> roots = new List<string>()
+        List<string> roots = new unique List<string>()
         roots.add(path.dirname(source))
         return this.runFly(null, roots, output, "", extra, source)
     }
@@ -234,7 +252,7 @@ public class Builder {
         // a target with nothing but its entry: runFly turns it into --entry
         Target t = new unique Target("", "", "", "")
         t.setEntry(suiteFile)
-        List<string> roots = new List<string>()
+        List<string> roots = new unique List<string>()
         roots.add(path.absolute("."))
         return this.runFly(t, roots, output, "", "--test", suiteFile)
     }
@@ -376,7 +394,7 @@ public class Builder {
     // placeholders expanded. (segCount and segAt read the ";a;b;" form, hence
     // the bracketing ";"; empty pairs are dropped.)
     public List<string> prefixMapPairs(const string m) {
-        List<string> res = new List<string>()
+        List<string> res = new unique List<string>()
         string pm = str.concat(";", str.concat(m, ";"))
         int n = segCount(pm)
         int i = 0
@@ -471,7 +489,7 @@ public class Builder {
     // targetRoots — the --src-dir list: the staged files or the srcDirs (or the
     // directory of `path`), then, for an executable, the package module.
     public List<string> targetRoots(const Target t) {
-        List<string> roots = new List<string>()
+        List<string> roots = new unique List<string>()
         if t.getFiles().size() > 0 {
             roots.add(this.stageDir(t))
         }
@@ -669,7 +687,7 @@ public class Builder {
     // dirNames — the entry names of `dir`. The bytes are copied before fromBytes,
     // which takes ownership of what it is given (the DirEntries array keeps its own).
     public List<string> dirNames(const string dir) {
-        List<string> names = new List<string>()
+        List<string> names = new unique List<string>()
         fly.os.fs.DirEntries de = fs.dirRead(dir)
         pointer items = de.items
         if items == 0 {
@@ -1013,7 +1031,7 @@ public class Builder {
         } else {
             string o = str.concat(this.outDir(), str.concat("/", t.getName()))
             this.writePackageModule(t)
-            List<string> broots = new List<string>()
+            List<string> broots = new unique List<string>()
             broots.add(path.dirname(src))
             broots.add(this.genDir(t))
             ok = this.runFly(null, broots, o, "", "", src)

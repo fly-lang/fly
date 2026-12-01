@@ -48,6 +48,7 @@ public class ResolverCall {
         SemaClassType staticCls = null
         if parent != null && isNewKind(ck) == false && superRecv == false {
             List<string> cand = ResolverCall.flattenNsPath(parent)
+            r.keepStrings(cand)
             if cand != null {
                 // A VALUE symbol (local/param/field) named like the FIRST segment
                 // shadows every namespace interpretation: with
@@ -156,12 +157,12 @@ public class ResolverCall {
 
         // arguments (resolved exprs + their types), in the caller's scope
         List<ASTArg> astArgs = node.getArgs()
-        List<SemaExpr> argExprs = new List<SemaExpr>()
-        List<SemaType> argTypes = new List<SemaType>()
+        List<SemaExpr> argExprs = new unique List<SemaExpr>()
+        List<SemaType> argTypes = new unique List<SemaType>()
         // each argument's literal text when it IS an integer literal ("-5" when
         // negated), "" otherwise: checkArgNarrowing needs it after every argument
         // is resolved, and the resolver tracks only the last literal
-        List<string> argLits = new List<string>()
+        List<string> argLits = new unique List<string>()
         int i = 0
         while i < astArgs.size() {
             ASTArg a = astArgs.get(i)
@@ -470,7 +471,7 @@ public class ResolverCall {
             }
         }
         if sym == null && nsPath.size() > 1 {
-            List<string> parentNs = new List<string>()
+            List<string> parentNs = new unique List<string>()
             int pi = 0
             while pi < nsPath.size() - 1 {
                 parentNs.add(nsPath.get(pi))
@@ -706,7 +707,7 @@ public class ResolverCall {
 
         List<SemaParam> tparams = tpl.getParams()
         List<SemaTypeParam> tps = tpl.getTypeParams()
-        List<SemaType> inferred = new List<SemaType>()
+        List<SemaType> inferred = new unique List<SemaType>()
         int pi = 0
         while pi < tps.size() {
             SemaTypeParam tp = tps.get(pi)
@@ -905,6 +906,7 @@ public class ResolverCall {
                             full.add(cand.get(t2))
                             t2 = t2 + 1
                         }
+                        r.keepStrings(full)
                         if reg.lookupNameSpaceByStrings(full) != null {
                             return full
                         }
@@ -1034,7 +1036,7 @@ public class ResolverCall {
     // newTypeNames — the dotted type name of `new a.b.C()`: its qualifier, then C.
     public static List<ASTName> newTypeNames(const ASTCall node) {
         List<ASTName> qual = node.getQualifier()
-        List<ASTName> names = new List<ASTName>()
+        List<ASTName> names = new unique List<ASTName>()
         int qi = 0
         while qi < qual.size() {
             names.add(qual.get(qi))

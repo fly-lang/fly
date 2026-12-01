@@ -17,7 +17,7 @@ public class ASTReturnStmt : ASTStmt {
 
     public ASTReturnStmt(const SourceLocation loc) {
         super(loc, ASTStmtKind.STMT_RETURN)
-        this.exprs = new List<ASTExpr>()
+        this.exprs = new unique List<ASTExpr>()
     }
 
     public List<ASTExpr> getExprs() {

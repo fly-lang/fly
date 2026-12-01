@@ -302,7 +302,7 @@ public class ResolverStmt {
     // returnParamsOf — the hidden slots appended to the current function's
     // signature, in declaration order: one per declared return type.
     public static List<SemaParam> returnParamsOf(const Resolver r) {
-        List<SemaParam> res = new List<SemaParam>()
+        List<SemaParam> res = new unique List<SemaParam>()
         SemaFunctionBase fn = r.getCurrentFunction()
         if fn == null {
             return res
@@ -485,7 +485,7 @@ public class ResolverStmt {
         if et == null {
             return
         }
-        List<string> covered = new List<string>()
+        List<string> covered = new unique List<string>()
         List<ASTCaseStmt> cases = node.getCases()
         int i = 0
         while i < cases.size() {
@@ -667,7 +667,7 @@ public class ResolverStmt {
 
         string xsName = r.nextForInName()
         string ivName = r.nextForInName()
-        List<ASTModifier> noMods = new List<ASTModifier>()
+        List<ASTModifier> noMods = new List<ASTModifier>()   // xsAst's: each node owns its own list
 
         SemaLoopStmt slp = SemaBuilder.CreateLoopStmt(node, false)
         r.enterLoop()
@@ -683,7 +683,8 @@ public class ResolverStmt {
         slp.addInit(xsDecl)
 
         // 3) init: pointer __forin_b  (no initializer → zero-initialized)
-        ASTLocalVar ivAst = ASTBuilder.CreateLocalVar(loc, ASTBuilder.CreatePtrSizeType(loc), ivName, noMods)
+        ASTLocalVar ivAst = ASTBuilder.CreateLocalVar(loc, ASTBuilder.CreatePtrSizeType(loc), ivName,
+                new List<ASTModifier>())
         SemaLocalVar ivVar = SemaBuilder.CreateLocalVar(ivAst, SemaBuiltin.getPtrSizeType())
         Symbol ivSym = new Symbol(ivName, SymbolKind.LOCAL_VAR, ivVar)
         ivSym.setExprRef(ivVar)
@@ -702,7 +703,8 @@ public class ResolverStmt {
 
         // 5) item: ElemT <item> = __forin_a.get(__forin_b) — registered BEFORE the
         //    body resolves so the body's references find it in scope
-        ASTLocalVar itAst = ASTBuilder.CreateLocalVar(loc, ASTBuilder.CreatePtrSizeType(loc), itemName, noMods)
+        ASTLocalVar itAst = ASTBuilder.CreateLocalVar(loc, ASTBuilder.CreatePtrSizeType(loc), itemName,
+                new List<ASTModifier>())
         SemaLocalVar itVar = SemaBuilder.CreateLocalVar(itAst, elemT)
         Symbol itSym = new Symbol(itemName, SymbolKind.LOCAL_VAR, itVar)
         itSym.setExprRef(itVar)

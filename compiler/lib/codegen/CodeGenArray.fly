@@ -64,7 +64,7 @@ public class CodeGenArray {
                 ev = cge.coerce(ev, el.getType(), at.getElementType())
                 pointer idxC
                 llvm.constInt(i64t, (long)i, false, idxC)
-                List<pointer> idxs = new List<pointer>()
+                List<pointer> idxs = new unique List<pointer>()
                 idxs.add(idxC)
                 pointer elemPtr
                 cg.buildGEP2N(b, elemLL, dataPtr, idxs, "arrelem", elemPtr)
@@ -155,7 +155,7 @@ public class CodeGenArray {
         // A length resolves as `int` (i32) but the fat pointer's len field and the
         // byte-count arithmetic are both i64 — widen before either is used, or the
         // multiply and the insertvalue get mismatched operand types.
-        List<pointer> lens = new List<pointer>()
+        List<pointer> lens = new unique List<pointer>()
         SemaArrayType cur = at
         while cur != null {
             SemaExpr ce = cur.getSizeExpr()
@@ -330,7 +330,7 @@ public class CodeGenArray {
         cge.position(bodyBB)
         pointer iBody
         llvm.buildLoad2(b, i64t, idxA, "arow.ib", iBody)
-        List<pointer> gi = new List<pointer>()
+        List<pointer> gi = new unique List<pointer>()
         gi.add(iBody)
         pointer slot
         cg.buildGEP2N(b, arrTy, dataPtr, gi, "arow.slot", slot)
@@ -467,7 +467,7 @@ public class CodeGenArray {
         cge.position(bodyBB)
         pointer iBody
         llvm.buildLoad2(b, i64t, idxA, "anew.ib", iBody)
-        List<pointer> gi = new List<pointer>()
+        List<pointer> gi = new unique List<pointer>()
         gi.add(iBody)
         pointer slot
         cg.buildGEP2N(b, elemLL, dataPtr, gi, "anew.slot", slot)
@@ -582,7 +582,7 @@ public class CodeGenArray {
         cge.position(bodyBB)
         pointer jBody
         llvm.buildLoad2(b, i64t, jA, "afail.jb", jBody)
-        List<pointer> gi = new List<pointer>()
+        List<pointer> gi = new unique List<pointer>()
         gi.add(jBody)
         pointer slot
         cg.buildGEP2N(b, elemLL, dataPtr, gi, "afail.slot", slot)
@@ -700,7 +700,7 @@ public class CodeGenArray {
         llvm.int8TypeInContext(cgm.getCtx(), i8t)
         pointer neg8
         llvm.constInt(i64t, -8, true, neg8)
-        List<pointer> gi = new List<pointer>()
+        List<pointer> gi = new unique List<pointer>()
         gi.add(neg8)
         pointer hdr
         cg.buildGEP2N(cge.getBuilder(), i8t, dataPtr, gi, name, hdr)
@@ -821,7 +821,7 @@ public class CodeGenArray {
         cge.position(bodyBB)
         pointer iBody
         llvm.buildLoad2(b, i64t, idxA, "arel.ib", iBody)
-        List<pointer> gi = new List<pointer>()
+        List<pointer> gi = new unique List<pointer>()
         gi.add(iBody)
         pointer elemSlot
         cg.buildGEP2N(b, arrTy, dataPtr, gi, "arel.elem", elemSlot)
@@ -945,7 +945,7 @@ public class CodeGenArray {
         CodeGenError.failWithCode(cge, CodeGenArray.oobCode(), CodeGenArray.oobMessage(cge.stmtWhere()))
 
         cge.position(okBB)
-        List<pointer> gidx = new List<pointer>()
+        List<pointer> gidx = new unique List<pointer>()
         gidx.add(idxV)
         pointer elemPtr
         cg.buildGEP2N(b, elemLL, dataPtr, gidx, "arr.elem", elemPtr)
@@ -1059,7 +1059,7 @@ public class CodeGenArray {
         cge.position(bodyBB)
         pointer iBody
         llvm.buildLoad2(b, i64t, idxA, "ib", iBody)
-        List<pointer> gidx = new List<pointer>()
+        List<pointer> gidx = new unique List<pointer>()
         gidx.add(iBody)
         pointer elemPtr
         cg.buildGEP2N(b, elemLL, dataPtr, gidx, "forin.elemp", elemPtr)

@@ -59,13 +59,36 @@ public class FlyManifestReader {
     List<string> depNames                // ... its name
     List<SourceLocation> depLocs         // ... and where it is written
     SourceLocation defaultRegistryLoc    // where `registry` is written; null when it is not
+    Pool pool                            // the tree of the manifest read last (basic/Pool.fly)
 
     public FlyManifestReader() {
-        this.issues = new List<ManifestIssue>()
-        this.depRegistries = new List<string>()
-        this.depNames = new List<string>()
-        this.depLocs = new List<SourceLocation>()
+        this.issues = new unique List<ManifestIssue>()
+        this.depRegistries = new unique List<string>()
+        this.depNames = new unique List<string>()
+        this.depLocs = new unique List<SourceLocation>()
         this.defaultRegistryLoc = null
+        this.pool = null
+    }
+
+    // free — the issues and the tree of the last manifest go with the reader
+    // (fly-lang/fly#238).
+    public void free() {
+        this.dropLast()
+    }
+
+    // dropLast — forget the manifest read last: its issues and its tree.
+    void dropLast() {
+        int i = 0
+        while i < this.issues.size() {
+            ManifestIssue mi = this.issues.get(i)
+            delete mi
+            i = i + 1
+        }
+        this.issues.clear()
+        if this.pool != null {
+            delete this.pool
+            this.pool = null
+        }
     }
 
     // The issues of the manifest read last (error 212), in source order.
@@ -80,13 +103,14 @@ public class FlyManifestReader {
     // 0 = ok, 210 = parse error, 211 = no class extends fly.meta.Manifest,
     // 212 = the manifest does not respect the schema (see issueCount/issueAt).
     public Manifest read(const string src, int errOut) {
-        this.issues.clear()
+        this.dropLast()
         this.depRegistries.clear()
         this.depNames.clear()
         this.depLocs.clear()
         this.defaultRegistryLoc = null
         Parser p = new unique Parser(src)
         ASTModule mod = p.parseModule("Manifest")
+        this.pool = mod.getPool()
         if p.isSuccess() == false {
             errOut = 210
             return new Manifest()

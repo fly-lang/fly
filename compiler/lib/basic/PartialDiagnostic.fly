@@ -17,7 +17,7 @@ public class PartialDiagnostic {
     public PartialDiagnostic(const DiagID id, const SourceLocation loc) {
         this.id = id
         this.loc = loc
-        this.args = new List<string>()
+        this.args = new unique List<string>()
     }
 
     public PartialDiagnostic addStr(const string s) {

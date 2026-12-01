@@ -34,6 +34,7 @@ public class TargetInfo {
     int floatWidth
     int doubleWidth
 
+    // The triple is the TargetInfo's own: targetInfoCreate parses it for it.
     public TargetInfo(const Triple triple) {
         this.triple = triple
         this.valid = false
@@ -46,6 +47,12 @@ public class TargetInfo {
         this.longLongWidth = 0
         this.floatWidth = 0
         this.doubleWidth = 0
+    }
+
+    public void free() {
+        if this.triple != null {
+            delete this.triple
+        }
     }
 
     public bool isValid() {

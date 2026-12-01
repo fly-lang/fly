@@ -46,7 +46,7 @@ public class CodeGenCall {
         pointer fnTy = fn.getLlvmFnType()
         pointer fnVal = fn.getLlvmFn()
 
-        List<pointer> argAddrs = new List<pointer>()
+        List<pointer> argAddrs = new unique List<pointer>()
 
         // (1) error pointer — forward the current function's param-0 handler.
         pointer err = cge.getErrPtr()
@@ -89,7 +89,7 @@ public class CodeGenCall {
         // is sext/trunc'd to the param type first, else the callee reads a wrong-sized
         // slot. Non-integer or exactly-matching args are stored as-is.
         List<SemaParam> calleeParams = fn.getParams()
-        List<pointer> argTemps = new List<pointer>()
+        List<pointer> argTemps = new unique List<pointer>()
         int i = 0
         while i < realCount {
             SemaExpr a = args.get(i)

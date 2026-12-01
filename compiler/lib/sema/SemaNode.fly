@@ -2,6 +2,7 @@ namespace fly.compiler.sema
 
 import fly.compiler.sema.SemaKind
 import fly.compiler.sema.SemaFunctionBase
+import fly.compiler.basic.Pooled
 
 // ─────────────────────────────────────────────────────────────────────────────
 // SemaNode — base of every semantic node. Carries the SemaKind discriminator;
@@ -13,11 +14,12 @@ import fly.compiler.sema.SemaFunctionBase
 // CodeGen visits declare it, on SemaExpr and SemaStmt (see SemaVisitor.fly).
 // ─────────────────────────────────────────────────────────────────────────────
 
-public class SemaNode {
+public class SemaNode : Pooled {
 
     SemaKind kind
 
     public SemaNode(const SemaKind kind) {
+        super()
         this.kind = kind
     }
 

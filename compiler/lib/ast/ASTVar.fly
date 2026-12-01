@@ -29,6 +29,13 @@ public class ASTVar : ASTNode {
         this.lazyInit = false
     }
 
+    // free — the lists the parser handed over are this node's (fly-lang/fly#238)
+    public void free() {
+        if this.modifiers != null {
+            delete this.modifiers
+        }
+    }
+
     public ASTType getType() {
         return this.type
     }

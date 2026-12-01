@@ -94,7 +94,14 @@ public class ASTNamedType : ASTType {
     public ASTNamedType(const SourceLocation loc, const List<ASTName> names) {
         super(loc, ASTTypeKind.TYPE_NAMED)
         this.names = names
-        this.typeArgs = new List<ASTType>()
+        this.typeArgs = new unique List<ASTType>()
+    }
+
+    // free — the lists the parser handed over are this node's (fly-lang/fly#238)
+    public void free() {
+        if this.names != null {
+            delete this.names
+        }
     }
 
     public List<ASTName> getNames() {

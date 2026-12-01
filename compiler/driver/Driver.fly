@@ -23,11 +23,12 @@ import fly.str
 // `void` (its exit code would come from an unhandled `fail`, which also prints
 // it), so the status goes through fly.os.env.exit(code). The driver
 // runs in runDriver, so it is released before exit: the end-of-main teardown
-// (fly-lang/fly#235), which exit() runs too, then finds nothing of it left.
+// (fly-lang/fly#235), which exit() runs too, then finds nothing of it left. The
+// compiler deletes what it allocates (fly-lang/fly#238): its trees, Sema and
+// symbols go with their pools (compiler/lib/basic/Pool.fly), so the report at the
+// end of main lists nothing.
 // ─────────────────────────────────────────────────────────────────────────────
 void main() {
-    // the compiler does not delete its AST and Sema yet: no report at exit
-    fly.runtime.obj_quiet()
     int code = runDriver()
     env.exit(code)
 }
@@ -673,7 +674,7 @@ public class Driver {
         // Build the CompilerInstance: bundle the Frontend/CodeGen/Target options +
         // the source buffer, then run the Frontend. Every parsed option is copied
         // into the options object that owns it.
-        CodeGenOptions cgo = new CodeGenOptions()
+        CodeGenOptions cgo = new unique CodeGenOptions()
         cgo.setRuntimeLibDir(runtimeLibDir)
         int nld = segCount(toolchainLibDirs)
         int ldi = 0
@@ -740,7 +741,7 @@ public class Driver {
             ri = ri + 1
         }
 
-        TargetOptions topts = new TargetOptions(effTriple)
+        TargetOptions topts = new unique TargetOptions(effTriple)
         if str.isEmpty(targetCpu) == false {
             topts.setCPU(targetCpu)
         }
@@ -748,7 +749,7 @@ public class Driver {
             topts.setCodeModel(codeModel)
         }
 
-        FrontendOptions fo = new FrontendOptions(finalPath)
+        FrontendOptions fo = new unique FrontendOptions(finalPath)
         fo.setVerbose(verbose)
         fo.setTestMode(testMode)
         // --entry in test mode: one suite file, built on its own
@@ -810,7 +811,7 @@ public class Driver {
             fo.addSrcDir(".")
         }
 
-        CompilerInstance ci = new CompilerInstance(null, fo, cgo, topts)
+        CompilerInstance ci = new unique CompilerInstance(null, fo, cgo, topts)
         ci.createFileManager()
         // The SourceManager name is what every diagnostic reports as its file, so
         // it must be the SOURCE PATH, not the module stem: stripping `.fly` here
@@ -1331,6 +1332,7 @@ public class Driver {
         if fs.exists(objFile) && this.keepObject == false {
             fs.del(objFile)
         }
+        delete tr
         if ok {
             return 0
         } else {

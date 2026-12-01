@@ -58,6 +58,27 @@ public Manifest loadManifest(int errOut) {
     return m
 }
 
+// ManifestHolder — deletes the manifest it holds when it goes: a command keeps
+// the manifest of loadManifest in a `new unique` holder, so every exit of the
+// command releases it (fly-lang/fly#238).
+class ManifestHolder {
+    Manifest m
+
+    public ManifestHolder(const Manifest m) {
+        this.m = m
+    }
+
+    public Manifest get() {
+        return this.m
+    }
+
+    public void free() {
+        if this.m != null {
+            delete this.m
+        }
+    }
+}
+
 // manifestError — the line a command ends on when loadManifest failed with `e`.
 public void manifestError(const int e) {
     if e == 212 {
@@ -73,6 +94,9 @@ public void manifestError(const int e) {
 // build's own output, <output>/deps/<name>; `withDev` adds the
 // dev-dependencies (`fly test`). False with the error printed.
 public bool buildDeps(const Manifest m, const Builder b, const string prof, const bool withDev, const bool force) {
+    // the versions, locks and fetch results built on the way go with this call
+    Pool scope = new unique Pool()
+    scope.activate()
     DepBuilder db = new unique DepBuilder(m, prof, withDev)
     db.setForce(force)
     db.setOutBase(path.join(b.outDir(), "deps"))
@@ -140,7 +164,8 @@ class Manifest : fly.meta.Manifest {
 public int cmdBuild(const string profile, const string targetKey, const bool force, const string outDir,
         const bool keepObjects) {
     int e = 0
-    Manifest m = loadManifest(e)
+    ManifestHolder mh = new unique ManifestHolder(loadManifest(e))
+    Manifest m = mh.get()
     if e != 0 {
         manifestError(e)
         return e
@@ -173,7 +198,8 @@ public int cmdBuild(const string profile, const string targetKey, const bool for
 // fingerprint cache; the run always executes).
 public int cmdRun(const string profile, const string binKey, const bool force) {
     int e = 0
-    Manifest m = loadManifest(e)
+    ManifestHolder mh = new unique ManifestHolder(loadManifest(e))
+    Manifest m = mh.get()
     if e != 0 {
         manifestError(e)
         return e
@@ -212,7 +238,8 @@ public int cmdRun(const string profile, const string binKey, const bool force) {
 // one fingerprint file (fly-lang/fly#279).
 public int cmdTest(const string profile, const bool force) {
     int e = 0
-    Manifest m = loadManifest(e)
+    ManifestHolder mh = new unique ManifestHolder(loadManifest(e))
+    Manifest m = mh.get()
     if e != 0 {
         manifestError(e)
         return e
@@ -352,16 +379,28 @@ public class RealFetcher : ManifestFetcher {
     List<FetchResult> resList
     List<string> resSources          // "path+<dir>" | "registry+<url>" | "git+<url>", as Lock.fly holds it
     List<string> errors
+    List<Manifest> fetched           // the manifests fetch handed out, deleted by free()
 
     public RealFetcher(const Manifest r) {
         this.root = r
-        this.cache = new Cache()
-        this.git = new GitFetcher(this.cache)
-        this.reg = new RegistryFetcher(this.cache)
-        this.resNames = new List<string>()
-        this.resList = new List<FetchResult>()
-        this.resSources = new List<string>()
-        this.errors = new List<string>()
+        this.cache = new unique Cache()
+        this.git = new unique GitFetcher(this.cache)
+        this.reg = new unique RegistryFetcher(this.cache)
+        this.fetched = new unique List<Manifest>()
+        this.resNames = new unique List<string>()
+        this.resList = new unique List<FetchResult>()
+        this.resSources = new unique List<string>()
+        this.errors = new unique List<string>()
+    }
+
+    // free — the manifests of the fetched packages (fly-lang/fly#238).
+    public void free() {
+        int i = 0
+        while i < this.fetched.size() {
+            Manifest m = this.fetched.get(i)
+            delete m
+            i = i + 1
+        }
     }
 
     public int errorCount() {
@@ -449,8 +488,12 @@ public class RealFetcher : ManifestFetcher {
                 string what = "' does not parse, or holds no class extending fly.meta.Manifest"
                 this.errors.add(str.concat("the Manifest.fly of fetched package '", str.concat(name, what)))
             }
+            if m != null {
+                delete m
+            }
             return null
         }
+        this.fetched.add(m)
         if dep.isPathDep() {
             fr.setVersion(m.getVersion())
         }
@@ -469,7 +512,11 @@ public class RealFetcher : ManifestFetcher {
 
 // doLock — resolve the manifest's deps, write Lock.fly. Returns 0 on success.
 public int doLock(const Manifest root, const string tomlPath) {
-    RealFetcher fetcher = new RealFetcher(root)
+    // the versions, constraints and resolved packages built on the way go with
+    // this call (fly-lang/fly#238)
+    Pool scope = new unique Pool()
+    scope.activate()
+    RealFetcher fetcher = new unique RealFetcher(root)
     // dev-dependencies are locked too: `fly test` builds with them
     MVSResolver resolver = new unique MVSResolver(true)
     List<ResolvedPackage> resolved = resolver.resolve(root, fetcher)
@@ -489,7 +536,7 @@ public int doLock(const Manifest root, const string tomlPath) {
         return 1
     }
 
-    Lockfile lf = new unique Lockfile()
+    Lockfile lf = new Lockfile()      // in the scope's pool
     lf.setFlyVersion(flyVersion())
     lf.setTomlChecksum(fly.driver.sha256File(tomlPath))
     int k = 0
@@ -531,7 +578,8 @@ public int doLock(const Manifest root, const string tomlPath) {
 // cmdLock — resolve + write Lock.fly.
 public int cmdLock() {
     int e = 0
-    Manifest m = loadManifest(e)
+    ManifestHolder mh = new unique ManifestHolder(loadManifest(e))
+    Manifest m = mh.get()
     if e != 0 {
         manifestError(e)
         return e
@@ -543,7 +591,8 @@ public int cmdLock() {
 public int cmdAdd(const string name, const string gitUrl, const string tag, const string branch, const string rev,
         const bool dev) {
     int e = 0
-    Manifest m = loadManifest(e)
+    ManifestHolder mh = new unique ManifestHolder(loadManifest(e))
+    Manifest m = mh.get()
     if e != 0 {
         manifestError(e)
         return e
@@ -586,7 +635,8 @@ public int cmdAdd(const string name, const string gitUrl, const string tag, cons
 // cmdRemove — drop a dependency from Manifest.fly then re-lock.
 public int cmdRemove(const string name) {
     int e = 0
-    Manifest m = loadManifest(e)
+    ManifestHolder mh = new unique ManifestHolder(loadManifest(e))
+    Manifest m = mh.get()
     if e != 0 {
         manifestError(e)
         return e
@@ -603,8 +653,10 @@ public int cmdRemove(const string name) {
 // cmdWhy — report a package's presence in the resolved graph (simplified: the
 // DependencyGraph 'why' chains are a follow-up).
 public int cmdWhy(const string name) {
+    Pool scope = new unique Pool()      // the lock read below goes with this call
+    scope.activate()
     int e = 0
-    Manifest _m = loadManifest(e)
+    ManifestHolder _mh = new unique ManifestHolder(loadManifest(e))
     if e != 0 {
         manifestError(e)
         return e

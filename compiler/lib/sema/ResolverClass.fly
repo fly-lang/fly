@@ -148,7 +148,7 @@ public class ResolverClass {
             return
         }
 
-        List<string> required = new List<string>()
+        List<string> required = new unique List<string>()
         List<SemaClassType> bases = cls.getBaseClasses()
         int i = 0
         while i < bases.size() {
@@ -223,8 +223,8 @@ public class ResolverClass {
     // name from two unrelated interface bases must override it, else the call is
     // ambiguous. Emits err_sema_diamond_ambiguous per unresolved conflict.
     public static void checkDiamond(const Resolver r, const SemaClassType cls) {
-        List<string> dnames = new List<string>()
-        List<string> dsrcs = new List<string>()
+        List<string> dnames = new unique List<string>()
+        List<string> dsrcs = new unique List<string>()
         List<SemaClassType> bases = cls.getBaseClasses()
         int i = 0
         while i < bases.size() {
@@ -238,7 +238,7 @@ public class ResolverClass {
         ASTClass ac = cls.getAST()
         SourceLocation loc = ac.getLoc()
         string cn = cls.getName()
-        List<string> reported = new List<string>()
+        List<string> reported = new unique List<string>()
         int j = 0
         while j < dnames.size() {
             string name = dnames.get(j)
@@ -287,7 +287,7 @@ public class ResolverClass {
     // distinctSourceCount — number of distinct declaring-interface names providing a
     // default method named `name`.
     public static int distinctSourceCount(const List<string> dnames, const List<string> dsrcs, const string name) {
-        List<string> seen = new List<string>()
+        List<string> seen = new unique List<string>()
         int i = 0
         while i < dnames.size() {
             string nm = dnames.get(i)

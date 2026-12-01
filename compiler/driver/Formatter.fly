@@ -81,7 +81,7 @@ public class Formatter {
     public string layoutPass(const string src) {
         Parser p = new unique Parser(src)
         p.setRecordBlocks(true)
-        p.parseModule("<fmt>")
+        p.keepTree(p.parseModule("<fmt>"))
         if p.isSuccess() == false {
             // say why: line:col and message of each parse error
             StoringDiagnosticConsumer sink = p.getSink()
@@ -99,7 +99,7 @@ public class Formatter {
         List<ASTBlockStmt> owners = p.getStmtBlocks()
 
         // the blocks that need a line break somewhere
-        List<ASTBlockStmt> todo = new List<ASTBlockStmt>()
+        List<ASTBlockStmt> todo = new unique List<ASTBlockStmt>()
         int bi = 0
         while bi < blocks.size() {
             ASTBlockStmt b = blocks.get(bi)
@@ -111,8 +111,8 @@ public class Formatter {
 
         // edits of the outermost ones only: (offset, indent) — a line break, then
         // `indent`, replacing the blanks just before `offset`
-        List<int> offs = new List<int>()
-        List<string> indents = new List<string>()
+        List<int> offs = new unique List<int>()
+        List<string> indents = new unique List<string>()
         int ti = 0
         while ti < todo.size() {
             ASTBlockStmt b = todo.get(ti)
@@ -155,15 +155,15 @@ public class Formatter {
     public string tidyPass(const string src) {
         Parser p = new unique Parser(src)
         p.setRecordBlocks(true)
-        p.parseModule("<fmt>")
+        p.keepTree(p.parseModule("<fmt>"))
         if p.isSuccess() == false {
             this.ok = false
             return src
         }
         List<ASTBlockStmt> blocks = p.getBlocks()
-        List<int> starts = new List<int>()
-        List<int> ends = new List<int>()
-        List<string> texts = new List<string>()
+        List<int> starts = new unique List<int>()
+        List<int> ends = new unique List<int>()
+        List<string> texts = new unique List<string>()
         int bi = 0
         while bi < blocks.size() {
             ASTBlockStmt b = blocks.get(bi)
@@ -242,15 +242,15 @@ public class Formatter {
     public string wrapPass(const string src) {
         Parser p = new unique Parser(src)
         p.setRecordBlocks(true)
-        p.parseModule("<fmt>")
+        p.keepTree(p.parseModule("<fmt>"))
         if p.isSuccess() == false {
             this.ok = false
             return src
         }
         List<int> starts = p.getParamStarts()
         List<int> groups = p.getParamGroups()
-        List<int> offs = new List<int>()
-        List<string> indents = new List<string>()
+        List<int> offs = new unique List<int>()
+        List<string> indents = new unique List<string>()
         int n = (int)starts.size()
         int i = 0
         while i < n {

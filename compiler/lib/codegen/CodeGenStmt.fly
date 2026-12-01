@@ -279,7 +279,7 @@ public class CodeGenStmt {
         // recurses at run time, over real objects, not in the compiler.
         CodeGenModule cgm = cge.getCgm()
         pointer fn = cgm.dropFn(cls)
-        List<pointer> args = new List<pointer>()
+        List<pointer> args = new unique List<pointer>()
         args.add(cge.getErrPtr())
         args.add(slot)
         pointer cv
@@ -353,7 +353,7 @@ public class CodeGenStmt {
         llvm.int64TypeInContext(cgm.getCtx(), i64Ty)
         pointer minus1
         llvm.constInt(i64Ty, 0 - 1, true, minus1)
-        List<pointer> idx = new List<pointer>()
+        List<pointer> idx = new unique List<pointer>()
         idx.add(minus1)
         pointer entryP
         cgm.getCg().buildGEP2N(b, ptrTy, vt, idx, "destroyp", entryP)
@@ -363,7 +363,7 @@ public class CodeGenStmt {
         llvm.int32TypeInContext(cgm.getCtx(), i32Ty)
         pointer mode
         llvm.constInt(i32Ty, 0, false, mode)
-        List<pointer> args = new List<pointer>()
+        List<pointer> args = new unique List<pointer>()
         args.add(cge.getErrPtr())
         args.add(obj)
         args.add(mode)
@@ -409,7 +409,7 @@ public class CodeGenStmt {
     // emitRetain — count one more holder of `obj` (null does nothing).
     public static void emitRetain(const CodeGenExpr cge, const pointer obj) {
         CodeGenModule cgm = cge.getCgm()
-        List<pointer> args = new List<pointer>()
+        List<pointer> args = new unique List<pointer>()
         args.add(obj)
         pointer cv
         cgm.getCg().buildCallN(cge.getBuilder(), cgm.retainFnTy(), cgm.retainFn(), args, "", cv)
@@ -419,7 +419,7 @@ public class CodeGenStmt {
     // less, the object destroyed and freed at zero, and null into the slot.
     public static void emitReleaseSlot(const CodeGenExpr cge, const SemaClassType cls, const pointer slot) {
         CodeGenModule cgm = cge.getCgm()
-        List<pointer> args = new List<pointer>()
+        List<pointer> args = new unique List<pointer>()
         args.add(cge.getErrPtr())
         args.add(slot)
         pointer cv
@@ -483,7 +483,7 @@ public class CodeGenStmt {
         CodeGenStmt.emitDestroyDynamic(cge, cls, obj)
         // the block outlives the object while a weak reference may still look at
         // the header; with none, it goes now
-        List<pointer> wIdx = new List<pointer>()
+        List<pointer> wIdx = new unique List<pointer>()
         pointer eight
         llvm.constInt(i64Ty, 8, false, eight)
         wIdx.add(eight)
@@ -511,7 +511,7 @@ public class CodeGenStmt {
     // null: what every read of a weak variable or field yields.
     public static pointer emitWeakGet(const CodeGenExpr cge, const pointer obj) {
         CodeGenModule cgm = cge.getCgm()
-        List<pointer> args = new List<pointer>()
+        List<pointer> args = new unique List<pointer>()
         args.add(obj)
         pointer v
         cgm.getCg().buildCallN(cge.getBuilder(), cgm.weakGetTy(), cgm.weakGetFn(), args, "weakget", v)
@@ -521,7 +521,7 @@ public class CodeGenStmt {
     // emitWeakRetain — one more weak reference to `obj` (null does nothing).
     public static void emitWeakRetain(const CodeGenExpr cge, const pointer obj) {
         CodeGenModule cgm = cge.getCgm()
-        List<pointer> args = new List<pointer>()
+        List<pointer> args = new unique List<pointer>()
         args.add(obj)
         pointer cv
         cgm.getCg().buildCallN(cge.getBuilder(), cgm.retainFnTy(), cgm.weakRetainFn(), args, "", cv)
@@ -530,7 +530,7 @@ public class CodeGenStmt {
     // emitWeakReleaseSlot — the weak reference at `slot` goes (null into the slot).
     public static void emitWeakReleaseSlot(const CodeGenExpr cge, const pointer slot) {
         CodeGenModule cgm = cge.getCgm()
-        List<pointer> args = new List<pointer>()
+        List<pointer> args = new unique List<pointer>()
         args.add(slot)
         pointer cv
         cgm.getCg().buildCallN(cge.getBuilder(), cgm.retainFnTy(), cgm.weakReleaseFn(), args, "", cv)
@@ -546,7 +546,7 @@ public class CodeGenStmt {
         llvm.int64TypeInContext(cgm.getCtx(), i64Ty)
         pointer minus16
         llvm.constInt(i64Ty, 0 - 16, true, minus16)
-        List<pointer> idx = new List<pointer>()
+        List<pointer> idx = new unique List<pointer>()
         idx.add(minus16)
         pointer hdr
         cgm.getCg().buildGEP2N(cge.getBuilder(), i8Ty, obj, idx, "shhdr", hdr)

@@ -22,7 +22,7 @@ public class SemaClassInstance : SemaVar {
         super(null, SemaKind.INSTANCE_VAR, instClass)
         this.instClass = instClass
         this.index = 0
-        this.baseInstances = new Map<long, SemaClassInstance>()
+        this.baseInstances = new unique Map<long, SemaClassInstance>()
     }
 
     public string getName() {

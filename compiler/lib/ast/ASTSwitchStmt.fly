@@ -16,7 +16,7 @@ public class ASTSwitchStmt : ASTStmt {
 
     public ASTSwitchStmt(const SourceLocation loc) {
         super(loc, ASTStmtKind.STMT_SWITCH)
-        this.cases = new List<ASTCaseStmt>()
+        this.cases = new unique List<ASTCaseStmt>()
     }
 
     public ASTExpr getExpr() {

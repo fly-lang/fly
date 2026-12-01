@@ -1,5 +1,6 @@
 namespace fly.driver
 
+import fly.compiler.basic.Pooled
 import fly.compiler.manifest.*
 import fly.data.List
 import fly.str
@@ -17,13 +18,14 @@ import fly.str
 // ─────────────────────────────────────────────────────────────────────────────
 
 // A single dependency constraint seen by the resolver.
-public class Constraint {
+public class Constraint : Pooled {
     string name
     string requirer
     fly.driver.GitDep dep
     SemVer semver
 
     public Constraint(const string n, const string req, const fly.driver.GitDep d, const SemVer sv) {
+        super()
         this.name = n
         this.requirer = req
         this.dep = d
@@ -44,7 +46,7 @@ public class Constraint {
 }
 
 // A resolved package (final selection).
-public class ResolvedPackage {
+public class ResolvedPackage : Pooled {
     string name
     string version
     string gitUrl
@@ -52,6 +54,7 @@ public class ResolvedPackage {
     string refValue
 
     public ResolvedPackage(const string n, const string v, const string url, const int rk, const string rv) {
+        super()
         this.name = n
         this.version = v
         this.gitUrl = url
@@ -76,11 +79,12 @@ public class ResolvedPackage {
 }
 
 // A resolution error. isConflict = E001 (conflicting URLs / refs).
-public class ResolveError {
+public class ResolveError : Pooled {
     bool isConflict
     string package
 
     public ResolveError(const bool conflict, const string pkg) {
+        super()
         this.isConflict = conflict
         this.package = pkg
     }
@@ -93,12 +97,13 @@ public class ResolveError {
 }
 
 // One constraint group: all constraints recorded for a package name.
-public class ConstraintGroup {
+public class ConstraintGroup : Pooled {
     string name
     List<Constraint> constraints
     public ConstraintGroup(const string n) {
+        super()
         this.name = n
-        this.constraints = new List<Constraint>()
+        this.constraints = new unique List<Constraint>()
     }
     public string getName() {
         return this.name
@@ -115,12 +120,13 @@ public class ConstraintGroup {
 }
 
 // A BFS queue entry.
-public class QueueEntry {
+public class QueueEntry : Pooled {
     string name
     fly.driver.GitDep dep
     string requirer
     string reqVer
     public QueueEntry(const string n, const fly.driver.GitDep d, const string req, const string rv) {
+        super()
         this.name = n
         this.dep = d
         this.requirer = req
@@ -159,10 +165,10 @@ public class MVSResolver {
 
     public MVSResolver(const bool dev) {
         this.includeDev = dev
-        this.errors = new List<ResolveError>()
-        this.groups = new List<ConstraintGroup>()
-        this.visited = new List<string>()
-        this.queue = new List<QueueEntry>()
+        this.errors = new unique List<ResolveError>()
+        this.groups = new unique List<ConstraintGroup>()
+        this.visited = new unique List<string>()
+        this.queue = new unique List<QueueEntry>()
     }
 
     public int errorCount() {
@@ -310,7 +316,7 @@ public class MVSResolver {
             }
         }
 
-        List<ResolvedPackage> resolved = new List<ResolvedPackage>()
+        List<ResolvedPackage> resolved = new unique List<ResolvedPackage>()   // the caller's
         if this.errors.size() != 0 {
             return resolved
         }
@@ -327,7 +333,7 @@ public class MVSResolver {
             gi = gi + 1
         }
         if this.errors.size() != 0 {
-            List<ResolvedPackage> empty = new List<ResolvedPackage>()
+            List<ResolvedPackage> empty = new unique List<ResolvedPackage>()
             return empty
         }
         return resolved

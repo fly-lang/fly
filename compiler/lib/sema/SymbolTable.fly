@@ -2,6 +2,7 @@ namespace fly.compiler.sema
 
 import fly.compiler.sema.Symbol
 import fly.compiler.sema.SymbolKind
+import fly.compiler.basic.Pooled
 import fly.data.Map
 import fly.data.List
 
@@ -13,18 +14,31 @@ import fly.data.List
 // one already stored under the name, or any other same-named symbol.
 // ─────────────────────────────────────────────────────────────────────────────
 
-public class SymbolTable {
+public class SymbolTable : Pooled {
 
     Map<string, List<Symbol> > table
     List<Symbol> allSyms          // insertion-ordered view (Map has no key iteration)
     SymbolTable parent
     List<SymbolTable> children
+    List<List<Symbol> > lists     // the per-name lists of `table`, which this table deletes
 
     public SymbolTable(const SymbolTable parent) {
-        this.table = new Map<string, List<Symbol> >()
-        this.allSyms = new List<Symbol>()
+        super()
+        this.table = new unique Map<string, List<Symbol> >()
+        this.allSyms = new unique List<Symbol>()
         this.parent = parent
-        this.children = new List<SymbolTable>()
+        this.children = new unique List<SymbolTable>()
+        this.lists = new unique List<List<Symbol> >()
+    }
+
+    // free — the per-name lists go with the table (the symbols are in a pool).
+    public void free() {
+        int i = (int)this.lists.size() - 1
+        while i >= 0 {
+            List<Symbol> l = this.lists.get(i)
+            delete l
+            i = i - 1
+        }
     }
 
     // insert — add a symbol; returns false if it duplicates an existing entry.
@@ -67,6 +81,7 @@ public class SymbolTable {
             List<Symbol> lst = new List<Symbol>()
             lst.add(sym)
             this.table.put(nm, lst)
+            this.lists.add(lst)
             this.allSyms.add(sym)
         }
         return ok

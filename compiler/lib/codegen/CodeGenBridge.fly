@@ -159,8 +159,8 @@ public class CodeGenBridge {
         llvm.int8TypeInContext(cgm.getCtx(), i8t)
 
         List<SemaClassAttribute> attrs = CodeGenClass.allAttributes(acls)
-        List<pointer> cargs = new List<pointer>()
-        List<pointer> cargTys = new List<pointer>()
+        List<pointer> cargs = new unique List<pointer>()
+        List<pointer> cargTys = new unique List<pointer>()
         int i = 0
         while i < attrs.size() {
             SemaClassAttribute a = attrs.get(i)
@@ -185,7 +185,7 @@ public class CodeGenBridge {
                 pointer buf = cgm.emitMalloc(allocSz)
                 pointer mcv
                 llvm.buildMemCpy(b, buf, sp, szW, mcv)
-                List<pointer> ni = new List<pointer>()
+                List<pointer> ni = new unique List<pointer>()
                 ni.add(szW)
                 pointer nulP
                 cg.buildGEP2N(b, i8t, buf, ni, "bnul", nulP)

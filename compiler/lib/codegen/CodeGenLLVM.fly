@@ -24,7 +24,7 @@ public class CodeGenLLVM {
     LLVM llvm
 
     public CodeGenLLVM() {
-        this.llvm = new LLVM()
+        this.llvm = new unique LLVM()
     }
 
     public LLVM getLLVM() {

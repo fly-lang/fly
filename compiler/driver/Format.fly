@@ -39,7 +39,7 @@ import fly.str
 // are listed and the result is 1 if there is any. Returns 2 if a file does not
 // parse, or a file or directory cannot be read.
 public int cmdFmt(const string pathsSemi, const bool check) {
-    List<string> files = new List<string>()
+    List<string> files = new unique List<string>()
     int np = segCount(pathsSemi)
     if np == 0 {
         io.printErrLn("usage: fly fmt [--check] <file-or-directory>...")

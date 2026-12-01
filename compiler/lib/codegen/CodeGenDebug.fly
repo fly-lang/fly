@@ -55,10 +55,10 @@ public class CodeGenDebug {
         this.builder = builder
         this.module = module
         this.scope = 0
-        this.fileNames = new List<string>()
-        this.fileRefs = new List<pointer>()
-        this.typeNames = new List<string>()
-        this.typeRefs = new List<pointer>()
+        this.fileNames = new unique List<string>()
+        this.fileRefs = new unique List<pointer>()
+        this.typeNames = new unique List<string>()
+        this.typeRefs = new unique List<pointer>()
         pointer d
         llvm.createDIBuilder(module, d)
         this.db = d

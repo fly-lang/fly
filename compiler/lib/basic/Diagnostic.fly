@@ -138,12 +138,12 @@ public class StoringDiagnosticConsumer : DiagnosticConsumer {
 
     public StoringDiagnosticConsumer() {
         super()
-        this.messages = new List<string>()
-        this.levels = new List<string>()
-        this.files = new List<string>()
-        this.lines = new List<string>()
-        this.cols = new List<string>()
-        this.texts = new List<string>()
+        this.messages = new unique List<string>()
+        this.levels = new unique List<string>()
+        this.files = new unique List<string>()
+        this.lines = new unique List<string>()
+        this.cols = new unique List<string>()
+        this.texts = new unique List<string>()
         this.errors = 0
         this.warnings = 0
     }
@@ -205,8 +205,8 @@ public class DiagnosticBuilder {
         this.engine = engine
         this.loc = loc
         this.id = id
-        this.args = new List<string>()
-        this.fixits = new List<FixItHint>()
+        this.args = new unique List<string>()
+        this.fixits = new unique List<FixItHint>()
     }
 
     public DiagnosticBuilder addStr(const string s) {
@@ -260,8 +260,10 @@ public class DiagnosticsEngine {
     }
 
     // report — begin a diagnostic at loc with id; caller adds args then calls emit().
+    // The builder is the caller's: it goes when the caller's variable does.
     public DiagnosticBuilder report(const SourceLocation loc, const DiagID id) {
-        return new DiagnosticBuilder(this, loc, id)
+        DiagnosticBuilder b = new unique DiagnosticBuilder(this, loc, id)
+        return b
     }
 
     public void emitDiagnostic(const DiagnosticBuilder b) {
@@ -307,7 +309,9 @@ public class DiagnosticsEngine {
         string full = str.concat(prefix, str.concat(levelName(level), str.concat(": ", msg)))
         PresumedLoc pl = esm.getPresumedLoc(loc)
         string fname = pl.getFilename()
-        Diagnostic diag = new Diagnostic(level, loc, line, col, fname, msg, full, esm)
+        delete pl
+        // the consumers copy what they keep: the diagnostic goes once they saw it
+        Diagnostic diag = new unique Diagnostic(level, loc, line, col, fname, msg, full, esm)
         this.consumer.handleDiagnostic(diag)
         if level == DiagLevel.Error || level == DiagLevel.Fatal {
             this.errorCount = this.errorCount + 1

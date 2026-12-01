@@ -101,8 +101,8 @@ public class Fingerprint {
         } else {
             this.root = path.absolute(srcDir)
         }
-        List<string> pending = new List<string>()
-        List<string> files = new List<string>()
+        List<string> pending = new unique List<string>()
+        List<string> files = new unique List<string>()
         pending.add(this.root)
         int qi = 0
         while qi < pending.size() {

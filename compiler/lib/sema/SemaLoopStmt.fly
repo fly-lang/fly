@@ -19,8 +19,8 @@ public class SemaLoopStmt : SemaStmt {
 
     public SemaLoopStmt(const ASTStmt ast, const bool verifyConditionAtEnd) {
         super(SemaKind.STMT_LOOP, ast)
-        this.init = new List<SemaStmt>()
-        this.post = new List<SemaStmt>()
+        this.init = new unique List<SemaStmt>()
+        this.post = new unique List<SemaStmt>()
         this.verifyConditionAtEnd = verifyConditionAtEnd
     }
 

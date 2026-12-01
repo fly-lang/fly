@@ -1,5 +1,6 @@
 namespace fly.driver
 
+import fly.compiler.basic.Pooled
 import fly.compiler.manifest.*
 import fly.data.List
 import fly.str
@@ -23,7 +24,7 @@ import fly.str
 //   - FREE: anything else an author writes — `1.0.0-RC1`, `2026.11-beta`,
 //     `nightly`. It has no order: it is equal to the same text and to nothing
 //     else, no operator selects it, and it is had by writing it in full.
-public class SemVer {
+public class SemVer : Pooled {
     int major
     int minor
     int patch
@@ -31,10 +32,11 @@ public class SemVer {
     string free          // the text of a free version; empty for a canonical one
 
     public SemVer(const int ma, const int mi, const int pa) {
+        super()
         this.major = ma
         this.minor = mi
         this.patch = pa
-        this.more = new List<int>()
+        this.more = new unique List<int>()
         this.free = ""
     }
 
@@ -159,11 +161,12 @@ public class SemVer {
 
 // One atom of a range: an operator plus a version. op codes:
 // 0=Any 1=Eq 2=Gt 3=Gte 4=Lt 5=Lte
-public class Atom {
+public class Atom : Pooled {
     int op
     SemVer ver
 
     public Atom(const int o, const SemVer v) {
+        super()
         this.op = o
         this.ver = v
     }
@@ -198,11 +201,12 @@ public class Atom {
 }
 
 // A conjunction of atoms (all must match).
-public class SemVerRange {
+public class SemVerRange : Pooled {
     List<Atom> atoms
 
     public SemVerRange() {
-        this.atoms = new List<Atom>()
+        super()
+        this.atoms = new unique List<Atom>()
     }
 
     public void add(const Atom a) {

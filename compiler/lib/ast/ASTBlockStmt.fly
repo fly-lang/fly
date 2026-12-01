@@ -12,7 +12,7 @@ public class ASTBlockStmt : ASTStmt {
 
     public ASTBlockStmt(const SourceLocation loc) {
         super(loc, ASTStmtKind.STMT_BLOCK)
-        this.content = new List<ASTStmt>()
+        this.content = new unique List<ASTStmt>()
     }
 
     public List<ASTStmt> getContent() {

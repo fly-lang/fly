@@ -20,7 +20,7 @@ public class SemaIfStmt : SemaStmt {
         super(SemaKind.STMT_IF, ast)
         this.cond = cond
         this.thenStmt = thenStmt
-        this.elsifList = new List<SemaRuleStmt>()
+        this.elsifList = new unique List<SemaRuleStmt>()
     }
 
     public SemaExpr getCond() {

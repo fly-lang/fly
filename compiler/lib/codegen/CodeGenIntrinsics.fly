@@ -58,7 +58,7 @@ public class CodeGenIntrinsics {
             pointer widx = CodeGenIntrinsics.extendToI64(cge, idx, idxE.getType())
             pointer i8t
             llvm.int8TypeInContext(cge.getCgm().getCtx(), i8t)
-            List<pointer> gidx = new List<pointer>()
+            List<pointer> gidx = new unique List<pointer>()
             gidx.add(widx)
             CodeGenModule cgm = cge.getCgm()
             CodeGenLLVM cg = cgm.getCg()
@@ -366,8 +366,8 @@ public class CodeGenIntrinsics {
         List<SemaExpr> args = node.getArgs()
         pointer dbl
         llvm.doubleTypeInContext(cgm.getCtx(), dbl)
-        List<pointer> inArgs = new List<pointer>()
-        List<pointer> ptys = new List<pointer>()
+        List<pointer> inArgs = new unique List<pointer>()
+        List<pointer> ptys = new unique List<pointer>()
         int i = 0
         while i < argc {
             inArgs.add(cge.gen(args.get(i)))
@@ -401,9 +401,9 @@ public class CodeGenIntrinsics {
         llvm.int64TypeInContext(cgm.getCtx(), i64t)
         SemaExpr nE = args.get(0)
         pointer nv = CodeGenIntrinsics.extendToI64(cge, cge.gen(nE), nE.getType())
-        List<pointer> inArgs = new List<pointer>()
+        List<pointer> inArgs = new unique List<pointer>()
         inArgs.add(nv)
-        List<pointer> ptys = new List<pointer>()
+        List<pointer> ptys = new unique List<pointer>()
         ptys.add(i64t)
         if zeroUndef {
             pointer i1t
@@ -446,7 +446,7 @@ public class CodeGenIntrinsics {
         pointer retTy
         llvm.voidTypeInContext(cgm.getCtx(), retTy)
         int outIdx = 0 - 1
-        List<pointer> cptys = new List<pointer>()
+        List<pointer> cptys = new unique List<pointer>()
         int i = 0
         while i < params.size() {
             SemaParam p = params.get(i)
@@ -471,7 +471,7 @@ public class CodeGenIntrinsics {
         }
 
         // const args by value (coerced to the param type)
-        List<pointer> cargs = new List<pointer>()
+        List<pointer> cargs = new unique List<pointer>()
         int j = 0
         while j < params.size() {
             SemaParam pj = params.get(j)
@@ -643,7 +643,7 @@ public class CodeGenIntrinsics {
         pointer wof = CodeGenIntrinsics.extendToI64(cge, offV, offE.getType())
         pointer i8t
         llvm.int8TypeInContext(cgm.getCtx(), i8t)
-        List<pointer> gidx = new List<pointer>()
+        List<pointer> gidx = new unique List<pointer>()
         gidx.add(wof)
         CodeGenLLVM cg = cgm.getCg()
         pointer addr
@@ -720,7 +720,7 @@ public class CodeGenIntrinsics {
         cge.position(bodyBB)
         pointer iv2
         llvm.buildLoad2(b, i64t, iSlot, "hi2", iv2)
-        List<pointer> gi = new List<pointer>()
+        List<pointer> gi = new unique List<pointer>()
         gi.add(iv2)
         CodeGenLLVM cg = cgm.getCg()
         pointer bp
@@ -824,7 +824,7 @@ public class CodeGenIntrinsics {
         pointer i64t
         llvm.int64TypeInContext(cgm.getCtx(), i64t)
         pointer pty = cge.ptrType()
-        List<pointer> ps = new List<pointer>()
+        List<pointer> ps = new unique List<pointer>()
         ps.add(pty)
         ps.add(pty)
         ps.add(i64t)
@@ -834,7 +834,7 @@ public class CodeGenIntrinsics {
         if fn == 0 {
             llvm.addFunction(cgm.getModule(), "memcmp", fty, fn)
         }
-        List<pointer> as2 = new List<pointer>()
+        List<pointer> as2 = new unique List<pointer>()
         as2.add(a)
         as2.add(b2)
         as2.add(len)
@@ -912,13 +912,13 @@ public class CodeGenIntrinsics {
         cge.position(bodyBB)
         pointer iv2
         llvm.buildLoad2(b, i64t, iSlot, "vi2", iv2)
-        List<pointer> ga = new List<pointer>()
+        List<pointer> ga = new unique List<pointer>()
         ga.add(iv2)
         pointer pa
         cg.buildGEP2N(b, i8t, ap, ga, "vpa", pa)
         pointer va
         llvm.buildLoad2(b, i8t, pa, "vva", va)
-        List<pointer> gb = new List<pointer>()
+        List<pointer> gb = new unique List<pointer>()
         gb.add(iv2)
         pointer pb
         cg.buildGEP2N(b, i8t, bp, gb, "vpb", pb)

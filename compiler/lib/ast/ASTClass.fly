@@ -34,11 +34,21 @@ public class ASTClass : ASTNode {
         this.modifiers = modifiers
         this.name = name
         this.bases = bases
-        this.nodes = new List<ASTNode>()
-        this.typeParams = new List<ASTType>()
-        this.ownerFields = new List<string>()
-        this.sharedFields = new List<string>()
-        this.weakFields = new List<string>()
+        this.nodes = new unique List<ASTNode>()
+        this.typeParams = new unique List<ASTType>()
+        this.ownerFields = new unique List<string>()
+        this.sharedFields = new unique List<string>()
+        this.weakFields = new unique List<string>()
+    }
+
+    // free — the lists the parser handed over are this node's (fly-lang/fly#238)
+    public void free() {
+        if this.modifiers != null {
+            delete this.modifiers
+        }
+        if this.bases != null {
+            delete this.bases
+        }
     }
 
     public List<string> getWeakFields() {

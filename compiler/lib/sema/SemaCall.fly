@@ -28,8 +28,8 @@ public class SemaCall : SemaExpr {
         super(SemaKind.CALL, type)
         this.callAst = callAst
         this.isSuperFlag = false
-        this.args = new List<SemaExpr>()
-        this.outVars = new List<SemaLocalVar>()
+        this.args = new unique List<SemaExpr>()
+        this.outVars = new unique List<SemaLocalVar>()
     }
 
     // outVars — the synthetic out locals appended to getArgs(), in order. Empty for

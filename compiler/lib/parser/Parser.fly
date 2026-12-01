@@ -145,6 +145,7 @@ public class Parser {
     List<int> paramGroups
     int paramGroupId
     DiagnosticsEngine diags
+    DiagnosticOptions dopts
     StoringDiagnosticConsumer sink
     ASTModule module
     int prevLine             // line of the last CONSUMED token (0 before the first bump):
@@ -152,31 +153,37 @@ public class Parser {
     string lastBinOp         // top operator of the last parseBin result ("" = none)
     List<SourceLocation> mixLocs // ambiguous operator mixes found (see ParserExpr.checkMix),
     List<string> mixArgs         // reported when the module ends: "id;a;b" per entry
+    Pool pool                // the pool of this file, until parseModule hands it to the module
+    Pool keptPool            // a tree the parser keeps (keepTree): deleted with the parser
 
     public Parser(const string src) {
-        this.lx = new Lexer(src)
-        this.sm = new SourceManager("<input>", src)
+        // what the parser builds joins the pool of the file (fly-lang/fly#238)
+        this.pool = new Pool()
+        this.pool.activate()
+        this.keptPool = null
+        this.lx = new unique Lexer(src)
+        this.sm = new SourceManager("<input>", src)     // in the pool: the locations point at it
         this.lx.setSourceManager(this.sm)   // before the first next(): every token is tagged
-        this.sink = new StoringDiagnosticConsumer()
+        this.sink = new unique StoringDiagnosticConsumer()
         this.lastBinOp = ""
-        this.mixLocs = new List<SourceLocation>()
-        this.mixArgs = new List<string>()
-        DiagnosticOptions opts = new DiagnosticOptions()
-        this.diags = new DiagnosticsEngine(opts, this.sink, this.sm)
-        this.pending = new List<Token>()
-        this.probed = new List<Token>()
-        this.bodyReturns = new List<ASTReturnStmt>()
+        this.mixLocs = new unique List<SourceLocation>()
+        this.mixArgs = new unique List<string>()
+        this.dopts = new unique DiagnosticOptions()
+        this.diags = new unique DiagnosticsEngine(this.dopts, this.sink, this.sm)
+        this.pending = new unique List<Token>()
+        this.probed = new unique List<Token>()
+        this.bodyReturns = new unique List<ASTReturnStmt>()
         this.recordBlocks = false
-        this.blocks = new List<ASTBlockStmt>()
-        this.stmtStarts = new List<int>()
-        this.stmtBlocks = new List<ASTBlockStmt>()
-        this.paramStarts = new List<int>()
-        this.paramGroups = new List<int>()
+        this.blocks = new unique List<ASTBlockStmt>()
+        this.stmtStarts = new unique List<int>()
+        this.stmtBlocks = new unique List<ASTBlockStmt>()
+        this.paramStarts = new unique List<int>()
+        this.paramGroups = new unique List<int>()
         this.paramGroupId = 0
-        this.bodyLocals = new List<string>()
-        this.bodyOwners = new List<string>()
-        this.bodyShared = new List<string>()
-        this.bodyFieldCopies = new List<string>()
+        this.bodyLocals = new unique List<string>()
+        this.bodyOwners = new unique List<string>()
+        this.bodyShared = new unique List<string>()
+        this.bodyFieldCopies = new unique List<string>()
         this.curClass = null
         this.lastWeak = null
         this.cur = this.lx.next()
@@ -754,11 +761,11 @@ public class Parser {
     }
 
     public void beginBody() {
-        this.bodyReturns = new List<ASTReturnStmt>()
-        this.bodyLocals = new List<string>()
-        this.bodyOwners = new List<string>()
-        this.bodyShared = new List<string>()
-        this.bodyFieldCopies = new List<string>()
+        this.bodyReturns = new unique List<ASTReturnStmt>()
+        this.bodyLocals = new unique List<string>()
+        this.bodyOwners = new unique List<string>()
+        this.bodyShared = new unique List<string>()
+        this.bodyFieldCopies = new unique List<string>()
     }
     public void endBody(const ASTFunction f) {
         if f == null {
@@ -1008,7 +1015,30 @@ public class Parser {
             }
         }
         this.flushMixes()
+        // the module takes the pool: deleting it drops the module
+        m.setPool(this.pool)
+        this.pool.deactivate()
+        this.pool = null
         return m
+    }
+
+    // keepTree — the module is used only while the parser lives (a formatter, a
+    // manifest or lock file reader): its tree goes with the parser.
+    public void keepTree(const ASTModule m) {
+        if m != null {
+            this.keptPool = m.getPool()
+        }
+    }
+
+    // free — a pool no module took (parseModule never ran), or a tree the parser
+    // keeps, goes with the parser.
+    public void free() {
+        if this.pool != null {
+            delete this.pool
+        }
+        if this.keptPool != null {
+            delete this.keptPool
+        }
     }
 
     // ── ParseNameSpace / ParseNames ───────────────────────────────────────────
@@ -1293,6 +1323,7 @@ public class Parser {
                 this.bump()
                 List<ASTType> htp = new List<ASTType>()
                 if this.curIsPunct("<") {
+                    delete htp
                     htp = this.parseTypeParams()
                 }
                 List<ASTParam> hparams = this.parseParams()
@@ -1321,7 +1352,7 @@ public class Parser {
         // collapse such a signature to `void name(...)`, which dropped the out slots and
         // left no caller able to match it; both writers now print the full list. The
         // same parse path serves sources and headers, so a header signature is read here too.)
-        List<ASTType> retTypes = new List<ASTType>()
+        List<ASTType> retTypes = new unique List<ASTType>()
         retTypes.add(retType)
         while this.curIsPunct(",") {
             this.bump()
@@ -1341,6 +1372,7 @@ public class Parser {
         // generic type parameters: `T identity<T>(...)`
         List<ASTType> typeParams = new List<ASTType>()
         if this.curIsPunct("<") {
+            delete typeParams
             typeParams = this.parseTypeParams()
         }
         List<ASTParam> params = this.parseParams()

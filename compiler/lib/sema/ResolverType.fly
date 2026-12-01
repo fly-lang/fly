@@ -140,7 +140,7 @@ public class ResolverType {
     // the full namespace path (ResolverCall.expandNsPath) and the last name is
     // looked up there. Null when the prefix is no import.
     public static Symbol importedType(const Resolver r, const List<ASTName> names) {
-        List<string> prefix = new List<string>()
+        List<string> prefix = new unique List<string>()
         int i = 0
         while i < names.size() - 1 {
             ASTName n = names.get(i)
@@ -165,7 +165,7 @@ public class ResolverType {
     // names before the last, as a full path or through an import
     // (ResolverCall.expandNsPath). Null when they name no namespace.
     public static SemaNameSpace prefixNameSpace(const Resolver r, const List<ASTName> names) {
-        List<string> prefix = new List<string>()
+        List<string> prefix = new unique List<string>()
         int i = 0
         while i < names.size() - 1 {
             ASTName n = names.get(i)
@@ -205,7 +205,7 @@ public class ResolverType {
                 return null
             }
         }
-        List<string> prefix = new List<string>()
+        List<string> prefix = new unique List<string>()
         int i = 0
         while i < path.size() - 1 {
             prefix.add(path.get(i))
@@ -248,7 +248,7 @@ public class ResolverType {
             return null
         }
 
-        List<SemaType> typeArgs = new List<SemaType>()
+        List<SemaType> typeArgs = new unique List<SemaType>()
         bool okAll = true
         int i = 0
         while i < targs.size() {

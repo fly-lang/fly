@@ -77,28 +77,28 @@ public class SemaClassType : SemaType {
         this.classAst = classAst
         this.module = module
         this.symbols = symbols
-        this.nodes = new List<SemaNode>()
+        this.nodes = new unique List<SemaNode>()
         this.visibility = SemaVisibilityKind.DEFAULT
         this.constantFlag = false
         this.abstractFlag = false
         this.finalFlag = false
         this.resolvedFlag = false
         this.fromHeader = false
-        this.baseClasses = new List<SemaClassType>()
-        this.attributes = new Map<string, SemaClassAttribute>()
-        this.attributeList = new List<SemaClassAttribute>()
-        this.methods = new Map<string, SemaClassMethod>()
-        this.methodList = new List<SemaClassMethod>()
-        this.constructors = new Map<string, SemaClassMethod>()
-        this.typeParams = new List<SemaTypeParam>()
-        this.specializations = new Map<string, SemaClassType>()
-        this.specializationList = new List<SemaClassType>()
+        this.baseClasses = new unique List<SemaClassType>()
+        this.attributes = new unique Map<string, SemaClassAttribute>()
+        this.attributeList = new unique List<SemaClassAttribute>()
+        this.methods = new unique Map<string, SemaClassMethod>()
+        this.methodList = new unique List<SemaClassMethod>()
+        this.constructors = new unique Map<string, SemaClassMethod>()
+        this.typeParams = new unique List<SemaTypeParam>()
+        this.specializations = new unique Map<string, SemaClassType>()
+        this.specializationList = new unique List<SemaClassType>()
         this.mangledName = ""
         this.llvmStructType = 0
         this.llvmVTable = 0
         this.usedFlag = false
-        this.pendingBodies = new List<SemaClassMethod>()
-        this.pendingDeps = new List<SemaClassType>()
+        this.pendingBodies = new unique List<SemaClassMethod>()
+        this.pendingDeps = new unique List<SemaClassType>()
         this.pendingReg = null
         ASTClassKind ak = classAst.getClassKind()
         SemaClassKind sk = SemaClassKind.CLASS
@@ -281,8 +281,15 @@ public class SemaClassType : SemaType {
     public List<SemaType> getTypeArgs() {
         return this.typeArgs
     }
+    // setTypeArgs — copies the arguments: the list is the specialization's own
+    // (fly-lang/fly#238), the caller's goes with the caller.
     public void setTypeArgs(const List<SemaType> args) {
-        this.typeArgs = args
+        this.typeArgs = new unique List<SemaType>()
+        int i = 0
+        while i < args.size() {
+            this.typeArgs.add(args.get(i))
+            i = i + 1
+        }
     }
     public Map<string, SemaClassType> getSpecializations() {
         return this.specializations
@@ -358,7 +365,7 @@ public class SemaClassType : SemaType {
             this.pendingReg.addBody(this.pendingBodies.get(i))
             i = i + 1
         }
-        this.pendingBodies = new List<SemaClassMethod>()
+        this.pendingBodies = new unique List<SemaClassMethod>()
         int b = 0
         while b < this.baseClasses.size() {
             this.baseClasses.get(b).markUsed()
@@ -369,7 +376,7 @@ public class SemaClassType : SemaType {
             this.pendingDeps.get(d).markUsed()
             d = d + 1
         }
-        this.pendingDeps = new List<SemaClassType>()
+        this.pendingDeps = new unique List<SemaClassType>()
     }
 
     // addAttribute / addMethod — append to Nodes and index by name. Overloaded

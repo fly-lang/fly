@@ -42,13 +42,23 @@ public class ASTFunction : ASTNode {
         this.name = name
         this.params = params
         this.functionKind = functionKind
-        this.returnTypes = new List<ASTType>()
-        this.typeParams = new List<ASTType>()
-        this.returnStmts = new List<ASTReturnStmt>()
-        this.localNames = new List<string>()
-        this.ownerLocals = new List<string>()
-        this.sharedLocals = new List<string>()
-        this.fieldCopies = new List<string>()
+        this.returnTypes = new unique List<ASTType>()
+        this.typeParams = new unique List<ASTType>()
+        this.returnStmts = new unique List<ASTReturnStmt>()
+        this.localNames = new unique List<string>()
+        this.ownerLocals = new unique List<string>()
+        this.sharedLocals = new unique List<string>()
+        this.fieldCopies = new unique List<string>()
+    }
+
+    // free — the lists the parser handed over are this node's (fly-lang/fly#238)
+    public void free() {
+        if this.modifiers != null {
+            delete this.modifiers
+        }
+        if this.params != null {
+            delete this.params
+        }
     }
 
     public string getName() {
@@ -72,8 +82,14 @@ public class ASTFunction : ASTNode {
     public List<ASTType> getReturnTypes() {
         return this.returnTypes
     }
+    // setReturnTypes — copies the types: the list is the function's own.
     public void setReturnTypes(const List<ASTType> returnTypes) {
-        this.returnTypes = returnTypes
+        this.returnTypes.clear()
+        int i = 0
+        while i < returnTypes.size() {
+            this.returnTypes.add(returnTypes.get(i))
+            i = i + 1
+        }
     }
     public List<ASTReturnStmt> getReturnStmts() {
         return this.returnStmts

@@ -1,5 +1,6 @@
 namespace fly.compiler.sema
 
+import fly.compiler.basic.Pooled
 import fly.compiler.sema.SemaVisibilityKind
 import fly.compiler.ast.ASTModifier
 import fly.compiler.ast.ASTModifierKind
@@ -11,7 +12,7 @@ import fly.data.List
 // keywords by suffixing Flag.
 // ─────────────────────────────────────────────────────────────────────────────
 
-public class SemaBuilderModifiers {
+public class SemaBuilderModifiers : Pooled {
 
     SemaVisibilityKind visibility
     bool constantFlag
@@ -20,6 +21,7 @@ public class SemaBuilderModifiers {
     bool finalFlag
 
     public SemaBuilderModifiers() {
+        super()
         this.visibility = SemaVisibilityKind.DEFAULT
         this.constantFlag = false
         this.staticFlag = false

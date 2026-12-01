@@ -1,5 +1,6 @@
 namespace fly.compiler.sema
 
+import fly.compiler.basic.Pooled
 import fly.compiler.sema.SemaNode
 import fly.compiler.sema.SemaNameSpace
 import fly.compiler.sema.SemaImport
@@ -9,7 +10,7 @@ import fly.data.List
 
 // SemaModule — top-level resolved module: its namespace, imports and declarations.
 // A standalone class, not a SemaNode.
-public class SemaModule {
+public class SemaModule : Pooled {
 
     ASTModule moduleAst
     SymbolTable symbols
@@ -18,10 +19,11 @@ public class SemaModule {
     List<SemaNode> nodes
 
     public SemaModule(const ASTModule moduleAst, const SymbolTable symbols) {
+        super()
         this.moduleAst = moduleAst
         this.symbols = symbols
-        this.imports = new List<SemaImport>()
-        this.nodes = new List<SemaNode>()
+        this.imports = new unique List<SemaImport>()
+        this.nodes = new unique List<SemaNode>()
     }
 
     public ASTModule getAST() {

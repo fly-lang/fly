@@ -25,6 +25,7 @@ public class SemaFunctionBase : SemaNode {
 
     SymbolTable scope
     List<SemaParam> params
+    List<SemaType> paramTypes   // what getParamTypes returns, refreshed at each call
     SemaType returnType
     ASTFunction funcAst
     string namespaceName
@@ -42,8 +43,9 @@ public class SemaFunctionBase : SemaNode {
         super(kind)
         this.funcAst = funcAst
         this.scope = scope
-        this.params = new List<SemaParam>()
-        this.localVars = new List<SemaLocalVar>()
+        this.params = new unique List<SemaParam>()
+        this.paramTypes = new unique List<SemaType>()
+        this.localVars = new unique List<SemaLocalVar>()
         this.namespaceName = ""
         this.fallible = false
         this.fromHeader = false
@@ -142,7 +144,7 @@ public class SemaFunctionBase : SemaNode {
             return false
         }
         List<string> held = cast.getSharedFields()
-        List<string> names = new List<string>()
+        List<string> names = new unique List<string>()
         List<string> copies = this.funcAst.getFieldCopies()
         int i = 0
         while i < copies.size() {
@@ -239,9 +241,12 @@ public class SemaFunctionBase : SemaNode {
 
     // getParamTypes — the EXPLICIT parameter types (excludes the synthetic trailing
     // 'out' param a non-void function carries). Overrides SemaNode.getParamTypes so
-    // function symbols can be matched by signature from a Symbol ref.
+    // function symbols can be matched by signature from a Symbol ref. The list is
+    // the function's own, refreshed at each call (fly-lang/fly#238): it used to be
+    // a new list per call, which nobody deleted.
     public List<SemaType> getParamTypes() {
-        List<SemaType> r = new List<SemaType>()
+        List<SemaType> r = this.paramTypes
+        r.clear()
         int n = (int)this.params.size()
         int explicitCount = n - this.outParamCount
         if explicitCount < 0 {

@@ -155,6 +155,7 @@ public class LspAnalyzer {
     ASTModule navAst               // the open file's AST module
     List<SemaModule> navSema       // every resolved module (headers included)
     Registry navReg
+    SemaContext navCtx             // the analysis navReg and navSema belong to: replaced by the next one
     // lazy per-file SourceManagers for declaration sites in OTHER files
     List<string> smFiles
     List<SourceManager> smCache
@@ -184,6 +185,7 @@ public class LspAnalyzer {
         this.navAst = null
         this.navSema = null
         this.navReg = null
+        this.navCtx = null
         this.smFiles = new List<string>()
         this.smCache = new List<SourceManager>()
         this.modCache = new ASTModuleCache()
@@ -749,8 +751,11 @@ public class LspAnalyzer {
         this.navValid = false
         if depsOk {
             Time t3 = time.monotonic()
-            SemaContext ctx = new unique SemaContext(diags)
-            List<SemaModule> res = ctx.Resolve(mods, isSuite)
+            // the context outlives this call: navigation reads its registry and
+            // its modules until the next analysis replaces it (fly-lang/fly#238)
+            this.navCtx = new unique SemaContext(diags)
+            List<SemaModule> res = this.navCtx.Resolve(mods, isSuite)
+            this.navCtx.endRun()
             if tm {
                 this.phase("4-sema-resolve", t3)
                 this.phase("TOTAL", t0)
@@ -760,7 +765,7 @@ public class LspAnalyzer {
             this.navSm = sm
             this.navAst = m
             this.navSema = res
-            this.navReg = ctx.getReg()
+            this.navReg = this.navCtx.getReg()
             this.smFiles = new List<string>()
             this.smCache = new List<SourceManager>()
         }

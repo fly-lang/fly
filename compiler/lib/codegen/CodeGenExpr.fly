@@ -70,7 +70,7 @@ public class CodeGenExpr : SemaVisitor {
         this.terminated = false
         this.breakTarget = 0
         this.continueTarget = 0
-        this.frames = new List<SemaBlockStmt>()
+        this.frames = new unique List<SemaBlockStmt>()
         this.breakDepth = 0
         this.continueDepth = 0
         this.errPtr = 0
@@ -1012,7 +1012,7 @@ public class CodeGenExpr : SemaVisitor {
             pointer g = cg.globalString(this.cgm.getModule(), this.cgm.getCtx(), nm)
             pointer lenC
             this.llvm.constInt(i32n, str.len(nm), false, lenC)
-            List<pointer> fields = new List<pointer>()
+            List<pointer> fields = new unique List<pointer>()
             fields.add(g)
             fields.add(lenC)
             pointer sv
@@ -1033,7 +1033,7 @@ public class CodeGenExpr : SemaVisitor {
         this.llvm.int32TypeInContext(this.cgm.getCtx(), i32t)
         pointer zero
         this.llvm.constInt(i32t, 0, false, zero)
-        List<pointer> idxs = new List<pointer>()
+        List<pointer> idxs = new unique List<pointer>()
         idxs.add(zero)
         idxs.add(idx)
         pointer slot
@@ -1065,7 +1065,7 @@ public class CodeGenExpr : SemaVisitor {
         this.llvm.int32TypeInContext(this.cgm.getCtx(), i32len)
         pointer lenC
         this.llvm.constInt(i32len, len, false, lenC)
-        List<pointer> fields = new List<pointer>()
+        List<pointer> fields = new unique List<pointer>()
         fields.add(g)
         fields.add(lenC)
         pointer strTy = this.cgm.getStringTy()
@@ -1143,9 +1143,9 @@ public class CodeGenExpr : SemaVisitor {
         pointer pty = this.ptrType()
 
         // suite_case_begin(label) — prints "    <label> ...", no newline.
-        List<pointer> lblTy = new List<pointer>()
+        List<pointer> lblTy = new unique List<pointer>()
         lblTy.add(pty)
-        List<pointer> beginArgs = new List<pointer>()
+        List<pointer> beginArgs = new unique List<pointer>()
         beginArgs.add(this.cgm.cstr(label))
         this.cgm.callVoidRt("suite_case_begin", lblTy, beginArgs)
 
@@ -1184,10 +1184,10 @@ public class CodeGenExpr : SemaVisitor {
         this.llvm.buildStructGEP2(this.builder, errTy, errSlot, 1, "endm", endMsgP)
         pointer endMsg
         this.llvm.buildLoad2(this.builder, pty, endMsgP, "endmsg", endMsg)
-        List<pointer> resTy = new List<pointer>()
+        List<pointer> resTy = new unique List<pointer>()
         resTy.add(i32)
         resTy.add(pty)
-        List<pointer> resArgs = new List<pointer>()
+        List<pointer> resArgs = new unique List<pointer>()
         resArgs.add(endCode)
         resArgs.add(endMsg)
         this.cgm.callVoidRt("suite_case_result", resTy, resArgs)

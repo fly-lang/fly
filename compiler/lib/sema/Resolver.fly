@@ -120,12 +120,19 @@ public class Resolver : ASTVisitor {
     bool deferInits
     List<SemaClassAttribute> pendingInits
 
+    // the name paths built while resolving calls (flattenNsPath, expandNsPath),
+    // read only during the resolution: deleted with the resolver (fly-lang/fly#238)
+    List<List<string> > scratch
+    List<List<SemaFunctionBase> > sigLists   // the lists of seenSigs, deleted with the resolver
+
     public Resolver(const Registry reg, const bool testMode) {
+        this.scratch = new unique List<List<string> >()
+        this.sigLists = new unique List<List<SemaFunctionBase> >()
         this.reg = reg
         this.testMode = testMode
         this.inBodies = false
         this.deferInits = false
-        this.pendingInits = new List<SemaClassAttribute>()
+        this.pendingInits = new unique List<SemaClassAttribute>()
         ResolverRun.last = ResolverRun.last + 1
         this.run = ResolverRun.last
         this.currentModuleIsHeader = false
@@ -144,9 +151,31 @@ public class Resolver : ASTVisitor {
         this.litExpr = null
         this.litRaw = ""
         this.litNeg = false
-        this.seenSigs = new Map<string, List<SemaFunctionBase>>()
+        this.seenSigs = new unique Map<string, List<SemaFunctionBase>>()
         this.thisWatch = false
-        this.thisValues = new List<ASTIdentifier>()
+        this.thisValues = new unique List<ASTIdentifier>()
+    }
+
+    // keepStrings — a name path the resolver drops when it is deleted.
+    public void keepStrings(const List<string> l) {
+        if l != null {
+            this.scratch.add(l)
+        }
+    }
+
+    public void free() {
+        int i = (int)this.scratch.size() - 1
+        while i >= 0 {
+            List<string> l = this.scratch.get(i)
+            delete l
+            i = i - 1
+        }
+        int k = (int)this.sigLists.size() - 1
+        while k >= 0 {
+            List<SemaFunctionBase> sl = this.sigLists.get(k)
+            delete sl
+            k = k - 1
+        }
     }
 
     public bool isDeferringInits() {
@@ -293,7 +322,7 @@ public class Resolver : ASTVisitor {
     public void setReturnAssign(const bool v) {
         this.returnAssign = v
         if v {
-            this.returnMoves = new List<SemaExpr>()
+            this.returnMoves = new unique List<SemaExpr>()
         }
     }
     public List<SemaExpr> getReturnMoves() {
@@ -477,6 +506,7 @@ public class Resolver : ASTVisitor {
         } else {
             same = new List<SemaFunctionBase>()
             this.seenSigs.put(key, same)
+            this.sigLists.add(same)
         }
         // Two `private` functions of two files never meet: each is visible in
         // its own file only (fly-lang/fly#265). A private one still clashes with
@@ -688,7 +718,7 @@ public class Resolver : ASTVisitor {
         List<ASTName> names = imp.getNames()
         SemaNameSpace target = this.reg.lookupNameSpaceByNames(names)
         if target == null && names.size() > 1 {
-            List<ASTName> head = new List<ASTName>()
+            List<ASTName> head = new unique List<ASTName>()
             int k = 0
             while k < names.size() - 1 {
                 head.add(names.get(k))
@@ -785,7 +815,7 @@ public class Resolver : ASTVisitor {
     // qualified with it, else those of the suite's namespace and of the
     // namespaces its file imports. Empty outside a suite.
     public List<Symbol> suitePrivates(const string name, const bool wantType, const SemaNameSpace inNs) {
-        List<Symbol> found = new List<Symbol>()
+        List<Symbol> found = new unique List<Symbol>()
         SemaModule m = this.currentModule
         if this.inSuite() == false || m == null {
             return found
@@ -807,7 +837,7 @@ public class Resolver : ASTVisitor {
     // suitePrivateFiles — the files those symbols belong to, each once.
     public List<SemaModule> suitePrivateFiles(const string name, const bool wantType, const SemaNameSpace inNs) {
         List<Symbol> syms = this.suitePrivates(name, wantType, inNs)
-        List<SemaModule> files = new List<SemaModule>()
+        List<SemaModule> files = new unique List<SemaModule>()
         int i = 0
         while i < syms.size() {
             Symbol s = syms.get(i)
@@ -1092,7 +1122,7 @@ public class Resolver : ASTVisitor {
                 // through the V3 prefix expansion instead.
                 List<ASTName> inames = imp.getNames()
                 if inames.size() > 1 {
-                    List<ASTName> head = new List<ASTName>()
+                    List<ASTName> head = new unique List<ASTName>()
                     int k = 0
                     while k < inames.size() - 1 {
                         head.add(inames.get(k))

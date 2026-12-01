@@ -135,7 +135,7 @@ public class SemaArrayValue : SemaValue {
 
     public SemaArrayValue(const ASTArrayValue ast, const SemaType type) {
         super(ast, type)
-        this.values = new List<SemaExpr>()
+        this.values = new unique List<SemaExpr>()
     }
 
     public List<SemaExpr> getValues() {
@@ -159,8 +159,8 @@ public class SemaStructValue : SemaValue {
 
     public SemaStructValue(const ASTStructValue ast, const SemaType type) {
         super(ast, type)
-        this.names = new List<string>()
-        this.exprs = new List<SemaExpr>()
+        this.names = new unique List<string>()
+        this.exprs = new unique List<SemaExpr>()
     }
 
     public List<string> getNames() {

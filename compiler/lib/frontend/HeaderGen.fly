@@ -526,7 +526,7 @@ public class HeaderGen {
             const string lf, const DiagnosticsEngine diags) {
         string acc = body
         List<ASTNode> nodes = m.getNodes()
-        List<string> taken = new List<string>()
+        List<string> taken = new unique List<string>()
         bool grew = true
         while grew {
             grew = false

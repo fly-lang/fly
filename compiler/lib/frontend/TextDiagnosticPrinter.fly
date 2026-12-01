@@ -19,7 +19,7 @@ public class TextDiagnosticPrinter : DiagnosticConsumer {
 
     public TextDiagnosticPrinter() {
         super()
-        this.td = new TextDiagnostic()
+        this.td = new unique TextDiagnostic()
         this.prefix = ""
         this.errors = 0
         this.warnings = 0

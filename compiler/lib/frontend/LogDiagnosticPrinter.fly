@@ -23,11 +23,11 @@ public class LogDiagnosticPrinter : DiagnosticConsumer {
 
     public LogDiagnosticPrinter() {
         super()
-        this.levels = new List<string>()
-        this.files = new List<string>()
-        this.lines = new List<string>()
-        this.cols = new List<string>()
-        this.messages = new List<string>()
+        this.levels = new unique List<string>()
+        this.files = new unique List<string>()
+        this.lines = new unique List<string>()
+        this.cols = new unique List<string>()
+        this.messages = new unique List<string>()
     }
 
     public void handleDiagnostic(const Diagnostic diag) {

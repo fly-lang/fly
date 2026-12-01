@@ -17,8 +17,8 @@ public class SemaBlockStmt : SemaStmt {
 
     public SemaBlockStmt(const ASTStmt ast) {
         super(SemaKind.STMT_BLOCK, ast)
-        this.content = new List<SemaStmt>()
-        this.allocs = new List<SemaLocalVar>()
+        this.content = new unique List<SemaStmt>()
+        this.allocs = new unique List<SemaLocalVar>()
     }
 
     public void addContent(const SemaStmt stmt) {

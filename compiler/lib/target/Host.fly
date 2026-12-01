@@ -41,5 +41,7 @@ public Arch hostArch() {
         return Arch.UNKNOWN
     }
     Triple tr = tripleParse(t)
-    return tr.getArch()
+    Arch a = tr.getArch()
+    delete tr
+    return a
 }

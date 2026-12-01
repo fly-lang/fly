@@ -40,6 +40,7 @@ public class ParserClass {
         // generic type parameters: `class Box<T, U : Bound>`
         List<ASTType> typeParams = new List<ASTType>()
         if p.curIsPunct("<") {
+            delete typeParams
             typeParams = p.parseTypeParams()
         }
         // bases: ': Base (, Base)*'

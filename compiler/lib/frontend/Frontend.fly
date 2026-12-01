@@ -48,12 +48,20 @@ public class Frontend {
     bool suiteEntry       // the build of one suite file on its own (FrontendOptions.getSuiteEntry)
     List<string> defaultNsKeys   // the directories of the default namespace, as fileKeys (empty = all)
     bool walkFailed       // a directory or an entry of a walk could not be read (reportUnreadable)
+    List<Pool> pools      // the pools of the files this compile parsed and no cache keeps
+    TextDiagnosticPrinter printer    // the Sema diagnostics on stderr
+    TargetInfo target                // the target of this compile (targetInfoCreate), deleted by free()
+    ChainedDiagnosticConsumer chain  // --log-file: the printer and the log, both told every diagnostic
 
     public Frontend(const CompilerInstance ci) {
         this.ci = ci
         this.suiteEntry = false
-        this.defaultNsKeys = new List<string>()
+        this.defaultNsKeys = new unique List<string>()
         this.walkFailed = false
+        this.pools = new unique List<Pool>()
+        this.printer = null
+        this.target = null
+        this.chain = null
         this.outputFile = ""
         this.logger = null
         this.statInputFiles = 0
@@ -145,9 +153,10 @@ public class Frontend {
     public int execute(const string objPath, const bool noOutput) {
         FrontendOptions wfo = this.ci.getFrontendOptions()
         if str.isEmpty(wfo.getLogFile()) == false {
-            this.logger = new LogDiagnosticPrinter()
+            this.logger = new unique LogDiagnosticPrinter()
         }
         int rc = this.executeImpl(objPath, noOutput)
+        this.releasePools()
         this.flushLog(wfo)
         if wfo.getShowStats() {
             this.printStats()
@@ -156,6 +165,36 @@ public class Frontend {
             this.writeStatsFile(wfo.getStatsFile())
         }
         return rc
+    }
+
+    public void free() {
+        if this.target != null {
+            delete this.target
+        }
+        if this.entryDefs != null {
+            delete this.entryDefs
+        }
+    }
+
+    // keepPool — the pool of a module this compile parsed (basic/Pool.fly): it goes
+    // when the compile ends, unless a module cache took the module.
+    public void keepPool(const ASTModule m) {
+        Pool p = m.getPool()
+        if p != null {
+            this.pools.add(p)
+        }
+    }
+
+    // releasePools — the compile is over: drop the modules it parsed, with every
+    // node, token and location of theirs (fly-lang/fly#238).
+    public void releasePools() {
+        int i = (int)this.pools.size() - 1
+        while i >= 0 {
+            Pool p = this.pools.get(i)
+            delete p
+            i = i - 1
+        }
+        this.pools.clear()
     }
 
     // printStats — the --print-stats block, on stderr: a title line, then the
@@ -203,7 +242,11 @@ public class Frontend {
         string src = sm.getBufferData()
 
         // 0) select target — fail fast on an unsupported arch.
-        TargetInfo ti = targetInfoCreate(topts)
+        if this.target != null {
+            delete this.target
+        }
+        this.target = targetInfoCreate(topts)
+        TargetInfo ti = this.target
         if ti.isValid() == false {
             io.printErrLn(str.concat("error: unsupported target: ", topts.getTriple()))
             return 1
@@ -213,11 +256,12 @@ public class Frontend {
         // several source files into one object; a plain compile has a single input. When
         // no input-file list is set (in-process callers), fall back to the CI's one buffer.
         this.trace("parsing")
-        List<ASTModule> entryMods = new List<ASTModule>()
+        List<ASTModule> entryMods = new unique List<ASTModule>()
         int inCount = fo.inputCount()
         if inCount <= 0 {
             Parser p = new unique Parser(src)
             ASTModule m = p.parseModule(name)
+            this.keepPool(m)
             if p.isSuccess() == false {
                 this.printDiags(p.getSink())
                 return 1
@@ -235,6 +279,7 @@ public class Frontend {
                 }
                 Parser pk = new unique Parser(isrc)
                 ASTModule mk = pk.parseModule(ipath)
+                this.keepPool(mk)
                 if pk.isSuccess() == false {
                     this.printDiags(pk.getSink())
                     return 1
@@ -248,18 +293,19 @@ public class Frontend {
         // 2) resolve — route Sema diagnostics through a TextDiagnosticPrinter so real
         // errors render carets (the CI's SourceManager supplies the source line).
         this.trace("resolving")
-        DiagnosticOptions opts = new DiagnosticOptions()
+        DiagnosticOptions opts = new unique DiagnosticOptions()
         opts.setIgnoreWarnings(fo.getNoWarnings())
         opts.setWarningsAsErrors(fo.getWarningsAsErrors())
         opts.setDisabledWarnings(fo.getDisabledWarnings())
-        TextDiagnosticPrinter printer = new TextDiagnosticPrinter()
+        this.printer = new unique TextDiagnosticPrinter()
         // --log-file: chain the stderr printer with the log collector so every
         // Sema diagnostic reaches both.
-        DiagnosticConsumer consumer = printer
+        DiagnosticConsumer consumer = this.printer
         if this.logger != null {
-            consumer = new ChainedDiagnosticConsumer(printer, this.logger)
+            this.chain = new unique ChainedDiagnosticConsumer(this.printer, this.logger)
+            consumer = this.chain
         }
-        DiagnosticsEngine diags = new DiagnosticsEngine(opts, consumer, sm)
+        DiagnosticsEngine diags = new unique DiagnosticsEngine(opts, consumer, sm)
         // Preload stdlib/package headers (.fly.h) so `import fly.os.io` etc. resolve
         // against the declarations in <exe>/../lib (auto-discovered into stdLibDir) and
         // any -L dir. Headers are added BEFORE the entry module; their namespaces get
@@ -271,7 +317,7 @@ public class Frontend {
         // in the lib dir must NOT be loaded: the source is the definition, and a header
         // declaring the same functions would collide (LLVM renames the definition to a
         // `.N` symbol, leaving the bare name undefined → unlinkable archive).
-        List<string> entryNs = new List<string>()
+        List<string> entryNs = new unique List<string>()
         int ens = 0
         while ens < entryMods.size() {
             ASTNameSpace ns0 = entryMods.get(ens).getNameSpace()
@@ -282,7 +328,7 @@ public class Frontend {
         }
 
         this.entryDefs = this.topLevelNames(entryMods)
-        List<ASTModule> mods = new List<ASTModule>()
+        List<ASTModule> mods = new unique List<ASTModule>()
         this.loadLibHeaders(fo, mods, entryNs)
         int emi = 0
         while emi < entryMods.size() {
@@ -327,7 +373,7 @@ public class Frontend {
         // resolution has run (return/field/param types are known). HeaderGen writes
         // them; the archive is built by the ci script over the object.
         if fo.getCreateHeader() {
-            List<string> hpaths = new List<string>()
+            List<string> hpaths = new unique List<string>()
             if this.headerPaths(entryMods, fo.getOutDir(), hpaths) == false {
                 return 1
             }
@@ -461,7 +507,7 @@ public class Frontend {
     // declaresAny — does header module `hm` declare a function or class named in
     // `names`?
     public bool declaresAny(const ASTModule hm, const List<string> names) {
-        List<ASTModule> one = new List<ASTModule>()
+        List<ASTModule> one = new unique List<ASTModule>()
         one.add(hm)
         List<string> decl = this.topLevelNames(one)
         int i = 0
@@ -548,11 +594,13 @@ public class Frontend {
                         // silently did nothing, and header diagnostics reported
                         // a name instead of a file.
                         ASTModule parsed = hp.parseModule(full)
+                        if hp.isSuccess() && this.modCache != null {
+                            this.modCache.store(full, parsed)
+                        } else {
+                            this.keepPool(parsed)
+                        }
                         if hp.isSuccess() {
                             hm = parsed
-                            if this.modCache != null {
-                                this.modCache.store(full, hm)
-                            }
                         }
                     }
                 }
@@ -600,7 +648,7 @@ public class Frontend {
     // suite is never pulled (declaresSuite) - every suite is a build of its own.
     public bool resolveSourceDeps(const FrontendOptions fo, List<ASTModule> mods) {
         this.suiteEntry = fo.getSuiteEntry()
-        this.defaultNsKeys = new List<string>()
+        this.defaultNsKeys = new unique List<string>()
         int dk = 0
         while dk < fo.defaultNsDirCount() {
             this.defaultNsKeys.add(str.concat(this.fileKey(fo.defaultNsDirAt(dk)), "/"))
@@ -612,14 +660,14 @@ public class Frontend {
         }
         // namespace → file map as parallel lists (source trees are small enough
         // that a linear scan beats hauling in a Map here)
-        List<string> mapNs = new List<string>()
-        List<string> mapPath = new List<string>()
+        List<string> mapNs = new unique List<string>()
+        List<string> mapPath = new unique List<string>()
         // files already parsed (entry + pulled), by path (fileKey): never twice.
         // By path, not by base name: `a/p.fly` and `b/p.fly` are two files
         // (fly-lang/fly#266).
-        List<string> known = new List<string>()
+        List<string> known = new unique List<string>()
         // namespaces provided by header modules: never pulled from source
-        List<string> headerNs = new List<string>()
+        List<string> headerNs = new unique List<string>()
         int mi = 0
         while mi < mods.size() {
             ASTModule mm = mods.get(mi)
@@ -639,7 +687,7 @@ public class Frontend {
 
         // BFS: consumed namespaces are remembered so each is pulled exactly once.
         bool scanned = false
-        List<string> doneNs = new List<string>()
+        List<string> doneNs = new unique List<string>()
         int bi = 0
         while bi < mods.size() {
             ASTModule cur = mods.get(bi)
@@ -820,12 +868,14 @@ public class Frontend {
                         }
                         Parser dp = new unique Parser(src)
                         dm = dp.parseModule(p)
+                        if dp.isSuccess() && this.modCache != null {
+                            this.modCache.store(p, dm)
+                        } else {
+                            this.keepPool(dm)
+                        }
                         if dp.isSuccess() == false {
                             this.printDiags(dp.getSink())
                             return false
-                        }
-                        if this.modCache != null {
-                            this.modCache.store(p, dm)
                         }
                     }
                     // a suite built on its own never reads another suite's file
@@ -1029,7 +1079,7 @@ public class Frontend {
     // header keeps `<name>.fly.h`. Two that still meet (one namespace, or none)
     // are an error: false, after the message.
     public bool headerPaths(const List<ASTModule> mods, const string outDir, List<string> res) {
-        List<string> plain = new List<string>()
+        List<string> plain = new unique List<string>()
         int i = 0
         while i < mods.size() {
             string stem = HeaderGen.stripFlySuffix(mods.get(i).getName())

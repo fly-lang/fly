@@ -1,5 +1,6 @@
 namespace fly.driver
 
+import fly.compiler.basic.Pooled
 import fly.compiler.manifest.*
 import fly.str
 import fly.targz
@@ -25,7 +26,7 @@ import fly.os.env
 // ─────────────────────────────────────────────────────────────────────────────
 
 // Result of a successful fetch.
-public class FetchResult {
+public class FetchResult : Pooled {
     string rev          // full 40-char commit hash
     string version      // semver from tag, else "0.0.0"
     string localPath    // cache entry directory
@@ -34,6 +35,7 @@ public class FetchResult {
     string errMsg
 
     public FetchResult() {
+        super()
         this.rev = ""
         this.version = "0.0.0"
         this.localPath = ""

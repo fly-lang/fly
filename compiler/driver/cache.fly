@@ -1,5 +1,6 @@
 namespace fly.driver
 
+import fly.compiler.basic.Pooled
 import fly.str
 import fly.os.env
 import fly.os.path
@@ -13,11 +14,12 @@ import fly.os.io
 // ─────────────────────────────────────────────────────────────────────────────
 
 // The host/owner/repo triple of a git URL (Fly has no tuples).
-public class UrlParts {
+public class UrlParts : Pooled {
     string host
     string owner
     string repo
     public UrlParts(const string h, const string o, const string r) {
+        super()
         this.host = h
         this.owner = o
         this.repo = r

@@ -16,7 +16,7 @@ public class SemaReturnStmt : SemaStmt {
     public SemaReturnStmt(const ASTStmt ast, const SemaExpr expr) {
         super(SemaKind.STMT_RETURN, ast)
         this.expr = expr
-        this.moves = new List<SemaExpr>()
+        this.moves = new unique List<SemaExpr>()
     }
 
     public SemaExpr getExpr() {

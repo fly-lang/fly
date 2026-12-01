@@ -178,17 +178,17 @@ public class Target {
         this.name = nm
         this.path = p
         this.lib = lb
-        this.srcDirs = new List<string>()
-        this.files = new List<string>()
+        this.srcDirs = new unique List<string>()
+        this.files = new unique List<string>()
         this.entry = ""
         this.os = ""
         this.artifact = ""
-        this.libDirs = new List<string>()
-        this.linkLibs = new List<string>()
-        this.flags = new List<string>()
+        this.libDirs = new unique List<string>()
+        this.linkLibs = new unique List<string>()
+        this.flags = new unique List<string>()
         this.dir = ""
-        this.copy = new List<string>()
-        this.rpaths = new List<string>()
+        this.copy = new unique List<string>()
+        this.rpaths = new unique List<string>()
     }
 
     public List<string> getSrcDirs() {
@@ -271,6 +271,13 @@ public class DepEntry {
         this.name = n
         this.dep = d
     }
+
+    // free — the dependency is the entry's own (fly-lang/fly#238).
+    public void free() {
+        if this.dep != null {
+            delete this.dep
+        }
+    }
     public string getName() {
         return this.name
     }
@@ -302,6 +309,13 @@ public class ProfileEntry {
     public ProfileEntry(const string n, const BuildProfile p) {
         this.name = n
         this.prof = p
+    }
+
+    // free — the profile is the entry's own (fly-lang/fly#238).
+    public void free() {
+        if this.prof != null {
+            delete this.prof
+        }
     }
     public string getName() {
         return this.name
@@ -338,13 +352,13 @@ public class Manifest {
         this.homepage = ""
         this.repository = ""
         this.defaultRegistry = ""
-        this.authors = new List<string>()
-        this.targets = new List<Target>()
-        this.deps = new List<DepEntry>()
-        this.devDeps = new List<DepEntry>()
-        this.repos = new List<StrEntry>()
-        this.profiles = new List<ProfileEntry>()
-        this.linkLibs = new List<string>()
+        this.authors = new unique List<string>()
+        this.targets = new unique List<Target>()
+        this.deps = new unique List<DepEntry>()
+        this.devDeps = new unique List<DepEntry>()
+        this.repos = new unique List<StrEntry>()
+        this.profiles = new unique List<ProfileEntry>()
+        this.linkLibs = new unique List<string>()
     }
 
     public string getName() {
@@ -524,34 +538,65 @@ public class Manifest {
         return null
     }
 
-    // removeDep — drop a dependency (and dev-dependency) by name.
+    // removeDep — drop a dependency (and dev-dependency) by name; the entries
+    // removed are deleted.
     public bool removeDep(const string name) {
+        bool found = Manifest.dropNamed(this.deps, name)
+        if Manifest.dropNamed(this.devDeps, name) {
+            found = true
+        }
+        return found
+    }
+
+    // dropNamed — remove and delete the entries of `xs` named `name`.
+    static bool dropNamed(const List<DepEntry> xs, const string name) {
         bool found = false
-        List<DepEntry> keep = new List<DepEntry>()
-        int i = 0
-        while i < this.deps.size() {
-            DepEntry e = this.deps.get(i)
+        int i = (int)xs.size() - 1
+        while i >= 0 {
+            DepEntry e = xs.get(i)
             if str.equals(e.getName(), name) {
                 found = true
-            } else {
-                keep.add(e)
+                xs.remove(i)
+                delete e
             }
+            i = i - 1
+        }
+        return found
+    }
+
+    // free — the targets, the dependencies, the registries and the profiles are
+    // the manifest's own (fly-lang/fly#238).
+    public void free() {
+        int i = 0
+        while i < this.targets.size() {
+            Target t = this.targets.get(i)
+            delete t
             i = i + 1
         }
-        this.deps = keep
-        List<DepEntry> keepDev = new List<DepEntry>()
-        int j = 0
-        while j < this.devDeps.size() {
-            DepEntry e = this.devDeps.get(j)
-            if str.equals(e.getName(), name) {
-                found = true
-            } else {
-                keepDev.add(e)
-            }
-            j = j + 1
+        i = 0
+        while i < this.deps.size() {
+            DepEntry d = this.deps.get(i)
+            delete d
+            i = i + 1
         }
-        this.devDeps = keepDev
-        return found
+        i = 0
+        while i < this.devDeps.size() {
+            DepEntry dd = this.devDeps.get(i)
+            delete dd
+            i = i + 1
+        }
+        i = 0
+        while i < this.repos.size() {
+            StrEntry r = this.repos.get(i)
+            delete r
+            i = i + 1
+        }
+        i = 0
+        while i < this.profiles.size() {
+            ProfileEntry p = this.profiles.get(i)
+            delete p
+            i = i + 1
+        }
     }
 
     // serialize — the Manifest.fly source: a class extending fly.meta.Manifest, read

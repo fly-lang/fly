@@ -1,5 +1,6 @@
 namespace fly.driver
 
+import fly.compiler.basic.Pooled
 import fly.data.List
 import fly.str
 import fly.os.fs
@@ -13,7 +14,7 @@ import fly.compiler.ast.*
 // AST). No TOML, one language, one parser. Machine-generated: "do not edit".
 // ─────────────────────────────────────────────────────────────────────────────
 
-public class LockedPackage {
+public class LockedPackage : Pooled {
     string name
     string version
     string source        // "git+<url>" | "registry+<name>"
@@ -23,13 +24,14 @@ public class LockedPackage {
     List<string> deps    // "name version" strings
 
     public LockedPackage() {
+        super()
         this.name = ""
         this.version = ""
         this.source = ""
         this.rev = ""
         this.tag = ""
         this.checksum = ""
-        this.deps = new List<string>()
+        this.deps = new unique List<string>()
     }
     public string getName() {
         return this.name
@@ -78,17 +80,18 @@ public class LockedPackage {
     }
 }
 
-public class Lockfile {
+public class Lockfile : Pooled {
     int formatVersion
     string flyVersion
     string tomlChecksum
     List<LockedPackage> packages
 
     public Lockfile() {
+        super()
         this.formatVersion = 1
         this.flyVersion = ""
         this.tomlChecksum = ""
-        this.packages = new List<LockedPackage>()
+        this.packages = new unique List<LockedPackage>()
     }
 
     public int getFormatVersion() {
@@ -211,6 +214,7 @@ public class FlyLockReader {
     public Lockfile read(const string src, int errOut) {
         Parser p = new unique Parser(src)
         ASTModule mod = p.parseModule("Lock")
+        p.keepTree(mod)
         if p.isSuccess() == false {
             errOut = 210
             return new Lockfile()

@@ -32,11 +32,11 @@ public class SemaEnumType : SemaType {
         this.enumAst = enumAst
         this.module = module
         this.symbols = symbols
-        this.nodes = new List<SemaNode>()
-        this.superEnums = new List<SemaEnumType>()
+        this.nodes = new unique List<SemaNode>()
+        this.superEnums = new unique List<SemaEnumType>()
         this.visibility = SemaVisibilityKind.DEFAULT
         this.constantFlag = false
-        this.entries = new Map<string, SemaEnumEntry>()
+        this.entries = new unique Map<string, SemaEnumEntry>()
     }
 
     public SemaEnumType asEnum() {

@@ -356,7 +356,7 @@ public class ParserExpr {
         if p.curIsIdent() && p.nxtIsPunct("=") {
             return ParserExpr.parseStructLiteral(p, loc)
         }
-        List<ASTExpr> elems = new List<ASTExpr>()
+        List<ASTExpr> elems = new unique List<ASTExpr>()
         bool go = p.curIsPunct("}") == false && p.hadErr() == false
         while go {
             ASTExpr e = ParserExpr.parse(p)

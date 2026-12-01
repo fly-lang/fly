@@ -6,6 +6,7 @@ import fly.compiler.sema.SemaType
 import fly.compiler.sema.SemaExpr
 import fly.compiler.sema.SemaModule
 import fly.compiler.basic.SourceLocation
+import fly.compiler.basic.Pooled
 import fly.data.List
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -16,7 +17,7 @@ import fly.data.List
 // `getKind()` + the typed views kept here (getExprRef, getTypeRef, getParamTypes).
 // ─────────────────────────────────────────────────────────────────────────────
 
-public class Symbol {
+public class Symbol : Pooled {
 
     string name
     SymbolKind kind
@@ -31,6 +32,7 @@ public class Symbol {
     SemaModule privateTo        // a top-level `private` function or type: its file, else null
 
     public Symbol(const string name, const SymbolKind kind, const SemaNode ref) {
+        super()
         this.name = name
         this.kind = kind
         this.ref = ref

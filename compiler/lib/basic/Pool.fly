@@ -1,0 +1,119 @@
+namespace fly.compiler.basic
+
+import fly.data.List
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Pool — who deletes what the front end allocates (fly-lang/fly#238).
+//
+// The syntax trees, the Sema nodes, the symbols, the tokens and the source
+// locations refer to each other in every direction: a type is used by a
+// thousand expressions, a symbol sits in several tables, a Sema node points
+// back to its AST node. No one of them owns another. Each one joins, when it
+// is built, the pool that is active at that moment, and deleting the pool
+// deletes them all, the last built first; the references between them stay
+// plain.
+//
+//   • a Parser makes the pool of its file and hands it to the ASTModule it
+//     returns (ASTModule.getPool); whoever drops the module deletes that pool,
+//     which deletes the module too;
+//   • a SemaContext owns the pool of one Sema run: what the resolver and the
+//     code generator build, AST nodes included, joins it.
+//
+// Pools nest: activate() puts a pool on top of the active one, deactivate()
+// gives the place back. A Pooled object built with no active pool belongs to
+// nobody, as any plain `new` (a test that builds a node by hand).
+//
+// A pool deletes its members itself, so a Pooled object is never `new unique`
+// (nor deleted by hand) while a pool is active: it would be deleted twice.
+// ─────────────────────────────────────────────────────────────────────────────
+
+// Pooled — the base class of what the front end allocates in bulk. Its
+// constructor joins the active pool, so a subclass constructor must call its
+// base constructor (`super(...)`) down to this one.
+public class Pooled {
+
+    public Pooled() {
+        this.enroll()
+    }
+
+    // enroll — join the active pool, if one is active.
+    public void enroll() {
+        Pool p = PoolState.current
+        if p != null {
+            p.add(this)
+        }
+    }
+}
+
+// PoolState — the active pool, or null.
+public class PoolState {
+    static Pool current = null
+
+    public PoolState() {
+    }
+}
+
+public class Pool {
+
+    List<Pooled> items      // the members, in the order they were built
+    Pool prev               // the pool active before this one, while this one is
+    bool active
+
+    public Pool() {
+        this.items = new unique List<Pooled>()
+        this.prev = null
+        this.active = false
+    }
+
+    public void add(const Pooled x) {
+        this.items.add(x)
+    }
+
+    public int size() {
+        return (int)this.items.size()
+    }
+
+    // activate — make this pool the one new objects join.
+    public void activate() {
+        if this.active {
+            return
+        }
+        this.prev = PoolState.current
+        PoolState.current = this
+        this.active = true
+    }
+
+    // deactivate — leave the chain of active pools. On top, the place goes back
+    // to the pool active before; below another pool (a SemaContext a language
+    // server keeps across requests, deleted after the next one was built), the
+    // pool above takes this one's predecessor.
+    public void deactivate() {
+        if this.active == false {
+            return
+        }
+        if PoolState.current == this {
+            PoolState.current = this.prev
+        } else {
+            Pool p = PoolState.current
+            while p != null && p.prev != this {
+                p = p.prev
+            }
+            if p != null {
+                p.prev = this.prev
+            }
+        }
+        this.prev = null
+        this.active = false
+    }
+
+    // free — delete every member, the last built first.
+    public void free() {
+        this.deactivate()
+        int i = (int)this.items.size() - 1
+        while i >= 0 {
+            Pooled x = this.items.get(i)
+            delete x
+            i = i - 1
+        }
+    }
+}

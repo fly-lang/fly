@@ -24,8 +24,8 @@ public class ASTLoopStmt : ASTStmt {
         super(loc, ASTStmtKind.STMT_LOOP)
         this.verifyConditionAtEnd = false
         this.endlessCond = false
-        this.init = new List<ASTStmt>()
-        this.post = new List<ASTStmt>()
+        this.init = new unique List<ASTStmt>()
+        this.post = new unique List<ASTStmt>()
     }
 
     public bool hasVerifyConditionAtEnd() {

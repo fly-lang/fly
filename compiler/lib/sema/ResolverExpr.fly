@@ -530,7 +530,9 @@ public class ResolverExpr {
                 tsym = r.suitePrivateType(pid.getName(), null)
             }
         } else {
-            tsym = ResolverType.pathType(r, ResolverCall.flattenNsPath(parent))
+            List<string> fpath = ResolverCall.flattenNsPath(parent)
+            r.keepStrings(fpath)
+            tsym = ResolverType.pathType(r, fpath)
         }
         if tsym != null {
             if ResolverExpr.typeMember(r, node, tsym.getTypeRef()) {
@@ -775,7 +777,7 @@ public class ResolverExpr {
             }
         }
         List<ASTExpr> asts = node.getValues()
-        List<SemaExpr> vals = new List<SemaExpr>()
+        List<SemaExpr> vals = new unique List<SemaExpr>()
         SemaType elemT = expectedEl
         int i = 0
         while i < asts.size() {

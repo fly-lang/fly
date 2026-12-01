@@ -35,8 +35,8 @@ public class FileTags {
     public static void assign(const List<ASTModule> mods) {
         // what each source file would collide on: its namespace as the symbols
         // spell it, and its base-name tag
-        List<string> groups = new List<string>()
-        List<string> keys = new List<string>()
+        List<string> groups = new unique List<string>()
+        List<string> keys = new unique List<string>()
         int i = 0
         while i < mods.size() {
             ASTModule m = mods.get(i)
@@ -55,7 +55,7 @@ public class FileTags {
         i = 0
         while i < mods.size() {
             if str.isEmpty(groups.get(i)) == false {
-                List<int> same = new List<int>()
+                List<int> same = new unique List<int>()
                 int j = 0
                 while j < mods.size() {
                     if str.equals(groups.get(j), groups.get(i)) {

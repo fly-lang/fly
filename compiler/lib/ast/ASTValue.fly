@@ -121,14 +121,20 @@ public class ASTArrayValue : ASTValue {
 
     public ASTArrayValue(const SourceLocation loc) {
         super(ASTValueKind.VAL_ARRAY, loc)
-        this.values = new List<ASTExpr>()
+        this.values = new unique List<ASTExpr>()
     }
 
     public List<ASTExpr> getValues() {
         return this.values
     }
+    // setValues — copies the elements: the list is the literal's own.
     public void setValues(const List<ASTExpr> v) {
-        this.values = v
+        this.values.clear()
+        int i = 0
+        while i < v.size() {
+            this.values.add(v.get(i))
+            i = i + 1
+        }
     }
     public ASTArrayValue asArrayValue() {
         return this
@@ -150,9 +156,9 @@ public class ASTStructValue : ASTValue {
 
     public ASTStructValue(const SourceLocation loc) {
         super(ASTValueKind.VAL_STRUCT, loc)
-        this.names = new List<string>()
-        this.exprs = new List<ASTExpr>()
-        this.nameLocs = new List<SourceLocation>()
+        this.names = new unique List<string>()
+        this.exprs = new unique List<ASTExpr>()
+        this.nameLocs = new unique List<SourceLocation>()
     }
 
     public List<string> getNames() {

@@ -1,5 +1,6 @@
 namespace fly.compiler.sema
 
+import fly.compiler.basic.Pooled
 import fly.compiler.sema.*
 import fly.compiler.ast.*
 import fly.math
@@ -30,7 +31,8 @@ public enum SemaConstKind {
 // SemaConstValue — one folded value. An integer keeps its 64-bit pattern
 // (a ulong literal above the long range included); a float keeps its literal
 // text, which LLVM rounds exactly as it does for the literal in code.
-public class SemaConstValue {
+// A folded value joins the active pool (basic/Pool.fly, fly-lang/fly#238).
+public class SemaConstValue : Pooled {
 
     SemaConstKind kind
     long intValue
@@ -39,6 +41,7 @@ public class SemaConstValue {
     bool literal
 
     public SemaConstValue(const SemaConstKind kind) {
+        super()
         this.kind = kind
         this.intValue = 0
         this.boolValue = false

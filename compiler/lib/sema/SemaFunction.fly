@@ -26,8 +26,8 @@ public class SemaFunction : SemaFunctionBase {
     public SemaFunction(const ASTFunction funcAst, const SymbolTable scope) {
         super(funcAst, SemaKind.FUNCTION, scope)
         this.visibility = SemaVisibilityKind.DEFAULT
-        this.typeParams = new List<SemaTypeParam>()
-        this.specializations = new Map<string, SemaFunction>()
+        this.typeParams = new unique List<SemaTypeParam>()
+        this.specializations = new unique Map<string, SemaFunction>()
         this.mangledName = ""
     }
 

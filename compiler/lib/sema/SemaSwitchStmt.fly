@@ -18,7 +18,7 @@ public class SemaSwitchStmt : SemaStmt {
     public SemaSwitchStmt(const ASTStmt ast, const SemaExpr expr) {
         super(SemaKind.STMT_SWITCH, ast)
         this.expr = expr
-        this.cases = new List<SemaRuleStmt>()
+        this.cases = new unique List<SemaRuleStmt>()
     }
 
     public SemaExpr getExpr() {

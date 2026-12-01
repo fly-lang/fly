@@ -1,15 +1,18 @@
 namespace fly.compiler.ast
 
 import fly.compiler.basic.SourceLocation
+import fly.compiler.basic.Pooled
 import fly.compiler.ast.ASTKind
 import fly.str as s   // aliased: this class defines a str() method
 
-public class ASTBase {
+// A node joins the active pool when it is built (basic/Pool.fly, fly-lang/fly#238).
+public class ASTBase : Pooled {
 
     ASTKind kind
     SourceLocation loc
 
     public ASTBase(const ASTKind kind, const SourceLocation loc) {
+        super()
         this.kind = kind
         this.loc = loc
     }
