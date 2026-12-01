@@ -1,6 +1,6 @@
 namespace probe.shapes
 
-// The library side of the probe (see ci/windows/test_abi.ps1): a public class
+// The library side of the probe (see compiler/test/probes/LibProbeSuite.fly): a public class
 // whose fields, signatures and bases name types of the library that are not
 // public - without a modifier (their namespace) or `private` (their file). The
 // header has to declare them, or no program can read it (fly-lang/fly#295:

@@ -145,7 +145,10 @@ $perSuite = ($env:FLY_TEST_PER_SUITE -eq '1')
 # The source roots, one build each: a build discovers its suites under its
 # FIRST --src-dir only, and the driver's suites also read the compiler's
 # sources (fly-lang/fly#306). A root with no selected suite is skipped.
-$ROOTS = [ordered]@{ 'compiler' = @('--src-dir', 'compiler'); 'driver' = @('--src-dir', 'driver', '--src-dir', 'compiler') }
+$ROOTS = [ordered]@{
+    'compiler' = @('--src-dir', 'compiler/test', '--src-dir', 'compiler/lib')
+    'driver'   = @('--src-dir', 'driver/test', '--src-dir', 'driver/lib', '--src-dir', 'compiler/lib')
+}
 
 if (-not $perSuite) {
     $logs = @()

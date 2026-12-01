@@ -5,7 +5,7 @@ import fly.assert
 // B021 is FIXED: braced case bodies lower (nested-block adoption in the
 // Resolver; the 6xx cases pin it). From 0.15 no case falls into the next one
 // (it did up to 0.14, C-style: doc 9.4, B023/B024) and `case 3, 4:` lists
-// several values; an empty case is rejected (ci/sema_probes/reject/empty_case).
+// several values; an empty case is rejected (compiler/probes/sema/reject/empty_case).
 // STAGE=0 needs the re-cut seed (the pinned one cannot parse this switch form).
 //
 // Assert codes: 1xx dispatch, 2xx no fall-through, 3xx value lists,

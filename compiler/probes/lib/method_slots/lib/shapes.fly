@@ -1,6 +1,6 @@
 namespace probe.shapes
 
-// The library side of the probe (see ci/windows/test_abi.ps1): classes whose
+// The library side of the probe (see compiler/test/probes/LibProbeSuite.fly): classes whose
 // private, protected and no-modifier methods and constructors are declared
 // before, between and after the public ones. The program sees the header alone
 // and must reach, for every call, the method the source build reaches

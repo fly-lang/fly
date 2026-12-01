@@ -1,6 +1,6 @@
 namespace probe.api
 
-// The library side of the probe (see ci/windows/test_abi.ps1): pairs of
+// The library side of the probe (see compiler/test/probes/LibProbeSuite.fly): pairs of
 // overloads that differ only by WHICH type of one short name a parameter has.
 // The program sees the header alone, so it reaches each function only if the
 // symbol names the parameter's type in full (fly-lang/fly#288).

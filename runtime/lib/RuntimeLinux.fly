@@ -872,6 +872,22 @@ public void proc_exec(const pointer path, const pointer argv, int out) {
 // O_WRONLY|O_CREAT|O_TRUNC is 1|64|512 = 577 on Linux; the BSD values differ, so
 // this constant is per-backend (see RuntimeMacos.fly).
 public void proc_exec_redirect(const pointer path, const pointer argv, const pointer outPath, int out) {
+    posixExecRedirect(path, argv, outPath, 0, out)
+}
+
+// proc_exec_redirect2 — proc_exec_redirect with the child's STDERR redirected
+// too, to errPath (created/truncated), so a caller can tell the two streams
+// apart (fly-lang/fly#305: the compiler's diagnostics and a program's run-time
+// errors go to stderr). Same results as proc_exec_redirect.
+public void proc_exec_redirect2(const pointer path, const pointer argv, const pointer outPath, const pointer errPath,
+        int out) {
+    posixExecRedirect(path, argv, outPath, errPath, out)
+}
+
+// posixExecRedirect — both: STDOUT to outPath, STDERR to errPath, or inherited
+// when errPath is 0.
+private void posixExecRedirect(const pointer path, const pointer argv, const pointer outPath, const pointer errPath,
+        int out) {
     int pid = 0
     fly.runtime.fork(pid)
     if pid < 0 {
@@ -888,6 +904,17 @@ public void proc_exec_redirect(const pointer path, const pointer argv, const poi
         fly.runtime.dup2(fd, 1, d)
         int cr = 0
         fly.runtime.close(fd, cr)
+        if errPath != 0 {
+            int fe = 0
+            fly.runtime.open(errPath, 577, 420, fe)
+            if fe < 0 {
+                fly.runtime._exit(127)
+            }
+            int d2 = 0
+            fly.runtime.dup2(fe, 2, d2)
+            int cr2 = 0
+            fly.runtime.close(fe, cr2)
+        }
         int rc = 0
         fly.runtime.execv(path, argv, rc)   // returns only on failure
         fly.runtime._exit(127)

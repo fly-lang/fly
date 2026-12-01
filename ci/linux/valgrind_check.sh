@@ -70,8 +70,8 @@ for suite in $SUITES; do
     # (e.g. ManifestSuite exists in both driver/test and std/test). A driver
     # suite also reads the compiler's sources.
     case "$suite" in
-        compiler/*) SRCROOT=(--src-dir compiler) ;;
-        driver/*)   SRCROOT=(--src-dir driver --src-dir compiler) ;;
+        compiler/*) SRCROOT=(--src-dir compiler/test --src-dir compiler/lib) ;;
+        driver/*)   SRCROOT=(--src-dir driver/test --src-dir driver/lib --src-dir compiler/lib) ;;
         std/*)      SRCROOT=(--src-dir std) ;;
         runtime/*)  SRCROOT=(--src-dir runtime/test) ;;
         *)          SRCROOT=(--src-dir "$(dirname "$suite")") ;;

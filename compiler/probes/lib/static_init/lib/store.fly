@@ -2,7 +2,7 @@ namespace probe.sinit.store
 
 import fly.str
 
-// The archive side of the probe (fly-lang/fly#256, see ci/windows/test_abi.ps1):
+// The archive side of the probe (fly-lang/fly#256, see compiler/test/probes/LibProbeSuite.fly):
 // a class whose static initializers are not constants. They run in this
 // library, on the first use of such a field, whoever uses it first: code of the
 // library or a program that sees the class through its header, where the field

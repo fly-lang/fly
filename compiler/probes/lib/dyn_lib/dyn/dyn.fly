@@ -2,7 +2,7 @@ namespace probe.dyn
 
 import fly.str
 
-// The library side of the probe (see ci/windows/test_abi.ps1): this directory is
+// The library side of the probe (see compiler/test/probes/LibProbeSuite.fly): this directory is
 // named dyn/, so it is built with --lib-dyn into a dynamic library and its
 // header, and the program links it through -L (fly-lang/fly#289: the header
 // resolved the import and the library was never given to the linker).

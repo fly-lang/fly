@@ -133,6 +133,62 @@ suite OsProcSuite {
         }
     }
 
+    // ── execCaptureAll ───────────────────────────────────────────────────────
+    //
+    // stdout and stderr each into its own file (fly-lang/fly#305): the probe
+    // suites read a compiler's diagnostics and a program's run-time errors,
+    // which go to stderr. The subject writes one line to each stream, through
+    // the platform's shell (a test-only dependency, as echo above).
+    void execCaptureAllTest() {
+        case "stdout and stderr land in their own files": {
+            string outp = "fly_proc_all1.out"
+            string errp = "fly_proc_all1.err"
+            fs.del(outp)
+            fs.del(errp)
+            pointer h = proc.argsNew()
+            string prog = "/bin/sh"
+            if str.equals(env.osname(), "windows") {
+                prog = "cmd.exe"
+                proc.argsAdd(h, "/c")
+                proc.argsAdd(h, "echo toout& echo toerr 1>&2")
+            } else {
+                proc.argsAdd(h, "-c")
+                proc.argsAdd(h, "echo toout; echo toerr 1>&2")
+            }
+            int rc = proc.execCaptureAll(prog, h, outp, errp)
+            proc.argsFree(h)
+            assert.assertEqI(rc, 0, 511)
+            string o = fs.readStr(outp)
+            string e = fs.readStr(errp)
+            assert.assertTrue(str.contains(o, "toout"), 512)
+            assert.assertFalse(str.contains(o, "toerr"), 513)
+            assert.assertTrue(str.contains(e, "toerr"), 514)
+            assert.assertFalse(str.contains(e, "toout"), 515)
+            fs.del(outp)
+            fs.del(errp)
+        }
+        case "the exit code comes back with both streams captured": {
+            string outp = "fly_proc_all2.out"
+            string errp = "fly_proc_all2.err"
+            pointer h = proc.argsNew()
+            string prog = "/bin/sh"
+            if str.equals(env.osname(), "windows") {
+                prog = "cmd.exe"
+                proc.argsAdd(h, "/c")
+                proc.argsAdd(h, "exit 5")
+            } else {
+                proc.argsAdd(h, "-c")
+                proc.argsAdd(h, "exit 5")
+            }
+            int rc = proc.execCaptureAll(prog, h, outp, errp)
+            proc.argsFree(h)
+            assert.assertEqI(rc, 5, 516)
+            assert.assertTrue(fs.exists(errp), 517)
+            fs.del(outp)
+            fs.del(errp)
+        }
+    }
+
     // ── argsNew / argsAdd / argsFree ─────────────────────────────────────────
     void argListTest() {
         case "argsNew returns a handle with an empty list": {

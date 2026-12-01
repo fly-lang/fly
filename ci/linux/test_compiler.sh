@@ -129,8 +129,8 @@ fi
 # sources (fly-lang/fly#306). A root with no selected suite is skipped.
 src_args() {
     case "$1" in
-        driver) echo "--src-dir driver --src-dir compiler" ;;
-        *)      echo "--src-dir compiler" ;;
+        driver) echo "--src-dir driver/test --src-dir driver/lib --src-dir compiler/lib" ;;
+        *)      echo "--src-dir compiler/test --src-dir compiler/lib" ;;
     esac
 }
 

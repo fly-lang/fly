@@ -11,7 +11,7 @@ import fly.str
 // return, of a failed `new`, of a handle block) does not replace it: it is
 // attached to it, and the handle consumes both. Every release still runs.
 // What main reports (the codes, the `also:` lines, the exit code) is guarded by
-// the ci/heap_probes free_fail_* probes: a suite sees only `error`.
+// the compiler/probes/heap free_fail_* probes: a suite sees only `error`.
 //
 // Assert codes: 1xx delete, 2xx scope end, 3xx reassignment, 4xx loops,
 // 5xx failure in flight, 6xx the error's object, 7xx fields.

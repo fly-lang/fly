@@ -1,6 +1,6 @@
 namespace probe.shapes
 
-// The library side of the probe (see ci/windows/test_abi.ps1): a public class
+// The library side of the probe (see compiler/test/probes/LibProbeSuite.fly): a public class
 // whose members carry every modifier. The program sees the header alone, and
 // must be given - and refused - exactly what the source gives and refuses
 // (fly-lang/fly#292: the header wrote a member without its modifiers).

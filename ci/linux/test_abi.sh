@@ -26,9 +26,10 @@
 # (fly-lang/fly#292: a header wrote a member without its modifiers). A suite/
 # directory is built with --test against them and its cases must pass.
 #
-# ci/lib_probes/<name>/  both sides by the compiler under test: the names. The
-#   program must find, through the header alone, each function the library
-#   defines (two overloads on two classes of one short name, fly-lang/fly#288).
+# The probes whose two sides are built by the compiler under test
+# (compiler/probes/lib) are cases of compiler/test/probes/LibProbeSuite.fly
+# (fly-lang/fly#305), run with the compiler's suites. What stays here is the side
+# only a script can build: a library compiled by the seed.
 #
 # ci/abi_probes/<name>/  lib/ by .fly/bootstrap/stage0 (the seed, the previous release):
 #   the calling convention across releases. SUSPENDED on this series
@@ -69,7 +70,7 @@ mkdir -p "$OUT"
 failed=0
 passed=0
 skipped=0
-for probe in ci/lib_probes/*/ ci/abi_probes/*/; do
+for probe in ci/abi_probes/*/; do
     [ -d "$probe" ] || continue
     base="$(basename "$probe")"
     case "$probe" in
@@ -190,7 +191,7 @@ for probe in ci/lib_probes/*/ ci/abi_probes/*/; do
     passed=$((passed + 1))
 done
 
-if [ "$passed" -eq 0 ] && [ "$failed" -eq 0 ]; then echo 'error: no probe ran (ci/lib_probes, ci/abi_probes)'; exit 1; fi
+if [ "$passed" -eq 0 ] && [ "$failed" -eq 0 ] && [ "$skipped" -eq 0 ]; then echo 'error: no probe under ci/abi_probes'; exit 1; fi
 if [ "$failed" -gt 0 ]; then echo "test_abi: $failed probe(s) failed"; exit 1; fi
 echo "test_abi: all checks passed ($passed probe(s), $skipped suspended)"
 exit 0

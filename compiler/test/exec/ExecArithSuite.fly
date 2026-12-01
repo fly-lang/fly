@@ -77,7 +77,7 @@ suite ExecArithSuite {
         }
     }
 
-    // From 0.15 `+ - *` stop on overflow (ci/trap_probes/int_overflow): wrapping is
+    // From 0.15 `+ - *` stop on overflow (compiler/probes/traps/int_overflow): wrapping is
     // asked for explicitly, with the fly.math wrap functions.
     void overflowWrapTest() {
         case "math.wrapAdd: int max plus one wraps to int min": {

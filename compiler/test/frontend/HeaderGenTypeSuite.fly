@@ -174,7 +174,7 @@ suite HeaderGenTypeSuite {
         // private names); `= 0` marks the field, so code creating the type calls
         // the archive's fieldinit routine. A static field with a constant is not
         // marked; one whose initializer is not a constant is, once the resolver
-        // has said so (fly-lang/fly#256, ci/lib_probes/static_init).
+        // has said so (fly-lang/fly#256, compiler/probes/lib/static_init).
         case "a field initializer is marked, not copied": {
             string src = "namespace hg.init\n\nint hidden() {\n    return 4\n}\n\npublic class Box {\n"
             src = str.concat(src, "    int v = hidden()\n    int w\n    static int n = 3\n}\n")

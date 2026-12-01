@@ -56,7 +56,7 @@ suite ExecPrecedenceSuite {
     }
 
     // From 0.15 two DIFFERENT operators of the one-level group need parentheses
-    // (the unparenthesized forms are rejected: ci/sema_probes/reject/mixed_*);
+    // (the unparenthesized forms are rejected: compiler/probes/sema/reject/mixed_*);
     // the same operator still chains left to right.
     void bitwiseOneLevelTest() {
         case "the same operator chains left to right": {

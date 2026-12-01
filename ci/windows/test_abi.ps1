@@ -25,9 +25,10 @@
 # (fly-lang/fly#292: a header wrote a member without its modifiers). A suite/
 # directory is built with --test against them and its cases must pass.
 #
-# ci/lib_probes/<name>/  both sides by the compiler under test: the names. The
-#   program must find, through the header alone, each function the library
-#   defines (two overloads on two classes of one short name, fly-lang/fly#288).
+# The probes whose two sides are built by the compiler under test
+# (compiler/probes/lib) are cases of compiler/test/probes/LibProbeSuite.fly
+# (fly-lang/fly#305), run with the compiler's suites. What stays here is the side
+# only a script can build: a library compiled by the seed.
 #
 # ci/abi_probes/<name>/  lib/ by .fly\bootstrap\stage0 (the seed, the previous release):
 #   the calling convention across releases. SUSPENDED on this series
@@ -78,8 +79,7 @@ New-Item -ItemType Directory -Force $OUT | Out-Null
 $failed = 0
 $passed = 0
 $skipped = 0
-$probes = @(Get-ChildItem 'ci/lib_probes' -Directory -ErrorAction SilentlyContinue | Sort-Object Name) +
-          @(Get-ChildItem 'ci/abi_probes' -Directory -ErrorAction SilentlyContinue | Sort-Object Name)
+$probes = @(Get-ChildItem 'ci/abi_probes' -Directory -ErrorAction SilentlyContinue | Sort-Object Name)
 foreach ($probe in $probes) {
     $seedSide = ($probe.Parent.Name -eq 'abi_probes')
     $name = if ($seedSide) { "seed/$($probe.Name)" } else { "lib/$($probe.Name)" }
@@ -206,7 +206,7 @@ foreach ($probe in $probes) {
     $passed++
 }
 
-if ($passed -eq 0 -and $failed -eq 0) { Write-Host 'error: no probe ran (ci/lib_probes, ci/abi_probes)'; exit 1 }
+if ($passed -eq 0 -and $failed -eq 0 -and $skipped -eq 0) { Write-Host 'error: no probe under ci/abi_probes'; exit 1 }
 if ($failed -gt 0) { Write-Host "test_abi: $failed probe(s) failed"; exit 1 }
 Write-Host "test_abi: all checks passed ($passed probe(s), $skipped suspended)"
 exit 0

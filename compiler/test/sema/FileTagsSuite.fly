@@ -12,7 +12,7 @@ import fly.str
 // file with no namespace declares) names ONE file (fly-lang/fly#280): the base
 // name while it is enough, the path that tells the files apart when two source
 // files of a namespace share it. The end-to-end proof is the accept probes
-// ci/sema_probes/accept/private_same_file_name[_default]; here the tags
+// compiler/probes/sema/accept/private_same_file_name[_default]; here the tags
 // themselves are pinned, since a symbol name is part of what a build emits.
 
 // parsed — a module of one function, named as the file `file`; `ns` is its

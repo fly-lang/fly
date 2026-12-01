@@ -1,0 +1,135 @@
+namespace fly.compiler.test.probes
+
+import fly.os.fs
+import fly.os.path
+import fly.str
+import fly.assert
+import fly.data.List
+
+// ─────────────────────────────────────────────────────────────────────────────
+// HeapProbeSuite — the object heap's report at the end of main
+// (compiler/probes/heap; it was ci/windows/test_heap.ps1 and
+// ci/linux/test_heap.sh, fly-lang/fly#235, fly-lang/fly#305).
+//
+// Every class object lives in the runtime's object heap, which knows the live
+// ones: at the end of main the program reports on stderr the objects it never
+// deleted, by class, then releases them. The report is the program's own
+// output after its last statement, which no suite case can see. Each probe is
+// one property in miniature:
+//   main.fly     the program;
+//   expect.txt   line 1: the exit code it must end with;
+//   stderr.txt   what stderr must be, exactly (absent: nothing at all);
+//   stdout.txt   what stdout must be, exactly (absent: nothing at all);
+//   suite.txt    optional: line 1 names a suite in the probe's sources (`*`:
+//                all of them, in one program); the probe is then built and run
+//                by `fly --suite=<name>` (`fly --suite`) instead of as a
+//                program with a main (its output: the case results on stdout,
+//                the per-case leak warnings on stderr).
+// Line endings are ignored.
+// ─────────────────────────────────────────────────────────────────────────────
+
+// heapProbes — every heap probe ends with its exit code and exactly its
+// stdout and stderr. Returns the probes that failed ("" when none).
+string heapProbes() {
+    begin()
+    string fly = flyUnderTest()
+    string root = probeRoot("heap")
+    List<string> names = entryNames(root, true)
+    string failed = ""
+    int i = 0
+    while i < names.size() {
+        string name = names.get(i)
+        string src = path.join(root, name)
+        List<string> want = fileLines(path.join(src, "expect.txt"))
+        int perr = 0
+        int wantCode = exitCode(str.toInt(str.trim(want.get(0)), perr))
+        delete want
+        string wantErr = norm(readText(path.join(src, "stderr.txt")))
+        string wantOut = norm(readText(path.join(src, "stdout.txt")))
+
+        string dir = freshOut("heap", name)
+        int code = 0
+        string out = ""
+        string err = ""
+        bool built = true
+        string suiteFile = path.join(src, "suite.txt")
+        if fs.exists(suiteFile) {
+            List<string> sl = fileLines(suiteFile)
+            string suiteName = str.trim(sl.get(0))
+            delete sl
+            List<string> args = new List<string>()
+            addTarget(args)
+            if str.equals(suiteName, "*") {
+                args.add("--suite")
+                args.add("-o")
+                args.add(name)
+            } else {
+                args.add(str.concat("--suite=", suiteName))
+            }
+            args.add("--src-dir")
+            args.add(src)
+            args.add("--out-dir")
+            args.add(dir)
+            code, out, err = run(fly, args, dir, "run")
+            delete args
+        } else {
+            List<string> args = new List<string>()
+            addTarget(args)
+            args.add("--src-dir")
+            args.add(src)
+            args.add("-o")
+            args.add(exeName(name))
+            args.add("--out-dir")
+            args.add(dir)
+            code, out, err = run(fly, args, dir, "compile")
+            delete args
+            string exe = path.join(dir, exeName(name))
+            if code != 0 || fs.exists(exe) == false {
+                bad(name, "does not compile")
+                show(str.concat(out, err), 5)
+                failed = addFail(failed, name)
+                built = false
+            } else {
+                List<string> none = new List<string>()
+                code, out, err = run(exe, none, dir, "run")
+                delete none
+            }
+        }
+        if built {
+            string gotErr = norm(err)
+            string gotOut = norm(out)
+            if code != wantCode {
+                bad(name, str.concat(str.concat("exit ", str.convert(code)),
+                        str.concat(", expected ", str.convert(wantCode))))
+                show(str.concat(out, err), 5)
+                failed = addFail(failed, name)
+            } elsif str.equals(gotErr, wantErr) == false {
+                bad(name, "stderr differs; expected:")
+                show(wantErr, 10)
+                show("got:", 1)
+                show(gotErr, 10)
+                failed = addFail(failed, name)
+            } elsif str.equals(gotOut, wantOut) == false {
+                bad(name, "stdout differs; expected:")
+                show(wantOut, 10)
+                show("got:", 1)
+                show(gotOut, 10)
+                failed = addFail(failed, name)
+            } else {
+                ok(name)
+            }
+        }
+        i = i + 1
+    }
+    delete names
+    return failed
+}
+
+suite HeapProbeSuite {
+
+    void heapTest() {
+        case "every heap probe reports what it leaves, exactly": {
+            assert.assertStr(heapProbes(), "", 1)
+        }
+    }
+}

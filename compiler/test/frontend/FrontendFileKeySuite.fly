@@ -11,7 +11,7 @@ import fly.str
 // Source discovery identifies a file by its path, not by its base name
 // (fly-lang/fly#266): `a/p.fly` and `b/p.fly` are two files, while two spellings
 // of one path are one. The end-to-end proof is the accept probe
-// ci/sema_probes/accept/same_file_two_dirs; here the key itself is pinned, and
+// compiler/probes/sema/accept/same_file_two_dirs; here the key itself is pinned, and
 // the names of the headers a library writes for such files.
 
 // parsed — a module of one function in namespace `ns`, named as the file `file`.

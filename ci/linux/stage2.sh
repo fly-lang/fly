@@ -36,20 +36,16 @@ export STAGE=2
 # the tools, so it is verified here with them.
 # test_abi: the calling conventions of the compiler that ships must match the
 # seed's (a library and a program compiled by different releases link together).
-# test_sema: the compiler must still REJECT what the language forbids.
-# test_traps: a run-time error must stop the program with its diagnostic.
-# test_heap: the object heap reports, at the end of main, the objects a program
-# never deleted, and releases them (fly-lang/fly#235).
 # test_leaks: programs that free their temporaries stay under a memory ceiling.
+# What the compiler must refuse, the run-time traps, the object report and the
+# library boundary are the probe suites of compiler/test/probes (fly-lang/fly#305),
+# run by test_compiler with the compiler's suites.
 # test_fly_build: .fly/bootstrap/stage2 is a toolchain of its own (bare environment, no
 # option), and a project built with `fly build` reads its own manifest.
 ./ci/linux/test_lsp.sh
 ./ci/linux/test_registry.sh
 ./ci/linux/test_tools.sh
 ./ci/linux/test_abi.sh
-./ci/linux/test_sema.sh
-./ci/linux/test_traps.sh
-bash ./ci/linux/test_heap.sh
 ./ci/linux/test_leaks.sh
 ./ci/linux/test_dbg.sh
 bash ./ci/linux/test_fly_build.sh

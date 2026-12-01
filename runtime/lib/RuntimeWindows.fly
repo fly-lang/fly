@@ -1600,6 +1600,22 @@ public void proc_exec(const pointer path, const pointer argv, int out) {
 //   STARTUPINFOW (104 B): cb u32@0, dwFlags u32@60, hStdInput ptr@80,
 //                         hStdOutput ptr@88, hStdError ptr@96
 public void proc_exec_redirect(const pointer path, const pointer argv, const pointer outPath, int out) {
+    winExecRedirect(path, argv, outPath, 0, out)
+}
+
+// proc_exec_redirect2 — proc_exec_redirect with the child's STDERR redirected
+// too, to errPath (created/truncated), so a caller can tell the two streams
+// apart (fly-lang/fly#305: the compiler's diagnostics and a program's run-time
+// errors go to stderr). Same results as proc_exec_redirect.
+public void proc_exec_redirect2(const pointer path, const pointer argv, const pointer outPath, const pointer errPath,
+        int out) {
+    winExecRedirect(path, argv, outPath, errPath, out)
+}
+
+// winExecRedirect — both: STDOUT to outPath, STDERR to errPath, or inherited
+// when errPath is 0.
+private void winExecRedirect(const pointer path, const pointer argv, const pointer outPath, const pointer errPath,
+        int out) {
     // The command line first: one Windows does not take must not truncate outPath.
     pointer cmd = 0
     winCmdLine(path, argv, cmd)
@@ -1627,7 +1643,19 @@ public void proc_exec_redirect(const pointer path, const pointer argv, const poi
     pointer hIn = 0
     fly.runtime.GetStdHandle(0 - 10, hIn)              // STD_INPUT_HANDLE
     pointer hErr = 0
-    fly.runtime.GetStdHandle(0 - 12, hErr)             // STD_ERROR_HANDLE
+    if errPath == 0 {
+        fly.runtime.GetStdHandle(0 - 12, hErr)         // STD_ERROR_HANDLE
+    } else {
+        winCreateFile(errPath, 1073741824, sa, 2, hErr)
+        if hErr == 0 - 1 {
+            int che = 0
+            fly.runtime.CloseHandle(hOut, che)
+            fly.runtime.free(cmd)
+            fly.runtime.free(sa)
+            out = 0 - 1
+            return
+        }
+    }
 
     pointer si = 0
     fly.runtime.malloc(104, si)
@@ -1644,6 +1672,10 @@ public void proc_exec_redirect(const pointer path, const pointer argv, const poi
     fly.runtime.CreateProcessW(0, cmd, 0, 0, 1, 0, 0, 0, si, pi, ok)
     int chc = 0
     fly.runtime.CloseHandle(hOut, chc)                 // the child owns its copy
+    if errPath != 0 {
+        int che2 = 0
+        fly.runtime.CloseHandle(hErr, che2)
+    }
     if ok == 0 {
         fly.runtime.free(cmd)
         fly.runtime.free(sa)

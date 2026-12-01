@@ -263,7 +263,7 @@ suite StaticInitSuite {
     // ── objects ──────────────────────────────────────────────────────────────
     void objectTest() {
         // What a static field holds is not reported as not deleted, here or at
-        // the end of main (ci/heap_probes/static_held).
+        // the end of main (compiler/probes/heap/static_held).
         case "a static field keeps its object": {
             assert.assertEqI(SiOwner.kept.v, 11, 501)
             SiOwner.later = new SiBox(12)
