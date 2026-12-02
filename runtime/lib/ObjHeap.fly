@@ -1,9 +1,8 @@
 namespace fly.runtime
 
 // ─────────────────────────────────────────────────────────────────────────────
-// The object heap (fly-lang/fly#235) — where every class object lives: `new`,
-// `new unique` and `new shared` call obj_alloc, `delete` and the automatic
-// releases call obj_free. Shared by the three runtimes; each provides the four
+// The object heap (fly-lang/fly#235) — where every class object lives: `new`
+// calls obj_alloc, `delete` calls obj_free. Shared by the three runtimes; each provides the four
 // virtual-memory primitives vm_reserve / vm_commit / vm_decommit / vm_release.
 //
 // The heap knows every live object, so at the end of `main` the generated code
@@ -16,9 +15,8 @@ namespace fly.runtime
 // is cut into 64 KiB spans aligned on 64 KiB: the span of p is p & ~0xFFFF.
 // Span 0 is the control block. A small span serves ONE size class (16-byte steps
 // up to 128 B, then about 25% steps up to 2 KiB); a bigger object gets a run of
-// spans of its own. A small span starts with its header and three bitmaps, one
-// bit per slot: live, shared (the slot is a `new shared` block, its object 16
-// bytes in) and child (teardown: owned or held by another live object). Free
+// spans of its own. A small span starts with its header and two bitmaps, one
+// bit per slot: live and child (teardown: referred to by another live object). Free
 // slots are an intrusive list through their first 8 bytes; slots never used yet
 // are taken from a bump index, so a fresh span is not touched slot by slot.
 //
@@ -41,7 +39,7 @@ namespace fly.runtime
 //   0 kind (1 small, 2 large, 3 pooled small, 4 free large run)   4 class
 //   8 slot size   12 slot count   16 live   20 bump index   24 free list
 //   32 next   40 prev   48 in partial list   52 first slot offset
-//   56 span count   64 committed (pooled)   72 shared (large)   76 child (large)
+//   56 span count   64 committed (pooled)   76 child (large)
 //   84 bitmap bytes   96 object size (large)   128 bitmaps (small)
 // ─────────────────────────────────────────────────────────────────────────────
 
@@ -139,7 +137,7 @@ private void ohSetBit(const pointer bm, const int i, const bool on) {
     fly.llvm.ptrPokeLong(bm, off, w)
 }
 
-// ohClearSlot — slot `idx` of small span `s` leaves the live set: its three bits,
+// ohClearSlot — slot `idx` of small span `s` leaves the live set: its two bits,
 // the span's live count and the totals.
 private void ohClearSlot(const pointer s, const int idx) {
     int bmBytes = 0
@@ -147,7 +145,6 @@ private void ohClearSlot(const pointer s, const int idx) {
     pointer bm = s + 128
     ohSetBit(bm, idx, false)
     ohSetBit(bm + bmBytes, idx, false)
-    ohSetBit(bm + 2 * bmBytes, idx, false)
     int live = 0
     fly.llvm.ptrReadInt(s, 16, live)
     fly.llvm.ptrPokeInt(s, 16, live - 1)
@@ -210,11 +207,11 @@ private void ohInit() {
         // slots and bitmaps share the span: shrink the count until both fit
         int n = 65536 / size
         int bmBytes = ((n + 63) / 64) * 8
-        int first = (128 + 3 * bmBytes + 15) / 16 * 16
+        int first = (128 + 2 * bmBytes + 15) / 16 * 16
         while first + n * size > 65536 {
             n = n - 1
             bmBytes = ((n + 63) / 64) * 8
-            first = (128 + 3 * bmBytes + 15) / 16 * 16
+            first = (128 + 2 * bmBytes + 15) / 16 * 16
         }
         fly.llvm.ptrPokeInt(cb, 768 + 4 * c, size)
         fly.llvm.ptrPokeInt(cb, 896 + 4 * c, n)
@@ -416,7 +413,7 @@ private void ohPoolSpan(const pointer s) {
 
 // ohLarge — an object above 2 KiB: a run of spans of its own, the object 128
 // bytes in (a freed run of enough spans first).
-private void ohLarge(const ulong size, const int kind, pointer out) {
+private void ohLarge(const ulong size, pointer out) {
     out = 0
     pointer cb = ObjHeapState.base
     long need = (128 + (long)size + 65535) / 65536
@@ -470,7 +467,6 @@ private void ohLarge(const ulong size, const int kind, pointer out) {
     fly.llvm.ptrPokeInt(s, 0, 2)
     fly.llvm.ptrPokeInt(s, 16, 1)
     fly.llvm.ptrPokeLong(s, 56, count)
-    fly.llvm.ptrPokeInt(s, 72, kind)
     fly.llvm.ptrPokeLong(s, 96, (long)size)
     long n = 0
     fly.llvm.ptrReadLong(cb, 32, n)
@@ -481,10 +477,9 @@ private void ohLarge(const ulong size, const int kind, pointer out) {
     out = s + 128
 }
 
-// obj_alloc — `size` bytes for a class object; kind 1 = a `new shared` block
-// (16-byte count header, then the object). Not zeroed: the compiler clears the
-// object itself.
-public void obj_alloc(const ulong size, const int kind, pointer out) {
+// obj_alloc — `size` bytes for a class object. Not zeroed: the compiler clears
+// the object itself.
+public void obj_alloc(const ulong size, pointer out) {
     if ObjHeapState.state != 1 {
         if ObjHeapState.state == 0 {
             ohInit()
@@ -543,19 +538,13 @@ public void obj_alloc(const ulong size, const int kind, pointer out) {
                 p = s + first + bi * slotSize
                 fly.llvm.ptrPokeInt(s, 20, bi + 1)
             }
-            // live bit (and shared bit) of the slot
+            // live bit of the slot
             int woff = 128 + (idx >> 6) * 8
             long one = 1
             long m = one << (idx & 63)
             long w = 0
             fly.llvm.ptrReadLong(s, woff, w)
             fly.llvm.ptrPokeLong(s, woff, w | m)
-            if kind == 1 {
-                int bmBytes = 0
-                fly.llvm.ptrReadInt(s, 84, bmBytes)
-                fly.llvm.ptrReadLong(s, woff + bmBytes, w)
-                fly.llvm.ptrPokeLong(s, woff + bmBytes, w | m)
-            }
             int live = 0
             fly.llvm.ptrReadInt(s, 16, live)
             fly.llvm.ptrPokeInt(s, 16, live + 1)
@@ -567,7 +556,7 @@ public void obj_alloc(const ulong size, const int kind, pointer out) {
             fly.llvm.ptrPokeLong(cb, 40, t + slotSize)
         }
     } else {
-        ohLarge(size, kind, p)
+        ohLarge(size, p)
     }
     if locked {
         ohUnlock()
@@ -581,8 +570,8 @@ public void obj_alloc(const ulong size, const int kind, pointer out) {
 
 // ── release ──────────────────────────────────────────────────────────────────
 
-// ohSlot — the slot of small span `s` that `a` points at (its start, or 16 bytes
-// in for a shared block); -1 when `a` is not one.
+// ohSlot — the slot of small span `s` that `a` points at (its start); -1 when
+// `a` is not one.
 private void ohSlot(const pointer s, const long a, int out) {
     out = 0 - 1
     int first = 0
@@ -599,11 +588,8 @@ private void ohSlot(const pointer s, const long a, int out) {
     if idx >= bi {
         return
     }
-    long rest = off - idx * slotSize
-    if rest != 0 {
-        if rest != 16 {
-            return
-        }
+    if off - idx * slotSize != 0 {
+        return
     }
     out = (int)idx
 }
@@ -676,7 +662,7 @@ private void ohFreeLarge(const pointer s) {
     fly.llvm.ptrPokeLong(cb, 88, (long)s)
 }
 
-// obj_free — give an object (or a shared block) back. Outside the region it is
+// obj_free — give an object back. Outside the region it is
 // the system's: free(). A slot already free is ignored here: `delete` checks
 // with obj_check first and traps.
 public void obj_free(const pointer p) {
@@ -770,7 +756,7 @@ public void obj_check(const pointer p, int out) {
     }
     if kind == 2 {
         long off = a - (long)s
-        if off != 128 && off != 144 {
+        if off != 128 {
             out = 2
             return
         }
@@ -784,10 +770,10 @@ public void obj_check(const pointer p, int out) {
     out = dead
 }
 
-// obj_owned — 1 when `p` is a live plain object of the heap (not a shared block)
-// whose class was built by this compiler: what `handle` may delete as the
-// object of a consumed failure. 0 for anything else (a raw pointer, a shared
-// object, an object already deleted, a class of another vtable layout).
+// obj_owned — 1 when `p` is a live object of the heap whose class was built by
+// this compiler: what `handle` may delete as the object of a consumed failure.
+// 0 for anything else (a raw pointer, an object already deleted, a class of
+// another vtable layout).
 public void obj_owned(const pointer p, int out) {
     out = 0
     if p == 0 {
@@ -811,23 +797,15 @@ public void obj_owned(const pointer p, int out) {
     if kind == 1 {
         int idx = 0
         ohSlot(s, a, idx)
-        int bmBytes = 0
-        fly.llvm.ptrReadInt(s, 84, bmBytes)
-        bool shared = false
-        ohBit(s + 128 + bmBytes, idx, shared)
         int first = 0
         fly.llvm.ptrReadInt(s, 52, first)
         int slotSize = 0
         fly.llvm.ptrReadInt(s, 8, slotSize)
-        if shared || a != (long)s + first + idx * slotSize {
+        if a != (long)s + first + idx * slotSize {
             return
         }
-    } else {
-        int sh = 0
-        fly.llvm.ptrReadInt(s, 72, sh)
-        if sh == 1 || a != (long)s + 128 {
-            return
-        }
+    } elsif a != (long)s + 128 {
+        return
     }
     pointer ti = 0
     ohTypeInfo(p, ti)
@@ -967,11 +945,11 @@ private void ohStaticRecord(const pointer s, const long a, const int kind) {
         int bmBytes = 0
         fly.llvm.ptrReadInt(s, 84, bmBytes)
         bool seen = false
-        ohBit(s + 128 + 2 * bmBytes, idx, seen)
+        ohBit(s + 128 + bmBytes, idx, seen)
         if seen {
             return
         }
-        ohSetBit(s + 128 + 2 * bmBytes, idx, true)
+        ohSetBit(s + 128 + bmBytes, idx, true)
         int slotSize = 0
         fly.llvm.ptrReadInt(s, 8, slotSize)
         bytes = slotSize
@@ -1024,7 +1002,7 @@ private void ohStaticClear() {
             if idx >= 0 {
                 int bmBytes = 0
                 fly.llvm.ptrReadInt(s, 84, bmBytes)
-                ohSetBit(s + 128 + 2 * bmBytes, idx, false)
+                ohSetBit(s + 128 + bmBytes, idx, false)
             }
         } elsif kind == 2 {
             fly.llvm.ptrPokeInt(s, 76, 0)
@@ -1045,7 +1023,7 @@ private void ohHeld(const pointer s, const int i, bool out) {
     if kind == 1 {
         int bmBytes = 0
         fly.llvm.ptrReadInt(s, 84, bmBytes)
-        ohBit(s + 128 + 2 * bmBytes, i, out)
+        ohBit(s + 128 + bmBytes, i, out)
     } elsif kind == 2 {
         int c = 0
         fly.llvm.ptrReadInt(s, 76, c)
@@ -1116,21 +1094,6 @@ private void ohDec(const long v) {
 // an object reached twice, or a cycle, is released once. obj_teardown_end then
 // gives the region back.
 
-// ohObject — the object in a live slot (16 bytes in for a shared block); 0 for a
-// shared block whose object is gone (only weak references kept the counts).
-private void ohObject(const pointer slot, const bool shared, pointer out) {
-    out = slot
-    if shared {
-        long strong = 0
-        fly.llvm.ptrReadLong(slot, 0, strong)
-        if strong == 0 {
-            out = 0
-        } else {
-            out = slot + 16
-        }
-    }
-}
-
 // ohTypeInfo — the type info of an object built by this compiler: its vtable
 // carries the magic at -3 and the type info at -2. 0 for a class built by an
 // earlier release (another vtable layout).
@@ -1178,15 +1141,11 @@ private void ohSlotObject(const pointer s, const int i, pointer out) {
         if live == false {
             return
         }
-        int bmBytes = 0
-        fly.llvm.ptrReadInt(s, 84, bmBytes)
         int first = 0
         fly.llvm.ptrReadInt(s, 52, first)
         int slotSize = 0
         fly.llvm.ptrReadInt(s, 8, slotSize)
-        bool shared = false
-        ohBit(s + 128 + bmBytes, i, shared)
-        ohObject(s + first + i * slotSize, shared, out)
+        out = s + first + i * slotSize
         return
     }
     if kind == 2 {
@@ -1195,9 +1154,7 @@ private void ohSlotObject(const pointer s, const int i, pointer out) {
         if live2 == 0 {
             return
         }
-        int sh = 0
-        fly.llvm.ptrReadInt(s, 72, sh)
-        ohObject(s + 128, sh == 1, out)
+        out = s + 128
     }
 }
 
@@ -1454,7 +1411,7 @@ private void ohTake(const pointer s, const int idx, const pointer o, const int p
         if kind == 1 {
             int bmBytes = 0
             fly.llvm.ptrReadInt(s, 84, bmBytes)
-            ohBit(s + 128 + 2 * bmBytes, idx, child)
+            ohBit(s + 128 + bmBytes, idx, child)
         } else {
             int c2 = 0
             fly.llvm.ptrReadInt(s, 76, c2)
@@ -1548,7 +1505,7 @@ public void obj_mark_child(const pointer p) {
         if idx >= 0 {
             int bmBytes = 0
             fly.llvm.ptrReadInt(s, 84, bmBytes)
-            ohSetBit(s + 128 + 2 * bmBytes, idx, true)
+            ohSetBit(s + 128 + bmBytes, idx, true)
         }
     } elsif kind == 2 {
         fly.llvm.ptrPokeInt(s, 76, 1)

@@ -81,12 +81,12 @@ suite CodeGenVisitorSuite {
 
     void dispatchTest() {
         case "accept(SemaVisitor) reaches decl + int value": {
-            Parser p = new unique Parser("int f() { int x = 5  return x }")
+            Parser p = new Parser("int f() { int x = 5  return x }")
             ASTModule m = p.parseModule("t")
-            List<ASTModule> mods = new unique List<ASTModule>()
+            List<ASTModule> mods = new List<ASTModule>()
             mods.add(m)
             DiagnosticsEngine diags = p.getDiags()
-            SemaContext ctx = new unique SemaContext(diags)
+            SemaContext ctx = new SemaContext(diags)
             List<SemaModule> res = ctx.Resolve(mods, false)
             assert.assertFalse(diags.hasErrorOccurred(), 99)
             Registry reg = ctx.getReg()
@@ -96,10 +96,14 @@ suite CodeGenVisitorSuite {
             List<SemaStmt> content = body.getContent()
             SemaStmt s0 = content.get(0)
 
-            Probe probe = new unique Probe()
+            Probe probe = new Probe()
             s0.accept(probe)
             assert.assertTrue(probe.getDeclSeen(), 1)
             assert.assertTrue(probe.getIntSeen(), 2)
+            delete probe
+            delete ctx
+            delete mods
+            delete p
         }
     }
 }

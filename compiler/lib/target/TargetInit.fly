@@ -57,19 +57,22 @@ public void initTargetForArch(const LLVM llvm, const Arch a) {
 // result is not 2 (so they pass cross-arch where the backend exists and skip
 // where it doesn't, never spuriously failing).
 public int targetMachineCheck(const string triple, const Arch a) {
-    LLVM llvm = new unique LLVM()
+    LLVM llvm = new LLVM()
     initTargetForArch(llvm, a)
     pointer target = 0
     bool ok = false
     llvm.getTargetFromTriple(triple, target, ok)
     if target == 0 {
+        delete llvm
         return 0
     }
     pointer tm = 0
     // LLVMCodeGenLevelDefault=2, LLVMRelocPIC=2, LLVMCodeModelDefault=0.
     llvm.createTargetMachine(target, triple, "", "", 2, 2, 0, tm)
     if tm == 0 {
+        delete llvm
         return 2
     }
+    delete llvm
     return 1
 }

@@ -20,7 +20,7 @@ public class SemaIfStmt : SemaStmt {
         super(SemaKind.STMT_IF, ast)
         this.cond = cond
         this.thenStmt = thenStmt
-        this.elsifList = new unique List<SemaRuleStmt>()
+        this.elsifList = new List<SemaRuleStmt>()
     }
 
     public SemaExpr getCond() {
@@ -43,5 +43,10 @@ public class SemaIfStmt : SemaStmt {
     }
     public void accept(const SemaVisitor v) {
         v.visit(this)
+    }
+
+    // free — the objects this one owns go with it.
+    public void free() {
+        delete this.elsifList
     }
 }

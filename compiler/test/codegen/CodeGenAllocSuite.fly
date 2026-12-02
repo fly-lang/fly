@@ -14,8 +14,7 @@ import fly.test.util.*
 // ─────────────────────────────────────────────────────────────────────────────
 // CodeGenAllocSuite — who releases a class object at scope exit. From 0.16 a
 // plain `new` belongs to the program until `delete`: leaving the scope of its
-// local emits no free. A `new unique` owner is released (libc free) at the end
-// of its scope.
+// local emits no free. The object goes at an explicit `delete` (fly-lang/fly#321).
 // ─────────────────────────────────────────────────────────────────────────────
 
 suite CodeGenAllocSuite {
@@ -38,19 +37,20 @@ suite CodeGenAllocSuite {
             // object drop that main emits)
             assert.assertFalse(str.contains(ir, "@__fly_drop...f_t.Box"), 12)
         }
-        case "a new unique owner is freed via @obj_free at scope exit": {
+        case "an explicit delete releases the object": {
             string ir = cgIR("
                 public class Box { int v
                     public Box(const int x) { this.v = x }
                     public int get() { return this.v }
                 }
-                void main() { Box b = new unique Box(42)
+                void main() { Box b = new Box(42)
                     int r = b.get()
+                    delete b
                     fail r
                 }
             ")
             assert.assertTrue(str.contains(ir, "@obj_alloc"), 13)
-            assert.assertTrue(str.contains(ir, "call void @obj_free"), 14)
+            assert.assertTrue(str.contains(ir, "@__fly_drop...f_t.Box"), 14)
         }
     }
 }

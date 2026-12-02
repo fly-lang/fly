@@ -58,7 +58,7 @@ public class CodeGenIntrinsics {
             pointer widx = CodeGenIntrinsics.extendToI64(cge, idx, idxE.getType())
             pointer i8t
             llvm.int8TypeInContext(cge.getCgm().getCtx(), i8t)
-            List<pointer> gidx = new unique List<pointer>()
+            List<pointer> gidx = new List<pointer>()
             gidx.add(widx)
             CodeGenModule cgm = cge.getCgm()
             CodeGenLLVM cg = cgm.getCg()
@@ -67,6 +67,7 @@ public class CodeGenIntrinsics {
             pointer bv
             llvm.buildLoad2(b, i8t, bp, "bval", bv)
             CodeGenIntrinsics.storeIntOut(cge, bv, 8, args.get(2))
+            delete gidx
             return
         }
         if str.equals(bn, "strMake") {
@@ -366,8 +367,8 @@ public class CodeGenIntrinsics {
         List<SemaExpr> args = node.getArgs()
         pointer dbl
         llvm.doubleTypeInContext(cgm.getCtx(), dbl)
-        List<pointer> inArgs = new unique List<pointer>()
-        List<pointer> ptys = new unique List<pointer>()
+        List<pointer> inArgs = new List<pointer>()
+        List<pointer> ptys = new List<pointer>()
         int i = 0
         while i < argc {
             inArgs.add(cge.gen(args.get(i)))
@@ -386,6 +387,8 @@ public class CodeGenIntrinsics {
         cg.buildCallN(b, fty, fn, inArgs, "", rv)
         pointer addr = cge.genAddr(args.get(argc))
         llvm.buildStore(b, rv, addr)
+        delete ptys
+        delete inArgs
     }
 
     // intCount — `fly.llvm.<name>(n, out)` → `out = llvm.<name>.i64(n[, false])`. ctlz/
@@ -401,9 +404,9 @@ public class CodeGenIntrinsics {
         llvm.int64TypeInContext(cgm.getCtx(), i64t)
         SemaExpr nE = args.get(0)
         pointer nv = CodeGenIntrinsics.extendToI64(cge, cge.gen(nE), nE.getType())
-        List<pointer> inArgs = new unique List<pointer>()
+        List<pointer> inArgs = new List<pointer>()
         inArgs.add(nv)
-        List<pointer> ptys = new unique List<pointer>()
+        List<pointer> ptys = new List<pointer>()
         ptys.add(i64t)
         if zeroUndef {
             pointer i1t
@@ -424,6 +427,8 @@ public class CodeGenIntrinsics {
         pointer rv
         cg.buildCallN(b, fty, fn, inArgs, "", rv)
         CodeGenIntrinsics.storeIntOut(cge, rv, 64, args.get(1))
+        delete ptys
+        delete inArgs
     }
 
     // genRuntime — `fly.runtime.X(args…)` lowers to a DIRECT C call `@X` with the
@@ -446,7 +451,7 @@ public class CodeGenIntrinsics {
         pointer retTy
         llvm.voidTypeInContext(cgm.getCtx(), retTy)
         int outIdx = 0 - 1
-        List<pointer> cptys = new unique List<pointer>()
+        List<pointer> cptys = new List<pointer>()
         int i = 0
         while i < params.size() {
             SemaParam p = params.get(i)
@@ -471,7 +476,7 @@ public class CodeGenIntrinsics {
         }
 
         // const args by value (coerced to the param type)
-        List<pointer> cargs = new unique List<pointer>()
+        List<pointer> cargs = new List<pointer>()
         int j = 0
         while j < params.size() {
             SemaParam pj = params.get(j)
@@ -496,6 +501,8 @@ public class CodeGenIntrinsics {
                 llvm.buildStore(b, rv, oa)
             }
         }
+        delete cargs
+        delete cptys
     }
 
     // genAtomicBuiltin — the runtime's four 4-byte atomics, declared in
@@ -643,11 +650,12 @@ public class CodeGenIntrinsics {
         pointer wof = CodeGenIntrinsics.extendToI64(cge, offV, offE.getType())
         pointer i8t
         llvm.int8TypeInContext(cgm.getCtx(), i8t)
-        List<pointer> gidx = new unique List<pointer>()
+        List<pointer> gidx = new List<pointer>()
         gidx.add(wof)
         CodeGenLLVM cg = cgm.getCg()
         pointer addr
         cg.buildGEP2N(b, i8t, rp, gidx, "slot", addr)
+        delete gidx
         return addr
     }
 
@@ -720,7 +728,7 @@ public class CodeGenIntrinsics {
         cge.position(bodyBB)
         pointer iv2
         llvm.buildLoad2(b, i64t, iSlot, "hi2", iv2)
-        List<pointer> gi = new unique List<pointer>()
+        List<pointer> gi = new List<pointer>()
         gi.add(iv2)
         CodeGenLLVM cg = cgm.getCg()
         pointer bp
@@ -748,6 +756,7 @@ public class CodeGenIntrinsics {
         cge.position(exitBB)
         pointer hres
         llvm.buildLoad2(b, i32t, hSlot, "hrs", hres)
+        delete gi
         return hres
     }
 
@@ -824,7 +833,7 @@ public class CodeGenIntrinsics {
         pointer i64t
         llvm.int64TypeInContext(cgm.getCtx(), i64t)
         pointer pty = cge.ptrType()
-        List<pointer> ps = new unique List<pointer>()
+        List<pointer> ps = new List<pointer>()
         ps.add(pty)
         ps.add(pty)
         ps.add(i64t)
@@ -834,12 +843,14 @@ public class CodeGenIntrinsics {
         if fn == 0 {
             llvm.addFunction(cgm.getModule(), "memcmp", fty, fn)
         }
-        List<pointer> as2 = new unique List<pointer>()
+        List<pointer> as2 = new List<pointer>()
         as2.add(a)
         as2.add(b2)
         as2.add(len)
         pointer cv
         cg.buildCallN(b, fty, fn, as2, "cmc", cv)
+        delete as2
+        delete ps
         return cv
     }
 
@@ -912,13 +923,13 @@ public class CodeGenIntrinsics {
         cge.position(bodyBB)
         pointer iv2
         llvm.buildLoad2(b, i64t, iSlot, "vi2", iv2)
-        List<pointer> ga = new unique List<pointer>()
+        List<pointer> ga = new List<pointer>()
         ga.add(iv2)
         pointer pa
         cg.buildGEP2N(b, i8t, ap, ga, "vpa", pa)
         pointer va
         llvm.buildLoad2(b, i8t, pa, "vva", va)
-        List<pointer> gb = new unique List<pointer>()
+        List<pointer> gb = new List<pointer>()
         gb.add(iv2)
         pointer pb
         cg.buildGEP2N(b, i8t, bp, gb, "vpb", pb)
@@ -937,6 +948,8 @@ public class CodeGenIntrinsics {
         cge.position(exitBB)
         pointer rf
         llvm.buildLoad2(b, i1t, resSlot, "vrf", rf)
+        delete gb
+        delete ga
         return rf
     }
 

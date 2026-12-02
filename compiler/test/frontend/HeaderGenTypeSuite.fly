@@ -41,9 +41,11 @@ string genPath(const string name, const string src) {
     // From 0.15 "\n" in a literal is already a newline, so this replace changes
     // nothing; it dates from when literals were raw.
     fs.writeStr(mpath, src, 420)
-    Parser p = new unique Parser(fs.readStr(mpath))
+    Parser p = new Parser(fs.readStr(mpath))
     ASTModule m = p.parseModule(mpath)
-    return HeaderGen.generate(m, dir, null)
+    string result = HeaderGen.generate(m, dir, null)
+    delete p
+    return result
 }
 
 // genInto — write `src` as <base>/src/m.fly and generate into <base>/out, a
@@ -69,9 +71,10 @@ string genInto(const string name, const string src) {
     if fs.exists(staleH) {
         fs.del(staleH)
     }
-    Parser p = new unique Parser(fs.readStr(mpath))
+    Parser p = new Parser(fs.readStr(mpath))
     ASTModule m = p.parseModule(mpath)
     string written = HeaderGen.generate(m, odir, null)
+    delete p
     return odir
 }
 
@@ -83,9 +86,11 @@ string genHeader(const string dir, const string src) {
 
 // ts — parse `src` as a type and render it.
 string ts(const string src) {
-    Parser p = new unique Parser(src)
+    Parser p = new Parser(src)
     ASTType t = p.parseType()
-    return HeaderGen.typeStr(t)
+    string result = HeaderGen.typeStr(t)
+    delete p
+    return result
 }
 
 suite HeaderGenTypeSuite {

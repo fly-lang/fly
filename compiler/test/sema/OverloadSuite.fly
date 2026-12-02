@@ -17,7 +17,7 @@ suite OverloadSuite {
 
     void overloadByTypeTest() {
         case "each call resolves to the matching overload by argument type": {
-            Parser p = new unique Parser("
+            Parser p = new Parser("
                 int f(const int n) { return n }
                 bool f(const bool b) { return b }
                 void use() { int a = f(3)
@@ -27,10 +27,10 @@ suite OverloadSuite {
             ASTModule m = p.parseModule("t")
             assert.assertTrue(p.isSuccess(), 1)
 
-            List<ASTModule> modules = new unique List<ASTModule>()
+            List<ASTModule> modules = new List<ASTModule>()
             modules.add(m)
             DiagnosticsEngine diags = p.getDiags()
-            SemaContext ctx = new unique SemaContext(diags)
+            SemaContext ctx = new SemaContext(diags)
             List<SemaModule> resolved = ctx.Resolve(modules, false)
             assert.assertFalse(diags.hasErrorOccurred(), 99)
 
@@ -47,19 +47,22 @@ suite OverloadSuite {
             SemaLocalVar o1 = locals.get(1)
             SemaType t1 = o1.getType()
             assert.assertTrue(t1.isBool(), 5)      // f(true) → bool f
+            delete ctx
+            delete modules
+            delete p
         }
     }
 
     void promotionTest() {
         case "int argument resolves to a long-param overload via promotion": {
-            Parser p = new unique Parser("long g(const long x) { return x }  void useG() { long r = g(3) }")
+            Parser p = new Parser("long g(const long x) { return x }  void useG() { long r = g(3) }")
             ASTModule m = p.parseModule("t")
             assert.assertTrue(p.isSuccess(), 10)
 
-            List<ASTModule> modules = new unique List<ASTModule>()
+            List<ASTModule> modules = new List<ASTModule>()
             modules.add(m)
             DiagnosticsEngine diags = p.getDiags()
-            SemaContext ctx = new unique SemaContext(diags)
+            SemaContext ctx = new SemaContext(diags)
             List<SemaModule> resolved = ctx.Resolve(modules, false)
             assert.assertFalse(diags.hasErrorOccurred(), 99)
 
@@ -72,6 +75,9 @@ suite OverloadSuite {
             // synthesizes one out-var. Zero would mean promotion failed.
             List<SemaLocalVar> locals = useG.getLocalVars()
             assert.assertEqI((int)locals.size(), 1, 12)
+            delete ctx
+            delete modules
+            delete p
         }
     }
 }

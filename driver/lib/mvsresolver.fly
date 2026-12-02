@@ -103,7 +103,7 @@ public class ConstraintGroup : Pooled {
     public ConstraintGroup(const string n) {
         super()
         this.name = n
-        this.constraints = new unique List<Constraint>()
+        this.constraints = new List<Constraint>()
     }
     public string getName() {
         return this.name
@@ -116,6 +116,11 @@ public class ConstraintGroup : Pooled {
     }
     public Constraint at(const int i) {
         return this.constraints.get(i)
+    }
+
+    // free — the objects this one owns go with it.
+    public void free() {
+        delete this.constraints
     }
 }
 
@@ -165,10 +170,10 @@ public class MVSResolver {
 
     public MVSResolver(const bool dev) {
         this.includeDev = dev
-        this.errors = new unique List<ResolveError>()
-        this.groups = new unique List<ConstraintGroup>()
-        this.visited = new unique List<string>()
-        this.queue = new unique List<QueueEntry>()
+        this.errors = new List<ResolveError>()
+        this.groups = new List<ConstraintGroup>()
+        this.visited = new List<string>()
+        this.queue = new List<QueueEntry>()
     }
 
     public int errorCount() {
@@ -316,7 +321,7 @@ public class MVSResolver {
             }
         }
 
-        List<ResolvedPackage> resolved = new unique List<ResolvedPackage>()   // the caller's
+        List<ResolvedPackage> resolved = new List<ResolvedPackage>()   // the caller's
         if this.errors.size() != 0 {
             return resolved
         }
@@ -333,7 +338,8 @@ public class MVSResolver {
             gi = gi + 1
         }
         if this.errors.size() != 0 {
-            List<ResolvedPackage> empty = new unique List<ResolvedPackage>()
+            List<ResolvedPackage> empty = new List<ResolvedPackage>()
+            delete resolved
             return empty
         }
         return resolved
@@ -350,5 +356,13 @@ public class MVSResolver {
             i = i + 1
         }
         return null
+    }
+
+    // free — the objects this one owns go with it.
+    public void free() {
+        delete this.errors
+        delete this.groups
+        delete this.visited
+        delete this.queue
     }
 }

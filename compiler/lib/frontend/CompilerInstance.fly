@@ -32,13 +32,15 @@ public class CompilerInstance {
     }
 
     public void createFileManager() {
-        this.fileMgr = new unique FileManager()
+        delete this.fileMgr
+        this.fileMgr = new FileManager()
     }
 
     // createSourceManager — build the SourceManager for the entry file's buffer.
     public void createSourceManager(const string fileName, const string buffer) {
         // built by the driver, where no pool is active (basic/Pool.fly): owned here
-        this.sourceMgr = new unique SourceManager(fileName, buffer)
+        delete this.sourceMgr
+        this.sourceMgr = new SourceManager(fileName, buffer)
     }
 
     public DiagnosticsEngine getDiagnostics() {
@@ -58,5 +60,11 @@ public class CompilerInstance {
     }
     public TargetOptions getTargetOptions() {
         return this.targetOpts
+    }
+
+    // free — the objects this one owns go with it.
+    public void free() {
+        delete this.fileMgr
+        delete this.sourceMgr
     }
 }

@@ -24,11 +24,11 @@ public class SymbolTable : Pooled {
 
     public SymbolTable(const SymbolTable parent) {
         super()
-        this.table = new unique Map<string, List<Symbol> >()
-        this.allSyms = new unique List<Symbol>()
+        this.table = new Map<string, List<Symbol> >()
+        this.allSyms = new List<Symbol>()
         this.parent = parent
-        this.children = new unique List<SymbolTable>()
-        this.lists = new unique List<List<Symbol> >()
+        this.children = new List<SymbolTable>()
+        this.lists = new List<List<Symbol> >()
     }
 
     // free — the per-name lists go with the table (the symbols are in a pool).
@@ -39,6 +39,10 @@ public class SymbolTable : Pooled {
             delete l
             i = i - 1
         }
+        delete this.table
+        delete this.allSyms
+        delete this.children
+        delete this.lists
     }
 
     // insert — add a symbol; returns false if it duplicates an existing entry.

@@ -104,8 +104,10 @@ void main() {
     if p.x != 3 || xs[0] != 0 {
         fail 4, "a field or an element written through a parameter reaches the caller"
     }
-    Box bx = new unique Box()
+    Box bx = new Box()
     if bx.plus(1) + Box.twice(2) + bx.less(1) + keep(0, 1) + same(1) != 1 + 4 - 1 + 1 + 1 {
+        delete bx
         fail 5, "calls"
     }
+    delete bx
 }

@@ -27,11 +27,16 @@ private class Pair<A, B> {
     public Pair(A a, B b) {
         this.a = a
         this.b = b
-        this.part = new unique Part()
+        this.part = new Part()
     }
 
     public B second() {
         return this.b
+    }
+
+    // free — the objects this one owns go with it.
+    public void free() {
+        delete this.part
     }
 }
 
@@ -48,18 +53,21 @@ suite BSuite {
     void ownTest() {
         case "its own generic class, released with its fields": {
             if true {
-                Pair<int, string> p = new unique Pair<int, string>(7, "hi")
+                Pair<int, string> p = new Pair<int, string>(7, "hi")
                 assert.assertStr(p.second(), "hi", 11)
+                delete p
             }
             assert.assertEqI(ClashTally.freed, 1, 12)
         }
         case "two specializations, each released as itself": {
             ClashTally.freed = 0
             if true {
-                Pair<string, int> x = new unique Pair<string, int>("k", 9)
-                Pair<long, string> y = new unique Pair<long, string>(42, "v")
+                Pair<string, int> x = new Pair<string, int>("k", 9)
+                Pair<long, string> y = new Pair<long, string>(42, "v")
                 assert.assertEqI(x.second(), 9, 13)
                 assert.assertStr(y.second(), "v", 14)
+                delete y
+                delete x
             }
             assert.assertEqI(ClashTally.freed, 2, 15)
         }

@@ -24,7 +24,7 @@ public class SemaNameSpace : SemaNode {
         super(SemaKind.NAMESPACE)
         this.nsName = nsName
         this.symbols = symbols
-        this.privates = new unique List<Symbol>()
+        this.privates = new List<Symbol>()
         this.names = null
     }
 
@@ -52,5 +52,10 @@ public class SemaNameSpace : SemaNode {
 
     public void addPrivate(const Symbol sym) {
         this.privates.add(sym)
+    }
+
+    // free — the objects this one owns go with it.
+    public void free() {
+        delete this.privates
     }
 }

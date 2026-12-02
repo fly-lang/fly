@@ -380,6 +380,6 @@ public class Lexer {
 
 // newLexer — convenience factory; the caller owns the lexer.
 public Lexer newLexer(const string src) {
-    Lexer lx = new unique Lexer(src)
+    Lexer lx = new Lexer(src)
     return lx
 }

@@ -182,7 +182,7 @@ suite LspProtocolSuite {
     // ── diagnostics ──────────────────────────────────────────────────────────
     void diagnosticTest() {
         case "a diagnostic carries range, severity, source and message": {
-            LspDiag d = new unique LspDiag(4, 5, 1, "boom", "a.fly")
+            LspDiag d = new LspDiag(4, 5, 1, "boom", "a.fly")
             string j = jsonOf(lsp.mkDiagnostic(d))
             assert.assertEqI(intAt(j, "severity"), 1, 301)
             assert.assertStr(strAt(j, "source"), "fly", 302)
@@ -193,12 +193,15 @@ suite LspProtocolSuite {
             // publishDiagnostics params, never inside a diagnostic.
             assert.assertFalse(hasKey(j, "file"), 306)
             assert.assertFalse(str.contains(j, "a.fly"), 307)
+            delete d
         }
         case "warning and hint severities pass through unchanged": {
-            LspDiag w = new unique LspDiag(1, 1, 2, "w", "")
+            LspDiag w = new LspDiag(1, 1, 2, "w", "")
             assert.assertEqI(intAt(jsonOf(lsp.mkDiagnostic(w)), "severity"), 2, 308)
-            LspDiag h = new unique LspDiag(1, 1, 3, "h", "")
+            LspDiag h = new LspDiag(1, 1, 3, "h", "")
             assert.assertEqI(intAt(jsonOf(lsp.mkDiagnostic(h)), "severity"), 3, 309)
+            delete h
+            delete w
         }
         case "a message containing a quote stays valid JSON": {
             // An unescaped quote in a diagnostic corrupts the whole frame, and
@@ -207,7 +210,7 @@ suite LspProtocolSuite {
             mem.writeByte(qp, 0, 34)
             string q = str.fromBytes(qp, 1)
             string msg = str.concat("say ", str.concat(q, "hi"))
-            LspDiag d = new unique LspDiag(1, 1, 1, msg, "")
+            LspDiag d = new LspDiag(1, 1, 1, msg, "")
             string j = jsonOf(lsp.mkDiagnostic(d))
             int e = 0
             pointer parsed = json.parse(j, e)
@@ -215,6 +218,7 @@ suite LspProtocolSuite {
             json.freeValue(parsed)
             // …and the message survives the round trip byte for byte.
             assert.assertStr(strAt(j, "message"), msg, 311)
+            delete d
         }
     }
 
@@ -308,6 +312,7 @@ suite LspProtocolSuite {
             assert.assertStr(fs.get(1), "b.fly", 703)
             assert.assertStr(fs.get(2), "t.fly", 704)
             lsp.dropDiags(ds)
+            delete fs
         }
         case "trigger already among the diagnostics is not duplicated": {
             List<LspDiag> ds = new List<LspDiag>()
@@ -317,6 +322,7 @@ suite LspProtocolSuite {
             assert.assertEqI((int)fs.size(), 2, 705)
             assert.assertStr(fs.get(0), "t.fly", 706)
             lsp.dropDiags(ds)
+            delete fs
         }
         case "no diagnostics: the clean trigger file alone (its clear)": {
             List<LspDiag> ds = new List<LspDiag>()
@@ -324,6 +330,7 @@ suite LspProtocolSuite {
             assert.assertEqI((int)fs.size(), 1, 707)
             assert.assertStr(fs.get(0), "clean.fly", 708)
             lsp.dropDiags(ds)
+            delete fs
         }
         case "a diagnostic with an empty file never mints an empty URI": {
             List<LspDiag> ds = new List<LspDiag>()
@@ -332,6 +339,7 @@ suite LspProtocolSuite {
             assert.assertEqI((int)fs.size(), 1, 709)
             assert.assertStr(fs.get(0), "t.fly", 710)
             lsp.dropDiags(ds)
+            delete fs
         }
     }
 }

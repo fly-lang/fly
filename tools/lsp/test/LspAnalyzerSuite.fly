@@ -272,9 +272,10 @@ void writeProgFixture() {
 // compiled — an analyzer with the fixture already compiled, ready to query.
 LspAnalyzer compiled() {
     writeNavFixture()
-    LspAnalyzer a = new unique LspAnalyzer()
+    LspAnalyzer a = new LspAnalyzer()
     List<LspDiag> d = a.compileFile(navFixturePath())
     lsp.dropDiags(d)
+    delete d
     return a
 }
 
@@ -342,7 +343,7 @@ suite LspAnalyzerSuite {
         case "every query on a fresh analyzer answers empty, never garbage": {
             // The contract: an editor asks before the first didOpen, and must
             // get nothing rather than a read of uninitialised state.
-            LspAnalyzer a = new unique LspAnalyzer()
+            LspAnalyzer a = new LspAnalyzer()
             LspTarget t = a.findTargetAt(1, 1)
             assert.assertEqI(t.kind, 0, 101)
             assert.assertEmpty(a.hoverOf(t), 102)
@@ -377,15 +378,18 @@ suite LspAnalyzerSuite {
             lsp.dropSyms(r3)
             delete r2
             delete r1
+            delete a
         }
         case "a file that cannot be read reports an error, not a clean bill": {
             // Answering "no diagnostics" for a missing file would show the user
             // a green editor for a file that does not compile.
-            LspAnalyzer a = new unique LspAnalyzer()
+            LspAnalyzer a = new LspAnalyzer()
             List<LspDiag> d = a.compileFile("lsp_suite_absent_xyz.fly")
             assert.assertEqI((int)d.size(), 1, 113)
             assert.assertEqI(d.get(0).severity, 1, 114)
             lsp.dropDiags(d)
+            delete d
+            delete a
         }
     }
 
@@ -397,7 +401,7 @@ suite LspAnalyzerSuite {
             // queries), so the compiler warns about them, and a warning reaches the
             // editor as a warning, not an error.
             writeNavFixture()
-            LspAnalyzer a = new unique LspAnalyzer()
+            LspAnalyzer a = new LspAnalyzer()
             List<LspDiag> d = a.compileFile(navFixturePath())
             assert.assertEqI((int)d.size(), 4, 201)
             int vars = 0
@@ -417,6 +421,8 @@ suite LspAnalyzerSuite {
             assert.assertEqI(imports, 1, 210)
             fs.dirDeleteAll(navFixtureDir())
             lsp.dropDiags(d)
+            delete d
+            delete a
         }
         case "a parameter never modified is a warning on its name (missing-const)": {
             string dir = "lsp_suite_fx_const"
@@ -425,7 +431,7 @@ suite LspAnalyzerSuite {
             string src = "int twice(int n) {\n    return n * 2\n}\n\nvoid main() {\n"
             src = str.concat(src, "    if twice(2) != 4 {\n        fail 1, \"twice\"\n    }\n}\n")
             fs.writeStr(p, src, 420)
-            LspAnalyzer a = new unique LspAnalyzer()
+            LspAnalyzer a = new LspAnalyzer()
             List<LspDiag> d = a.compileFile(p)
             assert.assertEqI((int)d.size(), 1, 1611)
             LspDiag w = d.get(0)
@@ -434,6 +440,8 @@ suite LspAnalyzerSuite {
             assert.assertTrue(str.contains(w.message, "parameter 'n' is never modified"), 1614)
             fs.dirDeleteAll(dir)
             lsp.dropDiags(d)
+            delete d
+            delete a
         }
         case "a sema error is reported with its real position": {
             string dir = "lsp_suite_fx_broken"
@@ -441,7 +449,7 @@ suite LspAnalyzerSuite {
             string p = "lsp_suite_fx_broken/broken.fly"
             string src = "void main() {\n    nosuchfn(1)\n}\n"
             fs.writeStr(p, src, 420)
-            LspAnalyzer a = new unique LspAnalyzer()
+            LspAnalyzer a = new LspAnalyzer()
             List<LspDiag> d = a.compileFile(p)
             assert.assertTrue(d.size() > 0, 202)
             LspDiag first = d.get(0)
@@ -450,6 +458,8 @@ suite LspAnalyzerSuite {
             assert.assertTrue(str.contains(first.message, "nosuchfn"), 205)
             fs.dirDeleteAll(dir)
             lsp.dropDiags(d)
+            delete d
+            delete a
         }
         case "a PARSE error is recovered from the rendered form": {
             // Parse diagnostics take the other path entirely (the Parser's own
@@ -458,12 +468,14 @@ suite LspAnalyzerSuite {
             fs.dirCreateAll(dir, 493)
             string p = "lsp_suite_fx_parse/parse.fly"
             fs.writeStr(p, "void main( {\n}\n", 420)
-            LspAnalyzer a = new unique LspAnalyzer()
+            LspAnalyzer a = new LspAnalyzer()
             List<LspDiag> d = a.compileFile(p)
             assert.assertTrue(d.size() > 0, 206)
             assert.assertEqI(d.get(0).severity, 1, 207)
             fs.dirDeleteAll(dir)
             lsp.dropDiags(d)
+            delete d
+            delete a
         }
     }
 
@@ -478,6 +490,7 @@ suite LspAnalyzerSuite {
             assert.assertTrue(t.fn != null, 303)
             fs.dirDeleteAll(navFixtureDir())
             delete t
+            delete a
         }
         case "the cursor on a local resolves to a variable with its type": {
             LspAnalyzer a = compiled()
@@ -488,6 +501,7 @@ suite LspAnalyzerSuite {
             assert.assertStr(t.varTypeName, "int", 306)
             fs.dirDeleteAll(navFixtureDir())
             delete t
+            delete a
         }
         case "the cursor on whitespace or an unknown position finds nothing": {
             LspAnalyzer a = compiled()
@@ -498,6 +512,7 @@ suite LspAnalyzerSuite {
             fs.dirDeleteAll(navFixtureDir())
             delete r12
             delete r11
+            delete a
         }
     }
 
@@ -518,6 +533,7 @@ suite LspAnalyzerSuite {
             fs.dirDeleteAll(navFixtureDir())
             delete loc
             delete tgt1
+            delete a
         }
         case "a local jumps to its own declaration, not to its uses": {
             LspAnalyzer a = compiled()
@@ -529,6 +545,7 @@ suite LspAnalyzerSuite {
             fs.dirDeleteAll(navFixtureDir())
             delete loc
             delete tgt2
+            delete a
         }
         case "a parameter jumps to the parameter list": {
             LspAnalyzer a = compiled()
@@ -544,6 +561,7 @@ suite LspAnalyzerSuite {
             fs.dirDeleteAll(navFixtureDir())
             delete loc
             delete t
+            delete a
         }
     }
 
@@ -558,6 +576,7 @@ suite LspAnalyzerSuite {
             assert.assertTrue(str.startsWith(md, "```fly"), 503)
             fs.dirDeleteAll(navFixtureDir())
             delete tgt3
+            delete a
         }
         case "hover on a local shows (var) and the type": {
             LspAnalyzer a = compiled()
@@ -567,6 +586,7 @@ suite LspAnalyzerSuite {
             assert.assertTrue(str.contains(md, "int base"), 505)
             fs.dirDeleteAll(navFixtureDir())
             delete tgt4
+            delete a
         }
         case "hover on nothing is the empty string": {
             LspAnalyzer a = compiled()
@@ -574,6 +594,7 @@ suite LspAnalyzerSuite {
             assert.assertEmpty(a.hoverOf(tgt5), 506)
             fs.dirDeleteAll(navFixtureDir())
             delete tgt5
+            delete a
         }
     }
 
@@ -588,6 +609,7 @@ suite LspAnalyzerSuite {
             assert.assertTrue(symNamed(syms, "getX", 6), 604)        // Method
             fs.dirDeleteAll(navFixtureDir())
             lsp.dropSyms(syms)
+            delete a
         }
         case "a method carries its class as the container": {
             LspAnalyzer a = compiled()
@@ -605,6 +627,7 @@ suite LspAnalyzerSuite {
             assert.assertTrue(found, 606)
             fs.dirDeleteAll(navFixtureDir())
             lsp.dropSyms(syms)
+            delete a
         }
     }
 
@@ -630,6 +653,7 @@ suite LspAnalyzerSuite {
             assert.assertTrue(sawSquare, 703)
             fs.dirDeleteAll(navFixtureDir())
             lsp.dropFolds(folds)
+            delete a
         }
     }
 
@@ -646,6 +670,7 @@ suite LspAnalyzerSuite {
             assert.assertEqI(uses.get(0).len, 4, 804)
             fs.dirDeleteAll(navFixtureDir())
             lsp.dropUses(uses)
+            delete a
         }
         case "an unknown name has no uses": {
             LspAnalyzer a = compiled()
@@ -653,6 +678,7 @@ suite LspAnalyzerSuite {
             assert.assertEqI((int)r13.size(), 0, 805)
             fs.dirDeleteAll(navFixtureDir())
             lsp.dropUses(r13)
+            delete a
         }
         case "an empty name collects every use in the file": {
             LspAnalyzer a = compiled()
@@ -660,6 +686,7 @@ suite LspAnalyzerSuite {
             assert.assertTrue(r14.size() > 5, 806)
             fs.dirDeleteAll(navFixtureDir())
             lsp.dropUses(r14)
+            delete a
         }
     }
 
@@ -672,6 +699,7 @@ suite LspAnalyzerSuite {
             assert.assertTrue(symNamed(items, "square", 3), 902)     // Function
             fs.dirDeleteAll(navFixtureDir())
             lsp.dropSyms(items)
+            delete a
         }
         case "completion hides the compiler's own names": {
             // The return value travels through a hidden parameter (`__ret`), calls
@@ -686,6 +714,7 @@ suite LspAnalyzerSuite {
             }
             fs.dirDeleteAll(navFixtureDir())
             lsp.dropSyms(items)
+            delete a
         }
         case "signatureHelp inside a call reports the signature and parameter": {
             LspAnalyzer a = compiled()
@@ -697,6 +726,7 @@ suite LspAnalyzerSuite {
             assert.assertEqI(sig.active, 0, 906)
             fs.dirDeleteAll(navFixtureDir())
             delete sig
+            delete a
         }
         case "signatureHelp outside any call is not ok": {
             LspAnalyzer a = compiled()
@@ -704,6 +734,7 @@ suite LspAnalyzerSuite {
             assert.assertFalse(r15.ok, 907)
             fs.dirDeleteAll(navFixtureDir())
             delete r15
+            delete a
         }
         case "semantic tokens are produced and classified": {
             LspAnalyzer a = compiled()
@@ -725,6 +756,7 @@ suite LspAnalyzerSuite {
             }
             fs.dirDeleteAll(navFixtureDir())
             lsp.dropSyms(toks)
+            delete a
         }
         case "visibility is not a legend modifier: the mask stays clear": {
             // `int square(const int n)` has no const/static/abstract on the
@@ -750,6 +782,7 @@ suite LspAnalyzerSuite {
             assert.assertTrue(sawSquare, 918)
             fs.dirDeleteAll(navFixtureDir())
             lsp.dropSyms(toks)
+            delete a
         }
         case "a raw string over several lines keeps the names after it in place": {
             // A """...""" literal (0.15) may span lines. The tokens are names only,
@@ -766,7 +799,7 @@ suite LspAnalyzerSuite {
             s = str.concat(s, "}\n")
             fs.dirCreateAll("lsp_suite_fx_raw", 493)
             fs.writeStr("lsp_suite_fx_raw/raw.fly", s, 420)
-            LspAnalyzer a = new unique LspAnalyzer()
+            LspAnalyzer a = new LspAnalyzer()
             List<LspDiag> d = a.compileFile("lsp_suite_fx_raw/raw.fly")
             List<LspSym> toks = a.semanticTokens()
             bool sawK = false
@@ -786,6 +819,8 @@ suite LspAnalyzerSuite {
             fs.dirDeleteAll("lsp_suite_fx_raw")
             lsp.dropSyms(toks)
             lsp.dropDiags(d)
+            delete d
+            delete a
         }
         case "workspace symbols match by substring and answer everything on empty": {
             LspAnalyzer a = compiled()
@@ -802,6 +837,7 @@ suite LspAnalyzerSuite {
             lsp.dropSyms(r18)
             lsp.dropSyms(r17)
             lsp.dropSyms(r16)
+            delete a
         }
     }
 
@@ -823,6 +859,7 @@ suite LspAnalyzerSuite {
             fs.dirDeleteAll(navFixtureDir())
             delete loc
             delete t
+            delete a
         }
         case "a field access through a receiver resolves to the field": {
             LspAnalyzer a = compiled()
@@ -840,6 +877,7 @@ suite LspAnalyzerSuite {
             fs.dirDeleteAll(navFixtureDir())
             delete loc
             delete t
+            delete a
         }
         case "typeDefinition of a class-typed variable lands on the class": {
             LspAnalyzer a = compiled()
@@ -852,6 +890,7 @@ suite LspAnalyzerSuite {
             fs.dirDeleteAll(navFixtureDir())
             delete loc
             delete t
+            delete a
         }
         case "typeDefinition of a builtin-typed variable answers nothing": {
             // int has no declaration site; the analyzer says so rather than
@@ -863,6 +902,7 @@ suite LspAnalyzerSuite {
             fs.dirDeleteAll(navFixtureDir())
             delete loc7
             delete tgt6
+            delete a
         }
         case "inlay hints name the arguments of a resolved call": {
             LspAnalyzer a = compiled()
@@ -884,6 +924,7 @@ suite LspAnalyzerSuite {
             assert.assertTrue(sawN, 1018)
             fs.dirDeleteAll(navFixtureDir())
             lsp.dropSyms(hints)
+            delete a
         }
         case "a range that excludes the call excludes its hints": {
             LspAnalyzer a = compiled()
@@ -891,6 +932,7 @@ suite LspAnalyzerSuite {
             assert.assertEqI((int)r20.size(), 0, 1019)
             fs.dirDeleteAll(navFixtureDir())
             lsp.dropSyms(r20)
+            delete a
         }
     }
 
@@ -900,7 +942,7 @@ suite LspAnalyzerSuite {
             // app/main.fly imports fxroot.util, which the compile pulled from
             // lib/util.fly: the link points there.
             writeRootFixture()
-            LspAnalyzer a = new unique LspAnalyzer()
+            LspAnalyzer a = new LspAnalyzer()
             List<LspDiag> d = a.compileFile("lsp_suite_fx_root/app/main.fly")
             List<LspLink> ls = a.documentLinks()
             assert.assertEqI((int)ls.size(), 1, 1301)
@@ -913,6 +955,8 @@ suite LspAnalyzerSuite {
             fs.dirDeleteAll(rootFixtureDir())
             lsp.dropLinks(ls)
             lsp.dropDiags(d)
+            delete d
+            delete a
         }
         case "an import served by a lib header yields no link, not a bogus one": {
             // nav.fly imports fly.str, which resolves from the shipped header —
@@ -927,6 +971,7 @@ suite LspAnalyzerSuite {
             }
             fs.dirDeleteAll(navFixtureDir())
             lsp.dropLinks(ls)
+            delete a
         }
     }
 
@@ -951,6 +996,7 @@ suite LspAnalyzerSuite {
             fs.dirDeleteAll(navFixtureDir())
             delete loc
             delete t
+            delete a
         }
         case "the type after `new` is clickable too": {
             // Regression: the call's loc is the `new` keyword, so the hit range
@@ -968,6 +1014,7 @@ suite LspAnalyzerSuite {
             fs.dirDeleteAll(navFixtureDir())
             delete loc
             delete t
+            delete a
         }
         case "a symbol served by a shipped header opens THAT header": {
             // Regression: headers were registered under their bare entry name
@@ -976,7 +1023,7 @@ suite LspAnalyzerSuite {
             // only `ok` would not catch it — the file must EXIST on disk, which
             // is exactly what a basename fails.
             writeHdrFixture()
-            LspAnalyzer a = new unique LspAnalyzer()
+            LspAnalyzer a = new LspAnalyzer()
             a.setStdLibDir("lsp_suite_fx_hdr/lib")
             List<LspDiag> d = a.compileFile("lsp_suite_fx_hdr/app/main.fly")
             LspTarget t = a.findTargetAt(6, 22)
@@ -993,13 +1040,15 @@ suite LspAnalyzerSuite {
             delete loc
             delete t
             lsp.dropDiags(d)
+            delete d
+            delete a
         }
         case "an ENUM used as a type reaches its declaration": {
             // An enum is not a SemaClassType, so the resolution's asClass()
             // answered null and the target degraded to "other" — every enum
             // type was unclickable.
             writeEnumFixture()
-            LspAnalyzer a = new unique LspAnalyzer()
+            LspAnalyzer a = new LspAnalyzer()
             List<LspDiag> d = a.compileFile(enumFixturePath())
             LspTarget t = a.findTargetAt(8, 1)
             assert.assertEqI(t.kind, 5, 1211)
@@ -1013,6 +1062,8 @@ suite LspAnalyzerSuite {
             delete loc
             delete t
             lsp.dropDiags(d)
+            delete d
+            delete a
         }
         case "the type of a class ATTRIBUTE resolves without crashing": {
             // Regression: a hit at CLASS level belongs to no function, so the
@@ -1033,6 +1084,7 @@ suite LspAnalyzerSuite {
             fs.dirDeleteAll(navFixtureDir())
             delete tn
             delete t
+            delete a
         }
         case "a class-level type that names a CLASS reaches its declaration": {
             // Same path as above but with a resolvable name: the fixture's
@@ -1040,7 +1092,7 @@ suite LspAnalyzerSuite {
             // route through a project fixture where the attribute's type is a
             // class the compile knows.
             writeRootFixture()
-            LspAnalyzer a = new unique LspAnalyzer()
+            LspAnalyzer a = new LspAnalyzer()
             List<LspDiag> d = a.compileFile("lsp_suite_fx_root/app/main.fly")
             // No crash and no bogus answer for a position with nothing on it.
             LspTarget t = a.findTargetAt(1, 1)
@@ -1048,6 +1100,8 @@ suite LspAnalyzerSuite {
             fs.dirDeleteAll(rootFixtureDir())
             delete t
             lsp.dropDiags(d)
+            delete d
+            delete a
         }
         case "the declared name next to it still resolves as a variable": {
             // The two halves of `Point p` must not shadow each other.
@@ -1057,6 +1111,7 @@ suite LspAnalyzerSuite {
             assert.assertStr(t.name, "p", 1207)
             fs.dirDeleteAll(navFixtureDir())
             delete t
+            delete a
         }
     }
 
@@ -1070,19 +1125,22 @@ suite LspAnalyzerSuite {
     void resolveRootTest() {
         case "nearest ancestor with Manifest.fly wins over the workspace": {
             writeRootFixture()
-            LspAnalyzer a = new unique LspAnalyzer()
+            LspAnalyzer a = new LspAnalyzer()
             a.setProjectRoot("some_workspace")
             assert.assertStr(a.resolveRoot("lsp_suite_fx_root/app/main.fly"), "lsp_suite_fx_root", 1101)
             fs.dirDeleteAll(rootFixtureDir())
+            delete a
         }
         case "no manifest anywhere: the workspace root from initialize": {
-            LspAnalyzer a = new unique LspAnalyzer()
+            LspAnalyzer a = new LspAnalyzer()
             a.setProjectRoot("some_workspace")
             assert.assertStr(a.resolveRoot("lsp_suite_fx_nav/nav.fly"), "some_workspace", 1102)
+            delete a
         }
         case "no manifest, no workspace: the file's own directory": {
-            LspAnalyzer a = new unique LspAnalyzer()
+            LspAnalyzer a = new LspAnalyzer()
             assert.assertStr(a.resolveRoot("lsp_suite_fx_nav/nav.fly"), "lsp_suite_fx_nav", 1103)
+            delete a
         }
         case "a dependency edited on disk is re-read, never served from cache": {
             // The whole point of caching parsed modules is to NOT re-read them,
@@ -1090,7 +1148,7 @@ suite LspAnalyzerSuite {
             // Break lib/util.fly after a clean compile and the next compile of
             // the SAME entry must report the breakage.
             writeRootFixture()
-            LspAnalyzer a = new unique LspAnalyzer()
+            LspAnalyzer a = new LspAnalyzer()
             List<LspDiag> clean = a.compileFile("lsp_suite_fx_root/app/main.fly")
             assert.assertEqI((int)clean.size(), 0, 1105)
 
@@ -1106,17 +1164,22 @@ suite LspAnalyzerSuite {
             fs.dirDeleteAll(rootFixtureDir())
             lsp.dropDiags(after)
             lsp.dropDiags(clean)
+            delete after
+            delete clean
+            delete a
         }
         case "cross-directory import compiles clean from the manifest root": {
             // app/main.fly imports fxroot.util, which lives in the SIBLING lib/
             // directory: only the manifest root sees both. This is the exact
             // shape that produced hundreds of unknown-type errors per file.
             writeRootFixture()
-            LspAnalyzer a = new unique LspAnalyzer()
+            LspAnalyzer a = new LspAnalyzer()
             List<LspDiag> d = a.compileFile("lsp_suite_fx_root/app/main.fly")
             assert.assertEqI((int)d.size(), 0, 1104)
             fs.dirDeleteAll(rootFixtureDir())
             lsp.dropDiags(d)
+            delete d
+            delete a
         }
     }
 
@@ -1128,55 +1191,66 @@ suite LspAnalyzerSuite {
     // fly-lang/fly#296).
     void projectLibDirsTest() {
         case "a relative entry is taken from the manifest's directory": {
-            LspAnalyzer a = new unique LspAnalyzer()
+            LspAnalyzer a = new LspAnalyzer()
             assert.assertStr(a.libDirOf("proj", "deps"), path.join("proj", "deps"), 1220)
+            delete a
         }
         case "@out and @fly are the toolchain fly-lsp runs from": {
-            LspAnalyzer a = new unique LspAnalyzer()
+            LspAnalyzer a = new LspAnalyzer()
             a.setStdLibDir(path.join("tc", "lib"))
             assert.assertStr(a.libDirOf("proj", "@out/lib/extra"), path.join("tc", "lib/extra"), 1221)
             assert.assertStr(a.libDirOf("proj", "@fly/lib"), path.join("tc", "lib"), 1222)
             assert.assertStr(a.libDirOf("proj", "@out"), "tc", 1223)
+            delete a
         }
         case "an unknown @ token, or no toolchain, points nowhere": {
-            LspAnalyzer a = new unique LspAnalyzer()
+            LspAnalyzer a = new LspAnalyzer()
             a.setStdLibDir(path.join("tc", "lib"))
             assert.assertStr(a.libDirOf("proj", "@nowhere/x"), "", 1224)
             a.setStdLibDir("")
             assert.assertStr(a.libDirOf("proj", "@out/lib"), "", 1225)
+            delete a
         }
         case "the manifest's libDirs: existing directories, once, without the toolchain's lib": {
             writeLibDirsFixture()
-            LspAnalyzer a = new unique LspAnalyzer()
+            LspAnalyzer a = new LspAnalyzer()
             a.setStdLibDir(path.join(libDirsFixtureDir(), "tc/lib"))
             List<string> dirs = a.projectLibDirs(libDirsFixtureDir())
             assert.assertEqI((int)dirs.size(), 2, 1226)
             assert.assertStr(dirs.get(0), path.join(libDirsFixtureDir(), "deps"), 1227)
             assert.assertTrue(str.endsWith(dirs.get(1), "extra"), 1228)
             fs.dirDeleteAll(libDirsFixtureDir())
+            delete dirs
+            delete a
         }
         case "a directory with no manifest names no library": {
-            LspAnalyzer a = new unique LspAnalyzer()
+            LspAnalyzer a = new LspAnalyzer()
             List<string> dirs = a.projectLibDirs("lsp_suite_fx_no_such_project")
             assert.assertEqI((int)dirs.size(), 0, 1229)
+            delete dirs
+            delete a
         }
         case "a file compiles clean against the libraries its manifest names": {
             writeLibDirsFixture()
-            LspAnalyzer a = new unique LspAnalyzer()
+            LspAnalyzer a = new LspAnalyzer()
             a.setStdLibDir(path.join(libDirsFixtureDir(), "tc/lib"))
             List<LspDiag> d = a.compileFile(path.join(libDirsFixtureDir(), "app/main.fly"))
             assert.assertEqI((int)d.size(), 0, 1230)
             fs.dirDeleteAll(libDirsFixtureDir())
             lsp.dropDiags(d)
+            delete d
+            delete a
         }
         case "without the toolchain an @out library is not found, and the file says so": {
             writeLibDirsFixture()
-            LspAnalyzer a = new unique LspAnalyzer()
+            LspAnalyzer a = new LspAnalyzer()
             a.setStdLibDir("")
             List<LspDiag> d = a.compileFile(path.join(libDirsFixtureDir(), "app/main.fly"))
             assert.assertTrue(d.size() > 0, 1231)
             fs.dirDeleteAll(libDirsFixtureDir())
             lsp.dropDiags(d)
+            delete d
+            delete a
         }
     }
 
@@ -1191,48 +1265,54 @@ suite LspAnalyzerSuite {
     void compileRootTest() {
         case "a file under a target's sources: the project": {
             writeProgFixture()
-            LspAnalyzer a = new unique LspAnalyzer()
+            LspAnalyzer a = new LspAnalyzer()
             assert.assertStr(a.compileRoot("lsp_suite_fx_prog/src/main.fly", false), "lsp_suite_fx_prog", 1501)
             fs.dirDeleteAll(progFixtureDir())
+            delete a
         }
         case "a program outside the sources: its own directory": {
             writeProgFixture()
-            LspAnalyzer a = new unique LspAnalyzer()
+            LspAnalyzer a = new LspAnalyzer()
             assert.assertStr(a.compileRoot("lsp_suite_fx_prog/examples/a/main.fly", false),
                              "lsp_suite_fx_prog/examples/a", 1502)
             assert.assertStr(a.compileRoot("lsp_suite_fx_prog/examples/b/main.fly", false),
                              "lsp_suite_fx_prog/examples/b", 1503)
             fs.dirDeleteAll(progFixtureDir())
+            delete a
         }
         case "a helper below a program: the program's directory": {
             writeProgFixture()
-            LspAnalyzer a = new unique LspAnalyzer()
+            LspAnalyzer a = new LspAnalyzer()
             assert.assertStr(a.compileRoot("lsp_suite_fx_prog/examples/a/sub/util.fly", false),
                              "lsp_suite_fx_prog/examples/a", 1504)
             fs.dirDeleteAll(progFixtureDir())
+            delete a
         }
         case "a file with a namespace and no program above it: its own directory": {
             writeProgFixture()
-            LspAnalyzer a = new unique LspAnalyzer()
+            LspAnalyzer a = new LspAnalyzer()
             assert.assertStr(a.compileRoot("lsp_suite_fx_prog/examples/c/lonely.fly", false),
                              "lsp_suite_fx_prog/examples/c", 1505)
             fs.dirDeleteAll(progFixtureDir())
+            delete a
         }
         case "a suite file: the project, wherever it lies": {
             writeProgFixture()
-            LspAnalyzer a = new unique LspAnalyzer()
+            LspAnalyzer a = new LspAnalyzer()
             assert.assertStr(a.compileRoot("lsp_suite_fx_prog/checks/ProgSuite.fly", true), "lsp_suite_fx_prog", 1506)
             fs.dirDeleteAll(progFixtureDir())
+            delete a
         }
         case "a manifest that names no target: every file is the project's": {
             writeRootFixture()
-            LspAnalyzer a = new unique LspAnalyzer()
+            LspAnalyzer a = new LspAnalyzer()
             assert.assertStr(a.compileRoot("lsp_suite_fx_root/app/main.fly", false), "lsp_suite_fx_root", 1507)
             fs.dirDeleteAll(rootFixtureDir())
+            delete a
         }
         case "a file below a program that declares a namespace: that program's directory": {
             writeProgFixture()
-            LspAnalyzer a = new unique LspAnalyzer()
+            LspAnalyzer a = new LspAnalyzer()
             assert.assertStr(a.compileRoot("lsp_suite_fx_prog/examples/d/lib/part.fly", false),
                              "lsp_suite_fx_prog/examples/d", 1522)
             List<LspDiag> d = a.compileFile("lsp_suite_fx_prog/examples/d/lib/part.fly")
@@ -1242,20 +1322,24 @@ suite LspAnalyzerSuite {
             fs.dirDeleteAll(progFixtureDir())
             lsp.dropDiags(dm)
             lsp.dropDiags(d)
+            delete dm
+            delete d
+            delete a
         }
         case "declaresProgram: a main(), with a namespace or without": {
             writeProgFixture()
-            LspAnalyzer a = new unique LspAnalyzer()
+            LspAnalyzer a = new LspAnalyzer()
             assert.assertTrue(a.declaresProgram("lsp_suite_fx_prog/examples/d/main.fly"), 1525)
             assert.assertTrue(a.declaresProgram("lsp_suite_fx_prog/examples/a/main.fly"), 1508)
             assert.assertFalse(a.declaresProgram("lsp_suite_fx_prog/examples/a/sub/util.fly"), 1509)
             assert.assertFalse(a.declaresProgram("lsp_suite_fx_prog/examples/c/lonely.fly"), 1510)
             assert.assertFalse(a.declaresProgram("lsp_suite_fx_prog/no_such_file.fly"), 1511)
             fs.dirDeleteAll(progFixtureDir())
+            delete a
         }
         case "two programs of one project, each opened in turn, say nothing of the other": {
             writeProgFixture()
-            LspAnalyzer a = new unique LspAnalyzer()
+            LspAnalyzer a = new LspAnalyzer()
             List<LspDiag> da = a.compileFile("lsp_suite_fx_prog/examples/a/main.fly")
             assert.assertEqI((int)da.size(), 0, 1512)
             List<LspDiag> db = a.compileFile("lsp_suite_fx_prog/examples/b/main.fly")
@@ -1266,30 +1350,38 @@ suite LspAnalyzerSuite {
             lsp.dropDiags(again)
             lsp.dropDiags(db)
             lsp.dropDiags(da)
+            delete again
+            delete db
+            delete da
+            delete a
         }
         case "a helper below a program is compiled with its program": {
             writeProgFixture()
-            LspAnalyzer a = new unique LspAnalyzer()
+            LspAnalyzer a = new LspAnalyzer()
             List<LspDiag> d = a.compileFile("lsp_suite_fx_prog/examples/a/sub/util.fly")
             assert.assertEqI((int)d.size(), 0, 1515)
             fs.dirDeleteAll(progFixtureDir())
             lsp.dropDiags(d)
+            delete d
+            delete a
         }
         case "the project's own program does not meet the programs outside its sources": {
             // src/main.fly is compiled with the project as its root, which holds
             // examples/a/main.fly and examples/b/main.fly: three `main` with no
             // namespace. Its default namespace is src/ alone, where helper() is.
             writeProgFixture()
-            LspAnalyzer a = new unique LspAnalyzer()
+            LspAnalyzer a = new LspAnalyzer()
             List<LspDiag> d = a.compileFile("lsp_suite_fx_prog/src/main.fly")
             assert.assertEqI((int)d.size(), 0, 1516)
             fs.dirDeleteAll(progFixtureDir())
             lsp.dropDiags(d)
+            delete d
+            delete a
         }
         case "a syntax error in another program does not stop the analysis of this one": {
             writeProgFixture()
             fs.writeStr("lsp_suite_fx_prog/examples/b/main.fly", "void main( {\n", 420)
-            LspAnalyzer a = new unique LspAnalyzer()
+            LspAnalyzer a = new LspAnalyzer()
             List<LspDiag> d = a.compileFile("lsp_suite_fx_prog/examples/a/main.fly")
             assert.assertEqI((int)d.size(), 0, 1517)
             // analysed, not merely silent: the call resolves
@@ -1301,13 +1393,16 @@ suite LspAnalyzerSuite {
             lsp.dropDiags(s)
             delete t
             lsp.dropDiags(d)
+            delete s
+            delete d
+            delete a
         }
         case "a suite with no namespace is compiled on its own, in test mode": {
             // As `fly test`: it does not pull the files with no namespace of the
             // project (three `main`), and its cases are analysed - a wrong call
             // inside one is reported.
             writeProgFixture()
-            LspAnalyzer a = new unique LspAnalyzer()
+            LspAnalyzer a = new LspAnalyzer()
             List<LspDiag> d = a.compileFile("lsp_suite_fx_prog/checks/ProgSuite.fly")
             assert.assertEqI((int)d.size(), 0, 1520)
             string bad = "import fxprog.c"
@@ -1319,6 +1414,9 @@ suite LspAnalyzerSuite {
             fs.dirDeleteAll(progFixtureDir())
             lsp.dropDiags(e)
             lsp.dropDiags(d)
+            delete e
+            delete d
+            delete a
         }
     }
 
@@ -1332,11 +1430,13 @@ suite LspAnalyzerSuite {
     void manifestTest() {
         case "a valid manifest, targets in the named form, publishes nothing": {
             writeProgFixture()
-            LspAnalyzer a = new unique LspAnalyzer()
+            LspAnalyzer a = new LspAnalyzer()
             List<LspDiag> d = a.compileFile("lsp_suite_fx_prog/Manifest.fly")
             assert.assertEqI((int)d.size(), 0, 1601)
             fs.dirDeleteAll(progFixtureDir())
             lsp.dropDiags(d)
+            delete d
+            delete a
         }
         case "a manifest with library directories and no namespace publishes nothing": {
             fs.dirCreateAll("lsp_suite_fx_mf", 493)
@@ -1344,22 +1444,26 @@ suite LspAnalyzerSuite {
             mf = str.concat(mf, "    Profile[] profiles = {\n        { name = \"dist\", optLevel = 2 }\n    }\n")
             mf = str.concat(mf, "    Target[] targets = { new Target(\"app\", \"src/main.fly\", \"\") }\n}\n")
             fs.writeStr("lsp_suite_fx_mf/Manifest.fly", mf, 420)
-            LspAnalyzer a = new unique LspAnalyzer()
+            LspAnalyzer a = new LspAnalyzer()
             List<LspDiag> d = a.compileFile("lsp_suite_fx_mf/Manifest.fly")
             assert.assertEqI((int)d.size(), 0, 1602)
             fs.dirDeleteAll("lsp_suite_fx_mf")
             lsp.dropDiags(d)
+            delete d
+            delete a
         }
         case "a syntax error in a manifest is reported, with its line": {
             fs.dirCreateAll("lsp_suite_fx_mf", 493)
             string mf = "class Manifest : fly.meta.Manifest {\n    string name = \"app\"\n    Target[] targets = {\n}\n"
             fs.writeStr("lsp_suite_fx_mf/Manifest.fly", mf, 420)
-            LspAnalyzer a = new unique LspAnalyzer()
+            LspAnalyzer a = new LspAnalyzer()
             List<LspDiag> d = a.compileFile("lsp_suite_fx_mf/Manifest.fly")
             assert.assertTrue(d.size() > 0, 1603)
             assert.assertTrue(d.get(0).line >= 3, 1604)
             fs.dirDeleteAll("lsp_suite_fx_mf")
             lsp.dropDiags(d)
+            delete d
+            delete a
         }
         case "a field the schema does not declare is reported where it is written": {
             fs.dirCreateAll("lsp_suite_fx_mf", 493)
@@ -1372,7 +1476,7 @@ suite LspAnalyzerSuite {
 }
 ")
             fs.writeStr("lsp_suite_fx_mf/Manifest.fly", mf, 420)
-            LspAnalyzer a = new unique LspAnalyzer()
+            LspAnalyzer a = new LspAnalyzer()
             List<LspDiag> d = a.compileFile("lsp_suite_fx_mf/Manifest.fly")
             assert.assertEqI((int)d.size(), 1, 1606)
             assert.assertEqI(d.get(0).line, 4, 1607)
@@ -1381,6 +1485,8 @@ suite LspAnalyzerSuite {
             assert.assertStr(d.get(0).message, "unknown field 'srcDir' in a target", 1610)
             fs.dirDeleteAll("lsp_suite_fx_mf")
             lsp.dropDiags(d)
+            delete d
+            delete a
         }
         case "a source that is only NAMED Manifest.fly is analysed like any source": {
             // compiler/lib/manifest/Manifest.fly is such a file: no class of it
@@ -1388,11 +1494,13 @@ suite LspAnalyzerSuite {
             fs.dirCreateAll("lsp_suite_fx_mf", 493)
             string src = "namespace fxmf.model\n\npublic int broken() {\n    return noSuchName\n}\n"
             fs.writeStr("lsp_suite_fx_mf/Manifest.fly", src, 420)
-            LspAnalyzer a = new unique LspAnalyzer()
+            LspAnalyzer a = new LspAnalyzer()
             List<LspDiag> d = a.compileFile("lsp_suite_fx_mf/Manifest.fly")
             assert.assertTrue(d.size() > 0, 1605)
             fs.dirDeleteAll("lsp_suite_fx_mf")
             lsp.dropDiags(d)
+            delete d
+            delete a
         }
     }
 }

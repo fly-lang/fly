@@ -37,7 +37,7 @@ public class SourceManager : Pooled {
         this.filename = filename
         this.buffer = buffer
         this.len = str.len(buffer)
-        this.lineStarts = new unique List<int>()
+        this.lineStarts = new List<int>()
         this.linesBuilt = false
     }
 
@@ -155,6 +155,11 @@ public class SourceManager : Pooled {
         return new PresumedLoc(this.filename, fileIDGet(1),
                               this.getLineNumber(loc), this.getColumnNumber(loc),
                               slInvalid())
+    }
+
+    // free — the objects this one owns go with it.
+    public void free() {
+        delete this.lineStarts
     }
 }
 

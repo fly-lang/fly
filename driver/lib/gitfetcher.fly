@@ -249,7 +249,7 @@ public class GitFetcher {
         }
         string src = fs.readStr(mpath)
         int e = 0
-        FlyManifestReader r = new unique FlyManifestReader()
+        FlyManifestReader r = new FlyManifestReader()
         Manifest m = r.read(src, e)
         this.manifestIssue = ""
         if r.issueCount() > 0 {
@@ -258,6 +258,7 @@ public class GitFetcher {
             this.manifestIssue = str.concat(at, str.concat(": ", mi.getMessage()))
         }
         errOut = e
+        delete r
         return m
     }
 

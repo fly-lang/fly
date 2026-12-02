@@ -12,32 +12,35 @@ suite SemVerRangeSuite {
 
     void anyAndExactTest() {
         case "* / empty match everything": {
-            Pool casePool = new unique Pool()
+            Pool casePool = new Pool()
             casePool.activate()
             assert.assertTrue(rangeMatchesStr("*", "1.0.0"), 1)
             assert.assertTrue(rangeMatchesStr("*", "0.0.1"), 2)
             assert.assertTrue(rangeMatchesStr("*", "99.99.99"), 3)
             assert.assertTrue(rangeMatchesStr("", "1.0.0"), 4)
+            delete casePool
         }
         case "exact match": {
-            Pool casePool = new unique Pool()
+            Pool casePool = new Pool()
             casePool.activate()
             assert.assertTrue(rangeMatchesStr("1.2.3", "1.2.3"), 5)
             assert.assertFalse(rangeMatchesStr("1.2.3", "1.2.4"), 6)
             assert.assertFalse(rangeMatchesStr("1.2.3", "1.2.2"), 7)
             assert.assertFalse(rangeMatchesStr("1.2.3", "2.0.0"), 8)
+            delete casePool
         }
         case "exact with leading v": {
-            Pool casePool = new unique Pool()
+            Pool casePool = new Pool()
             casePool.activate()
             assert.assertTrue(rangeMatchesStr("v1.2.3", "1.2.3"), 9)
             assert.assertTrue(rangeMatchesStr("v1.2.3", "v1.2.3"), 10)
+            delete casePool
         }
     }
 
     void caretTest() {
         case "^ major non-zero → >=x,<major+1": {
-            Pool casePool = new unique Pool()
+            Pool casePool = new Pool()
             casePool.activate()
             assert.assertTrue(rangeMatchesStr("^1.2.3", "1.2.3"), 11)
             assert.assertTrue(rangeMatchesStr("^1.2.3", "1.2.4"), 12)
@@ -45,102 +48,113 @@ suite SemVerRangeSuite {
             assert.assertFalse(rangeMatchesStr("^1.2.3", "1.2.2"), 14)
             assert.assertFalse(rangeMatchesStr("^1.2.3", "2.0.0"), 15)
             assert.assertFalse(rangeMatchesStr("^1.2.3", "0.9.9"), 16)
+            delete casePool
         }
         case "^ major zero minor non-zero → <0.minor+1": {
-            Pool casePool = new unique Pool()
+            Pool casePool = new Pool()
             casePool.activate()
             assert.assertTrue(rangeMatchesStr("^0.2.3", "0.2.3"), 17)
             assert.assertTrue(rangeMatchesStr("^0.2.3", "0.2.9"), 18)
             assert.assertFalse(rangeMatchesStr("^0.2.3", "0.3.0"), 19)
             assert.assertFalse(rangeMatchesStr("^0.2.3", "0.2.2"), 20)
             assert.assertFalse(rangeMatchesStr("^0.2.3", "1.0.0"), 21)
+            delete casePool
         }
         case "^ major/minor zero → <0.0.patch+1": {
-            Pool casePool = new unique Pool()
+            Pool casePool = new Pool()
             casePool.activate()
             assert.assertTrue(rangeMatchesStr("^0.0.3", "0.0.3"), 22)
             assert.assertFalse(rangeMatchesStr("^0.0.3", "0.0.4"), 23)
             assert.assertFalse(rangeMatchesStr("^0.0.3", "0.0.2"), 24)
+            delete casePool
         }
     }
 
     void tildeTest() {
         case "~ full → >=x,<minor+1": {
-            Pool casePool = new unique Pool()
+            Pool casePool = new Pool()
             casePool.activate()
             assert.assertTrue(rangeMatchesStr("~1.2.3", "1.2.3"), 25)
             assert.assertTrue(rangeMatchesStr("~1.2.3", "1.2.9"), 26)
             assert.assertFalse(rangeMatchesStr("~1.2.3", "1.3.0"), 27)
             assert.assertFalse(rangeMatchesStr("~1.2.3", "1.2.2"), 28)
             assert.assertFalse(rangeMatchesStr("~1.2.3", "2.0.0"), 29)
+            delete casePool
         }
         case "~ minor-only → >=x.0,<minor+1": {
-            Pool casePool = new unique Pool()
+            Pool casePool = new Pool()
             casePool.activate()
             assert.assertTrue(rangeMatchesStr("~1.2", "1.2.0"), 30)
             assert.assertTrue(rangeMatchesStr("~1.2", "1.2.9"), 31)
             assert.assertFalse(rangeMatchesStr("~1.2", "1.3.0"), 32)
             assert.assertFalse(rangeMatchesStr("~1.2", "1.1.9"), 33)
+            delete casePool
         }
         case "~ major-only → >=x.0.0,<major+1": {
-            Pool casePool = new unique Pool()
+            Pool casePool = new Pool()
             casePool.activate()
             assert.assertTrue(rangeMatchesStr("~1", "1.0.0"), 34)
             assert.assertTrue(rangeMatchesStr("~1", "1.9.9"), 35)
             assert.assertFalse(rangeMatchesStr("~1", "2.0.0"), 36)
             assert.assertFalse(rangeMatchesStr("~1", "0.9.9"), 37)
+            delete casePool
         }
     }
 
     void comparisonsTest() {
         case ">= and >": {
-            Pool casePool = new unique Pool()
+            Pool casePool = new Pool()
             casePool.activate()
             assert.assertTrue(rangeMatchesStr(">=1.2.0", "1.2.0"), 38)
             assert.assertTrue(rangeMatchesStr(">=1.2.0", "2.0.0"), 39)
             assert.assertFalse(rangeMatchesStr(">=1.2.0", "1.1.9"), 40)
             assert.assertTrue(rangeMatchesStr(">1.2.0", "1.2.1"), 41)
             assert.assertFalse(rangeMatchesStr(">1.2.0", "1.2.0"), 42)
+            delete casePool
         }
         case "<= and <": {
-            Pool casePool = new unique Pool()
+            Pool casePool = new Pool()
             casePool.activate()
             assert.assertTrue(rangeMatchesStr("<=2.0.0", "2.0.0"), 43)
             assert.assertTrue(rangeMatchesStr("<=2.0.0", "1.9.9"), 44)
             assert.assertFalse(rangeMatchesStr("<=2.0.0", "2.0.1"), 45)
             assert.assertTrue(rangeMatchesStr("<2.0.0", "1.9.9"), 46)
             assert.assertFalse(rangeMatchesStr("<2.0.0", "2.0.0"), 47)
+            delete casePool
         }
     }
 
     void combinedTest() {
         case "comma = AND": {
-            Pool casePool = new unique Pool()
+            Pool casePool = new Pool()
             casePool.activate()
             assert.assertTrue(rangeMatchesStr(">=1.0.0,<2.0.0", "1.5.0"), 48)
             assert.assertTrue(rangeMatchesStr(">=1.0.0,<2.0.0", "1.0.0"), 49)
             assert.assertFalse(rangeMatchesStr(">=1.0.0,<2.0.0", "2.0.0"), 50)
             assert.assertFalse(rangeMatchesStr(">=1.0.0,<2.0.0", "0.9.9"), 51)
+            delete casePool
         }
         case "AND with spaces": {
-            Pool casePool = new unique Pool()
+            Pool casePool = new Pool()
             casePool.activate()
             assert.assertTrue(rangeMatchesStr(">=1.0.0, <2.0.0", "1.5.0"), 52)
             assert.assertFalse(rangeMatchesStr(">=1.0.0, <2.0.0", "2.0.0"), 53)
+            delete casePool
         }
         case "three constraints": {
-            Pool casePool = new unique Pool()
+            Pool casePool = new Pool()
             casePool.activate()
             assert.assertTrue(rangeMatchesStr(">=1.0.0,<2.0.0,<1.9.0", "1.5.0"), 54)
             assert.assertFalse(rangeMatchesStr(">=1.0.0,<2.0.0,<1.9.0", "1.9.0"), 55)
             assert.assertTrue(rangeMatchesStr(">=1.0.0,<=1.9.9", "1.9.9"), 56)
             assert.assertFalse(rangeMatchesStr(">=1.0.0,<=1.9.9", "2.0.0"), 57)
+            delete casePool
         }
     }
 
     void wildcardShorthandTest() {
         case "1.x / 1.*": {
-            Pool casePool = new unique Pool()
+            Pool casePool = new Pool()
             casePool.activate()
             assert.assertTrue(rangeMatchesStr("1.x", "1.0.0"), 58)
             assert.assertTrue(rangeMatchesStr("1.x", "1.9.9"), 59)
@@ -148,26 +162,29 @@ suite SemVerRangeSuite {
             assert.assertFalse(rangeMatchesStr("1.x", "0.9.9"), 61)
             assert.assertTrue(rangeMatchesStr("1.*", "1.5.0"), 62)
             assert.assertFalse(rangeMatchesStr("1.*", "2.0.0"), 63)
+            delete casePool
         }
     }
 
     void isAnyAndEdgesTest() {
         case "isAny": {
-            Pool casePool = new unique Pool()
+            Pool casePool = new Pool()
             casePool.activate()
             assert.assertTrue(rangeParse("*").isAny(), 64)
             assert.assertTrue(rangeParse("").isAny(), 65)
             assert.assertFalse(rangeParse("^1.0.0").isAny(), 66)
             assert.assertFalse(rangeParse(">=1.0.0").isAny(), 67)
+            delete casePool
         }
         case "zero + large versions": {
-            Pool casePool = new unique Pool()
+            Pool casePool = new Pool()
             casePool.activate()
             assert.assertTrue(rangeMatchesStr(">=0.0.0", "0.0.0"), 68)
             assert.assertTrue(rangeMatchesStr("^0.0.1", "0.0.1"), 69)
             assert.assertFalse(rangeMatchesStr("^0.0.1", "0.0.2"), 70)
             assert.assertTrue(rangeMatchesStr("^10.20.30", "10.99.0"), 71)
             assert.assertFalse(rangeMatchesStr("^10.20.30", "11.0.0"), 72)
+            delete casePool
         }
     }
 }

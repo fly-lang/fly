@@ -76,56 +76,66 @@ suite ExecClassSuite {
 
     void constructionTest() {
         case "constructor argument lands in the field": {
-            ExecCounter c = new unique ExecCounter(10)
+            ExecCounter c = new ExecCounter(10)
             assert.assertEqI(c.read(), 10, 101)
+            delete c
         }
         case "methods mutate instance state": {
-            ExecCounter c = new unique ExecCounter(0)
+            ExecCounter c = new ExecCounter(0)
             c.bump()
             c.bump()
             c.bump()
             assert.assertEqI(c.read(), 3, 111)
+            delete c
         }
         case "instances are independent": {
-            ExecCounter a = new unique ExecCounter(1)
-            ExecCounter b = new unique ExecCounter(100)
+            ExecCounter a = new ExecCounter(1)
+            ExecCounter b = new ExecCounter(100)
             a.bump()
             assert.assertEqI(a.read(), 2, 121)
             assert.assertEqI(b.read(), 100, 122)
+            delete b
+            delete a
         }
     }
 
     void dispatchTest() {
         case "override wins through a base-typed variable": {
-            ExecAnimal x = new unique ExecDog()
+            ExecAnimal x = new ExecDog()
             assert.assertEqI(x.speak(), 2, 201)
+            delete x
         }
         case "inherited method stays available": {
-            ExecDog d = new unique ExecDog()
+            ExecDog d = new ExecDog()
             assert.assertEqI(d.legs(), 4, 211)
+            delete d
         }
         case "base instance keeps the base behavior": {
-            ExecAnimal a = new unique ExecAnimal()
+            ExecAnimal a = new ExecAnimal()
             assert.assertEqI(a.speak(), 1, 221)
+            delete a
         }
     }
 
     void compositionTest() {
         case "a class field holding another class": {
             ExecCounter c = new ExecCounter(41)
-            ExecHolder h = new unique ExecHolder(c)
+            ExecHolder h = new ExecHolder(c)
             c.bump()
             assert.assertEqI(h.peek(), 42, 301)          // holder aliases the object
             delete c
+            delete h
         }
     }
 
     void staticFieldTest() {
         case "static field counts across instances (B030)": {
             int before = ExecReg.count
-            ExecReg a = new unique ExecReg()
-            ExecReg b = new unique ExecReg()
+            ExecReg a = new ExecReg()
+            ExecReg b = new ExecReg()
             assert.assertEqI(ExecReg.count - before, 2, 501)
+            delete b
+            delete a
         }
         case "static field is writable from outside": {
             ExecReg.count = 7
@@ -136,8 +146,9 @@ suite ExecClassSuite {
 
     void structFieldTest() {
         case "struct field lives inline in the class": {
-            ExecShape s = new unique ExecShape()
+            ExecShape s = new ExecShape()
             assert.assertEqI(s.span(), 34, 401)
+            delete s
         }
     }
 }

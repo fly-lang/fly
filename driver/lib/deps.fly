@@ -52,13 +52,13 @@ public class DepBuilder {
         this.includeDev = includeDev
         this.force = false
         this.outBase = ""
-        this.names = new unique List<string>()
-        this.versions = new unique List<string>()
-        this.dirs = new unique List<string>()
-        this.manifests = new unique List<Manifest>()
-        this.order = new unique List<string>()
-        this.visiting = new unique List<string>()
-        this.libDirs = new unique List<string>()
+        this.names = new List<string>()
+        this.versions = new List<string>()
+        this.dirs = new List<string>()
+        this.manifests = new List<Manifest>()
+        this.order = new List<string>()
+        this.visiting = new List<string>()
+        this.libDirs = new List<string>()
         this.stamp = ""
         this.missing = ""
     }
@@ -71,6 +71,13 @@ public class DepBuilder {
             delete m
             i = i + 1
         }
+        delete this.names
+        delete this.versions
+        delete this.dirs
+        delete this.manifests
+        delete this.order
+        delete this.visiting
+        delete this.libDirs
     }
 
     public void setForce(const bool f) {
@@ -167,8 +174,10 @@ public class DepBuilder {
                 return ""
             }
             string key = str.concat(p.getName(), str.concat("/", p.getVersion()))
-            RegistryFetcher rf = new unique RegistryFetcher(cache)
-            return rf.packageRoot(cache.entryPath(url, key))
+            RegistryFetcher rf = new RegistryFetcher(cache)
+            string result = rf.packageRoot(cache.entryPath(url, key))
+            delete rf
+            return result
         }
         if str.startsWith(src, "git+") {
             return cache.entryPath(str.substring(src, 4, str.len(src)), p.getRev())
@@ -189,7 +198,7 @@ public class DepBuilder {
             mi = mi + 1
         }
         this.manifests.clear()
-        Cache cache = new unique Cache()
+        Cache cache = new Cache()
         int i = 0
         while i < lf.packageCount() {
             LockedPackage p = lf.packageAt(i)
@@ -197,14 +206,17 @@ public class DepBuilder {
             string mf = path.join(dir, "Manifest.fly")
             if str.isEmpty(dir) || fs.exists(mf) == false {
                 this.missing = p.getName()
+                delete cache
                 return false
             }
             int e = 0
-            FlyManifestReader r = new unique FlyManifestReader()
+            FlyManifestReader r = new FlyManifestReader()
             Manifest m = r.read(fs.readStr(mf), e)
             if e != 0 {
                 delete m
                 this.missing = p.getName()
+                delete r
+                delete cache
                 return false
             }
             this.names.add(p.getName())
@@ -212,7 +224,9 @@ public class DepBuilder {
             this.dirs.add(dir)
             this.manifests.add(m)     // deleted by free()
             i = i + 1
+            delete r
         }
+        delete cache
         return true
     }
 
@@ -278,7 +292,7 @@ public class DepBuilder {
             string label = str.concat(name, str.concat(" ", this.versions.get(idx)))
             io.printLn(str.concat("  dependency ", label))
             env.cwdSet(this.dirs.get(idx))
-            Builder b = new unique Builder(this.manifests.get(idx), this.profile, false)
+            Builder b = new Builder(this.manifests.get(idx), this.profile, false)
             b.setOutRoot(path.join(this.outBase, name))
             b.setForce(this.force)
             b.setDeps(this.libDirs, this.stampOf(this.libDirs))
@@ -302,6 +316,8 @@ public class DepBuilder {
                 }
             }
             i = i + 1
+            delete made
+            delete b
         }
         this.stamp = this.stampOf(this.libDirs)
         return rc
@@ -313,7 +329,7 @@ public class DepBuilder {
         if dirs.size() == 0 {
             return ""
         }
-        Builder lister = new unique Builder(this.root, this.profile, false)
+        Builder lister = new Builder(this.root, this.profile, false)
         string all = ""
         int i = 0
         while i < dirs.size() {
@@ -326,7 +342,10 @@ public class DepBuilder {
                 k = k + 1
             }
             i = i + 1
+            delete files
         }
-        return sha256String(all)
+        string result = sha256String(all)
+        delete lister
+        return result
     }
 }

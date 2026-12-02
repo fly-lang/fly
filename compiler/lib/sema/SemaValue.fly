@@ -135,7 +135,7 @@ public class SemaArrayValue : SemaValue {
 
     public SemaArrayValue(const ASTArrayValue ast, const SemaType type) {
         super(ast, type)
-        this.values = new unique List<SemaExpr>()
+        this.values = new List<SemaExpr>()
     }
 
     public List<SemaExpr> getValues() {
@@ -146,6 +146,11 @@ public class SemaArrayValue : SemaValue {
     }
     public void accept(const SemaVisitor v) {
         v.visit(this)
+    }
+
+    // free — the objects this one owns go with it.
+    public void free() {
+        delete this.values
     }
 }
 
@@ -159,8 +164,8 @@ public class SemaStructValue : SemaValue {
 
     public SemaStructValue(const ASTStructValue ast, const SemaType type) {
         super(ast, type)
-        this.names = new unique List<string>()
-        this.exprs = new unique List<SemaExpr>()
+        this.names = new List<string>()
+        this.exprs = new List<SemaExpr>()
     }
 
     public List<string> getNames() {
@@ -176,6 +181,12 @@ public class SemaStructValue : SemaValue {
     public void accept(const SemaVisitor v) {
         v.visit(this)
     }
+
+    // free — the objects this one owns go with it.
+    public void free() {
+        delete this.names
+        delete this.exprs
+    }
 }
 
 public class SemaNullValue : SemaValue {
@@ -186,4 +197,3 @@ public class SemaNullValue : SemaValue {
         v.visit(this)
     }
 }
-

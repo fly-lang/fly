@@ -32,39 +32,43 @@ suite MapSuite {
     // ── the never-used map: keys == 0 on every path ──────────────────────────
     void emptyTest() {
         case "fresh map": {
-            Map<long, long> m = new unique Map<long, long>()
+            Map<long, long> m = new Map<long, long>()
             assert.assertEqI((int)m.size(), 0, 101)
             m.free()
+            delete m
         }
         case "get / has / remove before any put": {
             // keys == 0: each method must early-out instead of probing a null table.
-            Map<long, long> m = new unique Map<long, long>()
+            Map<long, long> m = new Map<long, long>()
             assert.assertEqL(m.get(1), 0, 102)
             assert.assertFalse(m.has(1), 103)
             m.remove(1)
             assert.assertEqI((int)m.size(), 0, 104)
             m.free()
+            delete m
         }
         case "free on a never-used map": {
-            Map<long, long> m = new unique Map<long, long>()
+            Map<long, long> m = new Map<long, long>()
             m.free()
             assert.assertEqI((int)m.size(), 0, 105)
+            delete m
         }
         case "emptied map still answers misses": {
-            Map<long, long> m = new unique Map<long, long>()
+            Map<long, long> m = new Map<long, long>()
             m.put(1, 10)
             m.remove(1)
             assert.assertEqI((int)m.size(), 0, 106)
             assert.assertFalse(m.has(1), 107)
             assert.assertEqL(m.get(1), 0, 108)
             m.free()
+            delete m
         }
     }
 
     // ── put / get / has / remove on distinct keys ────────────────────────────
     void basicTest() {
         case "put then get": {
-            Map<long, long> m = new unique Map<long, long>()
+            Map<long, long> m = new Map<long, long>()
             m.put(1, 100)
             m.put(2, 200)
             m.put(3, 300)
@@ -73,22 +77,25 @@ suite MapSuite {
             assert.assertEqL(m.get(2), 200, 203)
             assert.assertEqL(m.get(3), 300, 204)
             m.free()
+            delete m
         }
         case "has distinguishes present from absent": {
-            Map<long, long> m = new unique Map<long, long>()
+            Map<long, long> m = new Map<long, long>()
             m.put(1, 100)
             assert.assertTrue(m.has(1), 205)
             assert.assertFalse(m.has(2), 206)         // miss ends on a flag-0 slot
             m.free()
+            delete m
         }
         case "get on a missing key yields default V": {
-            Map<long, long> m = new unique Map<long, long>()
+            Map<long, long> m = new Map<long, long>()
             m.put(1, 100)
             assert.assertEqL(m.get(99), 0, 207)
             m.free()
+            delete m
         }
         case "put on an existing key updates in place": {
-            Map<long, long> m = new unique Map<long, long>()
+            Map<long, long> m = new Map<long, long>()
             m.put(1, 100)
             m.put(2, 200)
             m.put(2, 999)
@@ -96,9 +103,10 @@ suite MapSuite {
             assert.assertEqL(m.get(2), 999, 209)
             assert.assertEqL(m.get(1), 100, 210)
             m.free()
+            delete m
         }
         case "remove a present and a missing key": {
-            Map<long, long> m = new unique Map<long, long>()
+            Map<long, long> m = new Map<long, long>()
             m.put(1, 100)
             m.put(2, 200)
             m.remove(2)
@@ -109,9 +117,10 @@ suite MapSuite {
             assert.assertEqI((int)m.size(), 1, 213)
             assert.assertTrue(m.has(1), 214)
             m.free()
+            delete m
         }
         case "zero key and zero value are real entries": {
-            Map<long, long> m = new unique Map<long, long>()
+            Map<long, long> m = new Map<long, long>()
             m.put(0, 0)
             assert.assertTrue(m.has(0), 215)
             assert.assertEqI((int)m.size(), 1, 216)
@@ -119,11 +128,12 @@ suite MapSuite {
             m.remove(0)
             assert.assertFalse(m.has(0), 218)         // ...but has() tells them apart
             m.free()
+            delete m
         }
         case "negative keys hash to a non-negative bucket": {
             // slotHashT can return a negative i32; put/get/has/remove all fold it
             // with `if h < 0 { h = 0 - h }` before masking.
-            Map<long, long> m = new unique Map<long, long>()
+            Map<long, long> m = new Map<long, long>()
             m.put(0 - 1, 11)
             m.put(0 - 7777, 22)
             assert.assertEqL(m.get(0 - 1), 11, 219)
@@ -133,6 +143,7 @@ suite MapSuite {
             assert.assertFalse(m.has(0 - 1), 222)
             assert.assertEqI((int)m.size(), 1, 223)
             m.free()
+            delete m
         }
     }
 
@@ -141,7 +152,7 @@ suite MapSuite {
         case "keys sharing a bucket chain forward": {
             // 8/16/24 all mask to the same bucket at cap 8; staying at 3 entries
             // keeps count*4 < cap*3 so no rehash intervenes.
-            Map<long, long> m = new unique Map<long, long>()
+            Map<long, long> m = new Map<long, long>()
             m.put(8, 80)
             m.put(16, 160)
             m.put(24, 240)
@@ -150,9 +161,10 @@ suite MapSuite {
             assert.assertEqL(m.get(16), 160, 303)
             assert.assertEqL(m.get(24), 240, 304)
             m.free()
+            delete m
         }
         case "update the middle of a probe chain": {
-            Map<long, long> m = new unique Map<long, long>()
+            Map<long, long> m = new Map<long, long>()
             m.put(8, 80)
             m.put(16, 160)
             m.put(24, 240)
@@ -162,11 +174,12 @@ suite MapSuite {
             assert.assertEqL(m.get(8), 80, 307)
             assert.assertEqL(m.get(24), 240, 308)
             m.free()
+            delete m
         }
         case "remove the head of a chain keeps the tail reachable": {
             // The removed slot becomes a tombstone (flag 2), NOT empty — get/has
             // for 16 and 24 must probe straight over it.
-            Map<long, long> m = new unique Map<long, long>()
+            Map<long, long> m = new Map<long, long>()
             m.put(8, 80)
             m.put(16, 160)
             m.put(24, 240)
@@ -176,22 +189,24 @@ suite MapSuite {
             assert.assertEqL(m.get(24), 240, 311)
             assert.assertEqI((int)m.size(), 2, 312)
             m.free()
+            delete m
         }
         case "miss whose probe chain crosses a tombstone": {
-            Map<long, long> m = new unique Map<long, long>()
+            Map<long, long> m = new Map<long, long>()
             m.put(8, 80)
             m.put(16, 160)
             m.remove(8)
             assert.assertFalse(m.has(32), 313)        // walks tombstone, then flag 0
             assert.assertEqL(m.get(32), 0, 314)
             m.free()
+            delete m
         }
     }
 
     // ── tombstones: creation, reuse, and the count bookkeeping ───────────────
     void tombstoneTest() {
         case "re-put after remove reuses the tombstone": {
-            Map<long, long> m = new unique Map<long, long>()
+            Map<long, long> m = new Map<long, long>()
             m.put(5, 50)
             m.remove(5)
             assert.assertEqI((int)m.size(), 0, 401)
@@ -200,11 +215,12 @@ suite MapSuite {
             assert.assertEqL(m.get(5), 55, 403)
             assert.assertTrue(m.has(5), 404)
             m.free()
+            delete m
         }
         case "insert reuses the FIRST tombstone on the chain": {
             // 8 and 16 collide; removing 8 leaves a tombstone ahead of 16. Putting
             // 32 (same bucket) must land in that tombstone, not past 16.
-            Map<long, long> m = new unique Map<long, long>()
+            Map<long, long> m = new Map<long, long>()
             m.put(8, 80)
             m.put(16, 160)
             m.remove(8)
@@ -214,9 +230,10 @@ suite MapSuite {
             assert.assertEqL(m.get(16), 160, 407)
             assert.assertFalse(m.has(8), 408)
             m.free()
+            delete m
         }
         case "repeated add/remove of the same key": {
-            Map<long, long> m = new unique Map<long, long>()
+            Map<long, long> m = new Map<long, long>()
             int i = 0
             while i < 30 {
                 m.put(7, i)
@@ -227,9 +244,10 @@ suite MapSuite {
             }
             assert.assertFalse(m.has(7), 411)
             m.free()
+            delete m
         }
         case "churn leaves only the live keys": {
-            Map<long, long> m = new unique Map<long, long>()
+            Map<long, long> m = new Map<long, long>()
             long k = 0
             while k < 24 {
                 m.put(k, k * 10)
@@ -259,6 +277,7 @@ suite MapSuite {
             }
             assert.assertEqL(bad, 0 - 1, 413)
             m.free()
+            delete m
         }
     }
 
@@ -266,7 +285,7 @@ suite MapSuite {
     void rehashTest() {
         case "grow across several rehashes": {
             // cap 8 → 16 → 32 → 64 → 128 as count*4 reaches cap*3.
-            Map<long, long> m = new unique Map<long, long>()
+            Map<long, long> m = new Map<long, long>()
             long i = 0
             while i < 200 {
                 m.put(i, i * 7)
@@ -284,11 +303,12 @@ suite MapSuite {
             assert.assertEqL(bad, 0 - 1, 502)
             assert.assertFalse(m.has(200), 503)
             m.free()
+            delete m
         }
         case "rehash drops tombstones and keeps live entries": {
             // Interleaved removes leave tombstones behind; the rehash loop copies
             // only flag-1 slots, so the survivors must all still resolve.
-            Map<long, long> m = new unique Map<long, long>()
+            Map<long, long> m = new Map<long, long>()
             long i = 0
             while i < 120 {
                 m.put(i, i + 1000)
@@ -314,11 +334,12 @@ suite MapSuite {
             }
             assert.assertEqL(bad, 0 - 1, 505)
             m.free()
+            delete m
         }
         case "colliding keys survive a rehash": {
             // Every key is a multiple of 8, so they pile into one chain at every
             // capacity — the rehash re-probes them into the larger table.
-            Map<long, long> m = new unique Map<long, long>()
+            Map<long, long> m = new Map<long, long>()
             long i = 0
             while i < 40 {
                 m.put(i * 8, i)
@@ -335,9 +356,10 @@ suite MapSuite {
             }
             assert.assertEqL(bad, 0 - 1, 507)
             m.free()
+            delete m
         }
         case "update after rehash": {
-            Map<long, long> m = new unique Map<long, long>()
+            Map<long, long> m = new Map<long, long>()
             long i = 0
             while i < 50 {
                 m.put(i, i)
@@ -349,9 +371,10 @@ suite MapSuite {
             assert.assertEqL(m.get(7), 777, 509)
             assert.assertEqL(m.get(49), 999, 510)
             m.free()
+            delete m
         }
         case "remove everything after a rehash": {
-            Map<long, long> m = new unique Map<long, long>()
+            Map<long, long> m = new Map<long, long>()
             long i = 0
             while i < 60 {
                 m.put(i, i)
@@ -368,13 +391,14 @@ suite MapSuite {
             assert.assertEqI((int)m.size(), 1, 513)
             assert.assertEqL(m.get(1), 1, 514)
             m.free()
+            delete m
         }
     }
 
     // ── string keys: hashing, comparison, and key ownership ──────────────────
     void stringKeyTest() {
         case "put / get / has with string keys": {
-            Map<string, int> m = new unique Map<string, int>()
+            Map<string, int> m = new Map<string, int>()
             m.put("ada", 36)
             m.put("grace", 45)
             assert.assertEqI((int)m.size(), 2, 602)
@@ -384,18 +408,20 @@ suite MapSuite {
             assert.assertFalse(m.has("nope"), 606)
             assert.assertEqI(m.get("nope"), 0, 607)
             m.free()
+            delete m
         }
         case "string key update keeps one entry": {
-            Map<string, int> m = new unique Map<string, int>()
+            Map<string, int> m = new Map<string, int>()
             m.put("ada", 36)
             m.put("ada", 99)
             assert.assertEqI((int)m.size(), 1, 608)
             assert.assertEqI(m.get("ada"), 99, 609)
             m.free()
+            delete m
         }
         case "equal-content keys built at runtime match": {
             // Compares by content (slotCmpT), not by pointer identity.
-            Map<string, int> m = new unique Map<string, int>()
+            Map<string, int> m = new Map<string, int>()
             string built = str.concat("ad", "a")
             m.put(built, 7)
             assert.assertTrue(m.has("ada"), 610)
@@ -405,9 +431,10 @@ suite MapSuite {
             assert.assertEqI(m.get(built), 8, 613)
             assert.assertStr(built, "ada", 614)       // source intact
             m.free()
+            delete m
         }
         case "string key remove and reuse": {
-            Map<string, int> m = new unique Map<string, int>()
+            Map<string, int> m = new Map<string, int>()
             m.put("ada", 36)
             m.put("grace", 45)
             m.remove("ada")
@@ -419,9 +446,10 @@ suite MapSuite {
             m.remove("missing")                       // no-op
             assert.assertEqI((int)m.size(), 2, 619)
             m.free()
+            delete m
         }
         case "empty string is a usable key": {
-            Map<string, int> m = new unique Map<string, int>()
+            Map<string, int> m = new Map<string, int>()
             m.put("", 5)
             assert.assertTrue(m.has(""), 620)
             assert.assertEqI(m.get(""), 5, 621)
@@ -429,9 +457,10 @@ suite MapSuite {
             m.remove("")
             assert.assertFalse(m.has(""), 623)
             m.free()
+            delete m
         }
         case "string keys survive a rehash": {
-            Map<string, int> m = new unique Map<string, int>()
+            Map<string, int> m = new Map<string, int>()
             int i = 0
             while i < 60 {
                 m.put(str.concat("k", str.convert(i)), i)
@@ -449,13 +478,14 @@ suite MapSuite {
             assert.assertEqI(bad, 0 - 1, 625)
             assert.assertFalse(m.has("k60"), 626)
             m.free()
+            delete m
         }
     }
 
     // ── string values: clone on put, fresh clone on get, freed on update ─────
     void stringValueTest() {
         case "put clones the value, source stays intact": {
-            Map<int, string> m = new unique Map<int, string>()
+            Map<int, string> m = new Map<int, string>()
             string built = str.concat("foo", "bar")
             m.put(1, built)
             m.put(2, "baz")
@@ -463,9 +493,10 @@ suite MapSuite {
             assert.assertStr(m.get(2), "baz", 702)
             assert.assertStr(built, "foobar", 703)
             m.free()
+            delete m
         }
         case "get returns a clone that outlives the map": {
-            Map<int, string> m = new unique Map<int, string>()
+            Map<int, string> m = new Map<int, string>()
             m.put(1, "kept")
             string a = m.get(1)
             string b = m.get(1)
@@ -474,24 +505,27 @@ suite MapSuite {
             m.free()
             assert.assertStr(a, "kept", 706)
             assert.assertStr(b, "kept", 707)
+            delete m
         }
         case "update frees the old value": {
-            Map<int, string> m = new unique Map<int, string>()
+            Map<int, string> m = new Map<int, string>()
             m.put(1, "old")
             m.put(1, "new")
             assert.assertEqI((int)m.size(), 1, 708)
             assert.assertStr(m.get(1), "new", 709)
             assert.assertStrNe(m.get(1), "old", 710)
             m.free()
+            delete m
         }
         case "missing key yields the empty string": {
-            Map<int, string> m = new unique Map<int, string>()
+            Map<int, string> m = new Map<int, string>()
             m.put(1, "here")
             assert.assertEmpty(m.get(2), 711)
             m.free()
+            delete m
         }
         case "remove frees the value; string values survive a rehash": {
-            Map<int, string> m = new unique Map<int, string>()
+            Map<int, string> m = new Map<int, string>()
             int i = 0
             while i < 60 {
                 m.put(i, str.concat("v", str.convert(i)))
@@ -504,13 +538,14 @@ suite MapSuite {
             assert.assertEmpty(m.get(0), 715)
             assert.assertEqI((int)m.size(), 59, 716)
             m.free()                                  // frees the 59 still live
+            delete m
         }
     }
 
     // ── both sides owned, plus other key/value kinds ─────────────────────────
     void mixedKindTest() {
         case "Map<string,string> frees both sides": {
-            Map<string, string> m = new unique Map<string, string>()
+            Map<string, string> m = new Map<string, string>()
             m.put("alpha", "one")
             m.put("beta", "two")
             m.put("alpha", "uno")                     // frees the old value only
@@ -521,9 +556,10 @@ suite MapSuite {
             assert.assertEqI((int)m.size(), 1, 804)
             assert.assertEmpty(m.get("beta"), 805)
             m.free()
+            delete m
         }
         case "Map<int,bool>": {
-            Map<int, bool> m = new unique Map<int, bool>()
+            Map<int, bool> m = new Map<int, bool>()
             m.put(1, true)
             m.put(2, false)
             assert.assertTrue(m.get(1), 806)
@@ -534,29 +570,32 @@ suite MapSuite {
             assert.assertTrue(m.has(2), 809)
             assert.assertFalse(m.has(3), 815)
             m.free()
+            delete m
         }
         case "Map<int,double>": {
-            Map<int, double> m = new unique Map<int, double>()
+            Map<int, double> m = new Map<int, double>()
             m.put(1, 1.5)
             m.put(2, 0.0 - 2.5)
             assert.assertApprox(m.get(1), 1.5, 810)
             assert.assertApprox(m.get(2), 0.0 - 2.5, 811)
             assert.assertApprox(m.get(3), 0.0, 812)
             m.free()
+            delete m
         }
         case "Map<int,pointer>": {
-            Map<int, pointer> m = new unique Map<int, pointer>()
+            Map<int, pointer> m = new Map<int, pointer>()
             m.put(1, 4096)
             assert.assertEqP(m.get(1), 4096, 813)
             assert.assertNull(m.get(2), 814)
             m.free()
+            delete m
         }
     }
 
     // ── free() leaves an empty, reusable map ─────────────────────────────────
     void freeTest() {
         case "free twice, then use the map again": {
-            Map<int, long> m = new unique Map<int, long>()
+            Map<int, long> m = new Map<int, long>()
             m.put(1, 10)
             m.put(2, 20)
             m.free()
@@ -565,6 +604,7 @@ suite MapSuite {
             m.put(3, 30)
             assert.assertEqL(m.get(3), 30, 902)
             m.free()
+            delete m
         }
     }
 }

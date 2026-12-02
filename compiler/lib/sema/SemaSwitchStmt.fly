@@ -18,7 +18,7 @@ public class SemaSwitchStmt : SemaStmt {
     public SemaSwitchStmt(const ASTStmt ast, const SemaExpr expr) {
         super(SemaKind.STMT_SWITCH, ast)
         this.expr = expr
-        this.cases = new unique List<SemaRuleStmt>()
+        this.cases = new List<SemaRuleStmt>()
     }
 
     public SemaExpr getExpr() {
@@ -38,5 +38,10 @@ public class SemaSwitchStmt : SemaStmt {
     }
     public void accept(const SemaVisitor v) {
         v.visit(this)
+    }
+
+    // free — the objects this one owns go with it.
+    public void free() {
+        delete this.cases
     }
 }

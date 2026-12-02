@@ -28,38 +28,42 @@ suite QueueSuite {
     // ── the empty queue ──────────────────────────────────────────────────────
     void emptyTest() {
         case "fresh queue": {
-            Queue<long> q = new unique Queue<long>()
+            Queue<long> q = new Queue<long>()
             assert.assertEqI((int)q.size(), 0, 101)
             assert.assertTrue(q.isEmpty(), 102)
             q.free()
+            delete q
         }
         case "dequeue / peek on empty yield default T": {
-            Queue<long> q = new unique Queue<long>()
+            Queue<long> q = new Queue<long>()
             assert.assertEqL(q.dequeue(), 0, 103)
             assert.assertEqL(q.peek(), 0, 104)
             assert.assertEqI((int)q.size(), 0, 105)
             q.free()
+            delete q
         }
         case "free on a never-used queue": {
-            Queue<long> q = new unique Queue<long>()
+            Queue<long> q = new Queue<long>()
             q.free()
             assert.assertEqI((int)q.size(), 0, 106)
+            delete q
         }
         case "drained queue behaves like a fresh one": {
-            Queue<long> q = new unique Queue<long>()
+            Queue<long> q = new Queue<long>()
             q.enqueue(1)
             assert.assertEqL(q.dequeue(), 1, 107)
             assert.assertTrue(q.isEmpty(), 108)
             assert.assertEqL(q.dequeue(), 0, 109)
             assert.assertEqL(q.peek(), 0, 110)
             q.free()
+            delete q
         }
     }
 
     // ── FIFO ordering ────────────────────────────────────────────────────────
     void fifoTest() {
         case "peek does not consume": {
-            Queue<long> q = new unique Queue<long>()
+            Queue<long> q = new Queue<long>()
             q.enqueue(100)
             q.enqueue(200)
             assert.assertEqI((int)q.size(), 2, 201)
@@ -67,9 +71,10 @@ suite QueueSuite {
             assert.assertEqL(q.peek(), 100, 203)
             assert.assertEqI((int)q.size(), 2, 204)
             q.free()
+            delete q
         }
         case "dequeue returns in enqueue order": {
-            Queue<long> q = new unique Queue<long>()
+            Queue<long> q = new Queue<long>()
             q.enqueue(100)
             q.enqueue(200)
             q.enqueue(300)
@@ -79,9 +84,10 @@ suite QueueSuite {
             assert.assertEqL(q.dequeue(), 300, 208)
             assert.assertTrue(q.isEmpty(), 209)
             q.free()
+            delete q
         }
         case "interleaved enqueue and dequeue": {
-            Queue<long> q = new unique Queue<long>()
+            Queue<long> q = new Queue<long>()
             q.enqueue(1)
             q.enqueue(2)
             assert.assertEqL(q.dequeue(), 1, 210)
@@ -91,6 +97,7 @@ suite QueueSuite {
             assert.assertEqL(q.dequeue(), 3, 213)
             assert.assertEqI((int)q.size(), 0, 214)
             q.free()
+            delete q
         }
     }
 
@@ -99,7 +106,7 @@ suite QueueSuite {
         case "tail wraps past the end of the buffer": {
             // Keep len <= 8 so no grow happens, but push the cursors right around
             // the ring several times: `(tail + 1) & (cap - 1)` must wrap to 0.
-            Queue<int> q = new unique Queue<int>()
+            Queue<int> q = new Queue<int>()
             int i = 0
             while i < 6 {
                 q.enqueue(i)
@@ -119,9 +126,10 @@ suite QueueSuite {
             assert.assertEqI((int)q.size(), 6, 302)
             assert.assertEqI(q.peek(), 30, 303)
             q.free()                                  // live range straddles the wrap
+            delete q
         }
         case "free with a wrapped live range": {
-            Queue<int> q = new unique Queue<int>()
+            Queue<int> q = new Queue<int>()
             int i = 0
             while i < 8 {
                 q.enqueue(i)
@@ -138,6 +146,7 @@ suite QueueSuite {
             assert.assertEqI((int)q.size(), 5, 304)
             assert.assertEqI(q.peek(), 6, 305)
             q.free()
+            delete q
         }
     }
 
@@ -146,7 +155,7 @@ suite QueueSuite {
         case "grow with a wrapped head relinearises the ring": {
             // 8 in, 5 out → head = 5. Eight more enqueues cross the cap: the grow
             // loop must copy from `(head + gi) & (cap - 1)` and reset head/tail.
-            Queue<int> q = new unique Queue<int>()
+            Queue<int> q = new Queue<int>()
             int i = 0
             while i < 8 {
                 q.enqueue(i)
@@ -179,10 +188,11 @@ suite QueueSuite {
             assert.assertEqI(bad, 0 - 1, 406)
             assert.assertTrue(q.isEmpty(), 407)
             q.free()
+            delete q
         }
         case "grow from a non-wrapped ring": {
             // head stays 0: cap 8 → 16 → 32 → 64 with a straight copy.
-            Queue<int> q = new unique Queue<int>()
+            Queue<int> q = new Queue<int>()
             int i = 0
             while i < 40 {
                 q.enqueue(i)
@@ -200,9 +210,10 @@ suite QueueSuite {
             }
             assert.assertEqI(bad, 0 - 1, 410)
             q.free()
+            delete q
         }
         case "repeated grow with repeated wraps": {
-            Queue<int> q = new unique Queue<int>()
+            Queue<int> q = new Queue<int>()
             int i = 0
             while i < 100 {
                 q.enqueue(i)
@@ -214,13 +225,14 @@ suite QueueSuite {
             assert.assertEqI((int)q.size(), 66, 411)
             assert.assertEqI(q.peek(), 34, 412)
             q.free()
+            delete q
         }
     }
 
     // ── ownership: Queue<string> ─────────────────────────────────────────────
     void stringOwnershipTest() {
         case "enqueue clones, source stays intact": {
-            Queue<string> q = new unique Queue<string>()
+            Queue<string> q = new Queue<string>()
             string built = str.concat("foo", "bar")
             q.enqueue(built)
             q.enqueue("baz")
@@ -228,24 +240,27 @@ suite QueueSuite {
             assert.assertStr(q.peek(), "foobar", 502)
             assert.assertStr(built, "foobar", 503)
             q.free()
+            delete q
         }
         case "dequeue transfers ownership to the caller": {
-            Queue<string> q = new unique Queue<string>()
+            Queue<string> q = new Queue<string>()
             q.enqueue("first")
             q.enqueue("second")
             string head = q.dequeue()
             assert.assertStr(head, "first", 504)
             q.free()
             assert.assertStr(head, "first", 505)
+            delete q
         }
         case "empty dequeue/peek yield the empty string": {
-            Queue<string> q = new unique Queue<string>()
+            Queue<string> q = new Queue<string>()
             assert.assertEmpty(q.dequeue(), 506)
             assert.assertEmpty(q.peek(), 507)
             q.free()
+            delete q
         }
         case "string queue grows over a wrapped ring": {
-            Queue<string> q = new unique Queue<string>()
+            Queue<string> q = new Queue<string>()
             int i = 0
             while i < 8 {
                 q.enqueue(str.concat("a", str.convert(i)))
@@ -265,36 +280,40 @@ suite QueueSuite {
             assert.assertStr(q.dequeue(), "a5", 509)
             assert.assertStr(q.peek(), "a6", 510)
             q.free()
+            delete q
         }
     }
 
     // ── other element kinds ──────────────────────────────────────────────────
     void elementKindTest() {
         case "Queue<bool>": {
-            Queue<bool> q = new unique Queue<bool>()
+            Queue<bool> q = new Queue<bool>()
             q.enqueue(true)
             q.enqueue(false)
             assert.assertTrue(q.dequeue(), 601)
             assert.assertFalse(q.dequeue(), 602)
             assert.assertFalse(q.dequeue(), 603)      // default T
             q.free()
+            delete q
         }
         case "Queue<double>": {
-            Queue<double> q = new unique Queue<double>()
+            Queue<double> q = new Queue<double>()
             q.enqueue(3.5)
             q.enqueue(0.0 - 0.5)
             assert.assertApprox(q.dequeue(), 3.5, 604)
             assert.assertApprox(q.dequeue(), 0.0 - 0.5, 605)
             assert.assertApprox(q.dequeue(), 0.0, 606)
             q.free()
+            delete q
         }
         case "Queue<pointer>": {
-            Queue<pointer> q = new unique Queue<pointer>()
+            Queue<pointer> q = new Queue<pointer>()
             q.enqueue(8192)
             assert.assertEqP(q.peek(), 8192, 607)
             assert.assertEqP(q.dequeue(), 8192, 608)
             assert.assertNull(q.dequeue(), 609)
             q.free()
+            delete q
         }
     }
 }

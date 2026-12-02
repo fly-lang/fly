@@ -29,40 +29,44 @@ suite DequeSuite {
     // ── the empty deque ──────────────────────────────────────────────────────
     void emptyTest() {
         case "fresh deque": {
-            Deque<long> d = new unique Deque<long>()
+            Deque<long> d = new Deque<long>()
             assert.assertEqI((int)d.size(), 0, 101)
             assert.assertTrue(d.isEmpty(), 102)
             d.free()
+            delete d
         }
         case "pop / peek on empty yield default T": {
-            Deque<long> d = new unique Deque<long>()
+            Deque<long> d = new Deque<long>()
             assert.assertEqL(d.popFront(), 0, 103)
             assert.assertEqL(d.popBack(), 0, 104)
             assert.assertEqL(d.peekFront(), 0, 105)
             assert.assertEqL(d.peekBack(), 0, 106)
             assert.assertEqI((int)d.size(), 0, 107)
             d.free()
+            delete d
         }
         case "free on a never-used deque": {
-            Deque<long> d = new unique Deque<long>()
+            Deque<long> d = new Deque<long>()
             d.free()
             assert.assertEqI((int)d.size(), 0, 108)
+            delete d
         }
         case "drained deque behaves like a fresh one": {
-            Deque<long> d = new unique Deque<long>()
+            Deque<long> d = new Deque<long>()
             d.pushBack(1)
             assert.assertEqL(d.popFront(), 1, 109)
             assert.assertTrue(d.isEmpty(), 110)
             assert.assertEqL(d.popBack(), 0, 111)
             assert.assertEqL(d.peekBack(), 0, 112)
             d.free()
+            delete d
         }
     }
 
     // ── pushing and popping at both ends ─────────────────────────────────────
     void bothEndsTest() {
         case "pushBack then popFront is FIFO": {
-            Deque<long> d = new unique Deque<long>()
+            Deque<long> d = new Deque<long>()
             d.pushBack(10)
             d.pushBack(20)
             d.pushBack(30)
@@ -71,18 +75,20 @@ suite DequeSuite {
             assert.assertEqL(d.popFront(), 20, 203)
             assert.assertEqL(d.popFront(), 30, 204)
             d.free()
+            delete d
         }
         case "pushBack then popBack is LIFO": {
-            Deque<long> d = new unique Deque<long>()
+            Deque<long> d = new Deque<long>()
             d.pushBack(10)
             d.pushBack(20)
             assert.assertEqL(d.popBack(), 20, 205)
             assert.assertEqL(d.popBack(), 10, 206)
             assert.assertTrue(d.isEmpty(), 207)
             d.free()
+            delete d
         }
         case "pushFront reverses the front order": {
-            Deque<long> d = new unique Deque<long>()
+            Deque<long> d = new Deque<long>()
             d.pushFront(1)
             d.pushFront(2)
             d.pushFront(3)
@@ -90,9 +96,10 @@ suite DequeSuite {
             assert.assertEqL(d.popFront(), 2, 209)
             assert.assertEqL(d.popFront(), 1, 210)
             d.free()
+            delete d
         }
         case "pushFront then popBack is FIFO": {
-            Deque<long> d = new unique Deque<long>()
+            Deque<long> d = new Deque<long>()
             d.pushFront(1)
             d.pushFront(2)
             d.pushFront(3)
@@ -100,9 +107,10 @@ suite DequeSuite {
             assert.assertEqL(d.popBack(), 2, 212)
             assert.assertEqL(d.popBack(), 3, 213)
             d.free()
+            delete d
         }
         case "peek at both ends does not consume": {
-            Deque<long> d = new unique Deque<long>()
+            Deque<long> d = new Deque<long>()
             d.pushBack(10)
             d.pushBack(20)
             d.pushFront(5)
@@ -112,15 +120,17 @@ suite DequeSuite {
             assert.assertEqL(d.peekFront(), 5, 217)
             assert.assertEqI((int)d.size(), 3, 218)
             d.free()
+            delete d
         }
         case "single element is both front and back": {
-            Deque<long> d = new unique Deque<long>()
+            Deque<long> d = new Deque<long>()
             d.pushBack(42)
             assert.assertEqL(d.peekFront(), 42, 219)
             assert.assertEqL(d.peekBack(), 42, 220)
             assert.assertEqL(d.popBack(), 42, 221)
             assert.assertTrue(d.isEmpty(), 222)
             d.free()
+            delete d
         }
     }
 
@@ -129,7 +139,7 @@ suite DequeSuite {
         case "pushFront on a fresh deque wraps head to cap-1": {
             // head = 0 → (0 - 1) & 7 = 7. The element lands at the last slot and
             // must still read back as the front.
-            Deque<long> d = new unique Deque<long>()
+            Deque<long> d = new Deque<long>()
             d.pushFront(7)
             assert.assertEqI((int)d.size(), 1, 301)
             assert.assertEqL(d.peekFront(), 7, 302)
@@ -140,10 +150,11 @@ suite DequeSuite {
             assert.assertEqL(d.popFront(), 7, 306)
             assert.assertEqL(d.popFront(), 8, 307)
             d.free()
+            delete d
         }
         case "alternating pushes straddle the wrap": {
             // Fills the ring from both directions: slots 5,6,7,0,1,2 in order.
-            Deque<int> d = new unique Deque<int>()
+            Deque<int> d = new Deque<int>()
             d.pushBack(0)
             d.pushFront(0 - 1)
             d.pushBack(1)
@@ -162,9 +173,10 @@ suite DequeSuite {
             assert.assertEqI(bad, 0 - 99, 309)
             assert.assertTrue(d.isEmpty(), 310)
             d.free()
+            delete d
         }
         case "rotate around the ring many times": {
-            Deque<int> d = new unique Deque<int>()
+            Deque<int> d = new Deque<int>()
             int i = 0
             while i < 6 {
                 d.pushBack(i)
@@ -185,9 +197,10 @@ suite DequeSuite {
             assert.assertEqI(d.peekFront(), 30, 313)
             assert.assertEqI(d.peekBack(), 35, 314)
             d.free()
+            delete d
         }
         case "free with a wrapped live range": {
-            Deque<int> d = new unique Deque<int>()
+            Deque<int> d = new Deque<int>()
             d.pushFront(1)                            // slot 7
             d.pushFront(2)                            // slot 6
             d.pushBack(3)                             // slot 0
@@ -196,13 +209,14 @@ suite DequeSuite {
             assert.assertEqI(d.peekFront(), 2, 316)
             assert.assertEqI(d.peekBack(), 4, 317)
             d.free()
+            delete d
         }
     }
 
     // ── growth from each end ─────────────────────────────────────────────────
     void growTest() {
         case "grow triggered by pushBack": {
-            Deque<int> d = new unique Deque<int>()
+            Deque<int> d = new Deque<int>()
             int i = 0
             while i < 40 {
                 d.pushBack(i)
@@ -221,11 +235,12 @@ suite DequeSuite {
             }
             assert.assertEqI(bad, 0 - 1, 404)
             d.free()
+            delete d
         }
         case "grow triggered by pushFront": {
             // Every push wraps head backwards, so the live range is wrapped when
             // the grow block runs — the copy loop must linearise it correctly.
-            Deque<int> d = new unique Deque<int>()
+            Deque<int> d = new Deque<int>()
             int i = 0
             while i < 40 {
                 d.pushFront(i)
@@ -244,9 +259,10 @@ suite DequeSuite {
             }
             assert.assertEqI(bad, 0 - 1, 408)
             d.free()
+            delete d
         }
         case "grow with a wrapped range from mixed pushes": {
-            Deque<int> d = new unique Deque<int>()
+            Deque<int> d = new Deque<int>()
             d.pushFront(0 - 1)
             d.pushFront(0 - 2)
             d.pushFront(0 - 3)                        // head = 5
@@ -262,9 +278,10 @@ suite DequeSuite {
             assert.assertEqI(d.popFront(), 0, 413)
             assert.assertEqI(d.peekBack(), 19, 414)
             d.free()
+            delete d
         }
         case "grow, drain, grow again from the other end": {
-            Deque<int> d = new unique Deque<int>()
+            Deque<int> d = new Deque<int>()
             int i = 0
             while i < 20 {
                 d.pushBack(i)
@@ -283,13 +300,14 @@ suite DequeSuite {
             assert.assertEqI(d.peekFront(), 19, 417)
             assert.assertEqI(d.peekBack(), 0, 418)
             d.free()
+            delete d
         }
     }
 
     // ── ownership: Deque<string> ─────────────────────────────────────────────
     void stringOwnershipTest() {
         case "pushes clone, sources stay intact": {
-            Deque<string> d = new unique Deque<string>()
+            Deque<string> d = new Deque<string>()
             string a = str.concat("foo", "bar")
             string b = str.concat("baz", "qux")
             d.pushBack(a)
@@ -300,9 +318,10 @@ suite DequeSuite {
             assert.assertStr(a, "foobar", 504)
             assert.assertStr(b, "bazqux", 505)
             d.free()
+            delete d
         }
         case "pops transfer ownership to the caller": {
-            Deque<string> d = new unique Deque<string>()
+            Deque<string> d = new Deque<string>()
             d.pushBack("front")
             d.pushBack("back")
             string f = d.popFront()
@@ -312,17 +331,19 @@ suite DequeSuite {
             d.free()
             assert.assertStr(f, "front", 508)
             assert.assertStr(k, "back", 509)
+            delete d
         }
         case "empty pops/peeks yield the empty string": {
-            Deque<string> d = new unique Deque<string>()
+            Deque<string> d = new Deque<string>()
             assert.assertEmpty(d.popFront(), 510)
             assert.assertEmpty(d.popBack(), 511)
             assert.assertEmpty(d.peekFront(), 512)
             assert.assertEmpty(d.peekBack(), 513)
             d.free()
+            delete d
         }
         case "string deque grows from the front": {
-            Deque<string> d = new unique Deque<string>()
+            Deque<string> d = new Deque<string>()
             int i = 0
             while i < 20 {
                 d.pushFront(str.concat("s", str.convert(i)))
@@ -333,22 +354,24 @@ suite DequeSuite {
             assert.assertStr(d.peekBack(), "s0", 516)
             assert.assertStr(d.popFront(), "s19", 517)
             d.free()                                  // frees the 19 still live
+            delete d
         }
     }
 
     // ── other element kinds ──────────────────────────────────────────────────
     void elementKindTest() {
         case "Deque<bool>": {
-            Deque<bool> d = new unique Deque<bool>()
+            Deque<bool> d = new Deque<bool>()
             d.pushBack(true)
             d.pushFront(false)
             assert.assertFalse(d.popFront(), 601)
             assert.assertTrue(d.popBack(), 602)
             assert.assertFalse(d.popFront(), 603)     // default T
             d.free()
+            delete d
         }
         case "Deque<double>": {
-            Deque<double> d = new unique Deque<double>()
+            Deque<double> d = new Deque<double>()
             d.pushBack(1.25)
             d.pushFront(0.0 - 4.5)
             assert.assertApprox(d.peekFront(), 0.0 - 4.5, 604)
@@ -357,9 +380,10 @@ suite DequeSuite {
             assert.assertApprox(d.popBack(), 0.0 - 4.5, 607)
             assert.assertApprox(d.popBack(), 0.0, 608)
             d.free()
+            delete d
         }
         case "Deque<pointer>": {
-            Deque<pointer> d = new unique Deque<pointer>()
+            Deque<pointer> d = new Deque<pointer>()
             d.pushBack(1024)
             d.pushFront(2048)
             assert.assertEqP(d.peekFront(), 2048, 609)
@@ -368,6 +392,7 @@ suite DequeSuite {
             assert.assertEqP(d.popFront(), 1024, 612)
             assert.assertNull(d.popFront(), 613)
             d.free()
+            delete d
         }
     }
 }

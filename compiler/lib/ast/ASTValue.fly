@@ -121,7 +121,7 @@ public class ASTArrayValue : ASTValue {
 
     public ASTArrayValue(const SourceLocation loc) {
         super(ASTValueKind.VAL_ARRAY, loc)
-        this.values = new unique List<ASTExpr>()
+        this.values = new List<ASTExpr>()
     }
 
     public List<ASTExpr> getValues() {
@@ -143,6 +143,11 @@ public class ASTArrayValue : ASTValue {
     public void accept(const ASTVisitor v) {
         v.visit(this)
     }
+
+    // free — the objects this one owns go with it.
+    public void free() {
+        delete this.values
+    }
 }
 
 // ASTStructValue — `{name = expr, ...}` struct literal (B029): parallel
@@ -156,9 +161,9 @@ public class ASTStructValue : ASTValue {
 
     public ASTStructValue(const SourceLocation loc) {
         super(ASTValueKind.VAL_STRUCT, loc)
-        this.names = new unique List<string>()
-        this.exprs = new unique List<ASTExpr>()
-        this.nameLocs = new unique List<SourceLocation>()
+        this.names = new List<string>()
+        this.exprs = new List<ASTExpr>()
+        this.nameLocs = new List<SourceLocation>()
     }
 
     public List<string> getNames() {
@@ -182,6 +187,13 @@ public class ASTStructValue : ASTValue {
     public void accept(const ASTVisitor v) {
         v.visit(this)
     }
+
+    // free — the objects this one owns go with it.
+    public void free() {
+        delete this.names
+        delete this.exprs
+        delete this.nameLocs
+    }
 }
 
 public class ASTNullValue : ASTValue {
@@ -194,4 +206,3 @@ public class ASTNullValue : ASTValue {
         v.visit(this)
     }
 }
-

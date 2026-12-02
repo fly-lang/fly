@@ -124,11 +124,6 @@ public class Parser {
     List<Token> probed       // what a declaration probe has read so far (probeNext/probeRestore)
     List<ASTReturnStmt> bodyReturns   // every `return` in the body being parsed
     List<string> bodyLocals           // every local name declared in that body
-    List<string> bodyOwners           // the locals that own a `new unique` object (by init or move)
-    List<string> bodyShared           // the locals holding a `new shared` reference (by init or copy)
-    List<string> bodyFieldCopies      // "local=field" for `C local = this.field` (and copies of those)
-    ASTClass curClass                 // the class whose body is being parsed (owning fields); null outside
-    ASTExpr lastWeak                  // the last `weak h` built: lets noteOwnerField spot `this.f = weak h`
     // Every block parsed, in order, for `fly fmt` (which needs where each block
     // and each of its statements starts). Off unless asked for: compiling never
     // needs it.
@@ -161,31 +156,26 @@ public class Parser {
         this.pool = new Pool()
         this.pool.activate()
         this.keptPool = null
-        this.lx = new unique Lexer(src)
+        this.lx = new Lexer(src)
         this.sm = new SourceManager("<input>", src)     // in the pool: the locations point at it
         this.lx.setSourceManager(this.sm)   // before the first next(): every token is tagged
-        this.sink = new unique StoringDiagnosticConsumer()
+        this.sink = new StoringDiagnosticConsumer()
         this.lastBinOp = ""
-        this.mixLocs = new unique List<SourceLocation>()
-        this.mixArgs = new unique List<string>()
-        this.dopts = new unique DiagnosticOptions()
-        this.diags = new unique DiagnosticsEngine(this.dopts, this.sink, this.sm)
-        this.pending = new unique List<Token>()
-        this.probed = new unique List<Token>()
-        this.bodyReturns = new unique List<ASTReturnStmt>()
+        this.mixLocs = new List<SourceLocation>()
+        this.mixArgs = new List<string>()
+        this.dopts = new DiagnosticOptions()
+        this.diags = new DiagnosticsEngine(this.dopts, this.sink, this.sm)
+        this.pending = new List<Token>()
+        this.probed = new List<Token>()
+        this.bodyReturns = new List<ASTReturnStmt>()
         this.recordBlocks = false
-        this.blocks = new unique List<ASTBlockStmt>()
-        this.stmtStarts = new unique List<int>()
-        this.stmtBlocks = new unique List<ASTBlockStmt>()
-        this.paramStarts = new unique List<int>()
-        this.paramGroups = new unique List<int>()
+        this.blocks = new List<ASTBlockStmt>()
+        this.stmtStarts = new List<int>()
+        this.stmtBlocks = new List<ASTBlockStmt>()
+        this.paramStarts = new List<int>()
+        this.paramGroups = new List<int>()
         this.paramGroupId = 0
-        this.bodyLocals = new unique List<string>()
-        this.bodyOwners = new unique List<string>()
-        this.bodyShared = new unique List<string>()
-        this.bodyFieldCopies = new unique List<string>()
-        this.curClass = null
-        this.lastWeak = null
+        this.bodyLocals = new List<string>()
         this.cur = this.lx.next()
         this.nxt = this.lx.next()
         this.prevLine = 0
@@ -414,7 +404,7 @@ public class Parser {
             }
         }
         bool wrapped = false
-        List<Token> scanned = new unique List<Token>()
+        List<Token> scanned = new List<Token>()
         bool go = depth > 0
         while go {
             Token t = this.nextRaw()
@@ -445,6 +435,7 @@ public class Parser {
             this.pending.add(scanned.get(i))
             i = i + 1
         }
+        delete scanned
         return wrapped
     }
 
@@ -643,129 +634,11 @@ public class Parser {
     // instead of walking the tree again — and the AST needs no narrowing helpers
     // (adding virtuals to the statement base is the vtable-shift risk this
     // codebase avoids). Fly has no nested functions, so one pair of lists is enough.
-    // noteOwner — `C name = new unique C()` or `C name = owner` (a move): `name`
-    // owns its object. Recorded per body so the resolver knows, BEFORE resolving
-    // any body, which functions hand an owner back through `return` (their
-    // callers then own the result) — resolution order cannot decide that.
-    // The same for `new shared`: `C name = new shared C()` or `C name = holder` (a
-    // counted copy) makes `name` a shared holder.
-    public void noteOwner(const string name, const ASTExpr init) {
-        ASTCall ic = init.asCall()
-        if ic != null {
-            if ic.getCallKind() == ASTCallKind.CALL_NEW_UNIQUE {
-                this.bodyOwners.add(name)
-            } elsif ic.getCallKind() == ASTCallKind.CALL_NEW_SHARED {
-                this.bodyShared.add(name)
-            }
-            return
-        }
-        // `C name = this.field`: a holder only if `field` holds, which the class
-        // may establish in a method parsed later — so record the pair and let the
-        // resolver decide (SemaFunctionBase.returnsShared).
-        ASTMember mem = init.asMember()
-        if mem != null {
-            ASTExpr recv = mem.getParent()
-            if recv != null {
-                ASTIdentifier rid = recv.asIdentifier()
-                if rid != null && rid.getParent() == null && str.equals(rid.getName(), "this") {
-                    this.bodyFieldCopies.add(str.concat(name, str.concat("=", mem.getName())))
-                }
-            }
-            return
-        }
-        ASTIdentifier id = init.asIdentifier()
-        if id == null {
-            return
-        }
-        if id.getParent() != null {
-            return
-        }
-        if listHas(this.bodyOwners, id.getName()) {
-            this.bodyOwners.add(name)
-        } elsif listHas(this.bodyShared, id.getName()) {
-            this.bodyShared.add(name)
-        } else {
-            // a copy of a field copy is a copy of the same field
-            string prefix = str.concat(id.getName(), "=")
-            int i = 0
-            while i < this.bodyFieldCopies.size() {
-                string pair = this.bodyFieldCopies.get(i)
-                if str.startsWith(pair, prefix) {
-                    string field = str.substring(pair, str.len(prefix), str.len(pair))
-                    this.bodyFieldCopies.add(str.concat(name, str.concat("=", field)))
-                    return
-                }
-                i = i + 1
-            }
-        }
-    }
-
-    // noteOwnerField — inside a method, `this.f = new unique C()` or `this.f = owner`
-    // makes `f` an OWNING field of the class being parsed: deleted with the object.
-    // Recorded before resolution, like the owner locals, so every read of `f` in
-    // any method is already known to borrow from an owner.
-    public void noteOwnerField(const ASTExpr left, const ASTExpr right) {
-        if this.curClass == null {
-            return
-        }
-        ASTMember m = left.asMember()
-        if m == null {
-            return
-        }
-        ASTExpr recv = m.getParent()
-        if recv == null {
-            return
-        }
-        ASTIdentifier rid = recv.asIdentifier()
-        if rid == null {
-            return
-        }
-        if rid.getParent() != null || str.equals(rid.getName(), "this") == false {
-            return
-        }
-        bool owned = false
-        bool held = false
-        ASTCall ic = right.asCall()
-        if ic != null {
-            owned = ic.getCallKind() == ASTCallKind.CALL_NEW_UNIQUE
-            held = ic.getCallKind() == ASTCallKind.CALL_NEW_SHARED
-        } else {
-            ASTIdentifier id = right.asIdentifier()
-            if id != null && id.getParent() == null {
-                owned = listHas(this.bodyOwners, id.getName())
-                held = listHas(this.bodyShared, id.getName())
-            }
-        }
-        if owned {
-            this.curClass.addOwnerField(m.getName())
-        }
-        // the same for a HOLDING field: `this.f = new shared C()` or a holder
-        if held {
-            this.curClass.addSharedField(m.getName())
-        }
-        // and for a WEAK field: `this.parent = weak p` (the cycle-breaking case)
-        if this.lastWeak != null && right == this.lastWeak {
-            this.curClass.addWeakField(m.getName())
-        }
-    }
-
-    public void setLastWeak(const ASTExpr w) {
-        this.lastWeak = w
-    }
-
-    public ASTClass getCurClass() {
-        return this.curClass
-    }
-    public void setCurClass(const ASTClass c) {
-        this.curClass = c
-    }
-
     public void beginBody() {
-        this.bodyReturns = new unique List<ASTReturnStmt>()
-        this.bodyLocals = new unique List<string>()
-        this.bodyOwners = new unique List<string>()
-        this.bodyShared = new unique List<string>()
-        this.bodyFieldCopies = new unique List<string>()
+        delete this.bodyReturns
+        this.bodyReturns = new List<ASTReturnStmt>()
+        delete this.bodyLocals
+        this.bodyLocals = new List<string>()
     }
     public void endBody(const ASTFunction f) {
         if f == null {
@@ -780,21 +653,6 @@ public class Parser {
         while j < this.bodyLocals.size() {
             f.addLocalName(this.bodyLocals.get(j))
             j = j + 1
-        }
-        int k = 0
-        while k < this.bodyOwners.size() {
-            f.addOwnerLocal(this.bodyOwners.get(k))
-            k = k + 1
-        }
-        int s = 0
-        while s < this.bodyShared.size() {
-            f.addSharedLocal(this.bodyShared.get(s))
-            s = s + 1
-        }
-        int fc = 0
-        while fc < this.bodyFieldCopies.size() {
-            f.addFieldCopy(this.bodyFieldCopies.get(fc))
-            fc = fc + 1
         }
         this.beginBody()
     }
@@ -873,6 +731,7 @@ public class Parser {
     public void reportErr(const DiagID id) {
         DiagnosticBuilder b = this.diags.report(this.curLoc(), id)
         b.emit()
+        delete b
     }
     // checkDeclName — a declared name (variable, parameter, field, method or
     // function) must not be a reserved word. Names in qualified paths still accept
@@ -897,7 +756,15 @@ public class Parser {
         this.mixArgs.add(str.concat(kind, str.concat(";", str.concat(a0, str.concat(";", a1)))))
     }
 
-    // flushMixes — report the mixes noteMix recorded.
+    // noteRemoved — `new unique`, `new shared` or `weak` at `loc`: removed from the
+    // language (fly-lang/fly#321). Reported with the mixes, at the end, so the parse
+    // goes on as if the word were not there and nothing else is reported for it.
+    public void noteRemoved(const SourceLocation loc, const string word) {
+        this.mixLocs.add(loc)
+        this.mixArgs.add(str.concat("r;", str.concat(word, ";")))
+    }
+
+    // flushMixes — report the mixes noteMix recorded, and the removed words.
     public void flushMixes() {
         int i = 0
         while i < this.mixLocs.size() {
@@ -908,12 +775,17 @@ public class Parser {
             DiagID id = DiagID.err_parser_mixed_operators
             if str.startsWith(e, "c") {
                 id = DiagID.err_parser_comparison_operand
+            } elsif str.startsWith(e, "r") {
+                id = DiagID.err_parser_removed_alloc
             }
             DiagnosticBuilder b = this.diags.report(this.mixLocs.get(i), id)
             b.addStr(str.substring(rest, 0, s2))
-            b.addStr(str.substring(rest, s2 + 1, str.len(rest)))
+            if id != DiagID.err_parser_removed_alloc {
+                b.addStr(str.substring(rest, s2 + 1, str.len(rest)))
+            }
             b.emit()
             i = i + 1
+            delete b
         }
     }
 
@@ -931,6 +803,7 @@ public class Parser {
         DiagnosticBuilder b = this.diags.report(this.curLoc(), id)
         b.addStr(arg)
         b.emit()
+        delete b
     }
     public void expectPunct(const string p) {
         if this.curIsPunct(p) {
@@ -1043,6 +916,21 @@ public class Parser {
         if this.keptPool != null {
             delete this.keptPool
         }
+        delete this.lx
+        delete this.pending
+        delete this.probed
+        delete this.bodyReturns
+        delete this.bodyLocals
+        delete this.blocks
+        delete this.stmtStarts
+        delete this.stmtBlocks
+        delete this.paramStarts
+        delete this.paramGroups
+        delete this.diags
+        delete this.dopts
+        delete this.sink
+        delete this.mixLocs
+        delete this.mixArgs
     }
 
     // ── ParseNameSpace / ParseNames ───────────────────────────────────────────
@@ -1266,8 +1154,8 @@ public class Parser {
         // `g[i][j]` with i < 2 and j < 3 (fly-lang/fly#271). So the FIRST
         // bracket group is the outermost array and the last one wraps the
         // element type: the groups are collected, then nested last to first.
-        List<SourceLocation> dimLocs = new unique List<SourceLocation>()
-        List<ASTExpr> dimSizes = new unique List<ASTExpr>()
+        List<SourceLocation> dimLocs = new List<SourceLocation>()
+        List<ASTExpr> dimSizes = new List<ASTExpr>()
         bool ga = true
         while ga {
             if this.curIsPunct("[") {
@@ -1288,6 +1176,8 @@ public class Parser {
             di = di - 1
             t = ASTBuilder.CreateArrayType(dimLocs.get(di), t, dimSizes.get(di))
         }
+        delete dimSizes
+        delete dimLocs
         return t
     }
 
@@ -1356,7 +1246,7 @@ public class Parser {
         // collapse such a signature to `void name(...)`, which dropped the out slots and
         // left no caller able to match it; both writers now print the full list. The
         // same parse path serves sources and headers, so a header signature is read here too.)
-        List<ASTType> retTypes = new unique List<ASTType>()
+        List<ASTType> retTypes = new List<ASTType>()
         retTypes.add(retType)
         while this.curIsPunct(",") {
             this.bump()
@@ -1371,6 +1261,7 @@ public class Parser {
             this.bump()
         } else {
             this.reportErr(DiagID.err_parser_identifier_expected)
+            delete retTypes
             return null
         }
         // generic type parameters: `T identity<T>(...)`
@@ -1405,6 +1296,7 @@ public class Parser {
             ti = ti + 1
         }
         delete typeParams
+        delete retTypes
         return f
     }
 
@@ -1919,7 +1811,6 @@ public class Parser {
             this.bump()
             ASTExpr init = this.parseExpr()
             d.setExpr(init)
-            this.noteOwner(nm, init)
         }
     }
 
@@ -1933,7 +1824,7 @@ public class Parser {
     // silently). The RHS must be a direct or member call.
     public void parseMultiAssign(const ASTBlockStmt block) {
         SourceLocation loc = this.curLoc()
-        List<string> names = new unique List<string>()
+        List<string> names = new List<string>()
         names.add(this.curText())
         this.bump()
         while this.curIsPunct(",") {
@@ -1943,6 +1834,7 @@ public class Parser {
                 this.bump()
             } else {
                 this.reportErr(DiagID.err_parser_identifier_expected)
+                delete names
                 return
             }
         }
@@ -1952,6 +1844,7 @@ public class Parser {
         // ParserExpr.parsePostfix, but the trailing segment MUST be a call.
         if this.curIsNamePart() == false {
             this.reportErr(DiagID.err_parser_multi_assign_call)
+            delete names
             return
         }
         SourceLocation cloc = this.curLoc()
@@ -1968,6 +1861,7 @@ public class Parser {
                 SourceLocation mloc = this.curLoc()
                 if this.curIsNamePart() == false {
                     this.reportErr(DiagID.err_parser_identifier_expected)
+                    delete names
                     return
                 }
                 string mn = this.curText()
@@ -1983,6 +1877,7 @@ public class Parser {
         }
         if call == null {
             this.reportErr(DiagID.err_parser_multi_assign_call)
+            delete names
             return
         }
 
@@ -2000,6 +1895,7 @@ public class Parser {
 
         ASTExprStmt s = ASTBuilder.CreateExprStmt(block, loc)
         s.setExpr(call)
+        delete names
     }
 
     public void parseExprStmt(const ASTBlockStmt block) {
@@ -2022,16 +1918,4 @@ public class Parser {
 // newParser — convenience factory.
 public Parser newParser(const string src) {
     return new Parser(src)
-}
-
-// listHas — `names` contains `n`.
-public bool listHas(const List<string> names, const string n) {
-    int i = 0
-    while i < names.size() {
-        if str.equals(names.get(i), n) {
-            return true
-        }
-        i = i + 1
-    }
-    return false
 }

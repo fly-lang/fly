@@ -67,23 +67,14 @@ public class ResolverStmt {
 
     // warnUnused — at the end of a block, the locals it declared that no name ever
     // referred to: a leftover, or a typo that made another name the one in use. Not
-    // reported: a name starting with `_` (unused on purpose), and a `new unique` owner
-    // or a `new shared` holder, whose scope alone gives it a job (it releases the
-    // object when the block ends).
+    // reported: a name starting with `_` (unused on purpose).
     public static void warnUnused(const Resolver r) {
         List<Symbol> syms = r.getCurrentScope().getAllSymbols()
         int i = 0
         while i < syms.size() {
             Symbol s = syms.get(i)
             if s.getKind() == SymbolKind.LOCAL_VAR && s.isUsed() == false && s.getDeclLoc() != null {
-                bool quiet = str.startsWith(s.getName(), "_")
-                SemaExpr e = s.getExprRef()
-                if e != null {
-                    if e.isUniqueOwner() || e.isSharedHolder() {
-                        quiet = true
-                    }
-                }
-                if quiet == false {
+                if str.startsWith(s.getName(), "_") == false {
                     r.diagStr(s.getDeclLoc(), DiagID.warn_sema_unused_variable, s.getName())
                 }
             }
@@ -126,9 +117,7 @@ public class ResolverStmt {
         ASTExpr ie = node.getExpr()
         if ie != null {
             r.setExpectedType(slv.getType())    // so `T[] a = {...}` types the literal
-            r.setUniqueSite(ie)                 // the one place `new unique` may appear
             ie.accept(r)
-            r.setUniqueSite(null)
             r.setExpectedType(null)
             init = r.getCurrentExpr()
             // the initializer must be assignable to the declared type: its
@@ -184,19 +173,8 @@ public class ResolverStmt {
         SemaBlockStmt blk = r.getCurrentSemaBlock()
         blk.addContent(ds)
 
-        // Ownership: `C x = new unique C(...)` binds an owner, `new shared` a
-        // holder — register it for release at this scope's exit (trackUnique
-        // marks it; calls returning an owner or a holder register there). A plain
-        // `new` object belongs to the program until an explicit `delete`.
-        if init != null {
-            ResolverStmt.trackUnique(r, node, slv, init, ds)
-            SemaCall ic = init.asCall()
-            if ic != null && ic.isNew() {
-                if slv.isUniqueOwner() || slv.isSharedHolder() {
-                    blk.addAlloc(slv)
-                }
-            }
-        }
+        // An object made with `new` belongs to the program until an explicit
+        // `delete`: leaving the scope releases nothing of it (fly-lang/fly#321).
 
         // A string LOCAL owns a heap buffer under clone-on-store (its decl clones a
         // borrowed RHS / moves an owned temp / defaults to {null,0}) → register it for
@@ -248,7 +226,6 @@ public class ResolverStmt {
         SemaBlockStmt blk = r.getCurrentSemaBlock()
         List<SemaParam> retParams = ResolverStmt.returnParamsOf(r)
         List<ASTExpr> values = node.getExprs()
-        List<SemaExpr> moves = new unique List<SemaExpr>()     // unique owners this return hands out
 
         if values.size() == 0 {
             // A bare `return` is an early exit, valid only where no value is due.
@@ -273,15 +250,7 @@ public class ResolverStmt {
                 } else {
                     ASTExpr lhs = ASTBuilder.CreateIdentifier(node.getLoc(), slot.getName(), null)
                     ASTExpr assign = ASTBuilder.CreateBinary(node.getLoc(), ASTBinaryKind.OP_BINARY_ASSIGN, lhs, value)
-                    r.setReturnAssign(true)
                     assign.accept(r)
-                    r.setReturnAssign(false)
-                    List<SemaExpr> rm = r.getReturnMoves()
-                    int mi = 0
-                    while mi < rm.size() {
-                        moves.add(rm.get(mi))
-                        mi = mi + 1
-                    }
                     SemaExprStmt es = SemaBuilder.CreateExprStmt(node, r.getCurrentExpr())
                     blk.addContent(es)
                 }
@@ -290,19 +259,15 @@ public class ResolverStmt {
         }
 
         SemaReturnStmt rs = SemaBuilder.CreateReturnStmt(node, null)
-        int mj = 0
-        while mj < moves.size() {
-            rs.addMove(moves.get(mj))
-            mj = mj + 1
-        }
         blk.addContent(rs)
         r.setStmtExits(true)
+        delete retParams
     }
 
     // returnParamsOf — the hidden slots appended to the current function's
     // signature, in declaration order: one per declared return type.
     public static List<SemaParam> returnParamsOf(const Resolver r) {
-        List<SemaParam> res = new unique List<SemaParam>()
+        List<SemaParam> res = new List<SemaParam>()
         SemaFunctionBase fn = r.getCurrentFunction()
         if fn == null {
             return res
@@ -485,7 +450,7 @@ public class ResolverStmt {
         if et == null {
             return
         }
-        List<string> covered = new unique List<string>()
+        List<string> covered = new List<string>()
         List<ASTCaseStmt> cases = node.getCases()
         int i = 0
         while i < cases.size() {
@@ -527,6 +492,7 @@ public class ResolverStmt {
         if count > 0 {
             r.diagStr2(node.getLoc(), DiagID.warn_sema_non_exhaustive_switch, et.getName(), missing)
         }
+        delete covered
     }    // loop — init / condition / body / post, all sharing one loop scope.
     public static void loopStmt(const Resolver r, const ASTLoopStmt node) {
         SemaLoopStmt slp = SemaBuilder.CreateLoopStmt(node, false)
@@ -693,7 +659,7 @@ public class ResolverStmt {
         slp.addInit(ivDecl)
 
         // 4) cond: __forin_b < __forin_a.size()   (synthetic AST, resolved normally)
-        List<ASTExpr> noArgs = new unique List<ASTExpr>()
+        List<ASTExpr> noArgs = new List<ASTExpr>()
         ASTExpr sizeCall = ASTBuilder.CreateCall(loc, "size", noArgs, ASTCallKind.CALL_DIRECT,
                 ASTBuilder.CreateIdentifier(loc, xsName, null))
         ASTExpr condAst = ASTBuilder.CreateBinary(loc, ASTBinaryKind.OP_BINARY_COMPARE_LT,
@@ -709,7 +675,7 @@ public class ResolverStmt {
         Symbol itSym = new Symbol(itemName, SymbolKind.LOCAL_VAR, itVar)
         itSym.setExprRef(itVar)
         r.addSymbol(itSym)
-        List<ASTExpr> getArgs = new unique List<ASTExpr>()
+        List<ASTExpr> getArgs = new List<ASTExpr>()
         getArgs.add(ASTBuilder.CreateIdentifier(loc, ivName, null))
         ASTExpr getCall = ASTBuilder.CreateCall(loc, "get", getArgs, ASTCallKind.CALL_DIRECT,
                 ASTBuilder.CreateIdentifier(loc, xsName, null))
@@ -729,7 +695,7 @@ public class ResolverStmt {
                 ASTBuilder.CreateIdentifier(loc, ivName, null), ASTBuilder.CreateNumberValue(loc, "1"))
         postStmt.setExpr(ASTBuilder.CreateBinary(loc, ASTBinaryKind.OP_BINARY_ASSIGN,
                 ASTBuilder.CreateIdentifier(loc, ivName, null), incr))
-        List<ASTStmt> postList = new unique List<ASTStmt>()
+        List<ASTStmt> postList = new List<ASTStmt>()
         postList.add(postStmt)
         SemaBlockStmt postCap = ResolverStmt.captureStmts(r, postList)
         List<SemaStmt> postC = postCap.getContent()
@@ -745,6 +711,9 @@ public class ResolverStmt {
         if blk != null {
             blk.addContent(slp)
         }
+        delete postList
+        delete getArgs
+        delete noArgs
     }
 
     // loopInArray — `for item in arr` over a native `T[]`. The item local is
@@ -974,117 +943,6 @@ public class ResolverStmt {
                 blk.addContent(sd)
             }
         }
-    }
-
-    // trackUnique — ownership for a declaration `C y = init`:
-    //   init is `new unique C(...)`  → y owns the object: deleted at scope end;
-    //   init is a unique owner x     → the object MOVES to y, which owns it, and x
-    //                                  is left null (codegen, via moveFrom);
-    //   init is `new shared`, a holder or a weak ref → y is a holder (a weak one is PROMOTED);
-    //   init is `weak h`              → y is a weak reference; `new weak` is an error.
-    public static void trackUnique(const Resolver r, const ASTStmt node, const SemaLocalVar slv,
-            const SemaExpr init, const SemaDeclStmt ds) {
-        SemaCall ic = init.asCall()
-        if ic != null {
-            ASTCallKind k = ic.getAST().getCallKind()
-            if k == ASTCallKind.CALL_NEW_UNIQUE {
-                SemaClassType uc = ic.getType().asClass()
-                if uc != null && uc.getClassKind() == SemaClassKind.STRUCT {
-                    r.diagStr(node.getLoc(), DiagID.err_sema_unique_move,
-                            "a struct is a value on the stack: create it with a plain 'new'")
-                    return
-                }
-                slv.setUniqueOwner(true)
-            } elsif k == ASTCallKind.CALL_NEW_SHARED {
-                SemaClassType sc = ic.getType().asClass()
-                if sc != null && sc.getClassKind() == SemaClassKind.STRUCT {
-                    r.diagStr(node.getLoc(), DiagID.err_sema_shared_ref,
-                            "a struct is a value on the stack: create it with a plain 'new'")
-                    return
-                }
-                slv.setSharedHolder(true)
-            } elsif k == ASTCallKind.CALL_NEW_WEAK {
-                r.diagStr(node.getLoc(), DiagID.err_sema_weak_ref,
-                        "a weak reference does not create an object, it observes a shared one: write 'weak h'")
-            } elsif ResolverStmt.callReturnsShared(ic) {
-                // `C y = make()` where make returns a holder: y holds that reference.
-                slv.setSharedHolder(true)
-                SemaBlockStmt sblk = r.getCurrentSemaBlock()
-                if sblk != null {
-                    sblk.addAlloc(slv)
-                }
-            } elsif ResolverStmt.callReturnsOwned(ic) {
-                // `C y = make()` where make returns an owner: y owns the result.
-                slv.setUniqueOwner(true)
-                SemaBlockStmt oblk = r.getCurrentSemaBlock()
-                if oblk != null {
-                    oblk.addAlloc(slv)
-                }
-            }
-            return
-        }
-        if init.isUniqueOwner() && init.getKind() == SemaKind.LOCAL_VAR {
-            slv.setUniqueOwner(true)
-            ds.setMoveFrom(init)
-            SemaBlockStmt blk = r.getCurrentSemaBlock()
-            if blk != null {
-                blk.addAlloc(slv)
-            }
-        }
-        // `C w = weak h`: w is a weak reference (released at scope end).
-        if init.isWeakMake() {
-            slv.setWeakRef(true)
-            SemaBlockStmt wblk = r.getCurrentSemaBlock()
-            if wblk != null {
-                wblk.addAlloc(slv)
-            }
-            return
-        }
-        // `C p = w` with w weak: a PROMOTION — p is a holder of the object if it
-        // still lives (codegen counts it), null otherwise.
-        if init.isWeakRef() {
-            slv.setSharedHolder(true)
-            SemaBlockStmt pblk = r.getCurrentSemaBlock()
-            if pblk != null {
-                pblk.addAlloc(slv)
-            }
-            return
-        }
-        // `C y = x` with x a shared holder (a local or a holding field): y holds a
-        // COUNTED copy (codegen retains); x keeps its own reference.
-        if init.isSharedHolder() {
-            slv.setSharedHolder(true)
-            SemaBlockStmt hblk = r.getCurrentSemaBlock()
-            if hblk != null {
-                hblk.addAlloc(slv)
-            }
-        }
-    }
-
-    // callReturnsOwned — is `c` a call (not a `new`) to a function that hands back
-    // an owner through `return`?
-    // callReturnsShared — is `c` a call (not a `new`) to a function that hands back
-    // a shared holder through `return`?
-    public static bool callReturnsShared(const SemaCall c) {
-        if c.isNew() {
-            return false
-        }
-        SemaFunctionBase fn = c.getFunction()
-        if fn == null {
-            return false
-        }
-        return fn.returnsShared()
-    }
-
-    public static bool callReturnsOwned(const SemaCall c) {
-        if c.isNew() {
-            return false
-        }
-        SemaFunctionBase fn = c.getFunction()
-        if fn == null {
-            return false
-        }
-        return fn.returnsOwned()
     }
 
     // deleteTargetProblem — why `re` cannot be deleted, or "" when it can.

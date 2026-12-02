@@ -36,7 +36,7 @@ suite TargetInfoSuite {
 
     void targetInfoTest() {
         case "x86_64 TargetInfo: data layout + widths + endianness": {
-            TargetOptions o = new unique TargetOptions("x86_64-unknown-linux-gnu")
+            TargetOptions o = new TargetOptions("x86_64-unknown-linux-gnu")
             TargetInfo ti = targetInfoCreate(o)
             assert.assertTrue(ti.isValid(), 20)
             assert.assertStr(ti.getDataLayout(), "e-m:e-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128", 21)
@@ -48,21 +48,24 @@ suite TargetInfoSuite {
             assert.assertEqI(ti.getDoubleWidth(), 64, 27)
             assert.assertStr(ti.getTripleStr(), "x86_64-unknown-linux-gnu", 28)
             delete ti
+            delete o
         }
 
         case "i386 TargetInfo: 32-bit": {
             assert.assertTrue(archFromName("i686") == Arch.X86, 29)
-            TargetOptions tiOpts = new unique TargetOptions("i686-unknown-linux-gnu")
+            TargetOptions tiOpts = new TargetOptions("i686-unknown-linux-gnu")
             TargetInfo ti = targetInfoCreate(tiOpts)
             assert.assertEqI(ti.getPointerWidth(), 32, 30)
             delete ti
+            delete tiOpts
         }
 
         case "unported arch yields invalid TargetInfo": {
-            TargetOptions o = new unique TargetOptions("loongarch64-unknown-linux-gnu")
+            TargetOptions o = new TargetOptions("loongarch64-unknown-linux-gnu")
             TargetInfo ti = targetInfoCreate(o)
             assert.assertFalse(ti.isValid(), 31)
             delete ti
+            delete o
         }
     }
 }

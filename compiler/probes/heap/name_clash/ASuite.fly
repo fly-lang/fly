@@ -43,8 +43,9 @@ suite ASuite {
     void ownTest() {
         case "its own class, initializer and free()": {
             if true {
-                Pair p = new unique Pair()
+                Pair p = new Pair()
                 assert.assertStr(p.get(), "a", 1)
+                delete p
             }
             assert.assertStr(ClashLog.order, "a", 2)
         }

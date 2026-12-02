@@ -24,7 +24,7 @@ public class CodeGenLLVM {
     LLVM llvm
 
     public CodeGenLLVM() {
-        this.llvm = new unique LLVM()
+        this.llvm = new LLVM()
     }
 
     public LLVM getLLVM() {
@@ -147,5 +147,10 @@ public class CodeGenLLVM {
         pointer arr = buf
         this.llvm.constInBoundsGEP2(ty, constVal, arr, n, v)
         this.freeBuf(buf, n)
+    }
+
+    // free — the objects this one owns go with it.
+    public void free() {
+        delete this.llvm
     }
 }

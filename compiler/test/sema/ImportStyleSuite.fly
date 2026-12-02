@@ -25,17 +25,22 @@ import fly.assert
 
 // resolveErr — parse libSrc+mainSrc, resolve, out = "did an error occur".
 bool resolveErr(const string libSrc, const string mainSrc) {
-    Parser pa = new unique Parser(libSrc)
+    Parser pa = new Parser(libSrc)
     ASTModule ma = pa.parseModule("lib")
-    Parser pb = new unique Parser(mainSrc)
+    Parser pb = new Parser(mainSrc)
     ASTModule mb = pb.parseModule("main")
-    List<ASTModule> mods = new unique List<ASTModule>()
+    List<ASTModule> mods = new List<ASTModule>()
     mods.add(ma)
     mods.add(mb)
     DiagnosticsEngine diags = pa.getDiags()
-    SemaContext ctx = new unique SemaContext(diags)
+    SemaContext ctx = new SemaContext(diags)
     List<SemaModule> res = ctx.Resolve(mods, false)
-    return diags.hasErrorOccurred()
+    bool result = diags.hasErrorOccurred()
+    delete ctx
+    delete mods
+    delete pb
+    delete pa
+    return result
 }
 
 string libSrc() {
@@ -139,7 +144,7 @@ suite ImportStyleSuite {
         }
         case "a local named like the prefix shadows it": {
             string h = "namespace app  import my.utils  class Box { public int Mode = 1 }  "
-            string b = "public int use() { Box utils = new unique Box()  return utils.Mode }"
+            string b = "public int use() { Box utils = new Box()  int m = utils.Mode  delete utils  return m }"
             assert.assertFalse(resolveErr(typesSrc(), str.concat(h, b)), 17)
         }
     }

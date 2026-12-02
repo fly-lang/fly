@@ -112,14 +112,16 @@ suite OsIoSuite {
     // ── cross-namespace class instantiation (the isExternal CodeGen fix) ─────
     void handleTest() {
         case "FileWriter is constructible from another namespace": {
-            FileWriter fw = new unique FileWriter()
+            FileWriter fw = new FileWriter()
             fw.fd = 42
             assert.assertEqI(fw.fd, 42, 201)
+            delete fw
         }
         case "FileReader is constructible from another namespace": {
-            FileReader fr = new unique FileReader()
+            FileReader fr = new FileReader()
             fr.fd = 7
             assert.assertEqI(fr.fd, 7, 202)
+            delete fr
         }
         case "fs.File is constructible from another namespace": {
             File f = new File()
@@ -127,12 +129,14 @@ suite OsIoSuite {
             assert.assertEqI(f.fd, 99, 203)
         }
         case "handles are independent instances": {
-            FileWriter a = new unique FileWriter()
-            FileWriter b = new unique FileWriter()
+            FileWriter a = new FileWriter()
+            FileWriter b = new FileWriter()
             a.fd = 1
             b.fd = 2
             assert.assertEqI(a.fd, 1, 204)
             assert.assertEqI(b.fd, 2, 205)
+            delete b
+            delete a
         }
     }
 
@@ -143,7 +147,7 @@ suite OsIoSuite {
             // coercion, so the fix is isolated.
             string p = "fly_io_direct.txt"
             File file = fs.create(p)
-            FileWriter fw = new unique FileWriter()
+            FileWriter fw = new FileWriter()
             fw.fd = file.fd
             string data = "hello_fw"
             Buf buf = bufOf(data)
@@ -153,6 +157,7 @@ suite OsIoSuite {
             fw.close()
             assert.assertStr(fs.readStr(p), "hello_fw", 303)
             fs.del(p)
+            delete fw
         }
         case "two direct writes append in order": {
             // Both Bufs are built UP FRONT and held live across the writes: that
@@ -160,7 +165,7 @@ suite OsIoSuite {
             // second bufOf() overwrote the first result's storage.
             string p = "fly_io_direct2.txt"
             File file = fs.create(p)
-            FileWriter fw = new unique FileWriter()
+            FileWriter fw = new FileWriter()
             fw.fd = file.fd
             string a = "abc"
             string b = "defgh"
@@ -173,6 +178,7 @@ suite OsIoSuite {
             fw.close()
             assert.assertStr(fs.readStr(p), "abcdefgh", 306)
             fs.del(p)
+            delete fw
         }
     }
 

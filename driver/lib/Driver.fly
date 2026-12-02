@@ -35,8 +35,10 @@ void main() {
 
 int runDriver() {
     fly.os.env.StringArray args = env.argsGet()
-    Driver d = new unique Driver()
-    return d.run(args)
+    Driver d = new Driver()
+    int result = d.run(args)
+    delete d
+    return result
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -674,7 +676,7 @@ public class Driver {
         // Build the CompilerInstance: bundle the Frontend/CodeGen/Target options +
         // the source buffer, then run the Frontend. Every parsed option is copied
         // into the options object that owns it.
-        CodeGenOptions cgo = new unique CodeGenOptions()
+        CodeGenOptions cgo = new CodeGenOptions()
         cgo.setRuntimeLibDir(runtimeLibDir)
         int nld = segCount(toolchainLibDirs)
         int ldi = 0
@@ -741,7 +743,7 @@ public class Driver {
             ri = ri + 1
         }
 
-        TargetOptions topts = new unique TargetOptions(effTriple)
+        TargetOptions topts = new TargetOptions(effTriple)
         if str.isEmpty(targetCpu) == false {
             topts.setCPU(targetCpu)
         }
@@ -749,7 +751,7 @@ public class Driver {
             topts.setCodeModel(codeModel)
         }
 
-        FrontendOptions fo = new unique FrontendOptions(finalPath)
+        FrontendOptions fo = new FrontendOptions(finalPath)
         fo.setVerbose(verbose)
         fo.setTestMode(testMode)
         // --entry in test mode: one suite file, built on its own
@@ -811,7 +813,7 @@ public class Driver {
             fo.addSrcDir(".")
         }
 
-        CompilerInstance ci = new unique CompilerInstance(null, fo, cgo, topts)
+        CompilerInstance ci = new CompilerInstance(null, fo, cgo, topts)
         ci.createFileManager()
         // The SourceManager name is what every diagnostic reports as its file, so
         // it must be the SOURCE PATH, not the module stem: stripping `.fly` here
@@ -819,7 +821,7 @@ public class Driver {
         // `…/broken.fly`), which no editor could resolve. The multi-input path
         // already parses each module under its full path (Frontend.executeImpl).
         ci.createSourceManager(input, src)
-        Frontend fe = new unique Frontend(ci)
+        Frontend fe = new Frontend(ci)
 
         // Library mode (--lib): compile every input into ONE merged object (written to
         // the -o path) AND emit a `.fly.h` per public module. The archive itself
@@ -829,7 +831,13 @@ public class Driver {
         // fo.getCreateHeader() is set, generates the headers after resolution.
         if createLibrary {
             fo.setBackendAction(1)                      // a library is built from an object, not linked
-            return fe.execute("", false)
+            int result = fe.execute("", false)
+            delete fe
+            delete ci
+            delete fo
+            delete topts
+            delete cgo
+            return result
         }
         // Header-only mode (--header, without --lib/--lib-dyn): the `.fly.h` headers
         // are the sole artifact — no object. HeaderGen runs before codegen in
@@ -840,7 +848,13 @@ public class Driver {
         // fo.getCreateHeader() inside execute). This branch used to swallow --lib-dyn
         // and return after the headers, so no .so/.dll was ever produced.
         if createHeader && (isShared == false) {
-            return fe.execute("", true)
+            int result = fe.execute("", true)
+            delete fe
+            delete ci
+            delete fo
+            delete topts
+            delete cgo
+            return result
         }
 
         // Link mode (default): the Frontend emits a temp object, then the ToolChain
@@ -858,6 +872,11 @@ public class Driver {
                 if fs.exists(tempObj) {
                     fs.del(tempObj)
                 }
+                delete fe
+                delete ci
+                delete fo
+                delete topts
+                delete cgo
                 return rc
             }
             int lrc = this.linkExecutable(ci, fe.getOutputFile(), libInputs)
@@ -866,14 +885,30 @@ public class Driver {
             // what lets a test script be just `fly Suite.fly --suite`.
             if suiteRun {
                 if lrc == 0 {
+                    delete fe
+                    delete ci
+                    delete fo
+                    delete topts
+                    delete cgo
                     return this.runSuiteBinary(finalPath)
                 }
             }
+            delete fe
+            delete ci
+            delete fo
+            delete topts
+            delete cgo
             return lrc
         }
 
         // Emit-only modes (.ll / .o / .s, or --no-output).
-        return fe.execute("", noOutput)
+        int result = fe.execute("", noOutput)
+        delete fe
+        delete ci
+        delete fo
+        delete topts
+        delete cgo
+        return result
     }
 
     // ── Input discovery (directory mode) ──────────────────────────────────────
@@ -1317,7 +1352,7 @@ public class Driver {
             lcgo.addDynLib(segAt(dynLibs, di))
             di = di + 1
         }
-        ToolChain tc = new unique ToolChain(null, tr, lcgo)
+        ToolChain tc = new ToolChain(null, tr, lcgo)
         // Link inputs = the emitted object, followed by any .a/.lib positionals the user
         // passed (e.g. the compiler archive when building the driver). BuildOutput links
         // every .a/.lib input it finds in this ";"-delimited list.
@@ -1334,8 +1369,10 @@ public class Driver {
         }
         delete tr
         if ok {
+            delete tc
             return 0
         } else {
+            delete tc
             return 1
         }
     }

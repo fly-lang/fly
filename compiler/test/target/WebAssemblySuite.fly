@@ -8,18 +8,20 @@ suite WebAssemblySuite {
     void metadataTest() {
         case "wasm32 / wasm64": {
             assert.assertTrue(archFromName("wasm32") == Arch.WASM32, 1)
-            TargetOptions aOpts = new unique TargetOptions("wasm32-unknown-unknown")
+            TargetOptions aOpts = new TargetOptions("wasm32-unknown-unknown")
             TargetInfo a = targetInfoCreate(aOpts)
             assert.assertStr(a.getDataLayout(), "e-m:e-p:32:32-p10:8:8-p20:8:8-i64:64-i128:128-n32:64-S128-ni:1:10:20", 2)
             assert.assertEqI(a.getPointerWidth(), 32, 3)
             assert.assertFalse(a.isBigEndian(), 4)
             assert.assertTrue(archFromName("wasm64") == Arch.WASM64, 5)
-            TargetOptions bOpts = new unique TargetOptions("wasm64-unknown-unknown")
+            TargetOptions bOpts = new TargetOptions("wasm64-unknown-unknown")
             TargetInfo b = targetInfoCreate(bOpts)
             assert.assertStr(b.getDataLayout(), "e-m:e-p:64:64-p10:8:8-p20:8:8-i64:64-i128:128-n32:64-S128-ni:1:10:20", 6)
             assert.assertEqI(b.getPointerWidth(), 64, 7)
             delete b
             delete a
+            delete bOpts
+            delete aOpts
         }
     }
 

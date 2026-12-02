@@ -1,7 +1,7 @@
 // Everything this program creates is deleted or released before main ends, so
-// the end-of-main report prints nothing (fly-lang/fly#235): plain `new` +
-// `delete`, `new unique` owners and owning fields, `new shared` holders with a
-// weak reference, an object big enough for a span of its own, and a million
+// the end-of-main report prints nothing (fly-lang/fly#235): `new` + `delete`,
+// a class whose free() deletes its fields, a second plain reference to an
+// object, an object big enough for a span of its own, and a million
 // allocations reusing the same slots.
 public class Leaf {
 
@@ -18,8 +18,13 @@ public class Branch {
     Leaf right
 
     public Branch() {
-        this.left = new unique Leaf(1)
-        this.right = new unique Leaf(2)
+        this.left = new Leaf(1)
+        this.right = new Leaf(2)
+    }
+
+    public void free() {
+        delete this.left
+        delete this.right
     }
 }
 
@@ -67,9 +72,14 @@ void main() {
         delete l
         i = i + 1
     }
-    Branch b = new unique Branch()
-    Leaf s = new shared Leaf(3)
-    Leaf w = weak s
+    Branch b = new Branch()
+    delete b
+    Leaf s = new Leaf(3)
+    Leaf w = s
+    if w.v != 3 {
+        fail 1, "the second reference reads the object"
+    }
+    delete s
     Big big = new Big()
     delete big
     int j = 0

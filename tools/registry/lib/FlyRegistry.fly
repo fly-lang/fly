@@ -158,7 +158,7 @@ void main() {
         token = env.get("FLY_REGISTRY_TOKEN")
     }
 
-    RegistryHandler handler = new unique RegistryHandler(storage, token)
+    RegistryHandler handler = new RegistryHandler(storage, token)
 
     string auth = "disabled"
     if handler.requiresAuth() {
@@ -178,12 +178,14 @@ void main() {
         }
         if addr == 0 {
             io.printErrLn(str.concat("error: cannot resolve host: ", host))
+            delete handler
             return
         }
     }
     long server = net.listenOn(addr, port, 16)
     if server < 0 {
         io.printErrLn("error: bind/listen failed")
+        delete handler
         return
     }
     // Port 0 asks the OS to choose; report it so a caller (a test) can find us.
@@ -221,4 +223,5 @@ void main() {
         }
     }
     net.close(server)
+    delete handler
 }

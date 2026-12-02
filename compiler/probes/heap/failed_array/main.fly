@@ -1,6 +1,6 @@
 // A sized array whose element fails to build stops the declaration and leaves
 // nothing behind (fly-lang/fly#257): the failing element is released as a
-// failed `new` is (its fields, its memory, not free()), the elements built
+// failed `new` is (its memory, not free()), the elements built
 // before it are deleted last first (their free() runs), then the buffer goes.
 // That holds for a failing constructor and a failing field initializer, for
 // a failure that leaves by a handle and by a return, and for struct elements
@@ -36,21 +36,21 @@ public class Part {
     }
 }
 
-// Flaky — the constructor of the element `Count.failAt` fails, after it set
-// its owned part
+// Flaky — the constructor of the element `Count.failAt` fails, before it sets
+// its part (nothing would release it: fly-lang/fly#321); free() deletes it
 public class Flaky {
 
     public int idx
     Part part
 
     public Flaky() {
-        this.idx = Count.made
-        this.part = new unique Part(str.concat("part ", str.convert(this.idx)))
         this.idx = nextIndex()
+        this.part = new Part(str.concat("part ", str.convert(this.idx)))
     }
 
     public void free() {
         io.printLn(str.concat("flaky free ", str.convert(this.idx)))
+        delete this.part
     }
 }
 

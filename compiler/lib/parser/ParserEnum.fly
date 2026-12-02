@@ -29,7 +29,7 @@ public class ParserEnum {
         List<ASTType> bases = new List<ASTType>()
         ASTEnum e = ASTBuilder.CreateEnum(p.getModule(), loc, nm, mods, bases)
         e.setNameLoc(nloc)
-        List<ASTModifier> noMods = new unique List<ASTModifier>()   // an entry keeps no modifier
+        List<ASTModifier> noMods = new List<ASTModifier>()   // an entry keeps no modifier
         p.expectPunct("{")
         bool go = p.curIsPunct("}") == false
         while go {
@@ -47,6 +47,7 @@ public class ParserEnum {
             }
         }
         p.expectPunct("}")
+        delete noMods
         return e
     }
 }

@@ -22,8 +22,8 @@ public class SemaModule : Pooled {
         super()
         this.moduleAst = moduleAst
         this.symbols = symbols
-        this.imports = new unique List<SemaImport>()
-        this.nodes = new unique List<SemaNode>()
+        this.imports = new List<SemaImport>()
+        this.nodes = new List<SemaNode>()
     }
 
     public ASTModule getAST() {
@@ -52,5 +52,11 @@ public class SemaModule : Pooled {
     }
     public void addNode(const SemaNode node) {
         this.nodes.add(node)
+    }
+
+    // free — the objects this one owns go with it.
+    public void free() {
+        delete this.imports
+        delete this.nodes
     }
 }

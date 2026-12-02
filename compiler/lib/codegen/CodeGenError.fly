@@ -44,7 +44,7 @@ public class CodeGenError {
         // (`fail c, str.concat(w, ": x")`), and the failure check after that call
         // reads the code field. With the code already written it took the exit
         // itself and the message was never stored.
-        List<SemaExpr> ops = new unique List<SemaExpr>()
+        List<SemaExpr> ops = new List<SemaExpr>()
         if node.getFirst() != null {
             ops.add(node.getFirst())
         }
@@ -54,7 +54,7 @@ public class CodeGenError {
         if node.getThird() != null {
             ops.add(node.getThird())
         }
-        List<pointer> vals = new unique List<pointer>()
+        List<pointer> vals = new List<pointer>()
         int i = 0
         while i < ops.size() {
             vals.add(cge.gen(ops.get(i)))
@@ -108,6 +108,8 @@ public class CodeGenError {
         // terminator (the block itself gets closed by the surrounding flow).
         pointer deadBB = cge.newBlock("afterfail")
         cge.position(deadBB)
+        delete vals
+        delete ops
     }
 
     // failWithCode — a failure raised BY THE COMPILER rather than by a `fail`
@@ -308,7 +310,7 @@ public class CodeGenError {
             llvm.buildMemCpy(b, buf, srcP, szW, mcr)
             pointer i8t
             llvm.int8TypeInContext(cgm.getCtx(), i8t)
-            List<pointer> gidx = new unique List<pointer>()
+            List<pointer> gidx = new List<pointer>()
             gidx.add(szW)
             pointer endP
             cg.buildGEP2N(b, i8t, buf, gidx, "efend", endP)
@@ -321,6 +323,7 @@ public class CodeGenError {
             if e.isOwnedStrTemp() {
                 cgm.freeHandle(srcP)
             }
+            delete gidx
         } else {
             llvm.buildStore(b, v, fp)
         }

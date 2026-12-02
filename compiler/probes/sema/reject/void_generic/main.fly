@@ -2,5 +2,5 @@
 import fly.data.List
 
 void main() {
-    List<void> xs = new unique List<void>()
+    List<void> xs = new List<void>()
 }

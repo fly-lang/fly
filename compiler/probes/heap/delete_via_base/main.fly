@@ -26,7 +26,12 @@ public class Derived : Base {
     Res own
 
     public Derived() {
-        this.own = new unique Res()
+        this.own = new Res()
+    }
+
+    // free — the objects this one owns go with it.
+    public void free() {
+        delete this.own
     }
 }
 

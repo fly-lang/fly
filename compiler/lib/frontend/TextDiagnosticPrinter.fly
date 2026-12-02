@@ -19,7 +19,7 @@ public class TextDiagnosticPrinter : DiagnosticConsumer {
 
     public TextDiagnosticPrinter() {
         super()
-        this.td = new unique TextDiagnostic()
+        this.td = new TextDiagnostic()
         this.prefix = ""
         this.errors = 0
         this.warnings = 0
@@ -48,5 +48,10 @@ public class TextDiagnosticPrinter : DiagnosticConsumer {
     }
     public int warningCount() {
         return this.warnings
+    }
+
+    // free — the objects this one owns go with it.
+    public void free() {
+        delete this.td
     }
 }

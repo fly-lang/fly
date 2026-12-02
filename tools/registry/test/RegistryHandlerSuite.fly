@@ -121,22 +121,26 @@ suite RegistryHandlerSuite {
     // ── jsonStringArray / strLess ────────────────────────────────────────────
     void jsonAndSortTest() {
         case "an empty list serializes to []": {
-            List<string> xs = new unique List<string>()
+            List<string> xs = new List<string>()
             assert.assertStr(registry.jsonStringArray(xs), "[]", 301)
+            delete xs
         }
         case "one and many elements are quoted and comma-separated": {
-            List<string> one = new unique List<string>()
+            List<string> one = new List<string>()
             one.add("1.0.0")
             assert.assertStr(registry.jsonStringArray(one), arr1("1.0.0"), 302)
-            List<string> two = new unique List<string>()
+            List<string> two = new List<string>()
             two.add("a")
             two.add("b")
             assert.assertStr(registry.jsonStringArray(two), arr2("a", "b"), 303)
-            List<string> three = new unique List<string>()
+            List<string> three = new List<string>()
             three.add("x")
             three.add("y")
             three.add("z")
             assert.assertStr(registry.jsonStringArray(three), arr3("x", "y", "z"), 304)
+            delete three
+            delete two
+            delete one
         }
         case "strLess orders by bytes, shorter prefix first": {
             assert.assertTrue(registry.strLess("a", "b"), 305)
@@ -151,13 +155,14 @@ suite RegistryHandlerSuite {
     // ── RegResponse ──────────────────────────────────────────────────────────
     void responseTest() {
         case "the fields survive construction": {
-            RegResponse r = new unique RegResponse(201, "text/plain", "published")
+            RegResponse r = new RegResponse(201, "text/plain", "published")
             assert.assertEqI(r.status, 201, 401)
             assert.assertStr(r.contentType, "text/plain", 402)
             assert.assertStr(r.body, "published", 403)
+            delete r
         }
         case "toHttp writes a well-formed response with the right length": {
-            RegResponse r = new unique RegResponse(200, "application/json", "[]")
+            RegResponse r = new RegResponse(200, "application/json", "[]")
             string http = r.toHttp()
             assert.assertTrue(str.startsWith(http, "HTTP/1.1 200"), 404)
             assert.assertTrue(str.contains(http, "Content-Type: application/json"), 405)
@@ -165,10 +170,12 @@ suite RegistryHandlerSuite {
             assert.assertTrue(str.contains(http, "Content-Length: 2"), 406)
             assert.assertTrue(str.contains(http, "Connection: close"), 407)
             assert.assertTrue(str.endsWith(http, "[]"), 408)
+            delete r
         }
         case "an empty body still declares a length": {
-            RegResponse r = new unique RegResponse(404, "text/plain", "")
+            RegResponse r = new RegResponse(404, "text/plain", "")
             assert.assertTrue(str.contains(r.toHttp(), "Content-Length: 0"), 409)
+            delete r
         }
     }
 
@@ -177,26 +184,28 @@ suite RegistryHandlerSuite {
         case "the storage directory is created by the constructor": {
             string d = str.concat("reg_suite_ctor", "")
             fs.dirDeleteAll(d)
-            RegistryHandler h = new unique RegistryHandler(d, "")
+            RegistryHandler h = new RegistryHandler(d, "")
             assert.assertTrue(path.isDir(d), 501)
             assert.assertStr(h.getStorage(), d, 502)
             fs.dirDeleteAll(d)
+            delete h
         }
         case "the layout helpers agree with the documented paths": {
             string d = freshStorage("layout")
-            RegistryHandler h = new unique RegistryHandler(d, "")
+            RegistryHandler h = new RegistryHandler(d, "")
             assert.assertStr(h.pkgDir("p"), path.join(d, "p"), 503)
             assert.assertStr(h.tarballPath("p", "1.0.0"),
                 path.join(path.join(d, "p"), "1.0.0.tar.gz"), 504)
             assert.assertStr(h.manifestPath("p", "1.0.0"),
                 path.join(path.join(path.join(d, "p"), "1.0.0"), "Manifest.fly"), 505)
             fs.dirDeleteAll(d)
+            delete h
         }
         case "requiresAuth follows the token, and auth gates POST only": {
             string d = freshStorage("auth")
-            RegistryHandler open = new unique RegistryHandler(d, "")
+            RegistryHandler open = new RegistryHandler(d, "")
             assert.assertFalse(open.requiresAuth(), 506)
-            RegistryHandler locked = new unique RegistryHandler(d, "tok")
+            RegistryHandler locked = new RegistryHandler(d, "tok")
             assert.assertTrue(locked.requiresAuth(), 507)
 
             string tgz = gzipFixture()
@@ -222,6 +231,8 @@ suite RegistryHandlerSuite {
             delete c
             delete b
             delete a
+            delete locked
+            delete open
         }
     }
 
@@ -248,6 +259,7 @@ suite RegistryHandlerSuite {
             assert.assertTrue(sawOne, 602)
             assert.assertTrue(sawTwo, 603)
             fs.dirDeleteAll(d)
+            delete names
         }
         case "an empty or missing directory yields an empty list": {
             string d = freshStorage("dirnames_empty")
@@ -256,6 +268,8 @@ suite RegistryHandlerSuite {
             fs.dirDeleteAll(d)
             List<string> absent = registry.dirNames("reg_suite_absent_xyz")
             assert.assertEqI((int)absent.size(), 0, 605)
+            delete absent
+            delete empty
         }
     }
 
@@ -263,34 +277,37 @@ suite RegistryHandlerSuite {
     void routingTest() {
         case "unknown paths and methods are refused, not mis-served": {
             string d = freshStorage("routing")
-            RegistryHandler h = new unique RegistryHandler(d, "")
+            RegistryHandler h = new RegistryHandler(d, "")
             assert.assertEqI(statusOf(h, "GET", "/", "", "", ""), 404, 701)
             assert.assertEqI(statusOf(h, "GET", "/v2/p", "", "", ""), 404, 702)
             assert.assertEqI(statusOf(h, "GET", "/v1/p/1.0.0/bogus", "", "", ""), 404, 703)
             assert.assertEqI(statusOf(h, "DELETE", "/v1/p/1.0.0", "", "", ""), 400, 704)
             assert.assertEqI(statusOf(h, "POST", "/v1/p/1.0.0/download", "", "", "x"), 400, 705)
             fs.dirDeleteAll(d)
+            delete h
         }
         case "a path-traversal name or version is rejected with 400": {
             // The encoded form is what a real attacker sends; urlDecode runs
             // BEFORE validation, which is the order that makes this safe.
             string d = freshStorage("traversal")
-            RegistryHandler h = new unique RegistryHandler(d, "")
+            RegistryHandler h = new RegistryHandler(d, "")
             assert.assertEqI(statusOf(h, "GET", "/v1/..%2f..%2fetc", "", "", ""), 400, 706)
             assert.assertEqI(statusOf(h, "GET", "/v1/..", "", "", ""), 400, 707)
             assert.assertEqI(statusOf(h, "GET", "/v1/p/..%2f..%2fetc", "", "", ""), 400, 708)
             assert.assertEqI(statusOf(h, "GET", "/v1/.hidden", "", "", ""), 400, 709)
             fs.dirDeleteAll(d)
+            delete h
         }
         case "listing an unknown package is 404, not an empty array": {
             string d = freshStorage("unknown")
-            RegistryHandler h = new unique RegistryHandler(d, "")
+            RegistryHandler h = new RegistryHandler(d, "")
             RegResponse r = h.route("GET", "/v1/nope", "", "", "")
             assert.assertEqI(r.status, 404, 710)
             assert.assertEqI(statusOf(h, "GET", "/v1/nope/1.0.0", "", "", ""), 404, 711)
             assert.assertEqI(statusOf(h, "GET", "/v1/nope/1.0.0/download", "", "", ""), 404, 712)
             fs.dirDeleteAll(d)
             delete r
+            delete h
         }
     }
 
@@ -298,7 +315,7 @@ suite RegistryHandlerSuite {
     void publishTest() {
         case "publishing stores the tarball and extracts Manifest.fly": {
             string d = freshStorage("publish")
-            RegistryHandler h = new unique RegistryHandler(d, "")
+            RegistryHandler h = new RegistryHandler(d, "")
             string tgz = gzipFixture()
             assert.assertTrue(str.len(tgz) > 0, 801)
 
@@ -318,10 +335,11 @@ suite RegistryHandlerSuite {
             assert.assertTrue(str.contains(man, "mypkg"), 807)
             fs.dirDeleteAll(d)
             delete r
+            delete h
         }
         case "a bad publish is refused and leaves nothing behind": {
             string d = freshStorage("badpublish")
-            RegistryHandler h = new unique RegistryHandler(d, "")
+            RegistryHandler h = new RegistryHandler(d, "")
             // Missing version: POST /v1/{name} has no version segment.
             assert.assertEqI(statusOf(h, "POST", "/v1/p", "", "", "x"), 400, 808)
             // Empty body.
@@ -332,13 +350,14 @@ suite RegistryHandlerSuite {
             assert.assertFalse(fs.exists(h.tarballPath("p", "1.0.0")), 811)
             fs.dirDeleteAll(d)
             delete r
+            delete h
         }
         case "a TRUNCATED gzip is refused — the reference would have stored it": {
             // This is the case the in-process extraction buys: without the
             // gzip check at publish, a half-uploaded package would be stored
             // and then served to every client as if it were good.
             string d = freshStorage("truncated")
-            RegistryHandler h = new unique RegistryHandler(d, "")
+            RegistryHandler h = new RegistryHandler(d, "")
             string tgz = gzipFixture()
             string half = str.substring(tgz, 0, str.len(tgz) / 2)
             assert.assertTrue(targz.isGzip(half), 812)   // still LOOKS like gzip
@@ -347,10 +366,11 @@ suite RegistryHandlerSuite {
             assert.assertFalse(fs.exists(h.tarballPath("p", "1.0.0")), 814)
             fs.dirDeleteAll(d)
             delete r
+            delete h
         }
         case "republishing the same version overwrites it": {
             string d = freshStorage("republish")
-            RegistryHandler h = new unique RegistryHandler(d, "")
+            RegistryHandler h = new RegistryHandler(d, "")
             string tgz = gzipFixture()
             assert.assertEqI(statusOf(h, "POST", "/v1/p/1.0.0", "", "", tgz), 201, 815)
             assert.assertEqI(statusOf(h, "POST", "/v1/p/1.0.0", "", "", tgz), 201, 816)
@@ -360,6 +380,7 @@ suite RegistryHandlerSuite {
             assert.assertEqI(str.count(list.body, "1.0.0"), 1, 818)
             fs.dirDeleteAll(d)
             delete list
+            delete h
         }
     }
 
@@ -367,7 +388,7 @@ suite RegistryHandlerSuite {
     void readEndpointsTest() {
         case "versions are listed sorted, and only .tar.gz counts": {
             string d = freshStorage("list")
-            RegistryHandler h = new unique RegistryHandler(d, "")
+            RegistryHandler h = new RegistryHandler(d, "")
             string tgz = gzipFixture()
             int _status1 = statusOf(h, "POST", "/v1/p/1.0.2", "", "", tgz)
             int _status2 = statusOf(h, "POST", "/v1/p/1.0.1", "", "", tgz)
@@ -382,10 +403,11 @@ suite RegistryHandlerSuite {
             assert.assertStr(r.body, arr3("1.0.1", "1.0.10", "1.0.2"), 903)
             fs.dirDeleteAll(d)
             delete r
+            delete h
         }
         case "metadata is served, and re-extracted if it was deleted": {
             string d = freshStorage("meta")
-            RegistryHandler h = new unique RegistryHandler(d, "")
+            RegistryHandler h = new RegistryHandler(d, "")
             int _status4 = statusOf(h, "POST", "/v1/mypkg/1.0.0", "", "", gzipFixture())
             RegResponse r = h.route("GET", "/v1/mypkg/1.0.0", "", "", "")
             assert.assertEqI(r.status, 200, 904)
@@ -400,10 +422,11 @@ suite RegistryHandlerSuite {
             fs.dirDeleteAll(d)
             delete again
             delete r
+            delete h
         }
         case "download returns the stored bytes exactly": {
             string d = freshStorage("download")
-            RegistryHandler h = new unique RegistryHandler(d, "")
+            RegistryHandler h = new RegistryHandler(d, "")
             string tgz = gzipFixture()
             int _status5 = statusOf(h, "POST", "/v1/mypkg/1.0.0", "", "", tgz)
             RegResponse r = h.route("GET", "/v1/mypkg/1.0.0/download", "", "", "")
@@ -417,10 +440,11 @@ suite RegistryHandlerSuite {
             assert.assertEqI(ge, 0, 913)
             fs.dirDeleteAll(d)
             delete r
+            delete h
         }
         case "search matches substrings, and an empty query lists everything": {
             string d = freshStorage("search")
-            RegistryHandler h = new unique RegistryHandler(d, "")
+            RegistryHandler h = new RegistryHandler(d, "")
             string tgz = gzipFixture()
             int _status6 = statusOf(h, "POST", "/v1/alpha/1.0.0", "", "", tgz)
             int _status7 = statusOf(h, "POST", "/v1/beta/1.0.0", "", "", tgz)
@@ -441,15 +465,17 @@ suite RegistryHandlerSuite {
             delete none
             delete some
             delete all
+            delete h
         }
         case "search on an empty registry is an empty array, not an error": {
             string d = freshStorage("search_empty")
-            RegistryHandler h = new unique RegistryHandler(d, "")
+            RegistryHandler h = new RegistryHandler(d, "")
             RegResponse r = h.route("GET", "/v1/search", "q=x", "", "")
             assert.assertEqI(r.status, 200, 919)
             assert.assertStr(r.body, "[]", 920)
             fs.dirDeleteAll(d)
             delete r
+            delete h
         }
     }
 }

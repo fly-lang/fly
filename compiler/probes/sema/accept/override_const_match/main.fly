@@ -28,15 +28,22 @@ class S : Sink {
 }
 
 void main() {
-    A a = new unique B()
+    A a = new B()
     int o = 0
     if a.run(1, o) != 3 || o != 10 {
+        delete a
         fail 1, "run through the base"
     }
-    Box x = new unique Box()
-    Sink s = new unique S()
+    Box x = new Box()
+    Sink s = new S()
     s.put(x)
     if x.v != 7 {
+        delete s
+        delete x
+        delete a
         fail 2, "put through the interface"
     }
+    delete s
+    delete x
+    delete a
 }

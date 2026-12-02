@@ -177,9 +177,10 @@ suite StaticInitSuite {
         }
         case "a method names the static fields of its class bare": {
             assert.assertEqI(SiReg.bump(), 41, 117)
-            SiReg r = new unique SiReg()
+            SiReg r = new SiReg()
             assert.assertEqI(r.bumpFrom(), 51, 118)
             assert.assertEqI(SiReg.n, 51, 119)
+            delete r
         }
     }
 

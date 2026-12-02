@@ -185,7 +185,7 @@ suite ExecStringSuite {
         }
         case "a field owns its own buffer in both directions": {
             string given = str.concat("in", "it")
-            ExecStringBox box = new unique ExecStringBox(given)
+            ExecStringBox box = new ExecStringBox(given)
             given = "changed"                       // must not reach the field
             string read = box.read()
             assert.assertStr(read, "init", 721)
@@ -193,6 +193,7 @@ suite ExecStringSuite {
             box.write("second")
             read = box.read()                       // rebinding a clone is safe
             assert.assertStr(read, "second", 722)
+            delete box
         }
         case "a literal initializer is copied, not aliased to the constant": {
             // Two variables from the SAME literal must not share a buffer: the

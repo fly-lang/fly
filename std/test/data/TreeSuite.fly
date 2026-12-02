@@ -39,46 +39,51 @@ suite TreeSuite {
     // ── the never-used tree: root == 0 on every path ─────────────────────────
     void emptyTest() {
         case "fresh tree": {
-            Tree<long, long> t = new unique Tree<long, long>()
+            Tree<long, long> t = new Tree<long, long>()
             assert.assertEqI((int)t.size(), 0, 101)
             t.free()
+            delete t
         }
         case "get / has / remove before any put": {
-            Tree<long, long> t = new unique Tree<long, long>()
+            Tree<long, long> t = new Tree<long, long>()
             assert.assertEqL(t.get(5), 0, 102)
             assert.assertFalse(t.has(5), 103)
             t.remove(5)                                // root == 0 → found false
             assert.assertEqI((int)t.size(), 0, 104)
             t.free()
+            delete t
         }
         case "free on a never-used tree allocates no stack": {
-            Tree<long, long> t = new unique Tree<long, long>()
+            Tree<long, long> t = new Tree<long, long>()
             t.free()
             assert.assertEqI((int)t.size(), 0, 105)
+            delete t
         }
         case "emptied tree still answers misses": {
-            Tree<long, long> t = new unique Tree<long, long>()
+            Tree<long, long> t = new Tree<long, long>()
             t.put(1, 10)
             t.remove(1)
             assert.assertEqI((int)t.size(), 0, 106)
             assert.assertFalse(t.has(1), 107)
             assert.assertEqL(t.get(1), 0, 108)
             t.free()
+            delete t
         }
     }
 
     // ── put / get / has ──────────────────────────────────────────────────────
     void putGetTest() {
         case "first put creates the root": {
-            Tree<long, long> t = new unique Tree<long, long>()
+            Tree<long, long> t = new Tree<long, long>()
             t.put(5, 50)
             assert.assertEqI((int)t.size(), 1, 201)
             assert.assertEqL(t.get(5), 50, 202)
             assert.assertTrue(t.has(5), 203)
             t.free()
+            delete t
         }
         case "descend left and right on insert": {
-            Tree<long, long> t = new unique Tree<long, long>()
+            Tree<long, long> t = new Tree<long, long>()
             t.put(5, 50)
             t.put(3, 30)                               // left of root
             t.put(7, 70)                               // right of root
@@ -92,18 +97,20 @@ suite TreeSuite {
             assert.assertEqL(t.get(6), 60, 207)
             assert.assertEqL(t.get(9), 90, 208)
             t.free()
+            delete t
         }
         case "get / has on a missing key": {
-            Tree<long, long> t = new unique Tree<long, long>()
+            Tree<long, long> t = new Tree<long, long>()
             t.put(5, 50)
             t.put(3, 30)
             assert.assertEqL(t.get(99), 0, 209)        // falls off the right
             assert.assertEqL(t.get(0 - 99), 0, 210)    // falls off the left
             assert.assertFalse(t.has(4), 211)
             t.free()
+            delete t
         }
         case "put on an existing key updates in place": {
-            Tree<long, long> t = new unique Tree<long, long>()
+            Tree<long, long> t = new Tree<long, long>()
             t.put(5, 50)
             t.put(3, 30)
             t.put(3, 333)                              // at depth 1
@@ -112,9 +119,10 @@ suite TreeSuite {
             assert.assertEqL(t.get(3), 333, 213)
             assert.assertEqL(t.get(5), 555, 214)
             t.free()
+            delete t
         }
         case "negative and zero keys order correctly": {
-            Tree<long, long> t = new unique Tree<long, long>()
+            Tree<long, long> t = new Tree<long, long>()
             t.put(0, 1)
             t.put(0 - 10, 2)
             t.put(10, 3)
@@ -126,9 +134,10 @@ suite TreeSuite {
             assert.assertEqL(t.get(0 - 5), 4, 219)
             assert.assertFalse(t.has(0 - 1), 220)
             t.free()
+            delete t
         }
         case "degenerate ascending insert builds a right spine": {
-            Tree<long, long> t = new unique Tree<long, long>()
+            Tree<long, long> t = new Tree<long, long>()
             long i = 0
             while i < 30 {
                 t.put(i, i * 2)
@@ -138,13 +147,14 @@ suite TreeSuite {
             assert.assertEqL(t.get(0), 0, 222)
             assert.assertEqL(t.get(29), 58, 223)
             t.free()
+            delete t
         }
     }
 
     // ── remove: every shape, both link directions ────────────────────────────
     void removeShapeTest() {
         case "leaf, linked from the parent's left": {
-            Tree<long, long> t = new unique Tree<long, long>()
+            Tree<long, long> t = new Tree<long, long>()
             t.put(5, 50)
             t.put(3, 30)
             t.put(7, 70)
@@ -154,9 +164,10 @@ suite TreeSuite {
             assert.assertTrue(t.has(5), 303)
             assert.assertTrue(t.has(7), 304)
             t.free()
+            delete t
         }
         case "leaf, linked from the parent's right": {
-            Tree<long, long> t = new unique Tree<long, long>()
+            Tree<long, long> t = new Tree<long, long>()
             t.put(5, 50)
             t.put(3, 30)
             t.put(7, 70)
@@ -165,10 +176,11 @@ suite TreeSuite {
             assert.assertEqI((int)t.size(), 2, 306)
             assert.assertTrue(t.has(3), 307)
             t.free()
+            delete t
         }
         case "right child only (left == 0 branch)": {
             // 3 has no left child and right child 4.
-            Tree<long, long> t = new unique Tree<long, long>()
+            Tree<long, long> t = new Tree<long, long>()
             t.put(5, 50)
             t.put(3, 30)
             t.put(7, 70)
@@ -180,9 +192,10 @@ suite TreeSuite {
             assert.assertEqL(t.get(5), 50, 311)
             assert.assertEqL(t.get(7), 70, 312)
             t.free()
+            delete t
         }
         case "left child only, from the parent's left (right == 0 branch)": {
-            Tree<long, long> t = new unique Tree<long, long>()
+            Tree<long, long> t = new Tree<long, long>()
             t.put(5, 50)
             t.put(3, 30)
             t.put(7, 70)
@@ -192,9 +205,10 @@ suite TreeSuite {
             assert.assertEqI((int)t.size(), 3, 314)
             assert.assertEqL(t.get(2), 20, 315)        // 2 spliced into 5.left
             t.free()
+            delete t
         }
         case "left child only, from the parent's right": {
-            Tree<long, long> t = new unique Tree<long, long>()
+            Tree<long, long> t = new Tree<long, long>()
             t.put(5, 50)
             t.put(7, 70)
             t.put(6, 60)
@@ -203,9 +217,10 @@ suite TreeSuite {
             assert.assertEqI((int)t.size(), 2, 317)
             assert.assertEqL(t.get(6), 60, 318)        // 6 spliced into 5.right
             t.free()
+            delete t
         }
         case "right child only, from the parent's right": {
-            Tree<long, long> t = new unique Tree<long, long>()
+            Tree<long, long> t = new Tree<long, long>()
             t.put(5, 50)
             t.put(7, 70)
             t.put(8, 80)
@@ -214,11 +229,12 @@ suite TreeSuite {
             assert.assertEqI((int)t.size(), 2, 320)
             assert.assertEqL(t.get(8), 80, 321)
             t.free()
+            delete t
         }
         case "two children, successor is the right child (succParent == cur)": {
             // 3 has left 2 and right 4; 4 has no left child, so succ == 4 and the
             // relink goes through succParent(3).right.
-            Tree<long, long> t = new unique Tree<long, long>()
+            Tree<long, long> t = new Tree<long, long>()
             t.put(5, 50)
             t.put(3, 30)
             t.put(2, 20)
@@ -230,11 +246,12 @@ suite TreeSuite {
             assert.assertEqL(t.get(2), 20, 325)
             assert.assertEqL(t.get(5), 50, 326)
             t.free()
+            delete t
         }
         case "two children, successor found by descending left (succParent != cur)": {
             // 10 has left 6, right 20; 20's left spine is 15 → 12, and 12 is a
             // leaf, so succ == 12 with succParent == 15: relink via leftOff.
-            Tree<long, long> t = new unique Tree<long, long>()
+            Tree<long, long> t = new Tree<long, long>()
             t.put(10, 100)
             t.put(6, 60)
             t.put(20, 200)
@@ -250,11 +267,12 @@ suite TreeSuite {
             assert.assertEqL(t.get(20), 200, 332)
             assert.assertEqL(t.get(30), 300, 333)
             t.free()
+            delete t
         }
         case "two children, the successor itself has a right child": {
             // succ == 12 and 12.right == 13: the relink must reattach 13 under
             // succParent(15).left or 13 is leaked and unreachable.
-            Tree<long, long> t = new unique Tree<long, long>()
+            Tree<long, long> t = new Tree<long, long>()
             t.put(10, 100)
             t.put(6, 60)
             t.put(20, 200)
@@ -270,9 +288,10 @@ suite TreeSuite {
             assert.assertEqL(t.get(6), 60, 339)
             assert.assertEqL(t.get(20), 200, 340)
             t.free()
+            delete t
         }
         case "two children, removing a non-root node": {
-            Tree<long, long> t = new unique Tree<long, long>()
+            Tree<long, long> t = new Tree<long, long>()
             t.put(50, 1)
             t.put(20, 2)
             t.put(10, 3)
@@ -286,9 +305,10 @@ suite TreeSuite {
             assert.assertEqL(t.get(30), 4, 345)
             assert.assertEqL(t.get(50), 1, 346)
             t.free()
+            delete t
         }
         case "removing a missing key is a no-op": {
-            Tree<long, long> t = new unique Tree<long, long>()
+            Tree<long, long> t = new Tree<long, long>()
             t.put(5, 50)
             t.put(3, 30)
             t.remove(999)                              // falls off the right
@@ -298,13 +318,14 @@ suite TreeSuite {
             assert.assertTrue(t.has(5), 348)
             assert.assertTrue(t.has(3), 349)
             t.free()
+            delete t
         }
     }
 
     // ── removing the root in each shape (parent == 0) ────────────────────────
     void removeRootTest() {
         case "root is a leaf": {
-            Tree<long, long> t = new unique Tree<long, long>()
+            Tree<long, long> t = new Tree<long, long>()
             t.put(5, 50)
             t.remove(5)
             assert.assertEqI((int)t.size(), 0, 401)
@@ -313,9 +334,10 @@ suite TreeSuite {
             assert.assertEqI((int)t.size(), 1, 403)
             assert.assertEqL(t.get(9), 90, 404)
             t.free()
+            delete t
         }
         case "root has only a right child": {
-            Tree<long, long> t = new unique Tree<long, long>()
+            Tree<long, long> t = new Tree<long, long>()
             t.put(5, 50)
             t.put(7, 70)
             t.remove(5)
@@ -323,9 +345,10 @@ suite TreeSuite {
             assert.assertEqL(t.get(7), 70, 406)        // 7 became the root
             assert.assertFalse(t.has(5), 407)
             t.free()
+            delete t
         }
         case "root has only a left child": {
-            Tree<long, long> t = new unique Tree<long, long>()
+            Tree<long, long> t = new Tree<long, long>()
             t.put(5, 50)
             t.put(3, 30)
             t.remove(5)
@@ -333,9 +356,10 @@ suite TreeSuite {
             assert.assertEqL(t.get(3), 30, 409)        // 3 became the root
             assert.assertFalse(t.has(5), 410)
             t.free()
+            delete t
         }
         case "root has two children": {
-            Tree<long, long> t = new unique Tree<long, long>()
+            Tree<long, long> t = new Tree<long, long>()
             t.put(5, 50)
             t.put(3, 30)
             t.put(7, 70)
@@ -349,9 +373,10 @@ suite TreeSuite {
             assert.assertEqL(t.get(1), 10, 415)
             assert.assertEqL(t.get(4), 40, 416)
             t.free()
+            delete t
         }
         case "remove every key down to empty, then refill": {
-            Tree<long, long> t = new unique Tree<long, long>()
+            Tree<long, long> t = new Tree<long, long>()
             t.put(5, 50)
             t.put(3, 30)
             t.put(7, 70)
@@ -370,13 +395,14 @@ suite TreeSuite {
             assert.assertEqI((int)t.size(), 1, 419)
             assert.assertEqL(t.get(42), 420, 420)
             t.free()
+            delete t
         }
     }
 
     // ── bulk behaviour and free() over a real tree ───────────────────────────
     void bulkTest() {
         case "many keys inserted in a scattered order": {
-            Tree<long, long> t = new unique Tree<long, long>()
+            Tree<long, long> t = new Tree<long, long>()
             long i = 0
             while i < 100 {
                 long k = (i * 37) % 101                // hits every residue once
@@ -395,9 +421,10 @@ suite TreeSuite {
             }
             assert.assertEqL(bad, 0 - 1, 502)
             t.free()                                   // stack sized count+1
+            delete t
         }
         case "interleaved insert and remove": {
-            Tree<long, long> t = new unique Tree<long, long>()
+            Tree<long, long> t = new Tree<long, long>()
             long i = 0
             while i < 60 {
                 t.put(i, i)
@@ -418,9 +445,10 @@ suite TreeSuite {
             assert.assertEqI((int)t.size(), 40, 504)
             assert.assertEqL(t.get(59), 59, 505)
             t.free()
+            delete t
         }
         case "free after partial removal": {
-            Tree<long, long> t = new unique Tree<long, long>()
+            Tree<long, long> t = new Tree<long, long>()
             long i = 0
             while i < 40 {
                 t.put((i * 17) % 41, i)
@@ -434,9 +462,10 @@ suite TreeSuite {
                 i = i + 1
             }
             t.free()                                   // stack must fit the rest
+            delete t
         }
         case "degenerate spine frees cleanly": {
-            Tree<long, long> t = new unique Tree<long, long>()
+            Tree<long, long> t = new Tree<long, long>()
             long i = 50
             while i > 0 {
                 t.put(i, i)                            // strictly descending
@@ -446,13 +475,14 @@ suite TreeSuite {
             assert.assertEqL(t.get(1), 1, 507)
             assert.assertEqL(t.get(50), 50, 508)
             t.free()
+            delete t
         }
     }
 
     // ── string keys: lexicographic ordering and key ownership ────────────────
     void stringKeyTest() {
         case "lexicographic ordering": {
-            Tree<string, int> t = new unique Tree<string, int>()
+            Tree<string, int> t = new Tree<string, int>()
             t.put("banana", 2)
             t.put("apple", 1)
             t.put("cherry", 3)
@@ -464,9 +494,10 @@ suite TreeSuite {
             assert.assertFalse(t.has("durian"), 606)
             assert.assertEqI(t.get("durian"), 0, 607)
             t.free()
+            delete t
         }
         case "prefixes order before their extensions": {
-            Tree<string, int> t = new unique Tree<string, int>()
+            Tree<string, int> t = new Tree<string, int>()
             t.put("app", 1)
             t.put("apple", 2)
             t.put("applesauce", 3)
@@ -478,9 +509,10 @@ suite TreeSuite {
             assert.assertEqI(t.get("applesauce"), 3, 612)
             assert.assertFalse(t.has("appl"), 613)
             t.free()
+            delete t
         }
         case "update by content, not identity": {
-            Tree<string, int> t = new unique Tree<string, int>()
+            Tree<string, int> t = new Tree<string, int>()
             string built = str.concat("app", "le")
             t.put(built, 1)
             t.put("apple", 11)                         // update via a literal
@@ -488,9 +520,10 @@ suite TreeSuite {
             assert.assertEqI(t.get(built), 11, 615)
             assert.assertStr(built, "apple", 616)      // source intact
             t.free()
+            delete t
         }
         case "empty string is a usable key": {
-            Tree<string, int> t = new unique Tree<string, int>()
+            Tree<string, int> t = new Tree<string, int>()
             t.put("", 5)
             t.put("a", 6)
             assert.assertEqI((int)t.size(), 2, 617)
@@ -500,9 +533,10 @@ suite TreeSuite {
             assert.assertFalse(t.has(""), 620)
             assert.assertEqI(t.get("a"), 6, 621)
             t.free()
+            delete t
         }
         case "remove string keys in every shape": {
-            Tree<string, int> t = new unique Tree<string, int>()
+            Tree<string, int> t = new Tree<string, int>()
             t.put("m", 1)
             t.put("d", 2)
             t.put("t", 3)
@@ -520,9 +554,10 @@ suite TreeSuite {
             assert.assertEqI(t.get("d"), 2, 627)
             assert.assertEqI(t.get("t"), 3, 628)
             t.free()
+            delete t
         }
         case "many string keys": {
-            Tree<string, int> t = new unique Tree<string, int>()
+            Tree<string, int> t = new Tree<string, int>()
             int i = 0
             while i < 60 {
                 t.put(str.concat("key", str.convert(i)), i)
@@ -539,13 +574,14 @@ suite TreeSuite {
             }
             assert.assertEqI(bad, 0 - 1, 630)
             t.free()
+            delete t
         }
     }
 
     // ── string values: clone on put, freed on update/remove/free ─────────────
     void stringValueTest() {
         case "put clones the value, source stays intact": {
-            Tree<int, string> t = new unique Tree<int, string>()
+            Tree<int, string> t = new Tree<int, string>()
             string built = str.concat("foo", "bar")
             t.put(1, built)
             t.put(2, "baz")
@@ -553,34 +589,38 @@ suite TreeSuite {
             assert.assertStr(t.get(2), "baz", 702)
             assert.assertStr(built, "foobar", 703)
             t.free()
+            delete t
         }
         case "get returns a clone that outlives the tree": {
-            Tree<int, string> t = new unique Tree<int, string>()
+            Tree<int, string> t = new Tree<int, string>()
             t.put(1, "kept")
             string a = t.get(1)
             assert.assertStr(a, "kept", 704)
             t.free()
             assert.assertStr(a, "kept", 705)
+            delete t
         }
         case "update frees the old value": {
-            Tree<int, string> t = new unique Tree<int, string>()
+            Tree<int, string> t = new Tree<int, string>()
             t.put(1, "old")
             t.put(1, "new")
             assert.assertEqI((int)t.size(), 1, 706)
             assert.assertStr(t.get(1), "new", 707)
             assert.assertStrNe(t.get(1), "old", 708)
             t.free()
+            delete t
         }
         case "missing key yields the empty string": {
-            Tree<int, string> t = new unique Tree<int, string>()
+            Tree<int, string> t = new Tree<int, string>()
             t.put(1, "here")
             assert.assertEmpty(t.get(2), 709)
             t.free()
+            delete t
         }
         case "the two-children remove moves the successor's value": {
             // cur's own key/val are freed and the successor's bytes are MOVED in,
             // so the moved value must not be double-freed by the later free().
-            Tree<int, string> t = new unique Tree<int, string>()
+            Tree<int, string> t = new Tree<int, string>()
             t.put(5, "five")
             t.put(3, "three")
             t.put(8, "eight")
@@ -594,9 +634,10 @@ suite TreeSuite {
             assert.assertStr(t.get(9), "nine", 714)
             assert.assertEmpty(t.get(5), 715)
             t.free()
+            delete t
         }
         case "Tree<string,string> frees both sides": {
-            Tree<string, string> t = new unique Tree<string, string>()
+            Tree<string, string> t = new Tree<string, string>()
             t.put("m", "mike")
             t.put("d", "delta")
             t.put("t", "tango")
@@ -607,13 +648,14 @@ suite TreeSuite {
             assert.assertEqI((int)t.size(), 2, 718)
             assert.assertEmpty(t.get("t"), 719)
             t.free()
+            delete t
         }
     }
 
     // ── other key/value kinds ────────────────────────────────────────────────
     void mixedKindTest() {
         case "Tree<int,bool>": {
-            Tree<int, bool> t = new unique Tree<int, bool>()
+            Tree<int, bool> t = new Tree<int, bool>()
             t.put(1, true)
             t.put(2, false)
             assert.assertTrue(t.get(1), 801)
@@ -621,22 +663,25 @@ suite TreeSuite {
             assert.assertTrue(t.has(2), 803)
             assert.assertFalse(t.get(3), 804)          // default V
             t.free()
+            delete t
         }
         case "Tree<int,double>": {
-            Tree<int, double> t = new unique Tree<int, double>()
+            Tree<int, double> t = new Tree<int, double>()
             t.put(1, 1.5)
             t.put(2, 0.0 - 2.5)
             assert.assertApprox(t.get(1), 1.5, 805)
             assert.assertApprox(t.get(2), 0.0 - 2.5, 806)
             assert.assertApprox(t.get(3), 0.0, 807)
             t.free()
+            delete t
         }
         case "Tree<int,pointer>": {
-            Tree<int, pointer> t = new unique Tree<int, pointer>()
+            Tree<int, pointer> t = new Tree<int, pointer>()
             t.put(1, 4096)
             assert.assertEqP(t.get(1), 4096, 808)
             assert.assertNull(t.get(2), 809)
             t.free()
+            delete t
         }
     }
 }

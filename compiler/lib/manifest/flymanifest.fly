@@ -62,10 +62,10 @@ public class FlyManifestReader {
     Pool pool                            // the tree of the manifest read last (basic/Pool.fly)
 
     public FlyManifestReader() {
-        this.issues = new unique List<ManifestIssue>()
-        this.depRegistries = new unique List<string>()
-        this.depNames = new unique List<string>()
-        this.depLocs = new unique List<SourceLocation>()
+        this.issues = new List<ManifestIssue>()
+        this.depRegistries = new List<string>()
+        this.depNames = new List<string>()
+        this.depLocs = new List<SourceLocation>()
         this.defaultRegistryLoc = null
         this.pool = null
     }
@@ -74,6 +74,10 @@ public class FlyManifestReader {
     // (fly-lang/fly#238).
     public void free() {
         this.dropLast()
+        delete this.issues
+        delete this.depRegistries
+        delete this.depNames
+        delete this.depLocs
     }
 
     // dropLast — forget the manifest read last: its issues and its tree.
@@ -108,26 +112,32 @@ public class FlyManifestReader {
         this.depNames.clear()
         this.depLocs.clear()
         this.defaultRegistryLoc = null
-        Parser p = new unique Parser(src)
+        Parser p = new Parser(src)
         ASTModule mod = p.parseModule("Manifest")
         p.takeTree(mod)
         this.pool = mod.getPool()
         if p.isSuccess() == false {
             errOut = 210
-            return new Manifest()
+            Manifest result = new Manifest()
+            delete p
+            return result
         }
         ASTClass mc = this.findManifestClass(mod)
         if mc == null {
             errOut = 211
-            return new Manifest()
+            Manifest result = new Manifest()
+            delete p
+            return result
         }
         Manifest m = new Manifest()
         this.readManifestClass(mc, m)
         if this.issues.size() > 0 {
             errOut = 212
+            delete p
             return m
         }
         errOut = 0
+        delete p
         return m
     }
 
@@ -198,7 +208,7 @@ public class FlyManifestReader {
 
     void readManifestClass(const ASTClass c, const Manifest m) {
         List<ASTNode> members = c.getNodes()
-        List<string> written = new unique List<string>()
+        List<string> written = new List<string>()
         int i = 0
         while i < members.size() {
             ASTVar v = members.get(i).asVar()
@@ -212,6 +222,7 @@ public class FlyManifestReader {
             i = i + 1
         }
         this.checkRegistries(m)
+        delete written
     }
 
     // checkRegistries — once every field is read (they come in any order): the
@@ -327,7 +338,7 @@ public class FlyManifestReader {
             this.issue(e.getLoc(), "registries are a list, '{ { name = ..., url = ... }, ... }'")
             return
         }
-        List<string> seenNames = new unique List<string>()
+        List<string> seenNames = new List<string>()
         List<ASTExpr> vals = arr.getValues()
         int i = 0
         while i < vals.size() {
@@ -349,6 +360,7 @@ public class FlyManifestReader {
             }
             i = i + 1
         }
+        delete seenNames
     }
 
     // registryFieldsOk — the fields of a registry are `name` and `url`, strings,
@@ -358,7 +370,7 @@ public class FlyManifestReader {
         List<string> names = sv.getNames()
         List<ASTExpr> exprs = sv.getExprs()
         List<SourceLocation> locs = sv.getNameLocs()
-        List<string> written = new unique List<string>()
+        List<string> written = new List<string>()
         int i = 0
         while i < names.size() {
             string fn = names.get(i)
@@ -374,6 +386,7 @@ public class FlyManifestReader {
             }
             i = i + 1
         }
+        delete written
         return ok
     }
 
@@ -523,7 +536,7 @@ public class FlyManifestReader {
             this.issue(e.getLoc(), "dependencies are a list, '{ new Dependency(name, version), ... }'")
             return
         }
-        List<string> names = new unique List<string>()
+        List<string> names = new List<string>()
         List<ASTExpr> vals = arr.getValues()
         int i = 0
         while i < vals.size() {
@@ -608,6 +621,7 @@ public class FlyManifestReader {
             }
             i = i + 1
         }
+        delete names
     }
 
     // noteRegistryDep — remember a dependency that comes from a registry, for
@@ -629,7 +643,7 @@ public class FlyManifestReader {
             this.issue(e.getLoc(), "targets are a list, '{ { name = ..., ... }, ... }'")
             return
         }
-        List<string> names = new unique List<string>()
+        List<string> names = new List<string>()
         List<ASTExpr> vals = arr.getValues()
         int i = 0
         while i < vals.size() {
@@ -675,6 +689,7 @@ public class FlyManifestReader {
             }
             i = i + 1
         }
+        delete names
     }
 
     // targetField — the kind of a field of fly.meta.Target: 1 = string, 2 = list of
@@ -726,7 +741,7 @@ public class FlyManifestReader {
         List<string> names = sv.getNames()
         List<ASTExpr> exprs = sv.getExprs()
         List<SourceLocation> locs = sv.getNameLocs()
-        List<string> written = new unique List<string>()
+        List<string> written = new List<string>()
         int i = 0
         while i < names.size() {
             string fn = names.get(i)
@@ -758,6 +773,7 @@ public class FlyManifestReader {
             }
             i = i + 1
         }
+        delete written
         return ok
     }
 
@@ -818,7 +834,7 @@ public class FlyManifestReader {
         List<string> names = sv.getNames()
         List<ASTExpr> exprs = sv.getExprs()
         List<SourceLocation> locs = sv.getNameLocs()
-        List<string> written = new unique List<string>()
+        List<string> written = new List<string>()
         int i = 0
         while i < names.size() {
             string fn = names.get(i)
@@ -843,6 +859,7 @@ public class FlyManifestReader {
             }
             i = i + 1
         }
+        delete written
         return ok
     }
 
@@ -856,7 +873,7 @@ public class FlyManifestReader {
             this.issue(e.getLoc(), "profiles are a list, '{ { name = ..., ... }, ... }'")
             return
         }
-        List<string> names = new unique List<string>()
+        List<string> names = new List<string>()
         List<ASTExpr> vals = arr.getValues()
         int i = 0
         while i < vals.size() {
@@ -901,6 +918,7 @@ public class FlyManifestReader {
             }
             i = i + 1
         }
+        delete names
     }
 
     // fieldExpr — the value of field `name` in a struct literal, null if absent.

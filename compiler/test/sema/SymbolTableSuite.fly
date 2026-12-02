@@ -23,6 +23,7 @@ suite SymbolTableSuite {
 
             Symbol fn = new Symbol("f", SymbolKind.FUNCTION, r)
             assert.assertTrue(fn.isVarKind() == false, 5)
+            delete casePool
         }
     }
 
@@ -38,6 +39,7 @@ suite SymbolTableSuite {
             assert.assertEqI((int)found.size(), 1, 12)
             List<Symbol> miss = t.lookup("nope")
             assert.assertTrue(miss == null, 13)
+            delete casePool
         }
         case "duplicate non-function rejected; functions append": {
             Pool casePool = openPool()
@@ -54,6 +56,7 @@ suite SymbolTableSuite {
             assert.assertTrue(f2, 17)
             List<Symbol> fs = t.lookup("f")
             assert.assertEqI((int)fs.size(), 2, 18)
+            delete casePool
         }
     }
 
@@ -73,6 +76,7 @@ suite SymbolTableSuite {
             assert.assertEqI((int)up.size(), 1, 23)
             List<SymbolTable> kids = root.getChildren()
             assert.assertEqI((int)kids.size(), 1, 24)
+            delete casePool
         }
     }
 
@@ -90,6 +94,7 @@ suite SymbolTableSuite {
             assert.assertTrue(cls != null, 30)
             List<Symbol> fn = child.lookupTypeInParents("g")
             assert.assertTrue(fn == null, 31)
+            delete casePool
         }
     }
 }

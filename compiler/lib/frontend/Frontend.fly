@@ -56,9 +56,9 @@ public class Frontend {
     public Frontend(const CompilerInstance ci) {
         this.ci = ci
         this.suiteEntry = false
-        this.defaultNsKeys = new unique List<string>()
+        this.defaultNsKeys = new List<string>()
         this.walkFailed = false
-        this.pools = new unique List<Pool>()
+        this.pools = new List<Pool>()
         this.printer = null
         this.target = null
         this.chain = null
@@ -153,7 +153,8 @@ public class Frontend {
     public int execute(const string objPath, const bool noOutput) {
         FrontendOptions wfo = this.ci.getFrontendOptions()
         if str.isEmpty(wfo.getLogFile()) == false {
-            this.logger = new unique LogDiagnosticPrinter()
+            delete this.logger
+            this.logger = new LogDiagnosticPrinter()
         }
         int rc = this.executeImpl(objPath, noOutput)
         this.releasePools()
@@ -176,6 +177,11 @@ public class Frontend {
         if this.entryDefs != null {
             delete this.entryDefs
         }
+        delete this.logger
+        delete this.defaultNsKeys
+        delete this.pools
+        delete this.printer
+        delete this.chain
     }
 
     // keepPool — the pool of a module this compile parsed (basic/Pool.fly): it goes
@@ -258,19 +264,22 @@ public class Frontend {
         // several source files into one object; a plain compile has a single input. When
         // no input-file list is set (in-process callers), fall back to the CI's one buffer.
         this.trace("parsing")
-        List<ASTModule> entryMods = new unique List<ASTModule>()
+        List<ASTModule> entryMods = new List<ASTModule>()
         int inCount = fo.inputCount()
         if inCount <= 0 {
-            Parser p = new unique Parser(src)
+            Parser p = new Parser(src)
             ASTModule m = p.parseModule(name)
             p.takeTree(m)
             this.keepPool(m)
             if p.isSuccess() == false {
                 this.printDiags(p.getSink())
+                delete p
+                delete entryMods
                 return 1
             }
             entryMods.add(m)
             this.statInputFiles = this.statInputFiles + 1
+            delete p
         } else {
             int ei = 0
             while ei < inCount {
@@ -278,38 +287,44 @@ public class Frontend {
                 string isrc = fs.readStr(ipath)
                 if str.isEmpty(isrc) {
                     io.printErrLn(str.concat("error: cannot read input file: ", ipath))
+                    delete entryMods
                     return 1
                 }
-                Parser pk = new unique Parser(isrc)
+                Parser pk = new Parser(isrc)
                 ASTModule mk = pk.parseModule(ipath)
                 pk.takeTree(mk)
                 this.keepPool(mk)
                 if pk.isSuccess() == false {
                     this.printDiags(pk.getSink())
+                    delete pk
+                    delete entryMods
                     return 1
                 }
                 entryMods.add(mk)
                 this.statInputFiles = this.statInputFiles + 1
                 ei = ei + 1
+                delete pk
             }
         }
 
         // 2) resolve — route Sema diagnostics through a TextDiagnosticPrinter so real
         // errors render carets (the CI's SourceManager supplies the source line).
         this.trace("resolving")
-        DiagnosticOptions opts = new unique DiagnosticOptions()
+        DiagnosticOptions opts = new DiagnosticOptions()
         opts.setIgnoreWarnings(fo.getNoWarnings())
         opts.setWarningsAsErrors(fo.getWarningsAsErrors())
         opts.setDisabledWarnings(fo.getDisabledWarnings())
-        this.printer = new unique TextDiagnosticPrinter()
+        delete this.printer
+        this.printer = new TextDiagnosticPrinter()
         // --log-file: chain the stderr printer with the log collector so every
         // Sema diagnostic reaches both.
         DiagnosticConsumer consumer = this.printer
         if this.logger != null {
-            this.chain = new unique ChainedDiagnosticConsumer(this.printer, this.logger)
+            delete this.chain
+            this.chain = new ChainedDiagnosticConsumer(this.printer, this.logger)
             consumer = this.chain
         }
-        DiagnosticsEngine diags = new unique DiagnosticsEngine(opts, consumer, sm)
+        DiagnosticsEngine diags = new DiagnosticsEngine(opts, consumer, sm)
         // Preload stdlib/package headers (.fly.h) so `import fly.os.io` etc. resolve
         // against the declarations in <exe>/../lib (auto-discovered into stdLibDir) and
         // any -L dir. Headers are added BEFORE the entry module; their namespaces get
@@ -321,7 +336,7 @@ public class Frontend {
         // in the lib dir must NOT be loaded: the source is the definition, and a header
         // declaring the same functions would collide (LLVM renames the definition to a
         // `.N` symbol, leaving the bare name undefined → unlinkable archive).
-        List<string> entryNs = new unique List<string>()
+        List<string> entryNs = new List<string>()
         int ens = 0
         while ens < entryMods.size() {
             ASTNameSpace ns0 = entryMods.get(ens).getNameSpace()
@@ -332,7 +347,7 @@ public class Frontend {
         }
 
         this.entryDefs = this.topLevelNames(entryMods)
-        List<ASTModule> mods = new unique List<ASTModule>()
+        List<ASTModule> mods = new List<ASTModule>()
         this.loadLibHeaders(fo, mods, entryNs)
         int emi = 0
         while emi < entryMods.size() {
@@ -346,11 +361,22 @@ public class Frontend {
         // imports are all served by lib headers (std-only) never scan.
         bool depsOk = this.resolveSourceDeps(fo, mods)
         if depsOk == false {
+            delete mods
+            delete entryNs
+            delete diags
+            delete opts
+            delete entryMods
             return 1
         }
-        SemaContext ctx = new unique SemaContext(diags)
+        SemaContext ctx = new SemaContext(diags)
         List<SemaModule> _resModules = ctx.Resolve(mods, fo.getTestMode())
         if diags.hasErrorOccurred() {
+            delete ctx
+            delete mods
+            delete entryNs
+            delete diags
+            delete opts
+            delete entryMods
             return 1
         }
         Registry reg = ctx.getReg()
@@ -368,6 +394,12 @@ public class Frontend {
                 if this.checkTestFilter(reg, cgo0.getSuiteName(), tf0) == false {
                     io.printErrLn(str.concat(str.concat("error: --test filter '", tf0),
                             "' matches no test method in the selected suites"))
+                    delete ctx
+                    delete mods
+                    delete entryNs
+                    delete diags
+                    delete opts
+                    delete entryMods
                     return 1
                 }
             }
@@ -377,24 +409,33 @@ public class Frontend {
         // resolution has run (return/field/param types are known). HeaderGen writes
         // them; the archive is built by the ci script over the object.
         if fo.getCreateHeader() {
-            List<string> hpaths = new unique List<string>()
+            List<string> hpaths = new List<string>()
             if this.headerPaths(entryMods, fo.getOutDir(), hpaths) == false {
+                delete hpaths
+                delete ctx
+                delete mods
+                delete entryNs
+                delete diags
+                delete opts
+                delete entryMods
                 return 1
             }
             // the non-public types the headers name, over the whole library: a
             // header declares the ones its file holds (fly-lang/fly#295)
-            List<string> needed = new unique List<string>()
+            List<string> needed = new List<string>()
             HeaderGen.neededTypes(entryMods, needed)
             int hgi = 0
             while hgi < entryMods.size() {
                 HeaderGen.generateAt(entryMods.get(hgi), hpaths.get(hgi), diags, needed)
                 hgi = hgi + 1
             }
+            delete needed
+            delete hpaths
         }
 
         // 3) codegen + verify
         this.trace("generating code")
-        CodeGenModule cgm = new unique CodeGenModule(name)
+        CodeGenModule cgm = new CodeGenModule(name)
         cgm.setCodeGenOpts(this.ci.getCodeGenOptions())
         cgm.configureTarget(ti)
         cgm.generate(reg)
@@ -407,6 +448,13 @@ public class Frontend {
             // under the bootstrap — the trace() arg pattern is safe)
             bool ok2 = false
             io.printErrLn(cgm.verifyMsg(ok2))
+            delete cgm
+            delete ctx
+            delete mods
+            delete entryNs
+            delete diags
+            delete opts
+            delete entryMods
             return 1
         }
 
@@ -414,12 +462,26 @@ public class Frontend {
         // as the output artifact; otherwise emit directly to FrontendOptions.output.
         if noOutput {
             this.outputFile = ""
+            delete cgm
+            delete ctx
+            delete mods
+            delete entryNs
+            delete diags
+            delete opts
+            delete entryMods
             return 0
         }
         // optimize (-O1..-O3) once, before the module is written in any form
         string optErr = cgm.optimize(ti)
         if str.isEmpty(optErr) == false {
             io.printErrLn(str.concat("error: optimization failed: ", optErr))
+            delete cgm
+            delete ctx
+            delete mods
+            delete entryNs
+            delete diags
+            delete opts
+            delete entryMods
             return 1
         }
         int action = fo.getBackendAction()
@@ -429,6 +491,13 @@ public class Frontend {
             cgm.emitObjectOrAsm(ti, objPath, 1, eok)     // 1 = object
             if eok == false {
                 io.printErrLn(str.concat(str.concat("error: object emission failed: cannot write '", objPath), "'"))
+                delete cgm
+                delete ctx
+                delete mods
+                delete entryNs
+                delete diags
+                delete opts
+                delete entryMods
                 return 1
             }
             this.outputFile = objPath
@@ -441,6 +510,13 @@ public class Frontend {
                 bool iok = cgm.emitIRChecked(outPath)
                 if iok == false {
                     io.printErrLn(str.concat("error: cannot write LLVM IR to ", outPath))
+                    delete cgm
+                    delete ctx
+                    delete mods
+                    delete entryNs
+                    delete diags
+                    delete opts
+                    delete entryMods
                     return 1
                 }
             } elsif action == 4 {
@@ -448,6 +524,13 @@ public class Frontend {
                 bool bok = cgm.emitBitcodeChecked(outPath)
                 if bok == false {
                     io.printErrLn(str.concat("error: cannot write LLVM bitcode to ", outPath))
+                    delete cgm
+                    delete ctx
+                    delete mods
+                    delete entryNs
+                    delete diags
+                    delete opts
+                    delete entryMods
                     return 1
                 }
             } else {
@@ -460,11 +543,25 @@ public class Frontend {
                 if eok == false {
                     io.printErrLn(str.concat(str.concat("error: object/assembly emission failed: cannot write '", outPath),
                             "'"))
+                    delete cgm
+                    delete ctx
+                    delete mods
+                    delete entryNs
+                    delete diags
+                    delete opts
+                    delete entryMods
                     return 1
                 }
             }
             this.outputFile = outPath
         }
+        delete cgm
+        delete ctx
+        delete mods
+        delete entryNs
+        delete diags
+        delete opts
+        delete entryMods
         return 0
     }
 
@@ -517,7 +614,7 @@ public class Frontend {
     // declaresAny — does header module `hm` declare a function or class named in
     // `names`?
     public bool declaresAny(const ASTModule hm, const List<string> names) {
-        List<ASTModule> one = new unique List<ASTModule>()
+        List<ASTModule> one = new List<ASTModule>()
         one.add(hm)
         List<string> decl = this.topLevelNames(one)
         bool found = false
@@ -527,6 +624,7 @@ public class Frontend {
             i = i + 1
         }
         delete decl
+        delete one
         return found
     }
 
@@ -596,7 +694,7 @@ public class Frontend {
                 if hm == null {
                     string src = fs.readStr(full)
                     if str.isEmpty(src) == false {
-                        Parser hp = new unique Parser(src)
+                        Parser hp = new Parser(src)
                         // The FULL path, not the bare entry name: a module's
                         // name is the identity anything downstream uses to
                         // reopen it. Registered as "str.fly.h" it could not be
@@ -613,6 +711,7 @@ public class Frontend {
                         if hp.isSuccess() {
                             hm = parsed
                         }
+                        delete hp
                     }
                 }
                 if hm != null {
@@ -659,7 +758,8 @@ public class Frontend {
     // suite is never pulled (declaresSuite) - every suite is a build of its own.
     public bool resolveSourceDeps(const FrontendOptions fo, List<ASTModule> mods) {
         this.suiteEntry = fo.getSuiteEntry()
-        this.defaultNsKeys = new unique List<string>()
+        delete this.defaultNsKeys
+        this.defaultNsKeys = new List<string>()
         int dk = 0
         while dk < fo.defaultNsDirCount() {
             this.defaultNsKeys.add(str.concat(this.fileKey(fo.defaultNsDirAt(dk)), "/"))
@@ -671,14 +771,14 @@ public class Frontend {
         }
         // namespace → file map as parallel lists (source trees are small enough
         // that a linear scan beats hauling in a Map here)
-        List<string> mapNs = new unique List<string>()
-        List<string> mapPath = new unique List<string>()
+        List<string> mapNs = new List<string>()
+        List<string> mapPath = new List<string>()
         // files already parsed (entry + pulled), by path (fileKey): never twice.
         // By path, not by base name: `a/p.fly` and `b/p.fly` are two files
         // (fly-lang/fly#266).
-        List<string> known = new unique List<string>()
+        List<string> known = new List<string>()
         // namespaces provided by header modules: never pulled from source
-        List<string> headerNs = new unique List<string>()
+        List<string> headerNs = new List<string>()
         int mi = 0
         while mi < mods.size() {
             ASTModule mm = mods.get(mi)
@@ -698,7 +798,7 @@ public class Frontend {
 
         // BFS: consumed namespaces are remembered so each is pulled exactly once.
         bool scanned = false
-        List<string> doneNs = new unique List<string>()
+        List<string> doneNs = new List<string>()
         int bi = 0
         while bi < mods.size() {
             ASTModule cur = mods.get(bi)
@@ -730,12 +830,22 @@ public class Frontend {
                         scanned = true
                         this.scanSrcDirs(fo, mapNs, mapPath, known)
                         if this.walkFailed {
+                            delete doneNs
+                            delete headerNs
+                            delete known
+                            delete mapPath
+                            delete mapNs
                             return false
                         }
                     }
                     doneNs.add(own)
                     bool ownOk = this.pullNamespace(own, mapNs, mapPath, known, mods)
                     if ownOk == false {
+                        delete doneNs
+                        delete headerNs
+                        delete known
+                        delete mapPath
+                        delete mapNs
                         return false
                     }
                 }
@@ -772,6 +882,11 @@ public class Frontend {
                         scanned = true
                         this.scanSrcDirs(fo, mapNs, mapPath, known)
                         if this.walkFailed {
+                            delete doneNs
+                            delete headerNs
+                            delete known
+                            delete mapPath
+                            delete mapNs
                             return false
                         }
                     }
@@ -800,6 +915,11 @@ public class Frontend {
                         doneNs.add(ns)
                         bool pok = this.pullNamespace(ns, mapNs, mapPath, known, mods)
                         if pok == false {
+                            delete doneNs
+                            delete headerNs
+                            delete known
+                            delete mapPath
+                            delete mapNs
                             return false
                         }
                     }
@@ -821,6 +941,11 @@ public class Frontend {
                                         doneNs.add(cns)
                                         bool pok2 = this.pullNamespace(cns, mapNs, mapPath, known, mods)
                                         if pok2 == false {
+                                            delete doneNs
+                                            delete headerNs
+                                            delete known
+                                            delete mapPath
+                                            delete mapNs
                                             return false
                                         }
                                     }
@@ -834,6 +959,11 @@ public class Frontend {
             }
             bi = bi + 1
         }
+        delete doneNs
+        delete headerNs
+        delete known
+        delete mapPath
+        delete mapNs
         return true
     }
 
@@ -881,7 +1011,7 @@ public class Frontend {
                             io.printErrLn(str.concat("error: cannot read input file: ", p))
                             return false
                         }
-                        Parser dp = new unique Parser(src)
+                        Parser dp = new Parser(src)
                         dm = dp.parseModule(p)
                         dp.takeTree(dm)
                         if dp.isSuccess() && this.modCache != null {
@@ -891,8 +1021,10 @@ public class Frontend {
                         }
                         if dp.isSuccess() == false {
                             this.printDiags(dp.getSink())
+                            delete dp
                             return false
                         }
+                        delete dp
                     }
                     // a suite built on its own never reads another suite's file
                     bool take = true
@@ -1141,7 +1273,7 @@ public class Frontend {
     // header keeps `<name>.fly.h`. Two that still meet (one namespace, or none)
     // are an error: false, after the message.
     public bool headerPaths(const List<ASTModule> mods, const string outDir, List<string> res) {
-        List<string> plain = new unique List<string>()
+        List<string> plain = new List<string>()
         int i = 0
         while i < mods.size() {
             string stem = HeaderGen.stripFlySuffix(mods.get(i).getName())
@@ -1174,12 +1306,14 @@ public class Frontend {
                     string msg2 = str.concat(msg, str.concat(" and ", mods.get(k).getName()))
                     string msg3 = str.concat(msg2, str.concat(" would both write ", res.get(i)))
                     io.printErrLn(str.concat(msg3, ": give them different namespaces or file names"))
+                    delete plain
                     return false
                 }
                 k = k + 1
             }
             i = i + 1
         }
+        delete plain
         return true
     }
 

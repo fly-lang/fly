@@ -148,7 +148,7 @@ public class ResolverClass {
             return
         }
 
-        List<string> required = new unique List<string>()
+        List<string> required = new List<string>()
         List<SemaClassType> bases = cls.getBaseClasses()
         int i = 0
         while i < bases.size() {
@@ -168,6 +168,7 @@ public class ResolverClass {
             }
             j = j + 1
         }
+        delete required
     }
 
     // collectAbstract — gather the names of abstract methods declared anywhere in a
@@ -223,8 +224,8 @@ public class ResolverClass {
     // name from two unrelated interface bases must override it, else the call is
     // ambiguous. Emits err_sema_diamond_ambiguous per unresolved conflict.
     public static void checkDiamond(const Resolver r, const SemaClassType cls) {
-        List<string> dnames = new unique List<string>()
-        List<string> dsrcs = new unique List<string>()
+        List<string> dnames = new List<string>()
+        List<string> dsrcs = new List<string>()
         List<SemaClassType> bases = cls.getBaseClasses()
         int i = 0
         while i < bases.size() {
@@ -238,7 +239,7 @@ public class ResolverClass {
         ASTClass ac = cls.getAST()
         SourceLocation loc = ac.getLoc()
         string cn = cls.getName()
-        List<string> reported = new unique List<string>()
+        List<string> reported = new List<string>()
         int j = 0
         while j < dnames.size() {
             string name = dnames.get(j)
@@ -253,6 +254,9 @@ public class ResolverClass {
             }
             j = j + 1
         }
+        delete reported
+        delete dsrcs
+        delete dnames
     }
 
     // collectInterfaceDefaults — gather (default-method-name, declaring-interface-name)
@@ -287,7 +291,7 @@ public class ResolverClass {
     // distinctSourceCount — number of distinct declaring-interface names providing a
     // default method named `name`.
     public static int distinctSourceCount(const List<string> dnames, const List<string> dsrcs, const string name) {
-        List<string> seen = new unique List<string>()
+        List<string> seen = new List<string>()
         int i = 0
         while i < dnames.size() {
             string nm = dnames.get(i)
@@ -299,7 +303,9 @@ public class ResolverClass {
             }
             i = i + 1
         }
-        return (int)seen.size()
+        int result = (int)seen.size()
+        delete seen
+        return result
     }
 
     // hasOwnMethod — cls declares its own (non-ctor) method named `name`, resolving a
@@ -365,7 +371,7 @@ public class ResolverClass {
     }
 
     // noteFieldSpec — a field whose type is a CLASS specialization: the owner's
-    // code (drop of an owning field, free()) may call into it, so the field's
+    // code (its free(), the teardown's mark of its fields) may call into it, so the field's
     // specialization is used whenever the owner is — now, or at the owner's own
     // first use when the owner is an unused specialization itself.
     public static void noteFieldSpec(const SemaClassType cls, const SemaType t) {
@@ -580,35 +586,6 @@ public class ResolverClass {
         ResolverClass.checkMemberPlacement(r, cls, node.getModifiers())
         cls.addAttribute(attr)
         ResolverClass.noteFieldSpec(cls, t)
-        // An OWNING field (the parser saw `this.f = new unique ...` or an owner
-        // stored into it): deleted with the object, borrowed by every read.
-        ASTClass cast = cls.getAST()
-        if cast != null {
-            List<string> owners = cast.getOwnerFields()
-            int oi = 0
-            while oi < owners.size() {
-                if str.equals(owners.get(oi), node.getName()) {
-                    attr.setUniqueOwner(true)
-                }
-                oi = oi + 1
-            }
-            List<string> holders = cast.getSharedFields()
-            int hi = 0
-            while hi < holders.size() {
-                if str.equals(holders.get(hi), node.getName()) {
-                    attr.setSharedHolder(true)
-                }
-                hi = hi + 1
-            }
-            List<string> weaks = cast.getWeakFields()
-            int wi = 0
-            while wi < weaks.size() {
-                if str.equals(weaks.get(wi), node.getName()) {
-                    attr.setWeakRef(true)
-                }
-                wi = wi + 1
-            }
-        }
 
         // The initializer is resolved by resolveInit: at once for a class resolved
         // on its first use, otherwise once every class has its members.

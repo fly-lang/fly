@@ -31,7 +31,7 @@ public class LockedPackage : Pooled {
         this.rev = ""
         this.tag = ""
         this.checksum = ""
-        this.deps = new unique List<string>()
+        this.deps = new List<string>()
     }
     public string getName() {
         return this.name
@@ -78,6 +78,11 @@ public class LockedPackage : Pooled {
     public string depAt(const int i) {
         return this.deps.get(i)
     }
+
+    // free — the objects this one owns go with it.
+    public void free() {
+        delete this.deps
+    }
 }
 
 public class Lockfile : Pooled {
@@ -91,7 +96,7 @@ public class Lockfile : Pooled {
         this.formatVersion = 1
         this.flyVersion = ""
         this.tomlChecksum = ""
-        this.packages = new unique List<LockedPackage>()
+        this.packages = new List<LockedPackage>()
     }
 
     public int getFormatVersion() {
@@ -168,7 +173,7 @@ public class Lockfile : Pooled {
 
     // pkgNew — new LockedPackage(name, version, source, rev, tag, checksum, dep...).
     public string pkgNew(const LockedPackage p, const string q) {
-        List<string> args = new unique List<string>()
+        List<string> args = new List<string>()
         args.add(p.getName())
         args.add(p.getVersion())
         args.add(p.getSource())
@@ -189,7 +194,9 @@ public class Lockfile : Pooled {
             s = str.concat(s, str.concat(q, str.concat(args.get(i), q)))
             i = i + 1
         }
-        return str.concat(s, ")")
+        string result = str.concat(s, ")")
+        delete args
+        return result
     }
 
     // kv — `<prefix>"<value>"<nl>`
@@ -202,6 +209,11 @@ public class Lockfile : Pooled {
     public void write(const string path) {
         fs.writeStr(path, this.serialize(), 420)
     }
+
+    // free — the objects this one owns go with it.
+    public void free() {
+        delete this.packages
+    }
 }
 
 // FlyLockReader — parse a Lock.fly (a class extending fly.meta.Lockfile) with the
@@ -212,20 +224,25 @@ public class FlyLockReader {
     public FlyLockReader() { }
 
     public Lockfile read(const string src, int errOut) {
-        Parser p = new unique Parser(src)
+        Parser p = new Parser(src)
         ASTModule mod = p.parseModule("Lock")
         if p.isSuccess() == false {
             errOut = 210
-            return new Lockfile()
+            Lockfile result = new Lockfile()
+            delete p
+            return result
         }
         ASTClass lc = this.findLockClass(mod)
         if lc == null {
             errOut = 211
-            return new Lockfile()
+            Lockfile result = new Lockfile()
+            delete p
+            return result
         }
         Lockfile lf = new Lockfile()
         this.readLockClass(lc, lf)
         errOut = 0
+        delete p
         return lf
     }
 
@@ -346,8 +363,9 @@ public Lockfile readLock(const string path, int errOut) {
     }
     string src = fs.readStr(path)
     int e = 0
-    FlyLockReader r = new unique FlyLockReader()
+    FlyLockReader r = new FlyLockReader()
     Lockfile parsed = r.read(src, e)
     errOut = 0
+    delete r
     return parsed
 }

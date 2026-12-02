@@ -11,10 +11,7 @@ import fly.compiler.ast.ASTVisitor
 
 public enum ASTCallKind {
     CALL_DIRECT,
-    CALL_NEW,
-    CALL_NEW_UNIQUE,
-    CALL_NEW_SHARED,
-    CALL_NEW_WEAK
+    CALL_NEW
 }
 
 public class ASTCall : ASTExpr {
@@ -34,10 +31,10 @@ public class ASTCall : ASTExpr {
         super(loc, ASTExprKind.EXPR_CALL)
         this.name = name
         this.callKind = callKind
-        this.args = new unique List<ASTArg>()
-        this.typeArgs = new unique List<ASTType>()
+        this.args = new List<ASTArg>()
+        this.typeArgs = new List<ASTType>()
         this.multiRecvCount = 0
-        this.qualifier = new unique List<ASTName>()
+        this.qualifier = new List<ASTName>()
     }
 
     public string getName() {
@@ -76,5 +73,12 @@ public class ASTCall : ASTExpr {
 
     public void accept(const ASTVisitor v) {
         v.visit(this)
+    }
+
+    // free — the objects this one owns go with it.
+    public void free() {
+        delete this.args
+        delete this.typeArgs
+        delete this.qualifier
     }
 }

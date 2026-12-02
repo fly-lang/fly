@@ -3,7 +3,8 @@ import fly.str
 
 // A `fail` written directly in a suite `case` goes to the end of the case, like
 // a failing call (fly-lang/fly#263): the case is reported on its own line, the
-// scopes the failure leaves release their locals, and the later cases of the
+// scopes the failure leaves release their strings and arrays (its objects are
+// the program's, fly-lang/fly#321), and the later cases of the
 // method run. Up to 0.15.x it returned from the test method: reported as
 // `body ... FAIL`, the rest of the method skipped. (An index out of range takes
 // the same exit; its message names the source by path, so it is not in here.)
@@ -36,10 +37,12 @@ suite CaseFailSuite {
         case "the case after it runs": {
             assert.assertEqI(CaseFailTally.freed, 0, 1)
         }
-        case "a fail in a nested scope releases the owners": {
-            CaseFailRes a = new unique CaseFailRes("a")
+        case "a fail in a nested scope": {
+            CaseFailRes a = new CaseFailRes("a")
             if true {
-                CaseFailRes b = new unique CaseFailRes("b")
+                CaseFailRes b = new CaseFailRes("b")
+                delete b
+                delete a
                 fail 51, "nested"
             }
         }
@@ -50,7 +53,7 @@ suite CaseFailSuite {
             bool caught = error
             assert.assertTrue(caught, 2)
         }
-        case "the failed cases released their locals": {
+        case "the failed cases deleted their objects": {
             assert.assertEqI(CaseFailTally.freed, 2, 3)
             assert.assertStr(CaseFailTally.order, "ba", 4)
         }

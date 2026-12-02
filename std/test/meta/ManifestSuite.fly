@@ -49,7 +49,7 @@ suite ManifestSuite {
     // ── the leaf record classes ──────────────────────────────────────────────
     void leafTest() {
         case "Dependency covers all three source kinds": {
-            Dependency reg = new unique Dependency()
+            Dependency reg = new Dependency()
             reg.name = "serde"
             reg.version = "^1.2.0"
             reg.registry = "crates"
@@ -59,7 +59,7 @@ suite ManifestSuite {
             assert.assertEmpty(reg.git, 104)             // unset fields stay empty
             assert.assertEmpty(reg.path, 105)
 
-            Dependency git = new unique Dependency()
+            Dependency git = new Dependency()
             git.name = "flyjson"
             git.git = "https://example.invalid/flyjson.git"
             git.tag = "v0.3.1"
@@ -68,14 +68,17 @@ suite ManifestSuite {
             assert.assertEmpty(git.branch, 108)
             assert.assertEmpty(git.rev, 109)
 
-            Dependency local = new unique Dependency()
+            Dependency local = new Dependency()
             local.name = "sibling"
             local.path = "../sibling"
             assert.assertStr(local.path, "../sibling", 110)
             assert.assertEmpty(local.version, 111)
+            delete local
+            delete git
+            delete reg
         }
         case "Target distinguishes a binary from a library": {
-            Target bin = new unique Target()
+            Target bin = new Target()
             bin.name = "fly"
             bin.path = "src/main.fly"
             bin.lib = ""                                 // "" == executable
@@ -83,14 +86,16 @@ suite ManifestSuite {
             assert.assertStr(bin.path, "src/main.fly", 113)
             assert.assertEmpty(bin.lib, 114)
 
-            Target lib = new unique Target()
+            Target lib = new Target()
             lib.name = "flycore"
             lib.path = "src/lib.fly"
             lib.lib = "static"
             assert.assertStr(lib.lib, "static", 115)
+            delete lib
+            delete bin
         }
         case "Profile mixes an int with several bools": {
-            Profile p = new unique Profile()
+            Profile p = new Profile()
             p.name = "release"
             p.optLevel = 3
             p.debugInfo = false
@@ -103,44 +108,50 @@ suite ManifestSuite {
             assert.assertFalse(p.assertions, 119)
             assert.assertTrue(p.lto, 120)
             assert.assertTrue(p.strip, 121)
+            delete p
         }
         case "a defaulted Profile": {
-            Profile p = new unique Profile()
+            Profile p = new Profile()
             assert.assertEmpty(p.name, 122)
             assert.assertEqI(p.optLevel, 0, 123)
             assert.assertFalse(p.debugInfo, 124)
             assert.assertFalse(p.lto, 125)
+            delete p
         }
         case "fields are writable more than once": {
-            Target t = new unique Target()
+            Target t = new Target()
             t.name = "first"
             t.name = "second"
             assert.assertStr(t.name, "second", 132)
             assert.assertStrNe(t.name, "first", 133)
+            delete t
         }
         case "two records are independent": {
-            Dependency a = new unique Dependency()
-            Dependency b = new unique Dependency()
+            Dependency a = new Dependency()
+            Dependency b = new Dependency()
             a.name = "one"
             b.name = "two"
             assert.assertStr(a.name, "one", 134)
             assert.assertStr(b.name, "two", 135)
+            delete b
+            delete a
         }
     }
 
     // ── array-typed fields ───────────────────────────────────────────────────
     void arrayTest() {
         case "a string[] field takes an array literal and iterates in order": {
-            Target w = new unique Target()
+            Target w = new Target()
             w.srcDirs = {"core", "cli", "tests"}
             assert.assertStr(joinAll(w.srcDirs), "core|cli|tests|", 201)
+            delete w
         }
         case "an empty string[] iterates zero times": {
             // An empty literal needs an annotated target to infer its element
             // type, so it goes through a declared local rather than straight into
             // the field.
             string[] none = {}
-            Target w = new unique Target()
+            Target w = new Target()
             w.srcDirs = none
             int n = 0
             for m in w.srcDirs {
@@ -148,17 +159,19 @@ suite ManifestSuite {
             }
             assert.assertEqI(n, 0, 202)
             assert.assertEmpty(joinAll(w.srcDirs), 203)
+            delete w
         }
         case "a single-element string[]": {
-            Target w = new unique Target()
+            Target w = new Target()
             w.srcDirs = {"only"}
             assert.assertStr(joinAll(w.srcDirs), "only|", 204)
+            delete w
         }
         case "an object-array field holds live handles": {
-            Manifest m = new unique Manifest()
-            Target a = new unique Target()
+            Manifest m = new Manifest()
+            Target a = new Target()
             a.name = "fly"
-            Target b = new unique Target()
+            Target b = new Target()
             b.name = "flyp"
             m.targets = {a, b}
             string names = ""
@@ -175,13 +188,16 @@ suite ManifestSuite {
                 after = str.concat(after, "|")
             }
             assert.assertStr(after, "flyc|flyp|", 209)
+            delete b
+            delete a
+            delete m
         }
         case "a Dependency[] field": {
-            Manifest m = new unique Manifest()
-            Dependency d0 = new unique Dependency()
+            Manifest m = new Manifest()
+            Dependency d0 = new Dependency()
             d0.name = "alpha"
             d0.version = "1.0.0"
-            Dependency d1 = new unique Dependency()
+            Dependency d1 = new Dependency()
             d1.name = "beta"
             d1.version = "2.0.0"
             m.dependencies = {d0, d1}
@@ -194,12 +210,15 @@ suite ManifestSuite {
             }
             assert.assertEqI(n, 2, 210)
             assert.assertStr(seen, "alpha@1.0.0|beta@2.0.0|", 211)
+            delete d1
+            delete d0
+            delete m
         }
         case "dependencies and devDependencies are separate slots": {
-            Manifest m = new unique Manifest()
-            Dependency runtime = new unique Dependency()
+            Manifest m = new Manifest()
+            Dependency runtime = new Dependency()
             runtime.name = "runtime-dep"
-            Dependency dev = new unique Dependency()
+            Dependency dev = new Dependency()
             dev.name = "dev-dep"
             m.dependencies = {runtime}
             m.devDependencies = {dev}
@@ -213,13 +232,16 @@ suite ManifestSuite {
             }
             assert.assertStr(a, "runtime-dep", 212)
             assert.assertStr(b, "dev-dep", 213)
+            delete dev
+            delete runtime
+            delete m
         }
         case "a Registry[] field": {
-            Manifest m = new unique Manifest()
-            Registry central = new unique Registry()
+            Manifest m = new Manifest()
+            Registry central = new Registry()
             central.name = "central"
             central.url = "https://registry.invalid"
-            Registry corp = new unique Registry()
+            Registry corp = new Registry()
             corp.name = "corp"
             corp.url = "https://corp.invalid/fly"
             m.registries = {central, corp}
@@ -231,13 +253,16 @@ suite ManifestSuite {
             }
             assert.assertStr(seen, "central=https://registry.invalid|corp=https://corp.invalid/fly|", 216)
             assert.assertStr(m.registry, "central", 217)
+            delete corp
+            delete central
+            delete m
         }
         case "a Profile[] field": {
-            Manifest m = new unique Manifest()
-            Profile dbg = new unique Profile()
+            Manifest m = new Manifest()
+            Profile dbg = new Profile()
             dbg.name = "debug"
             dbg.optLevel = 0
-            Profile rel = new unique Profile()
+            Profile rel = new Profile()
             rel.name = "release"
             rel.optLevel = 3
             m.profiles = {dbg, rel}
@@ -246,13 +271,16 @@ suite ManifestSuite {
                 levels = levels + p.optLevel
             }
             assert.assertEqI(levels, 3, 214)
+            delete rel
+            delete dbg
+            delete m
         }
     }
 
     // ── a fully populated Manifest ───────────────────────────────────────────
     void fullManifestTest() {
         case "every [package] field round-trips": {
-            Manifest m = new unique Manifest()
+            Manifest m = new Manifest()
             m.name = "fly"
             m.version = "0.14.3"
             m.description = "The Fly programming language"
@@ -271,24 +299,25 @@ suite ManifestSuite {
             assert.assertStr(m.repository, "https://github.com/fly-lang/fly", 407)
             assert.assertStr(m.registry, "default", 408)
             assert.assertStr(joinAll(m.authors), "Marco|Contributors|", 409)
+            delete m
         }
         case "a manifest with every sub-section filled in": {
-            Manifest m = new unique Manifest()
+            Manifest m = new Manifest()
             m.name = "demo"
             m.version = "1.0.0"
 
-            Target t = new unique Target()
+            Target t = new Target()
             t.name = "demo"
             t.path = "src/main.fly"
             t.lib = ""
             m.targets = {t}
 
-            Dependency d = new unique Dependency()
+            Dependency d = new Dependency()
             d.name = "flyjson"
             d.version = "^0.3"
             m.dependencies = {d}
 
-            Profile p = new unique Profile()
+            Profile p = new Profile()
             p.name = "debug"
             p.optLevel = 0
             p.debugInfo = true
@@ -313,28 +342,35 @@ suite ManifestSuite {
                 assert.assertTrue(pp.debugInfo, 417)
             }
             assert.assertStr(joinAll(m.linkLibs), "m|pthread|", 419)
+            delete p
+            delete d
+            delete t
+            delete m
         }
         case "an empty manifest has empty strings throughout": {
-            Manifest m = new unique Manifest()
+            Manifest m = new Manifest()
             assert.assertEmpty(m.name, 422)
             assert.assertEmpty(m.version, 423)
             assert.assertEmpty(m.description, 424)
             assert.assertEmpty(m.flyVersion, 425)
+            delete m
         }
         case "two manifests are independent": {
-            Manifest a = new unique Manifest()
-            Manifest b = new unique Manifest()
+            Manifest a = new Manifest()
+            Manifest b = new Manifest()
             a.name = "one"
             b.name = "two"
             assert.assertStr(a.name, "one", 426)
             assert.assertStr(b.name, "two", 427)
+            delete b
+            delete a
         }
     }
 
     // ── the lockfile schema ──────────────────────────────────────────────────
     void lockfileTest() {
         case "LockedPackage fields": {
-            LockedPackage p = new unique LockedPackage()
+            LockedPackage p = new LockedPackage()
             p.name = "flyjson"
             p.version = "0.3.1"
             p.source = "registry+default"
@@ -349,23 +385,25 @@ suite ManifestSuite {
             assert.assertStr(p.tag, "v0.3.1", 505)
             assert.assertStr(p.checksum, "sha256-deadbeef", 506)
             assert.assertStr(joinAll(p.dependencies), "alpha 1.0.0|beta 2.0.0|", 507)
+            delete p
         }
         case "a git-sourced LockedPackage": {
-            LockedPackage p = new unique LockedPackage()
+            LockedPackage p = new LockedPackage()
             p.name = "sibling"
             p.source = "git+https://example.invalid/sibling.git"
             p.rev = "0123456789abcdef"
             assert.assertTrue(str.startsWith(p.source, "git+"), 508)
             assert.assertEmpty(p.tag, 509)
+            delete p
         }
         case "a Lockfile holding several packages": {
-            Lockfile lf = new unique Lockfile()
+            Lockfile lf = new Lockfile()
             lf.flyVersion = "0.14.3"
             lf.checksum = "sha256-manifest"
-            LockedPackage a = new unique LockedPackage()
+            LockedPackage a = new LockedPackage()
             a.name = "alpha"
             a.version = "1.0.0"
-            LockedPackage b = new unique LockedPackage()
+            LockedPackage b = new LockedPackage()
             b.name = "beta"
             b.version = "2.0.0"
             lf.packages = {a, b}
@@ -380,11 +418,15 @@ suite ManifestSuite {
             }
             assert.assertEqI(n, 2, 512)
             assert.assertStr(seen, "alpha@1.0.0|beta@2.0.0|", 513)
+            delete b
+            delete a
+            delete lf
         }
         case "an empty Lockfile": {
-            Lockfile lf = new unique Lockfile()
+            Lockfile lf = new Lockfile()
             assert.assertEmpty(lf.flyVersion, 514)
             assert.assertEmpty(lf.checksum, 515)
+            delete lf
         }
     }
 }

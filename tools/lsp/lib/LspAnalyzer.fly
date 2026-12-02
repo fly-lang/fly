@@ -112,8 +112,13 @@ public class LspSignature {
     public LspSignature() {
         this.ok = false
         this.label = ""
-        this.params = new unique List<string>()
+        this.params = new List<string>()
         this.active = 0
+    }
+
+    // free — the objects this one owns go with it.
+    public void free() {
+        delete this.params
     }
 }
 
@@ -124,7 +129,7 @@ public class LspDiagnosticConsumer : DiagnosticConsumer {
 
     public LspDiagnosticConsumer() {
         super()
-        this.diags = new unique List<LspDiag>()
+        this.diags = new List<LspDiag>()
     }
 
     public void handleDiagnostic(const Diagnostic diag) {
@@ -141,6 +146,11 @@ public class LspDiagnosticConsumer : DiagnosticConsumer {
 
     public List<LspDiag> getDiags() {
         return this.diags
+    }
+
+    // free — the objects this one owns go with it.
+    public void free() {
+        delete this.diags
     }
 }
 
@@ -301,15 +311,18 @@ public class LspAnalyzer {
         this.navSema = null
         this.navReg = null
         this.navRun = null
-        this.smFiles = new unique List<string>()
-        this.smCache = new unique List<SourceManager>()
-        this.modCache = new unique ASTModuleCache()
+        this.smFiles = new List<string>()
+        this.smCache = new List<SourceManager>()
+        this.modCache = new ASTModuleCache()
     }
 
     // free — the last analysis before the cache: it refers to the cached trees.
     public void free() {
         this.dropNav()
         this.dropSmCache()
+        delete this.smFiles
+        delete this.smCache
+        delete this.modCache
     }
 
     // dropNav — delete the analysis the navigation reads; nothing to navigate.
@@ -446,25 +459,26 @@ public class LspAnalyzer {
     // that names no target, or that does not parse, says nothing about where the
     // sources are: the project directory itself is the answer.
     public List<string> targetDirs(const string proj, const string file) {
-        List<string> dirs = new unique List<string>()
+        List<string> dirs = new List<string>()
         string mf = this.manifestIn(proj)
         if str.isEmpty(mf) {
             dirs.add(proj)
             return dirs
         }
         int e = 0
-        FlyManifestReader r = new unique FlyManifestReader()
+        FlyManifestReader r = new FlyManifestReader()
         Manifest m = r.read(fs.readStr(mf), e)
         if e != 0 || m.targetCount() == 0 {
             dirs.add(proj)
             delete m
+            delete r
             return dirs
         }
         bool found = false
         int ti = 0
         while found == false && ti < m.targetCount() {
             Target t = m.targetAt(ti)
-            List<string> cand = new unique List<string>()
+            List<string> cand = new List<string>()
             List<string> sd = t.getSrcDirs()
             int si = 0
             while si < sd.size() {
@@ -498,8 +512,10 @@ public class LspAnalyzer {
                 }
             }
             ti = ti + 1
+            delete cand
         }
         delete m
+        delete r
         return dirs
     }
 
@@ -607,9 +623,12 @@ public class LspAnalyzer {
         }
         List<string> td = this.targetDirs(proj, file)
         if td.size() > 0 {
+            delete td
             return proj
         }
-        return this.programDir(proj, file)
+        string result = this.programDir(proj, file)
+        delete td
+        return result
     }
 
     // declaresSuite — does the module declare a `suite` at top level?
@@ -676,13 +695,13 @@ public class LspAnalyzer {
     // tools of Fly link the compiler's front end - has every name of that
     // library unknown. No manifest, or one that does not parse: none.
     public List<string> projectLibDirs(const string root) {
-        List<string> dirs = new unique List<string>()
+        List<string> dirs = new List<string>()
         string mf = this.manifestIn(root)
         if str.isEmpty(mf) {
             return dirs
         }
         int e = 0
-        FlyManifestReader r = new unique FlyManifestReader()
+        FlyManifestReader r = new FlyManifestReader()
         Manifest m = r.read(fs.readStr(mf), e)
         if e == 0 {
             int ti = 0
@@ -712,6 +731,7 @@ public class LspAnalyzer {
             }
         }
         delete m
+        delete r
         return dirs
     }
 
@@ -738,7 +758,7 @@ public class LspAnalyzer {
     // list means the file is clean. A file that cannot be read yields one error
     // diagnostic at 1:1 rather than an empty (i.e. "all good") answer.
     public List<LspDiag> compileFile(const string file) {
-        List<LspDiag> result = new unique List<LspDiag>()
+        List<LspDiag> result = new List<LspDiag>()
         string src = fs.readStr(file)
         if str.isEmpty(src) {
             result.add(new LspDiag(1, 1, 1, "cannot read file", file))
@@ -749,7 +769,7 @@ public class LspAnalyzer {
         Time t0 = time.monotonic()
 
         // 1) parse
-        Parser p = new unique Parser(src)
+        Parser p = new Parser(src)
         ASTModule m = p.parseModule(file)
         p.takeTree(m)
         if tm {
@@ -772,6 +792,7 @@ public class LspAnalyzer {
                 result.add(new LspDiag(1, 1, 1, "parse failed", file))
             }
             dropModule(m)
+            delete p
             return result
         }
 
@@ -788,7 +809,7 @@ public class LspAnalyzer {
         if str.equals(base, "Manifest.fly") || str.equals(base, "manifest.fly") {
             if this.isProjectManifest(file) {
                 int me = 0
-                FlyManifestReader mr = new unique FlyManifestReader()
+                FlyManifestReader mr = new FlyManifestReader()
                 Manifest mm = mr.read(src, me)
                 int mi = 0
                 while mi < mr.issueCount() {
@@ -799,6 +820,8 @@ public class LspAnalyzer {
                 delete mm
                 dropModule(m)
                 this.navValid = false
+                delete mr
+                delete p
                 return result
             }
         }
@@ -841,6 +864,7 @@ public class LspAnalyzer {
                     fo.addDefaultNsDir(td.get(di))
                     di = di + 1
                 }
+                delete td
             }
             // the libraries the project links, as its manifest names them
             List<string> pl = this.projectLibDirs(root)
@@ -849,6 +873,7 @@ public class LspAnalyzer {
                 fo.addLibDir(pl.get(pi))
                 pi = pi + 1
             }
+            delete pl
         }
         string dir = path.dirname(file)
         if str.isEmpty(dir) == false {
@@ -864,18 +889,18 @@ public class LspAnalyzer {
         CompilerInstance ci = run.ci
         ci.createFileManager()
         ci.createSourceManager(file, src)
-        Frontend fe = new unique Frontend(ci)
+        Frontend fe = new Frontend(ci)
         fe.setModuleCache(this.modCache)
 
         // The open file's own namespace must not also be loaded from a header —
         // same shadowing rule executeImpl applies to --lib builds.
-        List<string> entryNs = new unique List<string>()
+        List<string> entryNs = new List<string>()
         ASTNameSpace ns0 = m.getNameSpace()
         if ns0 != null {
             entryNs.add(fe.joinNames(ns0.getNames()))
         }
 
-        List<ASTModule> mods = new unique List<ASTModule>()
+        List<ASTModule> mods = new List<ASTModule>()
         Time t1 = time.monotonic()
         fe.loadLibHeaders(fo, mods, entryNs)
         if tm {
@@ -931,6 +956,10 @@ public class LspAnalyzer {
         } else {
             delete run
         }
+        delete mods
+        delete entryNs
+        delete fe
+        delete p
         return result
     }
 
@@ -972,7 +1001,7 @@ public class LspAnalyzer {
 
         // 1) find the name at the position, walking every function/method body
         //    of the open file's AST; remember which body scored the hit.
-        LspNavVisitor v = new unique LspNavVisitor(this.navSm)
+        LspNavVisitor v = new LspNavVisitor(this.navSm)
         v.mode = navModeFind()
         v.targetLine = line
         v.targetCol = col
@@ -1030,6 +1059,7 @@ public class LspAnalyzer {
             i = i + 1
         }
         if v.foundKind == 0 {
+            delete v
             return t
         }
 
@@ -1059,6 +1089,7 @@ public class LspAnalyzer {
                         if m != null {
                             t.kind = 1
                             t.fn = m
+                            delete v
                             return t
                         }
                     }
@@ -1070,6 +1101,7 @@ public class LspAnalyzer {
                         if at != null {
                             t.varTypeName = at.getName()
                         }
+                        delete v
                         return t
                     }
                     // a member hit that is neither: maybe a method referenced
@@ -1078,6 +1110,7 @@ public class LspAnalyzer {
                     if m2 != null {
                         t.kind = 1
                         t.fn = m2
+                        delete v
                         return t
                     }
                 }
@@ -1100,6 +1133,7 @@ public class LspAnalyzer {
             }
         }
         if sym == null {
+            delete v
             return t
         }
 
@@ -1148,6 +1182,7 @@ public class LspAnalyzer {
         } else {
             t.kind = 4
         }
+        delete v
         return t
     }
 
@@ -1602,7 +1637,7 @@ public class LspAnalyzer {
                 }
                 pi = pi + 1
             }
-            LspNavVisitor v = new unique LspNavVisitor(this.navSm)
+            LspNavVisitor v = new LspNavVisitor(this.navSm)
             v.mode = navModeCollect()
             v.wantName = t.name
             v.visit(fn)
@@ -1613,6 +1648,7 @@ public class LspAnalyzer {
                 loc.line = first.line
                 loc.col = first.col
             }
+            delete v
             return loc
         }
         return loc
@@ -1947,7 +1983,7 @@ public class LspAnalyzer {
         if this.navValid == false {
             return result
         }
-        LspNavVisitor v = new unique LspNavVisitor(this.navSm)
+        LspNavVisitor v = new LspNavVisitor(this.navSm)
         v.mode = navModeCollect()
         v.wantName = name
         List<ASTNode> nodes = this.navAst.getNodes()
@@ -1980,6 +2016,7 @@ public class LspAnalyzer {
             ui = ui + 1
         }
         v.uses.clear()
+        delete v
         return result
     }
 
@@ -1994,12 +2031,13 @@ public class LspAnalyzer {
         if fn == null {
             return sig
         }
-        LspNavVisitor v = new unique LspNavVisitor(this.navSm)
+        LspNavVisitor v = new LspNavVisitor(this.navSm)
         v.mode = navModeCallAt()
         v.targetLine = line
         v.targetCol = col
         v.visit(fn)
         if v.callAt == null {
+            delete v
             return sig
         }
         // Resolve the call: free function by name, or method via the receiver's
@@ -2007,6 +2045,7 @@ public class LspAnalyzer {
         SymbolTable scope = this.scopeOfAstFn(fn)
         SemaFunctionBase fb = this.functionOfCall(v.callAt.getName(), v.callAt, scope)
         if fb == null {
+            delete v
             return sig
         }
         sig.ok = true
@@ -2021,6 +2060,7 @@ public class LspAnalyzer {
         if sig.active >= (int)sig.params.size() {
             sig.active = 0
         }
+        delete v
         return sig
     }
 
@@ -2035,7 +2075,7 @@ public class LspAnalyzer {
         }
         ASTFunction fn = this.enclosingAstFn(line)
         SymbolTable scope = this.scopeOfAstFn(fn)
-        List<string> seen = new unique List<string>()
+        List<string> seen = new List<string>()
         // Locals first: they live in the DESCENDANT block scopes.
         if scope != null {
             this.collectScopeTree(scope, seen, result)
@@ -2056,6 +2096,7 @@ public class LspAnalyzer {
                         seen.add(nm)
                         result.add(new LspSym(nm, completionKindOf(s.getKind()), 0, 0, "", ""))
                         if result.size() >= 200 {
+                            delete seen
                             return result
                         }
                     }
@@ -2064,6 +2105,7 @@ public class LspAnalyzer {
             }
             t = t.getParent()
         }
+        delete seen
         return result
     }
 
@@ -2253,7 +2295,7 @@ public class LspAnalyzer {
 
     void hintsOfFn(const ASTFunction fn, const int startLine, const int endLine,
                    List<LspSym> result) {
-        LspNavVisitor v = new unique LspNavVisitor(this.navSm)
+        LspNavVisitor v = new LspNavVisitor(this.navSm)
         v.mode = navModeCalls()
         v.visit(fn)
         SymbolTable scope = this.scopeOfAstFn(fn)
@@ -2281,6 +2323,7 @@ public class LspAnalyzer {
             }
             i = i + 1
         }
+        delete v
     }
 
     // functionOfCall — resolve a CALL to its function: name-in-scope first (a
@@ -2420,7 +2463,7 @@ public class LspAnalyzer {
     }
 
     void tokensOfFn(const ASTFunction fn, List<LspSym> result) {
-        LspNavVisitor v = new unique LspNavVisitor(this.navSm)
+        LspNavVisitor v = new LspNavVisitor(this.navSm)
         v.mode = navModeCollect()
         v.wantName = ""
         v.visit(fn)
@@ -2442,6 +2485,7 @@ public class LspAnalyzer {
             }
             i = i + 1
         }
+        delete v
     }
 
 }

@@ -178,17 +178,17 @@ public class Target {
         this.name = nm
         this.path = p
         this.lib = lb
-        this.srcDirs = new unique List<string>()
-        this.files = new unique List<string>()
+        this.srcDirs = new List<string>()
+        this.files = new List<string>()
         this.entry = ""
         this.os = ""
         this.artifact = ""
-        this.libDirs = new unique List<string>()
-        this.linkLibs = new unique List<string>()
-        this.flags = new unique List<string>()
+        this.libDirs = new List<string>()
+        this.linkLibs = new List<string>()
+        this.flags = new List<string>()
         this.dir = ""
-        this.copy = new unique List<string>()
-        this.rpaths = new unique List<string>()
+        this.copy = new List<string>()
+        this.rpaths = new List<string>()
     }
 
     public List<string> getSrcDirs() {
@@ -260,6 +260,17 @@ public class Target {
     }
     public bool isBin() {
         return str.isEmpty(this.lib)
+    }
+
+    // free — the objects this one owns go with it.
+    public void free() {
+        delete this.srcDirs
+        delete this.files
+        delete this.libDirs
+        delete this.linkLibs
+        delete this.flags
+        delete this.copy
+        delete this.rpaths
     }
 }
 
@@ -352,13 +363,13 @@ public class Manifest {
         this.homepage = ""
         this.repository = ""
         this.defaultRegistry = ""
-        this.authors = new unique List<string>()
-        this.targets = new unique List<Target>()
-        this.deps = new unique List<DepEntry>()
-        this.devDeps = new unique List<DepEntry>()
-        this.repos = new unique List<StrEntry>()
-        this.profiles = new unique List<ProfileEntry>()
-        this.linkLibs = new unique List<string>()
+        this.authors = new List<string>()
+        this.targets = new List<Target>()
+        this.deps = new List<DepEntry>()
+        this.devDeps = new List<DepEntry>()
+        this.repos = new List<StrEntry>()
+        this.profiles = new List<ProfileEntry>()
+        this.linkLibs = new List<string>()
     }
 
     public string getName() {
@@ -597,6 +608,13 @@ public class Manifest {
             delete p
             i = i + 1
         }
+        delete this.authors
+        delete this.targets
+        delete this.deps
+        delete this.devDeps
+        delete this.repos
+        delete this.profiles
+        delete this.linkLibs
     }
 
     // serialize — the Manifest.fly source: a class extending fly.meta.Manifest, read

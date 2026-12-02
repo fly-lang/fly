@@ -38,6 +38,7 @@ suite SemaExprSuite {
             ASTStringValue astr = new ASTStringValue(loc, "hi")
             SemaStringValue ss = new SemaStringValue(astr, strt)
             assert.assertStr(ss.getValue(), "hi", 6)
+            delete casePool
         }
         case "array value holds elements": {
             Pool casePool = openPool()
@@ -50,6 +51,7 @@ suite SemaExprSuite {
             sav.addValue(e)
             List<SemaExpr> vs = sav.getValues()
             assert.assertEqI((int)vs.size(), 1, 7)
+            delete casePool
         }
     }
 
@@ -68,6 +70,7 @@ suite SemaExprSuite {
             assert.assertTrue(v.isConstant(), 12)
             SemaType vt = v.getType()
             assert.assertTrue(vt.isInteger(), 13)
+            delete casePool
         }
     }
 }

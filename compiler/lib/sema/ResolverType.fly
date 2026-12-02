@@ -156,7 +156,7 @@ public class ResolverType {
     // the full namespace path (ResolverCall.expandNsPath) and the last name is
     // looked up there. Null when the prefix is no import.
     public static Symbol importedType(const Resolver r, const List<ASTName> names) {
-        List<string> prefix = new unique List<string>()
+        List<string> prefix = new List<string>()
         int i = 0
         while i < names.size() - 1 {
             ASTName n = names.get(i)
@@ -165,23 +165,27 @@ public class ResolverType {
         }
         List<string> full = ResolverCall.expandNsPath(r, prefix)
         if full == null {
+            delete prefix
             return null
         }
         Registry reg = r.getReg()
         SemaNameSpace ns = reg.lookupNameSpaceByStrings(full)
         if ns == null {
+            delete prefix
             return null
         }
         ASTName last = names.get(names.size() - 1)
         SymbolTable nst = ns.getSymbols()
-        return firstOf(nst.lookup(last.getName()))
+        Symbol result = firstOf(nst.lookup(last.getName()))
+        delete prefix
+        return result
     }
 
     // prefixNameSpace — the namespace a dotted type name is qualified with: the
     // names before the last, as a full path or through an import
     // (ResolverCall.expandNsPath). Null when they name no namespace.
     public static SemaNameSpace prefixNameSpace(const Resolver r, const List<ASTName> names) {
-        List<string> prefix = new unique List<string>()
+        List<string> prefix = new List<string>()
         int i = 0
         while i < names.size() - 1 {
             ASTName n = names.get(i)
@@ -196,6 +200,7 @@ public class ResolverType {
                 ns = reg.lookupNameSpaceByStrings(full)
             }
         }
+        delete prefix
         return ns
     }
 
@@ -221,7 +226,7 @@ public class ResolverType {
                 return null
             }
         }
-        List<string> prefix = new unique List<string>()
+        List<string> prefix = new List<string>()
         int i = 0
         while i < path.size() - 1 {
             prefix.add(path.get(i))
@@ -235,6 +240,7 @@ public class ResolverType {
             }
         }
         if ns == null {
+            delete prefix
             return null
         }
         SymbolTable nst = ns.getSymbols()
@@ -244,11 +250,14 @@ public class ResolverType {
             sym = r.suitePrivateType(path.get(path.size() - 1), ns)
         }
         if sym == null {
+            delete prefix
             return null
         }
         if sym.getTypeRef() == null {
+            delete prefix
             return null
         }
+        delete prefix
         return sym
     }
 
@@ -264,7 +273,7 @@ public class ResolverType {
             return null
         }
 
-        List<SemaType> typeArgs = new unique List<SemaType>()
+        List<SemaType> typeArgs = new List<SemaType>()
         bool okAll = true
         int i = 0
         while i < targs.size() {
@@ -278,10 +287,12 @@ public class ResolverType {
             i = i + 1
         }
         if okAll == false {
+            delete typeArgs
             return null
         }
         List<SemaTypeParam> tparams = template.getTypeParams()
         if typeArgs.size() != tparams.size() {
+            delete typeArgs
             return null
         }
 
@@ -294,6 +305,7 @@ public class ResolverType {
         // HeaderGen's `.fly` companion exists to prevent.
         if ResolverClass.templateHasNoBodies(template) {
             r.diagStr(template.getAST().getNameLoc(), DiagID.err_sema_generic_template_no_body, template.getName())
+            delete typeArgs
             return null
         }
         SemaClassType spec = SemaBuilder.CreateSpecialization(template, typeArgs, r.getCurrentScope())
@@ -303,6 +315,7 @@ public class ResolverType {
         if r.isInBodies() {
             spec.markUsed()
         }
+        delete typeArgs
         return spec
     }
 

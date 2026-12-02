@@ -6,12 +6,14 @@
 namespace probe.samens
 
 void main() {
-    Counter c = new unique Counter()
+    Counter c = new Counter()
     c.add(twice(3))
     Shape s = Shape.SQUARE
     int sides = sidesOf(s)
     int q = probe.samens.twice(sides)
     if c.total != 6 || q != 8 {
+        delete c
         fail 1
     }
+    delete c
 }

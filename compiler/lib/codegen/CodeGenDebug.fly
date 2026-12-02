@@ -55,10 +55,10 @@ public class CodeGenDebug {
         this.builder = builder
         this.module = module
         this.scope = 0
-        this.fileNames = new unique List<string>()
-        this.fileRefs = new unique List<pointer>()
-        this.typeNames = new unique List<string>()
-        this.typeRefs = new unique List<pointer>()
+        this.fileNames = new List<string>()
+        this.fileRefs = new List<pointer>()
+        this.typeNames = new List<string>()
+        this.typeRefs = new List<pointer>()
         pointer d
         llvm.createDIBuilder(module, d)
         this.db = d
@@ -319,7 +319,7 @@ public class CodeGenDebug {
             base = 0
         }
         List<SemaClassAttribute> attrs = CodeGenClass.allAttributes(cls)
-        List<pointer> members = new unique List<pointer>()
+        List<pointer> members = new List<pointer>()
         int i = 0
         while i < attrs.size() {
             SemaClassAttribute a = attrs.get(i)
@@ -361,6 +361,8 @@ public class CodeGenDebug {
         }
         pointer d
         this.llvm.diCreateStructType(this.db, this.cuFile, cls.getName(), this.cuFile, total * 8, 64, elems, count, d)
+        delete members
+        delete attrs
         return d
     }
 
@@ -504,6 +506,14 @@ public class CodeGenDebug {
     // finalize — must run before the module is verified or emitted.
     public void finalize() {
         this.llvm.diBuilderFinalize(this.db)
+    }
+
+    // free — the objects this one owns go with it.
+    public void free() {
+        delete this.fileNames
+        delete this.fileRefs
+        delete this.typeNames
+        delete this.typeRefs
     }
 }
 

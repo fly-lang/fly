@@ -16,7 +16,7 @@ suite GenericsSuite {
 
     void monomorphizeTest() {
         case "generic class instantiates with T bound to a concrete type": {
-            Parser p = new unique Parser("
+            Parser p = new Parser("
                 public class Wrapper<T> { T value
                     public T get() { return this.value }
                 }
@@ -25,10 +25,10 @@ suite GenericsSuite {
             ASTModule m = p.parseModule("t")
             assert.assertTrue(p.isSuccess(), 1)
 
-            List<ASTModule> modules = new unique List<ASTModule>()
+            List<ASTModule> modules = new List<ASTModule>()
             modules.add(m)
             DiagnosticsEngine diags = p.getDiags()
-            SemaContext ctx = new unique SemaContext(diags)
+            SemaContext ctx = new SemaContext(diags)
             List<SemaModule> resolved = ctx.Resolve(modules, false)
             assert.assertFalse(diags.hasErrorOccurred(), 99)
 
@@ -56,6 +56,9 @@ suite GenericsSuite {
             assert.assertTrue(val != null, 9)
             SemaType vt = val.getType()
             assert.assertTrue(vt.isInteger(), 10)
+            delete ctx
+            delete modules
+            delete p
         }
     }
 

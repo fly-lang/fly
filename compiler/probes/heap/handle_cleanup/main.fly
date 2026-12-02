@@ -1,12 +1,11 @@
-// A failure that leaves a `handle` block releases the locals of the scopes it
-// leaves, as a return does (fly-lang/fly#258): a `new unique` owner is deleted
-// (its free() runs), a `new shared` holder lets go of the object, innermost
-// scope first. That holds for a failing call, a `fail`, a failing `new` and an
-// index out of range, and a local whose initializer failed holds nothing. A
-// failure that leaves by a return frees the same way, and free() runs in full
-// (it used to run with the failure pending and stop at its first call).
+// A failure that leaves a `handle` block releases the strings and arrays of the
+// scopes it leaves (fly-lang/fly#258), never an object: the objects are the
+// program's (fly-lang/fly#321). Code that must release them declares them before
+// the handle and deletes them after it, and a function that must release its
+// locals on a failure catches it with `handle`, deletes, and fails again. That
+// holds for a failing call, a `fail`, a failing `new` and an index out of range.
 // free() prints, so the output shows what ran; nothing is left for the
-// end-of-main report (before the fix the objects of the handle blocks were).
+// end-of-main report.
 import fly.os.io
 import fly.str
 
@@ -38,42 +37,61 @@ Res boomRes() {
     fail 8, "boom res"
 }
 
+// leaveByReturn — releases its local, then the failure goes on to the caller
 void leaveByReturn() {
-    Res r = new unique Res("owner, failure by return")
-    int v = boom()
-    io.printLn(str.convert(v))
-}
-
-void main() {
+    Res r = new Res("local, failure by return")
     handle {
-        Res r = new unique Res("owner, failing call")
         int v = boom()
         io.printLn(str.convert(v))
     }
+    bool failed = error
+    delete r
+    if failed {
+        fail 7, "boom"
+    }
+}
+
+void main() {
+    Res r = new Res("object, failing call")
     handle {
-        Res s = new shared Res("holder, fail")
+        int v = boom()
+        io.printLn(str.convert(v))
+    }
+    delete r
+    Res s = new Res("object, fail")
+    Res q = null
+    handle {
         if true {
-            Res q = new unique Res("nested owner, fail")
+            q = new Res("nested object, fail")
             fail 3
         }
     }
+    delete q
+    delete s
+    Res t = new Res("object, failing initializer")
     handle {
-        Res t = new unique Res("owner, failing initializer")
         Res u = boomRes()
         io.printLn(u.name)
     }
+    delete t
+    Res w = new Res("object, failing new")
     handle {
-        Res w = new unique Res("owner, failing new")
-        Bad b = new unique Bad()
+        Bad b = new Bad()
+        delete b
     }
+    delete w
     int[] xs = {1, 2}
     int k = 2
+    Res x = new Res("object, index out of range")
     handle {
-        Res x = new unique Res("owner, index out of range")
         io.printLn(str.convert(xs[k]))
     }
+    delete x
     handle {
         leaveByReturn()
     }
-    io.printLn("end")
+    bool caught = error
+    if caught {
+        io.printLn("end")
+    }
 }

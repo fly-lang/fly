@@ -2,16 +2,15 @@ import fly.assert
 import fly.str
 
 // ─────────────────────────────────────────────────────────────────────────────
-// HandleCleanupSuite — a failure that leaves a `handle` block releases the
-// locals of the scopes it leaves (fly-lang/fly#258).
+// HandleCleanupSuite — what a failure that leaves a `handle` block releases
+// (fly-lang/fly#258, fly-lang/fly#321).
 //
 // A `fail`, a failing call, a failing `new` or an index out of range inside a
-// handle jumps to the handle's end; on the way, the scopes it leaves free what
-// they own, innermost scope first, as a return does: a `new unique` owner is
-// deleted (free() runs), a `new shared` holder lets go of its reference, strings
-// and arrays are released. Locals declared after the failure hold nothing yet
-// and are skipped, and so is a local whose own initializer failed. Within a
-// scope the last declared goes first, on every exit.
+// handle jumps to the handle's end. On the way the scopes it leaves release their
+// strings and arrays. An object is never released by the jump: it stays the
+// program's, which deletes it after the handle (the variable is declared before
+// it). Locals declared after the failure hold nothing, and a variable whose
+// initializer or `new` failed keeps what it held.
 //
 // Assert codes: 1xx failing call, 2xx fail statement, 3xx nested scopes,
 // 4xx failing initializer, 5xx nested handles, 6xx loops, 7xx other failures,
@@ -83,74 +82,56 @@ void handleCleanupReset() {
 suite HandleCleanupSuite {
 
     void callTest() {
-        case "a failing call deletes the owner declared before it": {
+        case "a failing call leaves the object to the program": {
             handleCleanupReset()
+            Res r = null
             handle {
-                Res r = new unique Res("a")
+                r = new Res("a")
                 int v = handleCleanupBoom()
                 Freed.order = str.convert(v)
             }
             bool caught = error
             assert.assertTrue(caught, 101)
-            assert.assertEqI(Freed.count, 1, 102)
-            assert.assertStr(Freed.order, "a", 103)
+            assert.assertEqI(Freed.count, 0, 102)
+            assert.assertStr(r.tag, "a", 103)
+            delete r
+            assert.assertEqI(Freed.count, 1, 104)
         }
-        case "a failing call releases a shared holder, the last one": {
-            handleCleanupReset()
-            handle {
-                Res s = new shared Res("s")
-                handleCleanupBoom()
-            }
-            bool caught = error
-            assert.assertTrue(caught, 111)
-            assert.assertEqI(Freed.count, 1, 112)
-        }
-        case "a holder that is not the last keeps the object alive": {
-            handleCleanupReset()
-            Res keep = new shared Res("k")
-            handle {
-                Res other = keep
-                handleCleanupBoom()
-            }
-            bool caught = error
-            assert.assertTrue(caught, 121)
-            assert.assertEqI(Freed.count, 0, 122)
-            assert.assertStr(keep.tag, "k", 123)
-        }
-        case "strings and arrays declared before the failure go too": {
+        case "strings and arrays declared before the failure are released": {
             handleCleanupReset()
             handle {
                 string m = str.concat("message ", "text")
                 int[] xs = {1, 2, 3}
-                Res r = new unique Res("r")
                 handleCleanupBoom()
                 Freed.order = str.concat(m, str.convert(xs[0]))
             }
             bool caught = error
             assert.assertTrue(caught, 131)
-            assert.assertStr(Freed.order, "r", 132)
+            assert.assertStr(Freed.order, "", 132)
         }
     }
 
     void failTest() {
-        case "a fail statement deletes the owners declared before it, last first": {
+        case "a fail statement leaves the objects to the program": {
             handleCleanupReset()
+            Res a = new Res("a")
+            Res b = new Res("b")
             handle {
-                Res a = new unique Res("a")
-                Res b = new unique Res("b")
                 fail 3
             }
             bool caught = error
             assert.assertTrue(caught, 201)
-            assert.assertEqI(Freed.count, 2, 202)
+            assert.assertEqI(Freed.count, 0, 202)
+            delete b
+            delete a
             assert.assertStr(Freed.order, "ba", 203)
         }
-        case "an owner declared after the failure is never made": {
+        case "a block can delete before it fails": {
             handleCleanupReset()
             handle {
-                Res a = new unique Res("a")
+                Res a = new Res("a")
+                delete a
                 fail 3
-                Res late = new unique Res("late")
             }
             bool caught = error
             assert.assertTrue(caught, 211)
@@ -159,27 +140,32 @@ suite HandleCleanupSuite {
     }
 
     void nestedTest() {
-        case "the nested scopes a failure leaves are freed, innermost scope first": {
+        case "a failure leaves the nested scopes, the objects stay": {
             handleCleanupReset()
+            Res outer = new Res("o")
+            Res inner = null
             handle {
-                Res outer = new unique Res("o")
                 if true {
-                    Res inner = new unique Res("i")
+                    inner = new Res("i")
                     handleCleanupBoom()
                 }
             }
             bool caught = error
             assert.assertTrue(caught, 301)
-            assert.assertEqI(Freed.count, 2, 302)
+            assert.assertEqI(Freed.count, 0, 302)
+            delete inner
+            delete outer
             assert.assertStr(Freed.order, "io", 303)
         }
-        case "a scope already closed is not freed again": {
+        case "a scope already closed is not touched again": {
             handleCleanupReset()
             handle {
                 if true {
-                    Res done = new unique Res("d")
+                    Res done = new Res("d")
+                    delete done
                 }
-                Res after = new unique Res("x")
+                Res after = new Res("x")
+                delete after
                 fail 3
             }
             bool caught = error
@@ -190,113 +176,120 @@ suite HandleCleanupSuite {
     }
 
     void initTest() {
-        case "a local whose initializer fails holds nothing": {
+        case "a variable whose initializer fails keeps what it held": {
             handleCleanupReset()
+            Res r = new Res("b")
+            Res kept = r
             handle {
-                Res before = new unique Res("b")
-                Res r = handleCleanupBoomRes()
-                Freed.order = r.tag
+                r = handleCleanupBoomRes()
             }
             bool caught = error
             assert.assertTrue(caught, 401)
-            assert.assertStr(Freed.order, "b", 402)
+            assert.assertTrue(r == kept, 402)
+            delete r
+            assert.assertStr(Freed.order, "b", 403)
         }
         case "a string whose initializer fails holds nothing": {
             handleCleanupReset()
             handle {
-                Res before = new unique Res("b")
                 string s = handleCleanupBoomStr()
                 Freed.order = s
             }
             bool caught = error
             assert.assertTrue(caught, 411)
-            assert.assertStr(Freed.order, "b", 412)
+            assert.assertStr(Freed.order, "", 412)
         }
-        case "an owner whose new fails holds nothing": {
+        case "a new that fails leaves the variable null": {
             handleCleanupReset()
+            BadRes bad = null
             handle {
-                Res before = new unique Res("b")
-                BadRes bad = new unique BadRes()
+                bad = new BadRes()
             }
             bool caught = error
             assert.assertTrue(caught, 421)
-            assert.assertEqI(Freed.count, 1, 422)
-            assert.assertStr(Freed.order, "b", 423)
+            assert.assertTrue(bad == null, 422)
+            assert.assertEqI(Freed.count, 0, 423)
         }
     }
 
     void nestedHandleTest() {
-        case "an inner handle frees only its own block": {
+        case "an inner handle consumes the failure, the outer block goes on": {
             handleCleanupReset()
             string seen = ""
             handle {
-                Res outer = new unique Res("o")
+                Res outer = new Res("o")
+                Res inner = new Res("i")
                 handle {
-                    Res inner = new unique Res("i")
                     handleCleanupBoom()
                 }
+                delete inner
                 seen = str.concat(Freed.order, outer.tag)
+                delete outer
             }
             bool caught = error
             assert.assertFalse(caught, 501)
             assert.assertStr(seen, "io", 502)
             assert.assertStr(Freed.order, "io", 503)
         }
-        case "a failure after an inner handle frees the outer block": {
+        case "a failure after an inner handle leaves the outer block": {
             handleCleanupReset()
+            Res outer = new Res("o")
             handle {
-                Res outer = new unique Res("o")
                 handle {
-                    Res inner = new unique Res("i")
+                    Res inner = new Res("i")
+                    delete inner
                 }
                 handleCleanupBoom()
             }
             bool caught = error
             assert.assertTrue(caught, 511)
+            delete outer
             assert.assertStr(Freed.order, "io", 512)
         }
     }
 
     void loopTest() {
-        case "a failure in a loop frees the iteration's locals and the block's": {
+        case "a loop that releases each lap's object around a failure": {
             handleCleanupReset()
             int i = 0
-            handle {
-                Res outer = new unique Res("o")
-                while i < 5 {
-                    Res step = new unique Res(str.convert(i))
+            while i < 5 {
+                Res step = new Res(str.convert(i))
+                handle {
                     if i == 2 {
                         handleCleanupBoom()
                     }
-                    i = i + 1
                 }
+                bool failed = error
+                delete step
+                if failed {
+                    break
+                }
+                i = i + 1
             }
-            bool caught = error
-            assert.assertTrue(caught, 601)
             assert.assertEqI(i, 2, 602)
-            assert.assertEqI(Freed.count, 4, 603)
-            assert.assertStr(Freed.order, "012o", 604)
+            assert.assertEqI(Freed.count, 3, 603)
+            assert.assertStr(Freed.order, "012", 604)
         }
     }
 
     void otherTest() {
-        case "an index out of range frees the block": {
+        case "an index out of range goes to the handle": {
             handleCleanupReset()
             int[] xs = {1, 2}
             int k = 5
+            int v = 0
             handle {
-                Res r = new unique Res("r")
-                int v = xs[k]
-                Freed.order = str.convert(v)
+                v = xs[k]
             }
             bool caught = error
             assert.assertTrue(caught, 701)
-            assert.assertStr(Freed.order, "r", 702)
+            assert.assertEqI(v, 0, 702)
         }
-        case "a block that does not fail frees as usual": {
+        case "a block that does not fail runs to its end": {
             handleCleanupReset()
             handle {
-                Res r = new unique Res("r")
+                Res r = new Res("r")
+                delete r
             }
             bool caught = error
             assert.assertFalse(caught, 711)
@@ -305,24 +298,18 @@ suite HandleCleanupSuite {
     }
 
     void orderTest() {
-        case "a local that leans on an earlier one goes first, on a failure": {
+        case "a local that leans on an earlier one is deleted first": {
             handleCleanupReset()
+            Res a = new Res("a")
+            Leaner l = new Leaner(a)
             handle {
-                Res a = new unique Res("a")
-                Leaner l = new unique Leaner(a)
                 handleCleanupBoom()
             }
             bool caught = error
             assert.assertTrue(caught, 801)
+            delete l
+            delete a
             assert.assertStr(Freed.order, "uaa", 802)
-        }
-        case "and at the end of its scope": {
-            handleCleanupReset()
-            if true {
-                Res a = new unique Res("a")
-                Leaner l = new unique Leaner(a)
-            }
-            assert.assertStr(Freed.order, "uaa", 811)
         }
     }
 }

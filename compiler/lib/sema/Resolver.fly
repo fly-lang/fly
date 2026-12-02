@@ -39,9 +39,6 @@ public class Resolver : ASTVisitor {
 
     SymbolTable currentScope
     SemaModule currentModule
-    ASTExpr uniqueSite      // the initializer of the declaration being resolved: where `new unique` is allowed
-    bool returnAssign       // resolving the hidden `slot = value` of a `return`
-    List<SemaExpr> returnMoves  // unique owners that `return` moves out (collected while returnAssign)
     SemaClassType currentClass
     SemaEnumType currentEnum
     SemaFunctionBase currentFunction
@@ -128,13 +125,13 @@ public class Resolver : ASTVisitor {
     List<List<SemaFunctionBase> > sigLists   // the lists of seenSigs, deleted with the resolver
 
     public Resolver(const Registry reg, const bool testMode) {
-        this.scratch = new unique List<List<string> >()
-        this.sigLists = new unique List<List<SemaFunctionBase> >()
+        this.scratch = new List<List<string> >()
+        this.sigLists = new List<List<SemaFunctionBase> >()
         this.reg = reg
         this.testMode = testMode
         this.inBodies = false
         this.deferInits = false
-        this.pendingInits = new unique List<SemaClassAttribute>()
+        this.pendingInits = new List<SemaClassAttribute>()
         ResolverRun.last = ResolverRun.last + 1
         this.run = ResolverRun.last
         this.currentModuleIsHeader = false
@@ -153,9 +150,9 @@ public class Resolver : ASTVisitor {
         this.litExpr = null
         this.litRaw = ""
         this.litNeg = false
-        this.seenSigs = new unique Map<string, List<SemaFunctionBase>>()
+        this.seenSigs = new Map<string, List<SemaFunctionBase>>()
         this.thisWatch = false
-        this.thisValues = new unique List<ASTIdentifier>()
+        this.thisValues = new List<ASTIdentifier>()
     }
 
     // keepStrings — a name path the resolver drops when it is deleted.
@@ -178,6 +175,11 @@ public class Resolver : ASTVisitor {
             delete sl
             k = k - 1
         }
+        delete this.seenSigs
+        delete this.thisValues
+        delete this.pendingInits
+        delete this.scratch
+        delete this.sigLists
     }
 
     public bool isDeferringInits() {
@@ -317,24 +319,6 @@ public class Resolver : ASTVisitor {
     }
     public void setCurrentScope(const SymbolTable s) {
         this.currentScope = s
-    }
-    public bool isReturnAssign() {
-        return this.returnAssign
-    }
-    public void setReturnAssign(const bool v) {
-        this.returnAssign = v
-        if v {
-            this.returnMoves = new unique List<SemaExpr>()
-        }
-    }
-    public List<SemaExpr> getReturnMoves() {
-        return this.returnMoves
-    }
-    public ASTExpr getUniqueSite() {
-        return this.uniqueSite
-    }
-    public void setUniqueSite(const ASTExpr e) {
-        this.uniqueSite = e
     }
     public SemaModule getCurrentModule() {
         return this.currentModule
@@ -737,13 +721,14 @@ public class Resolver : ASTVisitor {
         List<ASTName> names = imp.getNames()
         SemaNameSpace target = this.reg.lookupNameSpaceByNames(names)
         if target == null && names.size() > 1 {
-            List<ASTName> head = new unique List<ASTName>()
+            List<ASTName> head = new List<ASTName>()
             int k = 0
             while k < names.size() - 1 {
                 head.add(names.get(k))
                 k = k + 1
             }
             target = this.reg.lookupNameSpaceByNames(head)
+            delete head
         }
         return target
     }
@@ -757,6 +742,7 @@ public class Resolver : ASTVisitor {
             // that the name is private to several of them
             List<SemaModule> files = this.suitePrivateFiles(name, wantType, inNs)
             if files.size() < 2 {
+                delete files
                 return false
             }
             SemaModule f0 = files.get(0)
@@ -764,6 +750,7 @@ public class Resolver : ASTVisitor {
             string both = str.concat("'", str.concat(SemaBuilder.fileBaseName(f0.getName()), "' and to '"))
             both = str.concat(both, str.concat(SemaBuilder.fileBaseName(f1.getName()), "'"))
             this.diagStr2(loc, DiagID.err_sema_private_several_files, name, both)
+            delete files
             return true
         }
         Symbol p = this.privateElsewhere(name, wantType, inNs)
@@ -834,7 +821,7 @@ public class Resolver : ASTVisitor {
     // qualified with it, else those of the suite's namespace and of the
     // namespaces its file imports. Empty outside a suite.
     public List<Symbol> suitePrivates(const string name, const bool wantType, const SemaNameSpace inNs) {
-        List<Symbol> found = new unique List<Symbol>()
+        List<Symbol> found = new List<Symbol>()
         SemaModule m = this.currentModule
         if this.inSuite() == false || m == null {
             return found
@@ -856,7 +843,7 @@ public class Resolver : ASTVisitor {
     // suitePrivateFiles — the files those symbols belong to, each once.
     public List<SemaModule> suitePrivateFiles(const string name, const bool wantType, const SemaNameSpace inNs) {
         List<Symbol> syms = this.suitePrivates(name, wantType, inNs)
-        List<SemaModule> files = new unique List<SemaModule>()
+        List<SemaModule> files = new List<SemaModule>()
         int i = 0
         while i < syms.size() {
             Symbol s = syms.get(i)
@@ -874,6 +861,7 @@ public class Resolver : ASTVisitor {
             }
             i = i + 1
         }
+        delete syms
         return files
     }
 
@@ -883,9 +871,12 @@ public class Resolver : ASTVisitor {
     public Symbol suitePrivateType(const string name, const SemaNameSpace inNs) {
         List<Symbol> syms = this.suitePrivates(name, true, inNs)
         if syms.size() != 1 {
+            delete syms
             return null
         }
-        return syms.get(0)
+        Symbol result = syms.get(0)
+        delete syms
+        return result
     }
 
     // ── visibility in the namespace (fly-lang/fly#277) ────────────────────────
@@ -984,6 +975,7 @@ public class Resolver : ASTVisitor {
         if d != null {
             DiagnosticBuilder b = d.report(loc, id)
             b.emit()
+            delete b
         }
     }
     public void diagStr(const SourceLocation loc, const DiagID id, const string arg) {
@@ -992,6 +984,7 @@ public class Resolver : ASTVisitor {
             DiagnosticBuilder b = d.report(loc, id)
             b.addStr(arg)
             b.emit()
+            delete b
         }
     }
     public void diagStr2(const SourceLocation loc, const DiagID id, const string a0, const string a1) {
@@ -1001,6 +994,7 @@ public class Resolver : ASTVisitor {
             b.addStr(a0)
             b.addStr(a1)
             b.emit()
+            delete b
         }
     }
 
@@ -1141,7 +1135,7 @@ public class Resolver : ASTVisitor {
                 // through the V3 prefix expansion instead.
                 List<ASTName> inames = imp.getNames()
                 if inames.size() > 1 {
-                    List<ASTName> head = new unique List<ASTName>()
+                    List<ASTName> head = new List<ASTName>()
                     int k = 0
                     while k < inames.size() - 1 {
                         head.add(inames.get(k))
@@ -1179,6 +1173,7 @@ public class Resolver : ASTVisitor {
                             }
                         }
                     }
+                    delete head
                 }
             }
             i = i + 1
@@ -1260,6 +1255,7 @@ public class Resolver : ASTVisitor {
             }
             i = i + 1
         }
+        delete ids
     }    // injectAll — copy every symbol of `from` into `into` (insert() dedups).
     public void injectAll(const SymbolTable from, const SymbolTable into) {
         List<Symbol> all = from.getAllSymbols()

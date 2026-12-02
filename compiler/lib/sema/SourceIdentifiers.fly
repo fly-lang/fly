@@ -16,7 +16,7 @@ import fly.str
 // sourceIdentifiers — every identifier of `src` outside comments, literals and
 // the import/namespace lines, as the keys of a map.
 public Map<string, bool> sourceIdentifiers(const string src) {
-    Map<string, bool> ids = new unique Map<string, bool>()
+    Map<string, bool> ids = new Map<string, bool>()
     int n = str.len(src)
     int i = 0
     bool lineStart = true

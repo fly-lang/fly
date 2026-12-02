@@ -28,10 +28,10 @@ public class SemaContext {
     Pool pool
 
     public SemaContext(const DiagnosticsEngine diags) {
-        this.pool = new unique Pool()
+        this.pool = new Pool()
         this.pool.activate()
         this.diags = diags
-        this.reg = new unique Registry(diags)
+        this.reg = new Registry(diags)
     }
 
     // endRun — the pool stops taking members while the context is kept (a
@@ -41,10 +41,12 @@ public class SemaContext {
         this.pool.deactivate()
     }
 
-    // free — the pool stops taking members; deleting it (an owning field, after
-    // this) deletes them.
+    // free — the pool stops taking members; deleting it (after this) deletes
+    // them.
     public void free() {
         this.pool.deactivate()
+        delete this.reg
+        delete this.pool
     }
 
     public Registry getReg() {
@@ -54,7 +56,7 @@ public class SemaContext {
     public List<SemaModule> Resolve(const List<ASTModule> modules, const bool testMode) {
         // which file each file tag in a symbol names, before anything is named
         FileTags.assign(modules)
-        Resolver r = new unique Resolver(this.reg, testMode)
+        Resolver r = new Resolver(this.reg, testMode)
         int i = 0
         while i < modules.size() {
             ASTModule m = modules.get(i)
@@ -62,6 +64,8 @@ public class SemaContext {
             i = i + 1
         }
         r.Resolve()
-        return this.reg.getModules()
+        List<SemaModule> result = this.reg.getModules()
+        delete r
+        return result
     }
 }

@@ -17,7 +17,7 @@ public class ASTReturnStmt : ASTStmt {
 
     public ASTReturnStmt(const SourceLocation loc) {
         super(loc, ASTStmtKind.STMT_RETURN)
-        this.exprs = new unique List<ASTExpr>()
+        this.exprs = new List<ASTExpr>()
     }
 
     public List<ASTExpr> getExprs() {
@@ -29,5 +29,10 @@ public class ASTReturnStmt : ASTStmt {
 
     public void accept(const ASTVisitor v) {
         v.visit(this)
+    }
+
+    // free — the objects this one owns go with it.
+    public void free() {
+        delete this.exprs
     }
 }

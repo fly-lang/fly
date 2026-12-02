@@ -70,7 +70,7 @@ public class CodeGenExpr : SemaVisitor {
         this.terminated = false
         this.breakTarget = 0
         this.continueTarget = 0
-        this.frames = new unique List<SemaBlockStmt>()
+        this.frames = new List<SemaBlockStmt>()
         this.breakDepth = 0
         this.continueDepth = 0
         this.errPtr = 0
@@ -463,72 +463,10 @@ public class CodeGenExpr : SemaVisitor {
         // Leave the scope. On fall-through its locals are freed here; a block that
         // ended in return/fail/break/continue already freed them at that exit
         // (emitCleanup).
-        bool check = false
         if this.terminated == false {
             this.emitFrameCleanup(node)
-            check = this.frameReleasesObjects(node)
         }
         this.frames.remove(this.frames.size() - 1)
-        // A free() that failed while the scope's objects went is the failure at
-        // this point (fly-lang/fly#260): checked like a call, once the scope is off
-        // the stack, so its exit does not release these locals a second time.
-        if check {
-            CodeGenError.propagate(this)
-        }
-    }
-
-    // frameReleasesObjects — does leaving `node` release an object (an owner or a
-    // holder already declared), whose free() may fail?
-    public bool frameReleasesObjects(const SemaBlockStmt node) {
-        if node == null {
-            return false
-        }
-        List<SemaLocalVar> allocs = node.getAllocs()
-        int j = 0
-        while j < allocs.size() {
-            SemaLocalVar v = allocs.get(j)
-            if v.getLlvmAlloca() != 0 {
-                if v.isUniqueOwner() || v.isSharedHolder() {
-                    return true
-                }
-            }
-            j = j + 1
-        }
-        return false
-    }
-
-    // emitCleanupChecked — emitCleanup(n) for a break or continue, then the check
-    // of a free() that failed there (fly-lang/fly#260). The scopes just released
-    // are taken off the stack around the check, so its exit releases only the
-    // scopes outside them; then they are put back for the rest of the codegen.
-    public void emitCleanupChecked(const pointer n) {
-        this.emitCleanup(n)
-        pointer depth = this.frames.size()
-        pointer limit = 0
-        if n < depth {
-            limit = depth - n
-        }
-        bool any = false
-        pointer i = depth
-        while i > limit {
-            i = i - 1
-            if this.frameReleasesObjects(this.frames.get(i)) {
-                any = true
-            }
-        }
-        if any == false {
-            return
-        }
-        List<SemaBlockStmt> left = new unique List<SemaBlockStmt>()
-        while this.frames.size() > limit {
-            left.add(this.frames.get(this.frames.size() - 1))
-            this.frames.remove(this.frames.size() - 1)
-        }
-        CodeGenError.propagate(this)
-        while left.size() > 0 {
-            this.frames.add(left.get(left.size() - 1))
-            left.remove(left.size() - 1)
-        }
     }
 
     // emitCleanup — free the locals of the innermost `n` scopes, innermost first:
@@ -584,26 +522,13 @@ public class CodeGenExpr : SemaVisitor {
         return this.frames.size() - depth
     }
 
-    // emitFailCleanup — emitCleanup(n) on the way out of a failure. The failure is
-    // still in the error struct, so the cleanup runs over a fresh, empty one: a
-    // free() that runs with the failure pending would take its first call for a
-    // failure of its own and stop there. What the cleanup itself fails with is
-    // attached to the pending failure (errMerge, fly-lang/fly#260): the pending
-    // one goes on, first, and nothing is dropped.
+    // emitFailCleanup — emitCleanup(n) on the way out of a failure. What a scope
+    // releases (strings and arrays) runs no free(), so nothing here can fail.
     public void emitFailCleanup(const pointer n) {
         if this.needsCleanup(n) == false {
             return
         }
-        pointer errPtr = this.errPtr
-        if errPtr == 0 {
-            this.emitCleanup(n)
-            return
-        }
-        pointer cleanErr = this.cgm.freshErrSlot("clerr")
-        this.errPtr = cleanErr
         this.emitCleanup(n)
-        this.errPtr = errPtr
-        this.cgm.errMerge(errPtr, cleanErr)
     }
 
     // needsCleanup — does emitCleanup(n) have anything to release here? Lets a
@@ -633,14 +558,11 @@ public class CodeGenExpr : SemaVisitor {
     }
 
     // releasesAtExit — does leaving its scope release something of `v`: a local
-    // already declared (it has storage) that is an owner, a holder, a weak
-    // reference, or a string or array that did not escape. What emitFrameCleanup frees.
+    // already declared (it has storage) that is a string or an array that did not
+    // escape. What emitFrameCleanup frees.
     public bool releasesAtExit(const SemaLocalVar v) {
         if v.getLlvmAlloca() == 0 {
             return false
-        }
-        if v.isUniqueOwner() || v.isSharedHolder() || v.isWeakRef() {
-            return true
         }
         if v.isEscaped() {
             return false
@@ -653,13 +575,10 @@ public class CodeGenExpr : SemaVisitor {
     }
 
     // emitFrameCleanup — release one scope's owned locals: a string's buffer, one
-    // reference to an array, a `new unique` owner, a `new shared` holder, a weak
-    // reference. An object made with a plain `new` is never released here: that
-    // takes an explicit `delete`. A local with no storage yet is declared further
-    // down than the exit being emitted, so it holds nothing and is skipped.
-    // Last declared first (fly-lang/fly#258): a local may lean on one declared
-    // before it (an object holding a plain reference to an earlier owner's, used
-    // by its free()), so the earlier one must still be there when it goes.
+    // reference to an array. An object is never released here: that takes an
+    // explicit `delete` (fly-lang/fly#321). A local with no storage yet is declared
+    // further down than the exit being emitted, so it holds nothing and is
+    // skipped. Last declared first (fly-lang/fly#258).
     public void emitFrameCleanup(const SemaBlockStmt node) {
         if node != null {
             List<SemaLocalVar> allocs = node.getAllocs()
@@ -668,27 +587,6 @@ public class CodeGenExpr : SemaVisitor {
                 j = j - 1
                 SemaLocalVar v = allocs.get(j)
                 if v.getLlvmAlloca() == 0 {
-                    continue
-                }
-                // A `new unique` OWNER is deleted whatever happened to it: passing
-                // it to a call only lent it, and a move left it null (so the
-                // delete finds nothing). free() runs first, like `delete`.
-                if v.isUniqueOwner() {
-                    SemaType uty = v.getType()
-                    CodeGenStmt.emitDeleteSlot(this, uty.asClass(), v.getLlvmAlloca())
-                    continue
-                }
-                // A `new shared` HOLDER lets go of its reference: one count less,
-                // the object destroyed when it was the last (a return moved it out
-                // and left the slot null, so nothing is released twice).
-                if v.isSharedHolder() {
-                    SemaType sty = v.getType()
-                    CodeGenStmt.emitReleaseSlot(this, sty.asClass(), v.getLlvmAlloca())
-                    continue
-                }
-                // A WEAK local lets go of its weak reference.
-                if v.isWeakRef() {
-                    CodeGenStmt.emitWeakReleaseSlot(this, v.getLlvmAlloca())
                     continue
                 }
                 // Strings and arrays: an ESCAPED local (see the escape marking in
@@ -750,24 +648,6 @@ public class CodeGenExpr : SemaVisitor {
     }
     public void visit(const SemaDeclStmt node) {
         CodeGenStmt.decl(this, node)
-        // `C y = x` with x a `new unique` owner: y now owns the object, x is null.
-        SemaExpr moved = node.getMoveFrom()
-        if moved != null {
-            CodeGenStmt.emitNullStore(this, this.genAddr(moved))
-        }
-        // `C y = x` with x a shared holder: y is a second holder, so count it.
-        SemaLocalVar hv = node.getVar()
-        SemaExpr hinit = node.getExpr()
-        if hv != null && hinit != null {
-            // (a weak initializer is a PROMOTION: its read already yielded the object
-            // if it lives, or null, which retain ignores)
-            bool counted = hinit.isSharedHolder() || hinit.isWeakRef()
-            if hv.isSharedHolder() && counted {
-                pointer held
-                this.llvm.buildLoad2(this.builder, this.ptrType(), hv.getLlvmAlloca(), "held", held)
-                CodeGenStmt.emitRetain(this, held)
-            }
-        }
         CodeGenDebug dbg = this.cgm.getDebug()
         if dbg != null {
             SemaLocalVar dv = node.getVar()
@@ -866,10 +746,6 @@ public class CodeGenExpr : SemaVisitor {
             pointer ty = this.lowerType(v.getType())
             pointer loaded
             this.llvm.buildLoad2(this.builder, ty, addr, "ld", loaded)
-            // a weak reference reads as the object only while it lives
-            if v.isWeakRef() {
-                loaded = CodeGenStmt.emitWeakGet(this, loaded)
-            }
             v.setLlvmValue(loaded)
         }
     }
@@ -924,9 +800,6 @@ public class CodeGenExpr : SemaVisitor {
             pointer fty = this.lowerType(a.getType())
             pointer loaded
             this.llvm.buildLoad2(this.builder, fty, fldPtr, "fldv", loaded)
-            if a.isWeakRef() {
-                loaded = CodeGenStmt.emitWeakGet(this, loaded)
-            }
             a.setLlvmValue(loaded)
         }
     }
@@ -1012,12 +885,13 @@ public class CodeGenExpr : SemaVisitor {
             pointer g = cg.globalString(this.cgm.getModule(), this.cgm.getCtx(), nm)
             pointer lenC
             this.llvm.constInt(i32n, str.len(nm), false, lenC)
-            List<pointer> fields = new unique List<pointer>()
+            List<pointer> fields = new List<pointer>()
             fields.add(g)
             fields.add(lenC)
             pointer sv
             cg.constNamedStructN(strTy, fields, sv)
             node.setLlvmValue(sv)
+            delete fields
             return
         }
 
@@ -1033,7 +907,7 @@ public class CodeGenExpr : SemaVisitor {
         this.llvm.int32TypeInContext(this.cgm.getCtx(), i32t)
         pointer zero
         this.llvm.constInt(i32t, 0, false, zero)
-        List<pointer> idxs = new unique List<pointer>()
+        List<pointer> idxs = new List<pointer>()
         idxs.add(zero)
         idxs.add(idx)
         pointer slot
@@ -1041,6 +915,7 @@ public class CodeGenExpr : SemaVisitor {
         pointer loaded
         this.llvm.buildLoad2(this.builder, strTy, slot, "ennm", loaded)
         node.setLlvmValue(loaded)
+        delete idxs
     }
 
     // ── error handling ────────────────────────────────────────────────────────
@@ -1065,13 +940,14 @@ public class CodeGenExpr : SemaVisitor {
         this.llvm.int32TypeInContext(this.cgm.getCtx(), i32len)
         pointer lenC
         this.llvm.constInt(i32len, len, false, lenC)
-        List<pointer> fields = new unique List<pointer>()
+        List<pointer> fields = new List<pointer>()
         fields.add(g)
         fields.add(lenC)
         pointer strTy = this.cgm.getStringTy()
         pointer sv
         cg.constNamedStructN(strTy, fields, sv)
         node.setLlvmValue(sv)
+        delete fields
     }
     public void visit(const SemaComplexValue node) { }
     public void visit(const SemaArrayValue node) {
@@ -1143,9 +1019,9 @@ public class CodeGenExpr : SemaVisitor {
         pointer pty = this.ptrType()
 
         // suite_case_begin(label) — prints "    <label> ...", no newline.
-        List<pointer> lblTy = new unique List<pointer>()
+        List<pointer> lblTy = new List<pointer>()
         lblTy.add(pty)
-        List<pointer> beginArgs = new unique List<pointer>()
+        List<pointer> beginArgs = new List<pointer>()
         beginArgs.add(this.cgm.cstr(label))
         this.cgm.callVoidRt("suite_case_begin", lblTy, beginArgs)
 
@@ -1155,8 +1031,8 @@ public class CodeGenExpr : SemaVisitor {
         this.cgm.zeroErrSlot(errSlot)
         this.cgm.incrSuiteCounter(this.cgm.suiteCounter("__fly_suite_total"))
         // objects the case leaves alive are reported under its result line
-        List<pointer> noTy = new unique List<pointer>()
-        List<pointer> noArg = new unique List<pointer>()
+        List<pointer> noTy = new List<pointer>()
+        List<pointer> noArg = new List<pointer>()
         this.cgm.emitStaticMark()
         this.cgm.callVoidRt("obj_case_begin", noTy, noArg)
 
@@ -1184,10 +1060,10 @@ public class CodeGenExpr : SemaVisitor {
         this.llvm.buildStructGEP2(this.builder, errTy, errSlot, 1, "endm", endMsgP)
         pointer endMsg
         this.llvm.buildLoad2(this.builder, pty, endMsgP, "endmsg", endMsg)
-        List<pointer> resTy = new unique List<pointer>()
+        List<pointer> resTy = new List<pointer>()
         resTy.add(i32)
         resTy.add(pty)
-        List<pointer> resArgs = new unique List<pointer>()
+        List<pointer> resArgs = new List<pointer>()
         resArgs.add(endCode)
         resArgs.add(endMsg)
         this.cgm.callVoidRt("suite_case_result", resTy, resArgs)
@@ -1207,6 +1083,12 @@ public class CodeGenExpr : SemaVisitor {
         this.cgm.consumeErr(errSlot, 3)     // with what is attached to it (fly-lang/fly#260)
         this.br(contBB)
         this.position(contBB)
+        delete resArgs
+        delete resTy
+        delete noArg
+        delete noTy
+        delete beginArgs
+        delete lblTy
     }
 
     // test — an inline `test {}` block, gated at RUN TIME on the thread-local
@@ -1237,6 +1119,11 @@ public class CodeGenExpr : SemaVisitor {
         }
         this.br(mergeBB)
         this.position(mergeBB)
+    }
+
+    // free — the objects this one owns go with it.
+    public void free() {
+        delete this.frames
     }
 }
 

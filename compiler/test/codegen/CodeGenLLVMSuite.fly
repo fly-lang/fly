@@ -20,7 +20,7 @@ import fly.assert
 // buildAddVerifies — build `i32 add(i32,i32)` through CodeGenLLVM's marshalled
 // functionTypeN and return whether the module passes verifyModule.
 public bool buildAddVerifies() {
-    CodeGenLLVM cg = new unique CodeGenLLVM()
+    CodeGenLLVM cg = new CodeGenLLVM()
     LLVM llvm = cg.getLLVM()
     pointer ctx
     llvm.contextCreate(ctx)
@@ -28,7 +28,7 @@ public bool buildAddVerifies() {
     llvm.moduleCreateWithNameInContext("m", ctx, mod)
     pointer i32
     llvm.int32TypeInContext(ctx, i32)
-    List<pointer> params = new unique List<pointer>()
+    List<pointer> params = new List<pointer>()
     params.add(i32)
     params.add(i32)
     pointer fnTy
@@ -50,6 +50,8 @@ public bool buildAddVerifies() {
     llvm.buildRet(b, sum, ret)
     bool ok = false
     llvm.verifyModule(mod, ok)
+    delete params
+    delete cg
     return ok
 }
 

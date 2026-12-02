@@ -588,9 +588,10 @@ suite StrSuite {
         case "join puts the separator between parts": {
             List<string> p = str.split("a b c", " ")
             assert.assertStr(str.join(p, "-"), "a-b-c", 1011)
-            List<string> none = new unique List<string>()
+            List<string> none = new List<string>()
             assert.assertStr(str.join(none, ","), "", 1012)
             delete p
+            delete none
         }
         case "compare orders byte by byte, a prefix first": {
             assert.assertEqI(str.compare("abc", "abd"), 0 - 1, 1021)

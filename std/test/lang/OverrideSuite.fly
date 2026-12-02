@@ -85,23 +85,29 @@ suite OverrideSuite {
     // ── static-type dispatch ─────────────────────────────────────────────────
     void staticTest() {
         case "each class calls its own implementation": {
-            Square sq = new unique Square()
-            Triangle tr = new unique Triangle()
-            Shape sh = new unique Shape()
+            Square sq = new Square()
+            Triangle tr = new Triangle()
+            Shape sh = new Shape()
             assert.assertEqI(sq.sides(), 4, 101)
             assert.assertEqI(tr.sides(), 3, 102)
             assert.assertEqI(sh.sides(), 0, 103)
+            delete sh
+            delete tr
+            delete sq
         }
         case "a non-overridden method is shared by every level": {
             // Hoisted: the reference cannot chain a call onto a `new` expression
             // (postfix-on-new is self-host-only, B014), and the seed compiles
             // this suite in stage1's interleaved pass.
-            Shape shBase = new unique Shape()
-            Square shSquare = new unique Square()
-            Leaf shLeaf = new unique Leaf()
+            Shape shBase = new Shape()
+            Square shSquare = new Square()
+            Leaf shLeaf = new Leaf()
             assert.assertEqI(shBase.family(), 1, 104)
             assert.assertEqI(shSquare.family(), 1, 105)
             assert.assertEqI(shLeaf.family(), 1, 106)
+            delete shLeaf
+            delete shSquare
+            delete shBase
         }
     }
 
@@ -118,22 +124,27 @@ suite OverrideSuite {
             delete sq
         }
         case "reassigning the base reference switches implementations": {
-            Shape s = new unique Square()
+            Shape s = new Square()
             assert.assertEqI(s.sides(), 4, 203)
-            s = new unique Triangle()
+            delete s
+            s = new Triangle()
             assert.assertEqI(s.sides(), 3, 204)
-            s = new unique Shape()
+            delete s
+            s = new Shape()
             assert.assertEqI(s.sides(), 0, 205)
+            delete s
         }
         case "the base instance is unaffected by any override": {
-            Shape sh = new unique Shape()
-            Shape sq = new unique Square()
+            Shape sh = new Shape()
+            Shape sq = new Square()
             assert.assertEqI(sh.sides(), 0, 206)
             assert.assertEqI(sq.sides(), 4, 207)
             assert.assertEqI(sh.sides(), 0, 208)
+            delete sq
+            delete sh
         }
         case "repeated dispatch is stable": {
-            Shape s = new unique Triangle()
+            Shape s = new Triangle()
             int bad = 0 - 1
             int i = 0
             while i < 50 {
@@ -143,6 +154,7 @@ suite OverrideSuite {
                 i = i + 1
             }
             assert.assertEqI(bad, 0 - 1, 209)
+            delete s
         }
     }
 
@@ -178,16 +190,21 @@ suite OverrideSuite {
     // ── through parameters and return values ─────────────────────────────────
     void indirectTest() {
         case "dispatch through a base-typed parameter": {
-            Square sq = new unique Square()
+            Square sq = new Square()
             assert.assertEqI(sidesOf(sq), 4, 401)
-            Triangle tr = new unique Triangle()
+            Triangle tr = new Triangle()
             assert.assertEqI(sidesOf(tr), 3, 402)
-            Shape sh = new unique Shape()
+            Shape sh = new Shape()
             assert.assertEqI(sidesOf(sh), 0, 403)
-            Leaf lf = new unique Leaf()
+            Leaf lf = new Leaf()
             assert.assertEqI(sidesOf(lf), 5, 404)
-            Deep dp = new unique Deep()
+            Deep dp = new Deep()
             assert.assertEqI(sidesOf(dp), 7, 405)
+            delete dp
+            delete lf
+            delete sh
+            delete tr
+            delete sq
         }
         case "dispatch through a returned base reference": {
             Shape a = pick(0)
@@ -214,25 +231,32 @@ suite OverrideSuite {
             // Shape.corners() calls this.sides(); on a Square that must be 4.
             // Hoisted: postfix-on-new is self-host-only (B014) and the seed
             // compiles this suite in stage1's interleaved pass.
-            Shape scShape = new unique Shape()
-            Square scSquare = new unique Square()
-            Triangle scTriangle = new unique Triangle()
+            Shape scShape = new Shape()
+            Square scSquare = new Square()
+            Triangle scTriangle = new Triangle()
             assert.assertEqI(scShape.corners(), 0, 501)
             assert.assertEqI(scSquare.corners(), 4, 502)
             assert.assertEqI(scTriangle.corners(), 3, 503)
+            delete scTriangle
+            delete scSquare
+            delete scShape
         }
         case "the self-call resolves through a base reference too": {
-            Shape s = new unique Square()
+            Shape s = new Square()
             assert.assertEqI(s.corners(), 4, 504)
-            s = new unique Triangle()
+            delete s
+            s = new Triangle()
             assert.assertEqI(s.corners(), 3, 505)
+            delete s
         }
         case "the self-call works down a two-level chain": {
             // Hoisted: postfix-on-new is self-host-only (B014).
-            Leaf scLeaf = new unique Leaf()
-            Deep scDeep = new unique Deep()
+            Leaf scLeaf = new Leaf()
+            Deep scDeep = new Deep()
             assert.assertEqI(scLeaf.corners(), 5, 506)
             assert.assertEqI(scDeep.corners(), 7, 507)
+            delete scDeep
+            delete scLeaf
         }
     }
 }

@@ -19,7 +19,12 @@ public class Owner {
     Leaf mine
 
     public Owner() {
-        this.mine = new unique Leaf()
+        this.mine = new Leaf()
+    }
+
+    // free — the objects this one owns go with it.
+    public void free() {
+        delete this.mine
     }
 }
 

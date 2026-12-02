@@ -79,7 +79,7 @@ public class Formatter {
 
     // layoutPass — one pass of statement placement (see format).
     public string layoutPass(const string src) {
-        Parser p = new unique Parser(src)
+        Parser p = new Parser(src)
         p.setRecordBlocks(true)
         ASTModule _ignored = p.parseModule("<fmt>")
         if p.isSuccess() == false {
@@ -92,6 +92,7 @@ public class Formatter {
                 di = di + 1
             }
             this.ok = false
+            delete p
             return src
         }
         List<ASTBlockStmt> blocks = p.getBlocks()
@@ -99,7 +100,7 @@ public class Formatter {
         List<ASTBlockStmt> owners = p.getStmtBlocks()
 
         // the blocks that need a line break somewhere
-        List<ASTBlockStmt> todo = new unique List<ASTBlockStmt>()
+        List<ASTBlockStmt> todo = new List<ASTBlockStmt>()
         int bi = 0
         while bi < blocks.size() {
             ASTBlockStmt b = blocks.get(bi)
@@ -111,8 +112,8 @@ public class Formatter {
 
         // edits of the outermost ones only: (offset, indent) — a line break, then
         // `indent`, replacing the blanks just before `offset`
-        List<int> offs = new unique List<int>()
-        List<string> indents = new unique List<string>()
+        List<int> offs = new List<int>()
+        List<string> indents = new List<string>()
         int ti = 0
         while ti < todo.size() {
             ASTBlockStmt b = todo.get(ti)
@@ -140,9 +141,18 @@ public class Formatter {
             ti = ti + 1
         }
         if offs.size() == 0 {
+            delete indents
+            delete offs
+            delete todo
+            delete p
             return src
         }
-        return applyBreaks(src, offs, indents, lineEnding(src))
+        string result = applyBreaks(src, offs, indents, lineEnding(src))
+        delete indents
+        delete offs
+        delete todo
+        delete p
+        return result
     }
 
     // tidyPass — fix, around every block, what expanding a one-liner leaves behind:
@@ -153,17 +163,18 @@ public class Formatter {
     // Offsets come from the parsed blocks, so nothing inside a string literal moves.
     // One edit per seam and pass; format repeats the pass until nothing changes.
     public string tidyPass(const string src) {
-        Parser p = new unique Parser(src)
+        Parser p = new Parser(src)
         p.setRecordBlocks(true)
         ASTModule _ignored = p.parseModule("<fmt>")
         if p.isSuccess() == false {
             this.ok = false
+            delete p
             return src
         }
         List<ASTBlockStmt> blocks = p.getBlocks()
-        List<int> starts = new unique List<int>()
-        List<int> ends = new unique List<int>()
-        List<string> texts = new unique List<string>()
+        List<int> starts = new List<int>()
+        List<int> ends = new List<int>()
+        List<string> texts = new List<string>()
         int bi = 0
         while bi < blocks.size() {
             ASTBlockStmt b = blocks.get(bi)
@@ -175,9 +186,18 @@ public class Formatter {
             bi = bi + 1
         }
         if starts.size() == 0 {
+            delete texts
+            delete ends
+            delete starts
+            delete p
             return src
         }
-        return this.applyEdits(starts, ends, texts, src)
+        string result = this.applyEdits(starts, ends, texts, src)
+        delete texts
+        delete ends
+        delete starts
+        delete p
+        return result
     }
 
     // tidyBlock — the edits tidyPass makes around the block `{` at lb, `}` at rb.
@@ -240,17 +260,18 @@ public class Formatter {
     // several lines are left as they are, and so is anything that is not a parameter
     // list (a long call or string stays: breaking those is a judgement call).
     public string wrapPass(const string src) {
-        Parser p = new unique Parser(src)
+        Parser p = new Parser(src)
         p.setRecordBlocks(true)
         ASTModule _ignored = p.parseModule("<fmt>")
         if p.isSuccess() == false {
             this.ok = false
+            delete p
             return src
         }
         List<int> starts = p.getParamStarts()
         List<int> groups = p.getParamGroups()
-        List<int> offs = new unique List<int>()
-        List<string> indents = new unique List<string>()
+        List<int> offs = new List<int>()
+        List<string> indents = new List<string>()
         int n = (int)starts.size()
         int i = 0
         while i < n {
@@ -263,9 +284,16 @@ public class Formatter {
             i = j
         }
         if offs.size() == 0 {
+            delete indents
+            delete offs
+            delete p
             return src
         }
-        return applyBreaks(src, offs, indents, "\n")
+        string result = applyBreaks(src, offs, indents, "\n")
+        delete indents
+        delete offs
+        delete p
+        return result
     }
 
     // byteIs — `s` has the byte `c` at `i` (false out of range).
@@ -299,7 +327,7 @@ public class Formatter {
     // as the hidden return slot (see Formatter), so a class type may not end the list.
     public string applyEdits(const List<int> starts, const List<int> ends, const List<string> texts, const string src) {
         int n = (int)starts.size()
-        List<bool> done = new unique List<bool>()
+        List<bool> done = new List<bool>()
         int k = 0
         while k < n {
             done.add(false)
@@ -324,6 +352,7 @@ public class Formatter {
             out = str.concat(str.concat(head, texts.get(best)), tail)
             step = step + 1
         }
+        delete done
         return out
     }
 }

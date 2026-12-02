@@ -70,50 +70,6 @@ public class ResolverExpr {
         r.setCurrentExpr(e)
     }
 
-    // ownedSource — may an owner take this value? A `new unique` object, another
-    // owner (moved), the result of a call that returns an owner, or null (which
-    // just deletes what the owner held).
-    // sharedSource — may a shared holder take this value? A `new shared` object,
-    // another holder (counted copy), the result of a call that returns a
-    // holder, or null (which just releases what the holder had).
-    public static bool sharedSource(const SemaExpr e) {
-        if e.isSharedHolder() {
-            return true          // a counted copy, from a local or a holding field
-        }
-        if e.isWeakRef() {
-            return true          // a promotion: counted when the object still lives, else null
-        }
-        if e.getKind() == SemaKind.VALUE && e.getType() == null {
-            return true
-        }
-        SemaCall c = e.asCall()
-        if c == null {
-            return false
-        }
-        if c.getAST().getCallKind() == ASTCallKind.CALL_NEW_SHARED {
-            return true
-        }
-        return ResolverStmt.callReturnsShared(c)
-    }
-
-    public static bool ownedSource(const SemaExpr e) {
-        if e.isUniqueOwner() {
-            // only a LOCAL owner moves; an owning field lends, it never gives up
-            return e.getKind() == SemaKind.LOCAL_VAR
-        }
-        if e.getKind() == SemaKind.VALUE && e.getType() == null {
-            return true
-        }
-        SemaCall c = e.asCall()
-        if c == null {
-            return false
-        }
-        if c.getAST().getCallKind() == ASTCallKind.CALL_NEW_UNIQUE {
-            return true
-        }
-        return ResolverStmt.callReturnsOwned(c)
-    }
-
     public static void binary(const Resolver r, const ASTBinary node) {
         ASTExpr l = node.getLeftExpr()
         l.accept(r)
@@ -122,19 +78,7 @@ public class ResolverExpr {
         bool lLit = left != null && left == r.getLitExpr()
         bool lNeg = r.isLitNeg()
         ASTExpr rt = node.getRightExpr()
-        // `owner = new unique C()`: an owner may take a fresh object, so the
-        // right side is a place where `new unique` is allowed.
-        bool ownerTarget = false
-        if left != null {
-            bool owningLeft = left.isUniqueOwner() || left.isSharedHolder() || left.isWeakRef()
-            ownerTarget = node.getBinaryKind() == ASTBinaryKind.OP_BINARY_ASSIGN && owningLeft
-        }
-        ASTExpr savedSite = r.getUniqueSite()
-        if ownerTarget {
-            r.setUniqueSite(rt)
-        }
         rt.accept(r)
-        r.setUniqueSite(savedSite)
         SemaExpr right = r.getCurrentExpr()
         bool rLit = right != null && right == r.getLitExpr()
         bool rNeg = r.isLitNeg()
@@ -214,51 +158,6 @@ public class ResolverExpr {
                         }
                     }
                 }
-                // `new unique` ownership. An owner takes only what it may delete: a
-                // fresh `new unique` object, another owner (a move, which leaves the
-                // source null), an owned call result, or null; its old object is
-                // deleted first (codegen). An owner moves only into another owner, a
-                // new declaration or a return: anything else would leave two names
-                // for one owned object.
-                if left != null && right != null {
-                    bool rLocal = right.getKind() == SemaKind.LOCAL_VAR
-                    if r.isReturnAssign() {
-                        // a returned owner OR holder hands its reference to the caller:
-                        // the local is left null, so its scope end neither deletes nor
-                        // releases it
-                        bool handsOut = right.isUniqueOwner() || right.isSharedHolder()
-                        if handsOut && rLocal {
-                            r.getReturnMoves().add(right)
-                        }
-                    } elsif left.isWeakRef() {
-                        // a weak variable takes only a new weak reference (`w = weak h`)
-                        // or null; anything else would be released without being counted
-                        bool wNull = right.getKind() == SemaKind.VALUE && right.getType() == null
-                        if right.isWeakMake() == false && wNull == false {
-                            r.diagStr(node.getOpLocation(), DiagID.err_sema_weak_ref,
-                                    "a weak variable takes only 'weak h' or null")
-                        }
-                    } elsif left.isSharedHolder() {
-                        if ResolverExpr.sharedSource(right) == false {
-                            r.diagStr(node.getOpLocation(), DiagID.err_sema_shared_ref,
-                                    "a holder takes only a 'new shared' object, a holder, a held result or null")
-                        }
-                    } elsif right.isSharedHolder() && rLocal {
-                        r.diagStr(node.getOpLocation(), DiagID.err_sema_shared_ref,
-                                "a holder is copied only into another holder, a new declaration (C y = x) or a return")
-                    } elsif left.isUniqueOwner() {
-                        if left == right {
-                            r.diagStr(node.getOpLocation(), DiagID.err_sema_unique_move,
-                                    "an owner cannot be assigned to itself")
-                        } elsif ResolverExpr.ownedSource(right) == false {
-                            r.diagStr(node.getOpLocation(), DiagID.err_sema_unique_move,
-                                    "an owner takes only a 'new unique' object, another owner, an owned result or null")
-                        }
-                    } elsif right.isUniqueOwner() && right.getKind() == SemaKind.LOCAL_VAR {
-                        r.diagStr(node.getOpLocation(), DiagID.err_sema_unique_move,
-                                "the owner moves only into another owner, a new declaration (C y = x) or a return")
-                    }
-                }
                 // Assignment compatibility: the assignee's type must accept the RHS
                 if left != null {
                     if right != null {
@@ -311,25 +210,6 @@ public class ResolverExpr {
         SemaExpr inner = r.getCurrentExpr()
         SemaUnary u = SemaBuilder.CreateUnary(node, inner)
         ASTUnaryKind uk = node.getOpKind()
-        // `weak h`: one weak reference to the object of h, which must be a shared
-        // holder (or another weak reference). Like `new unique`, it only appears
-        // where a variable takes it — a weak reference left in mid-air would be
-        // counted and never released.
-        if uk == ASTUnaryKind.OP_UNARY_WEAK {
-            u.setWeakMake(true)
-            if inner != null {
-                if inner.isSharedHolder() == false && inner.isWeakRef() == false {
-                    r.diagStr(node.getLoc(), DiagID.err_sema_weak_ref,
-                            "it observes a 'new shared' object: write 'weak h' with h a shared holder")
-                }
-            }
-            if r.getUniqueSite() != node {
-                r.diagStr(node.getLoc(), DiagID.err_sema_weak_ref,
-                        "it must initialize a variable declaration or be assigned to a weak variable")
-            }
-            r.setCurrentExpr(u)
-            return
-        }
         if inner != null {
             // `-5` is still a constant for the narrowing check: re-record the
             // literal under the unary that negates it.
@@ -777,7 +657,7 @@ public class ResolverExpr {
             }
         }
         List<ASTExpr> asts = node.getValues()
-        List<SemaExpr> vals = new unique List<SemaExpr>()
+        List<SemaExpr> vals = new List<SemaExpr>()
         SemaType elemT = expectedEl
         int i = 0
         while i < asts.size() {
@@ -798,9 +678,11 @@ public class ResolverExpr {
         if elemT == null {
             r.diag(node.getLoc(), DiagID.err_sema_cannot_infer_array_type)
             r.setCurrentExpr(null)
+            delete vals
             return
         }
         r.setCurrentExpr(SemaBuilder.CreateArrayValue(node, elemT, vals))
+        delete vals
     }
 
     // structValue — `{name = expr, ...}` (B029): the target type comes from the

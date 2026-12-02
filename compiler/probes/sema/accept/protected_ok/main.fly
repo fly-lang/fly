@@ -55,8 +55,10 @@ class Mid : Base {
     }
 
     public int fresh() {
-        Base b = new unique Base(5)
-        return b.get()
+        Base b = new Base(5)
+        int result = b.get()
+        delete b
+        return result
     }
 }
 
@@ -73,14 +75,20 @@ class Leaf : Mid {
 }
 
 void main() {
-    Mid m = new unique Mid(2)
-    Mid o = new unique Mid(10)
-    Leaf l = new unique Leaf(4)
+    Mid m = new Mid(2)
+    Mid o = new Mid(10)
+    Leaf l = new Leaf(4)
     int total = m.viaThis() + m.viaSuper() + m.viaOther(o) + m.viaBase(l) + m.statics() + m.fresh()
     total = total + l.deep() + m.own(o)
     // 4 + 4 + 20 + 8 + 10 + 5 + 5 + 20
     if total != 76 {
+        delete l
+        delete o
+        delete m
         fail 1, "protected access misbehaved"
     }
     io.printLn(str.convert(total))
+    delete l
+    delete o
+    delete m
 }

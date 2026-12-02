@@ -29,8 +29,8 @@ public class ASTModule : ASTNode {
         this.name = name
         this.header = false
         this.fileTag = ""
-        this.nodes = new unique List<ASTNode>()
-        this.imports = new unique List<ASTImport>()
+        this.nodes = new List<ASTNode>()
+        this.imports = new List<ASTImport>()
         this.pool = null
     }
 
@@ -77,5 +77,11 @@ public class ASTModule : ASTNode {
 
     public void accept(const ASTVisitor v) {
         v.visit(this)
+    }
+
+    // free — the objects this one owns go with it.
+    public void free() {
+        delete this.nodes
+        delete this.imports
     }
 }

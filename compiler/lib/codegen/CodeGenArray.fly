@@ -64,12 +64,13 @@ public class CodeGenArray {
                 ev = cge.coerce(ev, el.getType(), at.getElementType())
                 pointer idxC
                 llvm.constInt(i64t, (long)i, false, idxC)
-                List<pointer> idxs = new unique List<pointer>()
+                List<pointer> idxs = new List<pointer>()
                 idxs.add(idxC)
                 pointer elemPtr
                 cg.buildGEP2N(b, elemLL, dataPtr, idxs, "arrelem", elemPtr)
                 CodeGenArray.storeElement(cge, elemPtr, ev, at.getElementType())
                 i = i + 1
+                delete idxs
             }
             llvm.constInt(i64t, (long)n, false, lenV)
         }
@@ -155,7 +156,7 @@ public class CodeGenArray {
         // A length resolves as `int` (i32) but the fat pointer's len field and the
         // byte-count arithmetic are both i64 — widen before either is used, or the
         // multiply and the insertvalue get mismatched operand types.
-        List<pointer> lens = new unique List<pointer>()
+        List<pointer> lens = new List<pointer>()
         SemaArrayType cur = at
         while cur != null {
             SemaExpr ce = cur.getSizeExpr()
@@ -173,6 +174,7 @@ public class CodeGenArray {
             }
         }
         CodeGenArray.buildSized(cge, alloca, at, lens, 0)
+        delete lens
     }
 
     // buildSized — allocate and fill the array of dimension `level` of a sized
@@ -330,7 +332,7 @@ public class CodeGenArray {
         cge.position(bodyBB)
         pointer iBody
         llvm.buildLoad2(b, i64t, idxA, "arow.ib", iBody)
-        List<pointer> gi = new unique List<pointer>()
+        List<pointer> gi = new List<pointer>()
         gi.add(iBody)
         pointer slot
         cg.buildGEP2N(b, arrTy, dataPtr, gi, "arow.slot", slot)
@@ -348,6 +350,7 @@ public class CodeGenArray {
             CodeGenArray.emitFailedFill(cge, dataPtr, idxA, rowT, failBB)
         }
         cge.position(endBB)
+        delete gi
     }
 
     // slotOf — the ADDRESS of the %array fat pointer behind an array-typed
@@ -467,7 +470,7 @@ public class CodeGenArray {
         cge.position(bodyBB)
         pointer iBody
         llvm.buildLoad2(b, i64t, idxA, "anew.ib", iBody)
-        List<pointer> gi = new unique List<pointer>()
+        List<pointer> gi = new List<pointer>()
         gi.add(iBody)
         pointer slot
         cg.buildGEP2N(b, elemLL, dataPtr, gi, "anew.slot", slot)
@@ -492,6 +495,7 @@ public class CodeGenArray {
             CodeGenArray.emitFailedFill(cge, dataPtr, idxA, cls, failBB)
         }
         cge.position(endBB)
+        delete gi
     }
 
     // emitFailedFill — the body of `anew.fail` / `arow.fail`, where a failure
@@ -538,10 +542,9 @@ public class CodeGenArray {
     // emitDestroyBuilt — release the elements `start` down to 0 of a buffer whose
     // declaration failed, the last built first, as `delete` releases them: a
     // class element's free() runs (the slot of the element that failed is still
-    // null — it released itself as a failed `new` does), a struct element gives
-    // back the fields it owns, holds or observes, a row releases its own
-    // elements and then its buffer (emitDestroyRow). Elements of any other type
-    // hold nothing, and no loop is emitted for them.
+    // null — it released itself as a failed `new` does), a row releases its own
+    // elements and then its buffer (emitDestroyRow). Elements of any other type,
+    // structs included, hold nothing to release, and no loop is emitted for them.
     public static void emitDestroyBuilt(const CodeGenExpr cge, const pointer dataPtr, const pointer start,
             const SemaType elemT) {
         if elemT == null {
@@ -550,6 +553,9 @@ public class CodeGenArray {
         SemaClassType cls = elemT.asClass()
         SemaArrayType rowT = elemT.asArray()
         if cls == null && rowT == null {
+            return
+        }
+        if rowT == null && cls.getClassKind() == SemaClassKind.STRUCT {
             return
         }
         LLVM llvm = cge.getLLVM()
@@ -582,14 +588,12 @@ public class CodeGenArray {
         cge.position(bodyBB)
         pointer jBody
         llvm.buildLoad2(b, i64t, jA, "afail.jb", jBody)
-        List<pointer> gi = new unique List<pointer>()
+        List<pointer> gi = new List<pointer>()
         gi.add(jBody)
         pointer slot
         cg.buildGEP2N(b, elemLL, dataPtr, gi, "afail.slot", slot)
         if rowT != null {
             CodeGenArray.emitDestroyRow(cge, slot, rowT)
-        } elsif cls.getClassKind() == SemaClassKind.STRUCT {
-            CodeGenStmt.emitDeleteOwnedFields(cge, cls, slot)
         } else {
             CodeGenStmt.emitDeleteSlot(cge, cls, slot)
         }
@@ -601,6 +605,7 @@ public class CodeGenArray {
         cge.br(condBB)
 
         cge.position(doneBB)
+        delete gi
     }
 
     // emitDestroyRow — release a row of a declaration that failed: every element
@@ -700,10 +705,11 @@ public class CodeGenArray {
         llvm.int8TypeInContext(cgm.getCtx(), i8t)
         pointer neg8
         llvm.constInt(i64t, -8, true, neg8)
-        List<pointer> gi = new unique List<pointer>()
+        List<pointer> gi = new List<pointer>()
         gi.add(neg8)
         pointer hdr
         cg.buildGEP2N(cge.getBuilder(), i8t, dataPtr, gi, name, hdr)
+        delete gi
         return hdr
     }
 
@@ -821,7 +827,7 @@ public class CodeGenArray {
         cge.position(bodyBB)
         pointer iBody
         llvm.buildLoad2(b, i64t, idxA, "arel.ib", iBody)
-        List<pointer> gi = new unique List<pointer>()
+        List<pointer> gi = new List<pointer>()
         gi.add(iBody)
         pointer elemSlot
         cg.buildGEP2N(b, arrTy, dataPtr, gi, "arel.elem", elemSlot)
@@ -834,6 +840,7 @@ public class CodeGenArray {
         cge.br(condBB)
 
         cge.position(endBB)
+        delete gi
     }
 
     // retainValueIfLValue — take a reference when an array value comes from an
@@ -945,10 +952,11 @@ public class CodeGenArray {
         CodeGenError.failWithCode(cge, CodeGenArray.oobCode(), CodeGenArray.oobMessage(cge.stmtWhere()))
 
         cge.position(okBB)
-        List<pointer> gidx = new unique List<pointer>()
+        List<pointer> gidx = new List<pointer>()
         gidx.add(idxV)
         pointer elemPtr
         cg.buildGEP2N(b, elemLL, dataPtr, gidx, "arr.elem", elemPtr)
+        delete gidx
         return elemPtr
     }
 
@@ -1059,7 +1067,7 @@ public class CodeGenArray {
         cge.position(bodyBB)
         pointer iBody
         llvm.buildLoad2(b, i64t, idxA, "ib", iBody)
-        List<pointer> gidx = new unique List<pointer>()
+        List<pointer> gidx = new List<pointer>()
         gidx.add(iBody)
         pointer elemPtr
         cg.buildGEP2N(b, elemLL, dataPtr, gidx, "forin.elemp", elemPtr)
@@ -1103,5 +1111,6 @@ public class CodeGenArray {
         cge.setBreakDepth(savedBreakDepth)
         cge.setContinueDepth(savedContDepth)
         cge.position(endBB)
+        delete gidx
     }
 }

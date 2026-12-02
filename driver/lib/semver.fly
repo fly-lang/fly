@@ -36,7 +36,7 @@ public class SemVer : Pooled {
         this.major = ma
         this.minor = mi
         this.patch = pa
-        this.more = new unique List<int>()
+        this.more = new List<int>()
         this.free = ""
     }
 
@@ -157,6 +157,11 @@ public class SemVer : Pooled {
     public bool gte(const SemVer o) {
         return this.cmp(o) >= 1
     }
+
+    // free — the objects this one owns go with it.
+    public void free() {
+        delete this.more
+    }
 }
 
 // One atom of a range: an operator plus a version. op codes:
@@ -206,7 +211,7 @@ public class SemVerRange : Pooled {
 
     public SemVerRange() {
         super()
-        this.atoms = new unique List<Atom>()
+        this.atoms = new List<Atom>()
     }
 
     public void add(const Atom a) {
@@ -229,6 +234,11 @@ public class SemVerRange : Pooled {
             i = i + 1
         }
         return ok
+    }
+
+    // free — the objects this one owns go with it.
+    public void free() {
+        delete this.atoms
     }
 }
 
@@ -268,7 +278,7 @@ public SemVer semverParse(const string s) {
     if b0 == 118 || b0 == 86 { // 'v' | 'V'
         pos = 1
     }
-    List<int> extra = new unique List<int>()
+    List<int> extra = new List<int>()
     int ma = 0
     int mi = 0
     int pa = 0
@@ -304,6 +314,7 @@ public SemVer semverParse(const string s) {
         r.addMore(extra.get(k))
         k = k + 1
     }
+    delete extra
     return r
 }
 

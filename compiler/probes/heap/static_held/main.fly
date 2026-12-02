@@ -28,11 +28,12 @@ public class Whole {
 
     public Whole(const string tag) {
         this.tag = tag
-        this.mine = new unique Part("its part")
+        this.mine = new Part("its part")
     }
 
     public void free() {
         io.printLn(this.tag)
+        delete this.mine
     }
 }
 

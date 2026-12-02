@@ -24,8 +24,8 @@ public class ASTLoopStmt : ASTStmt {
         super(loc, ASTStmtKind.STMT_LOOP)
         this.verifyConditionAtEnd = false
         this.endlessCond = false
-        this.init = new unique List<ASTStmt>()
-        this.post = new unique List<ASTStmt>()
+        this.init = new List<ASTStmt>()
+        this.post = new List<ASTStmt>()
     }
 
     public bool hasVerifyConditionAtEnd() {
@@ -67,5 +67,11 @@ public class ASTLoopStmt : ASTStmt {
 
     public void accept(const ASTVisitor v) {
         v.visit(this)
+    }
+
+    // free — the objects this one owns go with it.
+    public void free() {
+        delete this.init
+        delete this.post
     }
 }

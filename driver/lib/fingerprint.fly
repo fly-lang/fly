@@ -101,8 +101,8 @@ public class Fingerprint {
         } else {
             this.root = path.absolute(srcDir)
         }
-        List<string> pending = new unique List<string>()
-        List<string> files = new unique List<string>()
+        List<string> pending = new List<string>()
+        List<string> files = new List<string>()
         pending.add(this.root)
         int qi = 0
         while qi < pending.size() {
@@ -117,7 +117,10 @@ public class Fingerprint {
             i = i + 1
         }
         string filesHdr = str.concat("files", "\n")
-        return str.concat(header, str.concat(filesHdr, this.lines))
+        string result = str.concat(header, str.concat(filesHdr, this.lines))
+        delete files
+        delete pending
+        return result
     }
 
     // scanDir — enqueue the subdirectories of `dir` and collect its *.fly files

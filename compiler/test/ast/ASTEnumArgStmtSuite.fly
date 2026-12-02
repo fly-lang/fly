@@ -23,12 +23,14 @@ suite ASTEnumArgStmtSuite {
             assert.assertTrue(en.getIndex() == 2, 4)
             assert.assertTrue(en.getEnum() != null, 5)
             assert.assertTrue(en.getExprKind() == ASTExprKind.EXPR_VALUE, 6)
+            delete casePool
         }
         case "enum kind names": {
             Pool casePool = openPool()
             assert.assertStr(ASTKind.ENUM.name, "ENUM", 7)
             assert.assertStr(ASTKind.ENUM_ENTRY.name, "ENUM_ENTRY", 8)
             assert.assertStr(ASTKind.ARG.name, "ARG", 9)
+            delete casePool
         }
     }
 
@@ -42,6 +44,7 @@ suite ASTEnumArgStmtSuite {
             assert.assertTrue(a.getIndex() == 1, 11)
             assert.assertTrue(a.getExpr() != null, 12)
             assert.assertStr(a.str(), "ARG@0 #1", 13)
+            delete casePool
         }
     }
 
@@ -57,6 +60,7 @@ suite ASTEnumArgStmtSuite {
             assert.assertTrue(c.getStmtKind() == ASTStmtKind.STMT_CASE, 14)
             assert.assertTrue(c.getExpr() != null, 15)
             assert.assertTrue(c.getStmt() != null, 16)
+            delete casePool
         }
         case "ASTTestStmt: block body": {
             Pool casePool = openPool()
@@ -66,6 +70,7 @@ suite ASTEnumArgStmtSuite {
             t.setBody(body)
             assert.assertTrue(t.getStmtKind() == ASTStmtKind.STMT_TEST, 17)
             assert.assertTrue(t.getBody() != null, 18)
+            delete casePool
         }
         case "ASTRuleStmt: guard + body": {
             Pool casePool = openPool()
@@ -77,12 +82,14 @@ suite ASTEnumArgStmtSuite {
             r.setStmt(body)
             assert.assertTrue(r.getStmtKind() == ASTStmtKind.STMT_RULE, 19)
             assert.assertTrue(r.getExpr() != null, 20)
+            delete casePool
         }
         case "distinct stmt kinds": {
             Pool casePool = openPool()
             assert.assertFalse(ASTStmtKind.STMT_CASE == ASTStmtKind.STMT_TEST, 21)
             assert.assertFalse(ASTStmtKind.STMT_TEST == ASTStmtKind.STMT_RULE, 22)
             assert.assertFalse(ASTStmtKind.STMT_RULE == ASTStmtKind.STMT_DELETE, 23)
+            delete casePool
         }
     }
 }

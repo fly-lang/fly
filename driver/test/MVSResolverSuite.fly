@@ -28,11 +28,12 @@ public class LeafFetcher : ManifestFetcher {
     List<Manifest> fetched      // what fetch handed out: the resolver does not own it
 
     public LeafFetcher() {
-        this.fetched = new unique List<Manifest>()
+        this.fetched = new List<Manifest>()
     }
 
     public void free() {
         dropManifests(this.fetched)
+        delete this.fetched
     }
 
     public Manifest fetch(const string name, const GitDep dep) {
@@ -49,11 +50,12 @@ public class MaxVerFetcher : ManifestFetcher {
     List<Manifest> fetched      // what fetch handed out: the resolver does not own it
 
     public MaxVerFetcher() {
-        this.fetched = new unique List<Manifest>()
+        this.fetched = new List<Manifest>()
     }
 
     public void free() {
         dropManifests(this.fetched)
+        delete this.fetched
     }
 
     public Manifest fetch(const string name, const GitDep dep) {
@@ -73,11 +75,12 @@ public class ConflictFetcher : ManifestFetcher {
     List<Manifest> fetched      // what fetch handed out: the resolver does not own it
 
     public ConflictFetcher() {
-        this.fetched = new unique List<Manifest>()
+        this.fetched = new List<Manifest>()
     }
 
     public void free() {
         dropManifests(this.fetched)
+        delete this.fetched
     }
 
     public Manifest fetch(const string name, const GitDep dep) {
@@ -104,7 +107,7 @@ suite MVSResolverSuite {
 
     void semverBasicsTest() {
         case "SemVer parse + str + compare": {
-            Pool casePool = new unique Pool()
+            Pool casePool = new Pool()
             casePool.activate()
             SemVer a = semverParse("v1.2.3")
             assert.assertEqI(a.getMajor(), 1, 1)
@@ -115,6 +118,7 @@ suite MVSResolverSuite {
             assert.assertStr(semverParse("v3.14.15").str(), "3.14.15", 5)
             assert.assertTrue(semverParse("v1.0.0").lt(semverParse("v2.0.0")), 6)
             assert.assertTrue(semverParse("v1.2.3").eq(semverParse("1.2.3")), 7)
+            delete casePool
         }
     }
 
@@ -122,7 +126,7 @@ suite MVSResolverSuite {
     // equal to its own text and to nothing else (fly-lang/fly#300).
     void versionKindsTest() {
         case "a canonical version is its numbers, as many as written": {
-            Pool casePool = new unique Pool()
+            Pool casePool = new Pool()
             casePool.activate()
             assert.assertFalse(semverParse("1.2.3.4").isFree(), 50)
             assert.assertStr(semverParse("1.2.3.4").str(), "1.2.3.4", 51)
@@ -131,9 +135,10 @@ suite MVSResolverSuite {
             assert.assertTrue(semverParse("1.2.3.10").gt(semverParse("1.2.3.9")), 54)
             assert.assertStr(semverParse("2026.11").str(), "2026.11.0", 55)
             assert.assertTrue(semverParse("1").eq(semverParse("v1.0.0")), 56)
+            delete casePool
         }
         case "anything else is a free version: its text, no order": {
-            Pool casePool = new unique Pool()
+            Pool casePool = new Pool()
             casePool.activate()
             SemVer rc = semverParse("1.0.0-RC1")
             assert.assertTrue(rc.isFree(), 57)
@@ -145,9 +150,10 @@ suite MVSResolverSuite {
             assert.assertTrue(semverParse("nightly").isFree(), 63)
             assert.assertTrue(semverParse("1..2").isFree(), 64)
             assert.assertTrue(semverParse("1.2.").isFree(), 65)
+            delete casePool
         }
         case "no operator takes a free version in": {
-            Pool casePool = new unique Pool()
+            Pool casePool = new Pool()
             casePool.activate()
             assert.assertTrue(rangeMatchesStr("^1.0", "1.0.0.1"), 66)
             assert.assertFalse(rangeMatchesStr("^1.0", "1.0.0-RC1"), 67)
@@ -157,9 +163,10 @@ suite MVSResolverSuite {
             assert.assertFalse(rangeMatchesStr("nightly", "nightly2"), 71)
             assert.assertTrue(rangeMatchesStr("1.0.0-RC1", "1.0.0-RC1"), 72)
             assert.assertFalse(rangeMatchesStr("1.0.0", "1.0.0-RC1"), 73)
+            delete casePool
         }
         case "which requirement is one free version": {
-            Pool casePool = new unique Pool()
+            Pool casePool = new Pool()
             casePool.activate()
             assert.assertTrue(requirementIsFree("nightly"), 74)
             assert.assertTrue(requirementIsFree("1.0.0-RC1"), 75)
@@ -168,121 +175,157 @@ suite MVSResolverSuite {
             assert.assertFalse(requirementIsFree("*"), 78)
             assert.assertFalse(requirementIsFree("1.x"), 79)
             assert.assertFalse(requirementIsFree(">=1.0,<2.0"), 80)
+            delete casePool
         }
     }
 
     void freeTagTest() {
         case "two free tags of one package agree only when they are the same": {
-            Pool casePool = new unique Pool()
+            Pool casePool = new Pool()
             casePool.activate()
-            MVSResolver r = new unique MVSResolver(false)
-            Manifest root = new unique Manifest()
+            MVSResolver r = new MVSResolver(false)
+            Manifest root = new Manifest()
             root.setName("root")
             root.setVersion("0.1.0")
             root.addDep("libA", tagDep("https://host/A.git", "nightly"))
             root.addDep("libB", tagDep("https://host/B.git", "v1.0.0"))
-            MaxVerFetcher f = new unique MaxVerFetcher()
+            MaxVerFetcher f = new MaxVerFetcher()
             List<ResolvedPackage> res = r.resolve(root, f)
             assert.assertFalse(r.errorsEmpty(), 81)
             assert.assertEqL((long)res.size(), 0, 82)
             assert.assertTrue(r.errorAt(0).getIsConflict(), 83)
+            delete res
+            delete f
+            delete root
+            delete r
+            delete casePool
         }
         case "a free tag alone resolves to its text": {
-            Pool casePool = new unique Pool()
+            Pool casePool = new Pool()
             casePool.activate()
-            MVSResolver r = new unique MVSResolver(false)
-            Manifest root = new unique Manifest()
+            MVSResolver r = new MVSResolver(false)
+            Manifest root = new Manifest()
             root.setName("root")
             root.setVersion("0.1.0")
             root.addDep("libA", tagDep("https://host/A.git", "v1.0.0-rc1"))
-            LeafFetcher f = new unique LeafFetcher()
+            LeafFetcher f = new LeafFetcher()
             List<ResolvedPackage> res = r.resolve(root, f)
             assert.assertTrue(r.errorsEmpty(), 84)
             ResolvedPackage rp = r.findResolved(res, "libA")
             assert.assertStr(rp.getVersion(), "v1.0.0-rc1", 85)
+            delete res
+            delete f
+            delete root
+            delete r
+            delete casePool
         }
     }
 
     void singleDepTest() {
         case "single tag dep resolves to its version": {
-            Pool casePool = new unique Pool()
+            Pool casePool = new Pool()
             casePool.activate()
-            MVSResolver r = new unique MVSResolver(false)
-            Manifest root = new unique Manifest()
+            MVSResolver r = new MVSResolver(false)
+            Manifest root = new Manifest()
             root.setName("root")
             root.setVersion("0.1.0")
             root.addDep("libA", tagDep("https://host/A.git", "v1.0.0"))
-            LeafFetcher f = new unique LeafFetcher()
+            LeafFetcher f = new LeafFetcher()
             List<ResolvedPackage> res = r.resolve(root, f)
             assert.assertTrue(r.errorsEmpty(), 10)
             assert.assertEqL((long)res.size(), 1, 11)
             ResolvedPackage rp = r.findResolved(res, "libA")
             assert.assertStr(rp.getVersion(), "1.0.0", 12)
+            delete res
+            delete f
+            delete root
+            delete r
+            delete casePool
         }
     }
 
     void maxVersionTest() {
         case "MVS picks the highest required version": {
-            Pool casePool = new unique Pool()
+            Pool casePool = new Pool()
             casePool.activate()
-            MVSResolver r = new unique MVSResolver(false)
-            Manifest root = new unique Manifest()
+            MVSResolver r = new MVSResolver(false)
+            Manifest root = new Manifest()
             root.setName("root")
             root.setVersion("0.1.0")
             root.addDep("libA", tagDep("https://host/A.git", "v1.0.0"))
             root.addDep("libB", tagDep("https://host/B.git", "v1.0.0"))
-            MaxVerFetcher f = new unique MaxVerFetcher()
+            MaxVerFetcher f = new MaxVerFetcher()
             List<ResolvedPackage> res = r.resolve(root, f)
             assert.assertTrue(r.errorsEmpty(), 20)
             ResolvedPackage a = r.findResolved(res, "libA")
             assert.assertStr(a.getVersion(), "2.0.0", 21)
+            delete res
+            delete f
+            delete root
+            delete r
+            delete casePool
         }
     }
 
     void conflictTest() {
         case "conflicting URLs → E001, empty result": {
-            Pool casePool = new unique Pool()
+            Pool casePool = new Pool()
             casePool.activate()
-            MVSResolver r = new unique MVSResolver(false)
-            Manifest root = new unique Manifest()
+            MVSResolver r = new MVSResolver(false)
+            Manifest root = new Manifest()
             root.setName("root")
             root.setVersion("0.1.0")
             root.addDep("libA", tagDep("https://host1/A.git", "v1.0.0"))
             root.addDep("libB", tagDep("https://host2/B.git", "v1.0.0"))
-            ConflictFetcher f = new unique ConflictFetcher()
+            ConflictFetcher f = new ConflictFetcher()
             List<ResolvedPackage> res = r.resolve(root, f)
             assert.assertFalse(r.errorsEmpty(), 30)
             assert.assertEqL((long)res.size(), 0, 31)
             assert.assertTrue(r.errorAt(0).getIsConflict(), 32)
+            delete res
+            delete f
+            delete root
+            delete r
+            delete casePool
         }
     }
 
     void edgeCasesTest() {
         case "no deps → empty, no error": {
-            Pool casePool = new unique Pool()
+            Pool casePool = new Pool()
             casePool.activate()
-            MVSResolver r = new unique MVSResolver(false)
-            Manifest root = new unique Manifest()
+            MVSResolver r = new MVSResolver(false)
+            Manifest root = new Manifest()
             root.setName("root")
             root.setVersion("0.1.0")
-            NullFetcher f = new unique NullFetcher()
+            NullFetcher f = new NullFetcher()
             List<ResolvedPackage> res = r.resolve(root, f)
             assert.assertTrue(r.errorsEmpty(), 40)
             assert.assertEqL((long)res.size(), 0, 41)
+            delete res
+            delete f
+            delete root
+            delete r
+            delete casePool
         }
         case "fetch failure still resolves the constraint (no resolver error)": {
-            Pool casePool = new unique Pool()
+            Pool casePool = new Pool()
             casePool.activate()
-            MVSResolver r = new unique MVSResolver(false)
-            Manifest root = new unique Manifest()
+            MVSResolver r = new MVSResolver(false)
+            Manifest root = new Manifest()
             root.setName("root")
             root.setVersion("0.1.0")
             root.addDep("libX", tagDep("https://host/X.git", "v9.9.9"))
-            NullFetcher f = new unique NullFetcher()
+            NullFetcher f = new NullFetcher()
             List<ResolvedPackage> res = r.resolve(root, f)
             assert.assertTrue(r.errorsEmpty(), 42)
             assert.assertEqL((long)res.size(), 1, 43)
             assert.assertTrue(r.findResolved(res, "libX") != null, 44)
+            delete res
+            delete f
+            delete root
+            delete r
+            delete casePool
         }
     }
 }

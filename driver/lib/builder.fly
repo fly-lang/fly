@@ -48,7 +48,7 @@ public class Builder {
         this.force = false
         this.outRoot = ""
         this.keepObjects = false
-        this.depLibDirs = new unique List<string>()
+        this.depLibDirs = new List<string>()
         this.depStamp = ""
     }
 
@@ -87,7 +87,7 @@ public class Builder {
 
     // libOutDirs — where the library targets leave their headers and archives.
     public List<string> libOutDirs() {
-        List<string> dirs = new unique List<string>()
+        List<string> dirs = new List<string>()
         int i = 0
         while i < this.manifest.targetCount() {
             Target t = this.manifest.targetAt(i)
@@ -194,6 +194,7 @@ public class Builder {
         if this.fallback != null {
             delete this.fallback
         }
+        delete this.depLibDirs
     }
 
     // profileFlags — "-O<n> [--debug-symbols]" from the active profile.
@@ -235,9 +236,11 @@ public class Builder {
     // `/bin/sh`→`\bin\sh`, absent → exit 127). Direct exec also needs no shellQuote
     // (each arg is passed verbatim, never re-parsed by a shell). Returns true on exit 0.
     public bool invokeFly(const string source, const string output, const string extra) {
-        List<string> roots = new unique List<string>()
+        List<string> roots = new List<string>()
         roots.add(path.dirname(source))
-        return this.runFly(null, roots, output, "", extra, source)
+        bool result = this.runFly(null, roots, output, "", extra, source)
+        delete roots
+        return result
     }
 
     // invokeSuite — build ONE suite of `fly test`: fly <flags> --test --entry
@@ -250,11 +253,14 @@ public class Builder {
     // suites of the directories below (fly-lang/fly#286). Both paths absolute.
     public bool invokeSuite(const string suiteFile, const string output) {
         // a target with nothing but its entry: runFly turns it into --entry
-        Target t = new unique Target("", "", "", "")
+        Target t = new Target("", "", "", "")
         t.setEntry(suiteFile)
-        List<string> roots = new unique List<string>()
+        List<string> roots = new List<string>()
         roots.add(path.absolute("."))
-        return this.runFly(t, roots, output, "", "--test", suiteFile)
+        bool result = this.runFly(t, roots, output, "", "--test", suiteFile)
+        delete roots
+        delete t
+        return result
     }
 
     // suiteFp — the fingerprint of a suite of `fly test` (key = suiteKey): the
@@ -371,6 +377,7 @@ public class Builder {
         io.printLn(str.concat("  fly ", label))
         int rc = proc.exec(this.getFlyBinary(), h)
         proc.argsFree(h)
+        delete pairs
         return rc == 0
     }
 
@@ -394,7 +401,7 @@ public class Builder {
     // placeholders expanded. (segCount and segAt read the ";a;b;" form, hence
     // the bracketing ";"; empty pairs are dropped.)
     public List<string> prefixMapPairs(const string m) {
-        List<string> res = new unique List<string>()
+        List<string> res = new List<string>()
         string pm = str.concat(";", str.concat(m, ";"))
         int n = segCount(pm)
         int i = 0
@@ -489,7 +496,7 @@ public class Builder {
     // targetRoots — the --src-dir list: the staged files or the srcDirs (or the
     // directory of `path`), then, for an executable, the package module.
     public List<string> targetRoots(const Target t) {
-        List<string> roots = new unique List<string>()
+        List<string> roots = new List<string>()
         if t.getFiles().size() > 0 {
             roots.add(this.stageDir(t))
         }
@@ -578,9 +585,12 @@ public class Builder {
                     fs.rename(raw, want)
                 }
             }
+            delete roots
             return ok
         }
-        return this.runFly(t, roots, path.join(od, base), "", "", t.getKey())
+        bool result = this.runFly(t, roots, path.join(od, base), "", "", t.getKey())
+        delete roots
+        return result
     }
 
     // ── copies (0.16) ────────────────────────────────────────────────────────
@@ -658,6 +668,7 @@ public class Builder {
             }
             i = i + 1
         }
+        delete names
     }
 
     // copyMatching — the files of `dir` matching `pattern` (one `*`) into
@@ -681,13 +692,14 @@ public class Builder {
             }
             i = i + 1
         }
+        delete names
         return count
     }
 
     // dirNames — the entry names of `dir`. The bytes are copied before fromBytes,
     // which takes ownership of what it is given (the DirEntries array keeps its own).
     public List<string> dirNames(const string dir) {
-        List<string> names = new unique List<string>()
+        List<string> names = new List<string>()
         fly.os.fs.DirEntries de = fs.dirRead(dir)
         pointer items = de.items
         if items == 0 {
@@ -866,8 +878,10 @@ public class Builder {
     // computeFpForDir — full fingerprint text for one source dir. Also used by
     // cmdTest, which has suite files instead of Targets.
     public string computeFpForDir(const string srcDir, const string kind, const string name) {
-        Fingerprint f = new unique Fingerprint()
-        return f.compute(srcDir, this.fpHeader(kind, name))
+        Fingerprint f = new Fingerprint()
+        string result = f.compute(srcDir, this.fpHeader(kind, name))
+        delete f
+        return result
     }
 
     // computeFpFor — fingerprint of a [targets] entry. The hashed dir is exactly
@@ -894,7 +908,7 @@ public class Builder {
         head = str.concat(head, "\n")
         List<string> roots = this.targetRoots(t)
         string all = ""
-        Fingerprint fpr = new unique Fingerprint()
+        Fingerprint fpr = new Fingerprint()
         int i = 0
         while i < roots.size() {
             string r = roots.get(i)
@@ -905,6 +919,8 @@ public class Builder {
             }
             i = i + 1
         }
+        delete fpr
+        delete roots
         return all
     }
 
@@ -1031,10 +1047,11 @@ public class Builder {
         } else {
             string o = str.concat(this.outDir(), str.concat("/", t.getName()))
             this.writePackageModule(t)
-            List<string> broots = new unique List<string>()
+            List<string> broots = new List<string>()
             broots.add(path.dirname(src))
             broots.add(this.genDir(t))
             ok = this.runFly(null, broots, o, "", "", src)
+            delete broots
         }
         if ok {
             this.saveFp(fpFile, computed)

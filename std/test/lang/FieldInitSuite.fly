@@ -187,53 +187,62 @@ suite FieldInitSuite {
     // ── instance fields ──────────────────────────────────────────────────────
     void instanceTest() {
         case "initializers run at creation": {
-            Counter c = new unique Counter()
+            Counter c = new Counter()
             assert.assertEqI(c.n, 4, 201)
             assert.assertStr(c.label, "count", 202)
             assert.assertEqI(c.K, 9, 203)
             assert.assertTrue(c.flag, 204)
+            delete c
         }
         case "an initializer reads earlier fields and this": {
-            Counter c = new unique Counter()
+            Counter c = new Counter()
             assert.assertEqI(c.twice, 8, 211)
             assert.assertEqI(c.viaThis, 5, 212)
+            delete c
         }
         case "the constructor sees the initialized fields": {
-            Counter c = new unique Counter()
+            Counter c = new Counter()
             assert.assertEqI(c.seen, 4, 221)
-            Assigned a = new unique Assigned(10)
+            Assigned a = new Assigned(10)
             assert.assertEqI(a.v, 11, 222)
+            delete a
+            delete c
         }
         case "each object gets its own values": {
-            Counter c1 = new unique Counter()
-            Counter c2 = new unique Counter()
+            Counter c1 = new Counter()
+            Counter c2 = new Counter()
             c1.n = 40
             c1.label = "changed"
             assert.assertEqI(c2.n, 4, 231)
             assert.assertStr(c2.label, "count", 232)
+            delete c2
+            delete c1
         }
     }
 
     // ── inheritance ──────────────────────────────────────────────────────────
     void inheritTest() {
         case "base initializers run without super": {
-            NoSuper o = new unique NoSuper()
+            NoSuper o = new NoSuper()
             assert.assertEqI(o.bf, 3, 301)
             assert.assertEqI(o.sf, 5, 302)
             assert.assertEqI(o.bc, 0, 303)           // no super(): Base() did not run
+            delete o
         }
         case "with super the base constructor sees its initializers": {
-            WithSuper o = new unique WithSuper()
+            WithSuper o = new WithSuper()
             assert.assertEqI(o.bf, 3, 311)
             assert.assertEqI(o.bc, 4, 312)
             assert.assertEqI(o.sf, 6, 313)
+            delete o
         }
         case "three levels": {
-            Third o = new unique Third()
+            Third o = new Third()
             assert.assertEqI(o.bf, 3, 321)
             assert.assertEqI(o.bc, 4, 322)
             assert.assertEqI(o.sf, 6, 323)
             assert.assertEqI(o.tf, 7, 324)
+            delete o
         }
     }
 
@@ -268,16 +277,18 @@ suite FieldInitSuite {
             Line l
             assert.assertEqI(l.a.x, 4, 433)
             assert.assertEqI(l.b.x, 4, 434)
-            Holder h = new unique Holder()
+            Holder h = new Holder()
             assert.assertEqI(h.p.x, 4, 435)
             assert.assertStr(h.p.tag, "pt", 436)
             assert.assertEqI(h.after, 2, 437)
+            delete h
         }
         case "a class extending a struct": {
-            OnStruct o = new unique OnStruct()
+            OnStruct o = new OnStruct()
             assert.assertEqI(o.x, 4, 441)
             assert.assertStr(o.tag, "pt", 442)
             assert.assertEqI(o.w, 12, 443)
+            delete o
         }
     }
 

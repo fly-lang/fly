@@ -16,6 +16,7 @@ suite ASTSmokeSuite {
             assert.assertEqI((int)nodes.size(), 0, 1)
             assert.assertStr(m.getName(), "smoke.fly", 2)
             assert.assertTrue(m.getKind() == ASTKind.MODULE, 3)
+            delete casePool
         }
         case "add child": {
             Pool casePool = openPool()
@@ -27,6 +28,7 @@ suite ASTSmokeSuite {
             assert.assertEqI((int)nodes.size(), 1, 4)
             assert.assertTrue(cm.getKind() == ASTKind.COMMENT, 5)
             assert.assertStr(cm.getContent(), "hi", 6)
+            delete casePool
         }
         case "location accessor": {
             Pool casePool = openPool()
@@ -34,6 +36,7 @@ suite ASTSmokeSuite {
             ASTModule m = new ASTModule(loc, "x")
             SourceLocation ml = m.getLoc()
             assert.assertEqI(ml.getOffset(), 42, 7)
+            delete casePool
         }
     }
 
@@ -50,6 +53,7 @@ suite ASTSmokeSuite {
             assert.assertTrue(bin.getRightExpr() != null, 11)
             assert.assertStr(l.getValue(), "1", 12)
             assert.assertStr(r.getValue(), "2", 13)
+            delete casePool
         }
     }
 }

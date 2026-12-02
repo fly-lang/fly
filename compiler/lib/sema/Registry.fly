@@ -47,10 +47,10 @@ public class Registry {
         this.defaultNameSpace = new SemaNameSpace("default", nsScope)
         Symbol nsSym = new Symbol(this.defaultNameSpace.getName(), SymbolKind.NAMESPACE, this.defaultNameSpace)
         bool _ok = this.globalScope.insert(nsSym)
-        this.modules = new unique List<SemaModule>()
-        this.bodies = new unique List<SemaFunctionBase>()
-        this.classes = new unique List<SemaClassType>()
-        this.nsByPath = new unique Map<string, SemaNameSpace>()
+        this.modules = new List<SemaModule>()
+        this.bodies = new List<SemaFunctionBase>()
+        this.classes = new List<SemaClassType>()
+        this.nsByPath = new Map<string, SemaNameSpace>()
     }
 
     public DiagnosticsEngine getDiags() {
@@ -423,6 +423,14 @@ public class Registry {
             d = d + 1
         }
         return def
+    }
+
+    // free — the objects this one owns go with it.
+    public void free() {
+        delete this.modules
+        delete this.bodies
+        delete this.classes
+        delete this.nsByPath
     }
 }
 

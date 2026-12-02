@@ -1,0 +1,1 @@
+'new shared' was removed from the language: create the object with 'new' and release it with an explicit 'delete'

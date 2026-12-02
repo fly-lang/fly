@@ -14,7 +14,7 @@ public class ASTIfStmt : ASTRuleStmt {
 
     public ASTIfStmt(const SourceLocation loc) {
         super(loc, ASTStmtKind.STMT_IF)
-        this.elseIfList = new unique List<ASTRuleStmt>()
+        this.elseIfList = new List<ASTRuleStmt>()
     }
 
     public List<ASTRuleStmt> getElsif() {
@@ -32,5 +32,10 @@ public class ASTIfStmt : ASTRuleStmt {
 
     public void accept(const ASTVisitor v) {
         v.visit(this)
+    }
+
+    // free — the objects this one owns go with it.
+    public void free() {
+        delete this.elseIfList
     }
 }

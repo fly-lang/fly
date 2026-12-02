@@ -30,14 +30,14 @@ suite SameNamespaceSuite {
             // module B: same namespace, calls helperFn with NO `import`
             string srcB = "namespace demo  public int useIt(const int y) { return helperFn(y) }"
 
-            Parser pa = new unique Parser(srcA)
+            Parser pa = new Parser(srcA)
             ASTModule ma = pa.parseModule("a")
             assert.assertTrue(pa.isSuccess(), 1)
-            Parser pb = new unique Parser(srcB)
+            Parser pb = new Parser(srcB)
             ASTModule mb = pb.parseModule("b")
             assert.assertTrue(pb.isSuccess(), 2)
 
-            List<ASTModule> mods = new unique List<ASTModule>()
+            List<ASTModule> mods = new List<ASTModule>()
             mods.add(ma)
             mods.add(mb)
             // Two modules, two parsers: SemaContext takes ONE engine, so `pa`'s is
@@ -45,12 +45,12 @@ suite SameNamespaceSuite {
             // which is all the assert needs; only its rendered location would come
             // from A's source manager.
             DiagnosticsEngine diags = pa.getDiags()
-            SemaContext ctx = new unique SemaContext(diags)
+            SemaContext ctx = new SemaContext(diags)
             List<SemaModule> res = ctx.Resolve(mods, false)
             assert.assertFalse(diags.hasErrorOccurred(), 99)
 
-            CodeGenModule cgm = new unique CodeGenModule("t")
-            TargetOptions tiOpts = new unique TargetOptions("x86_64-unknown-linux-gnu")
+            CodeGenModule cgm = new CodeGenModule("t")
+            TargetOptions tiOpts = new TargetOptions("x86_64-unknown-linux-gnu")
             TargetInfo ti = targetInfoCreate(tiOpts)
             cgm.configureTarget(ti)
             cgm.generate(ctx.getReg())
@@ -64,6 +64,12 @@ suite SameNamespaceSuite {
             assert.assertTrue(str.contains(ir, "helperFn"), 4)
             assert.assertTrue(str.contains(ir, "call"), 5)
             delete ti
+            delete tiOpts
+            delete cgm
+            delete ctx
+            delete mods
+            delete pb
+            delete pa
         }
     }
 }

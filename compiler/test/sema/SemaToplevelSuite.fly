@@ -21,6 +21,7 @@ suite SemaToplevelSuite {
             assert.assertStr(sm.getName(), "t.fly", 1)
             List<SemaNode> ns = sm.getNodes()
             assert.assertEqI((int)ns.size(), 0, 2)
+            delete casePool
         }
     }
 
@@ -51,6 +52,7 @@ suite SemaToplevelSuite {
             assert.assertTrue(found.isConstructor() == false, 14)
             SemaClassMethod miss = foo.LookupMethod("nope")
             assert.assertTrue(miss == null, 15)
+            delete casePool
         }
         case "inheritance queries": {
             Pool casePool = openPool()
@@ -81,6 +83,7 @@ suite SemaToplevelSuite {
             a.addMethod(meth)
             SemaClassMethod viaB = b.LookupMethod("base")
             assert.assertTrue(viaB != null, 24)
+            delete casePool
         }
     }
 
@@ -105,6 +108,7 @@ suite SemaToplevelSuite {
             assert.assertStr(got.getName(), "RED", 32)
             SemaEnumEntry no = col.LookupEntry("BLUE")
             assert.assertTrue(no == null, 33)
+            delete casePool
         }
     }
 
@@ -121,6 +125,7 @@ suite SemaToplevelSuite {
             assert.assertTrue(fn.isGeneric() == false, 41)
             assert.assertTrue(fn.getVisibility() == SemaVisibilityKind.DEFAULT, 42)
             assert.assertTrue(fn.getKind() == SemaKind.FUNCTION, 43)
+            delete casePool
         }
     }
 }

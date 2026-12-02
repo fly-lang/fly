@@ -17,10 +17,10 @@ public class TextDiagnosticBuffer : DiagnosticConsumer {
 
     public TextDiagnosticBuffer() {
         super()
-        this.errors = new unique List<string>()
-        this.warnings = new unique List<string>()
-        this.notes = new unique List<string>()
-        this.all = new unique List<string>()
+        this.errors = new List<string>()
+        this.warnings = new List<string>()
+        this.notes = new List<string>()
+        this.all = new List<string>()
     }
 
     public void handleDiagnostic(const Diagnostic diag) {
@@ -61,5 +61,13 @@ public class TextDiagnosticBuffer : DiagnosticConsumer {
     }
     public string get(const int i) {
         return this.all.get(i)
+    }
+
+    // free — the objects this one owns go with it.
+    public void free() {
+        delete this.errors
+        delete this.warnings
+        delete this.notes
+        delete this.all
     }
 }

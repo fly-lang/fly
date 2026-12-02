@@ -17,6 +17,7 @@ suite ASTNodeSuite {
             assert.assertTrue(u.getOpKind() == ASTUnaryKind.OP_UNARY_NOT_LOG, 1)
             assert.assertTrue(u.getExprKind() == ASTExprKind.EXPR_UNARY, 2)
             assert.assertTrue(u.getExpr() != null, 3)
+            delete casePool
         }
     }
 
@@ -29,6 +30,7 @@ suite ASTNodeSuite {
             assert.assertTrue(b.isBool(), 5)
             assert.assertTrue(b.getValueKind() == ASTValueKind.VAL_BOOL, 6)
             assert.assertTrue(b.getExprKind() == ASTExprKind.EXPR_VALUE, 7)
+            delete casePool
         }
     }
 
@@ -41,6 +43,7 @@ suite ASTNodeSuite {
             assert.assertTrue(m.getKind() == ASTKind.MODULE, 9)
             List<ASTNode> nodes = m.getNodes()
             assert.assertEqI((int)nodes.size(), 0, 10)
+            delete casePool
         }
     }
 
@@ -64,6 +67,7 @@ suite ASTNodeSuite {
             assert.assertEqI((int)ps.size(), 2, 12)
             assert.assertStr(p1.getName(), "a", 13)
             assert.assertTrue(p1.getType() != null, 14)
+            delete casePool
         }
     }
 }

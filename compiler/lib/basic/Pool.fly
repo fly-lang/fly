@@ -23,8 +23,8 @@ import fly.data.List
 // gives the place back. A Pooled object built with no active pool belongs to
 // nobody, as any plain `new` (a test that builds a node by hand).
 //
-// A pool deletes its members itself, so a Pooled object is never `new unique`
-// (nor deleted by hand) while a pool is active: it would be deleted twice.
+// A pool deletes its members itself, so a Pooled object is never deleted by
+// hand while a pool is active: it would be deleted twice.
 // ─────────────────────────────────────────────────────────────────────────────
 
 // Pooled — the base class of what the front end allocates in bulk. Its
@@ -57,7 +57,7 @@ public class PoolState {
 // Its owner deletes it (`Pool scope = openPool()`), and with it the members: a
 // command of the driver, a test case that builds nodes by hand.
 public Pool openPool() {
-    Pool p = new unique Pool()
+    Pool p = new Pool()
     p.activate()
     return p
 }
@@ -69,7 +69,7 @@ public class Pool {
     bool active
 
     public Pool() {
-        this.items = new unique List<Pooled>()
+        this.items = new List<Pooled>()
         this.prev = null
         this.active = false
     }
@@ -124,5 +124,6 @@ public class Pool {
             delete x
             i = i - 1
         }
+        delete this.items
     }
 }

@@ -22,7 +22,7 @@ public class SemaClassInstance : SemaVar {
         super(null, SemaKind.INSTANCE_VAR, instClass)
         this.instClass = instClass
         this.index = 0
-        this.baseInstances = new unique Map<long, SemaClassInstance>()
+        this.baseInstances = new Map<long, SemaClassInstance>()
     }
 
     public string getName() {
@@ -53,5 +53,10 @@ public class SemaClassInstance : SemaVar {
     }
     public void accept(const SemaVisitor v) {
         v.visit(this)
+    }
+
+    // free — the objects this one owns go with it.
+    public void free() {
+        delete this.baseInstances
     }
 }

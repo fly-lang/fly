@@ -20,8 +20,10 @@ void main() {
     if K.b != 2 {
         fail 1, "first value"
     }
-    K k = new unique K()
+    K k = new K()
     if k.c != 3 {
+        delete k
         fail 2, "second value"
     }
+    delete k
 }

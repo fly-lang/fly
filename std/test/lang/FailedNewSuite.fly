@@ -5,10 +5,11 @@ import fly.str
 // FailedNewSuite — a `new` that fails releases its object (fly-lang/fly#254).
 //
 // When a field initializer, a constructor argument or the constructor itself
-// fails, the half-built object is released before the failure goes on: the
-// fields it already owns, holds or observes, and its memory. The class's
-// free() does not run: the object was never built. Each case leaves nothing
-// behind (a leaking case gets a warning line under its result).
+// fails, the half-built object's memory is released before the failure goes on.
+// The class's free() does not run: the object was never built. Nothing releases
+// its fields: a constructor that fails after it set one deletes it itself
+// (fly-lang/fly#321). Each case leaves nothing behind (a leaking case gets a
+// warning line under its result).
 //
 // A sized array whose element fails to build stops the declaration: the
 // failing element is released as above, the elements built before it are
@@ -44,14 +45,16 @@ class Whole {
     Part part
 
     public Whole(const bool bad) {
-        this.part = new unique Part()
+        this.part = new Part()
         if bad {
+            delete this.part
             fail 32, "whole"
         }
     }
 
     public void free() {
         Tally.wholes = Tally.wholes + 1
+        delete this.part
     }
 }
 
@@ -105,20 +108,21 @@ int failedNewNext() {
     return k
 }
 
-// Brick — an array element whose constructor fails after it set its part
+// Brick — an array element whose constructor fails before it sets its part
 class Brick {
 
     public int idx
     Part part
 
     public Brick() {
-        this.part = new unique Part()
         this.idx = failedNewNext()
+        this.part = new Part()
     }
 
     public void free() {
         Tally.wholes = Tally.wholes + 1
         Tally.order = str.concat(Tally.order, str.convert(this.idx))
+        delete this.part
     }
 }
 
@@ -159,7 +163,7 @@ void failedNewReset() {
 suite FailedNewSuite {
 
     void ctorTest() {
-        case "a failing constructor releases what it set, not free()": {
+        case "a failing constructor releases its memory, not free()": {
             failedNewReset()
             handle {
                 Whole w = new Whole(true)
@@ -169,26 +173,6 @@ suite FailedNewSuite {
             assert.assertTrue(caught, 101)
             assert.assertEqI(Tally.parts, 1, 102)
             assert.assertEqI(Tally.wholes, 0, 103)
-        }
-        case "the same for new unique": {
-            failedNewReset()
-            handle {
-                Whole u = new unique Whole(true)
-            }
-            bool caught = error
-            assert.assertTrue(caught, 111)
-            assert.assertEqI(Tally.parts, 1, 112)
-            assert.assertEqI(Tally.wholes, 0, 113)
-        }
-        case "the same for new shared": {
-            failedNewReset()
-            handle {
-                Whole s = new shared Whole(true)
-            }
-            bool caught = error
-            assert.assertTrue(caught, 121)
-            assert.assertEqI(Tally.parts, 1, 122)
-            assert.assertEqI(Tally.wholes, 0, 123)
         }
         case "a constructor that succeeds is deleted as usual": {
             failedNewReset()
@@ -266,7 +250,7 @@ suite FailedNewSuite {
             assert.assertTrue(caught, 601)
             assert.assertEqI(reached, 0, 602)
             assert.assertEqI(Tally.made, 3, 603)
-            assert.assertEqI(Tally.parts, 3, 604)
+            assert.assertEqI(Tally.parts, 2, 604)
             assert.assertEqI(Tally.wholes, 2, 605)
             assert.assertStr(Tally.order, "10", 606)
         }
@@ -292,7 +276,7 @@ suite FailedNewSuite {
             }
             bool caught = error
             assert.assertTrue(caught, 621)
-            assert.assertEqI(Tally.parts, 1, 622)
+            assert.assertEqI(Tally.parts, 0, 622)
             assert.assertEqI(Tally.wholes, 0, 623)
             assert.assertStr(Tally.order, "", 624)
         }
@@ -304,7 +288,7 @@ suite FailedNewSuite {
             }
             bool caught = error
             assert.assertTrue(caught, 631)
-            assert.assertEqI(Tally.parts, 2, 632)
+            assert.assertEqI(Tally.parts, 1, 632)
             assert.assertEqI(Tally.wholes, 1, 633)
             assert.assertStr(Tally.order, "0", 634)
         }

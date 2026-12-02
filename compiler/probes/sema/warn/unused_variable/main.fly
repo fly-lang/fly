@@ -11,13 +11,13 @@ int twice(const int n) {
 }
 
 // A local no name ever refers to is reported at the end of its block, without
-// stopping the build. Not reported: a name starting with `_`, and a `new
-// unique` owner or a `new shared` holder, which have a job just by existing.
+// stopping the build. Not reported: a name starting with `_`. An object no
+// name refers to is reported like any local: nothing releases it at the end
+// of its block (fly-lang/fly#321).
 void main() {
     int r = twice(4)
     if r != 8 {
         fail 1, "twice"
     }
-    Res guard = new unique Res()
-    Res held = new shared Res()
+    Res guard = new Res()
 }

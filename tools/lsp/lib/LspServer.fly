@@ -36,14 +36,14 @@ public class LspServer {
     List<string> diagFiles       // files carrying squiggles from the last publish
 
     public LspServer() {
-        this.transport = new unique LspTransport()
-        this.analyzer = new unique LspAnalyzer()
+        this.transport = new LspTransport()
+        this.analyzer = new LspAnalyzer()
         this.initialized = false
         this.exited = false
-        this.openFiles = new unique List<string>()
+        this.openFiles = new List<string>()
         this.compiledPath = ""
         this.compiledCrc = 0
-        this.diagFiles = new unique List<string>()
+        this.diagFiles = new List<string>()
     }
 
     // run — blocks until exit or stdin closes.
@@ -338,7 +338,7 @@ public class LspServer {
         if str.isEmpty(path) {
             return
         }
-        List<string> keep = new unique List<string>()
+        List<string> keep = new List<string>()
         int i = 0
         while i < this.openFiles.size() {
             string f = this.openFiles.get(i)
@@ -347,6 +347,7 @@ public class LspServer {
             }
             i = i + 1
         }
+        delete this.openFiles
         this.openFiles = keep
         // Clear the closed file's squiggles.
         pointer params = json.newObject()
@@ -432,8 +433,10 @@ public class LspServer {
         // when that file is itself compiled. Cross-file clearing becomes correct
         // only with a true whole-project check (rust-analyzer clears the previous
         // workspace set exactly because its cargo check IS workspace-wide).
+        delete this.diagFiles
         this.diagFiles = files
         dropDiags(diags)
+        delete diags
     }
 
     // ── navigation ───────────────────────────────────────────────────────────
@@ -455,6 +458,7 @@ public class LspServer {
         // Keep the coalescing state truthful: this compile saw these bytes, so
         // a later didSave with unchanged content can skip its own recompile.
         this.compiledCrc = hash.crc32(fs.readStr(path))
+        delete ignored
     }
 
     // extractLine/extractCol — params.position, converted to 1-based.
@@ -884,5 +888,13 @@ public class LspServer {
         }
         dropSyms(syms)
         this.transport.sendResult(idJson, arr)
+    }
+
+    // free — the objects this one owns go with it.
+    public void free() {
+        delete this.transport
+        delete this.analyzer
+        delete this.openFiles
+        delete this.diagFiles
     }
 }

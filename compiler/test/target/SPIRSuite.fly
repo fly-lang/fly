@@ -9,17 +9,19 @@ suite SPIRSuite {
     void metadataTest() {
         case "spir (32) / spir64 (64)": {
             assert.assertTrue(archFromName("spir") == Arch.SPIR, 1)
-            TargetOptions aOpts = new unique TargetOptions("spir-unknown-unknown")
+            TargetOptions aOpts = new TargetOptions("spir-unknown-unknown")
             TargetInfo a = targetInfoCreate(aOpts)
             assert.assertStr(a.getDataLayout(), "e-p:32:32-i64:64-v16:16-v24:32-v32:32-v48:64-v96:128-v192:256-v256:256-v512:512-v1024:1024-G1", 2)
             assert.assertEqI(a.getPointerWidth(), 32, 3)
             assert.assertTrue(archFromName("spir64") == Arch.SPIR64, 4)
-            TargetOptions bOpts = new unique TargetOptions("spir64-unknown-unknown")
+            TargetOptions bOpts = new TargetOptions("spir64-unknown-unknown")
             TargetInfo b = targetInfoCreate(bOpts)
             assert.assertStr(b.getDataLayout(), "e-i64:64-v16:16-v24:32-v32:32-v48:64-v96:128-v192:256-v256:256-v512:512-v1024:1024-G1", 5)
             assert.assertEqI(b.getPointerWidth(), 64, 6)
             delete b
             delete a
+            delete bOpts
+            delete aOpts
         }
     }
 

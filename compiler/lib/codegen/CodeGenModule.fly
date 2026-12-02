@@ -44,12 +44,6 @@ public class CodeGenModule {
     List<pointer> dropFns
     pointer dropFnTyV      // their common type: void (ptr err, ptr slot)
     pointer destroyFnTyV   // the vtable release entry's type: void (ptr err, ptr obj, i32 mode)
-    pointer retainFnV      // `@__fly_retain`, counts one more holder of a shared object; 0 until first use
-    pointer retainFnTyV    // its type: void (ptr obj)
-    pointer weakGetV       // `@__fly_weak_get`: the object while it lives, else null
-    pointer weakGetTyV     // its type: ptr (ptr obj)
-    pointer weakRetainV    // `@__fly_weak_retain`: one more weak reference (type = retainFnTy)
-    pointer weakReleaseV   // `@__fly_weak_release`: one weak reference less (ptr slot) (type = retainFnTy)
     CodeGenOptions codeGenOpts    // linker flags sink (CLang bridge); null in unit tests
     CodeGenDebug dbg              // DWARF line tables (--debug-symbols); null otherwise
     bool machO                    // the target emits Mach-O (set by configureTarget)
@@ -65,18 +59,12 @@ public class CodeGenModule {
         this.itableFnTy = 0
         this.nullTrapFn = 0
         this.nullTrapFnTy = 0
-        this.dropNames = new unique List<string>()
-        this.dropFns = new unique List<pointer>()
+        this.dropNames = new List<string>()
+        this.dropFns = new List<pointer>()
         this.dropFnTyV = 0
         this.destroyFnTyV = 0
-        this.retainFnV = 0
-        this.retainFnTyV = 0
-        this.weakGetV = 0
-        this.weakGetTyV = 0
-        this.weakRetainV = 0
-        this.weakReleaseV = 0
         this.codeGenOpts = null
-        this.cg = new unique CodeGenLLVM()
+        this.cg = new CodeGenLLVM()
         LLVM llvm = this.cg.getLLVM()
         pointer c
         llvm.contextCreate(c)
@@ -87,7 +75,7 @@ public class CodeGenModule {
         pointer b
         llvm.createBuilderInContext(c, b)
         this.builder = b
-        this.types = new unique CodeGenType(this.cg, this.ctx)
+        this.types = new CodeGenType(this.cg, this.ctx)
 
         // %error = { i32 code, ptr str, ptr obj } — the shared error struct that
         // every function receives by pointer (param 0) and `fail` writes into.
@@ -98,7 +86,7 @@ public class CodeGenModule {
         llvm.int32TypeInContext(c, i32)
         pointer p1 = this.types.ptrType()
         pointer p2 = this.types.ptrType()
-        List<pointer> efields = new unique List<pointer>()
+        List<pointer> efields = new List<pointer>()
         efields.add(i32)
         efields.add(p1)
         efields.add(p2)
@@ -112,7 +100,7 @@ public class CodeGenModule {
         pointer sp = this.types.ptrType()
         pointer i32s
         llvm.int32TypeInContext(c, i32s)
-        List<pointer> sfields = new unique List<pointer>()
+        List<pointer> sfields = new List<pointer>()
         sfields.add(sp)
         sfields.add(i32s)
         this.cg.structSetBodyN(st, sfields, false)
@@ -126,7 +114,7 @@ public class CodeGenModule {
         pointer ap = this.types.ptrType()
         pointer i64a
         llvm.int64TypeInContext(c, i64a)
-        List<pointer> afields = new unique List<pointer>()
+        List<pointer> afields = new List<pointer>()
         afields.add(ap)
         afields.add(i64a)
         this.cg.structSetBodyN(at, afields, false)
@@ -134,6 +122,9 @@ public class CodeGenModule {
 
         this.freeFn = 0
         this.freeFnTy = 0
+        delete afields
+        delete sfields
+        delete efields
     }
 
     public void setCodeGenOpts(const CodeGenOptions o) {
@@ -141,7 +132,8 @@ public class CodeGenModule {
         if o != null {
             if o.getDebugSymbols() {
                 if this.dbg == null {
-                    this.dbg = new unique CodeGenDebug(this.cg.getLLVM(), this.ctx, this.module, this.builder, this.name,
+                    delete this.dbg
+                    this.dbg = new CodeGenDebug(this.cg.getLLVM(), this.ctx, this.module, this.builder, this.name,
                             o.getDebugPrefixMap(), this.types.ptrType())
                 }
             }
@@ -205,7 +197,7 @@ public class CodeGenModule {
         if this.freeFn == 0 {
             pointer voidTy
             llvm.voidTypeInContext(this.ctx, voidTy)
-            List<pointer> ps = new unique List<pointer>()
+            List<pointer> ps = new List<pointer>()
             pointer p = this.types.ptrType()
             ps.add(p)
             pointer fty
@@ -220,11 +212,13 @@ public class CodeGenModule {
                 llvm.addFunction(this.module, "free", fty, f)
             }
             this.freeFn = f
+            delete ps
         }
-        List<pointer> args = new unique List<pointer>()
+        List<pointer> args = new List<pointer>()
         args.add(objPtr)
         pointer cv
         this.cg.buildCallN(this.builder, this.freeFnTy, this.freeFn, args, "", cv)
+        delete args
     }
 
     // callRt — declare (get-or-add) and call a C-ABI runtime function returning
@@ -244,33 +238,32 @@ public class CodeGenModule {
         return cv
     }
 
-    // objAlloc — `obj_alloc(size, kind)`: a class object's memory from the runtime's
-    // object heap (fly-lang/fly#235); kind 1 = a `new shared` block. Not zeroed.
-    public pointer objAlloc(const pointer sizeV, const int kind) {
+    // objAlloc — `obj_alloc(size)`: a class object's memory from the runtime's
+    // object heap (fly-lang/fly#235). Not zeroed.
+    public pointer objAlloc(const pointer sizeV) {
         LLVM llvm = this.cg.getLLVM()
         pointer i64Ty
         llvm.int64TypeInContext(this.ctx, i64Ty)
-        pointer i32Ty
-        llvm.int32TypeInContext(this.ctx, i32Ty)
-        pointer kindV
-        llvm.constInt(i32Ty, kind, false, kindV)
-        List<pointer> tys = new unique List<pointer>()
+        List<pointer> tys = new List<pointer>()
         tys.add(i64Ty)
-        tys.add(i32Ty)
-        List<pointer> args = new unique List<pointer>()
+        List<pointer> args = new List<pointer>()
         args.add(sizeV)
-        args.add(kindV)
-        return this.callRt("obj_alloc", this.types.ptrType(), tys, args)
+        pointer result = this.callRt("obj_alloc", this.types.ptrType(), tys, args)
+        delete args
+        delete tys
+        return result
     }
 
-    // objFree — `obj_free(p)`: an object (or a shared block) back to the object
-    // heap; a pointer from outside it goes to the system free().
+    // objFree — `obj_free(p)`: an object back to the object heap; a pointer from
+    // outside it goes to the system free().
     public void objFree(const pointer p) {
-        List<pointer> tys = new unique List<pointer>()
+        List<pointer> tys = new List<pointer>()
         tys.add(this.types.ptrType())
-        List<pointer> args = new unique List<pointer>()
+        List<pointer> args = new List<pointer>()
         args.add(p)
         this.callVoidRt("obj_free", tys, args)
+        delete args
+        delete tys
     }
 
     // objCheck — `obj_check(p)` (i32): 0 the object is live (or not the heap's),
@@ -280,11 +273,14 @@ public class CodeGenModule {
         LLVM llvm = this.cg.getLLVM()
         pointer i32Ty
         llvm.int32TypeInContext(this.ctx, i32Ty)
-        List<pointer> tys = new unique List<pointer>()
+        List<pointer> tys = new List<pointer>()
         tys.add(this.types.ptrType())
-        List<pointer> args = new unique List<pointer>()
+        List<pointer> args = new List<pointer>()
         args.add(p)
-        return this.callRt("obj_check", i32Ty, tys, args)
+        pointer result = this.callRt("obj_check", i32Ty, tys, args)
+        delete args
+        delete tys
+        return result
     }
 
     public CodeGenLLVM getCg() {
@@ -445,6 +441,8 @@ public class CodeGenModule {
         if this.dbg != null {
             this.dbg.finalize()
         }
+        delete suites
+        delete classes
     }
 
     // suiteClasses — the SUITE classes this module defines (header-origin suites
@@ -458,7 +456,7 @@ public class CodeGenModule {
         if this.codeGenOpts != null {
             want = this.codeGenOpts.getSuiteName()
         }
-        List<SemaClassType> result = new unique List<SemaClassType>()
+        List<SemaClassType> result = new List<SemaClassType>()
         int i = 0
         while i < classes.size() {
             SemaClassType cls = classes.get(i)
@@ -625,11 +623,12 @@ public class CodeGenModule {
         llvm.int32TypeInContext(this.ctx, i32)
         pointer mv
         llvm.constInt(i32, mode, false, mv)
-        List<pointer> args = new unique List<pointer>()
+        List<pointer> args = new List<pointer>()
         args.add(errSlot)
         args.add(mv)
         pointer cv
         this.cg.buildCallN(this.builder, this.errConsumeFnTy(), this.errConsumeFn(), args, "", cv)
+        delete args
     }
 
     public pointer errConsumeFnTy() {
@@ -638,11 +637,12 @@ public class CodeGenModule {
         llvm.voidTypeInContext(this.ctx, voidTy)
         pointer i32
         llvm.int32TypeInContext(this.ctx, i32)
-        List<pointer> ps = new unique List<pointer>()
+        List<pointer> ps = new List<pointer>()
         ps.add(this.types.ptrType())
         ps.add(i32)
         pointer fty
         this.cg.functionTypeN(voidTy, ps, false, fty)
+        delete ps
         return fty
     }
 
@@ -685,16 +685,18 @@ public class CodeGenModule {
         pointer cbr
         llvm.buildCondBr(b, failed, attBB, contBB, cbr)
         llvm.positionBuilderAtEnd(b, attBB)
-        List<pointer> tys = new unique List<pointer>()
+        List<pointer> tys = new List<pointer>()
         tys.add(this.types.ptrType())
         tys.add(this.types.ptrType())
-        List<pointer> args = new unique List<pointer>()
+        List<pointer> args = new List<pointer>()
         args.add(dst)
         args.add(src)
         this.callVoidRt("err_attach", tys, args)
         pointer br
         llvm.buildBr(b, contBB, br)
         llvm.positionBuilderAtEnd(b, contBB)
+        delete args
+        delete tys
     }
 
     // errConsumeFn — `@__fly_err_consume(ptr slot, i32 mode)`, see consumeErr. Per
@@ -785,10 +787,10 @@ public class CodeGenModule {
         pointer br2
         llvm.buildCondBr(b, isErr, prErrBB, prChkBB, br2)
         llvm.positionBuilderAtEnd(b, prErrBB)
-        List<pointer> epTys = new unique List<pointer>()
+        List<pointer> epTys = new List<pointer>()
         epTys.add(i32)
         epTys.add(ptrTy)
-        List<pointer> epArgs = new unique List<pointer>()
+        List<pointer> epArgs = new List<pointer>()
         epArgs.add(code)
         epArgs.add(msg)
         this.callVoidRt("err_print", epTys, epArgs)
@@ -800,7 +802,7 @@ public class CodeGenModule {
         pointer br4
         llvm.buildCondBr(b, isAlso, prAlsoBB, takeBB, br4)
         llvm.positionBuilderAtEnd(b, prAlsoBB)
-        List<pointer> eaArgs = new unique List<pointer>()
+        List<pointer> eaArgs = new List<pointer>()
         eaArgs.add(code)
         eaArgs.add(msg)
         this.callVoidRt("err_print_also", epTys, eaArgs)
@@ -814,10 +816,10 @@ public class CodeGenModule {
         pointer nextMode
         llvm.buildSelect(b, isQuiet, zero, two, "nextmode", nextMode)
         llvm.buildStore(b, nextMode, modeV)
-        List<pointer> rkTys = new unique List<pointer>()
+        List<pointer> rkTys = new List<pointer>()
         rkTys.add(ptrTy)
         rkTys.add(ptrTy)
-        List<pointer> rkArgs = new unique List<pointer>()
+        List<pointer> rkArgs = new List<pointer>()
         rkArgs.add(slot)
         rkArgs.add(aside)
         this.callVoidRt("err_rekey", rkTys, rkArgs)
@@ -829,7 +831,7 @@ public class CodeGenModule {
 
         // every attached failure: report it, free its message, delete its object
         llvm.positionBuilderAtEnd(b, attBB)
-        List<pointer> tkArgs = new unique List<pointer>()
+        List<pointer> tkArgs = new List<pointer>()
         tkArgs.add(aside)
         tkArgs.add(ent)
         this.callVoidRt("err_take", rkTys, tkArgs)
@@ -849,7 +851,7 @@ public class CodeGenModule {
         pointer br8
         llvm.buildCondBr(b, aprint, apBB, attRelBB, br8)
         llvm.positionBuilderAtEnd(b, apBB)
-        List<pointer> apArgs = new unique List<pointer>()
+        List<pointer> apArgs = new List<pointer>()
         apArgs.add(acode)
         apArgs.add(amsg)
         this.callVoidRt("err_print_also", epTys, apArgs)
@@ -872,6 +874,13 @@ public class CodeGenModule {
         pointer rv
         llvm.buildRetVoid(b, rv)
         this.helperLeave(callerBB, savedLoc)
+        delete apArgs
+        delete tkArgs
+        delete rkArgs
+        delete rkTys
+        delete eaArgs
+        delete epArgs
+        delete epTys
         return fn
     }
 
@@ -880,16 +889,18 @@ public class CodeGenModule {
         LLVM llvm = this.cg.getLLVM()
         pointer voidTy
         llvm.voidTypeInContext(this.ctx, voidTy)
-        List<pointer> ps = new unique List<pointer>()
+        List<pointer> ps = new List<pointer>()
         ps.add(this.types.ptrType())
         ps.add(this.types.ptrType())
         pointer dropTy
         this.cg.functionTypeN(voidTy, ps, false, dropTy)
-        List<pointer> dargs = new unique List<pointer>()
+        List<pointer> dargs = new List<pointer>()
         dargs.add(errSlot)
         dargs.add(obj)
         pointer dcv
         this.cg.buildCallN(this.builder, dropTy, this.errorObjDropFn(), dargs, "", dcv)
+        delete dargs
+        delete ps
     }
 
     // emitCheckEscaped — after a setup/teardown/method call, an error left in the
@@ -916,11 +927,11 @@ public class CodeGenModule {
         llvm.positionBuilderAtEnd(this.builder, failBB)
         pointer msg
         llvm.buildLoad2(this.builder, this.types.ptrType(), this.errField(errSlot, 1, "ecm"), "emsg", msg)
-        List<pointer> sfTys = new unique List<pointer>()
+        List<pointer> sfTys = new List<pointer>()
         sfTys.add(this.types.ptrType())
         sfTys.add(i32)
         sfTys.add(this.types.ptrType())
-        List<pointer> sfArgs = new unique List<pointer>()
+        List<pointer> sfArgs = new List<pointer>()
         sfArgs.add(this.cstr(label))
         sfArgs.add(code)
         sfArgs.add(msg)
@@ -933,6 +944,8 @@ public class CodeGenModule {
         pointer brc
         llvm.buildBr(this.builder, contBB, brc)
         llvm.positionBuilderAtEnd(this.builder, contBB)
+        delete sfArgs
+        delete sfTys
     }
 
     // emitTestMain — the implicit test entry for a SUITE compilation:
@@ -951,7 +964,7 @@ public class CodeGenModule {
         pointer i32
         llvm.int32TypeInContext(this.ctx, i32)
         pointer pty = this.types.ptrType()
-        List<pointer> mainParams = new unique List<pointer>()
+        List<pointer> mainParams = new List<pointer>()
         mainParams.add(i32)                     // int argc
         mainParams.add(pty)                     // char **argv
         pointer wTy
@@ -965,7 +978,7 @@ public class CodeGenModule {
         // env_init(argc, argv) — as in emitMainWrapper
         pointer voidTy
         llvm.voidTypeInContext(this.ctx, voidTy)
-        List<pointer> eiParams = new unique List<pointer>()
+        List<pointer> eiParams = new List<pointer>()
         eiParams.add(i32)
         eiParams.add(pty)
         pointer eiTy
@@ -976,7 +989,7 @@ public class CodeGenModule {
         llvm.getParam(w, 0, argcV)
         pointer argvV
         llvm.getParam(w, 1, argvV)
-        List<pointer> eiArgs = new unique List<pointer>()
+        List<pointer> eiArgs = new List<pointer>()
         eiArgs.add(argcV)
         eiArgs.add(argvV)
         pointer eiCall
@@ -1023,7 +1036,7 @@ public class CodeGenModule {
             List<SemaClassMethod> ms = sut.getMethodList()
             SemaClassMethod setupM = null
             SemaClassMethod teardownM = null
-            List<SemaClassMethod> testMs = new unique List<SemaClassMethod>()
+            List<SemaClassMethod> testMs = new List<SemaClassMethod>()
             // --test <Method>: run only the named test-method. Matches the bare
             // name or the name+"Test" form, so `--test foo` selects `fooTest`.
             // Empty = every *Test method.
@@ -1086,9 +1099,9 @@ public class CodeGenModule {
             this.storeSuiteCounter(totalG, 0)
             this.storeSuiteCounter(failedG, 0)
 
-            List<pointer> nameTy = new unique List<pointer>()
+            List<pointer> nameTy = new List<pointer>()
             nameTy.add(this.types.ptrType())
-            List<pointer> beginArgs = new unique List<pointer>()
+            List<pointer> beginArgs = new List<pointer>()
             beginArgs.add(this.cstr(suiteName))
             this.callVoidRt("suite_begin", nameTy, beginArgs)
 
@@ -1112,12 +1125,13 @@ public class CodeGenModule {
             int ti = 0
             while ti < testMs.size() {
                 SemaClassMethod tm = testMs.get(ti)
-                List<pointer> mArgs = new unique List<pointer>()
+                List<pointer> mArgs = new List<pointer>()
                 mArgs.add(this.cstr(tm.getName()))
                 this.callVoidRt("suite_method", nameTy, mArgs)
                 this.emitSuiteMethodCall(tm, errSlot, suiteThis)
                 this.emitCheckEscaped(w, errSlot, "body", true, failedG, totalG)
                 ti = ti + 1
+                delete mArgs
             }
 
             pointer tbr
@@ -1132,11 +1146,11 @@ public class CodeGenModule {
             // suite_end(name, total, failed)
             pointer totalV = this.loadSuiteCounter(totalG)
             pointer failedV = this.loadSuiteCounter(failedG)
-            List<pointer> endTys = new unique List<pointer>()
+            List<pointer> endTys = new List<pointer>()
             endTys.add(this.types.ptrType())
             endTys.add(i32)
             endTys.add(i32)
-            List<pointer> endArgs = new unique List<pointer>()
+            List<pointer> endArgs = new List<pointer>()
             endArgs.add(this.cstr(suiteName))
             endArgs.add(totalV)
             endArgs.add(failedV)
@@ -1154,6 +1168,11 @@ public class CodeGenModule {
             llvm.buildStore(this.builder, afOr, anyFailed)
 
             si = si + 1
+            delete endArgs
+            delete endTys
+            delete beginArgs
+            delete nameTy
+            delete testMs
         }
 
         // clear the TLS gate, then exit 1 if any case failed, 0 otherwise (the
@@ -1163,6 +1182,9 @@ public class CodeGenModule {
         llvm.buildLoad2(this.builder, i32, anyFailed, "affinal", afFinal)
         pointer r0
         llvm.buildRet(this.builder, afFinal, r0)
+        delete eiArgs
+        delete eiParams
+        delete mainParams
     }
 
     // emitSuiteMethodCall — `call m(errSlot, this, null…)` (method ABI; the
@@ -1193,11 +1215,11 @@ public class CodeGenModule {
         llvm.positionBuilderAtEnd(this.builder, sFail)
         pointer smsg
         llvm.buildLoad2(this.builder, this.types.ptrType(), this.errField(errSlot, 1, "scm"), "smsg", smsg)
-        List<pointer> sfTys = new unique List<pointer>()
+        List<pointer> sfTys = new List<pointer>()
         sfTys.add(this.types.ptrType())
         sfTys.add(i32)
         sfTys.add(this.types.ptrType())
-        List<pointer> sfArgs = new unique List<pointer>()
+        List<pointer> sfArgs = new List<pointer>()
         sfArgs.add(this.cstr(step))
         sfArgs.add(sc)
         sfArgs.add(smsg)
@@ -1208,6 +1230,8 @@ public class CodeGenModule {
         pointer sfbr
         llvm.buildBr(this.builder, teardownBB, sfbr)      // the step failed → skip methods
         llvm.positionBuilderAtEnd(this.builder, sOk)
+        delete sfArgs
+        delete sfTys
     }
 
     // emitFieldInitCall — `fieldinit.<T>(errSlot, obj)` from the test runner,
@@ -1215,11 +1239,12 @@ public class CodeGenModule {
     // body-side twin, with failure propagation).
     public void emitFieldInitCall(const SemaClassType cls, const pointer errSlot, const pointer obj) {
         pointer fn = CodeGenClass.fieldInitFn(this, cls)
-        List<pointer> args = new unique List<pointer>()
+        List<pointer> args = new List<pointer>()
         args.add(errSlot)
         args.add(obj)
         pointer cv
         this.cg.buildCallN(this.builder, CodeGenClass.fieldInitFnType(this), fn, args, "", cv)
+        delete args
     }
 
     public void emitSuiteMethodCall(const SemaClassMethod m, const pointer errSlot, const pointer thisPtr) {
@@ -1231,7 +1256,7 @@ public class CodeGenModule {
         LLVM llvm = this.cg.getLLVM()
         pointer pnull
         llvm.constPointerNull(this.types.ptrType(), pnull)
-        List<pointer> args = new unique List<pointer>()
+        List<pointer> args = new List<pointer>()
         args.add(errSlot)                       // errPtr
         args.add(thisPtr)                       // the suite instance
         List<SemaParam> params = m.getParams()
@@ -1242,6 +1267,7 @@ public class CodeGenModule {
         }
         pointer cv
         this.cg.buildCallN(this.builder, fnTy, fn, args, "", cv)
+        delete args
     }
 
     // isMethod — a body whose kind is METHOD (handled via its class, not as a free
@@ -1281,7 +1307,7 @@ public class CodeGenModule {
     // template's specialization list, not in the registry.
     public List<SemaClassType> concreteClasses(const Registry reg) {
         List<SemaClassType> classes = reg.getClasses()
-        List<SemaClassType> result = new unique List<SemaClassType>()
+        List<SemaClassType> result = new List<SemaClassType>()
         int i = 0
         while i < classes.size() {
             SemaClassType cls = classes.get(i)
@@ -1328,7 +1354,7 @@ public class CodeGenModule {
         pointer i32
         llvm.int32TypeInContext(this.ctx, i32)
         pointer pty = this.types.ptrType()
-        List<pointer> mainParams = new unique List<pointer>()
+        List<pointer> mainParams = new List<pointer>()
         mainParams.add(i32)                     // int argc
         mainParams.add(pty)                     // char **argv
         pointer wTy
@@ -1342,7 +1368,7 @@ public class CodeGenModule {
         // env_init(argc, argv) — the runtime stores them for fly.os.env* (audit V4)
         pointer voidTy
         llvm.voidTypeInContext(this.ctx, voidTy)
-        List<pointer> eiParams = new unique List<pointer>()
+        List<pointer> eiParams = new List<pointer>()
         eiParams.add(i32)
         eiParams.add(pty)
         pointer eiTy
@@ -1353,7 +1379,7 @@ public class CodeGenModule {
         llvm.getParam(w, 0, argcV)
         pointer argvV
         llvm.getParam(w, 1, argvV)
-        List<pointer> eiArgs = new unique List<pointer>()
+        List<pointer> eiArgs = new List<pointer>()
         eiArgs.add(argcV)
         eiArgs.add(argvV)
         pointer eiCall
@@ -1392,7 +1418,7 @@ public class CodeGenModule {
             llvm.buildStore(this.builder, sentinel, tls)
         }
 
-        List<pointer> callArgs = new unique List<pointer>()
+        List<pointer> callArgs = new List<pointer>()
         callArgs.add(errSlot)
 
         SemaType rt = mainFn.getReturnType()
@@ -1476,7 +1502,7 @@ public class CodeGenModule {
         // so a free() that fails in it is reported and sets the exit code when
         // main ended cleanly, or is reported as attached when main failed.
         llvm.positionBuilderAtEnd(this.builder, tdBB)
-        List<pointer> tdArgs = new unique List<pointer>()
+        List<pointer> tdArgs = new List<pointer>()
         tdArgs.add(errSlot)
         pointer tdc
         this.cg.buildCallN(this.builder, this.teardownRunFnTy(), this.teardownRunFn(), tdArgs, "", tdc)
@@ -1516,6 +1542,11 @@ public class CodeGenModule {
         llvm.buildSelect(this.builder, isFail, codeV, orTd, "exitcode", exitV)
         pointer r4
         llvm.buildRet(this.builder, exitV, r4)
+        delete tdArgs
+        delete callArgs
+        delete eiArgs
+        delete eiParams
+        delete mainParams
     }
 
     // declareFunction — build the LLVM signature only (void return; hidden error
@@ -1526,7 +1557,7 @@ public class CodeGenModule {
         pointer voidTy
         llvm.voidTypeInContext(this.ctx, voidTy)
 
-        List<pointer> ptypes = new unique List<pointer>()
+        List<pointer> ptypes = new List<pointer>()
         pointer errPtr = this.types.ptrType()
         ptypes.add(errPtr)
         List<SemaParam> params = fn.getParams()
@@ -1545,6 +1576,7 @@ public class CodeGenModule {
         pointer f
         llvm.addFunction(this.module, name, fnTy, f)
         fn.setLlvmFn(f)
+        delete ptypes
     }
 
     // genBody — entry block + prologue (each Fly param's storage IS its pointer
@@ -1613,7 +1645,7 @@ public class CodeGenModule {
             this.dbg.declareParams(params, 0)
         }
 
-        CodeGenExpr cge = new unique CodeGenExpr(this)
+        CodeGenExpr cge = new CodeGenExpr(this)
         // NRVO needs the return slot itself: the argument carrying the caller's
         // storage, so a local bound to it writes into the returned object.
         int ri = 0
@@ -1651,6 +1683,7 @@ public class CodeGenModule {
         if this.dbg != null {
             this.dbg.endFunction()
         }
+        delete cge
     }
 
     // isRuntimeCABIDef — a `fly.runtime` function with a REAL body (not an empty-body
@@ -1678,14 +1711,14 @@ public class CodeGenModule {
     // is the sole provider (Windows), the weak def is simply used.
     public void emitRuntimeCABIWrapper(const SemaFunctionBase fn) {
         LLVM llvm = this.cg.getLLVM()
-        CodeGenExpr cge = new unique CodeGenExpr(this)
+        CodeGenExpr cge = new CodeGenExpr(this)
         List<SemaParam> params = fn.getParams()
 
         // C signature: const params by value; first non-const → return type.
         pointer retTy
         llvm.voidTypeInContext(this.ctx, retTy)
         int outIdx = 0 - 1
-        List<pointer> cptys = new unique List<pointer>()
+        List<pointer> cptys = new List<pointer>()
         int i = 0
         while i < params.size() {
             SemaParam p = params.get(i)
@@ -1736,7 +1769,7 @@ public class CodeGenModule {
 
         // A slot per Fly param (the impl wants every param by reference). Const params
         // receive the incoming by-value arg; the out param's slot is written by the impl.
-        List<pointer> callArgs = new unique List<pointer>()
+        List<pointer> callArgs = new List<pointer>()
         callArgs.add(errSlot)
         pointer outSlot
         outSlot = 0
@@ -1774,6 +1807,9 @@ public class CodeGenModule {
             pointer r
             llvm.buildRetVoid(this.builder, r)
         }
+        delete callArgs
+        delete cptys
+        delete cge
     }
 
     // mangle — `_F<nslen><ns><namelen><name>(_<paramcode>)*` (the synthetic out is
@@ -1968,12 +2004,13 @@ public class CodeGenModule {
     public void emitNullTrap(const string message) {
         LLVM llvm = this.cg.getLLVM()
         pointer fn = this.nullTrapFnGet()
-        List<pointer> args = new unique List<pointer>()
+        List<pointer> args = new List<pointer>()
         args.add(this.cstr(message))
         pointer cv
         this.cg.buildCallN(this.builder, this.nullTrapFnTy, fn, args, "", cv)
         pointer u
         llvm.buildUnreachable(this.builder, u)
+        delete args
     }
 
     // nullTrapFnGet — `void @__fly_null_trap(ptr msg)`: print "error 134: <msg>" to
@@ -1987,12 +2024,13 @@ public class CodeGenModule {
             LLVM llvm = this.cg.getLLVM()
             pointer voidTy
             llvm.voidTypeInContext(this.ctx, voidTy)
-            List<pointer> ps = new unique List<pointer>()
+            List<pointer> ps = new List<pointer>()
             ps.add(this.types.ptrType())
             ps.add(this.types.ptrType())
             pointer fty
             this.cg.functionTypeN(voidTy, ps, false, fty)
             this.dropFnTyV = fty
+            delete ps
         }
         return this.dropFnTyV
     }
@@ -2003,7 +2041,7 @@ public class CodeGenModule {
     // BEFORE its body is built, so a class owning a field of its own type calls
     // itself instead of expanding forever.
     public pointer dropFn(const SemaClassType cls) {
-        return this.classFn("__fly_drop.", cls, false)
+        return this.classFn("__fly_drop.", cls)
     }
 
     // destroyFnTy — the type of every vtable release entry:
@@ -2015,13 +2053,14 @@ public class CodeGenModule {
             llvm.voidTypeInContext(this.ctx, voidTy)
             pointer i32Ty
             llvm.int32TypeInContext(this.ctx, i32Ty)
-            List<pointer> ps = new unique List<pointer>()
+            List<pointer> ps = new List<pointer>()
             ps.add(this.types.ptrType())
             ps.add(this.types.ptrType())
             ps.add(i32Ty)
             pointer fty
             this.cg.functionTypeN(voidTy, ps, false, fty)
             this.destroyFnTyV = fty
+            delete ps
         }
         return this.destroyFnTyV
     }
@@ -2029,12 +2068,11 @@ public class CodeGenModule {
     // destroyFn — `void @__fly_destroy.<ns>.<Class>(ptr err, ptr obj, i32 mode)`, the
     // release entry of the class's vtable (slot -1, see CodeGenClass.buildVTable):
     // what an object of exactly this class does before its memory goes — the free()
-    // the class resolves, then every owning, holding and weak field it has, bases'
-    // fields included (CodeGenStmt.emitDestroy). It never frees `obj` itself: a
-    // plain object and a `new shared` block are freed differently, by the caller.
+    // the class resolves (CodeGenStmt.emitDestroy); nothing releases its fields
+    // (fly-lang/fly#321). It never frees `obj` itself: the caller does.
     // `mode` is 0 (normal release); fly-lang/fly#235 adds the end-of-main teardown.
     // Built with the vtable, so `delete` through a base or interface type reaches
-    // the fields of the dynamic class.
+    // the free() of the dynamic class.
     public pointer destroyFn(const SemaClassType cls) {
         string qual = this.classHelperQual(cls)
         string name = str.concat("__fly_destroy.", qual)
@@ -2053,14 +2091,14 @@ public class CodeGenModule {
         pointer entryBB
         llvm.appendBasicBlockInContext(this.ctx, fn, "entry", entryBB)
         llvm.positionBuilderAtEnd(this.builder, entryBB)
-        CodeGenExpr dcg = new unique CodeGenExpr(this)
+        CodeGenExpr dcg = new CodeGenExpr(this)
         pointer errP
         llvm.getParam(fn, 0, errP)
         dcg.setErrPtr(errP)
         pointer objP
         llvm.getParam(fn, 1, objP)
         // mode 2 — the teardown's mark pass: only tell the heap which objects
-        // this one owns or holds (CodeGenStmt.emitMarkFields), release nothing
+        // this one refers to (CodeGenStmt.emitMarkFields), release nothing
         pointer modeP
         llvm.getParam(fn, 2, modeP)
         pointer i32Ty
@@ -2084,6 +2122,7 @@ public class CodeGenModule {
         pointer rv
         llvm.buildRetVoid(this.builder, rv)
         this.helperLeave(callerBB, savedLoc)
+        delete dcg
         return fn
     }
 
@@ -2109,7 +2148,7 @@ public class CodeGenModule {
         }
         pointer voidTy
         llvm.voidTypeInContext(this.ctx, voidTy)
-        List<pointer> none = new unique List<pointer>()
+        List<pointer> none = new List<pointer>()
         pointer fty
         this.cg.functionTypeN(voidTy, none, false, fty)
         llvm.addFunction(this.module, "__fly_teardown", fty, fn)
@@ -2122,7 +2161,7 @@ public class CodeGenModule {
         llvm.positionBuilderAtEnd(this.builder, entryBB)
         // exit(): a free() that fails is reported; the exit code is exit()'s
         pointer errSlot = this.freshErrSlot("tderr")
-        List<pointer> args = new unique List<pointer>()
+        List<pointer> args = new List<pointer>()
         args.add(errSlot)
         pointer cv
         this.cg.buildCallN(this.builder, this.teardownRunFnTy(), runFn, args, "", cv)
@@ -2130,6 +2169,8 @@ public class CodeGenModule {
         pointer rv
         llvm.buildRetVoid(this.builder, rv)
         this.helperLeave(callerBB, savedLoc)
+        delete args
+        delete none
         return fn
     }
 
@@ -2137,10 +2178,11 @@ public class CodeGenModule {
         LLVM llvm = this.cg.getLLVM()
         pointer voidTy
         llvm.voidTypeInContext(this.ctx, voidTy)
-        List<pointer> ps = new unique List<pointer>()
+        List<pointer> ps = new List<pointer>()
         ps.add(this.types.ptrType())
         pointer fty
         this.cg.functionTypeN(voidTy, ps, false, fty)
+        delete ps
         return fty
     }
 
@@ -2171,8 +2213,8 @@ public class CodeGenModule {
         llvm.positionBuilderAtEnd(b, entryBB)
         pointer errSlot
         llvm.getParam(fn, 0, errSlot)
-        List<pointer> noTys = new unique List<pointer>()
-        List<pointer> noArgs = new unique List<pointer>()
+        List<pointer> noTys = new List<pointer>()
+        List<pointer> noArgs = new List<pointer>()
         // what the static fields hold is not reported, and is released like the rest
         this.emitStaticMark()
         pointer n = this.callRt("obj_teardown_begin", i64Ty, noTys, noArgs)
@@ -2189,9 +2231,9 @@ public class CodeGenModule {
         while phase <= 3 {
             pointer phaseV
             llvm.constInt(i32Ty, phase, false, phaseV)
-            List<pointer> itTys = new unique List<pointer>()
+            List<pointer> itTys = new List<pointer>()
             itTys.add(i32Ty)
-            List<pointer> itArgs = new unique List<pointer>()
+            List<pointer> itArgs = new List<pointer>()
             itArgs.add(phaseV)
             this.callVoidRt("obj_iter", itTys, itArgs)
             pointer loopBB
@@ -2215,7 +2257,7 @@ public class CodeGenModule {
             llvm.buildLoad2(b, ptrTy, o, "vt", vt)
             pointer minus1
             llvm.constInt(i64Ty, 0 - 1, true, minus1)
-            List<pointer> idx = new unique List<pointer>()
+            List<pointer> idx = new List<pointer>()
             idx.add(minus1)
             pointer entryP
             this.cg.buildGEP2N(b, ptrTy, vt, idx, "destroyp", entryP)
@@ -2227,7 +2269,7 @@ public class CodeGenModule {
             }
             pointer modeV
             llvm.constInt(i32Ty, mode, false, modeV)
-            List<pointer> dArgs = new unique List<pointer>()
+            List<pointer> dArgs = new List<pointer>()
             dArgs.add(errSlot)
             dArgs.add(o)
             dArgs.add(modeV)
@@ -2237,6 +2279,10 @@ public class CodeGenModule {
             llvm.buildBr(b, loopBB, br2)
             llvm.positionBuilderAtEnd(b, doneBB)
             phase = phase + 1
+            delete dArgs
+            delete idx
+            delete itArgs
+            delete itTys
         }
         pointer br3
         llvm.buildBr(b, endBB, br3)
@@ -2245,6 +2291,8 @@ public class CodeGenModule {
         pointer rv
         llvm.buildRetVoid(b, rv)
         this.helperLeave(callerBB, savedLoc)
+        delete noArgs
+        delete noTys
         return fn
     }
 
@@ -2265,7 +2313,7 @@ public class CodeGenModule {
         }
         pointer voidTy
         llvm.voidTypeInContext(this.ctx, voidTy)
-        List<pointer> none = new unique List<pointer>()
+        List<pointer> none = new List<pointer>()
         pointer fty
         this.cg.functionTypeN(voidTy, none, false, fty)
         llvm.addFunction(this.module, "__fly_static_mark", fty, fn)
@@ -2292,8 +2340,8 @@ public class CodeGenModule {
         llvm.appendBasicBlockInContext(this.ctx, fn, "end", endBB)
         llvm.positionBuilderAtEnd(b, entryBB)
         pointer errSlot = this.freshErrSlot("smerr")
-        List<pointer> noTys = new unique List<pointer>()
-        List<pointer> noArgs = new unique List<pointer>()
+        List<pointer> noTys = new List<pointer>()
+        List<pointer> noArgs = new List<pointer>()
         this.callVoidRt("obj_static_begin", noTys, noArgs)
         pointer nul
         llvm.constPointerNull(ptrTy, nul)
@@ -2323,7 +2371,7 @@ public class CodeGenModule {
         llvm.buildLoad2(b, ptrTy, o, "vt", vt)
         pointer minus1
         llvm.constInt(i64Ty, 0 - 1, true, minus1)
-        List<pointer> idx = new unique List<pointer>()
+        List<pointer> idx = new List<pointer>()
         idx.add(minus1)
         pointer entryP
         this.cg.buildGEP2N(b, ptrTy, vt, idx, "destroyp", entryP)
@@ -2331,7 +2379,7 @@ public class CodeGenModule {
         llvm.buildLoad2(b, ptrTy, entryP, "destroy", entry)
         pointer modeV
         llvm.constInt(i32Ty, 2, false, modeV)
-        List<pointer> dArgs = new unique List<pointer>()
+        List<pointer> dArgs = new List<pointer>()
         dArgs.add(errSlot)
         dArgs.add(o)
         dArgs.add(modeV)
@@ -2344,6 +2392,11 @@ public class CodeGenModule {
         pointer rv
         llvm.buildRetVoid(b, rv)
         this.helperLeave(callerBB, savedLoc)
+        delete dArgs
+        delete idx
+        delete noArgs
+        delete noTys
+        delete none
         return fn
     }
 
@@ -2353,11 +2406,12 @@ public class CodeGenModule {
         pointer fn = this.staticMarkFn()
         pointer voidTy
         llvm.voidTypeInContext(this.ctx, voidTy)
-        List<pointer> none = new unique List<pointer>()
+        List<pointer> none = new List<pointer>()
         pointer fty
         this.cg.functionTypeN(voidTy, none, false, fty)
         pointer cv
         this.cg.buildCallN(this.builder, fty, fn, none, "", cv)
+        delete none
     }
 
     // emitTeardownAtExit — register @__fly_teardown with the C runtime's atexit,
@@ -2369,11 +2423,13 @@ public class CodeGenModule {
         LLVM llvm = this.cg.getLLVM()
         pointer i32Ty
         llvm.int32TypeInContext(this.ctx, i32Ty)
-        List<pointer> tys = new unique List<pointer>()
+        List<pointer> tys = new List<pointer>()
         tys.add(this.types.ptrType())
-        List<pointer> args = new unique List<pointer>()
+        List<pointer> args = new List<pointer>()
         args.add(fn)
         pointer _rc = this.callRt("atexit", i32Ty, tys, args)
+        delete args
+        delete tys
     }
 
     // errorObjDropFn — `@__fly_error_obj_release(ptr err, ptr obj)`: the object of a
@@ -2388,7 +2444,7 @@ public class CodeGenModule {
         LLVM llvm = this.cg.getLLVM()
         pointer voidTy
         llvm.voidTypeInContext(this.ctx, voidTy)
-        List<pointer> ps = new unique List<pointer>()
+        List<pointer> ps = new List<pointer>()
         ps.add(this.types.ptrType())
         ps.add(this.types.ptrType())
         pointer fty
@@ -2396,6 +2452,7 @@ public class CodeGenModule {
         pointer fn
         llvm.getNamedFunction(this.module, "__fly_error_obj_release", fn)
         if fn != 0 {
+            delete ps
             return fn
         }
         fn = this.helperFn("__fly_error_obj_release", fty)
@@ -2418,9 +2475,9 @@ public class CodeGenModule {
         llvm.getParam(fn, 0, outErr)
         pointer obj
         llvm.getParam(fn, 1, obj)
-        List<pointer> tys = new unique List<pointer>()
+        List<pointer> tys = new List<pointer>()
         tys.add(ptrTy)
-        List<pointer> args = new unique List<pointer>()
+        List<pointer> args = new List<pointer>()
         args.add(obj)
         pointer owned = this.callRt("obj_owned", i32Ty, tys, args)
         pointer zero
@@ -2439,13 +2496,13 @@ public class CodeGenModule {
         llvm.buildLoad2(b, ptrTy, obj, "vt", vt)
         pointer minus1
         llvm.constInt(i64Ty, 0 - 1, true, minus1)
-        List<pointer> idx = new unique List<pointer>()
+        List<pointer> idx = new List<pointer>()
         idx.add(minus1)
         pointer entryP
         this.cg.buildGEP2N(b, ptrTy, vt, idx, "destroyp", entryP)
         pointer entry
         llvm.buildLoad2(b, ptrTy, entryP, "destroy", entry)
-        List<pointer> dArgs = new unique List<pointer>()
+        List<pointer> dArgs = new List<pointer>()
         dArgs.add(errSlot)
         dArgs.add(obj)
         dArgs.add(zero)
@@ -2459,309 +2516,12 @@ public class CodeGenModule {
         pointer rv
         llvm.buildRetVoid(b, rv)
         this.helperLeave(callerBB, savedLoc)
+        delete dArgs
+        delete idx
+        delete args
+        delete tys
+        delete ps
         return fn
-    }
-
-    public pointer retainFnTy() {
-        if this.retainFnTyV == 0 {
-            LLVM llvm = this.cg.getLLVM()
-            pointer voidTy
-            llvm.voidTypeInContext(this.ctx, voidTy)
-            List<pointer> ps = new unique List<pointer>()
-            ps.add(this.types.ptrType())
-            pointer fty
-            this.cg.functionTypeN(voidTy, ps, false, fty)
-            this.retainFnTyV = fty
-        }
-        return this.retainFnTyV
-    }
-
-    // retainFn — `void @__fly_retain(ptr obj)`: when obj is not null, one more on
-    // the strong count of its shared header (16 bytes before it). One per module,
-    // WeakODR + COMDAT. Class-independent: the header is the same for all.
-    public pointer retainFn() {
-        if this.retainFnV != 0 {
-            return this.retainFnV
-        }
-        LLVM llvm = this.cg.getLLVM()
-        pointer b = this.builder
-        pointer fty = this.retainFnTy()
-        string name = "__fly_retain"
-        pointer fn
-        llvm.getNamedFunction(this.module, name, fn)
-        if fn == 0 {
-            llvm.addFunction(this.module, name, fty, fn)
-        }
-        this.retainFnV = fn
-        llvm.setLinkage(fn, 6)
-        this.setWeakComdat(fn, name)
-
-        pointer savedLoc = 0
-        if this.dbg != null {
-            savedLoc = this.dbg.suspend()
-        }
-        pointer callerBB
-        llvm.getInsertBlock(b, callerBB)
-        pointer entryBB
-        llvm.appendBasicBlockInContext(this.ctx, fn, "entry", entryBB)
-        pointer incBB
-        llvm.appendBasicBlockInContext(this.ctx, fn, "inc", incBB)
-        pointer endBB
-        llvm.appendBasicBlockInContext(this.ctx, fn, "end", endBB)
-        llvm.positionBuilderAtEnd(b, entryBB)
-        pointer obj
-        llvm.getParam(fn, 0, obj)
-        pointer ptrTy = this.types.ptrType()
-        pointer nul
-        llvm.constPointerNull(ptrTy, nul)
-        pointer notNull
-        llvm.buildICmp(b, 33, obj, nul, "nn", notNull)
-        pointer br
-        llvm.buildCondBr(b, notNull, incBB, endBB, br)
-        llvm.positionBuilderAtEnd(b, incBB)
-        pointer i8Ty
-        llvm.int8TypeInContext(this.ctx, i8Ty)
-        pointer i64Ty
-        llvm.int64TypeInContext(this.ctx, i64Ty)
-        pointer minus16
-        llvm.constInt(i64Ty, 0 - 16, true, minus16)
-        List<pointer> idx = new unique List<pointer>()
-        idx.add(minus16)
-        pointer hdr
-        this.cg.buildGEP2N(b, i8Ty, obj, idx, "hdr", hdr)
-        pointer strong
-        llvm.buildLoad2(b, i64Ty, hdr, "strong", strong)
-        pointer one
-        llvm.constInt(i64Ty, 1, false, one)
-        pointer more
-        llvm.buildAdd(b, strong, one, "strong.more", more)
-        llvm.buildStore(b, more, hdr)
-        pointer br2
-        llvm.buildBr(b, endBB, br2)
-        llvm.positionBuilderAtEnd(b, endBB)
-        pointer rv
-        llvm.buildRetVoid(b, rv)
-
-        if callerBB != 0 {
-            llvm.positionBuilderAtEnd(b, callerBB)
-        }
-        if this.dbg != null {
-            this.dbg.resume(savedLoc)
-        }
-        return fn
-    }
-
-    // ── `weak` helpers ──────────────────────────────────────────────────────────
-    // A weak reference points at the object of a `new shared` block and counts on
-    // the weak counter at header -8. The block outlives the object while weak
-    // references exist (emitReleaseBody keeps it), so they can still read the
-    // strong counter and tell a live object from a destroyed one.
-
-    public pointer weakGetTy() {
-        if this.weakGetTyV == 0 {
-            List<pointer> ps = new unique List<pointer>()
-            ps.add(this.types.ptrType())
-            pointer fty
-            this.cg.functionTypeN(this.types.ptrType(), ps, false, fty)
-            this.weakGetTyV = fty
-        }
-        return this.weakGetTyV
-    }
-
-    // weakGetFn — `ptr @__fly_weak_get(ptr obj)`: obj when it is not null and its
-    // strong count is above zero, null otherwise. Every READ of a weak variable
-    // goes through it, so a destroyed object reads as null (and a use of it stops
-    // on the null trap).
-    public pointer weakGetFn() {
-        if this.weakGetV != 0 {
-            return this.weakGetV
-        }
-        LLVM llvm = this.cg.getLLVM()
-        pointer fn = this.helperFn("__fly_weak_get", this.weakGetTy())
-        this.weakGetV = fn
-        pointer savedLoc = this.helperEnter()
-        pointer callerBB = this.helperCaller()
-        pointer b = this.builder
-        pointer entryBB
-        llvm.appendBasicBlockInContext(this.ctx, fn, "entry", entryBB)
-        pointer liveBB
-        llvm.appendBasicBlockInContext(this.ctx, fn, "check", liveBB)
-        pointer yesBB
-        llvm.appendBasicBlockInContext(this.ctx, fn, "alive", yesBB)
-        pointer noBB
-        llvm.appendBasicBlockInContext(this.ctx, fn, "gone", noBB)
-        llvm.positionBuilderAtEnd(b, entryBB)
-        pointer obj
-        llvm.getParam(fn, 0, obj)
-        pointer nul
-        llvm.constPointerNull(this.types.ptrType(), nul)
-        pointer nn
-        llvm.buildICmp(b, 33, obj, nul, "nn", nn)
-        pointer br
-        llvm.buildCondBr(b, nn, liveBB, noBB, br)
-        llvm.positionBuilderAtEnd(b, liveBB)
-        pointer strong = this.headerCount(obj, 0, "strong")
-        pointer i64Ty
-        llvm.int64TypeInContext(this.ctx, i64Ty)
-        pointer zero
-        llvm.constInt(i64Ty, 0, false, zero)
-        pointer alive
-        llvm.buildICmp(b, 33, strong, zero, "alive", alive)
-        pointer br2
-        llvm.buildCondBr(b, alive, yesBB, noBB, br2)
-        llvm.positionBuilderAtEnd(b, yesBB)
-        pointer r1
-        llvm.buildRet(b, obj, r1)
-        llvm.positionBuilderAtEnd(b, noBB)
-        pointer r2
-        llvm.buildRet(b, nul, r2)
-        this.helperLeave(callerBB, savedLoc)
-        return fn
-    }
-
-    // weakRetainFn — `void @__fly_weak_retain(ptr obj)`: one more weak reference.
-    public pointer weakRetainFn() {
-        if this.weakRetainV != 0 {
-            return this.weakRetainV
-        }
-        LLVM llvm = this.cg.getLLVM()
-        pointer fn = this.helperFn("__fly_weak_retain", this.retainFnTy())
-        this.weakRetainV = fn
-        pointer savedLoc = this.helperEnter()
-        pointer callerBB = this.helperCaller()
-        pointer b = this.builder
-        pointer entryBB
-        llvm.appendBasicBlockInContext(this.ctx, fn, "entry", entryBB)
-        pointer incBB
-        llvm.appendBasicBlockInContext(this.ctx, fn, "inc", incBB)
-        pointer endBB
-        llvm.appendBasicBlockInContext(this.ctx, fn, "end", endBB)
-        llvm.positionBuilderAtEnd(b, entryBB)
-        pointer obj
-        llvm.getParam(fn, 0, obj)
-        pointer nul
-        llvm.constPointerNull(this.types.ptrType(), nul)
-        pointer nn
-        llvm.buildICmp(b, 33, obj, nul, "nn", nn)
-        pointer br
-        llvm.buildCondBr(b, nn, incBB, endBB, br)
-        llvm.positionBuilderAtEnd(b, incBB)
-        pointer weakP = this.headerSlot(obj, 8, "weakp")
-        pointer i64Ty
-        llvm.int64TypeInContext(this.ctx, i64Ty)
-        pointer weak
-        llvm.buildLoad2(b, i64Ty, weakP, "weak", weak)
-        pointer one
-        llvm.constInt(i64Ty, 1, false, one)
-        pointer more
-        llvm.buildAdd(b, weak, one, "weak.more", more)
-        llvm.buildStore(b, more, weakP)
-        pointer br2
-        llvm.buildBr(b, endBB, br2)
-        llvm.positionBuilderAtEnd(b, endBB)
-        pointer rv
-        llvm.buildRetVoid(b, rv)
-        this.helperLeave(callerBB, savedLoc)
-        return fn
-    }
-
-    // weakReleaseFn — `void @__fly_weak_release(ptr slot)`: the weak reference at
-    // slot goes: one weak count less, the block freed when neither a holder nor a
-    // weak reference is left, and null into the slot.
-    public pointer weakReleaseFn() {
-        if this.weakReleaseV != 0 {
-            return this.weakReleaseV
-        }
-        LLVM llvm = this.cg.getLLVM()
-        pointer fn = this.helperFn("__fly_weak_release", this.retainFnTy())
-        this.weakReleaseV = fn
-        pointer savedLoc = this.helperEnter()
-        pointer callerBB = this.helperCaller()
-        pointer b = this.builder
-        pointer ptrTy = this.types.ptrType()
-        pointer i64Ty
-        llvm.int64TypeInContext(this.ctx, i64Ty)
-        pointer entryBB
-        llvm.appendBasicBlockInContext(this.ctx, fn, "entry", entryBB)
-        pointer decBB
-        llvm.appendBasicBlockInContext(this.ctx, fn, "dec", decBB)
-        pointer freeBB
-        llvm.appendBasicBlockInContext(this.ctx, fn, "free", freeBB)
-        pointer doneBB
-        llvm.appendBasicBlockInContext(this.ctx, fn, "done", doneBB)
-        pointer endBB
-        llvm.appendBasicBlockInContext(this.ctx, fn, "end", endBB)
-        llvm.positionBuilderAtEnd(b, entryBB)
-        pointer slot
-        llvm.getParam(fn, 0, slot)
-        pointer obj
-        llvm.buildLoad2(b, ptrTy, slot, "obj", obj)
-        pointer nul
-        llvm.constPointerNull(ptrTy, nul)
-        pointer nn
-        llvm.buildICmp(b, 33, obj, nul, "nn", nn)
-        pointer br
-        llvm.buildCondBr(b, nn, decBB, endBB, br)
-        llvm.positionBuilderAtEnd(b, decBB)
-        pointer weakP = this.headerSlot(obj, 8, "weakp")
-        pointer weak
-        llvm.buildLoad2(b, i64Ty, weakP, "weak", weak)
-        pointer one
-        llvm.constInt(i64Ty, 1, false, one)
-        pointer left
-        llvm.buildSub(b, weak, one, "weak.left", left)
-        llvm.buildStore(b, left, weakP)
-        pointer strong = this.headerCount(obj, 0, "strong")
-        pointer zero
-        llvm.constInt(i64Ty, 0, false, zero)
-        pointer noWeak
-        llvm.buildICmp(b, 32, left, zero, "noweak", noWeak)
-        pointer noStrong
-        llvm.buildICmp(b, 32, strong, zero, "nostrong", noStrong)
-        pointer both
-        llvm.buildAnd(b, noWeak, noStrong, "unreferenced", both)
-        pointer br2
-        llvm.buildCondBr(b, both, freeBB, doneBB, br2)
-        llvm.positionBuilderAtEnd(b, freeBB)
-        this.objFree(this.headerSlot(obj, 0, "hdr"))
-        pointer br3
-        llvm.buildBr(b, doneBB, br3)
-        llvm.positionBuilderAtEnd(b, doneBB)
-        llvm.buildStore(b, nul, slot)
-        pointer br4
-        llvm.buildBr(b, endBB, br4)
-        llvm.positionBuilderAtEnd(b, endBB)
-        pointer rv
-        llvm.buildRetVoid(b, rv)
-        this.helperLeave(callerBB, savedLoc)
-        return fn
-    }
-
-    // headerSlot — the address `offset` bytes into the shared header of `obj`
-    // (0 = strong count, 8 = weak count; the header starts 16 bytes before obj).
-    public pointer headerSlot(const pointer obj, const int offset, const string name) {
-        LLVM llvm = this.cg.getLLVM()
-        pointer i8Ty
-        llvm.int8TypeInContext(this.ctx, i8Ty)
-        pointer i64Ty
-        llvm.int64TypeInContext(this.ctx, i64Ty)
-        pointer off
-        llvm.constInt(i64Ty, offset - 16, true, off)
-        List<pointer> idx = new unique List<pointer>()
-        idx.add(off)
-        pointer p
-        this.cg.buildGEP2N(this.builder, i8Ty, obj, idx, name, p)
-        return p
-    }
-
-    // headerCount — load the i64 counter at `offset` in obj's shared header.
-    public pointer headerCount(const pointer obj, const int offset, const string name) {
-        LLVM llvm = this.cg.getLLVM()
-        pointer i64Ty
-        llvm.int64TypeInContext(this.ctx, i64Ty)
-        pointer v
-        llvm.buildLoad2(this.builder, i64Ty, this.headerSlot(obj, offset, str.concat(name, "p")), name, v)
-        return v
     }
 
     // helperFn — declare (or find) a module helper: WeakODR + COMDAT, so the
@@ -2804,14 +2564,8 @@ public class CodeGenModule {
         }
     }
 
-    // releaseFn — `void @__fly_release.<ns>.<Class>(ptr err, ptr slot)`: the last
-    // step of a `new shared` holder (CodeGenStmt.emitReleaseBody), built like dropFn.
-    public pointer releaseFn(const SemaClassType cls) {
-        return this.classFn("__fly_release.", cls, true)
-    }
-
     // classHelperQual — `<ns>.<Class>` in the names of the per-class helpers
-    // (`@__fly_drop.`, `@__fly_release.`, `@__fly_destroy.`). The class part is the
+    // (`@__fly_drop.`, `@__fly_destroy.`). The class part is the
     // one the vtable and the methods use (CodeGenClass.className): a generic
     // specialization carries its type arguments (`Pair_intstring`). With the bare
     // name every specialization shared the helpers of the first one built, so
@@ -2821,8 +2575,8 @@ public class CodeGenModule {
     }
 
     // classFn — the per-class helper `<prefix><ns>.<Class>`, built once: the delete
-    // body, or (release) the release body of a shared holder.
-    public pointer classFn(const string prefix, const SemaClassType cls, const bool release) {
+    // body.
+    public pointer classFn(const string prefix, const SemaClassType cls) {
         string qual = this.classHelperQual(cls)
         string name = str.concat(prefix, qual)
         int i = 0
@@ -2856,17 +2610,13 @@ public class CodeGenModule {
         pointer entryBB
         llvm.appendBasicBlockInContext(this.ctx, fn, "entry", entryBB)
         llvm.positionBuilderAtEnd(b, entryBB)
-        CodeGenExpr dcg = new unique CodeGenExpr(this)
+        CodeGenExpr dcg = new CodeGenExpr(this)
         pointer errP
         llvm.getParam(fn, 0, errP)
         dcg.setErrPtr(errP)
         pointer slotP
         llvm.getParam(fn, 1, slotP)
-        if release {
-            CodeGenStmt.emitReleaseBody(dcg, cls, slotP)
-        } else {
-            CodeGenStmt.emitDeleteBody(dcg, cls, slotP)
-        }
+        CodeGenStmt.emitDeleteBody(dcg, cls, slotP)
         pointer rv
         llvm.buildRetVoid(b, rv)
         if callerBB != 0 {
@@ -2875,6 +2625,7 @@ public class CodeGenModule {
         if this.dbg != null {
             this.dbg.resume(savedLoc)
         }
+        delete dcg
         return fn
     }
 
@@ -2889,7 +2640,7 @@ public class CodeGenModule {
         llvm.voidTypeInContext(this.ctx, voidTy)
         pointer i32Ty
         llvm.int32TypeInContext(this.ctx, i32Ty)
-        List<pointer> ps = new unique List<pointer>()
+        List<pointer> ps = new List<pointer>()
         ps.add(ptrTy)
         pointer fty
         this.cg.functionTypeN(voidTy, ps, false, fty)
@@ -2920,16 +2671,16 @@ public class CodeGenModule {
         llvm.getParam(fn, 0, msg)
         pointer code
         llvm.constInt(i32Ty, this.nullTrapCode(), false, code)
-        List<pointer> epTys = new unique List<pointer>()
+        List<pointer> epTys = new List<pointer>()
         epTys.add(i32Ty)
         epTys.add(ptrTy)
-        List<pointer> epArgs = new unique List<pointer>()
+        List<pointer> epArgs = new List<pointer>()
         epArgs.add(code)
         epArgs.add(msg)
         this.callVoidRt("err_print", epTys, epArgs)
-        List<pointer> exTys = new unique List<pointer>()
+        List<pointer> exTys = new List<pointer>()
         exTys.add(i32Ty)
-        List<pointer> exArgs = new unique List<pointer>()
+        List<pointer> exArgs = new List<pointer>()
         exArgs.add(code)
         // not proc_exit: the atexit teardown must not run after a trap
         this.callVoidRt("proc_abort", exTys, exArgs)
@@ -2942,6 +2693,11 @@ public class CodeGenModule {
         if this.dbg != null {
             this.dbg.resume(savedLoc)
         }
+        delete exArgs
+        delete exTys
+        delete epArgs
+        delete epTys
+        delete ps
         return fn
     }
 
@@ -2973,13 +2729,15 @@ public class CodeGenModule {
         llvm.setLinkage(frameRef, 8)
         llvm.buildStore(this.builder, frame, frameRef)
         pointer handler = this.crashHandlerFn(scratch, frameRef)
-        List<pointer> tys = new unique List<pointer>()
+        List<pointer> tys = new List<pointer>()
         tys.add(ptrTy)
         tys.add(ptrTy)
-        List<pointer> args = new unique List<pointer>()
+        List<pointer> args = new List<pointer>()
         args.add(handler)
         args.add(scratch)
         this.callVoidRt("crash_init", tys, args)
+        delete args
+        delete tys
     }
 
     // crashHandlerFn — the handler crash_init installs, internal to the program's
@@ -2996,7 +2754,7 @@ public class CodeGenModule {
         llvm.voidTypeInContext(this.ctx, voidTy)
         pointer i32Ty
         llvm.int32TypeInContext(this.ctx, i32Ty)
-        List<pointer> ps = new unique List<pointer>()
+        List<pointer> ps = new List<pointer>()
         pointer fty
         if this.windowsTarget {
             ps.add(ptrTy)
@@ -3034,12 +2792,12 @@ public class CodeGenModule {
         }
         pointer frame
         llvm.buildLoad2(b, ptrTy, frameRef, "frame", frame)
-        List<pointer> tys = new unique List<pointer>()
+        List<pointer> tys = new List<pointer>()
         tys.add(i32Ty)
         tys.add(ptrTy)
         tys.add(ptrTy)
         tys.add(ptrTy)
-        List<pointer> args = new unique List<pointer>()
+        List<pointer> args = new List<pointer>()
         args.add(sig)
         args.add(info)
         args.add(frame)
@@ -3060,6 +2818,9 @@ public class CodeGenModule {
         if this.dbg != null {
             this.dbg.resume(savedLoc)
         }
+        delete args
+        delete tys
+        delete ps
         return fn
     }
 
@@ -3070,11 +2831,12 @@ public class CodeGenModule {
         llvm.int64TypeInContext(this.ctx, i64Ty)
         pointer idV
         llvm.constInt(i64Ty, ifaceId, false, idV)
-        List<pointer> args = new unique List<pointer>()
+        List<pointer> args = new List<pointer>()
         args.add(vt)
         args.add(idV)
         pointer table
         this.cg.buildCallN(this.builder, this.itableFnTy, fn, args, "itable", table)
+        delete args
         return table
     }
 
@@ -3092,7 +2854,7 @@ public class CodeGenModule {
         pointer ptrTy = this.types.ptrType()
         pointer i64Ty
         llvm.int64TypeInContext(this.ctx, i64Ty)
-        List<pointer> ps = new unique List<pointer>()
+        List<pointer> ps = new List<pointer>()
         ps.add(ptrTy)
         ps.add(i64Ty)
         pointer fty
@@ -3158,7 +2920,7 @@ public class CodeGenModule {
         llvm.buildLoad2(b, i64Ty, kAddr, "kv", kv)
         pointer ki
         llvm.buildMul(b, kv, two64, "ki", ki)
-        List<pointer> keyIdx = new unique List<pointer>()
+        List<pointer> keyIdx = new List<pointer>()
         keyIdx.add(ki)
         pointer keyAddr
         this.cg.buildGEP2N(b, ptrTy, dir, keyIdx, "keyp", keyAddr)
@@ -3187,7 +2949,7 @@ public class CodeGenModule {
         llvm.positionBuilderAtEnd(b, foundBB)
         pointer ti
         llvm.buildAdd(b, ki, one64, "ti", ti)
-        List<pointer> tabIdx = new unique List<pointer>()
+        List<pointer> tabIdx = new List<pointer>()
         tabIdx.add(ti)
         pointer tabAddr
         this.cg.buildGEP2N(b, ptrTy, dir, tabIdx, "tabp", tabAddr)
@@ -3208,6 +2970,9 @@ public class CodeGenModule {
         if this.dbg != null {
             this.dbg.resume(savedLoc)
         }
+        delete tabIdx
+        delete keyIdx
+        delete ps
         return fn
     }
 
@@ -3220,17 +2985,19 @@ public class CodeGenModule {
         pointer i64t
         llvm.int64TypeInContext(this.ctx, i64t)
         pointer pty = this.types.ptrType()
-        List<pointer> mp = new unique List<pointer>()
+        List<pointer> mp = new List<pointer>()
         mp.add(i64t)
         pointer mty
         this.cg.functionTypeN(pty, mp, false, mty)
         if mfn == 0 {
             llvm.addFunction(this.module, "malloc", mty, mfn)
         }
-        List<pointer> margs = new unique List<pointer>()
+        List<pointer> margs = new List<pointer>()
         margs.add(sizeV)
         pointer r
         this.cg.buildCallN(this.builder, mty, mfn, margs, "hmal", r)
+        delete margs
+        delete mp
         return r
     }
 
@@ -3271,10 +3038,11 @@ public class CodeGenModule {
         llvm.constInt(i64t, 1, false, one)
         llvm.buildStore(this.builder, one, raw)
 
-        List<pointer> gi = new unique List<pointer>()
+        List<pointer> gi = new List<pointer>()
         gi.add(hdr)
         pointer data
         this.cg.buildGEP2N(this.builder, i8t, raw, gi, "rcbuf.data", data)
+        delete gi
         return data
     }
 
@@ -3289,7 +3057,7 @@ public class CodeGenModule {
         pointer i64t
         llvm.int64TypeInContext(this.ctx, i64t)
         pointer pty = this.types.ptrType()
-        List<pointer> mp = new unique List<pointer>()
+        List<pointer> mp = new List<pointer>()
         mp.add(pty)
         mp.add(pty)
         mp.add(i64t)
@@ -3298,12 +3066,14 @@ public class CodeGenModule {
         if mfn == 0 {
             llvm.addFunction(this.module, "memcmp", mty, mfn)
         }
-        List<pointer> margs = new unique List<pointer>()
+        List<pointer> margs = new List<pointer>()
         margs.add(p1)
         margs.add(p2)
         margs.add(sizeV)
         pointer r
         this.cg.buildCallN(this.builder, mty, mfn, margs, "memcmp", r)
+        delete margs
+        delete mp
         return r
     }
 
@@ -3333,19 +3103,20 @@ public class CodeGenModule {
         }
 
         // pre-fill every slot with the empty string, then place entries by index
-        List<pointer> vals = new unique List<pointer>()
+        List<pointer> vals = new List<pointer>()
         int k = 0
         while k < size {
             pointer eg = this.cg.globalString(this.module, this.ctx, "")
             pointer el
             llvm.constInt(i32len, 0, false, el)
-            List<pointer> ef = new unique List<pointer>()
+            List<pointer> ef = new List<pointer>()
             ef.add(eg)
             ef.add(el)
             pointer es
             this.cg.constNamedStructN(this.stringTy, ef, es)
             vals.add(es)
             k = k + 1
+            delete ef
         }
         int i = 0
         while i < n {
@@ -3356,7 +3127,7 @@ public class CodeGenModule {
                 pointer g = this.cg.globalString(this.module, this.ctx, nm)
                 pointer lenC
                 llvm.constInt(i32len, str.len(nm), false, lenC)
-                List<pointer> fs = new unique List<pointer>()
+                List<pointer> fs = new List<pointer>()
                 fs.add(g)
                 fs.add(lenC)
                 pointer sv
@@ -3367,6 +3138,7 @@ public class CodeGenModule {
                         vals.set(slot, sv)
                     }
                 }
+                delete fs
             }
             i = i + 1
         }
@@ -3378,6 +3150,7 @@ public class CodeGenModule {
         llvm.addGlobal(this.module, arrTy, tname, g2)
         llvm.setInitializer(g2, init)
         llvm.setGlobalConstant(g2, true)
+        delete vals
         return g2
     }
 
@@ -3531,5 +3304,14 @@ public class CodeGenModule {
         llvm.targetMachineEmitToFile(tm, this.module, filename, fileType, emitFail)
         llvm.disposeTargetMachine(tm)
         ok = emitFail == false
+    }
+
+    // free — the objects this one owns go with it.
+    public void free() {
+        delete this.cg
+        delete this.types
+        delete this.dropNames
+        delete this.dropFns
+        delete this.dbg
     }
 }

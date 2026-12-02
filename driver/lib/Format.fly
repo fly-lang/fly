@@ -39,10 +39,11 @@ import fly.str
 // are listed and the result is 1 if there is any. Returns 2 if a file does not
 // parse, or a file or directory cannot be read.
 public int cmdFmt(const string pathsSemi, const bool check) {
-    List<string> files = new unique List<string>()
+    List<string> files = new List<string>()
     int np = segCount(pathsSemi)
     if np == 0 {
         io.printErrLn("usage: fly fmt [--check] <file-or-directory>...")
+        delete files
         return 2
     }
     int i = 0
@@ -61,7 +62,7 @@ public int cmdFmt(const string pathsSemi, const bool check) {
         if readable {
             src = fs.readBytes(f)
         }
-        Formatter fm = new unique Formatter()
+        Formatter fm = new Formatter()
         string out = fm.format(src)
         if readable == false {
             io.printErrLn(str.concat(str.concat("fmt: cannot read '", f), "'"))
@@ -78,16 +79,20 @@ public int cmdFmt(const string pathsSemi, const bool check) {
             }
         }
         fi = fi + 1
+        delete fm
     }
     if check == false {
         io.printLn(str.concat(str.concat("fmt: ", str.convert(changed)), " file(s) reformatted"))
     }
     if broken > 0 {
+        delete files
         return 2
     }
     if check && changed > 0 {
+        delete files
         return 1
     }
+    delete files
     return 0
 }
 
@@ -148,7 +153,7 @@ public void wrapParamList(const string src, const List<int> starts, const int fr
     // greedy fill: a parameter goes to a new line when the current one would
     // pass column 120 with it (its comma included; the last one carries the
     // rest of the line, `) {` and all)
-    List<int> brk = new unique List<int>()
+    List<int> brk = new List<int>()
     int lineBegin = ls
     int colBase = 0
     int k = from + 1
@@ -165,6 +170,7 @@ public void wrapParamList(const string src, const List<int> starts, const int fr
         k = k + 1
     }
     if brk.size() == 0 {
+        delete brk
         return
     }
     if brk.size() > 1 {
@@ -175,10 +181,12 @@ public void wrapParamList(const string src, const List<int> starts, const int fr
             indents.add(indent)
             m = m + 1
         }
+        delete brk
         return
     }
     offs.add(brk.get(0))
     indents.add(indent)
+    delete brk
 }
 
 // lineStartOf / lineEndOf — the offsets where the line holding `off` begins and
@@ -284,7 +292,7 @@ public string lineEnding(const string src) {
 public string applyBreaks(const string src, const List<int> offs, const List<string> indents, const string eol) {
     // selection order, highest offset first: later edits never shift earlier ones
     int n = (int)offs.size()
-    List<bool> done = new unique List<bool>()
+    List<bool> done = new List<bool>()
     int k = 0
     while k < n {
         done.add(false)
@@ -313,6 +321,7 @@ public string applyBreaks(const string src, const List<int> offs, const List<str
         out = str.concat(str.concat(head, str.concat(eol, indents.get(best))), tail)
         step = step + 1
     }
+    delete done
     return out
 }
 

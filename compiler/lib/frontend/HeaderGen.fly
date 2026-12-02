@@ -287,11 +287,14 @@ public class HeaderGen {
     public static string generate(const ASTModule m, const string outDir, const DiagnosticsEngine diags) {
         string stem = HeaderGen.stripFlySuffix(m.getName())
         string hpath = HeaderGen.headerPath(stem, outDir)
-        List<ASTModule> one = new unique List<ASTModule>()
+        List<ASTModule> one = new List<ASTModule>()
         one.add(m)
-        List<string> needed = new unique List<string>()
+        List<string> needed = new List<string>()
         HeaderGen.neededTypes(one, needed)
-        return HeaderGen.generateAt(m, hpath, diags, needed)
+        string result = HeaderGen.generateAt(m, hpath, diags, needed)
+        delete needed
+        delete one
+        return result
     }
 
     // qualifiedHeaderPath — the header of a module whose base name another module
@@ -526,7 +529,7 @@ public class HeaderGen {
             const string lf, const DiagnosticsEngine diags) {
         string acc = body
         List<ASTNode> nodes = m.getNodes()
-        List<string> taken = new unique List<string>()
+        List<string> taken = new List<string>()
         bool grew = true
         while grew {
             grew = false
@@ -550,6 +553,7 @@ public class HeaderGen {
                                             b.addStr(nm)
                                             b.addStr(path.basename(outPath))
                                             b.emit()
+                                            delete b
                                         }
                                     }
                                 }
@@ -560,6 +564,7 @@ public class HeaderGen {
                 i = i + 1
             }
         }
+        delete taken
         return acc
     }
 
@@ -974,8 +979,8 @@ public class HeaderGen {
     // functions, and the templates. `workMods`/`workNodes` queue each type
     // found, whose own declaration is read the same way.
     public static void neededTypes(const List<ASTModule> mods, List<string> needed) {
-        List<int> workMods = new unique List<int>()
-        List<ASTNode> workNodes = new unique List<ASTNode>()
+        List<int> workMods = new List<int>()
+        List<ASTNode> workNodes = new List<ASTNode>()
         int i = 0
         while i < mods.size() {
             ASTModule m = mods.get(i)
@@ -1000,6 +1005,8 @@ public class HeaderGen {
             HeaderGen.noteDecl(mods, workMods.get(w), workNodes.get(w), needed, workMods, workNodes)
             w = w + 1
         }
+        delete workNodes
+        delete workMods
     }
 
     // noteDecl — the types the header's rendering of declaration `nd` (of module

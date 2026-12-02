@@ -14,13 +14,15 @@ suite SemaBuilderSuite {
         case "modifier folding": {
             Pool casePool = openPool()
             SourceLocation loc = slGetFileLoc(0)
-            List<ASTModifier> mods = new unique List<ASTModifier>()
+            List<ASTModifier> mods = new List<ASTModifier>()
             mods.add(ASTBuilder.CreateModifier(loc, ASTModifierKind.MOD_PUBLIC))
             mods.add(ASTBuilder.CreateModifier(loc, ASTModifierKind.MOD_STATIC))
             SemaBuilderModifiers m = SemaBuilderModifiers.Build(mods)
             assert.assertTrue(m.getVisibility() == SemaVisibilityKind.PUBLIC, 1)
             assert.assertTrue(m.isStatic(), 2)
             assert.assertTrue(m.isConstant() == false, 3)
+            delete mods
+            delete casePool
         }
     }
 
@@ -42,6 +44,7 @@ suite SemaBuilderSuite {
             SemaValue fv = SemaBuilder.CreateNumberValue(af)
             SemaType ft = fv.getType()
             assert.assertTrue(ft.isFloat(), 13)
+            delete casePool
         }
     }
 
@@ -75,6 +78,7 @@ suite SemaBuilderSuite {
             ASTMethod arun = new ASTMethod(loc, mods3, "run", params2)
             SemaClassMethod run = SemaBuilder.CreateClassMethod(foo, arun, st)
             assert.assertTrue(run.isConstructor() == false, 24)
+            delete casePool
         }
     }
 
@@ -94,6 +98,7 @@ suite SemaBuilderSuite {
             assert.assertTrue(fn.getVisibility() == SemaVisibilityKind.PUBLIC, 31)
             List<SemaNode> ns = sm.getNodes()
             assert.assertEqI((int)ns.size(), 1, 32)
+            delete casePool
         }
     }
 }

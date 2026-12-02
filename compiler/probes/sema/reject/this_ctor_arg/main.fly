@@ -10,7 +10,7 @@ public class Node {
 }
 
 void main() {
-    List<Node> all = new unique List<Node>()
+    List<Node> all = new List<Node>()
     Node n = new Node(all)
     delete n
 }

@@ -26,8 +26,8 @@ public class SemaFunction : SemaFunctionBase {
     public SemaFunction(const ASTFunction funcAst, const SymbolTable scope) {
         super(funcAst, SemaKind.FUNCTION, scope)
         this.visibility = SemaVisibilityKind.DEFAULT
-        this.typeParams = new unique List<SemaTypeParam>()
-        this.specializations = new unique Map<string, SemaFunction>()
+        this.typeParams = new List<SemaTypeParam>()
+        this.specializations = new Map<string, SemaFunction>()
         this.mangledName = ""
     }
 
@@ -82,5 +82,12 @@ public class SemaFunction : SemaFunctionBase {
     }
     public void setMangledName(const string mangledName) {
         this.mangledName = mangledName
+    }
+
+    // free — the objects this one owns go with it.
+    public void free() {
+        delete this.typeParams
+        delete this.specializations
+        super.free()
     }
 }

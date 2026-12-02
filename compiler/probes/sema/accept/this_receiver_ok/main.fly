@@ -27,7 +27,7 @@ public class Node {
     public int k = this.m * 2
 
     public Node() {
-        this.inner = new unique Inner()
+        this.inner = new Inner()
         this.n = this.m + this.twice(this.k)
         this.inner.v = this.n
         this.touch()
@@ -47,6 +47,11 @@ public class Node {
 
     public bool same(const Node o) {
         return o == this
+    }
+
+    // free — the objects this one owns go with it.
+    public void free() {
+        delete this.inner
     }
 }
 

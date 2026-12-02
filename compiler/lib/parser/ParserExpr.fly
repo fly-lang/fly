@@ -29,7 +29,6 @@ public class ParserExpr {
             SourceLocation oploc = p.curLoc()
             p.bump()
             ASTExpr right = ParserExpr.parseAssign(p)
-            p.noteOwnerField(left, right)
             return ASTBuilder.CreateBinary(oploc, ASTBinaryKind.OP_BINARY_ASSIGN, left, right)
         }
         // compound assignment `a += b` … `a >>= b` (B015, doc 8.4): right-
@@ -146,15 +145,13 @@ public class ParserExpr {
     }
 
     public static ASTExpr parseUnary(const Parser p) {
-        // `weak h` — CONTEXTUAL like the `new` qualifiers: `weak` is an operator only
-        // when a name follows, so it stays a valid name everywhere else.
+        // `weak h` was a weak reference (fly-lang/fly#321 removed it): an error
+        // that names the replacement. Only when a name follows, as it was, so
+        // `weak` stays a valid name everywhere else.
         if p.curIsIdent() && p.nxtIsIdent() && str.equals(p.curText(), "weak") {
-            SourceLocation wloc = p.curLoc()
+            p.noteRemoved(p.curLoc(), "weak")
             p.bump()
-            ASTExpr target = ParserExpr.parseUnary(p)
-            ASTExpr w = ASTBuilder.CreateUnary(wloc, ASTUnaryKind.OP_UNARY_WEAK, target)
-            p.setLastWeak(w)
-            return w
+            return ParserExpr.parseUnary(p)
         }
         if p.curIsPunct("!") {
             SourceLocation loc = p.curLoc()
@@ -356,7 +353,7 @@ public class ParserExpr {
         if p.curIsIdent() && p.nxtIsPunct("=") {
             return ParserExpr.parseStructLiteral(p, loc)
         }
-        List<ASTExpr> elems = new unique List<ASTExpr>()
+        List<ASTExpr> elems = new List<ASTExpr>()
         bool go = p.curIsPunct("}") == false && p.hadErr() == false
         while go {
             ASTExpr e = ParserExpr.parse(p)
@@ -374,7 +371,9 @@ public class ParserExpr {
             }
         }
         p.expectPunct("}")
-        return ASTBuilder.CreateArrayValue(loc, elems)
+        ASTExpr result = ASTBuilder.CreateArrayValue(loc, elems)
+        delete elems
+        return result
     }
 
     // parseStructLiteral — `name = expr (, name = expr)*` up to `}` (the opening
@@ -416,21 +415,14 @@ public class ParserExpr {
     public static ASTExpr parseNew(const Parser p) {
         SourceLocation loc = p.curLoc()
         p.expectKw("new")
-        // `new unique C()`, `new shared C()`, `new weak C()`: the ownership
-        // qualifiers are CONTEXTUAL — a qualifier only right after `new` and only
-        // when a class name follows (`new unique()` still constructs a class named
-        // `unique`), so they stay usable as ordinary names everywhere else.
-        ASTCallKind newKind = ASTCallKind.CALL_NEW
+        // `new unique C()`, `new shared C()` and `new weak C()` were removed
+        // (fly-lang/fly#321): an error that names the replacement. A qualifier
+        // only right after `new` and only when a class name follows, as it was
+        // (`new unique()` constructs a class named `unique`).
         if p.curIsIdent() && p.nxtIsIdent() {
             string q = p.curText()
-            if str.equals(q, "unique") {
-                newKind = ASTCallKind.CALL_NEW_UNIQUE
-                p.bump()
-            } elsif str.equals(q, "shared") {
-                newKind = ASTCallKind.CALL_NEW_SHARED
-                p.bump()
-            } elsif str.equals(q, "weak") {
-                newKind = ASTCallKind.CALL_NEW_WEAK
+            if str.equals(q, "unique") || str.equals(q, "shared") || str.equals(q, "weak") {
+                p.noteRemoved(loc, str.concat("new ", q))
                 p.bump()
             }
         }
@@ -442,7 +434,7 @@ public class ParserExpr {
         string nm = ""
         // `new left.P()`, `new probe.left.P()`: the segments before the class
         // name are kept apart, the name stays the last one (fly-lang/fly#268)
-        List<ASTName> qual = new unique List<ASTName>()
+        List<ASTName> qual = new List<ASTName>()
         if p.curIsNamePart() {
             nm = p.curText()
             p.bump()
@@ -457,7 +449,7 @@ public class ParserExpr {
             p.reportErr(DiagID.err_parser_new_instance)
         }
         // optional generic type args: new Wrapper<int>(...)
-        List<ASTType> targs = new unique List<ASTType>()
+        List<ASTType> targs = new List<ASTType>()
         if p.curIsPunct("<") {
             p.bump()
             bool go = true
@@ -472,7 +464,7 @@ public class ParserExpr {
             }
             p.closeTypeArgs()
         }
-        ASTCall call = ParserExpr.parseCallTail(p, loc, nm, newKind, null)
+        ASTCall call = ParserExpr.parseCallTail(p, loc, nm, ASTCallKind.CALL_NEW, null)
         call.setNameLoc(nloc)
         int i = 0
         while i < targs.size() {
@@ -484,6 +476,8 @@ public class ParserExpr {
             call.addQualifier(qual.get(qi))
             qi = qi + 1
         }
+        delete targs
+        delete qual
         return call
     }
 }

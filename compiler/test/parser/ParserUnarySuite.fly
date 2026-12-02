@@ -8,20 +8,23 @@ import fly.assert
 suite ParserUnarySuite {
     void unaryTest() {
         case "logical not": {
-            Parser p = new unique Parser("!a")
+            Parser p = new Parser("!a")
             ASTExpr e = p.parseExpr()
             assert.assertTrue(p.isSuccess(), 1)
             assert.assertTrue(e != null, 2)
+            delete p
         }
         case "pre-increment": {
-            Parser p = new unique Parser("++i")
+            Parser p = new Parser("++i")
             ASTExpr e = p.parseExpr()
             assert.assertTrue(p.isSuccess(), 3)
+            delete p
         }
         case "not of comparison": {
-            Parser p = new unique Parser("!(a == b)")
+            Parser p = new Parser("!(a == b)")
             ASTExpr e = p.parseExpr()
             assert.assertTrue(p.isSuccess(), 4)
+            delete p
         }
     }
 }

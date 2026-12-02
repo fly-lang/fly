@@ -13,7 +13,7 @@ class B : A {
 }
 
 void main() {
-    A a = new unique B()
+    A a = new B()
     if a.run(1) != 3 {
         fail 1, "run"
     }

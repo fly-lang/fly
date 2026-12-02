@@ -46,7 +46,7 @@ public class ResolverCall {
         // the value-receiver path below is skipped for namespace calls.
         List<string> nsPath = null
         SemaClassType staticCls = null
-        if parent != null && isNewKind(ck) == false && superRecv == false {
+        if parent != null && ck != ASTCallKind.CALL_NEW && superRecv == false {
             List<string> cand = ResolverCall.flattenNsPath(parent)
             r.keepStrings(cand)
             if cand != null {
@@ -157,12 +157,12 @@ public class ResolverCall {
 
         // arguments (resolved exprs + their types), in the caller's scope
         List<ASTArg> astArgs = node.getArgs()
-        List<SemaExpr> argExprs = new unique List<SemaExpr>()
-        List<SemaType> argTypes = new unique List<SemaType>()
+        List<SemaExpr> argExprs = new List<SemaExpr>()
+        List<SemaType> argTypes = new List<SemaType>()
         // each argument's literal text when it IS an integer literal ("-5" when
         // negated), "" otherwise: checkArgNarrowing needs it after every argument
         // is resolved, and the resolver tracks only the last literal
-        List<string> argLits = new unique List<string>()
+        List<string> argLits = new List<string>()
         int i = 0
         while i < astArgs.size() {
             ASTArg a = astArgs.get(i)
@@ -215,7 +215,7 @@ public class ResolverCall {
         }
 
         SemaCall sema = null
-        if isNewKind(ck) {
+        if ck == ASTCallKind.CALL_NEW {
             sema = ResolverCall.resolveNew(r, node, savedScope, argTypes)
         } elsif superCtor || superRecv {
             sema = ResolverCall.resolveSuper(r, node, superCtor, argTypes)
@@ -250,12 +250,12 @@ public class ResolverCall {
             }
             // a private function of another file: say that, not "no function"
             if parentFailed == false && staticCls == null {
-                bool bare = parent == null && isNewKind(ck) == false && superCtor == false
+                bool bare = parent == null && ck != ASTCallKind.CALL_NEW && superCtor == false
                 SemaNameSpace qns = null
                 if nsPath != null {
                     qns = r.getReg().lookupNameSpaceByStrings(nsPath)
                 }
-                if isNewKind(ck) {
+                if ck == ASTCallKind.CALL_NEW {
                     // `new P()` of a type private to another file
                     List<ASTName> nq = node.getQualifier()
                     SemaNameSpace nns = null
@@ -274,6 +274,9 @@ public class ResolverCall {
             }
             r.setCurrentScope(savedScope)
             r.setCurrentExpr(null)
+            delete argLits
+            delete argTypes
+            delete argExprs
             return
         }
 
@@ -281,20 +284,6 @@ public class ResolverCall {
         r.checkFunctionAccess(node.getLoc(), node.getName(), sema.getFunction())
         ResolverCall.checkPrivileged(r, node, sema)
         ResolverCall.checkArgNarrowing(r, sema, astArgs, argExprs, argLits)
-        if ck == ASTCallKind.CALL_NEW_UNIQUE {
-            ASTExpr site = r.getUniqueSite()
-            if site != node {
-                r.diagStr(node.getLoc(), DiagID.err_sema_unique_move,
-                        "it must initialize a variable declaration, which then owns the object (C x = new unique C())")
-            }
-        } elsif ck == ASTCallKind.CALL_NEW_SHARED {
-            ASTExpr ssite = r.getUniqueSite()
-            if ssite != node {
-                r.diagStr(node.getLoc(), DiagID.err_sema_shared_ref,
-                        "it must initialize a variable declaration, which then holds it (C x = new shared C())")
-            }
-        }
-
         // Multi-assignment verification (B027): the parser lowered `q, r = f(x)`
         // to the full call form and recorded the receiver count — the matched
         // callee must expose EXACTLY that many out slots, or a same-arity
@@ -311,6 +300,9 @@ public class ResolverCall {
                 r.diagStr(node.getLoc(), DiagID.err_sema_multi_assign_arity, node.getName())
                 r.setCurrentScope(savedScope)
                 r.setCurrentExpr(null)
+                delete argLits
+                delete argTypes
+                delete argExprs
                 return
             }
             ResolverCall.checkConstReceivers(r, astArgs, argExprs, mrc)
@@ -334,6 +326,9 @@ public class ResolverCall {
         sema.setErrorHandler(r.getCurrentErrorHandler())
         r.setCurrentScope(savedScope)
         r.setCurrentExpr(sema)
+        delete argLits
+        delete argTypes
+        delete argExprs
     }
 
     // resolveSuper — `super(args)` resolves the FIRST base class's constructor;
@@ -436,11 +431,14 @@ public class ResolverCall {
             i = i + 1
         }
         if hits != 1 {
+            delete files
             return null
         }
         if hitTpl != null {
+            delete files
             return ResolverCall.resolveGenericCall(r, node, argTypes, hitTpl)
         }
+        delete files
         return ResolverCall.makeCall(node, hit)
     }
 
@@ -471,7 +469,7 @@ public class ResolverCall {
             }
         }
         if sym == null && nsPath.size() > 1 {
-            List<string> parentNs = new unique List<string>()
+            List<string> parentNs = new List<string>()
             int pi = 0
             while pi < nsPath.size() - 1 {
                 parentNs.add(nsPath.get(pi))
@@ -493,6 +491,7 @@ public class ResolverCall {
                     }
                 }
             }
+            delete parentNs
         }
         if ResolverCall.isGenericTemplate(sym) {
             sym = null
@@ -707,7 +706,7 @@ public class ResolverCall {
 
         List<SemaParam> tparams = tpl.getParams()
         List<SemaTypeParam> tps = tpl.getTypeParams()
-        List<SemaType> inferred = new unique List<SemaType>()
+        List<SemaType> inferred = new List<SemaType>()
         int pi = 0
         while pi < tps.size() {
             SemaTypeParam tp = tps.get(pi)
@@ -735,6 +734,7 @@ public class ResolverCall {
                 // return type, so nothing can bind it — reach codegen as an
                 // unsubstituted TypeParam and crash inside LLVM-C.
                 r.diagStr(node.getLoc(), DiagID.err_sema_generic_not_instantiable, node.getName())
+                delete inferred
                 return null
             }
             inferred.add(bound)
@@ -759,11 +759,13 @@ public class ResolverCall {
         if tast != null && lowered == false {
             if tast.getBody() == null {
                 r.diagStr(tast.getNameLoc(), DiagID.err_sema_generic_template_no_body, tpl.getName())
+                delete inferred
                 return null
             }
         }
         SemaFunction spec = SemaBuilder.CreateFunctionSpecialization(tpl, inferred, r.getCurrentScope())
         if spec == null {
+            delete inferred
             return null
         }
 
@@ -794,7 +796,9 @@ public class ResolverCall {
             r.setCurrentModule(savedMod)
         }
 
-        return SemaBuilder.CreateCall(node, ResolverCall.callResultType(spec), spec)
+        SemaCall result = SemaBuilder.CreateCall(node, ResolverCall.callResultType(spec), spec)
+        delete inferred
+        return result
     }
 
     // checkPrivileged — `fly.llvm.*` (compiler intrinsics) and `fly.runtime.*` (the
@@ -1036,7 +1040,7 @@ public class ResolverCall {
     // newTypeNames — the dotted type name of `new a.b.C()`: its qualifier, then C.
     public static List<ASTName> newTypeNames(const ASTCall node) {
         List<ASTName> qual = node.getQualifier()
-        List<ASTName> names = new unique List<ASTName>()
+        List<ASTName> names = new List<ASTName>()
         int qi = 0
         while qi < qual.size() {
             names.add(qual.get(qi))
@@ -1076,6 +1080,7 @@ public class ResolverCall {
                     tsym = r.suitePrivateType(node.getName(), pns)
                 }
             }
+            delete names
         } else {
             tsym = reg.LookupNamedType(node.getName(), scope)
             if tsym == null {
@@ -1297,12 +1302,4 @@ public class ResolverCall {
         cf.addLocalVar(v)
         return v
     }
-}
-
-// isNewKind — any `new` form: plain, `new unique`, `new shared`, `new weak`.
-public bool isNewKind(const ASTCallKind k) {
-    if k == ASTCallKind.CALL_NEW || k == ASTCallKind.CALL_NEW_UNIQUE {
-        return true
-    }
-    return k == ASTCallKind.CALL_NEW_SHARED || k == ASTCallKind.CALL_NEW_WEAK
 }

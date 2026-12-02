@@ -12,6 +12,7 @@ import fly.lsp.LspServer
 void main() {
     io.setBinaryMode(0)
     io.setBinaryMode(1)
-    LspServer server = new unique LspServer()
+    LspServer server = new LspServer()
     server.run()
+    delete server
 }

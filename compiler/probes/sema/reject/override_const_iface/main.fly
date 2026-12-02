@@ -14,8 +14,8 @@ class S : Sink {
 }
 
 void main() {
-    Box x = new unique Box()
-    Sink s = new unique S()
+    Box x = new Box()
+    Sink s = new S()
     s.put(x)
     if x.v != 7 {
         fail 1, "put"

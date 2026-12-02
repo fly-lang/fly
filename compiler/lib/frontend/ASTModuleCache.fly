@@ -64,9 +64,9 @@ public class ASTModuleCache {
     int misses
 
     public ASTModuleCache() {
-        this.byPath = new unique Map<string, CachedModule>()
-        this.entries = new unique List<CachedModule>()
-        this.retired = new unique List<Pool>()
+        this.byPath = new Map<string, CachedModule>()
+        this.entries = new List<CachedModule>()
+        this.retired = new List<Pool>()
         this.hits = 0
         this.misses = 0
     }
@@ -83,6 +83,9 @@ public class ASTModuleCache {
             delete c
             i = i - 1
         }
+        delete this.byPath
+        delete this.entries
+        delete this.retired
     }
 
     // lookup — the module parsed from this path, still matching the file on

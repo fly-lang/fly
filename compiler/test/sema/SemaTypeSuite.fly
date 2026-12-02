@@ -26,6 +26,7 @@ suite SemaTypeSuite {
             assert.assertTrue(e.isError(), 7)
             SemaComplexType c = new SemaComplexType()
             assert.assertTrue(c.isComplex(), 8)
+            delete casePool
         }
     }
 
@@ -50,6 +51,7 @@ suite SemaTypeSuite {
             SemaIntType lo = new SemaIntType(SemaIntTypeKind.TYPE_LONG, "long")
             assert.assertEqI(lo.getRank(), 63, 19)
             assert.assertTrue(lo.isSigned(), 20)
+            delete casePool
         }
     }
 
@@ -63,6 +65,7 @@ suite SemaTypeSuite {
             SemaFloatType d = new SemaFloatType(SemaFloatTypeKind.TYPE_DOUBLE, "double")
             assert.assertEqI(d.getRank(), 640, 33)
             assert.assertTrue(d.getFloatKind() == SemaFloatTypeKind.TYPE_DOUBLE, 34)
+            delete casePool
         }
     }
 
@@ -75,6 +78,7 @@ suite SemaTypeSuite {
             assert.assertTrue(i1.isEquals(i2), 40)
             assert.assertTrue(i1.isEquals(lo) == false, 41)
             assert.assertTrue(i1.isEquals(null) == false, 42)
+            delete casePool
         }
     }
 
@@ -96,6 +100,7 @@ suite SemaTypeSuite {
             tp.setBound(elem)
             SemaType bd = tp.getBound()
             assert.assertTrue(bd.isInteger(), 57)
+            delete casePool
         }
     }
 }

@@ -32,11 +32,11 @@ public class SemaEnumType : SemaType {
         this.enumAst = enumAst
         this.module = module
         this.symbols = symbols
-        this.nodes = new unique List<SemaNode>()
-        this.superEnums = new unique List<SemaEnumType>()
+        this.nodes = new List<SemaNode>()
+        this.superEnums = new List<SemaEnumType>()
         this.visibility = SemaVisibilityKind.DEFAULT
         this.constantFlag = false
-        this.entries = new unique Map<string, SemaEnumEntry>()
+        this.entries = new Map<string, SemaEnumEntry>()
     }
 
     public SemaEnumType asEnum() {
@@ -119,5 +119,12 @@ public class SemaEnumType : SemaType {
             i = i + 1
         }
         return r
+    }
+
+    // free — the objects this one owns go with it.
+    public void free() {
+        delete this.nodes
+        delete this.superEnums
+        delete this.entries
     }
 }

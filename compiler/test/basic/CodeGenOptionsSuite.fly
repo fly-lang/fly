@@ -10,7 +10,7 @@ suite CodeGenOptionsSuite {
 
     void defaultsTest() {
         case "defaults": {
-            CodeGenOptions o = new unique CodeGenOptions()
+            CodeGenOptions o = new CodeGenOptions()
             assert.assertFalse(o.isStatic, 1)
             assert.assertFalse(o.isShared, 2)
             assert.assertFalse(o.debugSymbols, 3)
@@ -23,12 +23,13 @@ suite CodeGenOptionsSuite {
             assert.assertStr(o.getFP32DenormalMode(), "ieee", 14)
             assert.assertStr(o.getThreadModel(), "", 15)
             assert.assertStr(o.getMainFileName(), "", 16)
+            delete o
         }
     }
 
     void noBuiltinTest() {
         case "registration": {
-            CodeGenOptions o = new unique CodeGenOptions()
+            CodeGenOptions o = new CodeGenOptions()
             assert.assertFalse(o.isNoBuiltinFunc("memset"), 7)
             o.addNoBuiltinFunc("memset")
             o.addNoBuiltinFunc("memcpy")
@@ -37,12 +38,13 @@ suite CodeGenOptionsSuite {
             assert.assertFalse(o.isNoBuiltinFunc("printf"), 10)
             // whole-segment match only: "mem" must not match "memset"/"memcpy"
             assert.assertFalse(o.isNoBuiltinFunc("mem"), 11)
+            delete o
         }
     }
 
     void stringFieldsTest() {
         case "string + scalar setters round-trip": {
-            CodeGenOptions o = new unique CodeGenOptions()
+            CodeGenOptions o = new CodeGenOptions()
             o.setRelocationModel("pic")
             o.setCodeModel("large")
             o.setThreadModel("single")
@@ -65,12 +67,13 @@ suite CodeGenOptionsSuite {
             assert.assertStr(o.getFloatABI(), "hard", 27)
             assert.assertStr(o.getOptRecordFormat(), "yaml", 28)
             assert.assertStr(o.getOptimizationRemarkPattern(), "inline", 29)
+            delete o
         }
     }
 
     void listFieldsTest() {
         case "; -delimited list fields round-trip (count via fly.str.count)": {
-            CodeGenOptions o = new unique CodeGenOptions()
+            CodeGenOptions o = new CodeGenOptions()
             o.addDependentLibrary("m")
             o.addDependentLibrary("pthread")
             // ";m;pthread;" → 3 ';' → 2 segments
@@ -82,6 +85,7 @@ suite CodeGenOptionsSuite {
             assert.assertTrue(str.contains(o.getPassPlugins(), ";/tmp/p.so;"), 43)
             o.addLinkerOption("-lfoo")
             assert.assertTrue(str.contains(o.getLinkerOptions(), ";-lfoo;"), 44)
+            delete o
         }
     }
 }

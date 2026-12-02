@@ -145,7 +145,7 @@ public bool strLess(const string a, const string b) {
 // given — handing it a pointer into the DirEntries array would free memory the
 // array still owns.
 public List<string> dirNames(const string dir) {
-    List<string> names = new unique List<string>()
+    List<string> names = new List<string>()
     fly.os.fs.DirEntries de = fs.dirRead(dir)
     pointer items = de.items
     if items == 0 {
@@ -280,7 +280,7 @@ public class RegistryHandler {
         if path.isDir(dir) == false {
             return new RegResponse(404, "text/plain", "package not found")
         }
-        List<string> versions = new unique List<string>()
+        List<string> versions = new List<string>()
         List<string> entries = dirNames(dir)
         int i = 0
         while i < entries.size() {
@@ -291,7 +291,10 @@ public class RegistryHandler {
             i = i + 1
         }
         this.sortStrings(versions)
-        return new RegResponse(200, "application/json", jsonStringArray(versions))
+        RegResponse result = new RegResponse(200, "application/json", jsonStringArray(versions))
+        delete entries
+        delete versions
+        return result
     }
 
     RegResponse getMetadata(const string name, const string version) {
@@ -347,7 +350,7 @@ public class RegistryHandler {
     }
 
     RegResponse search(const string query) {
-        List<string> matches = new unique List<string>()
+        List<string> matches = new List<string>()
         if path.isDir(this.storage) {
             List<string> entries = dirNames(this.storage)
             int i = 0
@@ -365,8 +368,11 @@ public class RegistryHandler {
                 i = i + 1
             }
             this.sortStrings(matches)
+            delete entries
         }
-        return new RegResponse(200, "application/json", jsonStringArray(matches))
+        RegResponse result = new RegResponse(200, "application/json", jsonStringArray(matches))
+        delete matches
+        return result
     }
 
     // sortStrings — in-place selection sort in byte order (strLess).

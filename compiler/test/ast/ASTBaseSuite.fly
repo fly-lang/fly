@@ -17,6 +17,7 @@ suite ASTBaseSuite {
             SourceLocation bl = b.getLoc()
             assert.assertEqI(bl.getOffset(), 42, 2)
             assert.assertStr(b.str(), "CLASS@42", 5)
+            delete casePool
         }
         case "setKind updates kind + str": {
             Pool casePool = openPool()
@@ -26,6 +27,7 @@ suite ASTBaseSuite {
             b.setKind(ASTKind.MODULE)
             assert.assertTrue(b.getKind() == ASTKind.MODULE, 7)
             assert.assertStr(b.str(), "MODULE@0", 8)
+            delete casePool
         }
     }
 }

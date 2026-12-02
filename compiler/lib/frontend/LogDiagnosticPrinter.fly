@@ -23,11 +23,11 @@ public class LogDiagnosticPrinter : DiagnosticConsumer {
 
     public LogDiagnosticPrinter() {
         super()
-        this.levels = new unique List<string>()
-        this.files = new unique List<string>()
-        this.lines = new unique List<string>()
-        this.cols = new unique List<string>()
-        this.messages = new unique List<string>()
+        this.levels = new List<string>()
+        this.files = new List<string>()
+        this.lines = new List<string>()
+        this.cols = new List<string>()
+        this.messages = new List<string>()
     }
 
     public void handleDiagnostic(const Diagnostic diag) {
@@ -150,5 +150,14 @@ public class LogDiagnosticPrinter : DiagnosticConsumer {
             i = i + 1
         }
         return res
+    }
+
+    // free — the objects this one owns go with it.
+    public void free() {
+        delete this.levels
+        delete this.files
+        delete this.lines
+        delete this.cols
+        delete this.messages
     }
 }

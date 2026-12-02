@@ -1,12 +1,12 @@
 import fly.assert
 import fly.str
 
-// A failure that jumps to the end of a suite `case` releases the locals of the
-// scopes it leaves, as a return does (fly-lang/fly#258): the owners of the
-// three failing cases below are deleted, last declared first, and their free()
-// runs in full; the last case checks what ran. No case leaves an object for
-// its leak warning (before the fix each failing case got one) nor for the
-// report at the end.
+// A failure that jumps to the end of a suite `case` releases the strings and
+// arrays of the scopes it leaves, as a return does (fly-lang/fly#258). Objects
+// are the program's (fly-lang/fly#321): each failing case below deletes its own
+// before it fails, or catches the failure with `handle`, deletes, and fails
+// again; the last case checks what ran. No case leaves anything for its leak
+// warning nor for the report at the end.
 
 class Tally {
     public static int freed = 0
@@ -42,25 +42,38 @@ suite CaseCleanupSuite {
 
     void cleanupTest() {
         case "a failing call": {
-            Res a = new unique Res("a")
-            Res b = new unique Res("b")
+            Res a = new Res("a")
+            string m = str.concat("message ", a.tag)
+            int[] xs = {1, 2, 3}
+            delete a
             int v = caseCleanupBoom()
-            assert.assertEqI(v, 0, 1)
+            assert.assertEqI(v + xs[0], str.len(m), 1)
         }
         case "a failure in a nested scope": {
-            Res c = new unique Res("c")
+            Res c = new Res("c")
             if true {
-                Res d = new shared Res("d")
+                string d = str.concat("d", c.tag)
+                int[] ys = {4}
+                delete c
                 caseCleanupBoom()
+                assert.assertStr(d, str.convert(ys[0]), 2)
             }
         }
         case "a failing new": {
-            Res e = new unique Res("e")
-            Bad x = new unique Bad()
+            Res e = new Res("e")
+            handle {
+                Bad x = new Bad()
+                delete x
+            }
+            bool failed = error
+            delete e
+            if failed {
+                fail 4, "bad"
+            }
         }
-        case "the failed cases released their locals": {
-            assert.assertEqI(Tally.freed, 5, 2)
-            assert.assertStr(Tally.order, "badce", 3)
+        case "the failed cases released their objects": {
+            assert.assertEqI(Tally.freed, 3, 3)
+            assert.assertStr(Tally.order, "ace", 4)
         }
     }
 }

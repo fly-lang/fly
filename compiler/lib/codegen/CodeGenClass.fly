@@ -10,7 +10,6 @@ import fly.compiler.codegen.CodeGenDebug
 import fly.compiler.codegen.CodeGenType
 import fly.compiler.codegen.CodeGenIntrinsics
 import fly.compiler.codegen.CodeGenTrace
-import fly.compiler.codegen.CodeGenStmt
 import fly.compiler.codegen.CodeGenError
 import llvm.api.*
 import fly.data.List
@@ -52,7 +51,7 @@ public class CodeGenClass {
         llvm.structCreateNamed(cgm.getCtx(), sname, st)
         cls.setLlvmStructType(st)
 
-        List<pointer> fieldTys = new unique List<pointer>()
+        List<pointer> fieldTys = new List<pointer>()
         bool isStruct = cls.getClassKind() == SemaClassKind.STRUCT
         if isStruct == false {
             pointer vtp = types.ptrType()
@@ -108,6 +107,8 @@ public class CodeGenClass {
             }
             si = si + 1
         }
+        delete attrs
+        delete fieldTys
     }
 
     // fieldLlvmType — the LLVM type a FIELD slot uses. A STRUCT-kind field is laid
@@ -153,7 +154,7 @@ public class CodeGenClass {
 
         pointer voidTy
         llvm.voidTypeInContext(cgm.getCtx(), voidTy)
-        List<pointer> ptypes = new unique List<pointer>()
+        List<pointer> ptypes = new List<pointer>()
         pointer err = types.ptrType()
         ptypes.add(err)                         // errPtr
         pointer thisp = types.ptrType()
@@ -173,6 +174,7 @@ public class CodeGenClass {
         pointer f
         llvm.addFunction(cgm.getModule(), name, fnTy, f)
         m.setLlvmFn(f)
+        delete ptypes
     }
 
     // ── field initializers (fly-lang/fly#243) ─────────────────────────────────
@@ -203,11 +205,12 @@ public class CodeGenClass {
         LLVM llvm = cg.getLLVM()
         pointer voidTy
         llvm.voidTypeInContext(cgm.getCtx(), voidTy)
-        List<pointer> ps = new unique List<pointer>()
+        List<pointer> ps = new List<pointer>()
         ps.add(cgm.getTypes().ptrType())        // errPtr
         ps.add(cgm.getTypes().ptrType())        // the object
         pointer fty
         cg.functionTypeN(voidTy, ps, false, fty)
+        delete ps
         return fty
     }
 
@@ -291,7 +294,7 @@ public class CodeGenClass {
         pointer entry
         llvm.appendBasicBlockInContext(cgm.getCtx(), fn, "entry", entry)
         llvm.positionBuilderAtEnd(b, entry)
-        CodeGenExpr cge = new unique CodeGenExpr(cgm)
+        CodeGenExpr cge = new CodeGenExpr(cgm)
         pointer errParam
         llvm.getParam(fn, 0, errParam)
         cge.setErrPtr(errParam)
@@ -311,6 +314,7 @@ public class CodeGenClass {
             pointer ret
             llvm.buildRetVoid(b, ret)
         }
+        delete cge
     }
 
     // callFieldInit — run the initializers of `cls` on `obj` from a body: a call
@@ -318,12 +322,13 @@ public class CodeGenClass {
     public static void callFieldInit(const CodeGenExpr cge, const SemaClassType cls, const pointer obj) {
         CodeGenModule cgm = cge.getCgm()
         pointer fn = fieldInitFn(cgm, cls)
-        List<pointer> args = new unique List<pointer>()
+        List<pointer> args = new List<pointer>()
         args.add(cge.getErrPtr())
         args.add(obj)
         pointer cv
         cgm.getCg().buildCallN(cge.getBuilder(), fieldInitFnType(cgm), fn, args, "", cv)
         CodeGenError.propagate(cge)
+        delete args
     }
 
     // emitFieldInits — the initializers of `cls`, emitted inline on `obj` (laid
@@ -469,10 +474,11 @@ public class CodeGenClass {
             llvm.int32TypeInContext(cgm.getCtx(), i32len)
             pointer lenC
             llvm.constInt(i32len, str.len(sv), false, lenC)
-            List<pointer> fields = new unique List<pointer>()
+            List<pointer> fields = new List<pointer>()
             fields.add(g)
             fields.add(lenC)
             cg.constNamedStructN(cgm.getStringTy(), fields, v)
+            delete fields
         } else {
             llvm.constNull(gty, v)
         }
@@ -527,11 +533,12 @@ public class CodeGenClass {
         llvm.voidTypeInContext(cgm.getCtx(), voidTy)
         pointer i32Ty
         llvm.int32TypeInContext(cgm.getCtx(), i32Ty)
-        List<pointer> ps = new unique List<pointer>()
+        List<pointer> ps = new List<pointer>()
         ps.add(cgm.getTypes().ptrType())        // errPtr
         ps.add(i32Ty)                           // the field's ordinal
         pointer fty
         cg.functionTypeN(voidTy, ps, false, fty)
+        delete ps
         return fty
     }
 
@@ -637,7 +644,7 @@ public class CodeGenClass {
         cge.position(runBB)
         pointer kV
         llvm.constInt(i32Ty, k, false, kV)
-        List<pointer> args = new unique List<pointer>()
+        List<pointer> args = new List<pointer>()
         args.add(cge.getErrPtr())
         args.add(kV)
         pointer cv
@@ -645,6 +652,7 @@ public class CodeGenClass {
         CodeGenError.propagate(cge)
         cge.br(okBB)
         cge.position(okBB)
+        delete args
     }
 
     // emitStaticInitFns — define the state, the body and the entry of `cls`.
@@ -685,7 +693,7 @@ public class CodeGenClass {
         // the body: each initializer from `next` on, stored like the assignment
         // `f = init`; a failure returns with `next` on the one that failed
         string qual = str.concat(SemaBuilder.classSymbolNs(cls), str.concat(".", className(cls)))
-        List<pointer> bps = new unique List<pointer>()
+        List<pointer> bps = new List<pointer>()
         bps.add(ptrTy)
         pointer bodyTy
         cg.functionTypeN(voidTy, bps, false, bodyTy)
@@ -695,7 +703,7 @@ public class CodeGenClass {
         pointer bentry
         llvm.appendBasicBlockInContext(ctx, bodyFn, "entry", bentry)
         llvm.positionBuilderAtEnd(b, bentry)
-        CodeGenExpr cge = new unique CodeGenExpr(cgm)
+        CodeGenExpr cge = new CodeGenExpr(cgm)
         pointer berr
         llvm.getParam(bodyFn, 0, berr)
         cge.setErrPtr(berr)
@@ -806,7 +814,7 @@ public class CodeGenClass {
         llvm.buildCondBr(b, ready, retBB, cycleBB, t3)
 
         llvm.positionBuilderAtEnd(b, cycleBB)
-        CodeGenExpr ecge = new unique CodeGenExpr(cgm)
+        CodeGenExpr ecge = new CodeGenExpr(cgm)
         ecge.setErrPtr(errP)
         CodeGenError.failWithCode(ecge, staticCycleCode(), str.concat("static initialization cycle: ", qual))
 
@@ -815,10 +823,10 @@ public class CodeGenClass {
         llvm.constInt(i64Ty, 0, false, zero64)
         pointer nap
         llvm.constInt(i64Ty, 50000, false, nap)
-        List<pointer> slTys = new unique List<pointer>()
+        List<pointer> slTys = new List<pointer>()
         slTys.add(i64Ty)
         slTys.add(i64Ty)
-        List<pointer> slArgs = new unique List<pointer>()
+        List<pointer> slArgs = new List<pointer>()
         slArgs.add(zero64)
         slArgs.add(nap)
         cgm.callVoidRt("time_sleep", slTys, slArgs)
@@ -838,7 +846,7 @@ public class CodeGenClass {
         if hasObjectStatics(cls) {
             emitStaticRootsCall(cgm, cls)
         }
-        List<pointer> bargs = new unique List<pointer>()
+        List<pointer> bargs = new List<pointer>()
         bargs.add(errP)
         pointer bcv
         cg.buildCallN(b, bodyTy, bodyFn, bargs, "", bcv)
@@ -866,6 +874,12 @@ public class CodeGenClass {
         llvm.positionBuilderAtEnd(b, retBB)
         pointer rv
         llvm.buildRetVoid(b, rv)
+        delete bargs
+        delete slArgs
+        delete slTys
+        delete ecge
+        delete cge
+        delete bps
     }
 
     // ── what the static fields hold (fly-lang/fly#256) ────────────────────────
@@ -875,10 +889,10 @@ public class CodeGenClass {
     // fields). An object that stores into such a field registers the class once
     // (`staticroots.<ns>.<T>`, internal to the object): a node { next, mark
     // routine } whose routine hands the heap every static field of the class
-    // that refers to an object. Weak fields observe, they do not count.
+    // that refers to an object.
 
     public static bool holdsObject(const SemaClassAttribute a) {
-        if a.isStatic() == false || a.isWeakRef() {
+        if a.isStatic() == false {
             return false
         }
         SemaType t = a.getType()
@@ -945,7 +959,7 @@ public class CodeGenClass {
         llvm.voidTypeInContext(ctx, voidTy)
         pointer i8Ty
         llvm.int8TypeInContext(ctx, i8Ty)
-        List<pointer> none = new unique List<pointer>()
+        List<pointer> none = new List<pointer>()
         pointer fty
         cg.functionTypeN(voidTy, none, false, fty)
         llvm.addFunction(cgm.getModule(), name, fty, fn)
@@ -969,11 +983,13 @@ public class CodeGenClass {
             if holdsObject(a) {
                 pointer fv
                 llvm.buildLoad2(b, ptrTy, a.getLlvmAlloca(), "markv", fv)
-                List<pointer> tys = new unique List<pointer>()
+                List<pointer> tys = new List<pointer>()
                 tys.add(ptrTy)
-                List<pointer> args = new unique List<pointer>()
+                List<pointer> args = new List<pointer>()
                 args.add(fv)
                 cgm.callVoidRt("obj_mark_child", tys, args)
+                delete args
+                delete tys
             }
             i = i + 1
         }
@@ -983,7 +999,7 @@ public class CodeGenClass {
         // the node, and its registration
         pointer nullP
         llvm.constPointerNull(ptrTy, nullP)
-        List<pointer> nodeVals = new unique List<pointer>()
+        List<pointer> nodeVals = new List<pointer>()
         nodeVals.add(nullP)
         nodeVals.add(markFn)
         pointer nodeInit
@@ -1013,9 +1029,9 @@ public class CodeGenClass {
         pointer t0
         llvm.buildCondBr(b, first, addBB, endBB, t0)
         llvm.positionBuilderAtEnd(b, addBB)
-        List<pointer> aTys = new unique List<pointer>()
+        List<pointer> aTys = new List<pointer>()
         aTys.add(ptrTy)
-        List<pointer> aArgs = new unique List<pointer>()
+        List<pointer> aArgs = new List<pointer>()
         aArgs.add(nodeG)
         cgm.callVoidRt("obj_static_add", aTys, aArgs)
         pointer t1
@@ -1025,6 +1041,10 @@ public class CodeGenClass {
         llvm.buildRetVoid(b, rv)
 
         cgm.helperLeave(callerBB, savedLoc)
+        delete aArgs
+        delete aTys
+        delete nodeVals
+        delete none
         return fn
     }
 
@@ -1036,11 +1056,12 @@ public class CodeGenClass {
         pointer fn = staticRootsFn(cgm, cls)
         pointer voidTy
         llvm.voidTypeInContext(cgm.getCtx(), voidTy)
-        List<pointer> none = new unique List<pointer>()
+        List<pointer> none = new List<pointer>()
         pointer fty
         cg.functionTypeN(voidTy, none, false, fty)
         pointer cv
         cg.buildCallN(cgm.getBuilder(), fty, fn, none, "", cv)
+        delete none
     }
 
     // emitStaticRoots — before a store into a static field of `cls` that refers
@@ -1095,7 +1116,7 @@ public class CodeGenClass {
         pointer b = cgm.getBuilder()
         pointer ptrTy = cgm.getTypes().ptrType()
         string icName = initCtorName(cls)
-        List<pointer> ps = new unique List<pointer>()
+        List<pointer> ps = new List<pointer>()
         ps.add(ptrTy)
         pointer fty
         cg.functionTypeN(ptrTy, ps, false, fty)
@@ -1127,6 +1148,7 @@ public class CodeGenClass {
         llvm.buildStore(b, vtable, vtSlot)
         pointer ret
         llvm.buildRet(b, obj, ret)
+        delete ps
     }
 
     public static void buildVTable(const CodeGenModule cgm, const SemaClassType cls) {
@@ -1136,7 +1158,7 @@ public class CodeGenClass {
         pointer ptrTy = types.ptrType()
 
         List<SemaClassMethod> ms = vmethods(cls)     // inherited slots + own (overrides in-place)
-        List<pointer> slots = new unique List<pointer>()
+        List<pointer> slots = new List<pointer>()
         pointer nullSlot
         llvm.constPointerNull(ptrTy, nullSlot)
         slots.add(nullSlot)                     // slot 0: the itable directory, set below (null when none)
@@ -1164,12 +1186,12 @@ public class CodeGenClass {
         if ifs.size() > 0 {
             pointer i64Ty
             llvm.int64TypeInContext(cgm.getCtx(), i64Ty)
-            List<pointer> dir = new unique List<pointer>()
+            List<pointer> dir = new List<pointer>()
             int fi = 0
             while fi < ifs.size() {
                 SemaClassType ifc = ifs.get(fi)
                 List<SemaClassMethod> ims = vmethods(ifc)
-                List<pointer> its = new unique List<pointer>()
+                List<pointer> its = new List<pointer>()
                 int im = 0
                 while im < ims.size() {
                     SemaClassMethod idecl = ims.get(im)
@@ -1207,6 +1229,8 @@ public class CodeGenClass {
                 dir.add(idPtr)
                 dir.add(itG)
                 fi = fi + 1
+                delete its
+                delete ims
             }
             dir.add(nullSlot)
             dir.add(nullSlot)
@@ -1224,14 +1248,14 @@ public class CodeGenClass {
                 cgm.setWeakComdat(dirG, dirName)
             }
             slots.set(0, dirG)
+            delete dir
         }
 
         // Three entries sit BEFORE the address point, where an object's vtable pointer
         // points (the itable directory, slot 0):
         //   vt[-1]  the release entry `@__fly_destroy.<Class>` (CodeGenModule.destroyFn):
-        //           `delete` and the last release of a `new shared` object call it,
-        //           so destruction runs for the DYNAMIC class — every owning, holding
-        //           and weak field of the real object, also through a base or an
+        //           `delete` calls it, so destruction runs for the DYNAMIC class —
+        //           the free() of the real object, also through a base or an
         //           interface reference (fly-lang/fly#202);
         //   vt[-2]  the type info `{ ptr name, i64 size }` (fly-lang/fly#235 reports
         //           undeleted objects by class with it);
@@ -1242,7 +1266,7 @@ public class CodeGenClass {
         // Negative, so slot 0 and every method slot keep their index: a class built
         // by an earlier release (the seed, a package) still dispatches its methods.
         // An interface is never the dynamic class: both entries are null there.
-        List<pointer> all = new unique List<pointer>()
+        List<pointer> all = new List<pointer>()
         if cls.getClassKind() == SemaClassKind.INTERFACE {
             all.add(nullSlot)
             all.add(nullSlot)
@@ -1281,12 +1305,17 @@ public class CodeGenClass {
         llvm.constInt(i64Ty, 0, false, zero)
         pointer three
         llvm.constInt(i64Ty, 3, false, three)
-        List<pointer> apIdx = new unique List<pointer>()
+        List<pointer> apIdx = new List<pointer>()
         apIdx.add(zero)
         apIdx.add(three)
         pointer ap
         cg.constInBoundsGEP2N(arrTy, g, apIdx, ap)
         cls.setLlvmVTable(ap)
+        delete apIdx
+        delete all
+        delete ifs
+        delete slots
+        delete ms
     }
 
     // displayName — the class as the teardown report prints it: the dotted
@@ -1364,14 +1393,14 @@ public class CodeGenClass {
         pointer i64Ty
         llvm.int64TypeInContext(cgm.getCtx(), i64Ty)
         string qual = displayName(cls)
-        List<pointer> elems = new unique List<pointer>()
+        List<pointer> elems = new List<pointer>()
         elems.add(ptrTy)
         elems.add(i64Ty)
         pointer tiTy
         cg.structTypeN(cgm.getCtx(), elems, tiTy)
         pointer szVal
         llvm.sizeOf(cls.getLlvmStructType(), szVal)
-        List<pointer> vals = new unique List<pointer>()
+        List<pointer> vals = new List<pointer>()
         vals.add(cgm.cstr(qual))
         vals.add(szVal)
         pointer tiInit
@@ -1385,6 +1414,8 @@ public class CodeGenClass {
             llvm.setLinkage(ti, 6)
             cgm.setWeakComdat(ti, tiName)
         }
+        delete vals
+        delete elems
         return ti
     }
 
@@ -1418,13 +1449,14 @@ public class CodeGenClass {
         if idx < 0 {
             idx = 0
         }
+        delete ims
         return idx
     }
 
     // implementedInterfaces — every INTERFACE reachable through the base list
     // (all bases, recursively), deduplicated by name.
     public static List<SemaClassType> implementedInterfaces(const SemaClassType cls) {
-        List<SemaClassType> r = new unique List<SemaClassType>()
+        List<SemaClassType> r = new List<SemaClassType>()
         collectInterfaces(cls, r)
         return r
     }
@@ -1480,7 +1512,7 @@ public class CodeGenClass {
             dbg.beginFunction(m, f, false)
         }
 
-        CodeGenExpr cge = new unique CodeGenExpr(cgm)
+        CodeGenExpr cge = new CodeGenExpr(cgm)
         pointer errParam
         llvm.getParam(f, 0, errParam)
         cge.setErrPtr(errParam)
@@ -1565,6 +1597,7 @@ public class CodeGenClass {
         if dbg != null {
             dbg.endFunction()
         }
+        delete cge
     }
 
     // emitDefaultInstance — one `new C()` with NO arguments, returning the object
@@ -1598,17 +1631,19 @@ public class CodeGenClass {
             pointer icFn
             llvm.getNamedFunction(cgm.getModule(), icName, icFn)
             pointer ptrTy2 = cge.ptrType()
-            List<pointer> icParams = new unique List<pointer>()
+            List<pointer> icParams = new List<pointer>()
             icParams.add(ptrTy2)
             pointer icTy
             cg.functionTypeN(ptrTy2, icParams, false, icTy)
             if icFn == 0 {
                 llvm.addFunction(cgm.getModule(), icName, icTy, icFn)
             }
-            List<pointer> icArgs = new unique List<pointer>()
+            List<pointer> icArgs = new List<pointer>()
             icArgs.add(obj)
             pointer icV
             cg.buildCallN(b, icTy, icFn, icArgs, "", icV)
+            delete icArgs
+            delete icParams
         } else {
             // Zero the instance so fields the constructor leaves alone are
             // deterministic (Windows malloc returns garbage, Linux zeroes).
@@ -1649,19 +1684,20 @@ public class CodeGenClass {
         if ctor != null {
             pointer cf = ctor.getLlvmFn()
             if cf != 0 {
-                List<pointer> cargs = new unique List<pointer>()
+                List<pointer> cargs = new List<pointer>()
                 cargs.add(cge.getErrPtr())
                 cargs.add(obj)
                 pointer cty = ctor.getLlvmFnType()
                 pointer cv
                 cg.buildCallN(b, cty, cf, cargs, "", cv)
                 CodeGenError.propagate(cge)
+                delete cargs
             }
         }
         cge.setHandleSafe(savedSafe)
         cge.setHandleDepth(savedDepth)
         if failBB != 0 {
-            emitFailedNew(cge, cls, obj, 0, failBB)
+            emitFailedNew(cge, obj, false, failBB)
         }
         return obj
     }
@@ -1705,8 +1741,6 @@ public class CodeGenClass {
         pointer obj
         if isStruct {
             llvm.buildAlloca(b, structTy, "sobj", obj)
-        } elsif node.getAST().getCallKind() == ASTCallKind.CALL_NEW_SHARED {
-            obj = allocShared(cge, structTy)
         } else {
             obj = allocObject(cge, structTy)
         }
@@ -1716,17 +1750,19 @@ public class CodeGenClass {
             pointer icFn
             llvm.getNamedFunction(cgm.getModule(), icName, icFn)
             pointer ptrTy2 = cge.ptrType()
-            List<pointer> icParams = new unique List<pointer>()
+            List<pointer> icParams = new List<pointer>()
             icParams.add(ptrTy2)
             pointer icTy
             cg.functionTypeN(ptrTy2, icParams, false, icTy)
             if icFn == 0 {
                 llvm.addFunction(cgm.getModule(), icName, icTy, icFn)
             }
-            List<pointer> icArgs = new unique List<pointer>()
+            List<pointer> icArgs = new List<pointer>()
             icArgs.add(obj)
             pointer icV
             cg.buildCallN(b, icTy, icFn, icArgs, "", icV)
+            delete icArgs
+            delete icParams
         } else {
             // Zero the instance so fields the constructor does not assign are
             // deterministic across platforms (Windows malloc returns garbage;
@@ -1779,13 +1815,13 @@ public class CodeGenClass {
 
         if ctor != null {
             pointer cf = ctor.getLlvmFn()
-            List<pointer> argAddrs = new unique List<pointer>()
+            List<pointer> argAddrs = new List<pointer>()
             pointer err = cge.getErrPtr()
             argAddrs.add(err)
             argAddrs.add(obj)
             List<SemaExpr> args = node.getArgs()
             List<SemaParam> cparams = ctor.getParams()
-            List<pointer> argTemps = new unique List<pointer>()
+            List<pointer> argTemps = new List<pointer>()
             int i = 0
             while i < args.size() {
                 SemaExpr a = args.get(i)
@@ -1840,17 +1876,13 @@ public class CodeGenClass {
             cg.buildCallN(b, cty, cf, argAddrs, "", cv)
             CodeGenExprOps.freeArgTemps(cge, argTemps)
             CodeGenError.propagate(cge)
+            delete argTemps
+            delete argAddrs
         }
         cge.setHandleSafe(savedSafe)
         cge.setHandleDepth(savedDepth)
         if failBB != 0 {
-            int kind = 0
-            if isStruct {
-                kind = 2
-            } elsif node.getAST().getCallKind() == ASTCallKind.CALL_NEW_SHARED {
-                kind = 1
-            }
-            emitFailedNew(cge, cls, obj, kind, failBB)
+            emitFailedNew(cge, obj, isStruct, failBB)
         }
         // `new CLang("libm.so")` → register the -lm linker flag (bridge)
         if CodeGenBridge.isCLangClass(cls) {
@@ -1860,18 +1892,14 @@ public class CodeGenClass {
     }
 
     // emitFailedNew — the body of `new.fail`, where every failure check of a
-    // `new` jumps (genNew): the half-built `obj` is released, then the failure
-    // goes on where the check would have sent it. `kind` is how it was made:
-    // 0 the object heap (`new`, `new unique`), 1 `new shared` (a block with a
-    // header in front), 2 a struct on the stack (no memory to give back).
-    // The class's free() does NOT run: the object was never built. The fields
-    // it owns, holds or observes already go — those the constructor did not
-    // reach are still null. They are released with an error slot of their
-    // own, so the pending failure neither stops nor is overwritten by them: what
-    // they fail with is attached to it (fly-lang/fly#260).
+    // `new` jumps (genNew): the memory of the half-built `obj` goes back to the
+    // object heap (a struct on the stack has none to give back), then the failure
+    // goes on where the check would have sent it. The class's free() does NOT
+    // run: the object was never built. Nothing releases its fields: a constructor
+    // that fails after it set one deletes it itself (fly-lang/fly#321).
     // An object that travels in the error (a method the constructor called
     // did `fail c, this`) belongs to the error: its `handle` deletes it.
-    public static void emitFailedNew(const CodeGenExpr cge, const SemaClassType cls, const pointer obj, const int kind,
+    public static void emitFailedNew(const CodeGenExpr cge, const pointer obj, const bool onStack,
             const pointer failBB) {
         CodeGenModule cgm = cge.getCgm()
         LLVM llvm = cge.getLLVM()
@@ -1882,7 +1910,6 @@ public class CodeGenClass {
         bool wasTerminated = cge.isTerminated()
 
         cge.position(failBB)
-        pointer errTy = cgm.getErrorTy()
         pointer errPtr = cge.getErrPtr()
         pointer exitBB = cge.newBlock("new.fail.exit")
         pointer relBB = cge.newBlock("new.fail.release")
@@ -1894,20 +1921,8 @@ public class CodeGenClass {
         llvm.buildCondBr(b, notInError, relBB, exitBB, cbr)
 
         cge.position(relBB)
-        pointer relErr
-        llvm.buildAlloca(b, errTy, "nferr", relErr)
-        pointer zeroErr
-        llvm.constNull(errTy, zeroErr)
-        llvm.buildStore(b, zeroErr, relErr)
-        cge.setErrPtr(relErr)
-        CodeGenStmt.emitDeleteOwnedFields(cge, cls, obj)
-        cge.setErrPtr(errPtr)
-        // what they fail with is attached to the pending failure (fly-lang/fly#260)
-        cgm.errMerge(errPtr, relErr)
-        if kind == 0 {
+        if onStack == false {
             cgm.objFree(obj)
-        } elsif kind == 1 {
-            cgm.objFree(CodeGenStmt.sharedHeader(cge, obj))
         }
         cge.br(exitBB)
 
@@ -1992,15 +2007,16 @@ public class CodeGenClass {
             llvm.int64TypeInContext(cgm.getCtx(), i64Ty)
             pointer slotIdx
             llvm.constInt(i64Ty, slot, false, slotIdx)
-            List<pointer> idxAddrs = new unique List<pointer>()
+            List<pointer> idxAddrs = new List<pointer>()
             idxAddrs.add(slotIdx)
             pointer fnSlot
             cg.buildGEP2N(b, ptrTy, table, idxAddrs, "vfnslot", fnSlot)
             llvm.buildLoad2(b, ptrTy, fnSlot, "vfn", fnPtr)
+            delete idxAddrs
         }
 
         // arguments: errPtr, obj, real args…, out
-        List<pointer> argAddrs = new unique List<pointer>()
+        List<pointer> argAddrs = new List<pointer>()
         pointer err = cge.getErrPtr()
         argAddrs.add(err)
         argAddrs.add(objPtr)
@@ -2013,7 +2029,7 @@ public class CodeGenClass {
             realCount = realCount - 1
         }
         List<SemaParam> mParams = fn.getParams()
-        List<pointer> argTemps = new unique List<pointer>()
+        List<pointer> argTemps = new List<pointer>()
         int i = 0
         while i < realCount {
             SemaExpr a = args.get(i)
@@ -2116,6 +2132,8 @@ public class CodeGenClass {
             node.setLlvmValue(loaded)
             CodeGenExprOps.markOwnedResult(node, outVar.getType())
         }
+        delete argTemps
+        delete argAddrs
     }
 
     // member — `obj.field`: GEP to the field slot; load it (rvalue) or return its
@@ -2176,10 +2194,6 @@ public class CodeGenClass {
             pointer fty = cge.lowerType(a.getType())
             pointer loaded
             llvm.buildLoad2(b, fty, fldPtr, "fldv", loaded)
-            // a weak field reads as the object only while it lives
-            if a.isWeakRef() {
-                loaded = CodeGenStmt.emitWeakGet(cge, loaded)
-            }
             node.setLlvmValue(loaded)
         }
     }
@@ -2260,48 +2274,11 @@ public class CodeGenClass {
     //           fields included, which the old header layout could not reach;
     //   STRUCT: plain position (no vtable slot).
     // allocObject — memory for a class object, from the runtime's object heap
-    // (fly-lang/fly#235): what `new` and `new unique` allocate; not zeroed.
+    // (fly-lang/fly#235): what `new` allocates; not zeroed.
     public static pointer allocObject(const CodeGenExpr cge, const pointer structTy) {
         pointer szVal
         cge.getLLVM().sizeOf(structTy, szVal)
-        return cge.getCgm().objAlloc(szVal, 0)
-    }
-
-    // allocShared — memory for a `new shared` object: a 16-byte header (strong count
-    // 1, weak count 0) followed by the object, whose address is returned. Freed
-    // from the header by the last release (CodeGenStmt.emitReleaseBody).
-    public static pointer allocShared(const CodeGenExpr cge, const pointer structTy) {
-        CodeGenModule cgm = cge.getCgm()
-        LLVM llvm = cge.getLLVM()
-        pointer b = cge.getBuilder()
-        pointer i8Ty
-        llvm.int8TypeInContext(cgm.getCtx(), i8Ty)
-        pointer i64Ty
-        llvm.int64TypeInContext(cgm.getCtx(), i64Ty)
-        pointer objSize
-        llvm.sizeOf(structTy, objSize)
-        pointer sixteen
-        llvm.constInt(i64Ty, 16, false, sixteen)
-        pointer total
-        llvm.buildAdd(b, objSize, sixteen, "shsize", total)
-        pointer hdr = cgm.objAlloc(total, 1)
-        pointer one
-        llvm.constInt(i64Ty, 1, false, one)
-        llvm.buildStore(b, one, hdr)
-        pointer eight
-        llvm.constInt(i64Ty, 8, false, eight)
-        List<pointer> wIdx = new unique List<pointer>()
-        wIdx.add(eight)
-        pointer weakP
-        cgm.getCg().buildGEP2N(b, i8Ty, hdr, wIdx, "shweak", weakP)
-        pointer zero
-        llvm.constInt(i64Ty, 0, false, zero)
-        llvm.buildStore(b, zero, weakP)
-        List<pointer> oIdx = new unique List<pointer>()
-        oIdx.add(sixteen)
-        pointer obj
-        cgm.getCg().buildGEP2N(b, i8Ty, hdr, oIdx, "shobj", obj)
-        return obj
+        return cge.getCgm().objAlloc(szVal)
     }
 
     // findFreeMethod — the class's `free()` with no parameters (its own or
@@ -2348,17 +2325,19 @@ public class CodeGenClass {
             llvm.int64TypeInContext(cgm.getCtx(), i64Ty)
             pointer slotIdx
             llvm.constInt(i64Ty, slot, false, slotIdx)
-            List<pointer> idx = new unique List<pointer>()
+            List<pointer> idx = new List<pointer>()
             idx.add(slotIdx)
             pointer fnSlot
             cg.buildGEP2N(b, ptrTy, table, idx, "vfnslot", fnSlot)
             llvm.buildLoad2(b, ptrTy, fnSlot, "vfn", fnPtr)
+            delete idx
         }
-        List<pointer> args = new unique List<pointer>()
+        List<pointer> args = new List<pointer>()
         args.add(cge.getErrPtr())
         args.add(obj)
         pointer cv
         cg.buildCallN(b, m.getLlvmFnType(), fnPtr, args, "", cv)
+        delete args
     }
 
     // needsNullCheck — does reading through this receiver need the null trap?
@@ -2385,10 +2364,12 @@ public class CodeGenClass {
         while i < attrs.size() {
             SemaClassAttribute a = attrs.get(i)
             if str.equals(a.getName(), name) {
+                delete attrs
                 return i + base
             }
             i = i + 1
         }
+        delete attrs
         return base
     }
 
@@ -2399,15 +2380,17 @@ public class CodeGenClass {
         List<SemaClassMethod> ms = vmethods(cls)
         int slot = indexOfMethodSig(ms, fn)
         if slot >= 0 {
+            delete ms
             return slot + 1
         }
+        delete ms
         return 1
     }
 
     // allAttributes — every field, base classes first then own, in declaration
     // order (single-inheritance flattened layout; first base only for now).
     public static List<SemaClassAttribute> allAttributes(const SemaClassType cls) {
-        List<SemaClassAttribute> r = new unique List<SemaClassAttribute>()
+        List<SemaClassAttribute> r = new List<SemaClassAttribute>()
         List<SemaClassType> bases = cls.getBaseClasses()
         if bases.size() > 0 {
             SemaClassType base = bases.get(0)
@@ -2417,6 +2400,7 @@ public class CodeGenClass {
                 r.add(ba.get(i))
                 i = i + 1
             }
+            delete ba
         }
         List<SemaClassAttribute> own = cls.getAttributeList()
         int j = 0
@@ -2448,7 +2432,7 @@ public class CodeGenClass {
     // of the same signature (override) or append a new slot. This keeps slot indices
     // stable across the hierarchy so single-vtable dispatch is correct.
     public static List<SemaClassMethod> vmethods(const SemaClassType cls) {
-        List<SemaClassMethod> r = new unique List<SemaClassMethod>()
+        List<SemaClassMethod> r = new List<SemaClassMethod>()
         List<SemaClassType> bases = cls.getBaseClasses()
         if bases.size() > 0 {
             SemaClassType base = bases.get(0)
@@ -2458,6 +2442,7 @@ public class CodeGenClass {
                 r.add(bm.get(i))
                 i = i + 1
             }
+            delete bm
         }
         List<SemaClassMethod> own = cls.getMethodList()
         int j = 0

@@ -1,8 +1,9 @@
 // A `new` that fails releases its half-built object before the failure goes
-// on (fly-lang/fly#254): its memory and the fields the constructor already set,
-// but not the class's free(), since the object was never built. That holds for
-// a failing constructor, field initializer or constructor argument, for `new`,
-// `new unique` and `new shared`, and for a failure that leaves by a return.
+// on (fly-lang/fly#254): its memory, but not the class's free(), since the
+// object was never built, nor its fields: a constructor that fails after it set
+// one deletes it itself (fly-lang/fly#321). That holds for a failing
+// constructor, field initializer or constructor argument, and for a failure
+// that leaves by a return.
 // free() prints, so the output shows what ran; nothing is left for the
 // end-of-main report.
 import fly.os.io
@@ -33,14 +34,16 @@ public class Whole {
     Part part
 
     public Whole(const string name, const bool bad) {
-        this.part = new unique Part(name)
+        this.part = new Part(name)
         if bad {
+            delete this.part
             fail 32, "whole"
         }
     }
 
     public void free() {
         io.printLn("whole free")
+        delete this.part
     }
 }
 
@@ -92,12 +95,6 @@ void main() {
     handle {
         Whole w = new Whole("part of a heap whole", true)
         delete w
-    }
-    handle {
-        Whole u = new unique Whole("part of a unique whole", true)
-    }
-    handle {
-        Whole s = new shared Whole("part of a shared whole", true)
     }
     handle {
         Whole r = makeWhole()
