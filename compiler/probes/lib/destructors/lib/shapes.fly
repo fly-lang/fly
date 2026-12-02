@@ -1,0 +1,36 @@
+namespace probe.dtor.shapes
+
+import fly.str
+
+// The archive side of the probe (fly-lang/fly#322, see
+// compiler/test/probes/LibProbeSuite.fly): a class with a destructor that
+// deletes its child. A program sees it through the header alone, and deleting
+// one there, or an object of a subclass the program declares, runs it.
+public class Log {
+
+    public static string order = ""
+}
+
+public class Part {
+
+    public Part() {
+    }
+
+    -Part() {
+        Log.order = str.concat(Log.order, "p")
+    }
+}
+
+public class Box {
+
+    Part part
+
+    public Box() {
+        this.part = new Part()
+    }
+
+    -Box() {
+        Log.order = str.concat(Log.order, "b")
+        delete this.part
+    }
+}

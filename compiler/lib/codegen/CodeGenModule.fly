@@ -2118,7 +2118,7 @@ public class CodeGenModule {
         pointer rv0
         llvm.buildRetVoid(this.builder, rv0)
         llvm.positionBuilderAtEnd(this.builder, relBB)
-        CodeGenStmt.emitDestroy(dcg, cls, objP)
+        CodeGenStmt.emitDestroy(dcg, cls, objP, modeP)
         pointer rv
         llvm.buildRetVoid(this.builder, rv)
         this.helperLeave(callerBB, savedLoc)

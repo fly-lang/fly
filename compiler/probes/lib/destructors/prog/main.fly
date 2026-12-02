@@ -1,0 +1,33 @@
+namespace probe.dtor.prog
+
+// The program side: the library's destructors run when the program deletes its
+// objects, through the header alone, and a subclass declared here runs its own
+// destructor first, then the library's.
+import fly.str
+import probe.dtor.shapes.Box
+import probe.dtor.shapes.Log
+
+class BigBox : Box {
+
+    public BigBox() {
+        super()
+    }
+
+    -BigBox() {
+        Log.order = str.concat(Log.order, "B")
+    }
+}
+
+void main() {
+    Box b = new Box()
+    delete b
+    if str.equals(Log.order, "bp") == false {
+        fail 1, str.concat("the library's destructor deletes its child: ", Log.order)
+    }
+    Log.order = ""
+    Box big = new BigBox()
+    delete big
+    if str.equals(Log.order, "Bbp") == false {
+        fail 2, str.concat("the subclass's destructor runs first, then the library's: ", Log.order)
+    }
+}

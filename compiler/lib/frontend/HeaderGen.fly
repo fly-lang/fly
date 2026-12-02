@@ -1299,7 +1299,8 @@ public class HeaderGen {
                         // overridden.
                         h = str.concat(h, "    ")
                         h = str.concat(h, HeaderGen.modifiersStr(meth.getModifiers()))
-                        if isCtor == false {
+                        // a destructor (`-Name`, fly-lang/fly#322) has no type either
+                        if isCtor == false && str.startsWith(meth.getName(), "-") == false {
                             string ret = HeaderGen.typeStr(meth.getReturnType())
                             if str.isEmpty(ret) {
                                 h = str.concat(h, "void ")

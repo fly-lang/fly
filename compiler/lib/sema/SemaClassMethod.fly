@@ -8,6 +8,7 @@ import fly.compiler.sema.SemaComment
 import fly.compiler.sema.SemaVisibilityKind
 import fly.compiler.ast.ASTMethod
 import fly.compiler.sema.SymbolTable
+import fly.str
 
 // SemaClassMethod — a resolved class method or constructor: its class, the
 // `this` instance, visibility, modifiers and the method it overrides.
@@ -50,6 +51,11 @@ public class SemaClassMethod : SemaFunctionBase {
     }
     public bool isConstructor() {
         return this.ctorFlag
+    }
+    // isDestructor — `-ClassName()` (fly-lang/fly#322): its name starts with the
+    // `-` no identifier can start with.
+    public bool isDestructor() {
+        return str.startsWith(this.getName(), "-")
     }
     public bool isAbstract() {
         return this.abstractFlag

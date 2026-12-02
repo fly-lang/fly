@@ -1,0 +1,15 @@
+// fly-lang/fly#322: destructor twice.
+public class Res {
+
+    public Res() {
+    }
+
+    -Res() {
+    }
+
+    -Res() {
+    }
+}
+
+void main() {
+}

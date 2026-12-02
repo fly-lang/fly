@@ -1,0 +1,34 @@
+// An object left undeleted at the end of main runs no destructor
+// (fly-lang/fly#322): the end-of-main release reports it and frees its memory
+// only, so the destructor prints nothing and the child it would have deleted is
+// reported too. A deleted object runs its destructor as usual.
+import fly.os.io
+
+public class Child {
+
+    public Child() {
+    }
+}
+
+public class Parent {
+
+    Child child
+
+    public Parent() {
+        this.child = new Child()
+    }
+
+    -Parent() {
+        io.printLn("parent destructor")
+        delete this.child
+    }
+}
+
+void main() {
+    Parent gone = new Parent()
+    delete gone
+    Parent kept = new Parent()
+    if kept.child == null {
+        fail 1, "the child is there"
+    }
+}

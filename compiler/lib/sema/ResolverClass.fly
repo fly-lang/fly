@@ -717,6 +717,36 @@ public class ResolverClass {
     // method — visit(ASTMethod): build the method shell + signature (params +
     // synthetic 'out' for a declared return type), register `this` and the method
     // symbol, and queue the body for Phase C. A method with no body is abstract.
+    // checkDestructor — `-Name()` (fly-lang/fly#322): only in a class, named after
+    // it, with no parameters, no return type and no modifier, one per class. The
+    // name the error shows is the one written.
+    public static void checkDestructor(const Resolver r, const SemaClassType cls, const ASTMethod node) {
+        string written = node.getName()
+        SourceLocation loc = node.getNameLoc()
+        string why = ""
+        string own = cls.getName()
+        ASTClass cast = cls.getAST()
+        if cast != null {
+            own = cast.getName()
+        }
+        if cls.getClassKind() != SemaClassKind.CLASS {
+            why = "only a class has a destructor, not a struct or an interface"
+        } elsif str.equals(written, str.concat("-", own)) == false {
+            why = str.concat(str.concat("a destructor is named after its class: '-", own), "()'")
+        } elsif node.getParams().size() > 0 {
+            why = "a destructor takes no parameters"
+        } elsif node.getReturnType() != null {
+            why = "a destructor has no return type"
+        } elsif node.getModifiers() != null && node.getModifiers().size() > 0 {
+            why = "a destructor takes no modifier: every 'delete' runs it"
+        } elsif cls.getDestructor() != null {
+            why = "a class has at most one destructor"
+        }
+        if str.isEmpty(why) == false {
+            r.diagStr2(loc, DiagID.err_sema_destructor, written, why)
+        }
+    }
+
     public static void method(const Resolver r, const ASTMethod node) {
         SemaClassType cls = r.getCurrentClass()
         r.enterScope()
@@ -757,6 +787,10 @@ public class ResolverClass {
             } else {
                 meth.setAbstract(true)
             }
+        }
+        // a destructor's shape (fly-lang/fly#322), before addMethod records it
+        if meth.isDestructor() {
+            ResolverClass.checkDestructor(r, cls, node)
         }
         cls.addMethod(meth)
 

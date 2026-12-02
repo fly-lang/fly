@@ -1,0 +1,10 @@
+// fly-lang/fly#322: destructor struct.
+public struct Pt {
+    int x
+
+    -Pt() {
+    }
+}
+
+void main() {
+}

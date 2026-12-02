@@ -2418,7 +2418,7 @@ public class CodeGenClass {
     // agrees with the library that built the table (fly-lang/fly#294: every method
     // took a slot, and a call through a header reached another method).
     public static bool takesSlot(const SemaClassMethod m) {
-        if m.isConstructor() {
+        if m.isConstructor() || m.isDestructor() {
             return false
         }
         if m.getVisibility() == SemaVisibilityKind.PRIVATE {

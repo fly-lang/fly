@@ -55,6 +55,7 @@ public class SemaClassType : SemaType {
     List<SemaClassMethod> methodList   // every method incl. ctors, in declaration order (typed; no asMethod downcast)
     Map<string, SemaClassMethod> constructors
     SemaClassMethod defaultConstructor
+    SemaClassMethod destructor    // `-Name()` (fly-lang/fly#322), the first one declared; null if none
     SemaComment comment
     List<SemaTypeParam> typeParams
     Map<string, SemaClassType> specializations
@@ -100,6 +101,7 @@ public class SemaClassType : SemaType {
         this.pendingBodies = new List<SemaClassMethod>()
         this.pendingDeps = new List<SemaClassType>()
         this.pendingReg = null
+        this.destructor = null
         ASTClassKind ak = classAst.getClassKind()
         SemaClassKind sk = SemaClassKind.CLASS
         if ak == ASTClassKind.INTERFACE {
@@ -401,9 +403,19 @@ public class SemaClassType : SemaType {
         string nm = method.getName()
         if method.isConstructor() {
             this.constructors.put(nm, method)
+        } elsif method.isDestructor() {
+            // never found by name: only `delete` runs it
+            if this.destructor == null {
+                this.destructor = method
+            }
         } else {
             this.methods.put(nm, method)
         }
+    }
+
+    // getDestructor — the destructor this class declares itself (not a base's).
+    public SemaClassMethod getDestructor() {
+        return this.destructor
     }
 
     public List<SemaClassMethod> getMethodList() {

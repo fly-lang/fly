@@ -82,10 +82,16 @@ public class ParserClass {
         return c
     }
 
-    // parseMember — a constructor, method, or attribute.
+    // parseMember — a constructor, a destructor, a method or an attribute.
     public static void parseMember(const Parser p, const ASTClass c, const string className) {
         List<ASTModifier> mmods = p.parseModifiers()
         SourceLocation loc = p.curLoc()
+        // Destructor: -ClassName ( ) { ... }  (fly-lang/fly#322). Its shape (the
+        // name, no parameters, no modifier, one per class) is checked by Sema.
+        if p.curIsPunct("-") && p.nxtIsIdent() {
+            ParserClass.parseDestructor(p, c, mmods, loc, null)
+            return
+        }
         // Constructor: ClassName ( ... ) { ... }  (name == class, no return type)
         if p.curIsNamePart() && str.equals(p.curText(), className) && p.nxtIsPunct("(") {
             p.bump()  // class name
@@ -101,6 +107,11 @@ public class ParserClass {
         }
         // Otherwise: Type name  →  method (if '(') or attribute
         ASTType ty = p.parseType()
+        // `void -C()`: a destructor written with a return type, which Sema reports
+        if p.curIsPunct("-") && p.nxtIsIdent() {
+            ParserClass.parseDestructor(p, c, mmods, loc, ty)
+            return
+        }
         string nm = ""
         SourceLocation nloc = p.curLoc()      // the NAME token, for setNameLoc
         if p.curIsNamePart() {
@@ -133,6 +144,29 @@ public class ParserClass {
             }
             ASTAttribute attr = ASTBuilder.CreateClassAttribute(loc, c, ty, nm, mmods, init)
             attr.setNameLoc(nloc)
+        }
+    }
+
+    // parseDestructor — `-Name(params) { body }`, the current token the `-`: a
+    // method named `-Name`, a name no other member can have and no call can
+    // spell. `ty` is a return type written before it (an error for Sema).
+    public static void parseDestructor(const Parser p, const ASTClass c, const List<ASTModifier> mmods,
+            const SourceLocation loc, const ASTType ty) {
+        p.bump()  // -
+        SourceLocation nloc = p.curLoc()
+        string nm = str.concat("-", p.curText())
+        p.bump()  // the name
+        List<ASTParam> params = p.parseParams()
+        ASTBlockStmt dbody = null
+        p.beginBody()
+        if p.curIsPunct("{") {
+            dbody = p.parseBlock()
+        }
+        ASTMethod d = ASTBuilder.CreateClassMethod(loc, c, nm, mmods, params, dbody)
+        p.endBody(d)
+        d.setNameLoc(nloc)
+        if ty != null {
+            d.setReturnType(ty)
         }
     }
 }

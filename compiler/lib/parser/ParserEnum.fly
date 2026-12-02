@@ -4,6 +4,7 @@ import fly.compiler.basic.*
 import fly.compiler.ast.*
 import fly.compiler.parser.*
 import fly.data.*
+import fly.str
 
 // ─────────────────────────────────────────────────────────────────────────────
 // ParserEnum — enum declaration parsing, split out of Parser. Static method
@@ -33,14 +34,25 @@ public class ParserEnum {
         p.expectPunct("{")
         bool go = p.curIsPunct("}") == false
         while go {
-            if p.curIsNamePart() {
+            if p.curIsPunct("-") && p.nxtIsIdent() {
+                // a destructor (fly-lang/fly#322): an error, then read past it
+                p.bump()
+                p.noteEnumDestructor(p.curLoc(), str.concat("-", p.curText()))
+                p.bump()
+                List<ASTParam> dps = p.parseParams()
+                delete dps
+                if p.curIsPunct("{") {
+                    ASTBlockStmt _db = p.parseBlock()
+                }
+                go = p.curIsPunct("}") == false && p.hadErr() == false
+            } elsif p.curIsNamePart() {
                 SourceLocation eloc = p.curLoc()
                 ASTEnumEntry _entry = ASTBuilder.CreateEnumEntry(eloc, e, p.curText(), noMods)
                 p.bump()
                 if p.curIsPunct(",") {
                     p.bump()
                 } else {
-                    go = false
+                    go = p.curIsPunct("-") && p.nxtIsIdent()     // a destructor after the entries
                 }
             } else {
                 go = false

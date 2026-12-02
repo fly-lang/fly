@@ -51,6 +51,7 @@ public enum DiagID {
     err_parser_class_block_unclosed,
     err_parser_new_instance,
     err_parser_removed_alloc,
+    err_parser_enum_destructor,
     err_parser_fail_too_many_expr,
     err_parser_multi_assign_call,
     err_parser_namespace_not_first,
@@ -114,6 +115,7 @@ public enum DiagID {
     err_sema_duplicate_type,
     note_sema_previous_definition,
     err_sema_delete_target,
+    err_sema_destructor,
     err_sema_privileged_call,
     warn_header_private_shipped,
     warn_sema_unused_variable,
@@ -288,6 +290,9 @@ public string getDescription(const DiagID id) {
     }
     if id == DiagID.err_parser_new_instance {
         return "expected a class name after 'new'"
+    }
+    if id == DiagID.err_parser_enum_destructor {
+        return "destructor '%0': only a class has a destructor, not an enum"
     }
     if id == DiagID.err_parser_removed_alloc {
         return "'%0' was removed from the language: create the object with 'new' and release it with an explicit 'delete'"
@@ -504,6 +509,9 @@ public string getDescription(const DiagID id) {
     }
     if id == DiagID.err_sema_privileged_call {
         return "'%0' can only be called from the standard library (namespace fly.*): use fly.mem or a std function"
+    }
+    if id == DiagID.err_sema_destructor {
+        return "destructor '%0': %1"
     }
     if id == DiagID.err_sema_delete_target {
         return "'delete' frees an object: %0"

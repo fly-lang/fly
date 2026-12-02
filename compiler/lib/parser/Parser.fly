@@ -764,7 +764,15 @@ public class Parser {
         this.mixArgs.add(str.concat("r;", str.concat(word, ";")))
     }
 
-    // flushMixes — report the mixes noteMix recorded, and the removed words.
+    // noteEnumDestructor — `-Name()` in an enum (fly-lang/fly#322): reported with
+    // the mixes, so the parse goes on past it.
+    public void noteEnumDestructor(const SourceLocation loc, const string name) {
+        this.mixLocs.add(loc)
+        this.mixArgs.add(str.concat("d;", str.concat(name, ";")))
+    }
+
+    // flushMixes — report the mixes noteMix recorded, the removed words and the
+    // destructors written in an enum.
     public void flushMixes() {
         int i = 0
         while i < this.mixLocs.size() {
@@ -777,10 +785,12 @@ public class Parser {
                 id = DiagID.err_parser_comparison_operand
             } elsif str.startsWith(e, "r") {
                 id = DiagID.err_parser_removed_alloc
+            } elsif str.startsWith(e, "d") {
+                id = DiagID.err_parser_enum_destructor
             }
             DiagnosticBuilder b = this.diags.report(this.mixLocs.get(i), id)
             b.addStr(str.substring(rest, 0, s2))
-            if id != DiagID.err_parser_removed_alloc {
+            if id != DiagID.err_parser_removed_alloc && id != DiagID.err_parser_enum_destructor {
                 b.addStr(str.substring(rest, s2 + 1, str.len(rest)))
             }
             b.emit()

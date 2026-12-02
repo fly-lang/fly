@@ -326,7 +326,7 @@ public class CodeGenStmt {
     // caller frees the memory.
     public static void emitDestroyDynamic(const CodeGenExpr cge, const SemaClassType cls, const pointer obj) {
         if cls.getClassKind() == SemaClassKind.STRUCT {
-            CodeGenStmt.emitDestroy(cge, cls, obj)
+            CodeGenStmt.emitDestroy(cge, cls, obj, 0)
             return
         }
         CodeGenModule cgm = cge.getCgm()
@@ -360,29 +360,105 @@ public class CodeGenStmt {
     }
 
     // emitDestroy — what an object of exactly class `cls` does before its memory
-    // goes: the class's free(), when it declares or inherits one. Nothing releases
-    // its fields: the class does that in free(), or its caller before the
-    // `delete` (fly-lang/fly#321). The body of the class's release entry
-    // (CodeGenModule.destroyFn); a struct runs it inline.
+    // goes. With a destructor in its hierarchy (fly-lang/fly#322): the chain of
+    // destructors, the class's own first and its bases' after, each run once —
+    // except in the release at the end of `main` (`mode` 1), which frees the
+    // memory only. Otherwise the class's free(), when it declares or inherits one
+    // (the tree keeps free() while the v0.15.2 seed builds it). Nothing releases
+    // the fields: the destructor or free() does. The body of the class's release
+    // entry (CodeGenModule.destroyFn), `mode` its parameter; a struct runs it
+    // inline with 0.
     //
     // A release may run while a failure is in flight (a `handle` deleting the
     // error's object, the release at the end of a `main` that failed), and a
-    // free() that fails must not replace it (fly-lang/fly#260): free() runs into a
-    // slot of its own, and what it fails with joins the caller's slot (errMerge) —
-    // the failure there when it had none, else attached to the one in flight.
-    public static void emitDestroy(const CodeGenExpr cge, const SemaClassType cls, const pointer obj) {
-        SemaClassMethod freeM = CodeGenClass.findFreeMethod(cls)
-        if freeM != null && cge.getErrPtr() == 0 {
-            CodeGenClass.callNoArgMethod(cge, cls, freeM, obj)
-        } elsif freeM != null {
+    // destructor or free() that fails must not replace it (fly-lang/fly#260): each
+    // runs into a slot of its own, and what it fails with joins the caller's slot
+    // (errMerge) — the failure there when it had none, else attached to the one in
+    // flight. So the base destructors still run after one that failed.
+    public static void emitDestroy(const CodeGenExpr cge, const SemaClassType cls, const pointer obj,
+            const pointer mode) {
+        if CodeGenStmt.hasDestructor(cls) {
+            if mode == 0 {
+                CodeGenStmt.emitDestructorChain(cge, cls, obj)
+                return
+            }
+            LLVM llvm = cge.getLLVM()
             CodeGenModule cgm = cge.getCgm()
-            pointer outErr = cge.getErrPtr()
-            pointer own = cgm.freshErrSlot("freeerr")
-            cge.setErrPtr(own)
-            CodeGenClass.callNoArgMethod(cge, cls, freeM, obj)
-            cge.setErrPtr(outErr)
-            cgm.errMerge(outErr, own)
+            pointer i32Ty
+            llvm.int32TypeInContext(cgm.getCtx(), i32Ty)
+            pointer one
+            llvm.constInt(i32Ty, 1, false, one)
+            pointer atEnd
+            llvm.buildICmp(cge.getBuilder(), 32, mode, one, "atend", atEnd)
+            pointer runBB = cge.newBlock("dtor.run")
+            pointer doneBB = cge.newBlock("dtor.done")
+            pointer cbr
+            llvm.buildCondBr(cge.getBuilder(), atEnd, doneBB, runBB, cbr)
+            cge.position(runBB)
+            CodeGenStmt.emitDestructorChain(cge, cls, obj)
+            cge.br(doneBB)
+            cge.position(doneBB)
+            return
         }
+        SemaClassMethod freeM = CodeGenClass.findFreeMethod(cls)
+        if freeM != null {
+            CodeGenStmt.emitOwnSlotCall(cge, cls, freeM, obj)
+        }
+    }
+
+    // hasDestructor — does `cls` or a base class declare a destructor?
+    public static bool hasDestructor(const SemaClassType cls) {
+        if cls.getDestructor() != null {
+            return true
+        }
+        List<SemaClassType> bases = cls.getBaseClasses()
+        int i = 0
+        while i < bases.size() {
+            SemaClassType b = bases.get(i)
+            if b.getClassKind() == SemaClassKind.CLASS {
+                if CodeGenStmt.hasDestructor(b) {
+                    return true
+                }
+            }
+            i = i + 1
+        }
+        return false
+    }
+
+    // emitDestructorChain — the destructor of `cls`, when it declares one, then
+    // those of its base classes, up the hierarchy: called directly, never through
+    // the method table.
+    public static void emitDestructorChain(const CodeGenExpr cge, const SemaClassType cls, const pointer obj) {
+        SemaClassMethod d = cls.getDestructor()
+        if d != null {
+            CodeGenStmt.emitOwnSlotCall(cge, cls, d, obj)
+        }
+        List<SemaClassType> bases = cls.getBaseClasses()
+        int i = 0
+        while i < bases.size() {
+            SemaClassType b = bases.get(i)
+            if b.getClassKind() == SemaClassKind.CLASS {
+                CodeGenStmt.emitDestructorChain(cge, b, obj)
+            }
+            i = i + 1
+        }
+    }
+
+    // emitOwnSlotCall — `obj.m()` (no parameters, no result) into an error slot of
+    // its own, merged into the caller's afterwards (see emitDestroy).
+    public static void emitOwnSlotCall(const CodeGenExpr cge, const SemaClassType cls, const SemaClassMethod m,
+            const pointer obj) {
+        if cge.getErrPtr() == 0 {
+            CodeGenClass.callNoArgMethod(cge, cls, m, obj)
+            return
+        }
+        CodeGenModule cgm = cge.getCgm()
+        pointer outErr = cge.getErrPtr()
+        pointer own = cgm.freshErrSlot("freeerr")
+        cge.setErrPtr(own)
+        CodeGenClass.callNoArgMethod(cge, cls, m, obj)
+        cge.setErrPtr(outErr)
+        cgm.errMerge(outErr, own)
     }
 
     // emitMarkFields — the teardown's mark pass (release entry mode 2): tell the

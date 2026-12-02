@@ -1,0 +1,7 @@
+// fly-lang/fly#322: destructor interface.
+public interface Shape {
+    -Shape()
+}
+
+void main() {
+}

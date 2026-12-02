@@ -1,0 +1,192 @@
+import fly.assert
+import fly.str
+
+// ─────────────────────────────────────────────────────────────────────────────
+// DestructorSuite — `-ClassName()` runs on delete (fly-lang/fly#322).
+//
+// `delete x` runs the destructor of the object's dynamic class, then those of
+// its base classes up the hierarchy, then frees the object. A class without a
+// destructor whose base has one runs the base's. A destructor that fails is a
+// failure of the `delete`: the base destructors still run and the object is
+// still freed. A `new` that fails runs none. Each case leaves nothing behind (a
+// leaking case gets a warning line under its result).
+//
+// Assert codes: 1xx delete, 2xx hierarchy, 3xx failure, 4xx no destructor.
+// ─────────────────────────────────────────────────────────────────────────────
+
+class DtorLog {
+    public static string order = ""
+}
+
+interface DtorShape {
+    int sides()
+}
+
+class DtorPart {
+
+    string tag
+
+    public DtorPart(const string tag) {
+        this.tag = tag
+    }
+
+    -DtorPart() {
+        DtorLog.order = str.concat(DtorLog.order, this.tag)
+    }
+}
+
+class DtorBase : DtorShape {
+
+    DtorPart a
+
+    public DtorBase() {
+        this.a = new DtorPart("a")
+    }
+
+    public int sides() {
+        return 0
+    }
+
+    -DtorBase() {
+        DtorLog.order = str.concat(DtorLog.order, "B")
+        delete this.a
+    }
+}
+
+// DtorMid declares no destructor: deleting one runs DtorBase's
+class DtorMid : DtorBase {
+
+    public DtorMid() {
+        super()
+    }
+}
+
+class DtorLeaf : DtorMid {
+
+    DtorPart b
+
+    public DtorLeaf() {
+        super()
+        this.b = new DtorPart("b")
+    }
+
+    -DtorLeaf() {
+        DtorLog.order = str.concat(DtorLog.order, "L")
+        delete this.b
+    }
+}
+
+class DtorFlaky : DtorBase {
+
+    public DtorFlaky() {
+        super()
+    }
+
+    -DtorFlaky() {
+        DtorLog.order = str.concat(DtorLog.order, "F")
+        fail 31, "destructor"
+    }
+}
+
+class DtorBroken {
+
+    public DtorBroken() {
+        fail 41, "constructor"
+    }
+
+    -DtorBroken() {
+        DtorLog.order = str.concat(DtorLog.order, "X")
+    }
+}
+
+class DtorPlain {
+
+    public int n
+
+    public DtorPlain(const int n) {
+        this.n = n
+    }
+}
+
+void dtorReset() {
+    DtorLog.order = ""
+}
+
+suite DestructorSuite {
+
+    void deleteTest() {
+        case "delete runs the destructor, which deletes the children": {
+            dtorReset()
+            DtorBase x = new DtorBase()
+            delete x
+            assert.assertStr(DtorLog.order, "Ba", 101)
+            assert.assertTrue(x == null, 102)
+        }
+        case "through a base reference the dynamic class's destructor runs": {
+            dtorReset()
+            DtorBase x = new DtorLeaf()
+            delete x
+            assert.assertStr(DtorLog.order, "LbBa", 111)
+        }
+        case "through an interface reference too": {
+            dtorReset()
+            DtorShape s = new DtorLeaf()
+            delete s
+            assert.assertStr(DtorLog.order, "LbBa", 121)
+        }
+    }
+
+    void hierarchyTest() {
+        case "three levels: derived first, base last": {
+            dtorReset()
+            DtorLeaf x = new DtorLeaf()
+            delete x
+            assert.assertStr(DtorLog.order, "LbBa", 201)
+        }
+        case "a class without a destructor runs its base's": {
+            dtorReset()
+            DtorMid m = new DtorMid()
+            delete m
+            assert.assertStr(DtorLog.order, "Ba", 211)
+        }
+    }
+
+    void failureTest() {
+        case "a destructor that fails: the delete fails, the base still runs": {
+            dtorReset()
+            DtorFlaky f = new DtorFlaky()
+            bool after = false
+            handle {
+                delete f
+                after = true
+            }
+            bool caught = error
+            assert.assertTrue(caught, 301)
+            assert.assertFalse(after, 302)
+            assert.assertStr(DtorLog.order, "FBa", 303)
+            assert.assertTrue(f == null, 304)
+        }
+        case "a constructor that fails runs no destructor": {
+            dtorReset()
+            DtorBroken x = null
+            handle {
+                x = new DtorBroken()
+            }
+            bool caught = error
+            assert.assertTrue(caught, 311)
+            assert.assertTrue(x == null, 312)
+            assert.assertStr(DtorLog.order, "", 313)
+        }
+    }
+
+    void plainTest() {
+        case "a class without a destructor is freed": {
+            dtorReset()
+            DtorPlain p = new DtorPlain(4)
+            assert.assertEqI(p.n, 4, 401)
+            delete p
+            assert.assertTrue(p == null, 402)
+            assert.assertStr(DtorLog.order, "", 403)
+        }
+    }
+}
