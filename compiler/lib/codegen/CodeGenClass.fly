@@ -1622,7 +1622,7 @@ public class CodeGenClass {
         }
         SemaClassMethod ctor = cls.getDefaultConstructor()
 
-        pointer obj = allocObject(cge, structTy)
+        pointer obj = allocObject(cge, cls, structTy)
 
         if cls.isFromHeader() {
             // A header class is set up by its archive: the archive-defined
@@ -1742,7 +1742,7 @@ public class CodeGenClass {
         if isStruct {
             llvm.buildAlloca(b, structTy, "sobj", obj)
         } else {
-            obj = allocObject(cge, structTy)
+            obj = allocObject(cge, cls, structTy)
         }
 
         if headerClass {
@@ -2274,11 +2274,170 @@ public class CodeGenClass {
     //           fields included, which the old header layout could not reach;
     //   STRUCT: plain position (no vtable slot).
     // allocObject — memory for a class object, from the runtime's object heap
-    // (fly-lang/fly#235): what `new` allocates; not zeroed.
-    public static pointer allocObject(const CodeGenExpr cge, const pointer structTy) {
+    // (fly-lang/fly#235): what `new` allocates; not zeroed. From the spans of
+    // `cls` alone (fly-lang/fly#314).
+    public static pointer allocObject(const CodeGenExpr cge, const SemaClassType cls, const pointer structTy) {
         pointer szVal
         cge.getLLVM().sizeOf(structTy, szVal)
-        return cge.getCgm().objAlloc(szVal)
+        CodeGenModule cgm = cge.getCgm()
+        return cgm.objAlloc(szVal, heapState(cgm, cls))
+    }
+
+    // heapState — `@heapstate.<ns>.<Class>`, the class's state in the object heap
+    // (fly-lang/fly#314): 40 zeroed bytes the runtime keeps the class's current
+    // span, partial spans, pooled spans and freed large runs in, so that a slot
+    // freed by an object of the class is only ever reused by the same class.
+    // WeakODR + COMDAT: every object that creates the class shares one.
+    public static pointer heapState(const CodeGenModule cgm, const SemaClassType cls) {
+        string name = str.concat("heapstate.", cgm.classHelperQual(cls))
+        LLVM llvm = cgm.getCg().getLLVM()
+        pointer g
+        llvm.getNamedGlobal(cgm.getModule(), name, g)
+        if g != 0 {
+            return g
+        }
+        pointer i64Ty
+        llvm.int64TypeInContext(cgm.getCtx(), i64Ty)
+        pointer arrTy
+        llvm.arrayType(i64Ty, 5, arrTy)
+        llvm.addGlobal(cgm.getModule(), arrTy, name, g)
+        pointer zero
+        llvm.constNull(arrTy, zero)
+        llvm.setInitializer(g, zero)
+        llvm.setLinkage(g, 6)
+        cgm.setWeakComdat(g, name)
+        return g
+    }
+
+    // deadVTable — the address point of `vtable.<Class>.dead` (fly-lang/fly#314),
+    // which the release entry stores into a deleted object: laid out as the
+    // class's method table, with every method, the release entry and every
+    // interface's methods pointing at `@__fly_deleted.<ns>.<Class>`, which stops
+    // the program with "error 134: use of a deleted '<Class>'". No magic word: the
+    // end-of-main teardown never trusts it. Built once per module, WeakODR + COMDAT.
+    public static pointer deadVTable(const CodeGenModule cgm, const SemaClassType cls) {
+        CodeGenLLVM cg = cgm.getCg()
+        LLVM llvm = cg.getLLVM()
+        pointer ptrTy = cgm.getTypes().ptrType()
+        pointer i64Ty
+        llvm.int64TypeInContext(cgm.getCtx(), i64Ty)
+        string name = str.concat(vtableName(cls), ".dead")
+        pointer g
+        llvm.getNamedGlobal(cgm.getModule(), name, g)
+        if g == 0 {
+            pointer trap = deletedFn(cgm, cls)
+            pointer nullSlot
+            llvm.constPointerNull(ptrTy, nullSlot)
+            // the interfaces: the same ids, each with an itable of traps
+            List<SemaClassType> ifs = implementedInterfaces(cls)
+            List<pointer> dir = new List<pointer>()
+            int fi = 0
+            while fi < ifs.size() {
+                SemaClassType ifc = ifs.get(fi)
+                List<SemaClassMethod> ims = vmethods(ifc)
+                List<pointer> its = new List<pointer>()
+                int im = 0
+                while im <= ims.size() {
+                    its.add(trap)
+                    im = im + 1
+                }
+                pointer itInit
+                cg.constArrayN(ptrTy, its, itInit)
+                pointer itTy
+                llvm.arrayType(ptrTy, (int)its.size(), itTy)
+                string itName = str.concat(name, str.concat(".itable.", ifc.getName()))
+                pointer itG
+                llvm.addGlobal(cgm.getModule(), itTy, itName, itG)
+                llvm.setInitializer(itG, itInit)
+                llvm.setGlobalConstant(itG, true)
+                llvm.setLinkage(itG, 6)
+                cgm.setWeakComdat(itG, itName)
+                pointer idVal
+                llvm.constInt(i64Ty, ifaceId(ifc), false, idVal)
+                pointer idPtr
+                llvm.constIntToPtr(idVal, ptrTy, idPtr)
+                dir.add(idPtr)
+                dir.add(itG)
+                fi = fi + 1
+                delete its
+                delete ims
+            }
+            dir.add(nullSlot)
+            dir.add(nullSlot)
+            pointer dirInit
+            cg.constArrayN(ptrTy, dir, dirInit)
+            pointer dirTy
+            llvm.arrayType(ptrTy, (int)dir.size(), dirTy)
+            string dirName = str.concat(name, ".itables")
+            pointer dirG
+            llvm.addGlobal(cgm.getModule(), dirTy, dirName, dirG)
+            llvm.setInitializer(dirG, dirInit)
+            llvm.setGlobalConstant(dirG, true)
+            llvm.setLinkage(dirG, 6)
+            cgm.setWeakComdat(dirG, dirName)
+            // [no magic, typeinfo, release entry, directory, methods…]
+            List<pointer> all = new List<pointer>()
+            // the class's type info, built with its method table (or now)
+            pointer ti
+            llvm.getNamedGlobal(cgm.getModule(), str.concat("typeinfo.", structName(cls)), ti)
+            if ti == 0 {
+                ti = typeInfo(cgm, cls)
+            }
+            all.add(nullSlot)
+            all.add(ti)
+            all.add(trap)
+            all.add(dirG)
+            List<SemaClassMethod> vms = vmethods(cls)
+            int mi = 0
+            while mi < vms.size() {
+                all.add(trap)
+                mi = mi + 1
+            }
+            pointer init
+            cg.constArrayN(ptrTy, all, init)
+            pointer arrTy
+            llvm.arrayType(ptrTy, (int)all.size(), arrTy)
+            llvm.addGlobal(cgm.getModule(), arrTy, name, g)
+            llvm.setInitializer(g, init)
+            llvm.setGlobalConstant(g, true)
+            llvm.setLinkage(g, 6)
+            cgm.setWeakComdat(g, name)
+            delete vms
+            delete all
+            delete dir
+            delete ifs
+        }
+        // the address point: the fourth pointer, past the three entries before it
+        pointer three
+        llvm.constInt(i64Ty, 3, false, three)
+        List<pointer> apIdx = new List<pointer>()
+        apIdx.add(three)
+        pointer ap
+        cg.constInBoundsGEP2N(ptrTy, g, apIdx, ap)
+        delete apIdx
+        return ap
+    }
+
+    // deletedFn — `void @__fly_deleted.<ns>.<Class>(ptr err, ptr obj)`, every entry
+    // of the class's dead method table: "error 134: use of a deleted '<Class>'".
+    // A method takes more parameters, which it never reads: it does not return.
+    public static pointer deletedFn(const CodeGenModule cgm, const SemaClassType cls) {
+        string name = str.concat("__fly_deleted.", cgm.classHelperQual(cls))
+        LLVM llvm = cgm.getCg().getLLVM()
+        pointer fn
+        llvm.getNamedFunction(cgm.getModule(), name, fn)
+        if fn != 0 {
+            return fn
+        }
+        pointer fn2 = cgm.helperFn(name, cgm.dropFnTy())
+        pointer savedLoc = cgm.helperEnter()
+        pointer callerBB = cgm.helperCaller()
+        pointer entryBB
+        llvm.appendBasicBlockInContext(cgm.getCtx(), fn2, "entry", entryBB)
+        llvm.positionBuilderAtEnd(cgm.getBuilder(), entryBB)
+        cgm.emitNullTrap(str.concat(str.concat("use of a deleted '", displayName(cls)), "'"))
+        cgm.helperLeave(callerBB, savedLoc)
+        return fn2
     }
 
     // findFreeMethod — the class's `free()` with no parameters (its own or

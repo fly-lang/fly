@@ -238,17 +238,20 @@ public class CodeGenModule {
         return cv
     }
 
-    // objAlloc — `obj_alloc(size)`: a class object's memory from the runtime's
-    // object heap (fly-lang/fly#235). Not zeroed.
-    public pointer objAlloc(const pointer sizeV) {
+    // objAlloc — `obj_alloc_in(size, state)`: a class object's memory from the
+    // runtime's object heap (fly-lang/fly#235), from the spans of the class whose
+    // heap state is `stateV` (fly-lang/fly#314). Not zeroed.
+    public pointer objAlloc(const pointer sizeV, const pointer stateV) {
         LLVM llvm = this.cg.getLLVM()
         pointer i64Ty
         llvm.int64TypeInContext(this.ctx, i64Ty)
         List<pointer> tys = new List<pointer>()
         tys.add(i64Ty)
+        tys.add(this.types.ptrType())
         List<pointer> args = new List<pointer>()
         args.add(sizeV)
-        pointer result = this.callRt("obj_alloc", this.types.ptrType(), tys, args)
+        args.add(stateV)
+        pointer result = this.callRt("obj_alloc_in", this.types.ptrType(), tys, args)
         delete args
         delete tys
         return result
@@ -2119,6 +2122,11 @@ public class CodeGenModule {
         llvm.buildRetVoid(this.builder, rv0)
         llvm.positionBuilderAtEnd(this.builder, relBB)
         CodeGenStmt.emitDestroy(dcg, cls, objP, modeP)
+        // the object's method table becomes the class's dead one: a call through a
+        // reference left to it stops with a message (fly-lang/fly#314)
+        if cls.getClassKind() == SemaClassKind.CLASS {
+            llvm.buildStore(this.builder, CodeGenClass.deadVTable(this, cls), objP)
+        }
         pointer rv
         llvm.buildRetVoid(this.builder, rv)
         this.helperLeave(callerBB, savedLoc)

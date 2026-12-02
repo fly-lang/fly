@@ -15,10 +15,25 @@ namespace fly.runtime
 // is cut into 64 KiB spans aligned on 64 KiB: the span of p is p & ~0xFFFF.
 // Span 0 is the control block. A small span serves ONE size class (16-byte steps
 // up to 128 B, then about 25% steps up to 2 KiB); a bigger object gets a run of
-// spans of its own. A small span starts with its header and two bitmaps, one
-// bit per slot: live and child (teardown: referred to by another live object). Free
-// slots are an intrusive list through their first 8 bytes; slots never used yet
-// are taken from a bump index, so a fresh span is not touched slot by slot.
+// spans of its own.
+//
+// A span belongs to ONE class (fly-lang/fly#314): `new` passes the class's state
+// (a zeroed 40-byte global the compiler emits per class: current span, partial
+// spans, pooled empty spans, freed large runs, pool count), and a slot or a span
+// freed by an object of the class is only ever reused by the same class, never
+// handed to another one: a reference left to a deleted object can then reach an
+// object of its own class, never another. An empty span keeps its class; past
+// one pooled span a class gives the memory back (decommit) and keeps the
+// address. A state of 0 (code built by an earlier compiler) shares the old
+// per-size lists of the control block. Nothing of the heap is kept inside a
+// freed slot: a free slot is a 0 in the live bitmap (searched from a hint, with
+// cttz), so a write through a reference left to a deleted object cannot reach
+// the heap's own data, and the slot keeps what `delete` wrote in its first word,
+// the class's dead method table (a call on a deleted object stops with a message).
+//
+// A small span starts with its header and two bitmaps, one bit per slot: live and
+// child (teardown: referred to by another live object). Slots never used yet are
+// taken from a bump index, so a fresh span is not touched slot by slot.
 //
 // A pointer outside the region is not ours: obj_free hands it to the system
 // free() (objects allocated by seed-compiled code during the bootstrap, and by
@@ -37,10 +52,11 @@ namespace fly.runtime
 //   1152 bitmap bytes (4c)   1280 + k class of a size of k 16-byte units (byte)
 // Span header, byte offsets:
 //   0 kind (1 small, 2 large, 3 pooled small, 4 free large run)   4 class
-//   8 slot size   12 slot count   16 live   20 bump index   24 free list
+//   8 slot size   12 slot count   16 live   20 bump index   24 search hint (word)
 //   32 next   40 prev   48 in partial list   52 first slot offset
 //   56 span count   64 committed (pooled)   76 child (large)
-//   84 bitmap bytes   96 object size (large)   128 bitmaps (small)
+//   84 bitmap bytes   96 object size (large)   104 the class's state (0: none)
+//   128 bitmaps (small)
 // ─────────────────────────────────────────────────────────────────────────────
 
 class ObjHeapState {
@@ -279,29 +295,69 @@ private void ohBump(const long n, pointer out) {
     out = b
 }
 
-// ohPartialPush / ohPartialRemove — the doubly linked list of class c's spans
-// that have a free slot and are not the class's current span.
-private void ohPartialPush(const pointer s, const int c) {
-    pointer cb = ObjHeapState.base
-    long head = 0
-    fly.llvm.ptrReadLong(cb, 512 + 8 * c, head)
-    fly.llvm.ptrPokeLong(s, 32, head)
+// ohCur / ohPart / ohPool / ohPoolN / ohRuns — where the current span, the
+// partial-span list, the pooled empty spans, their count and the freed large
+// runs of a class are kept: in its state `st`, or (st 0) in the control block,
+// per size class `c`.
+private void ohCur(const pointer st, const int c, pointer out) {
+    out = st
+    if st == 0 {
+        out = ObjHeapState.base + 256 + 8 * c
+    }
+}
+private void ohPart(const pointer st, const int c, pointer out) {
+    out = st + 8
+    if st == 0 {
+        out = ObjHeapState.base + 512 + 8 * c
+    }
+}
+private void ohPool(const pointer st, pointer out) {
+    out = st + 16
+    if st == 0 {
+        out = ObjHeapState.base + 72
+    }
+}
+private void ohPoolN(const pointer st, pointer out) {
+    out = st + 32
+    if st == 0 {
+        out = ObjHeapState.base + 80
+    }
+}
+private void ohRuns(const pointer st, pointer out) {
+    out = st + 24
+    if st == 0 {
+        out = ObjHeapState.base + 88
+    }
+}
+
+// ohOwner — the state of the class span `s` belongs to (0: none).
+private void ohOwner(const pointer s, pointer out) {
+    long o = 0
+    fly.llvm.ptrReadLong(s, 104, o)
+    out = o
+}
+
+// ohPartialPush / ohPartialRemove — the doubly linked list at `head` of a class's
+// spans that have a free slot and are not its current span.
+private void ohPartialPush(const pointer s, const pointer head) {
+    long h0 = 0
+    fly.llvm.ptrReadLong(head, 0, h0)
+    fly.llvm.ptrPokeLong(s, 32, h0)
     fly.llvm.ptrPokeLong(s, 40, 0)
-    if head != 0 {
-        pointer h = head
+    if h0 != 0 {
+        pointer h = h0
         fly.llvm.ptrPokeLong(h, 40, (long)s)
     }
-    fly.llvm.ptrPokeLong(cb, 512 + 8 * c, (long)s)
+    fly.llvm.ptrPokeLong(head, 0, (long)s)
     fly.llvm.ptrPokeInt(s, 48, 1)
 }
 
-private void ohPartialRemove(const pointer s, const int c) {
+private void ohPartialRemove(const pointer s, const pointer head) {
     int inList = 0
     fly.llvm.ptrReadInt(s, 48, inList)
     if inList == 0 {
         return
     }
-    pointer cb = ObjHeapState.base
     long nx = 0
     fly.llvm.ptrReadLong(s, 32, nx)
     long pv = 0
@@ -310,7 +366,7 @@ private void ohPartialRemove(const pointer s, const int c) {
         pointer pp = pv
         fly.llvm.ptrPokeLong(pp, 32, nx)
     } else {
-        fly.llvm.ptrPokeLong(cb, 512 + 8 * c, nx)
+        fly.llvm.ptrPokeLong(head, 0, nx)
     }
     if nx != 0 {
         pointer np = nx
@@ -319,21 +375,26 @@ private void ohPartialRemove(const pointer s, const int c) {
     fly.llvm.ptrPokeInt(s, 48, 0)
 }
 
-// ohNewSmall — a span for class c: a pooled empty one (recommitted if it was
-// given back to the system), else a fresh one. Header and bitmaps zeroed.
-private void ohNewSmall(const int c, pointer out) {
+// ohNewSmall — a span for size class c of the class `st`: one of the class's
+// pooled empty spans (recommitted if it was given back to the system), else a
+// fresh one. Header and bitmaps zeroed, the class recorded.
+private void ohNewSmall(const int c, const pointer st, pointer out) {
     pointer cb = ObjHeapState.base
+    pointer pa = 0
+    ohPool(st, pa)
+    pointer pna = 0
+    ohPoolN(st, pna)
     pointer s = 0
     long pool = 0
-    fly.llvm.ptrReadLong(cb, 72, pool)
+    fly.llvm.ptrReadLong(pa, 0, pool)
     long poolN = 0
-    fly.llvm.ptrReadLong(cb, 80, poolN)
+    fly.llvm.ptrReadLong(pna, 0, poolN)
     if pool != 0 {
         s = pool
         long nx = 0
         fly.llvm.ptrReadLong(s, 32, nx)
-        fly.llvm.ptrPokeLong(cb, 72, nx)
-        fly.llvm.ptrPokeLong(cb, 80, poolN - 1)
+        fly.llvm.ptrPokeLong(pa, 0, nx)
+        fly.llvm.ptrPokeLong(pna, 0, poolN - 1)
         long committed = 0
         fly.llvm.ptrReadLong(s, 64, committed)
         if committed == 0 {
@@ -342,8 +403,8 @@ private void ohNewSmall(const int c, pointer out) {
             if ok == 0 {
                 // keep it pooled for later; take a fresh span instead
                 fly.llvm.ptrPokeLong(s, 32, nx)
-                fly.llvm.ptrPokeLong(cb, 72, (long)s)
-                fly.llvm.ptrPokeLong(cb, 80, poolN)
+                fly.llvm.ptrPokeLong(pa, 0, (long)s)
+                fly.llvm.ptrPokeLong(pna, 0, poolN)
                 ohBump(1, s)
             }
         }
@@ -370,57 +431,73 @@ private void ohNewSmall(const int c, pointer out) {
     fly.llvm.ptrPokeLong(s, 64, 1)
     fly.llvm.ptrReadInt(cb, 1152 + 4 * c, v)
     fly.llvm.ptrPokeInt(s, 84, v)
+    fly.llvm.ptrPokeLong(s, 104, (long)st)
 }
 
-// ohRefill — class c's current span is full (or there is none): make a span
-// with a free slot current, a partial one first. 0 when the region is full.
-private void ohRefill(const int c, pointer out) {
-    pointer cb = ObjHeapState.base
+// ohRefill — the current span of the class `st` (size class c) is full, or
+// there is none: make a span with a free slot current, a partial one first. 0
+// when the region is full.
+private void ohRefill(const int c, const pointer st, pointer out) {
+    pointer pa = 0
+    ohPart(st, c, pa)
     long part = 0
-    fly.llvm.ptrReadLong(cb, 512 + 8 * c, part)
+    fly.llvm.ptrReadLong(pa, 0, part)
     pointer s = part
     if part != 0 {
-        ohPartialRemove(s, c)
+        ohPartialRemove(s, pa)
     } else {
-        ohNewSmall(c, s)
+        ohNewSmall(c, st, s)
     }
     out = s
     if s != 0 {
-        fly.llvm.ptrPokeLong(cb, 256 + 8 * c, (long)s)
+        pointer ca = 0
+        ohCur(st, c, ca)
+        fly.llvm.ptrPokeLong(ca, 0, (long)s)
     }
 }
 
-// ohPoolSpan — an empty small span goes back to the pool; past 16 pooled spans
-// its slots are given back to the system (the header page stays: it links the
-// pool).
+// ohPoolSpan — an empty small span goes back to its class's pool; past one
+// pooled span of the class (16 for the shared pool of state 0) its slots are
+// given back to the system (the header page stays: it links the pool).
 private void ohPoolSpan(const pointer s) {
-    pointer cb = ObjHeapState.base
     fly.llvm.ptrPokeInt(s, 0, 3)
+    pointer st = 0
+    ohOwner(s, st)
+    pointer pa = 0
+    ohPool(st, pa)
+    pointer pna = 0
+    ohPoolN(st, pna)
     long poolN = 0
-    fly.llvm.ptrReadLong(cb, 80, poolN)
-    if poolN >= 16 {
+    fly.llvm.ptrReadLong(pna, 0, poolN)
+    long keep = 1
+    if st == 0 {
+        keep = 16
+    }
+    if poolN >= keep {
         fly.runtime.vm_decommit(s + 16384, 49152)
         fly.llvm.ptrPokeLong(s, 64, 0)
     }
     long pool = 0
-    fly.llvm.ptrReadLong(cb, 72, pool)
+    fly.llvm.ptrReadLong(pa, 0, pool)
     fly.llvm.ptrPokeLong(s, 32, pool)
-    fly.llvm.ptrPokeLong(cb, 72, (long)s)
-    fly.llvm.ptrPokeLong(cb, 80, poolN + 1)
+    fly.llvm.ptrPokeLong(pa, 0, (long)s)
+    fly.llvm.ptrPokeLong(pna, 0, poolN + 1)
 }
 
 // ── allocation ───────────────────────────────────────────────────────────────
 
-// ohLarge — an object above 2 KiB: a run of spans of its own, the object 128
-// bytes in (a freed run of enough spans first).
-private void ohLarge(const ulong size, pointer out) {
+// ohLarge — an object above 2 KiB of the class `st`: a run of spans of its
+// own, the object 128 bytes in (a run of enough spans the class freed first).
+private void ohLarge(const ulong size, const pointer st, pointer out) {
     out = 0
     pointer cb = ObjHeapState.base
+    pointer ra = 0
+    ohRuns(st, ra)
     long need = (128 + (long)size + 65535) / 65536
     pointer s = 0
     long prev = 0
     long it = 0
-    fly.llvm.ptrReadLong(cb, 88, it)
+    fly.llvm.ptrReadLong(ra, 0, it)
     while it != 0 {
         pointer r = it
         long rc = 0
@@ -429,7 +506,7 @@ private void ohLarge(const ulong size, pointer out) {
         fly.llvm.ptrReadLong(r, 32, nx)
         if rc >= need {
             if prev == 0 {
-                fly.llvm.ptrPokeLong(cb, 88, nx)
+                fly.llvm.ptrPokeLong(ra, 0, nx)
             } else {
                 pointer pr = prev
                 fly.llvm.ptrPokeLong(pr, 32, nx)
@@ -449,9 +526,9 @@ private void ohLarge(const ulong size, pointer out) {
         if ok == 0 {
             // back on the list; a fresh run instead
             long head = 0
-            fly.llvm.ptrReadLong(cb, 88, head)
+            fly.llvm.ptrReadLong(ra, 0, head)
             fly.llvm.ptrPokeLong(s, 32, head)
-            fly.llvm.ptrPokeLong(cb, 88, (long)s)
+            fly.llvm.ptrPokeLong(ra, 0, (long)s)
             s = 0
             count = need
         }
@@ -468,6 +545,7 @@ private void ohLarge(const ulong size, pointer out) {
     fly.llvm.ptrPokeInt(s, 16, 1)
     fly.llvm.ptrPokeLong(s, 56, count)
     fly.llvm.ptrPokeLong(s, 96, (long)size)
+    fly.llvm.ptrPokeLong(s, 104, (long)st)
     long n = 0
     fly.llvm.ptrReadLong(cb, 32, n)
     fly.llvm.ptrPokeLong(cb, 32, n + 1)
@@ -477,9 +555,17 @@ private void ohLarge(const ulong size, pointer out) {
     out = s + 128
 }
 
-// obj_alloc — `size` bytes for a class object. Not zeroed: the compiler clears
-// the object itself.
+// obj_alloc — `size` bytes for a class object, from the per-size lists the
+// classes share: what a program built by an earlier compiler calls. Not zeroed.
 public void obj_alloc(const ulong size, pointer out) {
+    pointer none = 0
+    obj_alloc_in(size, none, out)
+}
+
+// obj_alloc_in — `size` bytes for an object of the class whose heap state is
+// `st` (fly-lang/fly#314; 0: none, the shared per-size lists). Not zeroed: the
+// compiler clears the object itself.
+public void obj_alloc_in(const ulong size, const pointer st, pointer out) {
     if ObjHeapState.state != 1 {
         if ObjHeapState.state == 0 {
             ohInit()
@@ -503,22 +589,21 @@ public void obj_alloc(const ulong size, pointer out) {
         byte cbyte = 0
         fly.llvm.ptrByteAt(cb, 1280 + units, cbyte)
         int c = cbyte & 255
+        pointer ca = 0
+        ohCur(st, c, ca)
         long cur = 0
-        fly.llvm.ptrReadLong(cb, 256 + 8 * c, cur)
+        fly.llvm.ptrReadLong(ca, 0, cur)
         pointer s = cur
-        long fh = 0
-        int bi = 0
+        int live = 0
         int count = 0
         if cur != 0 {
-            fly.llvm.ptrReadLong(s, 24, fh)
-            fly.llvm.ptrReadInt(s, 20, bi)
+            fly.llvm.ptrReadInt(s, 16, live)
             fly.llvm.ptrReadInt(s, 12, count)
         }
-        if fh == 0 && bi == count {
-            ohRefill(c, s)
+        if cur == 0 || live == count {
+            ohRefill(c, st, s)
             if s != 0 {
-                fly.llvm.ptrReadLong(s, 24, fh)
-                fly.llvm.ptrReadInt(s, 20, bi)
+                fly.llvm.ptrReadInt(s, 16, live)
             }
         }
         if s != 0 {
@@ -526,27 +611,40 @@ public void obj_alloc(const ulong size, pointer out) {
             fly.llvm.ptrReadInt(s, 8, slotSize)
             int first = 0
             fly.llvm.ptrReadInt(s, 52, first)
-            int idx = 0
-            if fh != 0 {
-                p = fh
-                long nx = 0
-                fly.llvm.ptrReadLong(p, 0, nx)
-                fly.llvm.ptrPokeLong(s, 24, nx)
-                idx = (int)(((long)p - (long)s - first) / slotSize)
+            int bi = 0
+            fly.llvm.ptrReadInt(s, 20, bi)
+            int idx = bi
+            long one = 1
+            if live < bi {
+                // a freed slot below the bump index: the first 0 of the live
+                // bitmap from the hint on (every word before the hint is full)
+                int k = 0
+                fly.llvm.ptrReadInt(s, 24, k)
+                bool go = true
+                while go {
+                    long w = 0
+                    fly.llvm.ptrReadLong(s, 128 + k * 8, w)
+                    long free = w ^ (0 - one)
+                    if free != 0 {
+                        int bit = 0
+                        fly.llvm.cttz(free, bit)
+                        idx = k * 64 + bit
+                        go = false
+                    } else {
+                        k = k + 1
+                    }
+                }
+                fly.llvm.ptrPokeInt(s, 24, k)
             } else {
-                idx = bi
-                p = s + first + bi * slotSize
                 fly.llvm.ptrPokeInt(s, 20, bi + 1)
             }
+            p = s + first + idx * slotSize
             // live bit of the slot
             int woff = 128 + (idx >> 6) * 8
-            long one = 1
             long m = one << (idx & 63)
-            long w = 0
-            fly.llvm.ptrReadLong(s, woff, w)
-            fly.llvm.ptrPokeLong(s, woff, w | m)
-            int live = 0
-            fly.llvm.ptrReadInt(s, 16, live)
+            long w2 = 0
+            fly.llvm.ptrReadLong(s, woff, w2)
+            fly.llvm.ptrPokeLong(s, woff, w2 | m)
             fly.llvm.ptrPokeInt(s, 16, live + 1)
             long n = 0
             fly.llvm.ptrReadLong(cb, 32, n)
@@ -556,7 +654,7 @@ public void obj_alloc(const ulong size, pointer out) {
             fly.llvm.ptrPokeLong(cb, 40, t + slotSize)
         }
     } else {
-        ohLarge(size, p)
+        ohLarge(size, st, p)
     }
     if locked {
         ohUnlock()
@@ -603,33 +701,36 @@ private void ohFreeSmall(const pointer s, const int idx) {
     if tearing != 0 {
         return                          // teardown: nothing is reused, links stay out
     }
-    int first = 0
-    fly.llvm.ptrReadInt(s, 52, first)
-    int slotSize = 0
-    fly.llvm.ptrReadInt(s, 8, slotSize)
-    pointer slot = s + first + idx * slotSize
-    long fh = 0
-    fly.llvm.ptrReadLong(s, 24, fh)
-    fly.llvm.ptrPokeLong(slot, 0, fh)
-    fly.llvm.ptrPokeLong(s, 24, (long)slot)
+    // the search for a free slot starts no later than this one's bitmap word
+    int hint = 0
+    fly.llvm.ptrReadInt(s, 24, hint)
+    if (idx >> 6) < hint {
+        fly.llvm.ptrPokeInt(s, 24, idx >> 6)
+    }
     int c = 0
     fly.llvm.ptrReadInt(s, 4, c)
+    pointer st = 0
+    ohOwner(s, st)
+    pointer ca = 0
+    ohCur(st, c, ca)
     long cur = 0
-    fly.llvm.ptrReadLong(cb, 256 + 8 * c, cur)
+    fly.llvm.ptrReadLong(ca, 0, cur)
     if cur == (long)s {
         return
     }
+    pointer pa = 0
+    ohPart(st, c, pa)
     int live = 0
     fly.llvm.ptrReadInt(s, 16, live)
     if live == 0 {
-        ohPartialRemove(s, c)
+        ohPartialRemove(s, pa)
         ohPoolSpan(s)
         return
     }
     int inList = 0
     fly.llvm.ptrReadInt(s, 48, inList)
     if inList == 0 {
-        ohPartialPush(s, c)
+        ohPartialPush(s, pa)
     }
 }
 
@@ -656,10 +757,14 @@ private void ohFreeLarge(const pointer s) {
         fly.runtime.vm_decommit(s + 16384, (ulong)(count * 65536 - 16384))
     }
     fly.llvm.ptrPokeInt(s, 0, 4)
+    pointer st = 0
+    ohOwner(s, st)
+    pointer ra = 0
+    ohRuns(st, ra)
     long head = 0
-    fly.llvm.ptrReadLong(cb, 88, head)
+    fly.llvm.ptrReadLong(ra, 0, head)
     fly.llvm.ptrPokeLong(s, 32, head)
-    fly.llvm.ptrPokeLong(cb, 88, (long)s)
+    fly.llvm.ptrPokeLong(ra, 0, (long)s)
 }
 
 // obj_free — give an object back. Outside the region it is
