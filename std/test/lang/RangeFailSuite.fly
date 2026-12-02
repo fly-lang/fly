@@ -1,0 +1,117 @@
+import fly.assert
+
+// ─────────────────────────────────────────────────────────────────────────────
+// RangeFailSuite — a shift count and a conversion from a floating-point value
+// out of range fail (fly-lang/fly#315), like an index out of range: 2990 for a
+// shift count negative or not less than the width of the type, 2991 for a value
+// with no integer of the target type to truncate to (out of range, or NaN). A
+// `handle` catches them; values in range are unchanged.
+//
+// Assert codes: 1xx shift, 2xx signed conversion, 3xx unsigned conversion.
+// ─────────────────────────────────────────────────────────────────────────────
+
+int rangeShl(const int a, const int n) {
+    return a << n
+}
+
+long rangeShr(const long a, const int n) {
+    return a >> n
+}
+
+int rangeToInt(const double d) {
+    return (int)d
+}
+
+uint rangeToUInt(const double d) {
+    return (uint)d
+}
+
+short rangeToShort(const float f) {
+    return (short)f
+}
+
+// rangeShlCode — the code `a << n` fails with, 0 when it does not
+int rangeShlCode(const int a, const int n) {
+    int code = 0
+    handle {
+        int _v = rangeShl(a, n)
+    }
+    if error {
+        code = 2990
+    }
+    return code
+}
+
+// rangeIntCode — 0 when (int)d converts, else 2991
+int rangeIntCode(const double d) {
+    int code = 0
+    handle {
+        int _v = rangeToInt(d)
+    }
+    if error {
+        code = 2991
+    }
+    return code
+}
+
+// rangeUIntCode — 0 when (uint)d converts, else 2991
+int rangeUIntCode(const double d) {
+    int code = 0
+    handle {
+        uint _v = rangeToUInt(d)
+    }
+    if error {
+        code = 2991
+    }
+    return code
+}
+
+suite RangeFailSuite {
+
+    void shiftTest() {
+        case "a count within the width shifts as before": {
+            assert.assertEqI(rangeShl(1, 0), 1, 101)
+            assert.assertEqI(rangeShl(1, 31), 0 - 2147483647 - 1, 102)
+            assert.assertTrue(rangeShr(0 - 8, 1) == 0 - 4, 103)
+            assert.assertTrue(rangeShr(1, 63) == 0, 104)
+        }
+        case "a count of the width or more fails": {
+            assert.assertEqI(rangeShlCode(1, 32), 2990, 111)
+            assert.assertEqI(rangeShlCode(1, 40), 2990, 112)
+        }
+        case "a negative count fails": {
+            assert.assertEqI(rangeShlCode(1, 0 - 1), 2990, 121)
+        }
+    }
+
+    void signedTest() {
+        case "a value in range truncates toward zero": {
+            assert.assertEqI(rangeToInt(2.9), 2, 201)
+            assert.assertEqI(rangeToInt(0.0 - 2.9), 0 - 2, 202)
+            assert.assertEqI(rangeToInt(2147483647.9), 2147483647, 203)
+            assert.assertEqI(rangeToInt(0.0 - 2147483648.5), 0 - 2147483647 - 1, 204)
+            assert.assertTrue(rangeToShort(32767.5) == 32767, 205)
+        }
+        case "a value out of range fails": {
+            assert.assertEqI(rangeIntCode(2147483648.0), 2991, 211)
+            assert.assertEqI(rangeIntCode(0.0 - 2147483649.0), 2991, 212)
+            assert.assertEqI(rangeIntCode(1.0e20), 2991, 213)
+        }
+        case "NaN fails": {
+            double z = 0.0
+            assert.assertEqI(rangeIntCode(z / z), 2991, 221)
+        }
+    }
+
+    void unsignedTest() {
+        case "an unsigned target takes 0 up to its maximum": {
+            assert.assertEqI(rangeUIntCode(4294967295.0), 0, 301)
+            assert.assertEqI(rangeUIntCode(0.0 - 0.5), 0, 302)
+            assert.assertTrue(rangeToUInt(3000000000.0) == 3000000000, 303)
+        }
+        case "below 0 or above the maximum fails": {
+            assert.assertEqI(rangeUIntCode(0.0 - 1.0), 2991, 311)
+            assert.assertEqI(rangeUIntCode(4294967296.0), 2991, 312)
+        }
+    }
+}

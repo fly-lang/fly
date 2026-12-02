@@ -378,7 +378,7 @@ public class CodeGenExpr : SemaVisitor {
                     this.llvm.buildFPTrunc(this.builder, val, destTy, "cofpt", r)
                 }
             } else {
-                this.llvm.buildFPToSI(this.builder, val, destTy, "cofsi", r)
+                r = CodeGenExprOps.fpToInt(this, val, from, to, destTy)
             }
         } else {
             if tf {

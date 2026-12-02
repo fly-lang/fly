@@ -22,6 +22,8 @@ import fly.data.List
 //                message it must print (`=text`: one output line must be
 //                exactly `text`); line 3 the position (file:line:col) that must
 //                follow. A probe that must run normally expects 0 and no lines.
+//   also-O3.txt  optional: the probe is built at -O3 too, and must end the same
+//                way (fly-lang/fly#315: a check the optimizer cannot remove).
 // ─────────────────────────────────────────────────────────────────────────────
 
 // trapProbes — every trap probe ends as its expect.txt says. Returns the
@@ -53,61 +55,87 @@ string trapProbes() {
         }
         delete want
 
-        string dir = freshOut("traps", name)
-        List<string> args = new List<string>()
-        addTarget(args)
-        args.add("--src-dir")
-        args.add(src)
-        args.add("-o")
-        args.add(exeName(name))
-        args.add("--out-dir")
-        args.add(dir)
-        int code = 0
-        string out = ""
-        string err = ""
-        code, out, err = run(fly, args, dir, "compile")
-        delete args
-        string exe = path.join(dir, exeName(name))
-        if code != 0 || fs.exists(exe) == false {
-            bad(name, "does not compile")
-            show(str.concat(out, err), 5)
-            failed = addFail(failed, name)
+        bool okO0 = trapProbeOne(fly, name, src, "", wantCrash, wantCode, wantMsg, wantPos)
+        bool okAll = okO0
+        if okO0 && fs.exists(path.join(src, "also-O3.txt")) {
+            okAll = trapProbeOne(fly, name, src, "-O3", wantCrash, wantCode, wantMsg, wantPos)
+        }
+        if okAll {
+            ok(name)
         } else {
-            List<string> none = new List<string>()
-            code, out, err = run(exe, none, dir, "run")
-            delete none
-            string text = str.concat(out, err)
-            bool wrongCode = code != wantCode
-            if wantCrash {
-                wrongCode = code == 0
-            }
-            if wrongCode {
-                bad(name, str.concat(str.concat("exit ", str.convert(code)),
-                        str.concat(", expected ", str.convert(wantCode))))
-                show(text, 3)
-                failed = addFail(failed, name)
-            } elsif str.startsWith(wantMsg, "=") &&
-                    hasLine(text, str.substring(wantMsg, 1, str.len(wantMsg))) == false {
-                bad(name, str.concat("no output line is exactly: ", str.substring(wantMsg, 1, str.len(wantMsg))))
-                show(text, 3)
-                failed = addFail(failed, name)
-            } elsif str.isEmpty(wantMsg) == false && str.startsWith(wantMsg, "=") == false &&
-                    str.contains(text, wantMsg) == false {
-                bad(name, str.concat("message missing: ", wantMsg))
-                show(text, 3)
-                failed = addFail(failed, name)
-            } elsif str.isEmpty(wantPos) == false && str.contains(text, wantPos) == false {
-                bad(name, str.concat("position missing: ", wantPos))
-                show(text, 3)
-                failed = addFail(failed, name)
-            } else {
-                ok(name)
-            }
+            failed = addFail(failed, name)
         }
         i = i + 1
     }
     delete names
     return failed
+}
+
+// trapProbeOne — build probe `name` (with `opt`, "" for the default level), run
+// it and check its exit code, message and position. False, reported, when it
+// does not end as expected.
+bool trapProbeOne(const string fly, const string name, const string src, const string opt, const bool wantCrash,
+        const int wantCode, const string wantMsg, const string wantPos) {
+    string label = name
+    string sub = name
+    if str.isEmpty(opt) == false {
+        label = str.concat(name, str.concat(" ", opt))
+        sub = str.concat(name, opt)
+    }
+    string dir = freshOut("traps", sub)
+    List<string> args = new List<string>()
+    addTarget(args)
+    if str.isEmpty(opt) == false {
+        args.add(opt)
+    }
+    args.add("--src-dir")
+    args.add(src)
+    args.add("-o")
+    args.add(exeName(name))
+    args.add("--out-dir")
+    args.add(dir)
+    int code = 0
+    string out = ""
+    string err = ""
+    code, out, err = run(fly, args, dir, "compile")
+    delete args
+    string exe = path.join(dir, exeName(name))
+    if code != 0 || fs.exists(exe) == false {
+        bad(label, "does not compile")
+        show(str.concat(out, err), 5)
+        return false
+    }
+    List<string> none = new List<string>()
+    code, out, err = run(exe, none, dir, "run")
+    delete none
+    string text = str.concat(out, err)
+    bool wrongCode = code != wantCode
+    if wantCrash {
+        wrongCode = code == 0
+    }
+    if wrongCode {
+        bad(label, str.concat(str.concat("exit ", str.convert(code)),
+                str.concat(", expected ", str.convert(wantCode))))
+        show(text, 3)
+        return false
+    }
+    if str.startsWith(wantMsg, "=") && hasLine(text, str.substring(wantMsg, 1, str.len(wantMsg))) == false {
+        bad(label, str.concat("no output line is exactly: ", str.substring(wantMsg, 1, str.len(wantMsg))))
+        show(text, 3)
+        return false
+    }
+    if str.isEmpty(wantMsg) == false && str.startsWith(wantMsg, "=") == false &&
+            str.contains(text, wantMsg) == false {
+        bad(label, str.concat("message missing: ", wantMsg))
+        show(text, 3)
+        return false
+    }
+    if str.isEmpty(wantPos) == false && str.contains(text, wantPos) == false {
+        bad(label, str.concat("position missing: ", wantPos))
+        show(text, 3)
+        return false
+    }
+    return true
 }
 
 suite TrapProbeSuite {
