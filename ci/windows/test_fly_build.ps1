@@ -273,6 +273,62 @@ if ($nrc -eq 0 -or -not (Get-Content "$P/build4.log" -Raw).Contains("error: depe
 Write-Host '  ok    a dependency with no library target stops the build, and says so'
 
 
+# A target is linked again when a library it reads has changed (fly-lang/fly#310):
+# `app` links `greet`, a library target of the same manifest written into
+# @out/lib. Building `greet` alone, then `app`, relinks `app`; it used to report
+# it up to date and keep the old program. With nothing changed, both are up to date.
+$R = Join-Path (Resolve-Path $OUT).Path 'relink'
+Remove-Item $R -Recurse -Force -ErrorAction SilentlyContinue
+New-Item -ItemType Directory -Force "$R/greet", "$R/app" | Out-Null
+@'
+class Manifest : fly.meta.Manifest {
+    string name = "relink"
+    string version = "1.0.0"
+    Target[] targets = {
+        { name = "greet", lib = "static", artifact = "greet", dir = "lib", srcDirs = { "greet" } },
+        { name = "app", dir = "bin", srcDirs = { "app" }, libDirs = { "@out/lib" } }
+    }
+}
+'@ | Set-Content "$R/Manifest.fly" -Encoding UTF8
+$relinkLib = @'
+namespace demo.greet
+
+public string hello() {
+    return "version 1"
+}
+'@
+$relinkLib | Set-Content "$R/greet/greet.fly" -Encoding UTF8
+@'
+import fly.os.io
+import demo.greet
+
+void main() {
+    io.printLn(greet.hello())
+}
+'@ | Set-Content "$R/app/main.fly" -Encoding UTF8
+function Invoke-RelinkBuild([string]$Log, [string]$Target) {
+    Push-Location $R
+    try {
+        if ($Target) { & $FLY build --out-dir out --target $Target *> $Log } else { & $FLY build --out-dir out *> $Log }
+        return $LASTEXITCODE
+    } finally {
+        Pop-Location
+    }
+}
+if ((Invoke-RelinkBuild "$R/build.log" '') -ne 0) { Write-Host '  FAIL  fly build of a library and a program that links it'; Get-Content "$R/build.log" | Select-Object -Last 10; exit 1 }
+$rr = (& "$R/out/bin/app.exe" 2>&1 | Out-String).Trim()
+if ($rr -ne 'version 1') { Write-Host "  FAIL  the program linking a library target printed '$rr'"; exit 1 }
+$null = Invoke-RelinkBuild "$R/build2.log" ''
+$b2 = Get-Content "$R/build2.log" -Raw
+if (-not ($b2.Contains('up-to-date greet') -and $b2.Contains('up-to-date app'))) { Write-Host '  FAIL  a second build is not up to date:'; Get-Content "$R/build2.log"; exit 1 }
+$relinkLib.Replace('version 1', 'version 2') | Set-Content "$R/greet/greet.fly" -Encoding UTF8
+if ((Invoke-RelinkBuild "$R/build3.log" 'greet') -ne 0) { Write-Host '  FAIL  fly build --target greet'; Get-Content "$R/build3.log"; exit 1 }
+if ((Invoke-RelinkBuild "$R/build4.log" 'app') -ne 0) { Write-Host '  FAIL  fly build --target app'; Get-Content "$R/build4.log"; exit 1 }
+$rr = (& "$R/out/bin/app.exe" 2>&1 | Out-String).Trim()
+if ($rr -ne 'version 2') { Write-Host "  FAIL  a library rebuilt alone: the program printed '$rr' (not relinked)"; Get-Content "$R/build4.log"; exit 1 }
+Write-Host '  ok    a library rebuilt alone relinks the program that reads it (fly-lang/fly#310)'
+
+
 # -- 4. a default output name under --out-dir (fly-lang/fly#281) --------------------
 # With no -o the output is named after the entry: the file's stem alone under
 # --out-dir (never the file's directories, which do not exist there), and the

@@ -884,9 +884,153 @@ public class Builder {
         return result
     }
 
-    // computeFpFor — fingerprint of a [targets] entry. The hashed dir is exactly
-    // what invokeFly passes as --src-dir: dirname of the target's source path.
+    // computeFpFor — fingerprint of a [targets] entry: its sources and fields
+    // (computeFpBase) and what its library directories hold (libsSection).
     public string computeFpFor(const Target t) {
+        return str.concat(this.computeFpBase(t), this.libsSection(t))
+    }
+
+    // libsSection — what the target's `libDirs` hold (fly-lang/fly#310), after a
+    // "libs" line: each regular file with its size and modification time; a stat
+    // per file, nothing read (the fly binary is fingerprinted the same way,
+    // fpCompilerId). Not counted: what the manifest's copy targets put in the
+    // directory (the LLVM libraries of the toolchain), which no build of this
+    // package produces. "" for a target with none. Saved as the build left the
+    // directories, and compared by libsUnchanged: a file the target was built
+    // with that changed or went relinks it, a file that appeared later does not
+    // (the target did not use it: the targets of one manifest write into one
+    // lib/ in turn).
+    public string libsSection(const Target t) {
+        List<string> ld = t.getLibDirs()
+        if ld.size() == 0 {
+            return ""
+        }
+        string s = "libs\n"
+        int i = 0
+        while i < ld.size() {
+            string dir = this.projectPath(ld.get(i))
+            s = str.concat(s, str.concat("libdir ", str.concat(ld.get(i), "\n")))
+            if path.isDir(dir) {
+                List<string> names = this.dirNames(dir)
+                int j = 0
+                while j < names.size() {
+                    string nm = names.get(j)
+                    string full = path.join(dir, nm)
+                    if path.isDir(full) == false && this.copiedInto(dir, nm) == false {
+                        string line = str.concat(nm, str.concat(" ", this.fileStamp(full)))
+                        s = str.concat(s, str.concat(line, "\n"))
+                    }
+                    j = j + 1
+                }
+                delete names
+            } else {
+                s = str.concat(s, "missing\n")
+            }
+            i = i + 1
+        }
+        return s
+    }
+
+    // fileStamp — "<size> <mtime seconds>.<nanoseconds>" of a file.
+    public string fileStamp(const string file) {
+        fly.os.fs.Stat st = fs.stat(file)
+        string s = str.concat(str.convertL((long)st.size), " ")
+        s = str.concat(s, str.concat(str.convertL((long)st.mtime_sec), "."))
+        return str.concat(s, str.convertL((long)st.mtime_nsec))
+    }
+
+    // libsUnchanged — every file a saved libs section lists still has its size and
+    // modification time, and a directory saved as missing is still missing.
+    public bool libsUnchanged(const string libs) {
+        string dir = ""
+        int pos = 0
+        int n = str.len(libs)
+        while pos < n {
+            int rel = str.indexOf(str.substring(libs, pos, n), "\n")
+            int end = n
+            if rel >= 0 {
+                end = pos + rel
+            }
+            string line = str.substring(libs, pos, end)
+            pos = end + 1
+            if str.startsWith(line, "libdir ") {
+                dir = this.projectPath(str.substring(line, 7, str.len(line)))
+            } elsif str.equals(line, "missing") {
+                if path.isDir(dir) {
+                    return false
+                }
+            } elsif str.isEmpty(line) == false {
+                // "<name> <size> <mtime>": the name is what precedes the last two fields
+                int sp2 = str.lastIndexOf(line, " ")
+                int sp1 = str.lastIndexOf(str.substring(line, 0, sp2), " ")
+                if sp1 < 0 || sp2 < 0 {
+                    return false
+                }
+                string file = path.join(dir, str.substring(line, 0, sp1))
+                if fs.exists(file) == false {
+                    return false
+                }
+                if str.equals(this.fileStamp(file), str.substring(line, sp1 + 1, str.len(line))) == false {
+                    return false
+                }
+            }
+        }
+        return true
+    }
+
+    // upToDate — the fingerprint saved at `fpFile` has the sources and fields of
+    // `base`, and the library files it was built with have not changed.
+    public bool upToDate(const string fpFile, const string base) {
+        if fs.exists(fpFile) == false {
+            return false
+        }
+        string stored = fs.readStr(fpFile)
+        int at = str.indexOf(stored, "\nlibs\n")
+        if at < 0 {
+            return str.equals(stored, base)
+        }
+        if str.equals(str.substring(stored, 0, at + 1), base) == false {
+            return false
+        }
+        return this.libsUnchanged(str.substring(stored, at + 6, str.len(stored)))
+    }
+
+    // copiedInto — is `name` in `dir` the copy of a manifest copy target (a plain
+    // file or one `*` pattern of its `copy` list, into that directory)?
+    public bool copiedInto(const string dir, const string name) {
+        int i = 0
+        while i < this.manifest.targetCount() {
+            Target ct = this.manifest.targetAt(i)
+            List<string> cl = ct.getCopy()
+            if cl.size() > 0 && str.equals(this.projectPath(this.targetOut(ct)), dir) {
+                int k = 0
+                while k < cl.size() {
+                    string base = path.basename(cl.get(k))
+                    int star = str.indexOf(base, "*")
+                    if star < 0 {
+                        if str.equals(base, name) {
+                            return true
+                        }
+                    } else {
+                        string pre = str.substring(base, 0, star)
+                        string post = str.substring(base, star + 1, str.len(base))
+                        bool fits = str.len(name) >= str.len(pre) + str.len(post)
+                        if fits && str.startsWith(name, pre) && str.endsWith(name, post) {
+                            return true
+                        }
+                    }
+                    k = k + 1
+                }
+            }
+            i = i + 1
+        }
+        return false
+    }
+
+    // computeFpBase — the fingerprint of a target's sources and fields. The hashed
+    // dir is exactly what invokeFly passes as --src-dir: dirname of the target's
+    // source path.
+    public string computeFpBase(const Target t) {
         string kind = "bin"
         if t.isLib() {
             string lib = t.getLib()
@@ -1022,10 +1166,10 @@ public class Builder {
         if t.isBin() {
             this.writePackageModule(t)
         }
-        string computed = this.computeFpFor(t)
+        string base = this.computeFpBase(t)
         string fpFile = this.fpPath(t.getKey())
         if this.force == false {
-            if this.isUpToDate(fpFile, computed) && this.artifactsExist(t) {
+            if this.upToDate(fpFile, base) && this.artifactsExist(t) {
                 io.printLn(str.concat("  up-to-date ", key))
                 return true
             }
@@ -1054,7 +1198,10 @@ public class Builder {
             delete broots
         }
         if ok {
-            this.saveFp(fpFile, computed)
+            // the libraries as the build left them: what the target wrote into a
+            // directory it also reads (headers next to the archives) is then
+            // part of the state the next build compares with, not a change
+            this.saveFp(fpFile, str.concat(base, this.libsSection(t)))
         }
         if ok && t.getCopy().size() > 0 {
             ok = this.copyFiles(t)

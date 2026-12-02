@@ -268,6 +268,51 @@ esac
 echo "  ok    a dependency with no library target stops the build, and says so"
 
 
+# A target is linked again when a library it reads has changed (fly-lang/fly#310):
+# `app` links `greet`, a library target of the same manifest written into
+# @out/lib. Building `greet` alone, then `app`, relinks `app`; it used to report
+# it up to date and keep the old program. With nothing changed, both are up to date.
+R="$(cd "$OUT" && pwd)/relink"
+rm -rf "$R"
+mkdir -p "$R/greet" "$R/app"
+cat > "$R/Manifest.fly" <<'EOF'
+class Manifest : fly.meta.Manifest {
+    string name = "relink"
+    string version = "1.0.0"
+    Target[] targets = {
+        { name = "greet", lib = "static", artifact = "greet", dir = "lib", srcDirs = { "greet" } },
+        { name = "app", dir = "bin", srcDirs = { "app" }, libDirs = { "@out/lib" } }
+    }
+}
+EOF
+cat > "$R/greet/greet.fly" <<'EOF'
+namespace demo.greet
+
+public string hello() {
+    return "version 1"
+}
+EOF
+cat > "$R/app/main.fly" <<'EOF'
+import fly.os.io
+import demo.greet
+
+void main() {
+    io.printLn(greet.hello())
+}
+EOF
+(cd "$R" && "$FLY" build --out-dir out > "$R/build.log" 2>&1) || { echo "  FAIL  fly build of a library and a program that links it"; tail -10 "$R/build.log"; exit 1; }
+rr="$("$R/out/bin/app" 2>&1 || true)"
+[ "$rr" = "version 1" ] || { echo "  FAIL  the program linking a library target printed '$rr'"; exit 1; }
+(cd "$R" && "$FLY" build --out-dir out > "$R/build2.log" 2>&1) || true
+grep -q 'up-to-date greet' "$R/build2.log" && grep -q 'up-to-date app' "$R/build2.log" || { echo "  FAIL  a second build is not up to date:"; cat "$R/build2.log"; exit 1; }
+sed -i.bak 's/version 1/version 2/' "$R/greet/greet.fly"; rm -f "$R/greet/greet.fly.bak"
+(cd "$R" && "$FLY" build --out-dir out --target greet > "$R/build3.log" 2>&1) || { echo "  FAIL  fly build --target greet"; cat "$R/build3.log"; exit 1; }
+(cd "$R" && "$FLY" build --out-dir out --target app > "$R/build4.log" 2>&1) || { echo "  FAIL  fly build --target app"; cat "$R/build4.log"; exit 1; }
+rr="$("$R/out/bin/app" 2>&1 || true)"
+[ "$rr" = "version 2" ] || { echo "  FAIL  a library rebuilt alone: the program printed '$rr' (not relinked)"; cat "$R/build4.log"; exit 1; }
+echo "  ok    a library rebuilt alone relinks the program that reads it (fly-lang/fly#310)"
+
+
 # -- 4. a default output name under --out-dir (fly-lang/fly#281) --------------------
 # With no -o the output is named after the entry: the file's stem alone under
 # --out-dir (never the file's directories, which do not exist there), and the
