@@ -2128,6 +2128,58 @@ public class LLVM {
         lib.call("LLVMRunPassManager", a, changed)
     }
 
+    // runPasses — run the new pass manager's pipeline `passes` ("default<O2>") over
+    // `mod` for the target machine `tm` (fly-lang/fly#313). "" on success, else
+    // LLVM's message; the error is consumed either way.
+    public string runPasses(const pointer mod, const string passes, const pointer tm) {
+        CLang lib = new unique CLang("libLLVM-20.so")
+        pointer opts = 0
+        lib.call("LLVMCreatePassBuilderOptions", new NoArgs(), opts)
+        Ptr4Args a = new Ptr4Args()
+        a.a = mod
+        a.b = cbuf(passes)
+        a.c = tm
+        a.d = opts
+        pointer err = 0
+        lib.call("LLVMRunPasses", a, err)
+        Ptr1Args d = new Ptr1Args()
+        d.a = opts
+        lib.call("LLVMDisposePassBuilderOptions", d)
+        if err == 0 {
+            return ""
+        }
+        // LLVMGetErrorMessage consumes the error; the message is LLVM's to free
+        Ptr1Args e = new Ptr1Args()
+        e.a = err
+        pointer mp = 0
+        lib.call("LLVMGetErrorMessage", e, mp)
+        if mp == 0 {
+            return "unknown error"
+        }
+        byte zero = 0
+        int len = 0
+        byte c = mem.readByte(mp, len)
+        while c != zero {
+            len = len + 1
+            c = mem.readByte(mp, len)
+        }
+        if len == 0 {
+            return "unknown error"
+        }
+        pointer copy = mem.alloc(len)
+        int i = 0
+        byte bt = 0
+        while i < len {
+            bt = mem.readByte(mp, i)
+            mem.writeByte(copy, i, bt)
+            i = i + 1
+        }
+        Ptr1Args dm = new Ptr1Args()
+        dm.a = mp
+        lib.call("LLVMDisposeErrorMessage", dm)
+        return str.fromBytes(copy, len)
+    }
+
     public void disposePassManager(const pointer pm) {
         Ptr1Args a = new Ptr1Args()
         a.a = pm

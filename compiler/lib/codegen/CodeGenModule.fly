@@ -176,10 +176,13 @@ public class CodeGenModule {
     }
 
     // setWeakComdat — attach a COMDAT (selection Any, name = `name`) to a weak
-    // (LinkOnceODR) definition. COFF has no weak definitions: lld-link dedups
-    // ONLY comdat sections, so a bare linkonce_odr is a plain external there
+    // (WeakODR) definition. COFF has no weak definitions: lld-link dedups
+    // ONLY comdat sections, so a bare weak definition is a plain external there
     // and duplicates at link (the Windows stage-1 wall). Legal and harmless on
-    // ELF. Callers pass the symbol name they created the value with (reading it
+    // ELF. WeakODR and not LinkOnceODR: the optimizer drops a linkonce
+    // definition its own module does not use, and other objects call some of
+    // these (init_ctor, the runtime's C entry points) (fly-lang/fly#313).
+    // Callers pass the symbol name they created the value with (reading it
     // back via LLVMGetValueName2 needs a method-frame fromBytes string — the
     // bootstrap double-frees those); a collision-renamed `.N` duplicate thus
     // joins its base symbol's comdat group, which merges it all the same.
@@ -473,7 +476,7 @@ public class CodeGenModule {
 
     // getTestCtxPtr — the thread-local `__fly_test_ctx_ptr` gate that inline
     // `test {}` blocks null-check at run time.
-    // Always emitted as a LinkOnceODR DEFINITION (null initializer) so every
+    // Always emitted as a WeakODR DEFINITION (null initializer) so every
     // object that references it can also stand alone — the linker merges the
     // duplicates (a bare declaration would leave the symbol
     // undefined when a test{} block links without any suite).
@@ -491,7 +494,7 @@ public class CodeGenModule {
         pointer nullP
         llvm.constPointerNull(pty, nullP)
         llvm.setInitializer(g, nullP)
-        llvm.setLinkage(g, 3)
+        llvm.setLinkage(g, 6)
         this.setWeakComdat(g, "__fly_test_ctx_ptr")
         return g
     }
@@ -513,7 +516,7 @@ public class CodeGenModule {
     // ── fail-based suite reporting ─────────────────────────────────────────────
     // The per-case counters are i32 module GLOBALS: a case increments them from
     // inside its test-METHOD function, and the runner main() reads them back, so
-    // they must be shared across functions. LinkOnceODR + comdat so several
+    // they must be shared across functions. WeakODR + comdat so several
     // objects can each define them and the linker merges the duplicates.
 
     // suiteCounter — get-or-create the named i32 counter global (zero-initialised).
@@ -531,7 +534,7 @@ public class CodeGenModule {
         pointer zero
         llvm.constInt(i32, 0, true, zero)
         llvm.setInitializer(g, zero)
-        llvm.setLinkage(g, 3)                    // LinkOnceODR
+        llvm.setLinkage(g, 6)                    // WeakODR
         this.setWeakComdat(g, name)
         return g
     }
@@ -1553,11 +1556,11 @@ public class CodeGenModule {
 
         // A generic-function specialization (e.g. fly.llvm.slotSizeT<int>) can be emitted
         // by MULTIPLE self-host objects (a user program AND fly_std_lib.a). Weak linkage
-        // (LinkOnceODR = 3) merges the duplicates instead of colliding at link time.
+        // (WeakODR = 6) merges the duplicates instead of colliding at link time.
         SemaFunction sfn = fn.asFunction()
         if sfn != null {
             if sfn.getGenericTemplate() != null {
-                llvm.setLinkage(f, 3)
+                llvm.setLinkage(f, 6)
                 this.setWeakComdat(f, this.mangle(fn))
             }
         }
@@ -1669,7 +1672,7 @@ public class CodeGenModule {
     // functions are the runtime's C-ABI boundary: call sites (CodeGenIntrinsics.
     // genRuntime) invoke them as flat `@name(const-params-by-value) -> firstNonConst`.
     // So for each non-empty runtime function ALSO emit an unmangled C-ABI entry that
-    // marshals to the mangled impl. WEAK/LinkOnceODR + COMDAT so it does NOT collide
+    // marshals to the mangled impl. WEAK/WeakODR + COMDAT so it does NOT collide
     // with a C-primitive definition of the same symbol kept in the seed archive on
     // platforms that recompile the runtime over the seed (Linux); where the self-host
     // is the sole provider (Windows), the weak def is simply used.
@@ -1704,7 +1707,7 @@ public class CodeGenModule {
         if wfn == 0 {
             llvm.addFunction(this.module, cname, cty, wfn)
         }
-        llvm.setLinkage(wfn, 3)                     // LinkOnceODR (weak)
+        llvm.setLinkage(wfn, 6)                     // WeakODR (weak)
         this.setWeakComdat(wfn, cname)
 
         pointer entry
@@ -1974,7 +1977,7 @@ public class CodeGenModule {
     }
 
     // nullTrapFnGet — `void @__fly_null_trap(ptr msg)`: print "error 134: <msg>" to
-    // stderr and exit with 134. One per module, LinkOnceODR + COMDAT like
+    // stderr and exit with 134. One per module, WeakODR + COMDAT like
     // `@__fly_itable`, so separately compiled objects share it. It calls the
     // runtime's C-ABI err_print and proc_exit, whose declarations here match the
     // wrappers the runtime module itself emits (emitRuntimeCABIWrapper reuses them).
@@ -1996,7 +1999,7 @@ public class CodeGenModule {
 
     // dropFn — `void @__fly_drop.<ns>.<Class>(ptr err, ptr slot)`: the body of
     // `delete` for the reference at `slot` (CodeGenStmt.emitDeleteBody). One per
-    // class and module, LinkOnceODR + COMDAT like `@__fly_itable`. Registered
+    // class and module, WeakODR + COMDAT like `@__fly_itable`. Registered
     // BEFORE its body is built, so a class owning a field of its own type calls
     // itself instead of expanding forever.
     public pointer dropFn(const SemaClassType cls) {
@@ -2042,7 +2045,7 @@ public class CodeGenModule {
             return fn
         }
         llvm.addFunction(this.module, name, this.destroyFnTy(), fn)
-        llvm.setLinkage(fn, 3)
+        llvm.setLinkage(fn, 6)
         this.setWeakComdat(fn, name)
 
         pointer savedLoc = this.helperEnter()
@@ -2475,7 +2478,7 @@ public class CodeGenModule {
 
     // retainFn — `void @__fly_retain(ptr obj)`: when obj is not null, one more on
     // the strong count of its shared header (16 bytes before it). One per module,
-    // LinkOnceODR + COMDAT. Class-independent: the header is the same for all.
+    // WeakODR + COMDAT. Class-independent: the header is the same for all.
     public pointer retainFn() {
         if this.retainFnV != 0 {
             return this.retainFnV
@@ -2490,7 +2493,7 @@ public class CodeGenModule {
             llvm.addFunction(this.module, name, fty, fn)
         }
         this.retainFnV = fn
-        llvm.setLinkage(fn, 3)
+        llvm.setLinkage(fn, 6)
         this.setWeakComdat(fn, name)
 
         pointer savedLoc = 0
@@ -2761,7 +2764,7 @@ public class CodeGenModule {
         return v
     }
 
-    // helperFn — declare (or find) a module helper: LinkOnceODR + COMDAT, so the
+    // helperFn — declare (or find) a module helper: WeakODR + COMDAT, so the
     // copies emitted by separately compiled objects merge.
     public pointer helperFn(const string name, const pointer fty) {
         LLVM llvm = this.cg.getLLVM()
@@ -2770,7 +2773,7 @@ public class CodeGenModule {
         if fn == 0 {
             llvm.addFunction(this.module, name, fty, fn)
         }
-        llvm.setLinkage(fn, 3)
+        llvm.setLinkage(fn, 6)
         this.setWeakComdat(fn, name)
         return fn
     }
@@ -2838,7 +2841,7 @@ public class CodeGenModule {
         }
         this.dropNames.add(name)
         this.dropFns.add(fn)
-        llvm.setLinkage(fn, 3)
+        llvm.setLinkage(fn, 6)
         this.setWeakComdat(fn, name)
 
         // Built away from the caller's block, then back to it; no subprogram, so
@@ -2898,7 +2901,7 @@ public class CodeGenModule {
         }
         this.nullTrapFn = fn
         this.nullTrapFnTy = fty
-        llvm.setLinkage(fn, 3)
+        llvm.setLinkage(fn, 6)
         this.setWeakComdat(fn, name)
 
         // Built away from the caller's block, then back to it; like `@__fly_itable`
@@ -3076,7 +3079,7 @@ public class CodeGenModule {
     }
 
     // itableLookupFn — `ptr @__fly_itable(ptr vt, i64 id)`, defined once per module
-    // with LinkOnceODR + comdat so every object that dispatches through an
+    // with WeakODR + comdat so every object that dispatches through an
     // interface carries it and the linker keeps one. It scans the (id, itable)
     // pairs that vtable slot 0 points to and returns the matching itable, or null
     // when the class does not implement the interface (Sema rules that out).
@@ -3102,7 +3105,7 @@ public class CodeGenModule {
         }
         this.itableFn = fn
         this.itableFnTy = fty
-        llvm.setLinkage(fn, 3)
+        llvm.setLinkage(fn, 6)
         this.setWeakComdat(fn, name)
 
         // build the body away from the caller's block, then go back to it. The
@@ -3432,12 +3435,10 @@ public class CodeGenModule {
         this.types.setTargetInfo(ti)
     }
 
-    // emitObjectOrAsm — emit `this.module` to `filename` as an object (fileType 1)
-    // or assembly (fileType 0) via an LLVM TargetMachine: register the backend
-    // for the triple's arch, look up the target, build a TargetMachine,
-    // override the module data layout with the machine's exact layout, then emit.
-    // Sets `ok` = true on success.
-    public void emitObjectOrAsm(const TargetInfo ti, const string filename, const int fileType, bool ok) {
+    // targetMachine — an LLVM TargetMachine for `ti`: register the backend for the
+    // triple's arch, look up the target, build the machine and give the module
+    // its exact data layout. 0 when the target is unknown. The caller disposes it.
+    public pointer targetMachine(const TargetInfo ti) {
         LLVM llvm = this.cg.getLLVM()
 
         // Register the backend for the requested arch (dispatch on the triple).
@@ -3451,31 +3452,79 @@ public class CodeGenModule {
         bool tok = false
         llvm.getTargetFromTriple(triple, target, tok)
         if target == 0 {
-            ok = false
-            return
+            return 0
         }
 
         // LLVMCodeGenLevelDefault=2, LLVMRelocPIC=2, LLVMCodeModelDefault=0.
         // A debug build at -O0 uses LLVMCodeGenLevelNone instead (clang -g -O0):
         // the default level reschedules and merges instructions, so a statement's
         // code ends up under line 0 and a breakpoint on it lands on the next line.
+        // -O3 asks the backend for its aggressive level (3) too. A module made
+        // without options (a bare CodeGenModule) is at -O0.
+        int optLevel = 0
+        if this.codeGenOpts != null {
+            optLevel = this.codeGenOpts.getOptLevel()
+        }
         int cgLevel = 2
+        if optLevel >= 3 {
+            cgLevel = 3
+        }
         if this.dbg != null {
-            if this.codeGenOpts.getOptLevel() == 0 {
+            if optLevel == 0 {
                 cgLevel = 0
             }
         }
         pointer tm = 0
         llvm.createTargetMachine(target, triple, "", "", cgLevel, 2, 0, tm)
         if tm == 0 {
-            ok = false
-            return
+            return 0
         }
 
         // Use the machine's exact data layout.
         pointer dl = 0
         llvm.createTargetDataLayout(tm, dl)
         llvm.setModuleDataLayout(this.module, dl)
+        return tm
+    }
+
+    // optimize — at -O1..-O3, run LLVM's optimization pipeline
+    // (`default<O1>`..`default<O3>`) over the module, before it is written in any
+    // form: object, assembly, `--emit-ll` or `--emit-bc` (fly-lang/fly#313). At
+    // -O0 nothing runs. "" on success, else what failed.
+    public string optimize(const TargetInfo ti) {
+        if this.codeGenOpts == null {
+            return ""
+        }
+        int optLevel = this.codeGenOpts.getOptLevel()
+        if optLevel <= 0 {
+            return ""
+        }
+        if optLevel > 3 {
+            optLevel = 3
+        }
+        LLVM llvm = this.cg.getLLVM()
+        pointer tm = this.targetMachine(ti)
+        if tm == 0 {
+            return "no target machine for the target"
+        }
+        string pipeline = str.concat("default<O", str.concat(str.convert(optLevel), ">"))
+        string msg = llvm.runPasses(this.module, pipeline, tm)
+        llvm.disposeTargetMachine(tm)
+        return msg
+    }
+
+    // emitObjectOrAsm — emit `this.module` to `filename` as an object (fileType 1)
+    // or assembly (fileType 0) via an LLVM TargetMachine: register the backend
+    // for the triple's arch, look up the target, build a TargetMachine,
+    // override the module data layout with the machine's exact layout, then emit.
+    // Sets `ok` = true on success.
+    public void emitObjectOrAsm(const TargetInfo ti, const string filename, const int fileType, bool ok) {
+        LLVM llvm = this.cg.getLLVM()
+        pointer tm = this.targetMachine(ti)
+        if tm == 0 {
+            ok = false
+            return
+        }
 
         // Emit. targetMachineEmitToFile returns the raw LLVMBool (true = FAILURE).
         bool emitFail = false

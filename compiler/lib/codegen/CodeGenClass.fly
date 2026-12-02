@@ -285,7 +285,7 @@ public class CodeGenClass {
         LLVM llvm = cg.getLLVM()
         pointer b = cgm.getBuilder()
         pointer fn = fieldInitFn(cgm, cls)
-        llvm.setLinkage(fn, 3)
+        llvm.setLinkage(fn, 6)
         cgm.setWeakComdat(fn, fieldInitName(cls))
 
         pointer entry
@@ -746,7 +746,7 @@ public class CodeGenClass {
         // the entry. Weak, like fieldinit: a generic specialization is emitted by
         // every object that uses it.
         pointer fn = staticInitFn(cgm, cls)
-        llvm.setLinkage(fn, 3)
+        llvm.setLinkage(fn, 6)
         cgm.setWeakComdat(fn, staticInitName(cls))
         pointer entryBB
         llvm.appendBasicBlockInContext(ctx, fn, "entry", entryBB)
@@ -1088,7 +1088,7 @@ public class CodeGenClass {
     // the vtable at slot 0, returning obj. A program
     // constructing a HEADER class (a non-generic std class via its .fly.h stub) CALLS it
     // (genNew), so fly_std_lib.a must DEFINE it — else `undefined symbol <ns>.<Class>.init_ctor`.
-    // LinkOnceODR (weak) so a program that also compiles the class doesn't collide.
+    // WeakODR (weak) so a program that also compiles the class doesn't collide.
     public static void emitInitCtor(const CodeGenModule cgm, const SemaClassType cls) {
         CodeGenLLVM cg = cgm.getCg()
         LLVM llvm = cg.getLLVM()
@@ -1104,7 +1104,7 @@ public class CodeGenClass {
         if fn == 0 {
             llvm.addFunction(cgm.getModule(), icName, fty, fn)
         }
-        llvm.setLinkage(fn, 3)
+        llvm.setLinkage(fn, 6)
         cgm.setWeakComdat(fn, icName)
 
         pointer entry
@@ -1197,7 +1197,7 @@ public class CodeGenClass {
                 llvm.setInitializer(itG, itInit)
                 llvm.setGlobalConstant(itG, true)
                 if cls.getGenericTemplate() != null {
-                    llvm.setLinkage(itG, 3)
+                    llvm.setLinkage(itG, 6)
                     cgm.setWeakComdat(itG, itName)
                 }
                 pointer idVal
@@ -1220,7 +1220,7 @@ public class CodeGenClass {
             llvm.setInitializer(dirG, dirInit)
             llvm.setGlobalConstant(dirG, true)
             if cls.getGenericTemplate() != null {
-                llvm.setLinkage(dirG, 3)
+                llvm.setLinkage(dirG, 6)
                 cgm.setWeakComdat(dirG, dirName)
             }
             slots.set(0, dirG)
@@ -1268,10 +1268,10 @@ public class CodeGenClass {
         llvm.setInitializer(g, init)
         llvm.setGlobalConstant(g, true)
         // A generic-class specialization's vtable is emitted per-object; weak linkage
-        // (LinkOnceODR = 3) merges duplicates across a program + fly_std_lib.a.
+        // (WeakODR = 6) merges duplicates across a program + fly_std_lib.a.
         // The comdat makes the dedup real on COFF too (no weak defs there).
         if cls.getGenericTemplate() != null {
-            llvm.setLinkage(g, 3)
+            llvm.setLinkage(g, 6)
             cgm.setWeakComdat(g, vtableName(cls))
         }
         // the address point: element 3, past the three entries above
@@ -1382,7 +1382,7 @@ public class CodeGenClass {
         llvm.setInitializer(ti, tiInit)
         llvm.setGlobalConstant(ti, true)
         if cls.getGenericTemplate() != null {
-            llvm.setLinkage(ti, 3)
+            llvm.setLinkage(ti, 6)
             cgm.setWeakComdat(ti, tiName)
         }
         return ti
@@ -1464,11 +1464,11 @@ public class CodeGenClass {
 
         // Methods (incl. the constructor) of a GENERIC-CLASS specialization (List<string>,
         // Map<string,int>, …) can be emitted by multiple self-host objects (a program AND
-        // fly_std_lib.a). Weak linkage (LinkOnceODR = 3) merges the duplicates;
+        // fly_std_lib.a). Weak linkage (WeakODR = 6) merges the duplicates;
         // keyed on the class being a specialization. The
         // comdat makes the dedup real on COFF too (no weak defs there).
         if cls.getGenericTemplate() != null {
-            llvm.setLinkage(f, 3)
+            llvm.setLinkage(f, 6)
             cgm.setWeakComdat(f, methodMangle(cgm, cls, m))
         }
 

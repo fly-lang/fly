@@ -9,6 +9,7 @@
 #   1. the stage's fly starts and reports the version Manifest.fly declares;
 #   2. that fly compiles and runs a program with what lies next to it alone:
 #      the std and runtime in lib\, the linker and the mingw sysroot in bin\;
+#      at -O3 the optimization pipeline runs (fly-lang/fly#313);
 #   3. a scratch project built with `fly build` reads its own manifest through
 #      the generated fly.meta.package module (name() and version());
 #   4. with no -o, an output under --out-dir is named by the entry's stem alone,
@@ -81,6 +82,40 @@ if ($c -notmatch 'rc=0') { Write-Host "  FAIL  the stage's fly compiling a progr
 $run = Invoke-Bare "& '$P/hello.exe'"
 if ($run -notmatch '(?m)^hello 0\.25\s*$') { Write-Host "  FAIL  program built by the stage's fly printed: $run"; exit 1 }
 Write-Host "  ok    the stage's fly compiles and runs a program with no options: std, runtime, linker, sysroot of its own"
+
+# -- 2b. -O1..-O3 run LLVM's optimization pipeline (fly-lang/fly#313) ---------------
+# It never ran: -O3 wrote the IR of -O0. A local of a small function is an alloca
+# at -O0 and is gone at -O3 (mem2reg/SROA ran); the program still runs.
+$O = (New-Item -ItemType Directory -Force "$OUT/opt").FullName
+@'
+import fly.os.io
+import fly.str
+
+int twice(const int x) {
+    int y = x * 2
+    return y
+}
+
+void main() {
+    io.printLn(str.concat("twice ", str.convert(twice(21))))
+}
+'@ | Set-Content "$O/main.fly" -Encoding UTF8
+foreach ($lv in '0', '3') {
+    $e = & $FLY --src-dir $O "-O$lv" --emit-ll -o "o$lv.ll" --out-dir $O 2>&1 | Out-String
+    if ($LASTEXITCODE -ne 0) { Write-Host "  FAIL  --emit-ll -O$($lv):"; Write-Host $e; exit 1 }
+}
+$fnRe = '(?s)\ndefine [^\n]*twice[^\n]*\{.*?\n\}'
+$f0 = [regex]::Match((Get-Content "$O/o0.ll" -Raw), $fnRe).Value
+$f3 = [regex]::Match((Get-Content "$O/o3.ll" -Raw), $fnRe).Value
+if ($f0 -notmatch 'alloca') { Write-Host "  FAIL  twice() at -O0 has no alloca:"; Write-Host $f0; exit 1 }
+if ($f3 -eq '' -or $f3 -match 'alloca') {
+    Write-Host "  FAIL  twice() at -O3 is not optimized (the pipeline did not run):"; Write-Host $f3; exit 1
+}
+$b3 = & $FLY --src-dir $O -O3 -o opt3 --out-dir $O 2>&1 | Out-String
+if ($LASTEXITCODE -ne 0) { Write-Host '  FAIL  a program at -O3:'; Write-Host $b3; exit 1 }
+$r3 = & "$O/opt3.exe" 2>&1 | Out-String
+if ($r3.Trim() -ne 'twice 42') { Write-Host "  FAIL  the program at -O3 printed: $($r3.Trim())"; exit 1 }
+Write-Host '  ok    -O3 runs the optimization pipeline (no alloca left in a small function), and the program runs'
 
 # -- 3. a project reads its own manifest (fly.meta.package) -------------------------
 $J = (New-Item -ItemType Directory -Force "$OUT/proj").FullName

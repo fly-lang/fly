@@ -138,7 +138,7 @@ suite CodeGenInheritanceSuite {
                     delete a
                 }
             ")
-            assert.assertTrue(str.contains(ir, "define linkonce_odr void @__fly_destroy...f_t.Dog(ptr"), 51)
+            assert.assertTrue(str.contains(ir, "define weak_odr void @__fly_destroy...f_t.Dog(ptr"), 51)
             assert.assertTrue(str.contains(ir, "@typeinfo...f_t.Dog = constant { ptr, i64 }"), 52)
             // -3 the magic word, -2 the type info, -1 the release entry
             string head = "[ptr inttoptr (i64 3561329519710792774 to ptr), "

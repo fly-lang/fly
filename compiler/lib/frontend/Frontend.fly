@@ -416,6 +416,12 @@ public class Frontend {
             this.outputFile = ""
             return 0
         }
+        // optimize (-O1..-O3) once, before the module is written in any form
+        string optErr = cgm.optimize(ti)
+        if str.isEmpty(optErr) == false {
+            io.printErrLn(str.concat("error: optimization failed: ", optErr))
+            return 1
+        }
         int action = fo.getBackendAction()
         if action == 3 {
             this.trace(str.concat("emitting ", objPath))
