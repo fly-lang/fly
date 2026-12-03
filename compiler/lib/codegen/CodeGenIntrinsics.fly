@@ -3,6 +3,8 @@ namespace fly.compiler.codegen
 import fly.compiler.sema.*
 import fly.compiler.codegen.CodeGenExpr
 import fly.compiler.codegen.CodeGenModule
+import fly.compiler.codegen.CodeGenOwn
+import fly.compiler.codegen.CodeGenClass
 import llvm.api.*
 import fly.data.List
 import fly.str
@@ -209,6 +211,12 @@ public class CodeGenIntrinsics {
         if str.equals(bn, "slotSizeT") {
             SemaExpr sample = args.get(0)
             pointer ety = cge.lowerType(sample.getType())
+            // a struct element lives inline in the buffer (its value is the
+            // address of its storage): the stride is the struct's size
+            SemaClassType ssc = CodeGenOwn.structOf(sample.getType())
+            if ssc != null {
+                ety = CodeGenIntrinsics.structTy(cge, ssc)
+            }
             pointer szv
             llvm.sizeOf(ety, szv)
             pointer i32t2
@@ -224,6 +232,13 @@ public class CodeGenIntrinsics {
             pointer bp = CodeGenIntrinsics.slotAddr(cge, args.get(0), args.get(1))
             SemaExpr ve = args.get(2)
             pointer vv = cge.gen(ve)
+            // a struct is copied member by member into the slot, which then owns
+            // its strings and arrays (fly-lang/fly#330)
+            SemaClassType psc = CodeGenOwn.structOf(ve.getType())
+            if psc != null {
+                CodeGenOwn.copyStruct(cge, psc, bp, vv, false)
+                return
+            }
             pointer cv = CodeGenIntrinsics.cloneIfString(cge, vv, ve.getType())
             llvm.buildStore(b, cv, bp)
             return
@@ -231,6 +246,15 @@ public class CodeGenIntrinsics {
         if str.equals(bn, "slotReadT") {
             pointer bp2 = CodeGenIntrinsics.slotAddr(cge, args.get(0), args.get(1))
             SemaExpr oe = args.get(2)
+            // a struct: the out local's storage gets its own copy of the element,
+            // after what it held is released
+            SemaClassType rsc = CodeGenOwn.structOf(oe.getType())
+            if rsc != null {
+                pointer rdst = cge.gen(oe)
+                CodeGenOwn.releaseFields(cge, rsc, rdst)
+                CodeGenOwn.copyStruct(cge, rsc, rdst, bp2, false)
+                return
+            }
             pointer ety2 = cge.lowerType(oe.getType())
             pointer lv2
             llvm.buildLoad2(b, ety2, bp2, "slrd", lv2)
@@ -285,6 +309,12 @@ public class CodeGenIntrinsics {
             bool owned = false
             if st != null {
                 owned = st.isString()
+            }
+            // a struct element releases its members (fly-lang/fly#330)
+            if CodeGenOwn.structOf(st) != null {
+                pointer bps = CodeGenIntrinsics.slotAddr(cge, args.get(0), args.get(1))
+                CodeGenOwn.releaseAt(cge, bps, st)
+                return
             }
             if owned {
                 pointer bp3 = CodeGenIntrinsics.slotAddr(cge, args.get(0), args.get(1))
@@ -988,6 +1018,14 @@ public class CodeGenIntrinsics {
         pointer mcv
         llvm.buildMemCpy(b, slot, val, szV, mcv)
         return slot
+    }
+
+    // structTy — the LLVM storage type of the struct class `sc`.
+    public static pointer structTy(const CodeGenExpr cge, const SemaClassType sc) {
+        if sc.getLlvmStructType() == 0 {
+            CodeGenClass.declareStruct(cge.getCgm(), sc)
+        }
+        return sc.getLlvmStructType()
     }
 
     // cloneIfString — deep-clone a %string value into a fresh malloc'd buffer so

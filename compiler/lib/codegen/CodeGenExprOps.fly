@@ -183,6 +183,92 @@ public class CodeGenExprOps {
         return true
     }
 
+    // recvTemp — the slot passed for argument `idx` of the call `node` (`count`
+    // explicit arguments) when it is a receiver of a multi-assignment (one of the
+    // last ones the parser appended for `p, q = f(…)`), else 0. The callee writes
+    // its results into fresh zeroed slots, never into the receivers: an argument
+    // may name a receiver too (`p, q = swap(p, q)`: a const struct argument is the
+    // caller's storage), and writing the first result changed it before the second
+    // was read (fly-lang/fly#330). moveToReceivers hands the results over after
+    // the call. A struct slot is a cell holding the address of zeroed storage, as
+    // the out slot of a call (CodeGenCall).
+    public static pointer recvTemp(const CodeGenExpr cge, const SemaCall node, const int idx, const int count) {
+        ASTCall ast = node.getAST()
+        if ast == null {
+            return 0
+        }
+        int mrc = ast.getMultiRecvCount()
+        if mrc <= 0 || idx < count - mrc {
+            return 0
+        }
+        List<SemaExpr> args = node.getArgs()
+        SemaExpr a = args.get(idx)
+        SemaType t = a.getType()
+        if t == null {
+            return 0
+        }
+        LLVM llvm = cge.getLLVM()
+        pointer b = cge.getBuilder()
+        pointer ty = cge.lowerType(t)
+        pointer cell
+        llvm.buildAlloca(b, ty, "recv", cell)
+        pointer zero
+        llvm.constNull(ty, zero)
+        llvm.buildStore(b, zero, cell)
+        SemaClassType sc = CodeGenOwn.structOf(t)
+        if sc != null {
+            pointer sty = CodeGenIntrinsics.structTy(cge, sc)
+            pointer storage
+            llvm.buildAlloca(b, sty, "recvobj", storage)
+            pointer zeroObj
+            llvm.constNull(sty, zeroObj)
+            llvm.buildStore(b, zeroObj, storage)
+            llvm.buildStore(b, storage, cell)
+        }
+        return cell
+    }
+
+    // moveToReceivers — after a multi-assignment call succeeded, move each result
+    // from its slot (recvTemp) into its receiver: what the receiver held is
+    // released as an assignment releases it, then the value is taken as it is
+    // (the slot is not used again).
+    public static void moveToReceivers(const CodeGenExpr cge, const List<pointer> cells,
+            const List<SemaExpr> recvs) {
+        LLVM llvm = cge.getLLVM()
+        pointer b = cge.getBuilder()
+        int i = 0
+        while i < cells.size() {
+            pointer cell = cells.get(i)
+            SemaExpr r = recvs.get(i)
+            SemaType t = r.getType()
+            pointer addr = cge.genAddr(r)
+            SemaClassType sc = CodeGenOwn.structOf(t)
+            if sc != null {
+                pointer src
+                llvm.buildLoad2(b, cge.ptrType(), cell, "recv.src", src)
+                pointer dst = addr
+                SemaKind k = r.getKind()
+                if k == SemaKind.LOCAL_VAR || k == SemaKind.PARAM_VAR {
+                    llvm.buildLoad2(b, cge.ptrType(), addr, "recv.dst", dst)
+                }
+                if CodeGenOwn.fieldsOwn(sc) && r.isStaticStorage() == false {
+                    CodeGenOwn.releaseFields(cge, sc, dst)
+                }
+                CodeGenOwn.copyStruct(cge, sc, dst, src, true)
+            } else {
+                pointer v
+                llvm.buildLoad2(b, cge.lowerType(t), cell, "recv.v", v)
+                if t.isString() || t.isArray() {
+                    if CodeGenOwn.ownedSlot(r) {
+                        CodeGenOwn.releaseAt(cge, addr, t)
+                    }
+                }
+                llvm.buildStore(b, v, addr)
+            }
+            i = i + 1
+        }
+    }
+
     // storeOwned — store `val` (the value of `right`) into the slot at `addr` that
     // owns its value (an element): a string cloned unless it is a temporary
     // nobody else holds, an array retained when it comes from a variable, then

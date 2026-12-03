@@ -247,12 +247,18 @@ public class CodeGenOwn {
 
     // ownedStructTemp — is the struct value of `e` a temporary nobody else holds,
     // so that a copy may take its members instead of duplicating them: the
-    // result of a call (the caller's own `outobj`) or a `new` of a struct.
+    // result of a call (the caller's own `outobj`) or a `new` of a struct, and a
+    // brace literal `{a = s, xs = {1}}`, built in a slot of its own whose strings
+    // and arrays it already owns (a copy that deepened it left them behind,
+    // fly-lang/fly#330). A VALUE of a struct type can only be that literal.
     public static bool ownedStructTemp(const SemaExpr e) {
         if e == null {
             return false
         }
-        return e.getKind() == SemaKind.CALL
+        if e.getKind() == SemaKind.CALL {
+            return true
+        }
+        return e.getKind() == SemaKind.VALUE && CodeGenOwn.structOf(e.getType()) != null
     }
 
     // copyStruct — copy the struct of class `sc` at `src` into `dst`: the bytes,

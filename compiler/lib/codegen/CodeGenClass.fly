@@ -11,6 +11,7 @@ import fly.compiler.codegen.CodeGenDebug
 import fly.compiler.codegen.CodeGenType
 import fly.compiler.codegen.CodeGenTrace
 import fly.compiler.codegen.CodeGenError
+import fly.compiler.codegen.CodeGenArray
 import llvm.api.*
 import fly.data.List
 import fly.str
@@ -265,6 +266,9 @@ public class CodeGenClass {
                 if a.getInitExpr() != null || a.isHeaderInit() {
                     return true
                 }
+                if sizedArrayOf(a.getType()) != null {
+                    return true
+                }
                 SemaClassType sc = inlineStructOf(a.getType())
                 if sc != null {
                     if needsFieldInit(sc) {
@@ -381,9 +385,11 @@ public class CodeGenClass {
             }
             SemaExpr init = null
             SemaClassType sc = null
+            SemaArrayType sized = null
             if run {
                 init = a.getInitExpr()
                 if init == null {
+                    sized = sizedArrayOf(a.getType())
                     sc = inlineStructOf(a.getType())
                     if sc != null {
                         if needsFieldInit(sc) == false {
@@ -392,7 +398,8 @@ public class CodeGenClass {
                     }
                 }
             }
-            if init != null && cge.isTerminated() == false {
+            bool needThis = init != null || sized != null
+            if needThis && cge.isTerminated() == false {
                 if bound == false {
                     if ti != null {
                         savedThis = ti.getLlvmAlloca()
@@ -403,9 +410,17 @@ public class CodeGenClass {
                     }
                     bound = true
                 }
+            }
+            if init != null && cge.isTerminated() == false {
                 // a Sema node: it joins the Sema pool, which deletes it (fly-lang/fly#238)
                 SemaBinary asg = new SemaBinary(null, a, init, a.getType())
                 CodeGenExprOps.assign(cge, asg)
+            } elsif sized != null && cge.isTerminated() == false {
+                // `int[2] a` (no initializer): built like a sized local, its
+                // elements included, when the object is made (fly-lang/fly#330)
+                pointer aaddr
+                llvm.buildStructGEP2(b, structTy, obj, fieldIndex(cls, a.getName()), "init.arr", aaddr)
+                CodeGenArray.storeDefault(cge, aaddr, sized)
             } elsif sc != null && cge.isTerminated() == false {
                 pointer faddr
                 llvm.buildStructGEP2(b, structTy, obj, fieldIndex(cls, a.getName()), "init.fld", faddr)
@@ -422,6 +437,21 @@ public class CodeGenClass {
                 ti.setLlvmAlloca(savedThis)
             }
         }
+    }
+
+    // sizedArrayOf — the array type `t` when it has a size (`int[2]`), else null.
+    public static SemaArrayType sizedArrayOf(const SemaType t) {
+        if t == null {
+            return null
+        }
+        SemaArrayType at = t.asArray()
+        if at == null {
+            return null
+        }
+        if at.getSizeExpr() == null {
+            return null
+        }
+        return at
     }
 
     public static bool listHasName(const List<string> names, const string name) {
@@ -2035,15 +2065,26 @@ public class CodeGenClass {
         }
         List<SemaParam> mParams = fn.getParams()
         List<pointer> argTemps = new List<pointer>()
+        List<pointer> recvCells = new List<pointer>()
+        List<SemaExpr> recvExprs = new List<SemaExpr>()
         int i = 0
         while i < realCount {
             SemaExpr a = args.get(i)
 
+            // a receiver of a multi-assignment gets its result after the call,
+            // from a fresh slot (fly-lang/fly#330)
+            bool passedDirect = false
+            pointer rcell = CodeGenExprOps.recvTemp(cge, node, i, realCount)
+            if rcell != 0 {
+                argAddrs.add(rcell)
+                recvCells.add(rcell)
+                recvExprs.add(a)
+                passedDirect = true
+            }
             // writable (non-const) param + variable arg → pass the original
             // storage address (out-params); otherwise copy + numeric coercion
             // to the param's type (audit V4 — mirrors CodeGenCall)
-            bool passedDirect = false
-            if i < mParams.size() {
+            if passedDirect == false && i < mParams.size() {
                 SemaParam mp = mParams.get(i)
                 if mp.isConstant() == false {
                     if a.isVarExpr() {
@@ -2106,6 +2147,12 @@ public class CodeGenClass {
             if ot2 != null {
                 oc2 = ot2.asClass()
             }
+            if oc2 == null {
+                // zeroed: a callee that fails leaves it untouched (mirrors CodeGenCall)
+                pointer zeroOut2
+                llvm.constNull(oty, zeroOut2)
+                llvm.buildStore(b, zeroOut2, outPtr)
+            }
             if oc2 != null {
                 pointer sty2 = oc2.getLlvmStructType()
                 if sty2 != 0 {
@@ -2115,6 +2162,11 @@ public class CodeGenClass {
                     pointer target2
                     if oc2.getClassKind() == SemaClassKind.STRUCT {
                         llvm.buildAlloca(b, sty2, "outobj", target2)
+                        // zeroed: the callee's return local lives here (NRVO) and
+                        // copying into it releases what it held (fly-lang/fly#330)
+                        pointer zeroObj2
+                        llvm.constNull(sty2, zeroObj2)
+                        llvm.buildStore(b, zeroObj2, target2)
                     } else {
                         llvm.constPointerNull(cge.ptrType(), target2)
                     }
@@ -2130,6 +2182,9 @@ public class CodeGenClass {
         cg.buildCallN(b, fnTy, fnPtr, argAddrs, "", cv)
         CodeGenExprOps.freeArgTemps(cge, argTemps)
         CodeGenError.propagate(cge)
+        CodeGenExprOps.moveToReceivers(cge, recvCells, recvExprs)
+        delete recvCells
+        delete recvExprs
         if hasOut {
             pointer oty2 = cge.lowerType(outVar.getType())
             pointer loaded

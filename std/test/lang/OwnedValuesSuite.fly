@@ -1,4 +1,6 @@
 import fly.assert
+import fly.data.List
+import fly.data.Map
 
 // ─────────────────────────────────────────────────────────────────────────────
 // OwnedValuesSuite — a container owns its values (fly-lang/fly#324).
@@ -16,7 +18,9 @@ import fly.assert
 // under ci/leak_probes.
 //
 // Assert codes: 1xx fields, 2xx elements, 3xx struct members, 4xx arrays
-// shared between owners, 5xx objects in fields.
+// shared between owners, 5xx objects in fields, 6xx struct results of methods,
+// 7xx struct elements of fly.data containers, 8xx multiple assignment, 9xx
+// sized array fields (fly-lang/fly#330).
 // ─────────────────────────────────────────────────────────────────────────────
 
 struct OwnTag {
@@ -40,6 +44,54 @@ OwnTag makeOwnTag(const string s) {
     t.name = s + "!"
     t.codes = {1, 2, 3}
     return t
+}
+
+class OwnHolder {
+    OwnTag tag
+
+    public OwnTag get() {
+        return this.tag
+    }
+}
+
+class OwnGen<T> {
+    T v
+
+    public T get() {
+        return this.v
+    }
+}
+
+OwnTag, OwnTag swapOwnTags(const OwnTag a, const OwnTag b) {
+    return b, a
+}
+
+class OwnCell {
+    int id
+
+    public OwnCell() {
+        this.id = 7
+    }
+}
+
+struct OwnSized {
+    int[2] a
+    OwnTag[2] tags
+    string[3] names
+}
+
+class OwnSizedBox {
+    int[3] xs
+    OwnSized inner
+    OwnCell[2] cells
+    int[2][3] grid
+
+    -OwnSizedBox() {
+        OwnCell c0 = this.cells[0]
+        OwnCell c1 = this.cells[1]
+        delete c0
+        delete c1
+    }
 }
 
 suite OwnedValuesSuite {
@@ -185,6 +237,121 @@ suite OwnedValuesSuite {
             delete a
             assert.assertStr(b.name, "b!", 501)
             delete b
+        }
+    }
+
+    void methodResultTest() {
+        case "a method returns a copy of a struct field": {
+            OwnHolder h = new OwnHolder()
+            h.tag = makeOwnTag("m")
+            OwnTag t = h.get()
+            t.name = "other"
+            assert.assertStr(h.tag.name, "m!", 601)
+            assert.assertStr(t.name, "other", 602)
+            int i = 0
+            while i < 3 {
+                t = h.get()
+                i = i + 1
+            }
+            assert.assertStr(t.name, "m!", 603)
+            delete h
+            assert.assertEqI(t.codes[1], 2, 604)
+        }
+        case "a generic method returns a copy of a struct field": {
+            OwnGen<OwnTag> g = new OwnGen<OwnTag>()
+            g.v = makeOwnTag("g")
+            OwnTag t = g.get()
+            delete g
+            assert.assertStr(t.name, "g!", 605)
+        }
+    }
+
+    void containerTest() {
+        case "a List keeps its own copy of a struct": {
+            List<OwnTag> l = new List<OwnTag>()
+            OwnTag s = makeOwnTag("l")
+            l.add(s)
+            s.name = "changed"
+            OwnTag got = l.get(0)
+            assert.assertStr(got.name, "l!", 701)
+            got.name = "mut"
+            OwnTag again = l.get(0)
+            assert.assertStr(again.name, "l!", 702)
+            l.set(0, s)
+            OwnTag set = l.get(0)
+            assert.assertStr(set.name, "changed", 703)
+            l.remove(0)
+            assert.assertEqI((int)l.size(), 0, 704)
+            l.add(s)
+            delete l
+            assert.assertStr(s.name, "changed", 705)
+            assert.assertEqI(s.codes[0], 1, 706)
+        }
+        case "a Map keeps its own copy of a struct": {
+            Map<int, OwnTag> m = new Map<int, OwnTag>()
+            OwnTag s = makeOwnTag("k")
+            m.put(1, s)
+            s.name = "again"
+            OwnTag got = m.get(1)
+            assert.assertStr(got.name, "k!", 707)
+            m.put(1, s)
+            OwnTag put = m.get(1)
+            assert.assertStr(put.name, "again", 708)
+            delete m
+            assert.assertStr(s.name, "again", 709)
+        }
+    }
+
+    void multiAssignTest() {
+        case "swapping two structs through a function": {
+            OwnTag p = makeOwnTag("p")
+            OwnTag q = makeOwnTag("q")
+            p, q = swapOwnTags(p, q)
+            assert.assertStr(p.name, "q!", 801)
+            assert.assertStr(q.name, "p!", 802)
+            p, q = swapOwnTags(p, q)
+            assert.assertStr(p.name, "p!", 803)
+            assert.assertStr(q.name, "q!", 804)
+        }
+    }
+
+    void sizedFieldTest() {
+        case "a sized array field of a struct is built": {
+            OwnSized w
+            w.a[1] = 3
+            w.tags[1].name = "t1"
+            w.names[2] = "n2"
+            assert.assertEqI(w.a[1], 3, 901)
+            assert.assertStr(w.tags[1].name, "t1", 902)
+            assert.assertStr(w.names[2], "n2", 903)
+            assert.assertEqI(w.a[0], 0, 904)
+            int n = 0
+            for each in w.names {
+                n = n + 1
+            }
+            assert.assertEqI(n, 3, 905)
+        }
+        case "a literal gives one sized field, the others are built": {
+            OwnSized w = {a = {9, 8}}
+            assert.assertEqI(w.a[0], 9, 906)
+            w.names[0] = "x"
+            assert.assertStr(w.names[0], "x", 907)
+        }
+        case "sized array fields of a class, with objects and rows": {
+            OwnSizedBox k = new OwnSizedBox()
+            k.xs[2] = 5
+            k.inner.a[0] = 6
+            k.grid[1][2] = 12
+            assert.assertEqI(k.xs[2], 5, 908)
+            assert.assertEqI(k.inner.a[0], 6, 909)
+            assert.assertEqI(k.cells[1].id, 7, 910)
+            assert.assertEqI(k.grid[1][2], 12, 911)
+            delete k
+        }
+        case "elements of a sized struct array build their sized fields": {
+            OwnSized[2] ws
+            ws[1].a[1] = 11
+            assert.assertEqI(ws[1].a[1], 11, 912)
         }
     }
 }

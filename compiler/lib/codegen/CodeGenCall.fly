@@ -90,15 +90,26 @@ public class CodeGenCall {
         // slot. Non-integer or exactly-matching args are stored as-is.
         List<SemaParam> calleeParams = fn.getParams()
         List<pointer> argTemps = new List<pointer>()
+        List<pointer> recvCells = new List<pointer>()
+        List<SemaExpr> recvExprs = new List<SemaExpr>()
         int i = 0
         while i < realCount {
             SemaExpr a = args.get(i)
 
+            // A receiver of a multi-assignment gets its result after the call,
+            // from a fresh slot (fly-lang/fly#330).
+            bool passedDirect = false
+            pointer rcell = CodeGenExprOps.recvTemp(cge, node, i, realCount)
+            if rcell != 0 {
+                argAddrs.add(rcell)
+                recvCells.add(rcell)
+                recvExprs.add(a)
+                passedDirect = true
+            }
             // Writable (non-const) param + variable arg: pass the ORIGINAL
             // storage address, so callee writes reach the caller's variable —
             // multi-out functions like math.divmod(q, r) depend on it (audit V4).
-            bool passedDirect = false
-            if i < calleeParams.size() {
+            if passedDirect == false && i < calleeParams.size() {
                 SemaParam cp = calleeParams.get(i)
                 if cp.isConstant() == false {
                     if a.isVarExpr() {
@@ -230,6 +241,9 @@ public class CodeGenCall {
         cg.buildCallN(b, fnTy, fnVal, argAddrs, "", callV)
         CodeGenExprOps.freeArgTemps(cge, argTemps)
         CodeGenError.propagate(cge)
+        CodeGenExprOps.moveToReceivers(cge, recvCells, recvExprs)
+        delete recvCells
+        delete recvExprs
 
         // the call's rvalue is the out slot reloaded (void calls produce nothing).
         if hasOut {
