@@ -15,7 +15,10 @@
 #   4. with no -o, an output under --out-dir is named by the entry's stem alone,
 #      or by the source directory when several suites share one executable;
 #   5. a source file under a path longer than 260 characters is compiled, and a
-#      source directory that cannot be read stops the build with its path.
+#      source directory that cannot be read stops the build with its path;
+#   7. the command line is strict: an unknown option, a missing or invalid value
+#      and an argument too many are errors, in every subcommand too, and
+#      --target-cpu / --mcmodel reach LLVM.
 # Run from stage2.ps1 (STAGE=2 by default). Exit 0 = all checks passed.
 # -----------------------------------------------------------------------------
 $ErrorActionPreference = 'Stop'
@@ -490,6 +493,113 @@ if ($uo -notmatch 'rc=0' -or $uo -notmatch 'Hello, world!') {
 }
 Write-Host '  ok    a toolchain and a project under paths with spaces and non-ASCII letters: init, build, run, -o'
 Remove-Item $TC, $U -Recurse -Force -ErrorAction SilentlyContinue
+
+# -- 7. the command line is strict (fly-lang/fly#346) --------------------------------
+# An unknown option, a missing or invalid value, an argument too many and an
+# option combination that cannot do what it says are errors (exit 1, never 0
+# and never a crash), in the subcommands too. They used to be ignored: -O4 was
+# -O3, `fly build --relase` built the debug profile, `--suite --no-output`
+# exited 0 without running a suite.
+$C = (New-Item -ItemType Directory -Force "$OUT/cli").FullName
+@'
+import fly.os.io
+
+void main() {
+    io.printLn("cli")
+}
+'@ | Set-Content "$C/main.fly" -Encoding UTF8
+@'
+import fly.meta.*
+
+class Manifest : fly.meta.Manifest {
+    string name = "cli"
+    string version = "1.0.0"
+    Target[] targets = { new Target("cli", "main.fly", "") }
+}
+'@ | Set-Content "$C/Manifest.fly" -Encoding UTF8
+# Expect-CliError ARGS TEXT - fly ARGS, run in $C, exits 1 and prints TEXT.
+function Expect-CliError([string[]]$FlyArgs, [string]$Text) {
+    Push-Location $C
+    try {
+        $o = & $FLY @FlyArgs 2>&1 | Out-String
+        $rc = $LASTEXITCODE
+    } finally { Pop-Location }
+    if ($rc -ne 1 -or -not $o.Contains($Text)) {
+        Write-Host "  FAIL  fly $($FlyArgs -join ' '): want exit 1 and '$Text', got exit $($rc):"; Write-Host $o; exit 1
+    }
+}
+$cliErrors = @(
+    @(@('-O4', '--no-output'), "invalid value '4' for -O (expected 0, 1, 2 or 3)"),
+    @(@('-Ox', '--no-output'), "invalid value 'x' for -O"),
+    @(@('-O', '--emit-ll', '-o', 'x.ll'), "invalid value '--emit-ll' for -O"),
+    @(@('-O99999999999', '--no-output'), "invalid value '99999999999' for -O"),
+    @(@('-j', 'abc', '--no-output'), "invalid value 'abc' for -j (expected a number)"),
+    @(@('-j', '99999999999', '--no-output'), "invalid value '99999999999' for -j"),
+    @(@('--emit-ll', '--emit-bc'), 'cannot specify both --emit-ll and --emit-bc'),
+    @(@('-S', '--emit-ll'), 'cannot specify both --emit-as and --emit-ll'),
+    @(@('--suite', '--no-output'), 'cannot specify --suite with --no-output'),
+    @(@('--suite', '-c'), 'cannot specify --suite with'),
+    @(@('--suite', '--emit-ll'), 'cannot specify --suite with'),
+    @(@('--suite', '--lib-dyn'), 'cannot specify --suite with'),
+    @(@('--suite='), "option '--suite=' requires a value"),
+    @(@('--test='), "option '--test=' requires a value"),
+    @(@('--target='), "option '--target' requires a value"),
+    @(@('--version', 'extra'), "'--version' takes no other argument"),
+    @(@('version', 'extra'), "'version' takes no other argument"),
+    @(@('-L', 'nothere', '--no-output'), "-L: no directory 'nothere'"),
+    @(@('--src-dir', 'nothere', '--no-output'), "--src-dir: no directory 'nothere'"),
+    @(@('-v', 'build'), "'build' is a subcommand: it comes first"),
+    @(@('--mcmodel', 'banana', '-c'), "invalid --mcmodel 'banana'"),
+    @(@('--mcmodel', 'tiny', '-c'), '--mcmodel tiny is not supported for target'),
+    @(@('build', '--relase'), "unknown option '--relase' for fly build"),
+    @(@('build', '--profile'), "option '--profile' requires a value"),
+    @(@('build', '--target'), "option '--target' requires a value"),
+    @(@('build', '--release', '--profile', 'debug'), 'cannot specify both --release and --profile'),
+    @(@('build', '--profile', 'a', '--profile', 'b'), "option '--profile' given twice"),
+    @(@('build', '--target', 'nope'), "no target named 'nope' in the manifest"),
+    @(@('build', 'extra'), "unexpected argument 'extra'"),
+    @(@('test', '--bogus'), "unknown option '--bogus' for fly test"),
+    @(@('clean', '--bogus'), "unknown option '--bogus' for fly clean"),
+    @(@('run', 'a', 'b'), "unexpected argument 'a'"),
+    @(@('fmt', '--bogus', 'main.fly'), "unknown option '--bogus' for fly fmt"),
+    @(@('init', '--name'), "option '--name' requires a value")
+)
+foreach ($ce in $cliErrors) { Expect-CliError $ce[0] $ce[1] }
+Write-Host "  ok    $($cliErrors.Count) unknown options, invalid values and extra arguments are errors (exit 1)"
+Push-Location $C
+try {
+    $h = & $FLY build --help 2>&1 | Out-String
+    $hrc = $LASTEXITCODE
+    $ok = & $FLY -O 2 -j 4 --no-output 2>&1 | Out-String
+    $okrc = $LASTEXITCODE
+} finally { Pop-Location }
+if ($hrc -ne 0 -or -not $h.Contains('usage: fly build [--release | --profile <name>]')) {
+    Write-Host "  FAIL  fly build --help (exit $hrc):"; Write-Host $h; exit 1
+}
+if ($okrc -ne 0) { Write-Host "  FAIL  fly -O 2 -j 4 --no-output (exit $okrc):"; Write-Host $ok; exit 1 }
+Write-Host '  ok    fly build --help prints its options; -O 2 -j 4 are taken'
+# --target-cpu and --mcmodel reach LLVM's target machine: an unknown CPU is
+# reported by LLVM, a known one is not; the large code model calls through a
+# 64-bit address (movabs), the default one does not.
+Push-Location $C
+try {
+    $cpuBad = & $FLY --target-cpu banana -S -o bad.s 2>&1 | Out-String
+    $cpuOk = & $FLY --target-cpu x86-64-v3 -S -o v3.s 2>&1 | Out-String
+    $cpuOkRc = $LASTEXITCODE
+    $null = & $FLY -S -o small.s 2>&1
+    $cm = & $FLY --mcmodel large -S -o large.s 2>&1 | Out-String
+    $cmRc = $LASTEXITCODE
+} finally { Pop-Location }
+if (-not $cpuBad.Contains("'banana' is not a recognized processor")) {
+    Write-Host '  FAIL  --target-cpu banana did not reach LLVM:'; Write-Host $cpuBad; exit 1
+}
+if ($cpuOkRc -ne 0 -or $cpuOk.Contains('not a recognized processor')) {
+    Write-Host "  FAIL  --target-cpu x86-64-v3 (exit $cpuOkRc):"; Write-Host $cpuOk; exit 1
+}
+if ($cmRc -ne 0 -or -not (Get-Content "$C/large.s" -Raw).Contains('movabs') -or (Get-Content "$C/small.s" -Raw).Contains('movabs')) {
+    Write-Host "  FAIL  --mcmodel large does not change the code (exit $cmRc):"; Write-Host $cm; exit 1
+}
+Write-Host '  ok    --target-cpu and --mcmodel reach the target machine'
 
 Write-Host 'test_fly_build: all checks passed'
 exit 0

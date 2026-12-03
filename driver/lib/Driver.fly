@@ -134,6 +134,13 @@ public class Driver {
     // --keep-object: a linked build leaves its object (<output>.o) next to the
     // output instead of deleting it (the stage 3 fixpoint compares objects).
     bool keepObject
+    // The arguments of a subcommand, read by parsePackageArgs: the value options
+    // given (names and values, two ";"-lists in step), the flags given, the
+    // positional arguments.
+    string pkgNames
+    string pkgValues
+    string pkgFlags
+    string pkgPos
 
     public Driver() {
         this.discStem = ""
@@ -141,6 +148,10 @@ public class Driver {
         this.discPending = ";"
         this.discFailed = false
         this.keepObject = false
+        this.pkgNames = ";"
+        this.pkgValues = ";"
+        this.pkgFlags = ";"
+        this.pkgPos = ";"
     }
 
     // walkFailed — did the last collectFlySources leave something unread?
@@ -173,6 +184,7 @@ public class Driver {
         // IR, without a word. `-c` likewise used to mean "emit an object" (a FORMAT)
         // rather than "stop before linking" (a STAGE).
         int emitFormat = 1              // 0=.ll 1=.o 2=.s
+        string formatFlag = ""          // the format option given ("" = none): a second one is an error
         bool compileOnly = false        // -c: emit the artifact, stop before linking
         bool isStatic = false
         bool isShared = false           // --lib-dyn: dynamic library (also sets PIC)
@@ -245,6 +257,9 @@ public class Driver {
                 // `=`-form: the Builder (invokeFly) emits --target=<triple> as a
                 // single argv token — accept it like --suite=/--test= below.
                 targetTriple = this.eqValue(a)
+                if str.isEmpty(targetTriple) {
+                    return this.missingValue("--target")
+                }
             } elsif str.equals(a, "--target-cpu") {
                 i = i + 1
                 if i < n {
@@ -255,12 +270,21 @@ public class Driver {
             } elsif str.equals(a, "-c") {
                 // STAGE, not format: emit the artifact and stop before the link.
                 compileOnly = true
-            } elsif str.equals(a, "-S") || str.equals(a, "--emit-as") {
-                emitFormat = 2
-            } elsif str.equals(a, "--emit-ll") {
-                emitFormat = 0
-            } elsif str.equals(a, "--emit-bc") {
-                emitFormat = 4
+            } elsif str.equals(a, "-S") || str.equals(a, "--emit-as") || str.equals(a, "--emit-ll")
+                    || str.equals(a, "--emit-bc") {
+                // One FORMAT per build: a second, different one is an error (the
+                // last one used to win without a word).
+                string fmtName = a
+                if str.equals(a, "-S") {
+                    fmtName = "--emit-as"
+                }
+                if str.isEmpty(formatFlag) == false && str.equals(formatFlag, fmtName) == false {
+                    io.printErrLn(str.concat(str.concat(str.concat("error: cannot specify both ", formatFlag), " and "),
+                            fmtName))
+                    return 1
+                }
+                formatFlag = fmtName
+                emitFormat = this.formatOf(fmtName)
             } elsif str.equals(a, "--mcmodel") {
                 i = i + 1
                 if i < n {
@@ -277,10 +301,12 @@ public class Driver {
                 }
             } elsif str.equals(a, "--jobs") || str.equals(a, "-j") {
                 i = i + 1
-                if i < n {
-                    jobs = this.parseUInt(this.argAt(args, i), 0)
-                } else {
+                if i >= n {
                     return this.missingValue(a)
+                }
+                jobs = this.parseUInt(this.argAt(args, i), 0 - 1)
+                if jobs < 0 {
+                    return this.invalidValue(a, this.argAt(args, i), "a number")
                 }
             } elsif str.equals(a, "--stats-file") {
                 i = i + 1
@@ -323,6 +349,9 @@ public class Driver {
                 // A single --src-dir therefore behaves exactly as before.
                 // distinct temp: `x = concat(x, …)` self-aliases (documented
                 // string gotcha)
+                if path.isDir(this.argAt(args, i)) == false {
+                    return this.noSuchDir(a, this.argAt(args, i))
+                }
                 sdNew = str.concat(srcDirs, str.concat(this.argAt(args, i), ";"))
                 srcDirs = sdNew
             } elsif str.equals(a, "--entry") {
@@ -382,14 +411,20 @@ public class Driver {
                 showTimers = true
             } elsif str.startsWith(a, "-O") {
                 // -O<n> (attached) or "-O <n>" (separate).
+                // Only 0..3: anything else is an error (it used to be clamped
+                // to 3, or read as 0, or to overflow the parser).
                 string lvl = str.substring(a, 2, str.len(a))
                 if str.isEmpty(lvl) {
                     i = i + 1
-                    if i < n {
-                        lvl = this.argAt(args, i)
+                    if i >= n {
+                        return this.missingValue(a)
                     }
+                    lvl = this.argAt(args, i)
                 }
-                optLevel = this.parseUInt(lvl, 0)
+                optLevel = this.optLevelOf(lvl)
+                if optLevel < 0 {
+                    return this.invalidValue("-O", lvl, "0, 1, 2 or 3")
+                }
             } elsif str.equals(a, "--runtime-lib-dir") {
                 i = i + 1
                 if i < n {
@@ -413,6 +448,9 @@ public class Driver {
                 }
             } elsif str.equals(a, "-L") {
                 i = i + 1
+                if i < n && path.isDir(this.argAt(args, i)) == false {
+                    return this.noSuchDir(a, this.argAt(args, i))
+                }
                 if i < n {
                     // -L may be given MORE THAN ONCE: every directory resolves
                     // imports and has its archives linked (fly-lang/fly#287 — the
@@ -435,6 +473,9 @@ public class Driver {
             } elsif str.startsWith(a, "--link-lib=") {
                 // `=`-form emitted by the Builder — same handling as the two-arg
                 // spelling above (distinct temp: self-alias gotcha).
+                if str.isEmpty(this.eqValue(a)) {
+                    return this.missingValue("--link-lib")
+                }
                 llNew = str.concat(linkLibs, str.concat(str.concat("-l", this.eqValue(a)), ";"))
                 linkLibs = llNew
             } elsif str.equals(a, "--rpath") {
@@ -446,6 +487,9 @@ public class Driver {
                     return this.missingValue(a)
                 }
             } elsif str.startsWith(a, "--rpath=") {
+                if str.isEmpty(this.eqValue(a)) {
+                    return this.missingValue("--rpath")
+                }
                 string rpEq = str.concat(rpaths, str.concat(this.eqValue(a), ";"))
                 rpaths = rpEq
             } elsif str.equals(a, "--lib-dyn") || str.equals(a, "--lib-dynamic") {
@@ -468,6 +512,9 @@ public class Driver {
             } elsif str.startsWith(a, "--test=") {
                 testMode = true
                 testFilter = this.eqValue(a)
+                if str.isEmpty(testFilter) {
+                    return this.missingValue("--test=")
+                }
             } elsif str.equals(a, "--suite") {
                 testMode = true
                 suiteRun = true
@@ -475,6 +522,9 @@ public class Driver {
                 testMode = true
                 suiteRun = true
                 suiteName = this.eqValue(a)
+                if str.isEmpty(suiteName) {
+                    return this.missingValue("--suite=")
+                }
             } elsif str.equals(a, "-v") || str.equals(a, "--verbose") {
                 verbose = true
             } elsif str.equals(a, "-w") || str.equals(a, "--no-warning") {
@@ -491,9 +541,15 @@ public class Driver {
                 }
                 offWarnings = str.concat(offWarnings, str.concat(offName, ";"))
             } elsif str.equals(a, "--help") || str.equals(a, "-help") {
+                if n != 2 {
+                    return this.aloneError(a)
+                }
                 this.printUsage()
                 return 0
             } elsif str.equals(a, "--version") || str.equals(a, "-version") {
+                if n != 2 {
+                    return this.aloneError(a)
+                }
                 this.printVersion()
                 return 0
             } elsif str.startsWith(a, "-") {
@@ -505,6 +561,9 @@ public class Driver {
             } else {
                 // `fly version` is an alias of `fly --version` (same output).
                 if str.equals(a, "version") {
+                    if n != 2 {
+                        return this.aloneError(a)
+                    }
                     this.printVersion()
                     return 0
                 }
@@ -539,6 +598,13 @@ public class Driver {
                     firstIsPkg = true
                 }
                 if firstIsPkg {
+                    // A subcommand is the first argument: an option before it
+                    // (`fly -v build`) used to be taken as the command.
+                    if i != 1 {
+                        io.printErrLn(str.concat(str.concat(str.concat(str.concat("error: '", a),
+                                "' is a subcommand: it comes first (fly "), a), " [options])"))
+                        return 1
+                    }
                     return this.runPackage(args)
                 }
                 // No positional inputs exist: fly compiles a source DIRECTORY
@@ -565,6 +631,11 @@ public class Driver {
             return 1
         }
         bool linkStep = this.linkStepFor(compileOnly, noOutput, emitFormat)
+        int suiteErr = this.suiteError(suiteRun, linkStep, createLibrary || isShared)
+        if suiteErr != 0 {
+            io.printErrLn(this.axisErrorText(suiteErr))
+            return 1
+        }
 
         // ── Input discovery (directory mode) ──────────────────────────────────
         // The inputs are discovered from the source root (--src-dir, default cwd):
@@ -673,6 +744,13 @@ public class Driver {
             } else {
                 effTriple = "x86_64-unknown-linux-gnu"
             }
+        }
+        // --mcmodel: a name LLVM knows, and a model the target's backend builds
+        // (LLVM stops the process on one it does not support).
+        string cmErr = codeModelError(codeModel, effTriple)
+        if str.isEmpty(cmErr) == false {
+            io.printErrLn(str.concat("error: ", cmErr))
+            return 1
         }
 
         // Build the CompilerInstance: bundle the Frontend/CodeGen/Target options +
@@ -1460,10 +1538,11 @@ public class Driver {
         return 1
     }
 
-    // parseUInt — parse a non-negative decimal string; non-digits/empty → dflt.
+    // parseUInt — parse a non-negative decimal string; non-digits, empty or a
+    // number past 9 digits (it would overflow an int) → dflt.
     public int parseUInt(const string s, const int dflt) {
         int len = str.len(s)
-        if len == 0 {
+        if len == 0 || len > 9 {
             return dflt
         }
         int acc = 0
@@ -1478,6 +1557,48 @@ public class Driver {
             i = i + 1
         }
         return acc
+    }
+
+    // optLevelOf — the level of `-O<lvl>`: 0..3, -1 for anything else.
+    public int optLevelOf(const string lvl) {
+        if str.len(lvl) != 1 {
+            return 0 - 1
+        }
+        int v = this.parseUInt(lvl, 0 - 1)
+        if v > 3 {
+            return 0 - 1
+        }
+        return v
+    }
+
+    // formatOf — the emitFormat of a format option (0=.ll 2=.s 4=.bc).
+    public int formatOf(const string opt) {
+        if str.equals(opt, "--emit-ll") {
+            return 0
+        }
+        if str.equals(opt, "--emit-bc") {
+            return 4
+        }
+        return 2
+    }
+
+    // invalidValue — report a value an option does not take; returns 1.
+    public int invalidValue(const string opt, const string value, const string expected) {
+        io.printErrLn(str.concat(str.concat(str.concat(str.concat(str.concat("error: invalid value '", value),
+                "' for "), opt), " (expected "), str.concat(expected, ")")))
+        return 1
+    }
+
+    // noSuchDir — report a directory option naming no directory; returns 1.
+    public int noSuchDir(const string opt, const string dir) {
+        io.printErrLn(str.concat(str.concat(str.concat(str.concat("error: ", opt), ": no directory '"), dir), "'"))
+        return 1
+    }
+
+    // aloneError — --help/--version (and `fly version`) take no other argument.
+    public int aloneError(const string opt) {
+        io.printErrLn(str.concat(str.concat("error: '", opt), "' takes no other argument"))
+        return 1
     }
 
     // ── The three-axis option rules ──────────────────────────────────────────────
@@ -1525,6 +1646,18 @@ public class Driver {
         return 0
     }
 
+    // suiteError — 0 unless --suite is given with a build that runs nothing:
+    //   7 --suite with --no-output, -c, --emit-*, --lib or --lib-dyn
+    // (6, --entry with --test, is no longer a conflict)
+    // --suite builds the suite AND runs it; such a build used to stop before
+    // the run and exit 0, so a failing suite looked green.
+    public int suiteError(const bool suiteRun, const bool linkStep, const bool wantsLibrary) {
+        if suiteRun && (linkStep == false || wantsLibrary) {
+            return 7
+        }
+        return 0
+    }
+
     public string axisErrorText(const int code) {
         if code == 1 {
             return "error: cannot specify both --lib and --lib-dyn"
@@ -1540,6 +1673,10 @@ public class Driver {
         }
         if code == 5 {
             return "error: cannot specify --entry with --lib/--lib-dyn"
+        }
+        if code == 7 {
+            return str.concat("error: cannot specify --suite with --no-output, -c, --emit-ll/--emit-bc/--emit-as ",
+                    "or --lib/--lib-dyn (the suite would not run)")
         }
         return ""
     }
@@ -1590,10 +1727,11 @@ public class Driver {
         io.printErrLn("  -static / -pie       link mode flags (ELF/Linux targets; ignored by the Windows linker)")
         io.printErrLn("  -O<n>                optimisation level 0..3")
         io.printErrLn("  -j, --jobs <n>       LLVM parallelism (0 = auto)")
-        io.printErrLn("  --mcmodel <m>        memory code model")
+        io.printErrLn("  --mcmodel <m>        code model: tiny, small, kernel, medium, large (default: the target's)")
         io.printErrLn("  --mthread-model <m>  thread model posix|single (validated only; not applied by the backend)")
         io.printErrLn("  --target <triple>    target triple (default: the host; Windows → x86_64-w64-windows-gnu)")
-        io.printErrLn("  --target-cpu <cpu>   target CPU (default: generic)")
+        io.printErrLn("  --target-cpu <cpu>   target CPU, e.g. x86-64-v3 (default: generic);")
+        io.printErrLn("                       LLVM warns on a name it does not know and builds for a generic CPU")
         io.printErrLn("  --no-output     type-check only, produce no output")
         io.printErrLn("  --test[=Method] compile in test mode (test {} blocks + suites); with a value, run only that test-method")
         io.printErrLn("  --suite[=Sel]   build the suite test exe AND run it (fly exits with the run's code).")
@@ -1688,105 +1826,231 @@ public class Driver {
     // dispatches to the cmd* functions of commands.fly (a subcommand with no
     // implementation goes to cmdNotPorted, which prints a notice).
 
-    // flagValue — value following `--name` in argv, or "" if absent.
-    public string flagValue(const fly.os.env.StringArray args, const int n, const string flag) {
-        int i = 2
-        while i < n {
-            if str.equals(this.argAt(args, i), flag) {
-                if i + 1 < n {
-                    return this.argAt(args, i + 1)
-                }
-            }
-            i = i + 1
+    // packageUsage — the options a subcommand takes, printed with an error and
+    // by `fly <cmd> --help`; "" for a subcommand without a parser here.
+    public string packageUsage(const string cmd) {
+        if str.equals(cmd, "init") {
+            return "fly init [--name <name>] [--version <version>]"
+        }
+        if str.equals(cmd, "build") {
+            return str.concat("fly build [--release | --profile <name>] [--target <key>] [--force] [--out-dir <dir>]",
+                    " [--keep-objects]")
+        }
+        if str.equals(cmd, "run") {
+            return "fly run [--release | --profile <name>] [--bin <key>] [--force]"
+        }
+        if str.equals(cmd, "test") {
+            return "fly test [--release | --profile <name>] [--force]"
+        }
+        if str.equals(cmd, "clean") {
+            return "fly clean [--release | --profile <name>]"
+        }
+        if str.equals(cmd, "lock") {
+            return "fly lock"
+        }
+        if str.equals(cmd, "add") {
+            return "fly add <name> [--git <url>] [--tag <tag> | --branch <branch> | --rev <rev>] [--dev]"
+        }
+        if str.equals(cmd, "remove") {
+            return "fly remove <name>"
+        }
+        if str.equals(cmd, "why") {
+            return "fly why <name>"
+        }
+        if str.equals(cmd, "fmt") {
+            return "fly fmt [--check] [<file-or-dir>...]"
         }
         return ""
     }
 
-    // hasFlag — true if `flag` appears anywhere in argv.
-    public bool hasFlag(const fly.os.env.StringArray args, const int n, const string flag) {
+    // packageError — print `msg` and the subcommand's usage; returns 1.
+    public int packageError(const string cmd, const string msg) {
+        io.printErrLn(str.concat("error: ", msg))
+        io.printErrLn(str.concat("usage: ", this.packageUsage(cmd)))
+        return 1
+    }
+
+    // parsePackageArgs — read argv[2..] of subcommand `cmd`: `valueOpts` and
+    // `flagOpts` are the ";"-lists of the options it takes, `maxPos` how many
+    // positional arguments (-1 = any number). Every other option, a missing
+    // value, a value option given twice and an argument too many is an error
+    // (printed; returns 1): `fly build --relase` used to build the debug
+    // profile, `fly run a b` dropped its arguments (fly-lang/fly#346). An
+    // option takes its value as the next argument or after `=`. `--help`
+    // prints the usage and returns -1. 0 = read, in the pkg* fields.
+    public int parsePackageArgs(const fly.os.env.StringArray args, const int n, const string cmd,
+            const string valueOpts, const string flagOpts, const int maxPos) {
+        this.pkgNames = ";"
+        this.pkgValues = ";"
+        this.pkgFlags = ";"
+        this.pkgPos = ";"
         int i = 2
         while i < n {
-            if str.equals(this.argAt(args, i), flag) {
-                return true
+            string a = this.argAt(args, i)
+            if str.equals(a, "--help") {
+                io.printLn(str.concat("usage: ", this.packageUsage(cmd)))
+                return 0 - 1
+            }
+            if str.startsWith(a, "-") && str.len(a) > 1 {
+                string name = a
+                string value = ""
+                bool hasEq = false
+                int eq = str.indexOf(a, "=")
+                if eq > 0 {
+                    name = str.substring(a, 0, eq)
+                    value = str.substring(a, eq + 1, str.len(a))
+                    hasEq = true
+                }
+                if this.segFind(valueOpts, name) >= 0 {
+                    if hasEq == false {
+                        i = i + 1
+                        if i >= n {
+                            return this.packageError(cmd, str.concat(str.concat("option '", name),
+                                    "' requires a value"))
+                        }
+                        value = this.argAt(args, i)
+                    }
+                    if str.isEmpty(value) {
+                        return this.packageError(cmd, str.concat(str.concat("option '", name), "' requires a value"))
+                    }
+                    if this.segFind(this.pkgNames, name) >= 0 {
+                        return this.packageError(cmd, str.concat(str.concat("option '", name), "' given twice"))
+                    }
+                    this.pkgNames = segAppend(this.pkgNames, name)
+                    this.pkgValues = segAppend(this.pkgValues, value)
+                } elsif hasEq == false && this.segFind(flagOpts, name) >= 0 {
+                    this.pkgFlags = segAppend(this.pkgFlags, name)
+                } else {
+                    string what = str.concat(str.concat("unknown option '", a), "' for fly ")
+                    return this.packageError(cmd, str.concat(what, cmd))
+                }
+            } else {
+                if maxPos >= 0 && segCount(this.pkgPos) >= maxPos {
+                    return this.packageError(cmd, str.concat(str.concat("unexpected argument '", a), "'"))
+                }
+                this.pkgPos = segAppend(this.pkgPos, a)
             }
             i = i + 1
         }
-        return false
+        if this.pkgFlag("--release") && this.segFind(this.pkgNames, "--profile") >= 0 {
+            return this.packageError(cmd, "cannot specify both --release and --profile")
+        }
+        return 0
     }
 
-    // profileOf — --release → "release", else --profile VALUE, else "".
-    public string profileOf(const fly.os.env.StringArray args, const int n) {
-        if this.hasFlag(args, n, "--release") {
+    // segFind — the index of `v` in the ";"-list `list`, -1 when absent.
+    public int segFind(const string list, const string v) {
+        int c = segCount(list)
+        int k = 0
+        while k < c {
+            if str.equals(segAt(list, k), v) {
+                return k
+            }
+            k = k + 1
+        }
+        return 0 - 1
+    }
+
+    // pkgValue — the value of option `name` parsePackageArgs read, "" if absent.
+    public string pkgValue(const string name) {
+        int k = this.segFind(this.pkgNames, name)
+        if k < 0 {
+            return ""
+        }
+        return segAt(this.pkgValues, k)
+    }
+
+    // pkgFlag — was flag `name` given?
+    public bool pkgFlag(const string name) {
+        return this.segFind(this.pkgFlags, name) >= 0
+    }
+
+    // pkgArg — positional argument `k`, "" if absent.
+    public string pkgArg(const int k) {
+        if k >= segCount(this.pkgPos) {
+            return ""
+        }
+        return segAt(this.pkgPos, k)
+    }
+
+    // pkgProfile — --release → "release", else the --profile value, else "".
+    public string pkgProfile() {
+        if this.pkgFlag("--release") {
             return "release"
         }
-        return this.flagValue(args, n, "--profile")
+        return this.pkgValue("--profile")
     }
 
-    // runPackage — dispatch a project subcommand to fly.driver.
+    // runPackage — dispatch a project subcommand to fly.driver: its arguments
+    // are read strictly first (parsePackageArgs). A parse error exits 1;
+    // `--help` prints the usage and exits 0.
     public int runPackage(const fly.os.env.StringArray args) {
-        int res
         int n = (int)args.count
         if n < 2 {
-            io.printLn("usage: fly <version|init|build|run|test|clean|cache|add|remove|lock|why|fmt|...>")
+            io.printLn("usage: fly <version|init|build|run|test|clean|add|remove|lock|why|fmt> [options]")
             return 1
         }
         string cmd = this.argAt(args, 1)
-
-        if str.equals(cmd, "version") {
-            res = fly.driver.cmdVersion()
-        } elsif str.equals(cmd, "init") {
-            res = fly.driver.cmdInit(this.flagValue(args, n, "--name"), this.flagValue(args, n, "--version"))
+        string profOpts = ";--profile;"
+        int pr = 0
+        if str.equals(cmd, "init") {
+            pr = this.parsePackageArgs(args, n, cmd, ";--name;--version;", ";", 0)
         } elsif str.equals(cmd, "build") {
-            res = fly.driver.cmdBuild(this.profileOf(args, n), this.flagValue(args, n, "--target"),
-                    this.hasFlag(args, n, "--force"), this.flagValue(args, n, "--out-dir"),
-                    this.hasFlag(args, n, "--keep-objects"))
+            string buildFlags = ";--release;--force;--keep-objects;"
+            pr = this.parsePackageArgs(args, n, cmd, ";--profile;--target;--out-dir;", buildFlags, 0)
         } elsif str.equals(cmd, "run") {
-            res = fly.driver.cmdRun(this.profileOf(args, n), this.flagValue(args, n, "--bin"),
-                    this.hasFlag(args, n, "--force"))
+            pr = this.parsePackageArgs(args, n, cmd, ";--profile;--bin;", ";--release;--force;", 0)
         } elsif str.equals(cmd, "test") {
-            res = fly.driver.cmdTest(this.profileOf(args, n), this.hasFlag(args, n, "--force"))
+            pr = this.parsePackageArgs(args, n, cmd, profOpts, ";--release;--force;", 0)
         } elsif str.equals(cmd, "clean") {
-            res = fly.driver.cmdClean(this.profileOf(args, n))
+            pr = this.parsePackageArgs(args, n, cmd, profOpts, ";--release;", 0)
         } elsif str.equals(cmd, "lock") {
-            res = fly.driver.cmdLock()
+            pr = this.parsePackageArgs(args, n, cmd, ";", ";", 0)
         } elsif str.equals(cmd, "add") {
-            string depName = ""
-            if n >= 3 {
-                depName = this.argAt(args, 2)
-            }
-            res = fly.driver.cmdAdd(depName, this.flagValue(args, n, "--git"),
-                    this.flagValue(args, n, "--tag"), this.flagValue(args, n, "--branch"),
-                    this.flagValue(args, n, "--rev"), this.hasFlag(args, n, "--dev"))
-        } elsif str.equals(cmd, "remove") {
-            string depName = ""
-            if n >= 3 {
-                depName = this.argAt(args, 2)
-            }
-            res = fly.driver.cmdRemove(depName)
-        } elsif str.equals(cmd, "why") {
-            string depName = ""
-            if n >= 3 {
-                depName = this.argAt(args, 2)
-            }
-            return fly.driver.cmdWhy(depName)
+            pr = this.parsePackageArgs(args, n, cmd, ";--git;--tag;--branch;--rev;", ";--dev;", 1)
+        } elsif str.equals(cmd, "remove") || str.equals(cmd, "why") {
+            pr = this.parsePackageArgs(args, n, cmd, ";", ";", 1)
         } elsif str.equals(cmd, "fmt") {
-            // `fly fmt [--check] <file-or-dir>...`: every argument that is not an
-            // option is a path.
-            string paths = ";"
-            int ai = 2
-            while ai < n {
-                string fa = this.argAt(args, ai)
-                if str.startsWith(fa, "--") == false {
-                    string pNew = str.concat(paths, str.concat(fa, ";"))
-                    paths = pNew
-                }
-                ai = ai + 1
-            }
-            return fly.driver.cmdFmt(paths, this.hasFlag(args, n, "--check"))
+            pr = this.parsePackageArgs(args, n, cmd, ";", ";--check;", 0 - 1)
         } else {
             return fly.driver.cmdNotPorted(cmd)
         }
-        return res
+        if pr < 0 {
+            return 0
+        }
+        if pr != 0 {
+            return pr
+        }
+        if str.equals(cmd, "init") {
+            return fly.driver.cmdInit(this.pkgValue("--name"), this.pkgValue("--version"))
+        }
+        if str.equals(cmd, "build") {
+            return fly.driver.cmdBuild(this.pkgProfile(), this.pkgValue("--target"), this.pkgFlag("--force"),
+                    this.pkgValue("--out-dir"), this.pkgFlag("--keep-objects"))
+        }
+        if str.equals(cmd, "run") {
+            return fly.driver.cmdRun(this.pkgProfile(), this.pkgValue("--bin"), this.pkgFlag("--force"))
+        }
+        if str.equals(cmd, "test") {
+            return fly.driver.cmdTest(this.pkgProfile(), this.pkgFlag("--force"))
+        }
+        if str.equals(cmd, "clean") {
+            return fly.driver.cmdClean(this.pkgProfile())
+        }
+        if str.equals(cmd, "lock") {
+            return fly.driver.cmdLock()
+        }
+        if str.equals(cmd, "add") {
+            return fly.driver.cmdAdd(this.pkgArg(0), this.pkgValue("--git"), this.pkgValue("--tag"),
+                    this.pkgValue("--branch"), this.pkgValue("--rev"), this.pkgFlag("--dev"))
+        }
+        if str.equals(cmd, "remove") {
+            return fly.driver.cmdRemove(this.pkgArg(0))
+        }
+        if str.equals(cmd, "why") {
+            return fly.driver.cmdWhy(this.pkgArg(0))
+        }
+        return fly.driver.cmdFmt(this.pkgPos, this.pkgFlag("--check"))
     }
 
     // defaultOut — `<input>.fly` → `<input>.ll` (default IR extension). Kept as a

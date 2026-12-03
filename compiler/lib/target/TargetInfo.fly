@@ -1,5 +1,6 @@
 namespace fly.compiler.target
 import fly.compiler.target.*
+import fly.str
 
 // ─────────────────────────────────────────────────────────────────────────────
 // TargetInfo — machine description consumed by codegen. It holds the parsed
@@ -33,6 +34,11 @@ public class TargetInfo {
     int longLongWidth
     int floatWidth
     int doubleWidth
+    // --target-cpu ("" = generic) and --mcmodel as LLVM's LLVMCodeModel value
+    // (0 = the target's default): what the TargetMachine is built with
+    // (fly-lang/fly#346; they used to be read and dropped).
+    string cpu
+    int codeModel
 
     // The triple is the TargetInfo's own: targetInfoCreate parses it for it.
     public TargetInfo(const Triple triple) {
@@ -47,6 +53,8 @@ public class TargetInfo {
         this.longLongWidth = 0
         this.floatWidth = 0
         this.doubleWidth = 0
+        this.cpu = ""
+        this.codeModel = 0
     }
 
     public void free() {
@@ -92,6 +100,12 @@ public class TargetInfo {
     public int getDoubleWidth() {
         return this.doubleWidth
     }
+    public string getCPU() {
+        return this.cpu
+    }
+    public int getCodeModel() {
+        return this.codeModel
+    }
 
     // applyData — populate from a family's machine description. Sets the data
     // layout, pointer width, endianness and int/long widths; the remaining
@@ -117,6 +131,11 @@ public class TargetInfo {
 public TargetInfo targetInfoCreate(const TargetOptions opts) {
     Triple t = tripleParse(opts.getTriple())
     TargetInfo ti = new TargetInfo(t)
+    ti.cpu = opts.getCPU()
+    int cm = codeModelValue(opts.getCodeModel())
+    if cm > 0 {
+        ti.codeModel = cm
+    }
     Arch a = t.getArch()
 
     if a == Arch.X86 {
@@ -198,4 +217,58 @@ public TargetInfo targetInfoCreate(const TargetOptions opts) {
     }
 
     return ti
+}
+
+// codeModelValue — LLVM's LLVMCodeModel for a --mcmodel name: 0 = the target's
+// default ("" or "default"), 2 tiny, 3 small, 4 kernel, 5 medium, 6 large;
+// -1 for a name that is none of them.
+public int codeModelValue(const string name) {
+    if str.isEmpty(name) || str.equals(name, "default") {
+        return 0
+    }
+    if str.equals(name, "tiny") {
+        return 2
+    }
+    if str.equals(name, "small") {
+        return 3
+    }
+    if str.equals(name, "kernel") {
+        return 4
+    }
+    if str.equals(name, "medium") {
+        return 5
+    }
+    if str.equals(name, "large") {
+        return 6
+    }
+    return 0 - 1
+}
+
+// codeModelError — "" when the --mcmodel `name` is one LLVM builds code for on
+// `triple`, otherwise what is wrong. LLVM stops the process (report_fatal_error)
+// on a code model its backend does not support, so the driver asks first:
+// x86 takes small, kernel, medium and large; AArch64 small and large, and tiny
+// on ELF; every other target its default, small.
+public string codeModelError(const string name, const string triple) {
+    int cm = codeModelValue(name)
+    if cm < 0 {
+        return str.concat(str.concat("invalid --mcmodel '", name),
+                "' (expected tiny, small, kernel, medium, large or default)")
+    }
+    if cm == 0 {
+        return ""
+    }
+    Triple t = tripleParse(triple)
+    Arch a = t.getArch()
+    bool ok = cm == 3
+    if a == Arch.X86 || a == Arch.X86_64 {
+        ok = cm != 2
+    } elsif a == Arch.AARCH64 || a == Arch.AARCH64_BE {
+        ok = cm == 3 || cm == 6 || (cm == 2 && t.isOSBinFormatELF())
+    }
+    delete t
+    if ok {
+        return ""
+    }
+    return str.concat(str.concat(str.concat("--mcmodel ", name), " is not supported for target "), triple)
 }

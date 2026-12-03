@@ -19,7 +19,9 @@
 #   4. with no -o, an output under --out-dir is named by the entry's stem alone,
 #      or by the source directory when several suites share one executable;
 #   5. a source file under a path longer than 260 characters is compiled, and a
-#      source directory that cannot be read stops the build with its path.
+#      source directory that cannot be read stops the build with its path;
+#   6. the command line is strict: unknown options, missing or invalid values and
+#      extra arguments are errors, and --target-cpu / --mcmodel reach LLVM.
 # Run from stage2.sh (STAGE=2 by default). Exit 0 = all checks passed.
 # -----------------------------------------------------------------------------
 set -euo pipefail
@@ -431,5 +433,112 @@ if [ "$(id -u)" != 0 ]; then
 else
     echo "  skip  a source directory that cannot be read (running as root)"
 fi
+
+# -- 6. the command line is strict (fly-lang/fly#346) --------------------------------
+# An unknown option, a missing or invalid value, an argument too many and an
+# option combination that cannot do what it says are errors (exit 1, never 0
+# and never a crash), in the subcommands too. They used to be ignored: -O4 was
+# -O3, `fly build --relase` built the debug profile, `--suite --no-output`
+# exited 0 without running a suite.
+C="$(mkdir -p "$OUT/cli" && cd "$OUT/cli" && pwd)"
+cat > "$C/main.fly" <<'EOF'
+import fly.os.io
+
+void main() {
+    io.printLn("cli")
+}
+EOF
+cat > "$C/Manifest.fly" <<'EOF'
+import fly.meta.*
+
+class Manifest : fly.meta.Manifest {
+    string name = "cli"
+    string version = "1.0.0"
+    Target[] targets = { new Target("cli", "main.fly", "") }
+}
+EOF
+# cli_error TEXT ARGS... - fly ARGS, run in $C, exits 1 and prints TEXT.
+cli_errors=0
+cli_error() {
+    want="$1"
+    shift
+    crc=0
+    co="$(cd "$C" && "$FLY" "$@" 2>&1)" || crc=$?
+    case "$co" in
+        *"$want"*) ;;
+        *) crc=99 ;;
+    esac
+    if [ "$crc" != 1 ]; then
+        echo "  FAIL  fly $*: want exit 1 and '$want', got:"
+        echo "$co"
+        exit 1
+    fi
+    cli_errors=$((cli_errors + 1))
+}
+cli_error "invalid value '4' for -O (expected 0, 1, 2 or 3)" -O4 --no-output
+cli_error "invalid value 'x' for -O" -Ox --no-output
+cli_error "invalid value '--emit-ll' for -O" -O --emit-ll -o x.ll
+cli_error "invalid value '99999999999' for -O" -O99999999999 --no-output
+cli_error "invalid value 'abc' for -j (expected a number)" -j abc --no-output
+cli_error "invalid value '99999999999' for -j" -j 99999999999 --no-output
+cli_error "cannot specify both --emit-ll and --emit-bc" --emit-ll --emit-bc
+cli_error "cannot specify both --emit-as and --emit-ll" -S --emit-ll
+cli_error "cannot specify --suite with --no-output" --suite --no-output
+cli_error "cannot specify --suite with" --suite -c
+cli_error "cannot specify --suite with" --suite --emit-ll
+cli_error "cannot specify --suite with" --suite --lib-dyn
+cli_error "option '--suite=' requires a value" --suite=
+cli_error "option '--test=' requires a value" --test=
+cli_error "option '--target' requires a value" --target=
+cli_error "'--version' takes no other argument" --version extra
+cli_error "'version' takes no other argument" version extra
+cli_error "-L: no directory 'nothere'" -L nothere --no-output
+cli_error "--src-dir: no directory 'nothere'" --src-dir nothere --no-output
+cli_error "'build' is a subcommand: it comes first" -v build
+cli_error "invalid --mcmodel 'banana'" --mcmodel banana -c
+cli_error "unknown option '--relase' for fly build" build --relase
+cli_error "option '--profile' requires a value" build --profile
+cli_error "option '--target' requires a value" build --target
+cli_error "cannot specify both --release and --profile" build --release --profile debug
+cli_error "option '--profile' given twice" build --profile a --profile b
+cli_error "no target named 'nope' in the manifest" build --target nope
+cli_error "unexpected argument 'extra'" build extra
+cli_error "unknown option '--bogus' for fly test" test --bogus
+cli_error "unknown option '--bogus' for fly clean" clean --bogus
+cli_error "unexpected argument 'a'" run a b
+cli_error "unknown option '--bogus' for fly fmt" fmt --bogus main.fly
+cli_error "option '--name' requires a value" init --name
+echo "  ok    $cli_errors unknown options, invalid values and extra arguments are errors (exit 1)"
+hrc=0
+h="$(cd "$C" && "$FLY" build --help 2>&1)" || hrc=$?
+case "$h" in
+    *"usage: fly build [--release | --profile <name>]"*) ;;
+    *) hrc=99 ;;
+esac
+[ "$hrc" = 0 ] || { echo "  FAIL  fly build --help:"; echo "$h"; exit 1; }
+(cd "$C" && "$FLY" -O 2 -j 4 --no-output > /dev/null 2>&1) || { echo "  FAIL  fly -O 2 -j 4 --no-output"; exit 1; }
+echo "  ok    fly build --help prints its options; -O 2 -j 4 are taken"
+# --target-cpu and --mcmodel reach LLVM's target machine: an unknown CPU is
+# reported by LLVM, a known one is not; on x86-64 the large code model calls
+# through a 64-bit address (movabs), the default one does not.
+cb="$(cd "$C" && "$FLY" --target-cpu banana -S -o bad.s 2>&1 || true)"
+case "$cb" in
+    *"'banana' is not a recognized processor"*) ;;
+    *) echo "  FAIL  --target-cpu banana did not reach LLVM:"; echo "$cb"; exit 1 ;;
+esac
+cg="$(cd "$C" && "$FLY" --target-cpu generic -S -o generic.s 2>&1)" \
+    || { echo "  FAIL  --target-cpu generic:"; echo "$cg"; exit 1; }
+case "$cg" in
+    *"not a recognized processor"*) echo "  FAIL  --target-cpu generic:"; echo "$cg"; exit 1 ;;
+esac
+if [ "$(uname -m)" = x86_64 ]; then
+    (cd "$C" && "$FLY" -S -o small.s > /dev/null 2>&1 && "$FLY" --mcmodel large -S -o large.s > /dev/null 2>&1) \
+        || { echo "  FAIL  --mcmodel large -S"; exit 1; }
+    if ! grep -q movabs "$C/large.s" || grep -q movabs "$C/small.s"; then
+        echo "  FAIL  --mcmodel large does not change the code"
+        exit 1
+    fi
+fi
+echo "  ok    --target-cpu and --mcmodel reach the target machine"
 
 echo "test_fly_build: all checks passed"

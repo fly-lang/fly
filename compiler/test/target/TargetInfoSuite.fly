@@ -68,4 +68,47 @@ suite TargetInfoSuite {
             delete o
         }
     }
+
+    void machineOptionsTest() {
+        case "--target-cpu and --mcmodel reach the TargetInfo (fly-lang/fly#346)": {
+            TargetOptions o = new TargetOptions("x86_64-unknown-linux-gnu")
+            o.setCPU("x86-64-v3")
+            o.setCodeModel("large")
+            TargetInfo ti = targetInfoCreate(o)
+            assert.assertStr(ti.getCPU(), "x86-64-v3", 40)
+            assert.assertEqI(ti.getCodeModel(), 6, 41)
+            delete ti
+            delete o
+        }
+        case "no --mcmodel is the target's default model": {
+            TargetOptions o = new TargetOptions("x86_64-unknown-linux-gnu")
+            TargetInfo ti = targetInfoCreate(o)
+            assert.assertStr(ti.getCPU(), "", 42)
+            assert.assertEqI(ti.getCodeModel(), 0, 43)
+            delete ti
+            delete o
+        }
+        case "codeModelValue: the LLVMCodeModel of each name": {
+            assert.assertEqI(codeModelValue(""), 0, 44)
+            assert.assertEqI(codeModelValue("default"), 0, 45)
+            assert.assertEqI(codeModelValue("tiny"), 2, 46)
+            assert.assertEqI(codeModelValue("small"), 3, 47)
+            assert.assertEqI(codeModelValue("kernel"), 4, 48)
+            assert.assertEqI(codeModelValue("medium"), 5, 49)
+            assert.assertEqI(codeModelValue("large"), 6, 50)
+            assert.assertEqI(codeModelValue("banana"), 0 - 1, 51)
+        }
+        case "codeModelError: what each backend builds": {
+            assert.assertStr(codeModelError("large", "x86_64-unknown-linux-gnu"), "", 52)
+            assert.assertStr(codeModelError("kernel", "x86_64-w64-windows-gnu"), "", 53)
+            assert.assertTrue(str.startsWith(codeModelError("tiny", "x86_64-unknown-linux-gnu"), "--mcmodel tiny"), 54)
+            assert.assertStr(codeModelError("tiny", "aarch64-unknown-linux-gnu"), "", 55)
+            assert.assertTrue(str.isEmpty(codeModelError("tiny", "arm64-apple-macosx13.0.0")) == false, 56)
+            assert.assertTrue(str.isEmpty(codeModelError("medium", "aarch64-unknown-linux-gnu")) == false, 57)
+            assert.assertStr(codeModelError("small", "riscv64-unknown-linux-gnu"), "", 58)
+            assert.assertTrue(str.isEmpty(codeModelError("large", "riscv64-unknown-linux-gnu")) == false, 59)
+            string bad = codeModelError("banana", "x86_64-unknown-linux-gnu")
+            assert.assertTrue(str.startsWith(bad, "invalid --mcmodel"), 60)
+        }
+    }
 }

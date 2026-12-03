@@ -1147,7 +1147,7 @@ public class Builder {
             idx = idx + 1
         }
         if t == null {
-            io.printErrLn(str.concat("error: no [targets] entry named ", key))
+            io.printErrLn(str.concat(str.concat("error: no target named '", key), "' in the manifest"))
             return false
         }
         if this.skipsHost(t) {

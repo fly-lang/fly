@@ -107,6 +107,45 @@ suite DriverCliSuite {
             assert.assertFalse(d.validLogFormat(""), 58)
             delete d
         }
+        case "parseUInt: a number past 9 digits falls back instead of overflowing (fly-lang/fly#346)": {
+            Driver d = new Driver()
+            assert.assertEqI(d.parseUInt("999999999", 0), 999999999, 170)
+            assert.assertEqI(d.parseUInt("99999999999", 0 - 1), 0 - 1, 171)
+            assert.assertEqI(d.parseUInt("2147483648", 0 - 1), 0 - 1, 172)
+            delete d
+        }
+        case "optLevelOf: 0..3 only (fly-lang/fly#346)": {
+            Driver d = new Driver()
+            assert.assertEqI(d.optLevelOf("0"), 0, 173)
+            assert.assertEqI(d.optLevelOf("3"), 3, 174)
+            assert.assertEqI(d.optLevelOf("4"), 0 - 1, 175)
+            assert.assertEqI(d.optLevelOf("x"), 0 - 1, 176)
+            assert.assertEqI(d.optLevelOf("02"), 0 - 1, 177)
+            assert.assertEqI(d.optLevelOf("--emit-ll"), 0 - 1, 178)
+            assert.assertEqI(d.optLevelOf(""), 0 - 1, 179)
+            delete d
+        }
+        case "formatOf maps the format options": {
+            Driver d = new Driver()
+            assert.assertEqI(d.formatOf("--emit-ll"), 0, 180)
+            assert.assertEqI(d.formatOf("--emit-bc"), 4, 181)
+            assert.assertEqI(d.formatOf("--emit-as"), 2, 182)
+            delete d
+        }
+        case "segFind finds a ;-list entry by its whole text": {
+            Driver d = new Driver()
+            assert.assertEqI(d.segFind(";--profile;--target;", "--target"), 1, 183)
+            assert.assertEqI(d.segFind(";--profile;--target;", "--prof"), 0 - 1, 184)
+            assert.assertEqI(d.segFind(";", "--force"), 0 - 1, 185)
+            delete d
+        }
+        case "packageUsage names the options of each subcommand": {
+            Driver d = new Driver()
+            assert.assertTrue(str.startsWith(d.packageUsage("build"), "fly build [--release | --profile <name>]"), 186)
+            assert.assertStr(d.packageUsage("lock"), "fly lock", 187)
+            assert.assertStr(d.packageUsage("cache"), "", 188)
+            delete d
+        }
         case "eqValue extracts the value of an --opt=value token": {
             // The `=`-forms the Builder emits (--target=, --link-lib=) and the
             // filter forms (--test=, --suite=) all go through eqValue.
@@ -126,6 +165,18 @@ suite DriverCliSuite {
     // themselves are exercised — they are what run() consults.
     //
     // emitFormat: 0=.ll 1=object 2=.s   axisError: 0=ok 1..4=the conflict id.
+
+    void suiteRunTest() {
+        case "--suite with a build that runs nothing is an error (fly-lang/fly#346)": {
+            Driver d = new Driver()
+            assert.assertEqI(d.suiteError(true, true, false), 0, 190)
+            assert.assertEqI(d.suiteError(true, false, false), 7, 191)
+            assert.assertEqI(d.suiteError(true, true, true), 7, 192)
+            assert.assertEqI(d.suiteError(false, false, true), 0, 193)
+            assert.assertTrue(str.startsWith(d.axisErrorText(7), "error: cannot specify --suite with"), 194)
+            delete d
+        }
+    }
 
     void stageAxisTest() {
         case "the default stage links": {

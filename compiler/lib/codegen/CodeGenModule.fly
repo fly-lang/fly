@@ -3241,7 +3241,9 @@ public class CodeGenModule {
             return 0
         }
 
-        // LLVMCodeGenLevelDefault=2, LLVMRelocPIC=2, LLVMCodeModelDefault=0.
+        // LLVMCodeGenLevelDefault=2, LLVMRelocPIC=2; the CPU and the code model
+        // are the ones --target-cpu and --mcmodel asked for ("" = generic,
+        // 0 = LLVMCodeModelDefault), fly-lang/fly#346.
         // A debug build at -O0 uses LLVMCodeGenLevelNone instead (clang -g -O0):
         // the default level reschedules and merges instructions, so a statement's
         // code ends up under line 0 and a breakpoint on it lands on the next line.
@@ -3261,7 +3263,7 @@ public class CodeGenModule {
             }
         }
         pointer tm = 0
-        llvm.createTargetMachine(target, triple, "", "", cgLevel, 2, 0, tm)
+        llvm.createTargetMachine(target, triple, ti.getCPU(), "", cgLevel, 2, ti.getCodeModel(), tm)
         if tm == 0 {
             return 0
         }
