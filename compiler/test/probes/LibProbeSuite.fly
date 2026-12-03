@@ -26,6 +26,8 @@ import fly.data.List
 //   prog/      the program, compiled by the fly under test with one -L per
 //              library; it checks every value it gets back and `fail`s with a
 //              distinct code, so a mismatch names the clause that broke;
+//              prog/expect-stderr.txt, when present, a fragment its run must
+//              print on stderr (fly-lang/fly#290: the end-of-main report);
 //   reject_<x>/  a program that must NOT compile against the same libraries,
 //              and expect.txt with a fragment of its diagnostic (fly-lang/fly#292);
 //   suite/     built with --test against them; its cases must pass.
@@ -218,6 +220,17 @@ string libProbe(const string fly, const string stdLib, const string src, const s
                 why = str.concat(str.concat("exit ", str.convert(code)),
                         " - the two sides of the library boundary disagree")
                 show(str.concat(out, err), 8)
+            } else {
+                // prog/expect-stderr.txt: a fragment the run must print on stderr
+                // (the report at the end of main, fly-lang/fly#290)
+                string expectErr = path.join(path.join(src, "prog"), "expect-stderr.txt")
+                if fs.exists(expectErr) {
+                    string want = str.trim(readText(expectErr))
+                    if str.contains(err, want) == false {
+                        why = str.concat("stderr lacks: ", want)
+                        show(err, 8)
+                    }
+                }
             }
         }
     }

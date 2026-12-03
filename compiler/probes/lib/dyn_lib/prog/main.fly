@@ -27,4 +27,14 @@ void main() {
     if probe.dyn.total(3) != 3 {
         fail 5, "total(3), an object the library creates and deletes"
     }
+    // one runtime (fly-lang/fly#290): an object made by the library is deleted
+    // here, and one left is reported at the end of main (expect-stderr.txt)
+    probe.dyn.Counter c = probe.dyn.make()
+    c.bump()
+    if c.n != 1 {
+        fail 6, "make(), an object the library creates, used here"
+    }
+    delete c
+    probe.dyn.Counter kept = probe.dyn.make()
+    kept.bump()
 }

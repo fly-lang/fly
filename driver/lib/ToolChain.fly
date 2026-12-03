@@ -184,11 +184,15 @@ public class ToolChain {
     DiagnosticsEngine diags
     Triple t
     CodeGenOptions codeGenOpts
+    string sharedRt     // the shared runtime linked instead of the archives ("": the archives)
+    bool linkingRt      // the link in progress builds the shared runtime itself
 
     public ToolChain(const DiagnosticsEngine diags, const Triple t, const CodeGenOptions codeGenOpts) {
         this.diags = diags
         this.t = t
         this.codeGenOpts = codeGenOpts
+        this.sharedRt = ""
+        this.linkingRt = false
     }
 
     // resolveProg — resolve a program name to a full path via $PATH. The runtime's
@@ -329,6 +333,9 @@ public class ToolChain {
             io.printErrLn("error: library archiving (Archiver) not ported in the self-host")
             return false
         }
+        if this.prepareSharedRuntime(outFileName) == false {
+            return false
+        }
         if this.t.isWindowsMSVC() {
             return this.LinkWindows(objFiles, outFileName)
         } elsif this.t.isOSWindows() {
@@ -344,6 +351,123 @@ public class ToolChain {
 
     public bool BuildLib() {
         return false
+    }
+
+    // ── The shared runtime (fly-lang/fly#290) ─────────────────────────────────
+    //
+    // A program and the dynamic libraries it links must share ONE runtime: its
+    // object heap holds every class object, and the report at the end of `main`
+    // counts them. Each with its own copy, an object made on one side and
+    // deleted on the other corrupted the heap. So a dynamic library (--lib-dyn)
+    // and a program that links one take the runtime and the standard library
+    // from a dynamic library of their own, `fly_runtime` (fly_runtime.dll,
+    // libfly_runtime.so, libfly_runtime.dylib), linked from the toolchain's
+    // archives next to what is built, and loaded once at run time by its name.
+    // A program with no dynamic library is linked from the archives, as before.
+
+    // sharedRuntimeBase — the shared runtime's path in `dir`, without the
+    // extension the link step appends (dynLibArtifactPath, windowsArtifactPath).
+    public string sharedRuntimeBase(const string dir) {
+        string name = "libfly_runtime"
+        if this.t.isOSWindows() {
+            name = "fly_runtime"
+        }
+        if str.isEmpty(dir) {
+            return name
+        }
+        return path.join(dir, name)
+    }
+
+    // sharedRuntimePath — the shared runtime's file in `dir`.
+    public string sharedRuntimePath(const string dir) {
+        string ext = dynLibExtFor(this.t.isOSWindows(), this.t.isOSDarwin())
+        return dynLibArtifactPath(this.sharedRuntimeBase(dir), ext)
+    }
+
+    // prepareSharedRuntime — for a dynamic library or a program that links one,
+    // the shared runtime next to the output, linked when it is missing or older
+    // than an archive it is made of; it is then linked instead of the archives.
+    public bool prepareSharedRuntime(const string outFile) {
+        bool wants = this.codeGenOpts.getShared() || segCount(this.codeGenOpts.getDynLibs()) > 0
+        if wants == false {
+            return true
+        }
+        if this.requireFlyArchives() == false {
+            return false
+        }
+        string dir = path.dirname(outFile)
+        string rt = this.sharedRuntimePath(dir)
+        if this.runtimeStale(rt) {
+            bool wasShared = this.codeGenOpts.getShared()
+            this.codeGenOpts.setShared(true)
+            this.linkingRt = true
+            string base = this.sharedRuntimeBase(dir)
+            bool ok = false
+            if this.t.isWindowsMSVC() {
+                ok = this.LinkWindows(";", base)
+            } elsif this.t.isOSWindows() {
+                ok = this.LinkWindowsGNU(";", base)
+            } elsif this.t.isOSDarwin() {
+                ok = this.LinkDarwin(";", base)
+            } else {
+                FrontendOptions none = new FrontendOptions(base)
+                ok = this.LinkLinux(";", base, none)
+                delete none
+            }
+            this.linkingRt = false
+            this.codeGenOpts.setShared(wasShared)
+            if ok == false {
+                io.printErrLn(str.concat("error: cannot link the shared runtime '", str.concat(rt, "'")))
+                return false
+            }
+        }
+        this.sharedRt = rt
+        return true
+    }
+
+    // runtimeStale — must the shared runtime at `rt` be linked: missing, or
+    // older than the standard library or runtime archive it is made of.
+    public bool runtimeStale(const string rt) {
+        if fs.exists(rt) == false {
+            return true
+        }
+        fly.os.fs.Stat rs = fs.stat(rt)
+        fly.os.fs.Stat ss = fs.stat(this.GetStdLibPath())
+        fly.os.fs.Stat us = fs.stat(this.GetRuntimeLibPath())
+        return rs.mtime_sec < ss.mtime_sec || rs.mtime_sec < us.mtime_sec
+    }
+
+    // addFlyRuntime — the runtime and the standard library of the link: the
+    // shared runtime when one is prepared, else the archives (with the TLS
+    // archive and its system libraries `tls1`, `tls2`). Linking the shared
+    // runtime itself takes every member of the two archives (`wholeOn` …
+    // `wholeOff`; on Mach-O `-force_load` before each): a program reaches parts
+    // of them the runtime alone would not keep.
+    public bool addFlyRuntime(const pointer h, const string wholeOn, const string wholeOff, const bool forceLoad,
+            const string tls1, const string tls2) {
+        if str.isEmpty(this.sharedRt) == false && this.linkingRt == false {
+            proc.argsAdd(h, this.sharedRt)
+            return true
+        }
+        if this.requireFlyArchives() == false {
+            return false
+        }
+        if this.linkingRt && str.isEmpty(wholeOn) == false {
+            proc.argsAdd(h, wholeOn)
+        }
+        if this.linkingRt && forceLoad {
+            proc.argsAdd(h, "-force_load")
+        }
+        proc.argsAdd(h, this.GetStdLibPath())
+        if this.linkingRt && forceLoad {
+            proc.argsAdd(h, "-force_load")
+        }
+        proc.argsAdd(h, this.GetRuntimeLibPath())
+        if this.linkingRt && str.isEmpty(wholeOff) == false {
+            proc.argsAdd(h, wholeOff)
+        }
+        this.addTlsArchives(h, tls1, tls2)
+        return true
     }
 
     // dropHeaders — the ";"-list without any generated `.fly.h`. Those are
@@ -515,14 +639,12 @@ public class ToolChain {
         }
 
         // fly_std_lib.a then libfly_runtime — required: linking without them only
-        // surfaces later as cryptic undefined-symbol errors from ld.
-        if this.requireFlyArchives() == false {
+        // surfaces later as cryptic undefined-symbol errors from ld. Or the shared
+        // runtime (addFlyRuntime).
+        if this.addFlyRuntime(h, "--whole-archive", "--no-whole-archive", false, "-lssl", "-lcrypto") == false {
             proc.argsFree(h)
             return false
         }
-        proc.argsAdd(h, this.GetStdLibPath())
-        proc.argsAdd(h, this.GetRuntimeLibPath())
-        this.addTlsArchives(h, "-lssl", "-lcrypto")
         this.addDynLibs(h)
 
         // -L for every path in the list
@@ -658,13 +780,10 @@ public class ToolChain {
             i = i + 1
         }
 
-        if this.requireFlyArchives() == false {
+        if this.addFlyRuntime(h, "", "", true, "-lssl", "-lcrypto") == false {
             proc.argsFree(h)
             return false
         }
-        proc.argsAdd(h, this.GetStdLibPath())
-        proc.argsAdd(h, this.GetRuntimeLibPath())
-        this.addTlsArchives(h, "-lssl", "-lcrypto")
         this.addDynLibs(h)
 
         string lo = this.codeGenOpts.getLinkerOptions()
@@ -841,14 +960,11 @@ public class ToolChain {
             i = i + 1
         }
 
-        // The Fly std + runtime archives.
-        if this.requireFlyArchives() == false {
+        // The Fly std + runtime archives, or the shared runtime (addFlyRuntime).
+        if this.addFlyRuntime(h, "--whole-archive", "--no-whole-archive", false, "-lsecur32", "-lcrypt32") == false {
             proc.argsFree(h)
             return false
         }
-        proc.argsAdd(h, this.GetStdLibPath())
-        proc.argsAdd(h, this.GetRuntimeLibPath())
-        this.addTlsArchives(h, "-lsecur32", "-lcrypt32")
         // ld.lld reads a .dll as it is: no import library is written or needed.
         this.addDynLibs(h)
 
@@ -1393,6 +1509,9 @@ public class ToolChain {
     // standard library from the archives (on PE the other order is an error,
     // `crash_init was replaced`).
     public void addDynLibs(const pointer h) {
+        if this.linkingRt {
+            return
+        }
         string dl = this.codeGenOpts.getDynLibs()
         int n = segCount(dl)
         int i = 0
@@ -1420,7 +1539,12 @@ public class ToolChain {
     // (Mach-O). PE/COFF has no run-time search path: a DLL is looked up next to
     // the executable, so Windows ignores the option.
     public void addRpaths(const pointer h, const bool macho) {
-        string rp = this.effectiveRpaths(this.codeGenOpts.getRpaths(), this.codeGenOpts.getDynLibs())
+        // the shared runtime is a dynamic library too: found next to what loads it
+        string dl = this.codeGenOpts.getDynLibs()
+        if str.isEmpty(this.sharedRt) == false {
+            dl = segAppend(dl, this.sharedRt)
+        }
+        string rp = this.effectiveRpaths(this.codeGenOpts.getRpaths(), dl)
         int n = segCount(rp)
         int i = 0
         while i < n {

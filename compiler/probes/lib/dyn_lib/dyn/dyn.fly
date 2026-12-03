@@ -8,8 +8,10 @@ import fly.str
 // resolved the import and the library was never given to the linker).
 //
 // What crosses the boundary here is what crosses it on the three systems: a
-// value, a string, a failure. The library carries its own copy of the standard
-// library, so an object is created and deleted on the same side (`total`).
+// value, a string, a failure, an object. The library and the program share one
+// runtime, the shared runtime the ToolChain links next to them
+// (fly-lang/fly#290): an object the library creates is deleted by the program
+// (`make`), and one left undeleted is in the report at the end of `main`.
 public class Counter {
     public int n = 0
 
@@ -41,4 +43,8 @@ public int total(const int times) {
     int n = c.n
     delete c
     return n
+}
+
+public Counter make() {
+    return new Counter()
 }

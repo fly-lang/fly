@@ -1180,9 +1180,14 @@ public class Driver {
     // isToolchainDynLib — a dynamic library the toolchain ships in its own lib
     // dir (LLVM, lldb). That directory is a -L dir of every build of the tree,
     // and a program asks for LLVM by name (`-lLLVM-20`), never by being handed
-    // whatever lies there.
+    // whatever lies there. Also the shared runtime the ToolChain links next to
+    // a build and links itself (fly-lang/fly#290).
     public bool isToolchainDynLib(const string entry) {
         if str.startsWith(entry, "libLLVM") || str.startsWith(entry, "liblldb") {
+            return true
+        }
+        // the shared runtime (fly-lang/fly#290): linked by the ToolChain itself
+        if str.startsWith(entry, "fly_runtime.") || str.startsWith(entry, "libfly_runtime.") {
             return true
         }
         return str.startsWith(entry, "LLVM-C.")
