@@ -168,7 +168,12 @@ public int lastIndexOf(const string src, const string sub) {
     int ns = 0
     fly.llvm.strSize(src, ss)
     fly.llvm.strSize(sub, ns)
-    if ns == 0 || ns > ss {
+    if ns == 0 {
+        // the empty string is found at the end, as indexOf finds it at 0
+        // (it was -1 before fly-lang/fly#344)
+        return ss
+    }
+    if ns > ss {
         return 0 - 1
     }
     int limit = ss - ns
@@ -311,6 +316,12 @@ public string toLower(const string src) {
     return res
 }
 
+// isTrimmed — the ASCII whitespace trim removes: space, tab, LF, VT, FF, CR
+// (VT and FF were kept before fly-lang/fly#344).
+private bool isTrimmed(const byte b) {
+    return b == 32 || (b >= 9 && b <= 13)
+}
+
 public string trim(const string src) {
     string res = ""
     int size = 0
@@ -323,7 +334,7 @@ public string trim(const string src) {
     if lo < hi {
         fly.llvm.strByteAt(src, lo, b)
     }
-    while lo < hi && (b == 32 || b == 9 || b == 10 || b == 13) {
+    while lo < hi && isTrimmed(b) {
         lo = lo + 1
         if lo < hi {
             fly.llvm.strByteAt(src, lo, b)
@@ -331,7 +342,7 @@ public string trim(const string src) {
     }
     if hi > lo {
         fly.llvm.strByteAt(src, hi - 1, b)
-        while hi > lo && (b == 32 || b == 9 || b == 10 || b == 13) {
+        while hi > lo && isTrimmed(b) {
             hi = hi - 1
             if hi > lo {
                 fly.llvm.strByteAt(src, hi - 1, b)
@@ -360,7 +371,7 @@ public string trimLeft(const string src) {
     if lo < size {
         fly.llvm.strByteAt(src, lo, b)
     }
-    while lo < size && (b == 32 || b == 9 || b == 10 || b == 13) {
+    while lo < size && isTrimmed(b) {
         lo = lo + 1
         if lo < size {
             fly.llvm.strByteAt(src, lo, b)
@@ -387,7 +398,7 @@ public string trimRight(const string src) {
     byte b = 0
     if hi > 0 {
         fly.llvm.strByteAt(src, hi - 1, b)
-        while hi > 0 && (b == 32 || b == 9 || b == 10 || b == 13) {
+        while hi > 0 && isTrimmed(b) {
             hi = hi - 1
             if hi > 0 {
                 fly.llvm.strByteAt(src, hi - 1, b)

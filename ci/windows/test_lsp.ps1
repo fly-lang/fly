@@ -199,7 +199,9 @@ $bytes += Frame('{"jsonrpc":"2.0","id":35,"method":"textDocument/definition","pa
 $bytes += Frame('{"jsonrpc":"2.0","id":36,"method":"textDocument/references","params":{' + $utd + ',"position":{"line":7,"character":32},"context":{"includeDeclaration":false}}}')
 # the transport: a body that is not JSON, a header in lower case
 $bytes += Frame('{this is not json')
-$bytes += Frame('{"jsonrpc":"2.0","id":37,"method":"no/suchMethod","params":{}}', 'content-length: ')
+# two arguments without parentheses: `Frame('a', 'b')` passes ONE array, which
+# put ' content-length: ' after the body and sent the default header
+$bytes += Frame '{"jsonrpc":"2.0","id":37,"method":"no/suchMethod","params":{}}' 'content-length: '
 # receiver typing: a method call and a field access
 $bytes += Frame('{"jsonrpc":"2.0","id":40,"method":"textDocument/definition","params":{' + $ntd + ',"position":{"line":11,"character":15}}}')
 $bytes += Frame('{"jsonrpc":"2.0","id":41,"method":"textDocument/hover","params":{' + $ntd + ',"position":{"line":11,"character":15}}}')

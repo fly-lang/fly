@@ -31,6 +31,15 @@ string bsPath(const string p) {
     return str.replace(p, "/", "\\")
 }
 
+// relFails — does path.rel(b, t) fail?
+bool relFails(const string b, const string t) {
+    handle {
+        string r = path.rel(b, t)
+    }
+    bool failed = error
+    return failed
+}
+
 suite OsPathSuite {
 
     // ── join / joinN ─────────────────────────────────────────────────────────
@@ -40,12 +49,18 @@ suite OsPathSuite {
             assert.assertStr(path.join("/foo/", "bar"), "/foo/bar", 102)   // trailing sep
             assert.assertStr(path.join("/foo", "/bar"), "/foo/bar", 103)   // leading sep
         }
-        case "join drops only one of two adjacent separators": {
-            // Pinned as-is: join strips a separator from ONE side, so a trailing
-            // sep on the base plus a leading sep on the component leaves a double
-            // separator. normalize() is what collapses it.
-            assert.assertStr(path.join("/foo/", "/bar"), "/foo//bar", 104)
-            assert.assertStr(path.normalize(path.join("/foo/", "/bar")), "/foo/bar", 112)
+        case "join keeps one of two adjacent separators": {
+            // fly-lang/fly#344: a trailing sep on the base plus a leading sep on
+            // the component used to leave "/foo//bar".
+            assert.assertStr(path.join("/foo/", "/bar"), "/foo/bar", 104)
+            assert.assertStr(path.join("a//", "//b"), "a/b", 112)
+            assert.assertStr(path.join("/", "/b"), "/b", 114)
+            assert.assertStr(path.join("/", "b"), "/b", 115)
+            assert.assertStr(path.join("a/", "/"), "a/", 116)
+            if str.equals(env.osname(), "windows") {
+                assert.assertStr(path.join("a\\", "\\b"), "a/b", 117)
+                assert.assertStr(path.join("C:\\", "\\b"), "C:/b", 118)
+            }
         }
         case "join with an empty operand": {
             assert.assertStr(path.join("", "bar"), "bar", 105)
@@ -324,6 +339,26 @@ suite OsPathSuite {
             assert.assertStr(path.rel(".", "a/b"), "a/b", 608)
             assert.assertStr(path.rel("a", "."), "..", 609)
             assert.assertStr(path.rel(".", "."), ".", 610)
+        }
+        case "rel fails where the strings cannot give the answer": {
+            // fly-lang/fly#344: these gave "../../b" and "../../D:/b"
+            assert.assertTrue(relFails("../a", "b"), 611)
+            assert.assertTrue(relFails("..", "a"), 612)
+            assert.assertTrue(relFails("a/../../b", "c"), 613)
+            assert.assertTrue(relFails("/a", "b"), 614)
+            assert.assertTrue(relFails("a", "/b"), 615)
+            if str.equals(env.osname(), "windows") {
+                assert.assertTrue(relFails("C:/a", "D:/b"), 616)
+                assert.assertTrue(relFails(bsPath("C:/a"), "/b"), 617)
+                assert.assertStr(path.rel("C:/a", "c:/b"), "../b", 618)
+            }
+        }
+        case "a .. shared by base and target is fine": {
+            assert.assertStr(path.rel("../a", "../b"), "../b", 619)
+            assert.assertStr(path.rel("../a", "../../b"), "../../b", 620)
+            assert.assertStr(path.rel("a", ".."), "../..", 621)
+            assert.assertStr(path.rel("..", ".."), ".", 622)
+            assert.assertTrue(relFails("../..", ".."), 623)              // down into a name it cannot know
         }
     }
 

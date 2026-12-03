@@ -55,6 +55,22 @@ string withByte(const string s, const int idx, const int val) {
     return r
 }
 
+// rawBytes — a string holding exactly the given bytes (0..255 each).
+private string rawBytes(const int[] bs) {
+    int n = 0
+    for b in bs {
+        n = n + 1
+    }
+    pointer buf = mem.alloc(n + 1)
+    int i = 0
+    for b in bs {
+        mem.writeByte(buf, i, (byte)(b & 255))
+        i = i + 1
+    }
+    string r = str.fromBytes(buf, n)
+    return r
+}
+
 // digestOf — the bare hex SHA-256 of a string's bytes.
 string digestOf(const string s) {
     return hash.sha256Hex(s)
@@ -199,6 +215,26 @@ suite TarGzSuite {
             assert.assertEqI(e1, 0, 205)
             assert.assertEqI(e2, 0, 206)
             assert.assertStr(digestOf(a), digestOf(b), 207)
+        }
+        case "a stored block is copied when NLEN complements LEN": {
+            // BFINAL=1 BTYPE=00, LEN=3, NLEN=0xFFFC, then the 3 bytes
+            int[] ok = {1, 3, 0, 252, 255, 97, 98, 99}
+            int e = 0
+            string out = targz.inflate(rawBytes(ok), e)
+            assert.assertEqI(e, 0, 208)
+            assert.assertStr(out, "abc", 209)
+        }
+        case "a stored block whose NLEN does not complement LEN is error 12": {
+            // fly-lang/fly#344: NLEN was skipped, so these were copied anyway
+            int[] zero = {1, 3, 0, 0, 0, 97, 98, 99}
+            int e = 0
+            string out = targz.inflate(rawBytes(zero), e)
+            assert.assertEqI(e, 12, 210)
+            assert.assertEmpty(out, 211)
+            int[] off = {1, 3, 0, 252, 254, 97, 98, 99}
+            int e2 = 0
+            targz.inflate(rawBytes(off), e2)
+            assert.assertEqI(e2, 12, 212)
         }
     }
 

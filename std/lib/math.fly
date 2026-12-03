@@ -310,6 +310,12 @@ public double cbrt(const double x) {
     fly.llvm.fabs(x, v)
     double third = 0.3333333333333333
     fly.llvm.pow(v, third, res)
+    // pow(v, 1/3) is off by an ulp on perfect cubes (64 gives 3.9999999999999996)
+    // because 1/3 is not exact: one Newton step on r^3 = v corrects it. Skipped
+    // for 0, inf and NaN, where the step would divide by zero or by infinity.
+    if res > 0.0 && res < 1.0e100 {
+        res = res - (res * res * res - v) / (3.0 * res * res)
+    }
     if x < 0.0 {
         return 0.0 - res
     }

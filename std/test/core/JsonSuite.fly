@@ -363,6 +363,60 @@ suite JsonSuite {
             assert.assertEqI(e, 0, 413)
             json.freeValue(v)
         }
+        case "content after the root value is 311": {
+            // fly-lang/fly#344: these were read up to the value with errOut 0
+            string[] docs = {"[1] garbage", "1 2", "{} x", "truex", "nullnull", "[]]", "0 ,"}
+            int k = 0
+            for d in docs {
+                int e = 0
+                pointer v = json.parse(d, e)
+                assert.assertEqI(e, 311, 420 + k)
+                json.freeValue(v)
+                k = k + 1
+            }
+            int e2 = 0
+            pointer w = json.parse(" [1] \n\t\r ", e2)
+            assert.assertEqI(e2, 0, 429)                    // trailing whitespace is fine
+            json.freeValue(w)
+        }
+        case "a malformed number is 312": {
+            string[] docs = {"-", "--1", "01", "-01", "1.", "1.e5", "1e", "1e+", "1E-", "[01]", "{|a|:1.}"}
+            int k = 0
+            for d in docs {
+                int e = 0
+                pointer v = json.parse(mkJson(d), e)
+                assert.assertEqI(e, 312, 430 + k)
+                json.freeValue(v)
+                k = k + 1
+            }
+        }
+        case "RFC 8259 numbers still parse": {
+            string[] docs = {"0", "-0", "10", "-12", "0.5", "-0.25", "1e5", "1E+5", "2e-3", "0e0", "1.5E10"}
+            int k = 0
+            for d in docs {
+                int e = 0
+                pointer v = json.parse(d, e)
+                assert.assertEqI(e, 0, 450 + k)
+                assert.assertStr(json.asString(v), d, 465 + k)
+                json.freeValue(v)
+                k = k + 1
+            }
+        }
+        case "a raw control byte in a string is 313": {
+            string[] docs = {"|a\nb|", "|\t|", "|\x01|", "{|k\r|:1}"}
+            int k = 0
+            for d in docs {
+                int e = 0
+                pointer v = json.parse(mkJson(d), e)
+                assert.assertEqI(e, 313, 480 + k)
+                json.freeValue(v)
+                k = k + 1
+            }
+            int e2 = 0
+            pointer w = json.parse(mkJson("|a~nb~t|"), e2)
+            assert.assertEqI(e2, 0, 485)                     // the escaped forms are fine
+            json.freeValue(w)
+        }
     }
 
     // ── escape decoding on read ──────────────────────────────────────────────
@@ -571,7 +625,7 @@ suite JsonSuite {
             assert.assertStr(json.write(o), mkJson("{|a|:9,|b|:2}"), 713)
             json.freeValue(o)
         }
-        case "add and put on the wrong kind are no-ops": {
+        case "add and put on the wrong kind add nothing and release the child": {
             pointer n = json.newInt(1)
             json.add(n, json.newInt(2))
             json.put(n, "k", json.newInt(3))

@@ -12,7 +12,7 @@ import fly.data.List
 // Several behaviours here are deliberately asymmetric and are PINNED as-is —
 // they are fly.str's defined semantics, not oversights to "fix" in a test:
 //   indexOf(s, "")      →  0        contains(s, "")  →  true
-//   lastIndexOf(s, "")  → -1        count(s, "")     →  0
+//   lastIndexOf(s, "")  → len(s)    count(s, "")     →  0
 //   replace(s, "", to)  →  s        count is NON-OVERLAPPING (advances by |from|)
 //
 // The last two methods cover the `string` ==/!= operator (codegen emits a size
@@ -161,9 +161,10 @@ suite StrSuite {
             assert.assertEqI(str.lastIndexOf("a.b.c", "."), 3, 230)
             assert.assertEqI(str.lastIndexOf("hello", "hello"), 0, 231)
         }
-        case "lastIndexOf misses, and an empty needle is -1": {
-            // Deliberately asymmetric with indexOf — pinned, not a typo.
-            assert.assertEqI(str.lastIndexOf("hello", ""), 0 - 1, 232)
+        case "lastIndexOf misses, and finds an empty needle at the end": {
+            // fly-lang/fly#344: an empty needle was -1, while indexOf finds it at 0
+            assert.assertEqI(str.lastIndexOf("hello", ""), 5, 232)
+            assert.assertEqI(str.lastIndexOf("", ""), 0, 290)
             assert.assertEqI(str.lastIndexOf("hi", "hello"), 0 - 1, 233)
             assert.assertEqI(str.lastIndexOf("hello", "z"), 0 - 1, 234)
             assert.assertEqI(str.lastIndexOf("", "a"), 0 - 1, 235)
@@ -212,7 +213,7 @@ suite StrSuite {
             assert.assertStr(str.trim("  hello  "), "hello", 311)
             assert.assertStr(str.trim("hello"), "hello", 312)         // nothing to trim
             assert.assertEmpty(str.trim(""), 313)
-            // trim recognises exactly four bytes: space, tab, LF, CR.
+            // trim recognises six bytes: space, tab, LF, VT, FF, CR.
             string tab = "\t"
             string lf = "\n"
             string cr = "\r"
@@ -230,6 +231,13 @@ suite StrSuite {
             assert.assertEmpty(str.trim(ws), 320)
             assert.assertEmpty(str.trimLeft(ws), 331)
             assert.assertEmpty(str.trimRight(ws), 332)
+        }
+        case "trim removes VT and FF too": {
+            // fly-lang/fly#344: "\x0B" and "\x0C" used to be kept.
+            assert.assertStr(str.trim("\x0B\x0Chi\x0C\x0B"), "hi", 333)
+            assert.assertStr(str.trimLeft("\x0Bhi "), "hi ", 334)
+            assert.assertStr(str.trimRight(" hi\x0C"), " hi", 335)
+            assert.assertStr(str.trim("\x08hi\x0E"), "\x08hi\x0E", 336)   // neighbours kept
         }
         case "trimLeft": {
             assert.assertStr(str.trimLeft("  hello  "), "hello  ", 321)

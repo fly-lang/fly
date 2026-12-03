@@ -29,6 +29,7 @@ import fly.os.path
 //   9  bad tar header (checksum) — not an ustar archive, or corrupt
 //   10 an entry could not be written to disk
 //   11 an entry whose path escapes the destination directory (see safeName)
+//   12 a stored block whose NLEN is not the one's complement of its LEN
 //
 // The `& 255` on every byte read is load-bearing, not defensive: byte→int
 // widening SIGN-EXTENDS on Linux and ZERO-EXTENDS on Windows. In a bit reader
@@ -332,6 +333,14 @@ private void storedBlock(const pointer st) {
     int lo = byteOfBuf(src, pos)
     int hi = byteOfBuf(src, pos + 1)
     int n = lo | (hi << 8)
+    // RFC 1951 §3.2.4: NLEN is the one's complement of LEN; a block whose two
+    // disagree is corrupt (it was copied anyway before fly-lang/fly#344)
+    int nlen = byteOfBuf(src, pos + 2) | (byteOfBuf(src, pos + 3) << 8)
+    int check = n ^ nlen
+    if check != 65535 {
+        setErr(st, 12)
+        return
+    }
     pos = pos + 4
     if pos + n > srcLen {
         setErr(st, 1)
