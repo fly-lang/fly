@@ -334,11 +334,15 @@ public class CodeGenExpr : SemaVisitor {
         return w
     }
 
-    // isUnsignedInt — integer with an even rank (byte/ushort/uint/ulong/pointer).
+    // isUnsignedInt — integer with an even rank (byte/ushort/uint/ulong/pointer),
+    // and bool: an i1 widens with zext and orders unsigned, so true is 1 and
+    // true > false (fly-lang/fly#331).
     public bool isUnsignedInt(const SemaType t) {
         bool r = false
         if t != null {
-            if t.isInteger() {
+            if t.isBool() {
+                r = true
+            } elsif t.isInteger() {
                 if t.getRank() % 2 == 0 {
                     r = true
                 }

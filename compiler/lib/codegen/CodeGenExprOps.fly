@@ -1111,14 +1111,18 @@ public class CodeGenExprOps {
         SemaType lt = left.getType()
         SemaType rt = right.getType()
 
-        // String ==/!= : icmp on the %string aggregate is invalid IR. Compare the
-        // sizes, and only when they match memcmp the bytes; merge through a bool slot
-        // (buildPhi has no addIncoming binding — see ternary).
+        // Strings: icmp on the %string aggregate is invalid IR. `==` `!=` compare
+        // the sizes, and only when they match memcmp the bytes; `<` `<=` `>` `>=`
+        // order them byte by byte (stringOrder).
         if lt != null {
             if rt != null {
                 if lt.isString() {
                     if rt.isString() {
-                        CodeGenExprOps.stringEq(cge, node, k, l, r)
+                        if k == ASTBinaryKind.OP_BINARY_COMPARE_EQ || k == ASTBinaryKind.OP_BINARY_COMPARE_NE {
+                            CodeGenExprOps.stringEq(cge, node, k, l, r)
+                        } else {
+                            CodeGenExprOps.stringOrder(cge, node, k, l, r)
+                        }
                         return
                     }
                 }
@@ -1225,6 +1229,53 @@ public class CodeGenExprOps {
             return
         }
         node.setLlvmValue(eq)
+    }
+
+    // stringOrder — lower a string `<` `<=` `>` `>=` (fly-lang/fly#331) in the order
+    // of str.compare: byte by byte, unsigned, a prefix first. memcmp the bytes the
+    // two strings have in common; when they differ, the sign of memcmp decides,
+    // otherwise the sizes do. No branch: two selects.
+    public static void stringOrder(const CodeGenExpr cge, const SemaBinary node, const ASTBinaryKind k,
+            const pointer l, const pointer r) {
+        LLVM llvm = cge.getLLVM()
+        CodeGenModule cgm = cge.getCgm()
+        pointer b = cge.getBuilder()
+        pointer i64t
+        llvm.int64TypeInContext(cgm.getCtx(), i64t)
+
+        // the common size: the smaller of the two size fields (%string index 1)
+        pointer size1
+        llvm.buildExtractValue(b, l, 1, "s1size", size1)
+        pointer size2
+        llvm.buildExtractValue(b, r, 1, "s2size", size2)
+        pointer shorter
+        llvm.buildICmp(b, icmpPred(ASTBinaryKind.OP_BINARY_COMPARE_LT, true), size1, size2, "sshorter", shorter)
+        pointer common
+        llvm.buildSelect(b, shorter, size1, size2, "scommon", common)
+        pointer commonW
+        llvm.buildZExt(b, common, i64t, "scommonw", commonW)
+
+        // memcmp the common bytes (index 0 = ptr)
+        pointer p1
+        llvm.buildExtractValue(b, l, 0, "s1ptr", p1)
+        pointer p2
+        llvm.buildExtractValue(b, r, 0, "s2ptr", p2)
+        pointer mres = cgm.emitMemcmp(p1, p2, commonW)
+        pointer i32t
+        llvm.typeOf(mres, i32t)
+        pointer zero
+        llvm.constNull(i32t, zero)
+
+        // the bytes decide when they differ, the sizes when they do not
+        pointer same
+        llvm.buildICmp(b, icmpPred(ASTBinaryKind.OP_BINARY_COMPARE_EQ, false), mres, zero, "ssame", same)
+        pointer bySize
+        llvm.buildICmp(b, icmpPred(k, true), size1, size2, "sbysize", bySize)
+        pointer byBytes
+        llvm.buildICmp(b, icmpPred(k, false), mres, zero, "sbybytes", byBytes)
+        pointer v
+        llvm.buildSelect(b, same, bySize, byBytes, "sorder", v)
+        node.setLlvmValue(v)
     }
 
     // unary — logical not + pre/post increment/decrement.
@@ -1335,9 +1386,9 @@ public class CodeGenExprOps {
 
         if fromF {
             if toF {
-                if to.getRank() >= from.getRank() {
+                if to.getRank() > from.getRank() {
                     llvm.buildFPExt(b, val, toTy, "fpext", v)
-                } else {
+                } elsif to.getRank() < from.getRank() {
                     llvm.buildFPTrunc(b, val, toTy, "fptrunc", v)
                 }
             } else {
@@ -1452,13 +1503,14 @@ public int icmpPred(const ASTBinaryKind k, const bool uns) {
     return 41   // SLE
 }
 
-// LLVM RealPredicate codes (ordered comparisons).
+// LLVM RealPredicate codes: ordered comparisons, except `!=`, which is unordered
+// (UNE) so it is always the negation of `==`: NaN != NaN is true.
 public int fcmpPred(const ASTBinaryKind k) {
     if k == ASTBinaryKind.OP_BINARY_COMPARE_EQ {
         return 1
     }
     if k == ASTBinaryKind.OP_BINARY_COMPARE_NE {
-        return 6
+        return 14
     }
     if k == ASTBinaryKind.OP_BINARY_COMPARE_GT {
         return 2

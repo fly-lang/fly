@@ -1,0 +1,174 @@
+import fly.assert
+
+// ─────────────────────────────────────────────────────────────────────────────
+// ExecValuesSuite — EXECUTED values of conversions and comparisons
+// (fly-lang/fly#331): a `float` is 32-bit, a `bool` is 0 or 1 in every numeric
+// type and orders false < true, `!=` on floats is the negation of `==` (NaN != NaN),
+// and `<` `<=` `>` `>=` order strings byte by byte like str.compare. The values go
+// through a function so nothing is folded before codegen.
+//
+// Assert codes: 1xx float, 2xx bool, 3xx NaN, 4xx string order.
+// ─────────────────────────────────────────────────────────────────────────────
+
+private double opaqueD(const double x) {
+    return x
+}
+
+private bool opaqueB(const bool b) {
+    return b
+}
+
+private string opaqueS(const string s) {
+    return s
+}
+
+private float halfF(const float x) {
+    return (float)(x / 2.0)
+}
+
+struct FloatPair {
+    float a
+    float b
+}
+
+suite ExecValuesSuite {
+
+    void floatTest() {
+        case "a float keeps 24 bits of mantissa": {
+            float f = (float)opaqueD(16777217.0)
+            double d = f
+            assert.assertTrue(d == 16777216.0, 101)
+        }
+        case "0.1 as a float is not 0.1 as a double": {
+            float f = (float)opaqueD(0.1)
+            double d = f
+            assert.assertTrue(d != 0.1, 102)
+            assert.assertApproxEps(d, 0.1, 0.00000001, 103)
+        }
+        case "a float overflows to infinity beyond 3.4e38": {
+            float f = (float)opaqueD(1.0e40)
+            double d = f
+            assert.assertTrue(d > 1.0e308, 104)
+        }
+        case "a float through a parameter and a return": {
+            float f = (float)opaqueD(5.0)
+            float h = halfF(f)
+            assert.assertTrue((double)h == 2.5, 105)
+        }
+        case "float fields of a struct": {
+            FloatPair p = {a = 1.5, b = 2.25}
+            p.b = p.b + (float)opaqueD(1.0)
+            assert.assertTrue((double)p.a == 1.5, 106)
+            assert.assertTrue((double)p.b == 3.25, 107)
+        }
+        case "float elements of an array": {
+            float[3] fs
+            fs[1] = (float)opaqueD(16777217.0)
+            double d = fs[1]
+            assert.assertTrue(d == 16777216.0, 108)
+            assert.assertTrue((double)fs[0] == 0.0, 109)
+        }
+    }
+
+    void boolTest() {
+        case "true is 1 and false is 0 in every integer type": {
+            bool t = opaqueB(true)
+            bool f = opaqueB(false)
+            assert.assertEqI((int)t, 1, 201)
+            assert.assertEqI((int)f, 0, 202)
+            assert.assertEqL((long)t, 1, 203)
+            assert.assertEqL((long)f, 0, 204)
+            assert.assertEqI((int)(byte)t, 1, 205)
+            assert.assertEqI((int)(short)t, 1, 206)
+            assert.assertEqL((long)(uint)t, 1, 207)
+            assert.assertEqL((long)(ulong)t, 1, 208)
+        }
+        case "true is 1.0 as a float and a double": {
+            bool t = opaqueB(true)
+            bool f = opaqueB(false)
+            assert.assertTrue((double)t == 1.0, 211)
+            assert.assertTrue((double)f == 0.0, 212)
+            float ft = (float)t
+            assert.assertTrue((double)ft == 1.0, 213)
+        }
+        case "a constant and a comparison convert the same": {
+            assert.assertEqI((int)true, 1, 221)
+            assert.assertEqL((long)false, 0, 222)
+            int n = 3
+            assert.assertEqI((int)(n > 2), 1, 223)
+            assert.assertEqI((int)opaqueB(true) + 1, 2, 224)
+        }
+        case "false orders before true": {
+            bool t = opaqueB(true)
+            bool f = opaqueB(false)
+            assert.assertTrue(t > f, 231)
+            assert.assertTrue(f < t, 232)
+            assert.assertTrue(t >= t, 233)
+            assert.assertFalse(t < f, 234)
+            assert.assertFalse(f >= t, 235)
+        }
+    }
+
+    void nanTest() {
+        case "NaN is unequal to itself": {
+            double n = opaqueD(0.0) / opaqueD(0.0)
+            assert.assertTrue(n != n, 301)
+            assert.assertFalse(n == n, 302)
+        }
+        case "NaN is unordered": {
+            double n = opaqueD(0.0) / opaqueD(0.0)
+            assert.assertFalse(n < 1.0, 311)
+            assert.assertFalse(n >= 1.0, 312)
+            assert.assertTrue(n != 1.0, 313)
+        }
+        case "a float NaN too": {
+            float n = (float)(opaqueD(0.0) / opaqueD(0.0))
+            assert.assertTrue(n != n, 321)
+            assert.assertFalse(n == n, 322)
+        }
+        case "ordinary values compare as before": {
+            double a = opaqueD(1.5)
+            assert.assertFalse(a != 1.5, 331)
+            assert.assertTrue(a != 2.5, 332)
+        }
+    }
+
+    void stringOrderTest() {
+        case "the first differing byte decides": {
+            string a = opaqueS("abc")
+            string b = opaqueS("abd")
+            assert.assertTrue(a < b, 401)
+            assert.assertTrue(a <= b, 402)
+            assert.assertFalse(a > b, 403)
+            assert.assertFalse(a >= b, 404)
+            assert.assertTrue(b > a, 405)
+        }
+        case "equal strings": {
+            string a = opaqueS("abc")
+            string b = opaqueS("abc")
+            assert.assertFalse(a < b, 411)
+            assert.assertTrue(a <= b, 412)
+            assert.assertFalse(a > b, 413)
+            assert.assertTrue(a >= b, 414)
+        }
+        case "a prefix sorts first": {
+            string a = opaqueS("ab")
+            string b = opaqueS("abc")
+            assert.assertTrue(a < b, 421)
+            assert.assertTrue(b > a, 422)
+            assert.assertTrue(opaqueS("") < a, 423)
+            assert.assertFalse(opaqueS("") < opaqueS(""), 424)
+            assert.assertTrue(opaqueS("") <= opaqueS(""), 425)
+        }
+        case "bytes compare unsigned": {
+            string hi = opaqueS("\xC3\xA9")
+            string lo = opaqueS("z")
+            assert.assertTrue(hi > lo, 431)
+            assert.assertTrue(lo < hi, 432)
+        }
+        case "a shorter string with a greater byte sorts after": {
+            assert.assertTrue(opaqueS("b") > opaqueS("abc"), 441)
+            assert.assertTrue(opaqueS("abc") < opaqueS("b"), 442)
+        }
+    }
+}

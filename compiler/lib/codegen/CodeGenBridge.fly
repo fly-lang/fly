@@ -228,7 +228,7 @@ public class CodeGenBridge {
                 llvm.int32TypeInContext(cgm.getCtx(), retTy)
                 isBool = true
             } elsif ot.isFloat() {
-                if ot.getRank() >= 64 {
+                if ot.getRank() > 320 { // double (640); float is 320
                     llvm.doubleTypeInContext(cgm.getCtx(), retTy)
                 } else {
                     llvm.floatTypeInContext(cgm.getCtx(), retTy)

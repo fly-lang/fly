@@ -15,7 +15,7 @@ import fly.assert
 // Only symbols present in every libc/UCRT are used, and the `lib` string is a
 // static-link hint, not a dlopen path.
 //
-// Assert codes: 1xx string arguments, 2xx numeric arguments.
+// Assert codes: 1xx string arguments, 2xx numeric arguments, 3xx float arguments.
 // ─────────────────────────────────────────────────────────────────────────────
 
 struct StrlenArgs : Args {
@@ -24,6 +24,14 @@ struct StrlenArgs : Args {
 
 struct AbsArgs : Args {
     int v
+}
+
+struct FabsfArgs : Args {
+    float v
+}
+
+struct FabsArgs : Args {
+    double v
 }
 
 suite BridgeSuite {
@@ -84,6 +92,29 @@ suite BridgeSuite {
             libc.call("abs", args, r)
             assert.assertEqI(r, 0, 203)
             delete libc
+        }
+    }
+
+    // ── a float and a double argument and result (fly-lang/fly#331): a float
+    // goes to C as a 32-bit float, not as a double ──────────────────────────
+    void floatArgTest() {
+        case "fabsf through the bridge": {
+            FabsfArgs args = new FabsfArgs()
+            args.v = (float)(0.0 - 2.5)
+            CLang libm = new CLang("libm.so.6")
+            float r = 0.0
+            libm.call("fabsf", args, r)
+            assert.assertTrue((double)r == 2.5, 301)
+            delete libm
+        }
+        case "fabs through the bridge": {
+            FabsArgs args = new FabsArgs()
+            args.v = 0.0 - 2.5
+            CLang libm = new CLang("libm.so.6")
+            double r = 0.0
+            libm.call("fabs", args, r)
+            assert.assertTrue(r == 2.5, 302)
+            delete libm
         }
     }
 }
