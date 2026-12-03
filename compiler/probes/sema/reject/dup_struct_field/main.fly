@@ -1,0 +1,8 @@
+// fly-lang/fly#340: a struct field declared twice.
+struct Point {
+    int x
+    int x
+}
+
+void main() {
+}

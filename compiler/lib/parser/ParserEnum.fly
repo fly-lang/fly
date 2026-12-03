@@ -4,6 +4,7 @@ import fly.compiler.basic.*
 import fly.compiler.ast.*
 import fly.compiler.parser.*
 import fly.data.*
+import fly.str
 
 // ─────────────────────────────────────────────────────────────────────────────
 // ParserEnum — enum declaration parsing, split out of Parser. Static method
@@ -21,6 +22,7 @@ public class ParserEnum {
         string nm = ""
         SourceLocation nloc = p.curLoc()      // the NAME token, for setNameLoc
         if p.curIsNamePart() {
+            p.checkDeclName()       // `enum while` (fly-lang/fly#340)
             nm = p.curText()
             p.bump()
         } else {
@@ -31,6 +33,8 @@ public class ParserEnum {
         e.setNameLoc(nloc)
         List<ASTModifier> noMods = new List<ASTModifier>()   // an entry keeps no modifier
         p.expectPunct("{")
+        // the constants written so far: each name once (fly-lang/fly#340)
+        List<string> seen = new List<string>()
         bool go = p.curIsPunct("}") == false
         while go {
             if p.curIsKw("delete") && p.nxtIsPunct("(") {
@@ -44,7 +48,14 @@ public class ParserEnum {
                 }
                 go = p.curIsPunct("}") == false && p.hadErr() == false
             } elsif p.curIsNamePart() {
+                p.checkDeclName()   // `enum E { new, class }` (fly-lang/fly#340)
                 SourceLocation eloc = p.curLoc()
+                if p.hasName(seen, p.curText()) {
+                    p.noteDecl(eloc, "t",
+                        str.concat(str.concat("constant '", p.curText()), str.concat("' is declared twice in enum '",
+                            str.concat(nm, "'"))))
+                }
+                seen.add(p.curText())
                 ASTEnumEntry _entry = ASTBuilder.CreateEnumEntry(eloc, e, p.curText(), noMods)
                 p.bump()
                 if p.curIsPunct(",") {
@@ -56,6 +67,12 @@ public class ParserEnum {
                 go = false
             }
         }
+        // an enum has at least one constant: a variable of it starts at the first
+        // (fly-lang/fly#340)
+        if seen.size() == 0 && p.hadErr() == false {
+            p.noteDecl(nloc, "e", nm)
+        }
+        delete seen
         p.expectPunct("}")
         delete noMods
         return e

@@ -1,0 +1,1 @@
+field 'f' is already declared in 'Box'

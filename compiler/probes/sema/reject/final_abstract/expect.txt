@@ -1,0 +1,1 @@
+a class cannot be both 'final' and 'abstract'

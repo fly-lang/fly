@@ -1,0 +1,7 @@
+// fly-lang/fly#340: an enum with no constant.
+enum Mode {
+}
+
+void main() {
+    Mode m
+}

@@ -1,0 +1,13 @@
+// fly-lang/fly#340: an abstract method with a body.
+abstract class Shape {
+
+    public Shape() {
+    }
+
+    abstract int sides() {
+        return 3
+    }
+}
+
+void main() {
+}

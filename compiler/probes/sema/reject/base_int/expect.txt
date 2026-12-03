@@ -1,0 +1,1 @@
+a class extends a class or a struct and implements interfaces, not 'int'

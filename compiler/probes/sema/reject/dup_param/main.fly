@@ -1,0 +1,7 @@
+// fly-lang/fly#340: a parameter declared twice.
+int g(const int a, const int a) {
+    return a
+}
+
+void main() {
+}

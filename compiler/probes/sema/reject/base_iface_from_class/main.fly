@@ -1,0 +1,13 @@
+// fly-lang/fly#340: an interface that extends a class.
+class Box {
+
+    public Box() {
+    }
+}
+
+interface Shape : Box {
+    int sides()
+}
+
+void main() {
+}

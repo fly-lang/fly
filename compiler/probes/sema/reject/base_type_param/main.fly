@@ -1,0 +1,9 @@
+// fly-lang/fly#340: a generic class that extends its type parameter.
+class Box<T> : T {
+
+    public Box() {
+    }
+}
+
+void main() {
+}

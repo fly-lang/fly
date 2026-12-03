@@ -1,0 +1,9 @@
+// fly-lang/fly#340: a class that extends string.
+class Box : string {
+
+    public Box() {
+    }
+}
+
+void main() {
+}

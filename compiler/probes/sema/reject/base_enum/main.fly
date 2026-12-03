@@ -1,0 +1,13 @@
+// fly-lang/fly#340: a class that extends an enum.
+enum Mode {
+    ON
+}
+
+class Box : Mode {
+
+    public Box() {
+    }
+}
+
+void main() {
+}

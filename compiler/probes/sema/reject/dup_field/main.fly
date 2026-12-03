@@ -1,0 +1,11 @@
+// fly-lang/fly#340: a field declared twice.
+class Box {
+    int f
+    int f
+
+    public Box() {
+    }
+}
+
+void main() {
+}

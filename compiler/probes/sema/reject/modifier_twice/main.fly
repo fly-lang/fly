@@ -1,0 +1,10 @@
+// fly-lang/fly#340: a modifier written twice.
+class Box {
+    private private int x
+
+    public Box() {
+    }
+}
+
+void main() {
+}

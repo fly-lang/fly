@@ -1,0 +1,6 @@
+// fly-lang/fly#340: a class both final and abstract.
+final abstract class Shape {
+}
+
+void main() {
+}

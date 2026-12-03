@@ -1,0 +1,9 @@
+// fly-lang/fly#340: a class that extends a builtin type.
+class Box : int {
+
+    public Box() {
+    }
+}
+
+void main() {
+}

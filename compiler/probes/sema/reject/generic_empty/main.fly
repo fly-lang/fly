@@ -1,0 +1,6 @@
+// fly-lang/fly#340: a type parameter list with no parameter.
+class Box<> {
+}
+
+void main() {
+}

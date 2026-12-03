@@ -1,0 +1,8 @@
+// fly-lang/fly#340: a reserved word as an enum constant.
+enum Mode {
+    ON,
+    new
+}
+
+void main() {
+}

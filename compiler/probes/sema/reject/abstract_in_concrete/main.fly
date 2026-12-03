@@ -1,0 +1,11 @@
+// fly-lang/fly#340: an abstract method in a class that is not abstract.
+class Shape {
+
+    public Shape() {
+    }
+
+    abstract int sides()
+}
+
+void main() {
+}

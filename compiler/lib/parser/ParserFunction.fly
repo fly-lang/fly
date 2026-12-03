@@ -4,6 +4,7 @@ import fly.compiler.basic.*
 import fly.compiler.ast.*
 import fly.compiler.parser.*
 import fly.data.*
+import fly.str
 
 // ─────────────────────────────────────────────────────────────────────────────
 // ParserFunction — parameter and generic-type-parameter parsing, split out of
@@ -36,6 +37,10 @@ public class ParserFunction {
                 go = false
             }
         }
+        // `class A<> {}` names no type parameter (fly-lang/fly#340)
+        if params.size() == 0 && p.hadErr() == false {
+            p.noteDecl(p.curLoc(), "g", "")
+        }
         p.closeTypeArgs()
         return params
     }
@@ -45,6 +50,7 @@ public class ParserFunction {
         List<ASTParam> params = new List<ASTParam>()
         p.expectPunct("(")
         int group = p.newParamGroup()
+        List<string> seen = new List<string>()    // each name once (fly-lang/fly#340)
         bool go = p.curIsPunct(")") == false
         while go {
             p.noteParam(group)
@@ -56,6 +62,11 @@ public class ParserFunction {
             if p.curIsNamePart() {
                 p.checkDeclName()
                 nm = p.curText()
+                if p.hasName(seen, nm) {
+                    p.noteDecl(nloc, "t",
+                        str.concat(str.concat("parameter '", nm), "' is declared twice"))
+                }
+                seen.add(nm)
                 p.bump()
             } else {
                 p.reportErr(DiagID.err_parser_invalid_param)
@@ -77,6 +88,7 @@ public class ParserFunction {
                 go = false
             }
         }
+        delete seen
         p.expectPunct(")")
         return params
     }

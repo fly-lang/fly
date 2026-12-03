@@ -1,0 +1,25 @@
+// fly-lang/fly#340: a base method overridden with another return type.
+class Base {
+
+    public Base() {
+    }
+
+    public int size() {
+        return 1
+    }
+}
+
+class Derived : Base {
+
+    public Derived() {
+    }
+
+    public string size() {
+        return "x"
+    }
+}
+
+void main() {
+    Base b = new Derived()
+    delete b
+}

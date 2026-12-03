@@ -1,0 +1,10 @@
+// fly-lang/fly#340: two visibility modifiers.
+class Box {
+    public private int x
+
+    public Box() {
+    }
+}
+
+void main() {
+}

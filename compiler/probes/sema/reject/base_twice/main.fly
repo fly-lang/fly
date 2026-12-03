@@ -1,0 +1,17 @@
+// fly-lang/fly#340: an interface listed twice among the bases.
+interface Shape {
+    int sides()
+}
+
+class Square : Shape, Shape {
+
+    public Square() {
+    }
+
+    public int sides() {
+        return 4
+    }
+}
+
+void main() {
+}

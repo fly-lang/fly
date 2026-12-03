@@ -1,0 +1,15 @@
+// fly-lang/fly#340: two identical constructors.
+class Box {
+    int v
+
+    public Box(const int v) {
+        this.v = v
+    }
+
+    public Box(const int w) {
+        this.v = w + 1
+    }
+}
+
+void main() {
+}

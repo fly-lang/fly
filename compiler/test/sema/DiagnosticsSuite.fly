@@ -199,12 +199,11 @@ suite DiagnosticsSuite {
         }
     }
 
-    void diamondAmbiguityTest() {
-        case "ambiguous inherited default method is reported": {
+    void interfaceBodyTest() {
+        case "a method body in an interface is reported": {
             Parser p = new Parser("
                 public interface A { int foo() { return 1 } }
-                public interface B { int foo() { return 2 } }
-                public class D : A, B { }
+                public class D : A { public int foo() { return 3 } }
             ")
             ASTModule m = p.parseModule("t")
             assert.assertTrue(p.isSuccess(), 70)
@@ -221,11 +220,11 @@ suite DiagnosticsSuite {
         }
     }
 
-    void diamondResolvedTest() {
-        case "overriding the conflicting method resolves the diamond": {
+    void interfaceSignaturesTest() {
+        case "two interfaces declaring the same method, implemented once": {
             Parser p = new Parser("
-                public interface A { int foo() { return 1 } }
-                public interface B { int foo() { return 2 } }
+                public interface A { int foo() }
+                public interface B { int foo() }
                 public class D : A, B { public int foo() { return 3 } }
             ")
             ASTModule m = p.parseModule("t")

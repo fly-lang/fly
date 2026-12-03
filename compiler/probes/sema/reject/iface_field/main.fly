@@ -1,0 +1,8 @@
+// fly-lang/fly#340: a field in an interface.
+interface Shape {
+    int count
+    int sides()
+}
+
+void main() {
+}

@@ -803,8 +803,18 @@ public class Parser {
         this.mixArgs.add(str.concat("d;", str.concat(name, ";")))
     }
 
-    // flushMixes — report the mixes noteMix recorded, the removed words and the
-    // destructors written in an enum.
+    // noteDecl — a declaration rule broken at `loc` (fly-lang/fly#340): `kind` "t"
+    // something declared twice (`arg` the whole message), "e" an enum with no
+    // constant (`arg` its name), "g" an empty type parameter list. Reported with
+    // the mixes, so the parse goes on and reports nothing else for it. `arg`
+    // holds no ';'.
+    public void noteDecl(const SourceLocation loc, const string kind, const string arg) {
+        this.mixLocs.add(loc)
+        this.mixArgs.add(str.concat(kind, str.concat(";", str.concat(arg, ";"))))
+    }
+
+    // flushMixes — report the mixes noteMix recorded, the removed words, the
+    // destructors written in an enum and the declaration rules noteDecl recorded.
     public void flushMixes() {
         int i = 0
         while i < this.mixLocs.size() {
@@ -819,10 +829,16 @@ public class Parser {
                 id = DiagID.err_parser_removed_alloc
             } elsif str.startsWith(e, "d") {
                 id = DiagID.err_parser_enum_destructor
+            } elsif str.startsWith(e, "t") {
+                id = DiagID.err_parser_declared_twice
+            } elsif str.startsWith(e, "e") {
+                id = DiagID.err_parser_empty_enum
+            } elsif str.startsWith(e, "g") {
+                id = DiagID.err_parser_empty_type_params
             }
             DiagnosticBuilder b = this.diags.report(this.mixLocs.get(i), id)
             b.addStr(str.substring(rest, 0, s2))
-            if id != DiagID.err_parser_removed_alloc && id != DiagID.err_parser_enum_destructor {
+            if id == DiagID.err_parser_mixed_operators || id == DiagID.err_parser_comparison_operand {
                 b.addStr(str.substring(rest, s2 + 1, str.len(rest)))
             }
             b.emit()
@@ -844,6 +860,19 @@ public class Parser {
     public void reportErrStr(const DiagID id, const string arg) {
         this.reportErrAt(this.curLoc(), id, arg)
     }
+
+    // hasName — is `n` one of `names`?
+    public bool hasName(const List<string> names, const string n) {
+        int i = 0
+        while i < names.size() {
+            if str.equals(names.get(i), n) {
+                return true
+            }
+            i = i + 1
+        }
+        return false
+    }
+
     public void expectPunct(const string p) {
         if this.curIsPunct(p) {
             this.bump()
@@ -1041,11 +1070,17 @@ public class Parser {
     }
 
     // ── ParseModifiers ────────────────────────────────────────────────────────
+    // A modifier is written once, and a declaration has at most one visibility
+    // (fly-lang/fly#340): `private private` and `public private` are errors at
+    // the second word.
     public List<ASTModifier> parseModifiers() {
         List<ASTModifier> mods = new List<ASTModifier>()
         bool go = true
         while go {
             SourceLocation loc = this.curLoc()
+            if this.cur.kind == TokenKind.KEYWORD {
+                this.checkModifier(mods)
+            }
             if this.curIsKw("public") {
                 mods.add(ASTBuilder.CreateModifier(loc,ASTModifierKind.MOD_PUBLIC))
                 this.bump()
@@ -1072,6 +1107,52 @@ public class Parser {
             }
         }
         return mods
+    }
+
+    // checkModifier — the current token, a keyword, against the modifiers read
+    // before it: the same modifier again, or a second visibility, is an error.
+    public void checkModifier(const List<ASTModifier> mods) {
+        ASTModifierKind k = ASTModifierKind.MOD_CONSTANT
+        if this.curIsKw("public") {
+            k = ASTModifierKind.MOD_PUBLIC
+        } elsif this.curIsKw("private") {
+            k = ASTModifierKind.MOD_PRIVATE
+        } elsif this.curIsKw("protected") {
+            k = ASTModifierKind.MOD_PROTECTED
+        } elsif this.curIsKw("const") {
+            k = ASTModifierKind.MOD_CONSTANT
+        } elsif this.curIsKw("static") {
+            k = ASTModifierKind.MOD_STATIC
+        } elsif this.curIsKw("abstract") {
+            k = ASTModifierKind.MOD_ABSTRACT
+        } elsif this.curIsKw("final") {
+            k = ASTModifierKind.MOD_FINAL
+        } else {
+            return
+        }
+        bool vis = this.isVisibility(k)
+        int i = 0
+        while i < mods.size() {
+            ASTModifier m = mods.get(i)
+            ASTModifierKind mk = m.getModifierKind()
+            if mk == k {
+                this.noteDecl(this.curLoc(), "t",
+                    str.concat(str.concat("modifier '", this.curText()), "' is written twice"))
+                return
+            }
+            if vis && this.isVisibility(mk) {
+                this.noteDecl(this.curLoc(), "t",
+                    str.concat(str.concat("modifier '", this.curText()),
+                        "': a declaration has at most one of 'public', 'private' and 'protected'"))
+                return
+            }
+            i = i + 1
+        }
+    }
+
+    // isVisibility — public, private or protected.
+    public bool isVisibility(const ASTModifierKind k) {
+        return k == ASTModifierKind.MOD_PUBLIC || k == ASTModifierKind.MOD_PRIVATE || k == ASTModifierKind.MOD_PROTECTED
     }
 
     // ── ParseNode (top-level declaration dispatch) ───────────────────────────
