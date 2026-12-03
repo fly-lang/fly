@@ -182,57 +182,7 @@ public class CodeGenCall {
         // call's rvalue. Multi-return passes several, so this loops.
         pointer outPtr = 0
         if hasOut {
-            int oi = 0
-            while oi < outCount {
-                SemaLocalVar ov = outVar
-                if oi < outVars.size() {
-                    ov = outVars.get(oi)
-                }
-                SemaType ot = ov.getType()
-                pointer oty = cge.lowerType(ot)
-                pointer slot
-                llvm.buildAlloca(b, oty, "callout", slot)
-                // Zero the slot before the call. A callee that `fail`s returns
-                // without ever reaching a `return`, so the slot keeps whatever the
-                // stack held: the caller then read an uninitialised string and the
-                // first str call on it access-violated. Under the old out variable
-                // a fallible function assigned `out` before failing; there is no
-                // way to say that any more, so the default belongs here.
-                SemaClassType oc = null
-                if ot != null {
-                    oc = ot.asClass()
-                }
-                if oc == null {
-                    pointer zeroOut
-                    llvm.constNull(oty, zeroOut)
-                    llvm.buildStore(b, zeroOut, slot)
-                }
-                if oc != null {
-                    pointer sty = oc.getLlvmStructType()
-                    if sty != 0 {
-                        pointer target
-                        if oc.getClassKind() == SemaClassKind.STRUCT {
-                            llvm.buildAlloca(b, sty, "outobj", target)
-                            // zeroed: the callee's return local lives here (NRVO)
-                            // and an assignment to it releases what it held
-                            // (fly-lang/fly#324)
-                            pointer zeroObj
-                            llvm.constNull(sty, zeroObj)
-                            llvm.buildStore(b, zeroObj, target)
-                        } else {
-                            // the callee stores its object's pointer here
-                            llvm.constPointerNull(cge.ptrType(), target)
-                        }
-                        llvm.buildStore(b, target, slot)
-                    }
-                }
-                ov.setLlvmAlloca(slot)
-                argAddrs.add(slot)
-                if oi == 0 {
-                    outPtr = slot
-                }
-                oi = oi + 1
-            }
+            outPtr = CodeGenCall.outSlots(cge, outVar, outVars, outCount, argAddrs)
         }
 
         CodeGenModule m = cge.getCgm()
@@ -255,5 +205,70 @@ public class CodeGenCall {
         }
         delete argTemps
         delete argAddrs
+    }
+
+    // outSlots — one zeroed slot per synthetic out var of a call, in declaration
+    // order, each added to `argAddrs`; returns the FIRST, the call's rvalue.
+    // A multi-return callee carries several (`outVars`); a single-return call may
+    // record only `outVar`, so `outCount` says how many slots the callee takes.
+    // Shared by function calls and method calls (fly-lang/fly#349).
+    // For a CLASS-kind result the slot holds a POINTER: a STRUCT result gets a
+    // stack pre-allocation the callee writes through; a CLASS/INTERFACE slot
+    // starts null and the callee stores its object's pointer there.
+    public static pointer outSlots(const CodeGenExpr cge, const SemaLocalVar outVar,
+            const List<SemaLocalVar> outVars, const int outCount, const List<pointer> argAddrs) {
+        LLVM llvm = cge.getLLVM()
+        pointer b = cge.getBuilder()
+        pointer outPtr = 0
+        int oi = 0
+        while oi < outCount {
+            SemaLocalVar ov = outVar
+            if oi < outVars.size() {
+                ov = outVars.get(oi)
+            }
+            SemaType ot = ov.getType()
+            pointer oty = cge.lowerType(ot)
+            pointer slot
+            llvm.buildAlloca(b, oty, "callout", slot)
+            // Zero the slot before the call. A callee that `fail`s returns
+            // without ever reaching a `return`, so the slot keeps whatever the
+            // stack held: the caller then read an uninitialised string and the
+            // first str call on it access-violated.
+            SemaClassType oc = null
+            if ot != null {
+                oc = ot.asClass()
+            }
+            if oc == null {
+                pointer zeroOut
+                llvm.constNull(oty, zeroOut)
+                llvm.buildStore(b, zeroOut, slot)
+            }
+            if oc != null {
+                pointer sty = oc.getLlvmStructType()
+                if sty != 0 {
+                    pointer target
+                    if oc.getClassKind() == SemaClassKind.STRUCT {
+                        llvm.buildAlloca(b, sty, "outobj", target)
+                        // zeroed: the callee's return local lives here (NRVO)
+                        // and an assignment to it releases what it held
+                        // (fly-lang/fly#324)
+                        pointer zeroObj
+                        llvm.constNull(sty, zeroObj)
+                        llvm.buildStore(b, zeroObj, target)
+                    } else {
+                        // the callee stores its object's pointer here
+                        llvm.constPointerNull(cge.ptrType(), target)
+                    }
+                    llvm.buildStore(b, target, slot)
+                }
+            }
+            ov.setLlvmAlloca(slot)
+            argAddrs.add(slot)
+            if oi == 0 {
+                outPtr = slot
+            }
+            oi = oi + 1
+        }
+        return outPtr
     }
 }

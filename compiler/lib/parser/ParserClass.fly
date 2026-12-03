@@ -114,6 +114,14 @@ public class ParserClass {
             ParserClass.parseDestructor(p, c, className, mmods, loc, ty)
             return
         }
+        // A method with several return types: `T1, T2 name(...)`, as a
+        // function (fly-lang/fly#349). Only a method may follow such a list.
+        List<ASTType> retTypes = new List<ASTType>()
+        retTypes.add(ty)
+        while p.curIsPunct(",") {
+            p.bump()
+            retTypes.add(p.parseType())
+        }
         string nm = ""
         SourceLocation nloc = p.curLoc()      // the NAME token, for setNameLoc
         if p.curIsNamePart() {
@@ -123,6 +131,13 @@ public class ParserClass {
         } else {
             p.reportErr(DiagID.err_parser_identifier_expected)
             delete mmods            // no member took the modifiers
+            delete retTypes
+            return
+        }
+        if retTypes.size() > 1 && p.curIsPunct("(") == false {
+            p.reportErr(DiagID.err_parser_identifier_expected)
+            delete mmods
+            delete retTypes
             return
         }
         if p.curIsPunct("(") {
@@ -134,7 +149,11 @@ public class ParserClass {
             }
             ASTMethod meth = ASTBuilder.CreateClassMethod(loc, c, nm, mmods, params, mbody)
             p.endBody(meth)
-            meth.setReturnType(ty)
+            if retTypes.size() == 1 {
+                meth.setReturnType(ty)
+            } else {
+                meth.setReturnTypes(retTypes)
+            }
             meth.setNameLoc(nloc)
         } else {
             // Attribute, optionally with a field initializer: `Type name = expr`.
@@ -147,6 +166,7 @@ public class ParserClass {
             ASTAttribute attr = ASTBuilder.CreateClassAttribute(loc, c, ty, nm, mmods, init)
             attr.setNameLoc(nloc)
         }
+        delete retTypes
     }
 
     // parseDestructor — `delete(params) { body }`, the current token `delete`:

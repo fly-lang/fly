@@ -190,6 +190,17 @@ public class HeaderGen {
         return s
     }
 
+    // returnStr — what a signature declares before its name: the one return
+    // type, the list `A, B` of a function or method with several (fly-lang/fly#349),
+    // "" for none.
+    public static string returnStr(const ASTFunction f) {
+        string ret = HeaderGen.typeStr(f.getReturnType())
+        if str.isEmpty(ret) {
+            ret = HeaderGen.returnTypeListStr(f.getReturnTypes())
+        }
+        return ret
+    }
+
     public static string paramListStr(const List<ASTParam> params) {
         string s = ""
         int i = 0
@@ -1259,7 +1270,7 @@ public class HeaderGen {
             } elsif meth != null {
                 if kind == ASTClassKind.INTERFACE {
                     // signature only (interface methods have no modifiers/body)
-                    string ret = HeaderGen.typeStr(meth.getReturnType())
+                    string ret = HeaderGen.returnStr(meth)
                     h = str.concat(h, "    ")
                     if str.isEmpty(ret) {
                         h = str.concat(h, "void ")
@@ -1302,7 +1313,7 @@ public class HeaderGen {
                         // a destructor (`delete()`, fly-lang/fly#322) has no type either
                         bool isDtor = str.startsWith(meth.getName(), "-")
                         if isCtor == false && isDtor == false {
-                            string ret = HeaderGen.typeStr(meth.getReturnType())
+                            string ret = HeaderGen.returnStr(meth)
                             if str.isEmpty(ret) {
                                 h = str.concat(h, "void ")
                             } else {

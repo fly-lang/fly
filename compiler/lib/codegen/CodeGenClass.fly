@@ -12,6 +12,7 @@ import fly.compiler.codegen.CodeGenType
 import fly.compiler.codegen.CodeGenTrace
 import fly.compiler.codegen.CodeGenError
 import fly.compiler.codegen.CodeGenArray
+import fly.compiler.codegen.CodeGenCall
 import llvm.api.*
 import fly.data.List
 import fly.str
@@ -2059,10 +2060,16 @@ public class CodeGenClass {
         List<SemaExpr> args = node.getArgs()
         SemaLocalVar outVar = node.getOutVar()
         bool hasOut = outVar != null
-        int realCount = (int)args.size()
+        // a method with several return types takes one out slot per type
+        // (fly-lang/fly#349), as a function does (CodeGenCall.call)
+        List<SemaLocalVar> outVars = node.getOutVars()
+        int outCount = (int)outVars.size()
         if hasOut {
-            realCount = realCount - 1
+            if outCount == 0 {
+                outCount = 1
+            }
         }
+        int realCount = (int)args.size() - outCount
         List<SemaParam> mParams = fn.getParams()
         List<pointer> argTemps = new List<pointer>()
         List<pointer> recvCells = new List<pointer>()
@@ -2138,43 +2145,7 @@ public class CodeGenClass {
         }
         pointer outPtr = 0
         if hasOut {
-            SemaType ot2 = outVar.getType()
-            pointer oty = cge.lowerType(ot2)
-            llvm.buildAlloca(b, oty, "callout", outPtr)
-            // CLASS-kind results: pre-allocate the target the callee writes
-            // through (the out convention — mirrors CodeGenCall)
-            SemaClassType oc2 = null
-            if ot2 != null {
-                oc2 = ot2.asClass()
-            }
-            if oc2 == null {
-                // zeroed: a callee that fails leaves it untouched (mirrors CodeGenCall)
-                pointer zeroOut2
-                llvm.constNull(oty, zeroOut2)
-                llvm.buildStore(b, zeroOut2, outPtr)
-            }
-            if oc2 != null {
-                pointer sty2 = oc2.getLlvmStructType()
-                if sty2 != 0 {
-                    // a class result: the callee stores its object's pointer
-                    // into the slot, null until it does (a failing callee
-                    // leaves it null)
-                    pointer target2
-                    if oc2.getClassKind() == SemaClassKind.STRUCT {
-                        llvm.buildAlloca(b, sty2, "outobj", target2)
-                        // zeroed: the callee's return local lives here (NRVO) and
-                        // copying into it releases what it held (fly-lang/fly#330)
-                        pointer zeroObj2
-                        llvm.constNull(sty2, zeroObj2)
-                        llvm.buildStore(b, zeroObj2, target2)
-                    } else {
-                        llvm.constPointerNull(cge.ptrType(), target2)
-                    }
-                    llvm.buildStore(b, target2, outPtr)
-                }
-            }
-            outVar.setLlvmAlloca(outPtr)
-            argAddrs.add(outPtr)
+            outPtr = CodeGenCall.outSlots(cge, outVar, outVars, outCount, argAddrs)
         }
 
         pointer fnTy = fn.getLlvmFnType()

@@ -1,0 +1,56 @@
+namespace probe.prog
+
+// The program side: every method of the library with several return types,
+// called on the class, through the base class, through the interface and
+// statically; one more override declared here, past the library boundary.
+import probe.multi
+
+class Local : multi.Base {
+
+    public Local() {
+    }
+
+    public int, int split(const int v) {
+        return v / 1000, v % 1000
+    }
+}
+
+void main() {
+    multi.Base b = new multi.Base()
+    int q = 0
+    int r = 0
+    q, r = b.split(47)
+    if q != 4 || r != 7 {
+        fail 1, "split on the class"
+    }
+    multi.Q u = {s = "u"}
+    multi.Q v = {s = "v"}
+    u, v = b.swap(u, v)
+    if u.s != "v" || v.s != "u" {
+        fail 2, "swap of two structs"
+    }
+    int n = 0
+    string s = ""
+    n, s = multi.Base.twice(21)
+    if n != 42 || s != "twice" {
+        fail 3, "static method"
+    }
+    multi.Base d = new multi.Derived()
+    q, r = d.split(1234)
+    if q != 12 || r != 34 {
+        fail 4, "override through the base"
+    }
+    multi.Pair p = d
+    q, r = p.split(567)
+    if q != 5 || r != 67 {
+        fail 5, "override through the interface"
+    }
+    multi.Base l = new Local()
+    q, r = l.split(12345)
+    if q != 12 || r != 345 {
+        fail 6, "override in the program"
+    }
+    delete b
+    delete d
+    delete l
+}
