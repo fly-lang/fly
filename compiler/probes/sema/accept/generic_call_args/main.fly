@@ -1,0 +1,55 @@
+// calls a generic function accepts (fly-lang/fly#339): T through T[], a
+// fixed parameter beside T, a default, a widened number, null and a derived
+// class for a class T
+public class Animal {
+    public Animal() { }
+}
+
+public class Dog : Animal {
+    public Dog() { }
+}
+
+T firstOf<T>(const T[] xs) {
+    T r
+    for x in xs {
+        r = x
+    }
+    return r
+}
+
+T pick<T>(const T a, const T b) {
+    return b
+}
+
+T keep<T>(const T a, const int n = 1) {
+    return a
+}
+
+void main() {
+    int[] xs = {3, 4}
+    string[] ss = {"a", "b"}
+    int a = firstOf(xs)
+    string s = firstOf(ss)
+    long one = 1
+    long l = pick(one, 2)
+    int k = keep(5)
+    int k2 = keep(5, 2)
+    Animal an = new Animal()
+    Dog d = new Dog()
+    Animal p = pick(an, d)
+    Animal q = pick(an, null)
+    delete d
+    delete an
+    if p == null {
+        return
+    }
+    if q != null {
+        return
+    }
+    if a + k + k2 + l == 0 {
+        return
+    }
+    if s == "" {
+        return
+    }
+}

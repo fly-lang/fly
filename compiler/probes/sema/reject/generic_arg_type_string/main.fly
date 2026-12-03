@@ -1,0 +1,10 @@
+T pick<T>(const T a, const T b) {
+    return a
+}
+
+void main() {
+    string s = pick("a", 42)
+    if s == "" {
+        return
+    }
+}

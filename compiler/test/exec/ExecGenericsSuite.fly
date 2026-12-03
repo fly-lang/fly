@@ -43,6 +43,22 @@ int execGenIdentity<T>(const T x) {
     return x
 }
 
+// T bound through T[] (fly-lang/fly#339)
+T execGenLast<T>(const T[] xs) {
+    T r
+    for x in xs {
+        r = x
+    }
+    return r
+}
+
+T execGenPick<T>(const T a, const T b, const bool second = true) {
+    if second {
+        return b
+    }
+    return a
+}
+
 suite ExecGenericsSuite {
 
     void instantiationTest() {
@@ -79,6 +95,18 @@ suite ExecGenericsSuite {
         case "generic function infers from the argument": {
             int r = execGenIdentity(41) + 1
             assert.assertEqI(r, 42, 201)
+        }
+        case "generic function infers through an array parameter": {
+            int[] xs = {3, 4, 5}
+            string[] ss = {"a", "b"}
+            assert.assertEqI(execGenLast(xs), 5, 211)
+            assert.assertStr(execGenLast(ss), "b", 212)
+        }
+        case "generic call widens a later argument and fills a default": {
+            long big = 4294967296
+            assert.assertEqL(execGenPick(big, 7), 7, 221)
+            assert.assertEqL(execGenPick(big, 7, false), 4294967296, 222)
+            assert.assertStr(execGenPick("x", "y"), "y", 223)
         }
     }
 

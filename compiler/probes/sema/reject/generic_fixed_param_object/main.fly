@@ -1,0 +1,16 @@
+public class Box {
+    public Box() { }
+}
+
+T pick<T>(const T a, const int b) {
+    return a
+}
+
+void main() {
+    Box b = new Box()
+    int y = pick(1, b)
+    delete b
+    if y == 0 {
+        return
+    }
+}

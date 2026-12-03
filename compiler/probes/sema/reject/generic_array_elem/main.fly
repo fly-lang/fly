@@ -1,0 +1,16 @@
+// T bound through T[] (int) - the fallback must be an int
+T firstOr<T>(const T[] xs, const T other) {
+    T r = other
+    for x in xs {
+        r = x
+    }
+    return r
+}
+
+void main() {
+    int[] a = {3, 4}
+    int y = firstOr(a, "none")
+    if y == 0 {
+        return
+    }
+}

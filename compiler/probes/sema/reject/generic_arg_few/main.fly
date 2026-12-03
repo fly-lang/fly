@@ -1,0 +1,10 @@
+T pick<T>(const T a, const int b) {
+    return a
+}
+
+void main() {
+    int y = pick(1)
+    if y == 0 {
+        return
+    }
+}

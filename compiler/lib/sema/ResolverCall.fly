@@ -725,19 +725,10 @@ public class ResolverCall {
             SemaTypeParam tp = tps.get(pi)
             SemaType bound = null
             int aj = 0
-            while aj < tparams.size() {
+            while aj < tparams.size() && bound == null {
                 if aj < argTypes.size() {
                     SemaParam pj = tparams.get(aj)
-                    SemaType pt = pj.getType()
-                    if pt != null {
-                        if pt.getKind() == SemaKind.TYPE_PARAM {
-                            if str.equals(pt.getName(), tp.getName()) {
-                                if bound == null {
-                                    bound = ResolverCall.substTypeParam(r, argTypes.get(aj))
-                                }
-                            }
-                        }
-                    }
+                    bound = ResolverCall.bindTypeParam(r, pj.getType(), argTypes.get(aj), tp.getName())
                 }
                 aj = aj + 1
             }
@@ -809,9 +800,89 @@ public class ResolverCall {
             r.setCurrentModule(savedMod)
         }
 
+        // T is bound from the first argument that names it: every argument must
+        // still fit the specialized parameters, or `pick(1, "s")` passed a string
+        // as an int and `pick(1, 2, 3)` reached the backend (fly-lang/fly#339).
+        // A mismatch is the caller's "no function matches this call".
+        if ResolverCall.genericArgsFit(r, spec, argTypes) == false {
+            delete inferred
+            return null
+        }
+
         SemaCall result = SemaBuilder.CreateCall(node, ResolverCall.callResultType(spec), spec)
         delete inferred
         return result
+    }
+
+    // bindTypeParam — the type an argument of type `at` gives the type parameter
+    // `name` through a parameter of type `pt`: `at` itself when `pt` is the
+    // parameter, the element type when both are arrays (`T[]` takes an `int[]`,
+    // fly-lang/fly#339), null when `pt` does not name it.
+    public static SemaType bindTypeParam(const Resolver r, const SemaType pt, const SemaType at, const string name) {
+        if pt == null || at == null {
+            return null
+        }
+        if pt.getKind() == SemaKind.TYPE_PARAM {
+            if str.equals(pt.getName(), name) {
+                return ResolverCall.substTypeParam(r, at)
+            }
+            return null
+        }
+        SemaArrayType pa = pt.asArray()
+        SemaArrayType aa = at.asArray()
+        if pa == null || aa == null {
+            return null
+        }
+        return ResolverCall.bindTypeParam(r, pa.getElementType(), aa.getElementType(), name)
+    }
+
+    // genericArgsFit — the call's arguments against the parameters of the
+    // specialization `spec` (T bound), under the rules of the overload lookup
+    // (Registry.LookupFunction): as many arguments as explicit parameters, fewer
+    // when every parameter left out has a default, or every out slot of a
+    // multi-return supplied; each argument fits its parameter (argFitsBool). A
+    // parameter whose type did not resolve already has its error; an argument
+    // typed by an enclosing template's T is read as its binding (substTypeParam).
+    public static bool genericArgsFit(const Resolver r, const SemaFunction spec, const List<SemaType> argTypes) {
+        List<SemaParam> ps = spec.getParams()
+        int outs = spec.getOutParamCount()
+        int np = (int)ps.size() - outs
+        int na = (int)argTypes.size()
+        if na > np {
+            if outs < 2 || na != ps.size() {
+                return false
+            }
+        } elsif na < np {
+            ASTFunction fa = spec.getAST()
+            if fa == null {
+                return false
+            }
+            List<ASTParam> dps = fa.getParams()
+            if dps.size() != np {
+                return false
+            }
+            int k = na
+            while k < np {
+                ASTParam dp = dps.get(k)
+                if dp.getExpr() == null {
+                    return false
+                }
+                k = k + 1
+            }
+        }
+        int i = 0
+        while i < na {
+            SemaParam p = ps.get(i)
+            SemaType pt = p.getType()
+            if pt != null {
+                SemaType at = ResolverCall.substTypeParam(r, argTypes.get(i))
+                if argFitsBool(pt, at) == false {
+                    return false
+                }
+            }
+            i = i + 1
+        }
+        return true
     }
 
     // checkPrivileged — `fly.llvm.*` (compiler intrinsics) and `fly.runtime.*` (the
