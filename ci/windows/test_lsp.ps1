@@ -222,12 +222,19 @@ $psi.RedirectStandardInput = $true
 $psi.RedirectStandardOutput = $true
 $psi.UseShellExecute = $false
 $p = [System.Diagnostics.Process]::Start($psi)
+# Read stdout WHILE writing stdin: the pipes hold 4 KB, the session is larger in
+# both directions, and writing it all first deadlocks once fly-lsp blocks on a
+# full stdout (seen on the CI runner: stage 2 hung until the job timeout).
+$outStream = New-Object System.IO.MemoryStream
+$copy = $p.StandardOutput.BaseStream.CopyToAsync($outStream)
 $p.StandardInput.BaseStream.Write($bytes, 0, $bytes.Length)
 $p.StandardInput.BaseStream.Flush()
 $p.StandardInput.Close()
-$outStream = New-Object System.IO.MemoryStream
-$p.StandardOutput.BaseStream.CopyTo($outStream)
-if (-not $p.WaitForExit(120000)) { $p.Kill(); Write-Host 'FAIL: fly-lsp did not exit (transport hang?)'; exit 1 }
+if (-not $copy.Wait(120000) -or -not $p.WaitForExit(120000)) {
+    $p.Kill()
+    Write-Host 'FAIL: fly-lsp did not exit (transport hang?)'
+    exit 1
+}
 $outBytes = $outStream.ToArray()
 $outText  = [System.Text.Encoding]::UTF8.GetString($outBytes)
 
@@ -323,10 +330,10 @@ $b2 = @()
 $b2 += Frame('{"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}')
 $b2 += Frame('{"jsonrpc":"2.0","method":"exit"}')
 $p2 = [System.Diagnostics.Process]::Start($psi)
+$copy2 = $p2.StandardOutput.BaseStream.CopyToAsync([System.IO.Stream]::Null)
 $p2.StandardInput.BaseStream.Write($b2, 0, $b2.Length)
 $p2.StandardInput.Close()
-$p2.StandardOutput.ReadToEnd() | Out-Null
-if (-not $p2.WaitForExit(60000)) { $p2.Kill() }
+if (-not $copy2.Wait(60000) -or -not $p2.WaitForExit(60000)) { $p2.Kill() }
 Check ($p2.ExitCode -eq 1) "exit without shutdown exits 1 (got $($p2.ExitCode))"
 
 if ($failed -ne 0) { Write-Host 'test_lsp: FAILED'; exit 1 }
