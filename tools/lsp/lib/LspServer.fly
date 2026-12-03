@@ -4,25 +4,39 @@ import fly.str
 import fly.json
 import fly.hash
 import fly.os.fs
+import fly.os.io
 import fly.data.List
 
 // ─────────────────────────────────────────────────────────────────────────────
 // LspServer — request routing + main loop of fly-lsp.
 //
-// Lifecycle contract (LSP 3.x):
+// Lifecycle contract (LSP 3.17):
 //   • before `initialize`, every REQUEST gets error -32002 and every
-//     notification is dropped;
-//   • `shutdown` answers null and arms exit; `exit` ends the loop;
+//     notification is dropped — but `exit`, which ends the process anyway;
+//   • `shutdown` answers null; after it every request gets -32600 and the
+//     notifications are dropped until `exit`;
+//   • `exit` ends the loop: exit code 0 after a `shutdown`, 1 without one (also
+//     when stdin closes first);
 //   • an unknown REQUEST gets -32601 — never silence, which would hang the
-//     client's pending promise. Unknown notifications are ignored by design.
+//     client's pending promise. Unknown notifications ($/cancelRequest, …) are
+//     ignored by design;
+//   • a body that is not JSON gets -32700, one that is not an object -32600,
+//     both with a null id (JSON-RPC 2.0);
+//   • a request whose handler fails (a failure of the analysis on a half-typed
+//     file, …) gets -32603 and the server goes on, the analysis forgotten so
+//     the next request starts again from the file.
 //
 // Document sync: didOpen and didSave RECOMPILE FROM DISK and push diagnostics,
-// grouped per file; didChange is a no-op (a whole-project compile per keystroke
-// pinned the server, and the compile never saw unsaved buffer text anyway — the
-// analyzer compiles paths, not buffers; an unsaved-buffer overlay remains the
-// navigation phase's work). A save whose bytes match the last compile of the
-// same file is skipped (compiledCrc). didClose clears the file's diagnostics
-// and forgets its coalescing state so a reopen recompiles.
+// grouped per file. didChange only keeps the editor's text (full sync), which
+// completion reads for what is being typed: a whole-project compile per
+// keystroke pinned the server, and the analyzer compiles paths, not buffers. A
+// save whose bytes match the last compile of the same file is skipped
+// (compiledCrc). didClose clears the file's diagnostics, forgets its text and
+// its coalescing state so a reopen recompiles.
+//
+// Positions: the compiler counts bytes, LSP UTF-16 units. Every column that
+// comes in or goes out is converted with the text of its file (LspText, read
+// once per message and kept until the next).
 // ─────────────────────────────────────────────────────────────────────────────
 
 public class LspServer {
@@ -30,20 +44,35 @@ public class LspServer {
     LspAnalyzer analyzer
     bool initialized
     bool exited
+    bool shutdownSeen
+    int exitCode
     List<string> openFiles
+    List<string> bufTexts        // the editor's text of each open file, by index
     string compiledPath          // which file the analyzer's nav state holds
     uint compiledCrc             // CRC-32 of that file's content at compile time
     List<string> diagFiles       // files carrying squiggles from the last publish
+    List<string> textPaths       // the files whose text this message read…
+    List<LspText> texts          // …and that text, to convert columns
 
     public LspServer() {
         this.transport = new LspTransport()
         this.analyzer = new LspAnalyzer()
         this.initialized = false
         this.exited = false
+        this.shutdownSeen = false
+        this.exitCode = 1
         this.openFiles = new List<string>()
+        this.bufTexts = new List<string>()
         this.compiledPath = ""
         this.compiledCrc = 0
         this.diagFiles = new List<string>()
+        this.textPaths = new List<string>()
+        this.texts = new List<LspText>()
+    }
+
+    // getExitCode — what the process exits with: 0 after a shutdown, else 1.
+    public int getExitCode() {
+        return this.exitCode
     }
 
     // run — blocks until exit or stdin closes.
@@ -62,10 +91,12 @@ public class LspServer {
         int pe = 0
         pointer msg = json.parse(body, pe)
         if pe != 0 {
+            this.transport.sendError("null", 0 - 32700, "Parse error")
             return
         }
         if json.isObject(msg) == false {
             json.freeValue(msg)
+            this.transport.sendError("null", 0 - 32600, "Invalid Request")
             return
         }
 
@@ -91,6 +122,14 @@ public class LspServer {
             idJson = json.write(idNode)
         }
 
+        if str.equals(method, "exit") {
+            this.exited = true
+            if this.shutdownSeen {
+                this.exitCode = 0
+            }
+            json.freeValue(msg)
+            return
+        }
         if this.initialized == false {
             if str.equals(method, "initialize") == false {
                 if isRequest {
@@ -100,14 +139,40 @@ public class LspServer {
                 return
             }
         }
+        if this.shutdownSeen {
+            if isRequest {
+                this.transport.sendError(idJson, 0 - 32600, "Server is shutting down")
+            }
+            json.freeValue(msg)
+            return
+        }
 
+        // A failure in a handler answers its request and leaves the server
+        // running: the editor keeps its server through a file that crashes the
+        // analysis, and what the failed analysis had half built is forgotten.
+        handle {
+            this.route(method, isRequest, idJson, msg)
+        }
+        if error {
+            this.analyzer.forget()
+            this.compiledPath = ""
+            this.compiledCrc = 0
+            if isRequest {
+                this.transport.sendError(idJson, 0 - 32603, str.concat("fly-lsp failed on ", method))
+            } else {
+                io.printErrLn(str.concat("fly-lsp: failed on ", method))
+            }
+        }
+        this.dropTexts()
+        json.freeValue(msg)
+    }
+
+    // route — the handler of `method`.
+    void route(const string method, const bool isRequest, const string idJson, const pointer msg) {
         if str.equals(method, "initialize") {
             this.onInitialize(idJson, msg)
-        } elsif str.equals(method, "initialized") { }
-        elsif str.equals(method, "shutdown") {
+        } elsif str.equals(method, "shutdown") {
             this.onShutdown(idJson)
-        } elsif str.equals(method, "exit") {
-            this.exited = true
         } elsif str.equals(method, "textDocument/didOpen") {
             this.onDidOpen(msg)
         } elsif str.equals(method, "textDocument/didChange") {
@@ -148,7 +213,37 @@ public class LspServer {
             this.transport.sendError(idJson, 0 - 32601,
                 str.concat("Unknown method: ", method))
         }
-        json.freeValue(msg)
+    }
+
+    // textOf — the text of `file` as this message reads it (null: unreadable),
+    // read once per message.
+    LspText textOf(const string file) {
+        int i = 0
+        while i < this.textPaths.size() {
+            if str.equals(this.textPaths.get(i), file) {
+                return this.texts.get(i)
+            }
+            i = i + 1
+        }
+        if fs.exists(file) == false {
+            return null
+        }
+        LspText tx = new LspText(fs.readStr(file))
+        this.textPaths.add(file)
+        this.texts.add(tx)
+        return tx
+    }
+
+    // dropTexts — forget the texts read for the last message.
+    void dropTexts() {
+        int i = (int)this.texts.size() - 1
+        while i >= 0 {
+            LspText tx = this.texts.get(i)
+            delete tx
+            i = i - 1
+        }
+        this.texts.clear()
+        this.textPaths.clear()
     }
 
     // extractPath — params.textDocument.uri → filesystem path, "" when absent.
@@ -285,9 +380,7 @@ public class LspServer {
     }
 
     void onShutdown(const string idJson) {
-        // Shutdown already arms the exit — a client that never sends the final
-        // `exit` still lets the process end.
-        this.exited = true
+        this.shutdownSeen = true
         this.transport.sendResult(idJson, 0)      // 0 → serialized as null
     }
 
@@ -314,15 +407,71 @@ public class LspServer {
         }
         if this.isOpen(path) == false {
             this.openFiles.add(path)
+            this.bufTexts.add("")
         }
+        this.keepText(path, this.docText(msg, "textDocument"))
         this.recompileAndPublish(path)
     }
 
-    // onDidChange — deliberately does NOT compile. A whole-project compile per
-    // keystroke pinned the server for the length of a full sema run on every
-    // edit; diagnostics now refresh on didOpen and didSave (the compile reads
-    // from disk anyway, so mid-edit buffer content was never visible to it).
+    // docText — params.<where>.text, "" when absent.
+    string docText(const pointer msg, const string where) {
+        pointer params = json.get(msg, "params")
+        if params == 0 {
+            return ""
+        }
+        pointer td = json.get(params, where)
+        if td == 0 {
+            return ""
+        }
+        pointer tx = json.get(td, "text")
+        if tx == 0 || json.isString(tx) == false {
+            return ""
+        }
+        return json.asString(tx)
+    }
+
+    // keepText — the editor's text of the open file `path`.
+    void keepText(const string path, const string text) {
+        int i = 0
+        while i < this.openFiles.size() {
+            if str.equals(this.openFiles.get(i), path) {
+                this.bufTexts.set(i, text)
+            }
+            i = i + 1
+        }
+    }
+
+    // bufferOf — the editor's text of `path`, else the file on disk.
+    string bufferOf(const string path) {
+        int i = 0
+        while i < this.openFiles.size() {
+            if str.equals(this.openFiles.get(i), path) && str.isEmpty(this.bufTexts.get(i)) == false {
+                return this.bufTexts.get(i)
+            }
+            i = i + 1
+        }
+        return fs.readStr(path)
+    }
+
+    // onDidChange — keeps the editor's text and does NOT compile: a
+    // whole-project compile per keystroke pinned the server for the length of a
+    // full sema run on every edit; diagnostics refresh on didOpen and didSave.
+    // The sync is full: the last change holds the whole text.
     void onDidChange(const pointer msg) {
+        string path = this.extractPath(msg)
+        if str.isEmpty(path) {
+            return
+        }
+        pointer params = json.get(msg, "params")
+        pointer changes = json.get(params, "contentChanges")
+        if changes == 0 || json.size(changes) == 0 {
+            return
+        }
+        pointer last = json.at(changes, (int)json.size(changes) - 1)
+        pointer tx = json.get(last, "text")
+        if tx != 0 && json.isString(tx) {
+            this.keepText(path, json.asString(tx))
+        }
     }
 
     void onDidSave(const pointer msg) {
@@ -339,16 +488,20 @@ public class LspServer {
             return
         }
         List<string> keep = new List<string>()
+        List<string> keepText = new List<string>()
         int i = 0
         while i < this.openFiles.size() {
             string f = this.openFiles.get(i)
             if str.equals(f, path) == false {
                 keep.add(f)
+                keepText.add(this.bufTexts.get(i))
             }
             i = i + 1
         }
         delete this.openFiles
+        delete this.bufTexts
         this.openFiles = keep
+        this.bufTexts = keepText
         // Clear the closed file's squiggles.
         pointer params = json.newObject()
         json.put(params, "uri", json.newString(fly.lsp.pathToUri(path)))
@@ -417,7 +570,7 @@ public class LspServer {
             while di < diags.size() {
                 LspDiag d = diags.get(di)
                 if str.equals(d.file, f) {
-                    json.add(arr, fly.lsp.mkDiagnostic(d))
+                    json.add(arr, fly.lsp.mkDiagnostic(d, this.textOf(f)))
                 }
                 di = di + 1
             }
@@ -478,7 +631,9 @@ public class LspServer {
         return json.asInt(l) + 1
     }
 
-    int extractCol(const pointer msg) {
+    // extractCol — the byte column (1-based) of params.position in `path`: the
+    // editor counts its character in UTF-16 units.
+    int extractCol(const pointer msg, const string path) {
         pointer params = json.get(msg, "params")
         if params == 0 {
             return 1
@@ -491,24 +646,25 @@ public class LspServer {
         if c == 0 {
             return 1
         }
-        return json.asInt(c) + 1
+        LspText tx = this.textOf(path)
+        if tx == null {
+            return json.asInt(c) + 1
+        }
+        return tx.byteColOf(this.extractLine(msg), json.asInt(c))
     }
 
-    // mkLocation — {uri, range} for a 1-based site.
+    // mkLocation — {uri, range} for `len` bytes at a 1-based site of `file`.
     pointer mkLocation(const string file, const int line, const int col, const int len) {
         pointer o = json.newObject()
         json.put(o, "uri", json.newString(fly.lsp.pathToUri(file)))
-        pointer r = json.newObject()
-        json.put(r, "start", fly.lsp.mkPosition(line, col))
-        json.put(r, "end", fly.lsp.mkPosition(line, col + len))
-        json.put(o, "range", r)
+        json.put(o, "range", fly.lsp.mkRangeIn(this.textOf(file), line, col, len))
         return o
     }
 
     void onDefinition(const string idJson, const pointer msg) {
         string path = this.extractPath(msg)
         this.ensureCompiled(path)
-        LspTarget t = this.analyzer.findTargetAt(this.extractLine(msg), this.extractCol(msg))
+        LspTarget t = this.analyzer.findTargetAt(this.extractLine(msg), this.extractCol(msg, path))
         if t.kind == 0 {
             delete t
             this.transport.sendResult(idJson, 0)
@@ -530,7 +686,7 @@ public class LspServer {
     void onHover(const string idJson, const pointer msg) {
         string path = this.extractPath(msg)
         this.ensureCompiled(path)
-        LspTarget t = this.analyzer.findTargetAt(this.extractLine(msg), this.extractCol(msg))
+        LspTarget t = this.analyzer.findTargetAt(this.extractLine(msg), this.extractCol(msg, path))
         string md = this.analyzer.hoverOf(t)
         delete t
         if str.isEmpty(md) {
@@ -548,7 +704,7 @@ public class LspServer {
     void onReferences(const string idJson, const pointer msg) {
         string path = this.extractPath(msg)
         this.ensureCompiled(path)
-        LspTarget t = this.analyzer.findTargetAt(this.extractLine(msg), this.extractCol(msg))
+        LspTarget t = this.analyzer.findTargetAt(this.extractLine(msg), this.extractCol(msg, path))
         pointer arr = json.newArray()
         if t.kind != 0 {
             bool inclDecl = false
@@ -562,21 +718,26 @@ public class LspServer {
                     }
                 }
             }
-            if inclDecl {
-                LspLoc dl = this.analyzer.declLocationOf(t)
-                if dl.ok {
-                    json.add(arr, this.mkLocation(dl.file, dl.line, dl.col, str.len(t.name)))
-                }
-                delete dl
+            // The uses of the name in the file include the declaration when it
+            // is there (a local's, a parameter's): it is listed once, and only
+            // when the client asks for it.
+            LspLoc dl = this.analyzer.declLocationOf(t)
+            bool declInFile = dl.ok && str.equals(dl.file, path)
+            if inclDecl && dl.ok {
+                json.add(arr, this.mkLocation(dl.file, dl.line, dl.col, str.len(t.name)))
             }
             List<LspUse> uses = this.analyzer.collectUses(t.name)
             int i = 0
             while i < uses.size() {
                 LspUse u = uses.get(i)
-                json.add(arr, this.mkLocation(path, u.line, u.col, u.len))
+                bool isDecl = declInFile && u.line == dl.line && u.col == dl.col
+                if isDecl == false {
+                    json.add(arr, this.mkLocation(path, u.line, u.col, u.len))
+                }
                 i = i + 1
             }
             dropUses(uses)
+            delete dl
         }
         delete t
         this.transport.sendResult(idJson, arr)
@@ -585,7 +746,7 @@ public class LspServer {
     void onDocumentHighlight(const string idJson, const pointer msg) {
         string path = this.extractPath(msg)
         this.ensureCompiled(path)
-        LspTarget t = this.analyzer.findTargetAt(this.extractLine(msg), this.extractCol(msg))
+        LspTarget t = this.analyzer.findTargetAt(this.extractLine(msg), this.extractCol(msg, path))
         pointer arr = json.newArray()
         if t.kind != 0 {
             List<LspUse> uses = this.analyzer.collectUses(t.name)
@@ -593,10 +754,7 @@ public class LspServer {
             while i < uses.size() {
                 LspUse u = uses.get(i)
                 pointer h = json.newObject()
-                pointer r = json.newObject()
-                json.put(r, "start", fly.lsp.mkPosition(u.line, u.col))
-                json.put(r, "end", fly.lsp.mkPosition(u.line, u.col + u.len))
-                json.put(h, "range", r)
+                json.put(h, "range", fly.lsp.mkRangeIn(this.textOf(path), u.line, u.col, u.len))
                 json.put(h, "kind", json.newInt(2))     // Read
                 json.add(arr, h)
                 i = i + 1
@@ -618,14 +776,9 @@ public class LspServer {
             pointer o = json.newObject()
             json.put(o, "name", json.newString(s.name))
             json.put(o, "kind", json.newInt(s.kind))
-            pointer r = json.newObject()
-            json.put(r, "start", fly.lsp.mkPosition(s.line, s.col))
-            json.put(r, "end", fly.lsp.mkPosition(s.line, s.col + str.len(s.name)))
-            json.put(o, "range", r)
-            pointer r2 = json.newObject()
-            json.put(r2, "start", fly.lsp.mkPosition(s.line, s.col))
-            json.put(r2, "end", fly.lsp.mkPosition(s.line, s.col + str.len(s.name)))
-            json.put(o, "selectionRange", r2)
+            LspText tx = this.textOf(path)
+            json.put(o, "range", fly.lsp.mkRangeIn(tx, s.line, s.col, str.len(s.name)))
+            json.put(o, "selectionRange", fly.lsp.mkRangeIn(tx, s.line, s.col, str.len(s.name)))
             json.add(arr, o)
             i = i + 1
         }
@@ -640,7 +793,7 @@ public class LspServer {
         pointer arr = json.newArray()
         int i = 0
         while i < links.size() {
-            json.add(arr, fly.lsp.mkDocumentLink(links.get(i)))
+            json.add(arr, fly.lsp.mkDocumentLink(links.get(i), this.textOf(path)))
             i = i + 1
         }
         dropLinks(links)
@@ -668,7 +821,20 @@ public class LspServer {
     void onCompletion(const string idJson, const pointer msg) {
         string path = this.extractPath(msg)
         this.ensureCompiled(path)
-        List<LspSym> items = this.analyzer.completionsAt(this.extractLine(msg), this.extractCol(msg))
+        // what is being typed is in the editor's text, maybe not saved
+        int line = this.extractLine(msg)
+        LspText buf = new LspText(this.bufferOf(path))
+        int col = this.extractCol(msg, path)
+        pointer params = json.get(msg, "params")
+        pointer pos = json.get(params, "position")
+        if pos != 0 {
+            pointer c = json.get(pos, "character")
+            if c != 0 {
+                col = buf.byteColOf(line, json.asInt(c))
+            }
+        }
+        List<LspSym> items = this.analyzer.completionsIn(line, col, buf.lineText(line))
+        delete buf
         pointer arr = json.newArray()
         int i = 0
         while i < items.size() {
@@ -687,7 +853,7 @@ public class LspServer {
     void onSignatureHelp(const string idJson, const pointer msg) {
         string path = this.extractPath(msg)
         this.ensureCompiled(path)
-        LspSignature sig = this.analyzer.signatureAt(this.extractLine(msg), this.extractCol(msg))
+        LspSignature sig = this.analyzer.signatureAt(this.extractLine(msg), this.extractCol(msg, path))
         if sig.ok == false {
             delete sig
             this.transport.sendResult(idJson, 0)
@@ -718,55 +884,63 @@ public class LspServer {
         string path = this.extractPath(msg)
         this.ensureCompiled(path)
         List<LspSym> sorted = this.analyzer.semanticTokens()
-        // Sort by (line, col) — delta encoding requires it. In-place selection
-        // sort with get/set: editor files are small and the walk order is
-        // already nearly sorted.
+        // Sort by (line, col) — delta encoding requires it. An insertion sort:
+        // the walk visits the bodies in file order, so the list is nearly sorted
+        // and each token moves a few places at most (a selection sort compared
+        // every pair, whatever the order).
         int n = (int)sorted.size()
-        int i = 0
+        int i = 1
         while i < n {
-            int best = i
-            int k = i + 1
-            while k < n {
-                LspSym a = sorted.get(k)
-                LspSym b = sorted.get(best)
-                bool less = a.line < b.line
-                if less == false {
-                    if a.line == b.line {
-                        less = a.col < b.col
-                    }
+            LspSym cur = sorted.get(i)
+            int k = i - 1
+            bool moving = true
+            while k >= 0 && moving {
+                LspSym b = sorted.get(k)
+                bool after = b.line > cur.line || (b.line == cur.line && b.col > cur.col)
+                if after {
+                    sorted.set(k + 1, b)
+                    k = k - 1
+                } else {
+                    moving = false
                 }
-                if less {
-                    best = k
-                }
-                k = k + 1
             }
-            if best != i {
-                LspSym tmp = sorted.get(i)
-                sorted.set(i, sorted.get(best))
-                sorted.set(best, tmp)
-            }
+            sorted.set(k + 1, cur)
             i = i + 1
         }
+        // Columns and lengths in UTF-16 units; a token at the place of the one
+        // before (the same name reached twice) is not sent again: tokens must
+        // not overlap.
+        LspText tx = this.textOf(path)
         pointer data = json.newArray()
         int prevLine = 0
         int prevCol = 0
+        bool any = false
         int j = 0
         while j < sorted.size() {
             LspSym t = sorted.get(j)
             int line0 = t.line - 1
             int col0 = t.col - 1
-            int dLine = line0 - prevLine
-            int dCol = col0
-            if dLine == 0 {
-                dCol = col0 - prevCol
+            int len = str.len(t.name)
+            if tx != null {
+                col0 = tx.utf16Of(t.line, t.col)
+                len = tx.utf16Of(t.line, t.col + len) - col0
             }
-            json.add(data, json.newInt(dLine))
-            json.add(data, json.newInt(dCol))
-            json.add(data, json.newInt(str.len(t.name)))
-            json.add(data, json.newInt(t.kind))
-            json.add(data, json.newInt(t.mods))
-            prevLine = line0
-            prevCol = col0
+            bool repeat = any && line0 == prevLine && col0 == prevCol
+            if repeat == false {
+                int dLine = line0 - prevLine
+                int dCol = col0
+                if dLine == 0 {
+                    dCol = col0 - prevCol
+                }
+                json.add(data, json.newInt(dLine))
+                json.add(data, json.newInt(dCol))
+                json.add(data, json.newInt(len))
+                json.add(data, json.newInt(t.kind))
+                json.add(data, json.newInt(t.mods))
+                prevLine = line0
+                prevCol = col0
+                any = true
+            }
             j = j + 1
         }
         dropSyms(sorted)
@@ -807,7 +981,7 @@ public class LspServer {
         while i < hints.size() {
             LspSym h = hints.get(i)
             pointer o = json.newObject()
-            json.put(o, "position", fly.lsp.mkPosition(h.line, h.col))
+            json.put(o, "position", fly.lsp.mkPositionIn(this.textOf(path), h.line, h.col))
             json.put(o, "label", json.newString(h.name))
             json.put(o, "kind", json.newInt(2))       // Parameter
             json.add(arr, o)
@@ -820,7 +994,7 @@ public class LspServer {
     void onTypeDefinition(const string idJson, const pointer msg) {
         string path = this.extractPath(msg)
         this.ensureCompiled(path)
-        LspTarget t = this.analyzer.findTargetAt(this.extractLine(msg), this.extractCol(msg))
+        LspTarget t = this.analyzer.findTargetAt(this.extractLine(msg), this.extractCol(msg, path))
         if t.kind == 0 {
             delete t
             this.transport.sendResult(idJson, 0)
@@ -833,28 +1007,36 @@ public class LspServer {
             this.transport.sendResult(idJson, 0)
             return
         }
-        this.transport.sendResult(idJson,
-            this.mkLocation(loc.file, loc.line, loc.col, str.len(t.varTypeName)))
+        int tlen = str.len(loc.name)
+        if tlen == 0 {
+            tlen = str.len(t.varTypeName)
+        }
+        this.transport.sendResult(idJson, this.mkLocation(loc.file, loc.line, loc.col, tlen))
         delete loc
         delete t
     }
 
+    // onImplementation — the classes derived from a class or an interface, the
+    // bodies of a method (its own and the overrides), the declaration of
+    // anything else (LspAnalyzer.implementationsOf).
     void onImplementation(const string idJson, const pointer msg) {
-        // Implementations are served as the symbol's references: every use of
-        // the name in the open file (collectUses).
         string path = this.extractPath(msg)
         this.ensureCompiled(path)
-        LspTarget t = this.analyzer.findTargetAt(this.extractLine(msg), this.extractCol(msg))
+        LspTarget t = this.analyzer.findTargetAt(this.extractLine(msg), this.extractCol(msg, path))
         pointer arr = json.newArray()
         if t.kind != 0 {
-            List<LspUse> uses = this.analyzer.collectUses(t.name)
+            List<LspLoc> locs = this.analyzer.implementationsOf(t)
             int i = 0
-            while i < uses.size() {
-                LspUse u = uses.get(i)
-                json.add(arr, this.mkLocation(path, u.line, u.col, u.len))
+            while i < locs.size() {
+                LspLoc l = locs.get(i)
+                int len = str.len(l.name)
+                if len == 0 {
+                    len = str.len(t.name)
+                }
+                json.add(arr, this.mkLocation(l.file, l.line, l.col, len))
                 i = i + 1
             }
-            dropUses(uses)
+            dropLocs(locs)
         }
         delete t
         this.transport.sendResult(idJson, arr)
@@ -895,6 +1077,10 @@ public class LspServer {
         delete this.transport
         delete this.analyzer
         delete this.openFiles
+        delete this.bufTexts
         delete this.diagFiles
+        this.dropTexts()
+        delete this.textPaths
+        delete this.texts
     }
 }

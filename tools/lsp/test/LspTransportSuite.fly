@@ -4,13 +4,10 @@ import fly.lsp.resultJson
 import fly.lsp.errorJson
 import fly.lsp.notificationJson
 import fly.lsp.idNodeOf
+import fly.lsp.headerLength
 import fly.str
 import fly.mem
 import fly.json
-import fly.os.fs
-import fly.os.io
-import fly.os.proc
-import fly.os.env
 import fly.assert
 import fly.lsp
 
@@ -24,17 +21,16 @@ import fly.lsp
 // covered end to end by ci/*/test_lsp.*, which pipes a real session into a real
 // fly-lsp and asserts on the bytes that come back.
 //
-// What IS tested here is everything a suite can observe honestly:
-//   • the FRAMING that send() produces, captured by redirecting fd 1 to a file
-//     with fly.os.proc's redirect machinery — the same trick the driver uses;
-//   • the JSON-RPC envelope shape of sendResult/sendError/sendNotification,
-//     including the id round-trip through its own JSON text;
-//   • that sendNode frees the tree it was handed (a leak here is unobservable
-//     until a long editor session runs out of memory) — asserted indirectly by
-//     sending many nodes without the process dying.
+// What IS tested here is everything a suite can observe honestly, through the
+// pure builders that send() and its wrappers write with:
+//   • the FRAMING (frameFor): header, CRLFCRLF, exactly the body's bytes;
+//   • the JSON-RPC envelope shape of sendResult/sendError/sendNotification
+//     (resultJson / errorJson / notificationJson), including the id round-trip
+//     through its own JSON text;
+//   • the header lines readMessage reads (headerLength).
 //
 // Assert codes: 1xx frame shape, 2xx result/error envelopes, 3xx notifications,
-// 4xx id round-trip, 5xx robustness.
+// 4xx id round-trip, 5xx robustness, 6xx header lines.
 // ─────────────────────────────────────────────────────────────────────────────
 
 // The cases below call the REAL builders (frameFor / resultJson / errorJson /
@@ -260,6 +256,28 @@ suite LspTransportSuite {
             LspTransport t = new LspTransport()
             assert.assertTrue(t != null, 501)
             delete t
+        }
+    }
+
+    // ── header lines (readMessage reads each with headerLength) ──────────────
+    void headerTest() {
+        case "Content-Length gives the length, in any case and spacing": {
+            assert.assertEqI(lsp.headerLength("Content-Length: 52"), 52, 601)
+            assert.assertEqI(lsp.headerLength("content-length: 52"), 52, 602)
+            assert.assertEqI(lsp.headerLength("CONTENT-LENGTH:52"), 52, 603)
+            assert.assertEqI(lsp.headerLength("Content-Length :  7  "), 7, 604)
+        }
+        case "another header says nothing about the length": {
+            assert.assertEqI(lsp.headerLength("Content-Type: application/vscode-jsonrpc; charset=utf-8"), 0 - 1, 605)
+            assert.assertEqI(lsp.headerLength("no colon at all"), 0 - 1, 606)
+        }
+        case "a length that is not a number is malformed, never misread": {
+            // `12a3` used to be read as 123: a body cut short, the next frame lost
+            assert.assertEqI(lsp.headerLength("Content-Length: 12a3"), 0 - 2, 607)
+            assert.assertEqI(lsp.headerLength("Content-Length: "), 0 - 2, 608)
+            assert.assertEqI(lsp.headerLength("Content-Length: -5"), 0 - 2, 609)
+            // ten digits overflow an int: no message the server reads is that long
+            assert.assertEqI(lsp.headerLength("Content-Length: 9999999999"), 0 - 2, 610)
         }
     }
 }

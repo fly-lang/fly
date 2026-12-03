@@ -47,6 +47,40 @@ public string frameFor(const string body) {
           str.concat(sep, body)))
 }
 
+// headerLength — what one header line says about the length of the body: its
+// value for a Content-Length header, whatever the case of its name and the
+// spaces around the value (JSON-RPC headers are HTTP headers); -1 for any other
+// header; -2 for a Content-Length whose value is not a number of at most nine
+// digits, which no message the server reads can have.
+public int headerLength(const string line) {
+    int colon = str.indexOf(line, ":")
+    if colon < 0 {
+        return 0 - 1
+    }
+    string name = str.toLower(str.trim(str.substring(line, 0, colon)))
+    if str.equals(name, "content-length") == false {
+        return 0 - 1
+    }
+    string num = str.trim(str.substring(line, colon + 1, str.len(line)))
+    int dn = str.len(num)
+    if dn == 0 || dn > 9 {
+        return 0 - 2
+    }
+    int v = 0
+    int di = 0
+    while di < dn {
+        byte db = str.byteAt(num, di)
+        int dc = db
+        dc = dc & 255
+        if dc < 48 || dc > 57 {
+            return 0 - 2
+        }
+        v = v * 10 + (dc - 48)
+        di = di + 1
+    }
+    return v
+}
+
 // idNodeOf — an id given as its own JSON TEXT, back as a node. Number, string
 // and null all round-trip without this file knowing which it was; anything
 // unparseable degrades to null rather than corrupting the response.
@@ -135,82 +169,69 @@ public class LspTransport {
         return r & 255
     }
 
-    // readMessage — the next framed message BODY, "" at EOF or on a framing
-    // error. The caller cannot tell those apart and does not need to: both mean
-    // the session is over.
+    // readMessage — the next framed message BODY, "" at the end of stdin. A
+    // message whose headers give no valid Content-Length (none, a malformed one,
+    // 0) is skipped and the next one read: with no length its body cannot be
+    // told from the next headers, and a body that is not a header line is
+    // skipped as headers are, up to the blank line that ends the next message's.
     public string readMessage() {
-        int contentLength = 0
-        bool inHeaders = true
-        while inHeaders {
-            // one header line, CR stripped, LF terminated
-            string line = ""
-            pointer acc = mem.alloc(256)
-            int accLen = 0
-            bool lineDone = false
-            bool eof = false
-            while lineDone == false {
-                int c = this.readByte()
-                if c < 0 {
-                    lineDone = true
-                    eof = true
-                } elsif c == 10 {
-                    lineDone = true
-                } elsif c == 13 {
-                    lineDone = false
-                } else {
-                    if accLen < 256 {
-                        mem.writeByte(acc, accLen, (byte)c)
-                        accLen = accLen + 1
-                    }
-                }
-            }
-            if eof {
-                mem.free(acc, 256)
-                return ""
-            }
-            if accLen == 0 {
-                mem.free(acc, 256)
-                inHeaders = false                    // blank line → end of headers
-            } else {
-                pointer cp = mem.alloc(accLen)
-                mem.copy(cp, acc, accLen)
-                mem.free(acc, 256)
-                line = str.fromBytes(cp, accLen)  // takes ownership of cp
-                if str.startsWith(line, "Content-Length: ") {
-                    string num = str.substring(line, 16, str.len(line))
-                    int v = 0
-                    int di = 0
-                    int dn = str.len(num)
-                    while di < dn {
-                        byte db = str.byteAt(num, di)
-                        int dc = db
-                        dc = dc & 255
-                        bool digit = dc >= 48 && dc <= 57
-                        if digit {
-                            v = v * 10 + (dc - 48)
+        while true {
+            int contentLength = 0 - 1
+            bool inHeaders = true
+            while inHeaders {
+                // one header line, CR stripped, LF terminated
+                pointer acc = mem.alloc(256)
+                int accLen = 0
+                bool lineDone = false
+                bool eof = false
+                while lineDone == false {
+                    int c = this.readByte()
+                    if c < 0 {
+                        lineDone = true
+                        eof = true
+                    } elsif c == 10 {
+                        lineDone = true
+                    } elsif c != 13 {
+                        if accLen < 256 {
+                            mem.writeByte(acc, accLen, (byte)c)
+                            accLen = accLen + 1
                         }
-                        di = di + 1
                     }
-                    contentLength = v
+                }
+                if eof {
+                    mem.free(acc, 256)
+                    return ""
+                }
+                if accLen == 0 {
+                    mem.free(acc, 256)
+                    inHeaders = false                    // blank line → end of headers
+                } else {
+                    pointer cp = mem.alloc(accLen)
+                    mem.copy(cp, acc, accLen)
+                    mem.free(acc, 256)
+                    string line = str.fromBytes(cp, accLen)  // takes ownership of cp
+                    int hl = headerLength(line)
+                    if hl != 0 - 1 {
+                        contentLength = hl
+                    }
                 }
             }
-        }
-        if contentLength <= 0 {
-            return ""
-        }
-
-        // contentLength > 0 here, so it converts to the unsigned size exactly
-        ulong want = (ulong)contentLength
-        Buf body = io.readExact(this.inR, want)
-        if body.size < want {
-            if body.ptr != 0 {
-                mem.free(body.ptr, body.cap)
+            if contentLength > 0 {
+                // contentLength > 0 here, so it converts to the unsigned size exactly
+                ulong want = (ulong)contentLength
+                Buf body = io.readExact(this.inR, want)
+                if body.size < want {
+                    if body.ptr != 0 {
+                        mem.free(body.ptr, body.cap)
+                    }
+                    return ""
+                }
+                string s = ""
+                s = str.fromBytes(body.ptr, contentLength)   // takes ownership
+                return s
             }
-            return ""
         }
-        string s = ""
-        s = str.fromBytes(body.ptr, contentLength)   // takes ownership
-        return s
+        return ""
     }
 
     // send — frame `body` and write it to stdout.

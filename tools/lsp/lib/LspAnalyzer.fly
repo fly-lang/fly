@@ -41,17 +41,20 @@ import fly.compiler.manifest.*
 // After a successful parse the compile state STAYS ALIVE (AST module, Sema
 // modules, registry, SourceManager) — that state is what every navigation query
 // reads. Queries against a file whose last compile failed to parse answer
-// empty rather than stale.
+// empty rather than stale. A diagnostic in another file of the project is
+// decoded with that file's text: each location carries its SourceManager.
 //
 // KNOWN LIMITS (documented rather than papered over):
-//   • one compile has ONE SourceManager — the open file's; sema diagnostics in
-//     PULLED modules decode against the wrong buffer;
 //   • name resolution for navigation uses the FUNCTION scope, so a name
 //     shadowed inside a nested block resolves to the outer declaration;
 //   • overloaded functions resolve to the first overload (hover/signature may
 //     show a sibling overload's signature);
 //   • references/highlights cover the OPEN file (cross-file reference search
-//     is a later phase).
+//     is a later phase), and match a name, not a declaration: an `n` of
+//     another function is one of the uses of this `n`;
+//   • the analysis is of the files on disk: after an edit not saved, its
+//     positions are those of the saved text (completion alone reads the
+//     editor's line, for what is being typed).
 // ─────────────────────────────────────────────────────────────────────────────
 
 // LspSym — one entry for documentSymbol / workspace/symbol.
@@ -93,10 +96,12 @@ public class LspLoc {
     public string file
     public int line           // 1-based
     public int col
+    public string name        // the name declared there, as written ("": not known)
 
     public LspLoc() {
         this.ok = false
         this.file = ""
+        this.name = ""
         this.line = 0
         this.col = 0
     }
@@ -206,6 +211,191 @@ public class LspRun {
     }
 }
 
+// modifierWords — the modifiers of a declaration as they are written before it,
+// each followed by a space, in the order the language reference writes them:
+// visibility, static, abstract, final, const. "" for none.
+public string modifierWords(const List<ASTModifier> ms) {
+    if ms == null {
+        return ""
+    }
+    string vis = ""
+    string rest = ""
+    bool isStatic = false
+    bool isAbstract = false
+    bool isFinal = false
+    bool isConst = false
+    int i = 0
+    while i < ms.size() {
+        ASTModifierKind k = ms.get(i).getModifierKind()
+        if k == ASTModifierKind.MOD_PUBLIC {
+            vis = "public "
+        } elsif k == ASTModifierKind.MOD_PRIVATE {
+            vis = "private "
+        } elsif k == ASTModifierKind.MOD_PROTECTED {
+            vis = "protected "
+        } elsif k == ASTModifierKind.MOD_STATIC {
+            isStatic = true
+        } elsif k == ASTModifierKind.MOD_ABSTRACT {
+            isAbstract = true
+        } elsif k == ASTModifierKind.MOD_FINAL {
+            isFinal = true
+        } elsif k == ASTModifierKind.MOD_CONSTANT {
+            isConst = true
+        }
+        i = i + 1
+    }
+    if isStatic {
+        rest = str.concat(rest, "static ")
+    }
+    if isAbstract {
+        rest = str.concat(rest, "abstract ")
+    }
+    if isFinal {
+        rest = str.concat(rest, "final ")
+    }
+    if isConst {
+        rest = str.concat(rest, "const ")
+    }
+    return str.concat(vis, rest)
+}
+
+// receiverBefore — the names before the `.` that precedes the word the cursor
+// is in, at the 1-based byte column `col` of `lineText`: "p" for `p.ge|` and
+// for `p.|`, "this.cg" for `this.cg.|`; "" when the word follows no `.` (or
+// the receiver is not a chain of names: a call, an index).
+public string receiverBefore(const string lineText, const int col) {
+    int n = str.len(lineText)
+    int i = col - 1
+    if i > n {
+        i = n
+    }
+    while i > 0 && isNameByte(str.byteAt(lineText, i - 1)) {
+        i = i - 1
+    }
+    if i == 0 {
+        return ""
+    }
+    byte db = str.byteAt(lineText, i - 1)
+    int dot = db
+    dot = dot & 255
+    if dot != 46 {
+        return ""
+    }
+    int end = i - 1
+    int start = end
+    bool going = true
+    while going {
+        while start > 0 && isNameByte(str.byteAt(lineText, start - 1)) {
+            start = start - 1
+        }
+        going = false
+        if start > 1 {
+            byte pb = str.byteAt(lineText, start - 1)
+            int p = pb
+            p = p & 255
+            if p == 46 && isNameByte(str.byteAt(lineText, start - 2)) {
+                start = start - 1
+                going = true
+            }
+        }
+    }
+    if start == end {
+        return ""
+    }
+    return str.substring(lineText, start, end)
+}
+
+// splitDots — "a.b.c" as its names.
+public List<string> splitDots(const string s) {
+    List<string> parts = new List<string>()
+    int from = 0
+    int n = str.len(s)
+    int i = 0
+    while i < n {
+        byte b = str.byteAt(s, i)
+        int c = b
+        c = c & 255
+        if c == 46 {
+            parts.add(str.substring(s, from, i))
+            from = i + 1
+        }
+        i = i + 1
+    }
+    parts.add(str.substring(s, from, n))
+    return parts
+}
+
+// isNameByte — a byte of a name: a letter, a digit, `_`.
+public bool isNameByte(const byte b) {
+    int c = b
+    c = c & 255
+    return (c >= 48 && c <= 57) || (c >= 65 && c <= 90) || (c >= 97 && c <= 122) || c == 95
+}
+
+// memberVisible — may code in the class `from` (null: outside any class) use a
+// member of `owner` with visibility `vis`? A private member from its own class
+// only, a protected one from that class and its subclasses (fly-lang/fly#198),
+// any other.
+public bool memberVisible(const SemaVisibilityKind vis, const SemaClassType owner, const SemaClassType from) {
+    if vis == SemaVisibilityKind.PRIVATE {
+        return from != null && owner != null && from.isEquals(owner)
+    }
+    if vis == SemaVisibilityKind.PROTECTED {
+        return from != null && owner != null && from.isDerivedOrEquals(owner)
+    }
+    return true
+}
+
+// statementKeywords — the keywords that may start a statement or an expression
+// in a function body.
+public List<string> statementKeywords() {
+    List<string> k = new List<string>()
+    k.add("if")
+    k.add("elsif")
+    k.add("else")
+    k.add("while")
+    k.add("for")
+    k.add("switch")
+    k.add("case")
+    k.add("default")
+    k.add("return")
+    k.add("break")
+    k.add("continue")
+    k.add("fail")
+    k.add("handle")
+    k.add("error")
+    k.add("new")
+    k.add("delete")
+    k.add("const")
+    k.add("true")
+    k.add("false")
+    k.add("null")
+    k.add("this")
+    k.add("super")
+    return k
+}
+
+// declarationKeywords — the keywords that may start a declaration outside a
+// function: in a file or in a class body.
+public List<string> declarationKeywords() {
+    List<string> k = new List<string>()
+    k.add("namespace")
+    k.add("import")
+    k.add("class")
+    k.add("struct")
+    k.add("interface")
+    k.add("enum")
+    k.add("suite")
+    k.add("public")
+    k.add("private")
+    k.add("protected")
+    k.add("static")
+    k.add("const")
+    k.add("abstract")
+    k.add("final")
+    return k
+}
+
 // drop* — delete a list the analyzer returned, with what it holds: the caller
 // owns both (fly-lang/fly#238).
 public void dropDiags(List<LspDiag> xs) {
@@ -232,6 +422,16 @@ public void dropUses(List<LspUse> xs) {
     int i = (int)xs.size() - 1
     while i >= 0 {
         LspUse x = xs.get(i)
+        delete x
+        i = i - 1
+    }
+    delete xs
+}
+
+public void dropLocs(List<LspLoc> xs) {
+    int i = (int)xs.size() - 1
+    while i >= 0 {
+        LspLoc x = xs.get(i)
         delete x
         i = i - 1
     }
@@ -336,6 +536,13 @@ public class LspAnalyzer {
         this.navAst = null
         this.navSema = null
         this.navReg = null
+    }
+
+    // forget — no analysis to navigate: what the server does after a request
+    // failed half-way, and what an analysis that stops before Sema leaves.
+    public void forget() {
+        this.dropNav()
+        this.dropSmCache()
     }
 
     // dropSmCache — delete the SourceManagers built for other files.
@@ -558,19 +765,22 @@ public class LspAnalyzer {
         }
         // DirEntry stride is 56 bytes: name.ptr at +0, name.size at +8 (the walk
         // of Frontend.scanSrcDir).
+        // Every entry is visited, past the one found: str.fromBytes takes the
+        // buffer of each name, and the entry array is freed after them.
         int n = (int)de.len
         bool found = false
         int i = 0
-        while i < n && found == false {
+        while i < n {
             int off = i * 56
             pointer namePtr = mem.readPtr(items, off)
             int nameLen = mem.readInt(items, off + 8)
             string entry = str.fromBytes(namePtr, nameLen)
-            if str.endsWith(entry, ".fly") {
+            if found == false && str.endsWith(entry, ".fly") {
                 found = this.declaresProgram(path.join(dir, entry))
             }
             i = i + 1
         }
+        mem.free(items, 0)
         return found
     }
 
@@ -756,12 +966,18 @@ public class LspAnalyzer {
 
     // compileFile — parse + sema `file`, returning every diagnostic. An empty
     // list means the file is clean. A file that cannot be read yields one error
-    // diagnostic at 1:1 rather than an empty (i.e. "all good") answer.
+    // diagnostic at 1:1 rather than an empty (i.e. "all good") answer; an empty
+    // file (a new one) has nothing to report. Whatever stops before Sema leaves
+    // nothing to navigate: the navigation of the previous analysis is about
+    // another text, and answering from it would put its positions on this one.
     public List<LspDiag> compileFile(const string file) {
         List<LspDiag> result = new List<LspDiag>()
         string src = fs.readStr(file)
         if str.isEmpty(src) {
-            result.add(new LspDiag(1, 1, 1, "cannot read file", file))
+            this.forget()
+            if fs.exists(file) == false {
+                result.add(new LspDiag(1, 1, 1, "cannot read file", file))
+            }
             return result
         }
 
@@ -793,6 +1009,7 @@ public class LspAnalyzer {
             }
             dropModule(m)
             delete p
+            this.forget()
             return result
         }
 
@@ -819,7 +1036,7 @@ public class LspAnalyzer {
                 }
                 delete mm
                 dropModule(m)
-                this.navValid = false
+                this.forget()
                 delete mr
                 delete p
                 return result
@@ -1048,6 +1265,13 @@ public class LspAnalyzer {
                                     if av != null {
                                         v.walkType(av.getType())
                                         v.nameUse(av.getNameLoc(), av.getName(), 1)
+                                        // its initializer (fly-lang/fly#243):
+                                        // names at class level, resolved in the
+                                        // module's scope
+                                        ASTExpr ie = av.getExpr()
+                                        if ie != null && v.foundKind == 0 {
+                                            ie.accept(v)
+                                        }
                                     }
                                 }
                             }
@@ -1561,6 +1785,7 @@ public class LspAnalyzer {
                 return loc
             }
             loc.ok = true
+            loc.name = ca.getName()
             loc.file = cfile
             loc.line = csm.getLineNumber(cl)
             loc.col = csm.getColumnNumber(cl)
@@ -1713,6 +1938,10 @@ public class LspAnalyzer {
         string close = str.concat(nl, "```")
         if t.kind == 1 {
             string sig = this.signatureLabelOf(t.fn)
+            ASTFunction fa = t.fn.getAST()
+            if fa != null {
+                sig = str.concat(modifierWords(fa.getModifiers()), sig)
+            }
             return str.concat(open, str.concat(sig, close))
         }
         if t.kind == 3 {
@@ -1736,12 +1965,36 @@ public class LspAnalyzer {
             }
             string tag = "(var) "
             if t.attr != null {
-                tag = "(field) "
+                tag = str.concat("(field) ", modifierWords(t.attr.getAST().getModifiers()))
+            } else {
+                ASTParam ap = this.paramAt(t)
+                if ap != null {
+                    tag = str.concat("(param) ", modifierWords(ap.getModifiers()))
+                }
             }
             return str.concat(open, str.concat(tag,
                   str.concat(ty, str.concat(" ", str.concat(t.name, close)))))
         }
         return str.concat(open, str.concat(t.name, close))
+    }
+
+    // paramAt — the parameter a variable target names, when it is one of the
+    // enclosing function's (null for a local).
+    ASTParam paramAt(const LspTarget t) {
+        ASTFunction fn = this.enclosingAstFn(t.useLine)
+        if fn == null {
+            return null
+        }
+        List<ASTParam> params = fn.getParams()
+        int i = 0
+        while i < params.size() {
+            ASTParam p = params.get(i)
+            if str.equals(p.getName(), t.name) {
+                return p
+            }
+            i = i + 1
+        }
+        return null
     }
 
     // signatureLabelOf — "ret name(type param, …)".
@@ -1753,27 +2006,38 @@ public class LspAnalyzer {
         }
         string label = str.concat(ret, str.concat(" ", str.concat(fb.getName(), "(")))
         List<SemaParam> params = fb.getParams()
+        int shown = 0
         int i = 0
         while i < params.size() {
-            if i > 0 {
-                label = str.concat(label, ", ")
+            SemaParam p = params.get(i)
+            // the slot the compiler adds for the result is not written by anyone
+            if p.isSynthetic() == false {
+                if shown > 0 {
+                    label = str.concat(label, ", ")
+                }
+                label = str.concat(label, this.paramLabelOf(p))
+                shown = shown + 1
             }
-            label = str.concat(label, this.paramLabelOf(params.get(i)))
             i = i + 1
         }
         return str.concat(label, ")")
     }
 
+    // paramLabelOf — "const type name" as the parameter is declared.
     string paramLabelOf(const SemaParam p) {
         string ty = ""
         SemaType pt = p.getType()
         if pt != null {
             ty = pt.getName()
         }
-        if str.isEmpty(ty) {
-            return p.getName()
+        string c = ""
+        if p.isConstant() {
+            c = "const "
         }
-        return str.concat(ty, str.concat(" ", p.getName()))
+        if str.isEmpty(ty) {
+            return str.concat(c, p.getName())
+        }
+        return str.concat(c, str.concat(ty, str.concat(" ", p.getName())))
     }
 
     // ── document symbols and folding (pure AST walks of the open file) ───────
@@ -2002,6 +2266,12 @@ public class LspAnalyzer {
                         ASTFunction mf = members.get(mi).asFunction()
                         if mf != null {
                             v.visit(mf)
+                        } else {
+                            // a field's initializer (fly-lang/fly#243)
+                            ASTVar av = members.get(mi).asVar()
+                            if av != null && av.getExpr() != null {
+                                av.getExpr().accept(v)
+                            }
                         }
                         mi = mi + 1
                     }
@@ -2053,7 +2323,10 @@ public class LspAnalyzer {
         List<SemaParam> params = fb.getParams()
         int i = 0
         while i < params.size() {
-            sig.params.add(this.paramLabelOf(params.get(i)))
+            SemaParam p = params.get(i)
+            if p.isSynthetic() == false {
+                sig.params.add(this.paramLabelOf(p))
+            }
             i = i + 1
         }
         sig.active = v.callActiveParam
@@ -2066,15 +2339,34 @@ public class LspAnalyzer {
 
     // ── completion ───────────────────────────────────────────────────────────
 
-    // completionsAt — names visible at the position: the enclosing function's
-    // scope chain up to the module table. LSP CompletionItemKind numbers.
+    // completionsAt — completionsIn with no text of the line: the names in scope
+    // and the keywords.
     public List<LspSym> completionsAt(const int line, const int col) {
+        return this.completionsIn(line, col, "")
+    }
+
+    // completionsIn — what may be written at the 1-based byte column `col` of
+    // `line`, whose text in the editor is `lineText` (it may not be saved: the
+    // analysis is of the file on disk, the text before the cursor is the
+    // editor's). After `<name>.`: the members of the class of `name` that the
+    // code at the cursor may use (a private one from its own class only, a
+    // protected one from that class and its subclasses: the compiler's rules),
+    // or the names of the namespace `name` is the prefix of. Elsewhere: the
+    // names in scope, the enclosing function's first, then the keywords that
+    // start a statement (in a function) or a declaration (outside one). LSP
+    // CompletionItemKind numbers.
+    public List<LspSym> completionsIn(const int line, const int col, const string lineText) {
         List<LspSym> result = new List<LspSym>()
         if this.navValid == false {
             return result
         }
         ASTFunction fn = this.enclosingAstFn(line)
         SymbolTable scope = this.scopeOfAstFn(fn)
+        string recv = receiverBefore(lineText, col)
+        if str.isEmpty(recv) == false {
+            this.memberCompletions(recv, fn, scope, result)
+            return result
+        }
         List<string> seen = new List<string>()
         // Locals first: they live in the DESCENDANT block scopes.
         if scope != null {
@@ -2106,7 +2398,186 @@ public class LspAnalyzer {
             t = t.getParent()
         }
         delete seen
+        List<string> kws = statementKeywords()
+        if fn == null {
+            delete kws
+            kws = declarationKeywords()
+        }
+        int ki = 0
+        while ki < kws.size() {
+            result.add(new LspSym(kws.get(ki), 14, 0, 0, "", ""))
+            ki = ki + 1
+        }
+        delete kws
         return result
+    }
+
+    // memberCompletions — the members after `recv.` (see completionsIn).
+    void memberCompletions(const string recv, const ASTFunction fn, const SymbolTable scope,
+            List<LspSym> result) {
+        SemaClassType from = this.classOfFn(fn)
+        SemaClassType rc = null
+        List<string> hops = splitDots(recv)
+        string first = hops.get(0)
+        if str.equals(first, "this") {
+            rc = from
+        } else {
+            Symbol sym = null
+            if scope != null {
+                sym = this.resolveName(scope, first)
+            }
+            if sym == null {
+                sym = this.resolveName(this.moduleScope(), first)
+            }
+            if sym != null {
+                if sym.getKind() == SymbolKind.CLASS {
+                    SemaType ty = sym.getTypeRef()
+                    if ty != null {
+                        rc = ty.asClass()
+                    }
+                } elsif sym.isVarKind() {
+                    SemaExpr ve = sym.getExprRef()
+                    if ve != null {
+                        SemaType vt = ve.getType()
+                        if vt != null {
+                            rc = vt.asClass()
+                        }
+                    }
+                }
+            }
+        }
+        // each further name is a field of the class before it
+        bool lost = false
+        int h = 1
+        while h < hops.size() && rc != null {
+            SemaClassAttribute at = rc.LookupAttribute(hops.get(h))
+            rc = null
+            if at != null {
+                SemaType aty = at.getType()
+                if aty != null {
+                    rc = aty.asClass()
+                }
+            }
+            lost = rc == null
+            h = h + 1
+        }
+        List<string> seen = new List<string>()
+        if rc != null {
+            this.addMembers(rc, from, seen, result)
+        } elsif lost == false {
+            // a namespace prefix (`str.` after `import fly.str`, `fly.str.`)
+            List<string> chain = hops
+            List<string> full = this.expandNsChain(chain)
+            SemaNameSpace ns = null
+            if full != null && this.navReg != null {
+                ns = this.navReg.lookupNameSpaceByStrings(full)
+            }
+            if full != null && full != chain {
+                delete full
+            }
+            if ns != null {
+                SymbolTable tbl = ns.getSymbols()
+                if tbl != null {
+                    List<Symbol> all = tbl.getAllSymbols()
+                    int i = 0
+                    while i < all.size() && result.size() < 200 {
+                        Symbol s = all.get(i)
+                        string nm = s.getName()
+                        if isInternalName(nm) == false && this.listHasName(seen, nm) == false {
+                            seen.add(nm)
+                            result.add(new LspSym(nm, completionKindOf(s.getKind()), 0, 0, "", ""))
+                        }
+                        i = i + 1
+                    }
+                }
+            }
+        }
+        delete seen
+        delete hops
+    }
+
+    // addMembers — the methods and fields of `c` and of its bases that code in
+    // the class `from` (null: outside any class) may use, each name once (an
+    // override hides the base's). Constructors and destructors are not members.
+    void addMembers(const SemaClassType c, const SemaClassType from, List<string> seen, List<LspSym> result) {
+        ASTClass ca = c.getAST()
+        if ca != null {
+            List<ASTNode> nodes = ca.getNodes()
+            int i = 0
+            while i < nodes.size() {
+                ASTFunction f = nodes.get(i).asFunction()
+                if f != null {
+                    string nm = f.getName()
+                    SemaClassMethod m = c.LookupMethod(nm)
+                    bool take = m != null && this.listHasName(seen, nm) == false
+                    if take {
+                        take = m.isConstructor() == false && m.isDestructor() == false
+                    }
+                    if take {
+                        take = memberVisible(m.getVisibility(), m.getClass(), from)
+                    }
+                    if take {
+                        seen.add(nm)
+                        result.add(new LspSym(nm, 2, 0, 0, "", ""))
+                    }
+                } else {
+                    ASTVar v = nodes.get(i).asVar()
+                    if v != null {
+                        string vn = v.getName()
+                        SemaClassAttribute a = c.LookupAttribute(vn)
+                        bool takeV = a != null && this.listHasName(seen, vn) == false
+                        if takeV {
+                            takeV = memberVisible(a.getVisibility(), a.getClass(), from)
+                        }
+                        if takeV {
+                            seen.add(vn)
+                            result.add(new LspSym(vn, 5, 0, 0, "", ""))
+                        }
+                    }
+                }
+                i = i + 1
+            }
+        }
+        List<SemaClassType> bases = c.getBaseClasses()
+        int b = 0
+        while b < bases.size() {
+            this.addMembers(bases.get(b), from, seen, result)
+            b = b + 1
+        }
+    }
+
+    // classOfFn — the class whose method `fn` is in the open file, null for a
+    // function or none.
+    SemaClassType classOfFn(const ASTFunction fn) {
+        if fn == null {
+            return null
+        }
+        List<ASTNode> nodes = this.navAst.getNodes()
+        int i = 0
+        while i < nodes.size() {
+            ASTClass c = nodes.get(i).asClass()
+            if c != null {
+                List<ASTNode> members = c.getNodes()
+                int mi = 0
+                while mi < members.size() {
+                    ASTFunction mf = members.get(mi).asFunction()
+                    if mf != null && mf == fn {
+                        Symbol s = this.resolveName(this.moduleScope(), c.getName())
+                        if s == null {
+                            return null
+                        }
+                        SemaType ty = s.getTypeRef()
+                        if ty == null {
+                            return null
+                        }
+                        return ty.asClass()
+                    }
+                    mi = mi + 1
+                }
+            }
+            i = i + 1
+        }
+        return null
     }
 
     // collectScopeTree — this scope's symbols plus every descendant's.
@@ -2177,7 +2648,7 @@ public class LspAnalyzer {
                             take = str.contains(str.toLower(nm), q)
                         }
                         if take {
-                            SourceLocation l = fb.getAST().getLoc()
+                            SourceLocation l = fb.getAST().getNameLoc()
                             result.add(new LspSym(nm, 12, sm.getLineNumber(l), sm.getColumnNumber(l), file, ""))
                         }
                     }
@@ -2204,7 +2675,7 @@ public class LspAnalyzer {
                                 if ty != null {
                                     SemaClassType ct = ty.asClass()
                                     if ct != null {
-                                        SourceLocation cl = ct.getAST().getLoc()
+                                        SourceLocation cl = ct.getAST().getNameLoc()
                                         result.add(new LspSym(cnm, 5, sm.getLineNumber(cl), sm.getColumnNumber(cl),
                                                 file, ""))
                                     }
@@ -2358,6 +2829,97 @@ public class LspAnalyzer {
         return null
     }
 
+    // ── implementation ───────────────────────────────────────────────────────
+
+    // implementationsOf — where what the target names is implemented:
+    //   - a class or an interface: each class derived from it, at its name;
+    //   - a method: its own body when its class is not an interface, and each
+    //     method of the same name a derived class declares (the overrides);
+    //   - anything else (a function, a variable): its declaration, which is
+    //     where it is implemented.
+    // The classes are those of the analysis: the open file's, and the modules and
+    // headers it reads.
+    public List<LspLoc> implementationsOf(const LspTarget t) {
+        List<LspLoc> result = new List<LspLoc>()
+        if this.navValid == false {
+            return result
+        }
+        SemaClassType base = null
+        string method = ""
+        if t.kind == 3 {
+            base = t.cls
+        } elsif t.kind == 1 {
+            SemaClassMethod cm = t.fn.asClassMethod()
+            if cm != null {
+                base = cm.getClass()
+                method = cm.getName()
+                if base != null && base.getClassKind() != SemaClassKind.INTERFACE {
+                    this.addLoc(result, this.declLocationOf(t))
+                }
+            }
+        }
+        if base == null {
+            this.addLoc(result, this.declLocationOf(t))
+            return result
+        }
+        int i = 0
+        while i < this.navSema.size() {
+            SemaModule mod = this.navSema.get(i)
+            SymbolTable modSyms = mod.getSymbols()
+            if modSyms != null {
+                List<Symbol> all = modSyms.getAllSymbols()
+                int k = 0
+                while k < all.size() {
+                    Symbol s = all.get(k)
+                    SemaType ty = null
+                    if s.getKind() == SymbolKind.CLASS {
+                        ty = s.getTypeRef()
+                    }
+                    SemaClassType c = null
+                    if ty != null {
+                        c = ty.asClass()
+                    }
+                    if c != null && c.isDerived(base) {
+                        LspTarget sub = new LspTarget()
+                        if str.isEmpty(method) {
+                            sub.kind = 3
+                            sub.cls = c
+                        } elsif c.getMethods().has(method) {
+                            sub.kind = 1
+                            sub.fn = c.getMethods().get(method)
+                        }
+                        if sub.kind != 0 {
+                            this.addLoc(result, this.declLocationOf(sub))
+                        }
+                        delete sub
+                    }
+                    k = k + 1
+                }
+            }
+            i = i + 1
+        }
+        return result
+    }
+
+    // addLoc — add `loc` to `locs` when it was found and is not there yet; else
+    // delete it.
+    void addLoc(List<LspLoc> locs, LspLoc loc) {
+        bool take = loc.ok
+        int i = 0
+        while take && i < locs.size() {
+            LspLoc o = locs.get(i)
+            if o.line == loc.line && o.col == loc.col && str.equals(o.file, loc.file) {
+                take = false
+            }
+            i = i + 1
+        }
+        if take {
+            locs.add(loc)
+        } else {
+            delete loc
+        }
+    }
+
     // ── type definition ──────────────────────────────────────────────────────
 
     // typeDefinitionOf — the declaration of the TARGET'S TYPE. A variable of a
@@ -2408,11 +2970,12 @@ public class LspAnalyzer {
         if csm == null {
             return loc
         }
-        SourceLocation cl = ct.getAST().getLoc()
+        SourceLocation cl = ct.getAST().getNameLoc()
         if cl == null {
             return loc
         }
         loc.ok = true
+        loc.name = ct.getAST().getName()
         loc.file = dm.getName()
         loc.line = csm.getLineNumber(cl)
         loc.col = csm.getColumnNumber(cl)

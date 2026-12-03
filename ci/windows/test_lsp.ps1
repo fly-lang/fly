@@ -9,6 +9,10 @@
 #   4. didClose broken   -> publishDiagnostics clearing the file
 #   5. unknown request   -> error -32601 (a client promise must never hang)
 #   6. shutdown/exit     -> null result, process exits 0
+#   7. the navigation of each method, columns in UTF-16 units after a non-ASCII
+#      letter, a body that is not JSON (-32700), a header in lower case, a
+#      request after shutdown (-32600); a second session: exit without shutdown
+#      exits 1
 #
 # The transport is exercised for real: frames are composed as exact bytes and
 # the output is checked for \r\n\r\n terminators - the thing a text-mode fd
@@ -28,7 +32,7 @@ $DirAbs = (Resolve-Path $D).Path
 # files with no namespace of one project are one namespace (fly-lang/fly#278),
 # and three programs side by side would be three `main` in it. Without a
 # manifest of their own the root would be the repository's, with every probe.
-foreach ($fx in 'broken', 'clean', 'navfix') {
+foreach ($fx in 'broken', 'clean', 'navfix', 'utf') {
     New-Item -ItemType Directory -Force "$D/$fx" | Out-Null
     "class Fixture : fly.meta.Manifest {`n}`n" | Set-Content -NoNewline -Encoding ascii "$D/$fx/Manifest.fly"
 }
@@ -76,6 +80,24 @@ class Point {
     public int getX() { return this.x }
 }
 "@ | Set-Content -NoNewline -Encoding ascii "$D/navfix/navfix.fly"
+
+# A line with a letter of two bytes before a call: the editor counts the column
+# of `name` in UTF-16 units (character 32), the compiler in bytes (column 35).
+$e2 = [string][char]0xE8
+@"
+import fly.str
+
+string name() {
+    return "x"
+}
+
+void main() {
+    string s = str.concat("$e2$e2", name())
+    if str.len(s) == 0 {
+        fail 1, "empty"
+    }
+}
+"@ | Set-Content -NoNewline -Encoding utf8NoBOM "$D/utf/utf.fly"
 
 # Programs of one project (fly-lang/fly#282): a manifest whose target is src/,
 # and under examples/ two programs of their own, all with no namespace - three
@@ -133,9 +155,9 @@ class Bad : fly.meta.Manifest {
 "@ | Set-Content -NoNewline -Encoding ascii "$D/badmf/Manifest.fly"
 $PROGS = 'examples/one/main.fly', 'examples/two/main.fly', 'examples/one/part/util.fly', 'src/main.fly', 'Manifest.fly'
 
-function Frame([string]$json) {
+function Frame([string]$json, [string]$name = 'Content-Length: ') {
     $body = [System.Text.Encoding]::UTF8.GetBytes($json)
-    $hdr  = [System.Text.Encoding]::ASCII.GetBytes("Content-Length: $($body.Length)`r`n`r`n")
+    $hdr  = [System.Text.Encoding]::ASCII.GetBytes("$name$($body.Length)`r`n`r`n")
     return $hdr + $body
 }
 $brokenUri = "file:///" + ($DirAbs.Replace([char]92, [char]47)) + "/broken/broken.fly"
@@ -166,6 +188,18 @@ $bytes += Frame('{"jsonrpc":"2.0","id":28,"method":"workspace/symbol","params":{
 $bytes += Frame('{"jsonrpc":"2.0","id":29,"method":"textDocument/typeDefinition","params":{' + $ntd + ',"position":{"line":10,"character":10}}}')
 $bytes += Frame('{"jsonrpc":"2.0","id":30,"method":"textDocument/inlayHint","params":{' + $ntd + ',"range":{"start":{"line":0,"character":0},"end":{"line":50,"character":0}}}}')
 $bytes += Frame('{"jsonrpc":"2.0","id":31,"method":"textDocument/implementation","params":{' + $ntd + ',"position":{"line":8,"character":17}}}')
+$bytes += Frame('{"jsonrpc":"2.0","id":32,"method":"textDocument/references","params":{' + $ntd + ',"position":{"line":7,"character":8},"context":{"includeDeclaration":true}}}')
+$bytes += Frame('{"jsonrpc":"2.0","id":33,"method":"textDocument/documentHighlight","params":{' + $ntd + ',"position":{"line":7,"character":8}}}')
+$bytes += Frame('{"jsonrpc":"2.0","id":34,"method":"textDocument/documentLink","params":{' + $ntd + '}}')
+# UTF-16 columns (utf.fly, line 7: `    string s = str.concat("<e-grave><e-grave>", name())`)
+$utfUri = "file:///" + ($DirAbs.Replace([char]92, [char]47)) + "/utf/utf.fly"
+$utd = '"textDocument":{"uri":"' + $utfUri + '"}'
+$bytes += Frame('{"jsonrpc":"2.0","method":"textDocument/didOpen","params":{' + $utd + '}}')
+$bytes += Frame('{"jsonrpc":"2.0","id":35,"method":"textDocument/definition","params":{' + $utd + ',"position":{"line":7,"character":32}}}')
+$bytes += Frame('{"jsonrpc":"2.0","id":36,"method":"textDocument/references","params":{' + $utd + ',"position":{"line":7,"character":32},"context":{"includeDeclaration":false}}}')
+# the transport: a body that is not JSON, a header in lower case
+$bytes += Frame('{this is not json')
+$bytes += Frame('{"jsonrpc":"2.0","id":37,"method":"no/suchMethod","params":{}}', 'content-length: ')
 # receiver typing: a method call and a field access
 $bytes += Frame('{"jsonrpc":"2.0","id":40,"method":"textDocument/definition","params":{' + $ntd + ',"position":{"line":11,"character":15}}}')
 $bytes += Frame('{"jsonrpc":"2.0","id":41,"method":"textDocument/hover","params":{' + $ntd + ',"position":{"line":11,"character":15}}}')
@@ -179,6 +213,7 @@ foreach ($prog in $PROGS) {
 $badUri = "file:///" + ($DirAbs.Replace([char]92, [char]47)) + "/badmf/Manifest.fly"
 $bytes += Frame('{"jsonrpc":"2.0","method":"textDocument/didOpen","params":{"textDocument":{"uri":"' + $badUri + '"}}}')
 $bytes += Frame('{"jsonrpc":"2.0","id":2,"method":"shutdown"}')
+$bytes += Frame('{"jsonrpc":"2.0","id":50,"method":"textDocument/hover","params":{' + $ntd + ',"position":{"line":8,"character":17}}}')
 $bytes += Frame('{"jsonrpc":"2.0","method":"exit"}')
 
 $psi = New-Object System.Diagnostics.ProcessStartInfo
@@ -210,12 +245,13 @@ for ($i = 0; $i -lt $outBytes.Length - 3; $i++) {
 }
 # initialize + 4 publishDiagnostics + -32601 + 16 nav responses + the 4 programs
 # of progs/ and its manifest (one publish each) + the manifest of badmf/ +
-# shutdown = 29.
+# shutdown = 29; then 3 more nav responses (32-34), utf.fly's publish and its 2
+# responses, -32700, the lower-case request and the request after shutdown = 38.
 # The 4 publishes: didOpen broken (its own diagnostics), didOpen clean (empty
 # list), didClose broken (the clear), didOpen nav (empty). The didSave with
 # unchanged bytes publishes NOTHING (coalesced) — a growth here means either the
 # coalescing broke or a compile spilled diagnostics onto unrelated files again.
-Check ($frames -eq 29) "29 CRLF-framed messages (got $frames)"
+Check ($frames -eq 38) "38 CRLF-framed messages (got $frames)"
 Check ($outText.Contains('"id":1') -and $outText.Contains('"textDocumentSync":{') -and $outText.Contains('"save":true')) 'initialize answered with sync-object capabilities (save enabled)'
 Check ($outText.Contains('"serverInfo"')) 'serverInfo present'
 Check ($outText.Contains("undefinedFunction")) 'sema diagnostic published for the broken file'
@@ -239,9 +275,22 @@ $def = ($outText -split 'Content-Length: \d+' | Where-Object { $_ -match '"id":2
 # location is where the declaration starts; nameLoc points at the identifier.
 Check ([bool]($def -match '"line":2,"character":4')) 'definition of square() lands on the NAME, not the return type'
 $hov = ($outText -split 'Content-Length: \d+' | Where-Object { $_ -match '"id":21' })
-Check ([bool]($hov -match 'int square\(int n')) 'hover shows the resolved signature'
-$refs = ($outText -split 'Content-Length: \d+' | Where-Object { $_ -match '"id":22' })
-Check ([bool]($refs -match '"line":7,"character":8') -and [bool]($refs -match '"line":8,"character":24')) 'references of base find declaration and use, name-exact'
+Check ([bool]($hov -match 'int square\(const int n')) 'hover shows the resolved signature'
+$refs = ($outText -split 'Content-Length: \d+' | Where-Object { $_ -match '"id":22,' })
+Check (-not [bool]($refs -match '"line":7,"character":8') -and [bool]($refs -match '"line":8,"character":24')) 'references of base without the declaration: the use only'
+$refs2 = ($outText -split 'Content-Length: \d+' | Where-Object { $_ -match '"id":32,' })
+Check ((($refs2 -split '"line":7,"character":8').Count -eq 2) -and [bool]($refs2 -match '"line":8,"character":24')) 'references of base with the declaration: declared once, and the use'
+$hl = ($outText -split 'Content-Length: \d+' | Where-Object { $_ -match '"id":33,' })
+Check ([bool]($hl -match '"line":8,"character":24') -and [bool]($hl -match '"kind":2')) 'documentHighlight marks the uses of base'
+$dl = ($outText -split 'Content-Length: \d+' | Where-Object { $_ -match '"id":34,' })
+Check ([bool]($dl -match '"id":34,"result":\[')) 'documentLink answers a list'
+$ud = ($outText -split 'Content-Length: \d+' | Where-Object { $_ -match '"id":35,' })
+Check ([bool]($ud -match '"line":2,"character":7')) 'definition from a UTF-16 column after a non-ASCII letter lands on name()'
+$ur = ($outText -split 'Content-Length: \d+' | Where-Object { $_ -match '"id":36,' })
+Check ([bool]($ur -match '"start":\{"line":7,"character":32\},"end":\{"line":7,"character":36\}')) 'a use after a non-ASCII letter is sent in UTF-16 characters'
+Check ($outText.Contains('"id":null,"error":{"code":-32700')) 'a body that is not JSON answered -32700 with a null id'
+Check ($outText.Contains('"id":37,"error":{"code":-32601')) 'a header in lower case is read'
+Check ($outText.Contains('"id":50,"error":{"code":-32600')) 'a request after shutdown answered -32600'
 $ds = ($outText -split 'Content-Length: \d+' | Where-Object { $_ -match '"id":23' })
 Check ([bool]($ds -match '"name":"square","kind":12')) 'documentSymbol lists square as a function'
 $fr = ($outText -split 'Content-Length: \d+' | Where-Object { $_ -match '"id":24' })
@@ -249,7 +298,7 @@ Check ([bool]($fr -match '"startLine":2,"endLine":3')) 'foldingRange folds the s
 $cmp = ($outText -split 'Content-Length: \d+' | Where-Object { $_ -match '"id":25' })
 Check ([bool]($cmp -match '"label":"base"') -and [bool]($cmp -match '"label":"square"')) 'completion offers locals and functions'
 $sh2 = ($outText -split 'Content-Length: \d+' | Where-Object { $_ -match '"id":26' })
-Check ([bool]($sh2 -match 'int square\(int n') -and [bool]($sh2 -match '"activeParameter":0')) 'signatureHelp shows the call signature'
+Check ([bool]($sh2 -match 'int square\(const int n') -and [bool]($sh2 -match '"activeParameter":0')) 'signatureHelp shows the call signature'
 $st = ($outText -split 'Content-Length: \d+' | Where-Object { $_ -match '"id":27' })
 Check ([bool]($st -match '"data":\[\d')) 'semanticTokens returns a non-empty data array'
 $ws = ($outText -split 'Content-Length: \d+' | Where-Object { $_ -match '"id":28' })
@@ -258,8 +307,8 @@ $td2 = ($outText -split 'Content-Length: \d+' | Where-Object { $_ -match '"id":2
 Check ([bool]($td2 -match '"line":15')) 'typeDefinition of a Point variable lands on class Point'
 $ih = ($outText -split 'Content-Length: \d+' | Where-Object { $_ -match '"id":30' })
 Check ([bool]($ih -match '"label":"n:"') -and [bool]($ih -match '"line":8,"character":24')) 'inlayHint names the square() argument'
-$impl = ($outText -split 'Content-Length: \d+' | Where-Object { $_ -match '"id":31' })
-Check ([bool]($impl -match '"line":8,"character":17')) 'implementation returns the call site'
+$impl = ($outText -split 'Content-Length: \d+' | Where-Object { $_ -match '"id":31,' })
+Check ([bool]($impl -match '"line":2,"character":4')) 'implementation of a function is its declaration'
 $mdef = ($outText -split 'Content-Length: \d+' | Where-Object { $_ -match '"id":40' })
 Check ([bool]($mdef -match '"line":18')) 'definition of p.getX() lands on the method (receiver typed)'
 $mhov = ($outText -split 'Content-Length: \d+' | Where-Object { $_ -match '"id":41' })
@@ -268,6 +317,17 @@ $fdef = ($outText -split 'Content-Length: \d+' | Where-Object { $_ -match '"id":
 Check ([bool]($fdef -match '"line":16')) 'definition of p.x lands on the field'
 $fhov = ($outText -split 'Content-Length: \d+' | Where-Object { $_ -match '"id":43' })
 Check ([bool]($fhov -match '\(field\) int x')) 'hover on a field shows (field) type name'
+
+# exit without shutdown: the process exits 1 (LSP 3.17)
+$b2 = @()
+$b2 += Frame('{"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}')
+$b2 += Frame('{"jsonrpc":"2.0","method":"exit"}')
+$p2 = [System.Diagnostics.Process]::Start($psi)
+$p2.StandardInput.BaseStream.Write($b2, 0, $b2.Length)
+$p2.StandardInput.Close()
+$p2.StandardOutput.ReadToEnd() | Out-Null
+if (-not $p2.WaitForExit(60000)) { $p2.Kill() }
+Check ($p2.ExitCode -eq 1) "exit without shutdown exits 1 (got $($p2.ExitCode))"
 
 if ($failed -ne 0) { Write-Host 'test_lsp: FAILED'; exit 1 }
 Write-Host 'test_lsp: all checks passed'

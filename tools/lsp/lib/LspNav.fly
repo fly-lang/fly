@@ -684,7 +684,14 @@ public class LspNavVisitor : ASTVisitor {
     }
     public void visit(const ASTBreakStmt node) { }
     public void visit(const ASTContinueStmt node) { }
-    public void visit(const ASTDeleteStmt node) { }
+    // The object of a `delete` is a use like any other: `delete p` is one of
+    // the references of `p`.
+    public void visit(const ASTDeleteStmt node) {
+        ASTExpr e = node.getExpr()
+        if e != null {
+            e.accept(this)
+        }
+    }
 
     // ── declarations and leaves (walked from the analyzer, not here) ─────────
 
