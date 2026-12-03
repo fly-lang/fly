@@ -528,6 +528,21 @@ suite TarGzSuite {
                 targz.tarFree(h)
             }
         }
+        case "a size beyond the archive is error 9, never an overflow (fly-lang/fly#335)": {
+            // 2^31 bytes: the padded-block advance overflowed an int.
+            string t = tarBlock("big", "20000000000", 48) + dataBlock("abcd") + zeroBlock()
+            pointer h = targz.tarOpen(t)
+            assert.assertTrue(h != 0, 728)
+            if h != 0 {
+                assert.assertFalse(targz.tarNext(h), 729)
+                assert.assertEqI(targz.tarErr(h), 9, 730)
+                targz.tarFree(h)
+            }
+            int e = 0
+            assert.assertFalse(targz.extractTar(t, "fly_tgz_big", e), 731)
+            assert.assertEqI(e, 9, 732)
+            fs.dirDeleteAll("fly_tgz_big")
+        }
         case "an empty long-name record drops the pending name": {
             // A second, EMPTY 'L' freed the first one's name but left the pointer
             // behind: the next entry adopted freed memory as its name and tarFree

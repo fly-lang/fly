@@ -101,6 +101,9 @@ suite MathSuite {
             assert.assertEqL(math.gcd(0 - 12, 8), 4, 209)           // folds the sign
             assert.assertEqL(math.gcd(12, 0 - 8), 4, 210)
             assert.assertEqL(math.gcd(0 - 12, 0 - 8), 4, 211)
+            long minL = 0 - 9223372036854775807 - 1
+            assert.assertEqL(math.gcd(minL, 6), 2, 231)              // fly-lang/fly#335
+            assert.assertEqL(math.gcd(12, minL), 4, 232)
         }
         case "lcm": {
             assert.assertEqL(math.lcm(4, 6), 12, 212)
@@ -610,6 +613,28 @@ suite MathSuite {
             math.randSeed(r, 8)
             assert.assertEqL(math.randInt(r, 5, 5), 5, 911)
             assert.assertEqL(math.randInt(r, 20, 10), 20, 912)   // lo > hi guard
+        }
+        case "randInt over ranges wider than a long (fly-lang/fly#335)": {
+            // hi - lo + 1 overflowed: the span is counted in ulong.
+            fly_rng r = new fly_rng()
+            math.randSeed(r, 99)
+            long maxL = 9223372036854775807
+            long minL = 0 - maxL - 1
+            bool inRange = true
+            int i = 0
+            while i < 300 {
+                if math.randInt(r, 0, maxL) < 0 {
+                    inRange = false
+                }
+                if math.randInt(r, minL, 0) > 0 {
+                    inRange = false
+                }
+                long _w = math.randInt(r, minL, maxL)              // every long
+                i = i + 1
+            }
+            assert.assertTrue(inRange, 917)
+            assert.assertEqL(math.randInt(r, maxL, maxL), maxL, 918)
+            assert.assertEqL(math.randInt(r, minL, minL), minL, 919)
         }
         case "randInt spans a negative range": {
             fly_rng r = new fly_rng()

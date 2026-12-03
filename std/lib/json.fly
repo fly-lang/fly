@@ -267,7 +267,8 @@ public double asNumber(const pointer v) {
 }
 
 // asInt — the integral part of a number's literal (a leading '-' is honoured,
-// a fraction or exponent is ignored). 0 for any other kind or unparseable text.
+// a fraction or exponent is ignored). 0 for any other kind, unparseable text or
+// an integral part outside the range of an int.
 public int asInt(const pointer v) {
     if kind(v) != 2 {
         return 0
@@ -284,23 +285,28 @@ public int asInt(const pointer v) {
         neg = true
         i = 1
     }
-    int acc = 0
+    long acc = 0
     bool go = true
     while go && i < n {
         byte b = str.byteAt(s, i)
         int c = b & 255
         if c >= 48 && c <= 57 {
             acc = acc * 10 + (c - 48)
+            if acc > 2147483648 {
+                return 0
+            }
             i = i + 1
         } else {
             go = false
         }
     }
     if neg {
-        return 0 - acc
-    } else {
-        return acc
+        return (int)(0 - acc)
     }
+    if acc > 2147483647 {
+        return 0
+    }
+    return (int)acc
 }
 
 // size — array length; 0 for anything else.

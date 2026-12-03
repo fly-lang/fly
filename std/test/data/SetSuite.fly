@@ -464,5 +464,20 @@ suite SetSuite {
             s.free()
             delete s
         }
+        case "an element hashing to INT_MIN (fly-lang/fly#335)": {
+            int minI = 0 - 2147483647 - 1
+            Set<int> s = new Set<int>()
+            s.add(minI)
+            int i = 0
+            while i < 100 {                                   // rehashes past it
+                s.add(i)
+                i = i + 1
+            }
+            assert.assertTrue(s.has(minI), 711)
+            s.remove(minI)
+            assert.assertFalse(s.has(minI), 712)
+            s.free()
+            delete s
+        }
     }
 }

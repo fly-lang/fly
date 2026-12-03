@@ -71,9 +71,7 @@ public class Map<K, V> {
                 if rfl == 1 {
                     int rh = 0
                     fly.llvm.slotHashAtT(this.keys, ri * this.kstride, kprobe, rh)
-                    if rh < 0 {
-                        rh = 0 - rh
-                    }
+                    rh = rh & 2147483647
                     pointer rb = rh & (newcap - 1)
                     byte rnfl = 0
                     fly.llvm.ptrByteAt(nflags, rb, rnfl)
@@ -107,9 +105,7 @@ public class Map<K, V> {
         }
         int ph = 0
         fly.llvm.slotHashT(key, ph)
-        if ph < 0 {
-            ph = 0 - ph
-        }
+        ph = ph & 2147483647
         pointer b = ph & (this.cap - 1)
         bool hasTs = false
         pointer ts = 0
@@ -168,9 +164,7 @@ public class Map<K, V> {
         if this.keys != 0 {
             int gh = 0
             fly.llvm.slotHashT(key, gh)
-            if gh < 0 {
-                gh = 0 - gh
-            }
+            gh = gh & 2147483647
             pointer b = gh & (this.cap - 1)
             pointer probed = 0
             while probed < this.cap {
@@ -203,9 +197,7 @@ public class Map<K, V> {
         }
         int hh = 0
         fly.llvm.slotHashT(key, hh)
-        if hh < 0 {
-            hh = 0 - hh
-        }
+        hh = hh & 2147483647
         pointer b = hh & (this.cap - 1)
         pointer probed = 0
         bool found = false
@@ -238,9 +230,7 @@ public class Map<K, V> {
         }
         int rh = 0
         fly.llvm.slotHashT(key, rh)
-        if rh < 0 {
-            rh = 0 - rh
-        }
+        rh = rh & 2147483647
         pointer b = rh & (this.cap - 1)
         pointer probed = 0
         while probed < this.cap {

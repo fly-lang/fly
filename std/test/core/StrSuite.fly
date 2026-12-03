@@ -25,6 +25,18 @@ import fly.data.List
 // 10xx split/join/compare/search, 11xx parsing.
 // ─────────────────────────────────────────────────────────────────────────────
 
+// strByteAtCode — 0 when str.byteAt(s, i) reads a byte, 2989 when it fails.
+private int strByteAtCode(const string s, const int i) {
+    int code = 0
+    handle {
+        byte _b = str.byteAt(s, i)
+    }
+    if error {
+        code = 2989
+    }
+    return code
+}
+
 suite StrSuite {
 
     // ── len / isEmpty / byteAt / fromBytes ───────────────────────────────────
@@ -48,6 +60,13 @@ suite StrSuite {
             assert.assertEqI((int)b & 255, 10, 128)
             b = str.byteAt(cr, 0)
             assert.assertEqI((int)b & 255, 13, 129)
+        }
+        case "byteAt outside the string fails with 2989 (fly-lang/fly#335)": {
+            assert.assertEqI(strByteAtCode("abc", 2), 0, 130)
+            assert.assertEqI(strByteAtCode("abc", 3), 2989, 131)
+            assert.assertEqI(strByteAtCode("abc", 0 - 1), 2989, 132)
+            assert.assertEqI(strByteAtCode("abc", 100000000), 2989, 133)
+            assert.assertEqI(strByteAtCode("", 0), 2989, 134)
         }
         case "isEmpty": {
             assert.assertTrue(str.isEmpty(""), 105)

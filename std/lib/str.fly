@@ -13,8 +13,14 @@ public int len(const string src) {
 }
 
 // byteAt — the i-th byte of a string. Public wrapper over the LLVM intrinsic so
-// non-std code reads string bytes without calling fly.llvm directly.
+// non-std code reads string bytes without calling fly.llvm directly. An index
+// outside 0 <= i < len fails with 2989, like an array index.
 public byte byteAt(const string s, const int i) {
+    int n = 0
+    fly.llvm.strSize(s, n)
+    if i < 0 || i >= n {
+        fail 2989, "string index out of range"
+    }
     byte b = 0
     fly.llvm.strByteAt(s, i, b)
     return b

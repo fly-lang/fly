@@ -83,21 +83,32 @@ public double clampF(const double x, const double lo, const double hi) {
     return res
 }
 
+// gcd — the greatest common divisor of |a| and |b|; gcd(0, 0) = 0. The
+// magnitudes are taken in ulong, so a = LONG_MIN works (gcd(LONG_MIN, 6) = 2).
+// Only a result of 2^63 — gcd(LONG_MIN, 0), gcd(LONG_MIN, LONG_MIN) — does not
+// fit a long: it overflows like `0 - LONG_MIN`.
 public long gcd(const long a, const long b) {
-    long u = a
-    long v = b
-    if u < 0 {
-        u = 0 - u
-    }
-    if v < 0 {
-        v = 0 - v
-    }
+    ulong u = fly.math.magnitudeU(a)
+    ulong v = fly.math.magnitudeU(b)
     while v != 0 {
-        long t = v
+        ulong t = v
         v = u % v
         u = t
     }
-    return u
+    if u == 0 {
+        return 0
+    }
+    long g = (long)(u - 1)
+    return g + 1
+}
+
+// magnitudeU — |x| as a ulong, exact for every long (LONG_MIN gives 2^63).
+private ulong magnitudeU(const long x) {
+    if x < 0 {
+        ulong zero = 0
+        return fly.math.wrapSubUL(zero, (ulong)x)
+    }
+    return (ulong)x
 }
 
 public long lcm(const long a, const long b) {
@@ -525,24 +536,22 @@ public double randFloat(const fly_rng rng) {
     return d * 1.1102230246251565e-16
 }
 
+// randInt — a value in [a, b] (both included); a when a > b. The offset from `a`
+// is counted in ulong: b - a does not fit a long when the range spans more than
+// half of it (randInt(rng, 0, LONG_MAX), randInt(rng, LONG_MIN, LONG_MAX)).
 public long randInt(const fly_rng rng, const long a, const long b) {
-    long lo = a
-    long hi = b
-    if lo > hi {
-        return lo
+    if a > b {
+        return a
     }
-    long range = hi - lo + 1
-    ulong r_u = fly.math.rngNext(rng)
-    long r = 0
-    fly.llvm.ulongToLong(r_u, r)
-    if r < 0 {
-        r = 0 - r
+    ulong span = fly.math.wrapSubUL((ulong)b, (ulong)a)
+    ulong r = fly.math.rngNext(rng)
+    long allOnes = -1
+    if span == (ulong)allOnes {
+        // Every long is in range: the draw itself, read as a long.
+        return (long)r
     }
-    if range == 0 {
-        return r
-    } else {
-        return lo + (r % range)
-    }
+    ulong off = r % (span + 1)
+    return (long)fly.math.wrapAddUL((ulong)a, off)
 }
 
 public double randNormal(const fly_rng rng, const double mu, const double sigma) {

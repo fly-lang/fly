@@ -55,9 +55,7 @@ public class Set<T> {
                 if rfl == 1 {
                     int rh = 0
                     fly.llvm.slotHashAtT(this.keys, ri * this.stride, probe, rh)
-                    if rh < 0 {
-                        rh = 0 - rh
-                    }
+                    rh = rh & 2147483647
                     pointer rb = rh & (newcap - 1)
                     byte rnfl = 0
                     fly.llvm.ptrByteAt(nflags, rb, rnfl)
@@ -83,9 +81,7 @@ public class Set<T> {
         }
         int ph = 0
         fly.llvm.slotHashT(key, ph)
-        if ph < 0 {
-            ph = 0 - ph
-        }
+        ph = ph & 2147483647
         pointer b = ph & (this.cap - 1)
         bool hasTs = false
         pointer ts = 0
@@ -140,9 +136,7 @@ public class Set<T> {
         }
         int hh = 0
         fly.llvm.slotHashT(key, hh)
-        if hh < 0 {
-            hh = 0 - hh
-        }
+        hh = hh & 2147483647
         pointer b = hh & (this.cap - 1)
         pointer probed = 0
         bool found = false
@@ -175,9 +169,7 @@ public class Set<T> {
         }
         int rh = 0
         fly.llvm.slotHashT(key, rh)
-        if rh < 0 {
-            rh = 0 - rh
-        }
+        rh = rh & 2147483647
         pointer b = rh & (this.cap - 1)
         pointer probed = 0
         while probed < this.cap {

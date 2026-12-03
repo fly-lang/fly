@@ -606,5 +606,27 @@ suite MapSuite {
             m.free()
             delete m
         }
+        case "a key hashing to INT_MIN (fly-lang/fly#335)": {
+            // The bucket came from `0 - hash`, which overflows on INT_MIN.
+            int minI = 0 - 2147483647 - 1
+            Map<int, int> m = new Map<int, int>()
+            m.put(minI, 1)
+            int i = 0
+            while i < 100 {                                   // rehashes past it
+                m.put(i, i)
+                i = i + 1
+            }
+            assert.assertEqI(m.get(minI), 1, 910)
+            assert.assertTrue(m.has(minI), 911)
+            m.remove(minI)
+            assert.assertFalse(m.has(minI), 912)
+            m.free()
+            delete m
+            Map<long, int> ml = new Map<long, int>()
+            ml.put(2147483648, 3)
+            assert.assertEqI(ml.get(2147483648), 3, 913)
+            ml.free()
+            delete ml
+        }
     }
 }

@@ -224,14 +224,15 @@ public string header(const string raw, const string name) {
     return ""
 }
 
-// contentLength — the Content-Length value; -1 when absent or not a number.
+// contentLength — the Content-Length value; -1 when absent, not a number or
+// beyond an int.
 public int contentLength(const string raw) {
     string v = header(raw, "Content-Length")
     int n = str.len(v)
     if n == 0 {
         return 0 - 1
     }
-    int acc = 0
+    long acc = 0
     int i = 0
     while i < n {
         byte b = str.byteAt(v, i)
@@ -241,9 +242,12 @@ public int contentLength(const string raw) {
             return 0 - 1
         }
         acc = acc * 10 + (c - 48)
+        if acc > 2147483647 {
+            return 0 - 1
+        }
         i = i + 1
     }
-    return acc
+    return (int)acc
 }
 
 // body — everything after the CRLFCRLF; "" while the header block is incomplete.
@@ -266,7 +270,7 @@ public string body(const string raw) {
 
 // hexIntOf — the value of a hex run at the start of s, stopping at the first
 // non-hex character (which is how the ";extension" suffix is skipped). -1 when
-// there is no leading hex digit at all.
+// there is no leading hex digit at all, or the value is beyond an int.
 private int hexIntOf(const string s) {
     int n = str.len(s)
     int acc = 0
@@ -288,6 +292,10 @@ private int hexIntOf(const string s) {
         if v < 0 {
             go = false
         } else {
+            // A hostile size must not wrap into a small or negative one.
+            if acc > 134217727 {
+                return 0 - 1
+            }
             acc = (acc << 4) | v
             seen = seen + 1
             i = i + 1
@@ -330,7 +338,7 @@ private int chunkedSize(const string body) {
             return total
         }
         int dataStart = e + 2
-        if dataStart + sz + 2 > n { // chunk still arriving
+        if sz > n - dataStart - 2 { // chunk still arriving (never an overflow)
             return 0 - 1
         }
         total = total + sz
@@ -671,7 +679,7 @@ public int respStatus(const string raw) {
     if n == 0 {
         return 0 - 1
     }
-    int acc = 0
+    long acc = 0
     int i = 0
     while i < n {
         byte b = str.byteAt(code, i)
@@ -681,9 +689,12 @@ public int respStatus(const string raw) {
             return 0 - 1
         }
         acc = acc * 10 + (c - 48)
+        if acc > 2147483647 {
+            return 0 - 1
+        }
         i = i + 1
     }
-    return acc
+    return (int)acc
 }
 
 // respHeader — case-insensitive header lookup in a response; "" when absent.
@@ -740,7 +751,8 @@ public string urlHost(const string url) {
 }
 
 // urlPort — the explicit port, else 80 for http and 443 for https (and 80 when
-// there is no scheme). -1 when the port is present but not a number.
+// there is no scheme). -1 when the port is present but not a number (or beyond
+// an int).
 public int urlPort(const string url) {
     string a = authorityOf(url)
     int n = str.len(a)
@@ -755,7 +767,7 @@ public int urlPort(const string url) {
             return 80
         }
     }
-    int acc = 0
+    long acc = 0
     int i = colon + 1
     if i >= n {
         return 0 - 1
@@ -768,9 +780,12 @@ public int urlPort(const string url) {
             return 0 - 1
         }
         acc = acc * 10 + (c - 48)
+        if acc > 2147483647 {
+            return 0 - 1
+        }
         i = i + 1
     }
-    return acc
+    return (int)acc
 }
 
 // urlPath — the path plus query; "/" when the URL has none.

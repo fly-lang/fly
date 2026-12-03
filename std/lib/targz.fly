@@ -982,11 +982,20 @@ public bool tarNext(const pointer h) {
                     long sz = octalAt(data, pos + 124, 12)
                     int ty = byteOfBuf(data, pos + 156)
                     int dataOff = pos + 512
+                    // The entry's data must lie inside the archive. A hostile size
+                    // (up to 8^12 - 1) is corrupt input, error 9 — never an int
+                    // that overflows. Only the padding of the last block may be
+                    // missing.
+                    if sz > len - dataOff {
+                        mem.writeInt(h, 44, 9)
+                        mem.writeInt(h, 12, len)
+                        return false
+                    }
                     long blocks = (sz + 511) / 512
-                    int padded = (int)blocks * 512
-                    int next = dataOff + padded
-                    if next > len {
-                        next = len
+                    long nextL = dataOff + blocks * 512
+                    int next = len
+                    if nextL < len {
+                        next = (int)nextL
                     }
                     mem.writeInt(h, 12, next)
                     // A malformed size can make `padded` overflow and send `next`
@@ -1116,15 +1125,12 @@ public string tarData(const pointer h) {
         return s
     }
     long sz = mem.readLong(h, 32)
-    int n = (int)sz
-    if n <= 0 {
-        return s
-    }
     int off = mem.readInt(h, 40)
     int len = mem.readInt(h, 8)
-    if off + n > len {
+    if sz <= 0 || sz > len - off {
         return s
     }
+    int n = (int)sz
     pointer data = mem.readPtr(h, 0)
     pointer cp = mem.alloc(n)
     mem.copy(cp, data + off, n)

@@ -157,6 +157,9 @@ suite HttpSuite {
             assert.assertEqI(http.contentLength(mkHttp("GET / HTTP/1.1~Host: x~~")), 0 - 1, 306)
             assert.assertEqI(http.contentLength(mkHttp("POST / HTTP/1.1~Content-Length: abc~~")), 0 - 1, 307)
             assert.assertEqI(http.contentLength(mkHttp("POST / HTTP/1.1~Content-Length: 0~~")), 0, 308)
+            // Beyond an int: -1, never an overflow (fly-lang/fly#335).
+            assert.assertEqI(http.contentLength(mkHttp("POST / HTTP/1.1~Content-Length: 99999999999~~")), 0 - 1,
+                    313)
         }
         case "isComplete is the receive loop's stop condition": {
             // header block not terminated yet
@@ -277,6 +280,7 @@ suite HttpSuite {
         case "a non-numeric port is -1": {
             assert.assertEqI(http.urlPort("http://a.b:xy/"), 0 - 1, 514)
             assert.assertEqI(http.urlPort("http://a.b:/"), 0 - 1, 515)
+            assert.assertEqI(http.urlPort("http://a.b:99999999999/"), 0 - 1, 521)     // fly-lang/fly#335
         }
         case "an empty URL": {
             assert.assertEmpty(http.urlHost(""), 516)
@@ -305,6 +309,7 @@ suite HttpSuite {
         }
         case "an unparseable status line is -1": {
             assert.assertEqI(http.respStatus(""), 0 - 1, 606)
+            assert.assertEqI(http.respStatus(mkHttp("HTTP/1.1 99999999999 X~~")), 0 - 1, 609)
             assert.assertEqI(http.respStatus(mkHttp("garbage~~")), 0 - 1, 607)
             assert.assertEqI(http.respStatus(mkHttp("HTTP/1.1 abc Bad~~")), 0 - 1, 608)
         }
@@ -351,6 +356,11 @@ suite HttpSuite {
         }
         case "a malformed size line decodes to empty": {
             assert.assertEmpty(http.dechunk(mkHttp("zz~hello~0~~")), 814)
+        }
+        case "a hostile chunk size decodes to empty (fly-lang/fly#335)": {
+            // The bounds check added the size to the offset and overflowed.
+            assert.assertEmpty(http.dechunk(mkHttp("7fffffff~hello~0~~")), 824)
+            assert.assertEmpty(http.dechunk(mkHttp("fffffffff~hello~0~~")), 825)
         }
         case "isComplete UNDERSTANDS chunking": {
             // This is the bug the chunked support fixed: with no Content-Length,

@@ -80,6 +80,21 @@ suite JsonSuite {
             assert.assertEqI(json.asInt(f), 3, 116)
             json.freeValue(f)
         }
+        case "asInt at and beyond the range of an int (fly-lang/fly#335)": {
+            int e = 0
+            pointer lo = json.parse("-2147483648", e)
+            assert.assertEqI(json.asInt(lo), 0 - 2147483647 - 1, 193)
+            json.freeValue(lo)
+            pointer hi = json.parse("2147483647", e)
+            assert.assertEqI(json.asInt(hi), 2147483647, 194)
+            json.freeValue(hi)
+            pointer over = json.parse("2147483648", e)
+            assert.assertEqI(json.asInt(over), 0, 195)
+            json.freeValue(over)
+            pointer big = json.parse("-12345678901234567890123", e)
+            assert.assertEqI(json.asInt(big), 0, 196)
+            json.freeValue(big)
+        }
         case "an exponent form is consumed whole": {
             int e = 0
             pointer v = json.parse("1e10", e)
