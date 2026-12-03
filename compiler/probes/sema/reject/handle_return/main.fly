@@ -1,0 +1,15 @@
+void boom() {
+    fail 5, "boom"
+}
+
+// The return in the handle is skipped when boom() fails: h() needs one after it.
+int h() {
+    handle {
+        boom()
+        return 1
+    }
+}
+
+void main() {
+    int n = h()
+}

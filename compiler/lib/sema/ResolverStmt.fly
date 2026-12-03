@@ -960,6 +960,9 @@ public class ResolverStmt {
             blk.addContent(sh)
         }
         r.exitHandle()
+        // A handle never exits on every path by itself: a failure in its body skips
+        // the rest of it, `return` included, and goes on after the handle.
+        r.setStmtExits(false)
     }
 
     // test — inline `test { body }`: STRIPPED entirely when not compiling in test

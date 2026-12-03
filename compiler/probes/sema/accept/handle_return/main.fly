@@ -1,0 +1,22 @@
+void boom() {
+    fail 5, "boom"
+}
+
+int h(const bool bad) {
+    handle {
+        if bad {
+            boom()
+        }
+        return 1
+    }
+    return 2
+}
+
+void main() {
+    if h(false) != 1 {
+        fail 1, "h(false) must return 1"
+    }
+    if h(true) != 2 {
+        fail 2, "h(true) must return 2"
+    }
+}
