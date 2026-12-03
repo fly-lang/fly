@@ -417,5 +417,124 @@ suite RuntimeWindowsSuite {
             proc.argsFree(h3)
             assert.assertEqI(rc3, 0 - 1, 111)
         }
+        // Every argument is quoted with the rules of the Microsoft C runtime, so the
+        // child reads back what was given: spaces, tabs, quotes, backslashes, UTF-8
+        // (fly-lang/fly#345). The child is a PowerShell script that writes each of
+        // its arguments between brackets, in UTF-8, to the file of its first one.
+        case "arguments with spaces, quotes, backslashes and UTF-8 reach the child as given": {
+            string ps = str.concat(env.get("SystemRoot"), "/System32/WindowsPowerShell/v1.0/powershell.exe")
+            string script = "rt_win_args.ps1"
+            fs.writeStr(script, str.concat(str.concat(
+                "$o = New-Object IO.StreamWriter($args[0], $false, (New-Object Text.UTF8Encoding($false)))\n",
+                "for ($i = 1; $i -lt $args.Count; $i++) { $o.Write('[' + $args[$i] + ']') }\n"),
+                "$o.Close()\n"), 420)
+            string outp = "rt_win_args \u{e0}\u{e9}.txt"
+            pointer h = proc.argsNew()
+            proc.argsAdd(h, "-NoProfile")
+            proc.argsAdd(h, "-ExecutionPolicy")
+            proc.argsAdd(h, "Bypass")
+            proc.argsAdd(h, "-File")
+            proc.argsAdd(h, script)
+            proc.argsAdd(h, outp)
+            string expect = ""
+            int k = 0
+            while k < 14 {
+                proc.argsAdd(h, trickyArg(k))
+                expect = str.concat(expect, str.concat(str.concat("[", trickyArg(k)), "]"))
+                k = k + 1
+            }
+            int rc = proc.exec(ps, h)
+            proc.argsFree(h)
+            assert.assertEqI(rc, 0, 112)
+            assert.assertStr(fs.readStr(outp), expect, 113)
+            fs.del(outp)
+            fs.del(script)
+        }
+    }
+
+    // ── UTF-8 paths, working directory and environment (fly-lang/fly#345) ────
+    // A round trip inside the process would pass in any code page: the system's
+    // view is read from a PowerShell child, which writes it in UTF-8.
+    void utf8Test() {
+        case "a directory with a space and non-ASCII letters: create, list, enter": {
+            string dir = "rt_win_sp \u{e9}\u{65e5}\u{672c}"
+            fs.dirCreateAll(dir, 493)
+            fs.writeStr(str.concat(dir, "/f\u{f6}.txt"), "x", 420)
+            fly.os.fs.DirEntries de = fs.dirRead(dir)
+            assert.assertEqL((long)de.len, 1, 114)
+            int nameLen = mem.readInt(de.items, 8)          // the first DirEntry: name {ptr, len}
+            pointer name = mem.alloc((ulong)nameLen)
+            mem.copy(name, mem.readPtr(de.items, 0), (ulong)nameLen)
+            fs.dirEntriesFree(de)
+            assert.assertStr(str.fromBytes(name, nameLen), "f\u{f6}.txt", 115)
+            string back = env.cwdGet()
+            env.cwdSet(dir)
+            assert.assertTrue(str.endsWith(env.cwdGet(), dir), 116)
+            assert.assertStr(fs.readStr("f\u{f6}.txt"), "x", 117)
+            env.cwdSet(back)
+
+            // What the system sees: the file's name, and a variable set here.
+            env.set("FLY_RT_WIN_U", "\u{e0} \u{65e5}\u{672c}")
+            assert.assertStr(env.get("FLY_RT_WIN_U"), "\u{e0} \u{65e5}\u{672c}", 119)
+            string script = "rt_win_sys.ps1"
+            fs.writeStr(script, str.concat(str.concat(
+                "$d = 'rt_win_sp ' + [char]0xE9 + [char]0x65E5 + [char]0x672C\n",
+                "$o = New-Object IO.StreamWriter($args[0], $false, (New-Object Text.UTF8Encoding($false)))\n"),
+                "$o.Write((Get-ChildItem -LiteralPath $d -Name) + '|' + $env:FLY_RT_WIN_U)\n$o.Close()\n"), 420)
+            string ps = str.concat(env.get("SystemRoot"), "/System32/WindowsPowerShell/v1.0/powershell.exe")
+            pointer h = proc.argsNew()
+            proc.argsAdd(h, "-NoProfile")
+            proc.argsAdd(h, "-ExecutionPolicy")
+            proc.argsAdd(h, "Bypass")
+            proc.argsAdd(h, "-File")
+            proc.argsAdd(h, script)
+            proc.argsAdd(h, "rt_win_sys.txt")
+            int rc = proc.exec(ps, h)
+            proc.argsFree(h)
+            assert.assertEqI(rc, 0, 120)
+            assert.assertStr(fs.readStr("rt_win_sys.txt"), "f\u{f6}.txt|\u{e0} \u{65e5}\u{672c}", 121)
+            fs.del("rt_win_sys.txt")
+            fs.del(script)
+            env.del("FLY_RT_WIN_U")
+            assert.assertStr(env.get("FLY_RT_WIN_U"), "", 122)
+
+            fs.dirDeleteAll(dir)
+            assert.assertFalse(fs.exists(dir), 118)
+        }
+    }
+}
+
+// trickyArg — the arguments of the quoting case: each one breaks a command line
+// that is not built with the Microsoft rules.
+private string trickyArg(const int i) {
+    switch i {
+        case 0:
+            return "a b"
+        case 1:
+            return "tab\there"
+        case 2:
+            return "q\"uote"
+        case 3:
+            return "back\\slash"
+        case 4:
+            return "trail\\"
+        case 5:
+            return "trail2\\\\"
+        case 6:
+            return "\\\""
+        case 7:
+            return "x\\\\\"y"
+        case 8:
+            return "--x=\"a b\""
+        case 9:
+            return "s\u{f6}rc Jos\u{e9}"
+        case 10:
+            return "\u{65e5}\u{672c}"
+        case 11:
+            return "\""
+        case 12:
+            return "C:\\a b\\"
+        default:
+            return "plain"
     }
 }

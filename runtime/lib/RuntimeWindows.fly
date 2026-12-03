@@ -11,8 +11,10 @@ namespace fly.runtime
 //     fs_open on a directory returns -1 via _wopen). A directory is listed with
 //     dir_open/dir_read/dir_close, whose state lives in a malloc'd context.
 //     Regular-file I/O and stat are unaffected.
-//   • env_args — recovered statelessly from GetCommandLineA() with a simple
-//     quote-aware split; env_init stores nothing.
+//   • env_args — recovered statelessly from GetCommandLineW(), split with the
+//     Microsoft rules; env_init stores nothing.
+//   • Text crosses the system in UTF-16 (the W calls) and Fly in UTF-8: every
+//     string is converted with CP_UTF8 (65001), never the ANSI code page.
 // Windows specifics vs POSIX: _open flag values differ (translated); stat via
 // GetFileAttributesExW (fabricated POSIX mode); time via FILETIME/QPC; futex via
 // WaitOnAddress/WakeByAddress; threads via CreateThread. Linked -lkernel32
@@ -129,20 +131,21 @@ public void GetSystemTimeAsFileTime(const pointer ft) {}
 public void QueryPerformanceCounter(const pointer cnt, int out) {}
 public void QueryPerformanceFrequency(const pointer freq, int out) {}
 public void Sleep(const int ms) {}
-// environment
-public void GetCurrentDirectoryA(const int n, const pointer buf, int out) {}
-public void SetCurrentDirectoryA(const pointer path, int out) {}
-public void GetEnvironmentVariableA(const pointer name, const pointer buf, const int n, int out) {}
-public void SetEnvironmentVariableA(const pointer name, const pointer val, int out) {}
-public void GetEnvironmentStringsA(pointer out) {}
-public void FreeEnvironmentStringsA(const pointer block, int out) {}
-public void GetComputerNameA(const pointer buf, const pointer size, int out) {}
+// environment — the wide calls: Fly's strings are UTF-8, the ANSI ones would read
+// and write them in the machine's code page (fly-lang/fly#345)
+public void GetCurrentDirectoryW(const int n, const pointer buf, int out) {}
+public void SetCurrentDirectoryW(const pointer path, int out) {}
+public void GetEnvironmentVariableW(const pointer name, const pointer buf, const int n, int out) {}
+public void SetEnvironmentVariableW(const pointer name, const pointer val, int out) {}
+public void GetEnvironmentStringsW(pointer out) {}
+public void FreeEnvironmentStringsW(const pointer block, int out) {}
+public void GetComputerNameW(const pointer buf, const pointer size, int out) {}
 public void GetVersion(int out) {}
 // ntdll (-lntdll): the compat-shim-free version query — GetVersion lies (6.2/9200)
 // on modern Windows without a manifest. Takes RTL_OSVERSIONINFOW*, returns NTSTATUS.
 public void RtlGetVersion(const pointer info, int out) {}
-public void GetModuleFileNameA(const pointer mod, const pointer buf, const int n, int out) {}
-public void GetCommandLineA(pointer out) {}
+public void GetModuleFileNameW(const pointer mod, const pointer buf, const int n, int out) {}
+public void GetCommandLineW(pointer out) {}
 public void strlen(const pointer s, ulong out) {}
 // math (libm) — declaration-only externs
 // text <-> double (libc): strtod parses, _gcvt formats with N significant digits.
@@ -292,11 +295,11 @@ private void winOpenFlags(const int flags, int out) {
 // given. Still bound by MAX_PATH, by the system: the current directory
 // (env_chdir) and the executable a process is started from.
 
-// winWide — `s` (NUL-terminated, ANSI code page) as a fresh UTF-16 buffer the
-// caller frees; 0 when it cannot be converted.
+// winWide — `s` (NUL-terminated, UTF-8) as a fresh UTF-16 buffer the caller
+// frees; 0 when it cannot be converted.
 private void winWide(const pointer s, pointer out) {
     int n = 0
-    fly.runtime.MultiByteToWideChar(0, 0, s, 0 - 1, 0, 0, n)       // units, NUL included
+    fly.runtime.MultiByteToWideChar(65001, 0, s, 0 - 1, 0, 0, n)   // CP_UTF8; units, NUL included
     if n <= 0 {
         out = 0
         return
@@ -304,8 +307,39 @@ private void winWide(const pointer s, pointer out) {
     pointer w = 0
     fly.runtime.malloc((ulong)(n * 2), w)
     int m = 0
-    fly.runtime.MultiByteToWideChar(0, 0, s, 0 - 1, w, n, m)
+    fly.runtime.MultiByteToWideChar(65001, 0, s, 0 - 1, w, n, m)
     out = w
+}
+
+// winNarrow — `w` (NUL-terminated, UTF-16) as a fresh UTF-8 buffer, NUL-terminated,
+// the caller frees; 0 when it cannot be converted.
+private void winNarrow(const pointer w, pointer out) {
+    int n = 0
+    fly.runtime.WideCharToMultiByte(65001, 0, w, 0 - 1, 0, 0, 0, 0, n) // bytes, NUL included
+    if n <= 0 {
+        out = 0
+        return
+    }
+    pointer s = 0
+    fly.runtime.malloc((ulong)n, s)
+    int m = 0
+    fly.runtime.WideCharToMultiByte(65001, 0, w, 0 - 1, s, n, 0, 0, m)
+    out = s
+}
+
+// winNarrowInto — `w` (NUL-terminated, UTF-16) in UTF-8 into `buf` of `cap` bytes,
+// NUL-terminated: the length in bytes, -1 when it does not fit or cannot be
+// converted. The contract of env_get, env_getcwd and env_exe_path.
+private void winNarrowInto(const pointer w, const pointer buf, const ulong cap, int out) {
+    int n = 0
+    fly.runtime.WideCharToMultiByte(65001, 0, w, 0 - 1, 0, 0, 0, 0, n) // bytes, NUL included
+    if n <= 0 || (ulong)n > cap {
+        out = 0 - 1
+        return
+    }
+    int m = 0
+    fly.runtime.WideCharToMultiByte(65001, 0, w, 0 - 1, buf, n, 0, 0, m)
+    out = n - 1
 }
 
 // winWidePath — the path `path` for a wide call: a fresh UTF-16 buffer the caller
@@ -848,8 +882,8 @@ public void dir_read(const pointer ctx, const pointer buf, const ulong size, int
             go = false
         } else {
             pointer namePtr = ctx + 60                 // cFileName @ WIN32_FIND_DATAW+44 (UTF-16)
-            int nbytes = 0                             // the name in the ANSI code page, NUL included
-            fly.runtime.WideCharToMultiByte(0, 0, namePtr, 0 - 1, 0, 0, 0, 0, nbytes)
+            int nbytes = 0                             // the name in UTF-8, NUL included
+            fly.runtime.WideCharToMultiByte(65001, 0, namePtr, 0 - 1, 0, 0, 0, 0, nbytes)
             if nbytes < 1 {
                 nbytes = 1
             }
@@ -875,7 +909,7 @@ public void dir_read(const pointer ctx, const pointer buf, const ulong size, int
                 fly.llvm.ptrPokeByte(rec, 18, dt)      // d_type
                 if name_len > 0 {
                     int conv = 0
-                    fly.runtime.WideCharToMultiByte(0, 0, namePtr, 0 - 1, rec + 19, nbytes, 0, 0, conv)
+                    fly.runtime.WideCharToMultiByte(65001, 0, namePtr, 0 - 1, rec + 19, nbytes, 0, 0, conv)
                 }
                 fly.llvm.ptrPokeByte(rec, 19 + name_len, 0)
                 written = written + reclen
@@ -1001,8 +1035,15 @@ private void copyCStr(const pointer src, const pointer dst, const ulong cap, int
     out = i
 }
 public void env_chdir(const pointer path, int out) {
+    pointer w = 0
+    winWide(path, w)
+    if w == 0 {
+        out = 0 - 1
+        return
+    }
     int ok = 0
-    fly.runtime.SetCurrentDirectoryA(path, ok)
+    fly.runtime.SetCurrentDirectoryW(w, ok)
+    fly.runtime.free(w)
     if ok == 0 {
         out = 0 - 1
     } else {
@@ -1010,8 +1051,20 @@ public void env_chdir(const pointer path, int out) {
     }
 }
 public void env_set(const pointer key, const pointer val, int out) {
+    pointer wk = 0
+    winWide(key, wk)
+    pointer wv = 0
+    winWide(val, wv)
+    if wk == 0 || wv == 0 {
+        fly.runtime.free(wk)
+        fly.runtime.free(wv)
+        out = 0 - 1
+        return
+    }
     int ok = 0
-    fly.runtime.SetEnvironmentVariableA(key, val, ok)
+    fly.runtime.SetEnvironmentVariableW(wk, wv, ok)
+    fly.runtime.free(wk)
+    fly.runtime.free(wv)
     if ok == 0 {
         out = 0 - 1
     } else {
@@ -1019,8 +1072,15 @@ public void env_set(const pointer key, const pointer val, int out) {
     }
 }
 public void env_delete(const pointer key, int out) {
+    pointer wk = 0
+    winWide(key, wk)
+    if wk == 0 {
+        out = 0 - 1
+        return
+    }
     int ok = 0
-    fly.runtime.SetEnvironmentVariableA(key, 0, ok)
+    fly.runtime.SetEnvironmentVariableW(wk, 0, ok)
+    fly.runtime.free(wk)
     if ok == 0 {
         out = 0 - 1
     } else {
@@ -1028,49 +1088,68 @@ public void env_delete(const pointer key, int out) {
     }
 }
 public void env_getcwd(const pointer buf, const ulong cap, int out) {
-    int capi = 0
-    fly.llvm.longToInt((long)cap, capi)
-    int r = 0
-    fly.runtime.GetCurrentDirectoryA(capi, buf, r)
-    if r > 0 {
-        if r < capi {
-            out = r
-        } else {
-            out = 0 - 1
-        }
-    } else {
+    int need = 0
+    fly.runtime.GetCurrentDirectoryW(0, 0, need)                   // units, NUL included
+    if need <= 0 {
         out = 0 - 1
+        return
     }
+    pointer w = 0
+    fly.runtime.malloc((ulong)(need * 2), w)
+    int r = 0
+    fly.runtime.GetCurrentDirectoryW(need, w, r)
+    if r <= 0 || r >= need {
+        fly.runtime.free(w)
+        out = 0 - 1
+        return
+    }
+    winNarrowInto(w, buf, cap, out)
+    fly.runtime.free(w)
 }
+// env_get — the value of `key`, -1 when it is not set, empty, or does not fit.
 public void env_get(const pointer key, const pointer buf, const ulong size, int out) {
-    int szi = 0
-    fly.llvm.longToInt((long)size, szi)
-    int r = 0
-    fly.runtime.GetEnvironmentVariableA(key, buf, szi, r)
-    if r > 0 {
-        if r < szi {
-            out = r
-        } else {
-            out = 0 - 1
-        }
-    } else {
+    pointer wk = 0
+    winWide(key, wk)
+    if wk == 0 {
         out = 0 - 1
+        return
     }
+    int need = 0
+    fly.runtime.GetEnvironmentVariableW(wk, 0, 0, need)             // units, NUL included
+    if need <= 0 {
+        fly.runtime.free(wk)
+        out = 0 - 1
+        return
+    }
+    pointer w = 0
+    fly.runtime.malloc((ulong)(need * 2), w)
+    int r = 0
+    fly.runtime.GetEnvironmentVariableW(wk, w, need, r)
+    fly.runtime.free(wk)
+    if r <= 0 || r >= need {
+        fly.runtime.free(w)
+        out = 0 - 1
+        return
+    }
+    winNarrowInto(w, buf, size, out)
+    fly.runtime.free(w)
 }
 public void env_hostname(const pointer buf, const ulong size, int out) {
+    // 256 units: a NetBIOS name has 15 characters at most.
+    pointer w = 0
+    fly.runtime.malloc(512, w)
     pointer szp = 0
     fly.runtime.malloc(4, szp)
-    int szi = 0
-    fly.llvm.longToInt((long)size, szi)
-    fly.llvm.ptrPokeInt(szp, 0, szi)
+    fly.llvm.ptrPokeInt(szp, 0, 256)
     int ok = 0
-    fly.runtime.GetComputerNameA(buf, szp, ok)
+    fly.runtime.GetComputerNameW(w, szp, ok)
     if ok == 0 {
         out = 0 - 1
     } else {
-        fly.llvm.ptrReadInt(szp, 0, out)
+        winNarrowInto(w, buf, size, out)
     }
     fly.runtime.free(szp)
+    fly.runtime.free(w)
 }
 public void env_arch(const pointer buf, const ulong size, int out) {
     pointer src = 0
@@ -1192,7 +1271,7 @@ public void env_kernelversion(const pointer buf, const ulong size, int out) {
 // major@4, minor@8, build@12, platform@16, WCHAR csd[128] — 276 bytes total);
 // falls back to GetVersion's compat values when it fails. Write-through pointer
 // on purpose: a non-const out param is not expressible in the fly.runtime
-// calling convention (see scanToken).
+// calling convention (one output at most).
 private void versionInfo(const pointer v3) {
     pointer info = 0
     fly.runtime.malloc(276, info)
@@ -1235,25 +1314,24 @@ public void env_exe_path(const pointer buf, const ulong size, int out) {
         out = 0 - 1
         return
     }
-    int szi = 0
-    fly.llvm.longToInt((long)size, szi)
+    // 32768 units: the longest path Windows has (a module path may be a long one).
+    pointer w = 0
+    fly.runtime.malloc(65536, w)
     int n = 0
-    fly.runtime.GetModuleFileNameA(0, buf, szi, n)
-    if n == 0 {
+    fly.runtime.GetModuleFileNameW(0, w, 32768, n)
+    if n <= 0 || n >= 32768 {
+        fly.runtime.free(w)
         out = 0 - 1
         return
     }
-    if n >= szi {
-        out = 0 - 1
-        return
-    }
-    fly.llvm.ptrPokeByte(buf, n, 0)
-    out = n
+    winNarrowInto(w, buf, size, out)
+    fly.runtime.free(w)
 }
-// env_all — from GetEnvironmentStringsA (KEY=VAL\0KEY=VAL\0\0). No globals.
+// env_all — from GetEnvironmentStringsW (KEY=VAL\0KEY=VAL\0\0, UTF-16), each entry
+// in UTF-8. No globals.
 public void env_all_count(int out) {
     pointer env = 0
-    fly.runtime.GetEnvironmentStringsA(env)
+    fly.runtime.GetEnvironmentStringsW(env)
     if env == 0 {
         out = 0
         return
@@ -1262,12 +1340,12 @@ public void env_all_count(int out) {
     int i = 0
     bool go = true
     while go {
-        byte b = 0
-        fly.llvm.ptrByteAt(env, i, b)
-        if b == 0 {
-            byte b2 = 0
-            fly.llvm.ptrByteAt(env, i + 1, b2)
-            if b2 == 0 {
+        short u = 0
+        fly.llvm.ptrReadShort(env, i * 2, u)
+        if u == 0 {
+            short u2 = 0
+            fly.llvm.ptrReadShort(env, i * 2 + 2, u2)
+            if u2 == 0 {
                 go = false
             } else {
                 n = n + 1
@@ -1278,12 +1356,12 @@ public void env_all_count(int out) {
         }
     }
     int rc = 0
-    fly.runtime.FreeEnvironmentStringsA(env, rc)
+    fly.runtime.FreeEnvironmentStringsW(env, rc)
     out = n
 }
 public void env_all_fill(const pointer arr_base, const int count) {
     pointer env = 0
-    fly.runtime.GetEnvironmentStringsA(env)
+    fly.runtime.GetEnvironmentStringsW(env)
     if env == 0 {
         return
     }
@@ -1292,15 +1370,21 @@ public void env_all_fill(const pointer arr_base, const int count) {
     int i = 0
     bool go = true
     while go {
-        byte b = 0
-        fly.llvm.ptrByteAt(env, i, b)
-        if b == 0 {
+        short u = 0
+        fly.llvm.ptrReadShort(env, i * 2, u)
+        if u == 0 {
             if i == start {
                 go = false                              // double NUL → end
             } else {
                 if idx < count {
-                    pointer entry = env + start
-                    fillSlotFromCStr(arr_base, idx, entry)
+                    pointer entry = 0
+                    winNarrow(env + start * 2, entry)
+                    if entry != 0 {
+                        fillSlotFromCStr(arr_base, idx, entry)
+                        fly.runtime.free(entry)
+                    } else {
+                        fillSlotLen(arr_base, idx, env, 0)
+                    }
                 }
                 idx = idx + 1
                 start = i + 1
@@ -1309,127 +1393,157 @@ public void env_all_fill(const pointer arr_base, const int count) {
         i = i + 1
     }
     int rc = 0
-    fly.runtime.FreeEnvironmentStringsA(env, rc)
+    fly.runtime.FreeEnvironmentStringsW(env, rc)
 }
-// env_args — recovered from GetCommandLineA() (a function, no globals). Simple
-// quote-aware split: "quoted spans" group spaces; otherwise whitespace-delimited.
+// env_args — recovered from GetCommandLineW() (a function, no globals), in UTF-8,
+// split with the rules of the Microsoft C runtime (fly-lang/fly#345): what a
+// parent built with them (winCmdLine below, or any other program) arrives as it
+// was given.
 public void env_args_count(int out) {
     pointer cl = 0
-    fly.runtime.GetCommandLineA(cl)
-    countArgs(cl, out)
+    winCommandLine(cl)
+    winSplitArgs(cl, 0, 0, out)
+    fly.runtime.free(cl)
 }
 public void env_args_fill(const pointer arr_base, const int count) {
     pointer cl = 0
-    fly.runtime.GetCommandLineA(cl)
-    // scanToken writes its 3 outputs [tokstart@0, toklen@4, nextpos@8] through this
-    // scratch buffer — a fly.runtime function may return only ONE value (the C-ABI
-    // convention: const params by value, first non-const → return), so a 3-out
-    // signature would silently drop toklen/nextpos and loop forever.
-    pointer tok = 0
-    fly.runtime.malloc(12, tok)
+    winCommandLine(cl)
+    int n = 0
+    winSplitArgs(cl, arr_base, count, n)
+    fly.runtime.free(cl)
+}
+// winCommandLine — this process's command line in UTF-8, a fresh buffer the caller
+// frees (empty when it cannot be converted).
+private void winCommandLine(pointer out) {
+    pointer w = 0
+    fly.runtime.GetCommandLineW(w)
+    pointer cl = 0
+    if w != 0 {
+        winNarrow(w, cl)
+    }
+    if cl == 0 {
+        fly.runtime.malloc(1, cl)
+        fly.llvm.ptrPokeByte(cl, 0, 0)
+    }
+    out = cl
+}
+// winSplitArgs — split the command line `cl` (UTF-8) into its arguments, the rules
+// of the Microsoft C runtime: the program name runs to the next space or tab, or
+// between two quotes, taken as it is; then the arguments are separated by spaces
+// and tabs outside quotes, a quote opens or closes a quoted span, `""` inside one
+// is a quote, and backslashes are literal except before a quote: 2n backslashes
+// and a quote are n backslashes and the quote opens or closes; 2n+1 are n
+// backslashes and a literal quote. The first `count` arguments go to the slots of
+// arr_base (none when it is 0); the number of arguments is the result.
+private void winSplitArgs(const pointer cl, const pointer arr_base, const int count, int out) {
+    ulong clenU = 0
+    fly.runtime.strlen(cl, clenU)
+    int clen = 0
+    fly.llvm.longToInt((long)clenU, clen)
+    pointer arg = 0                                     // one argument, decoded: never longer than the line
+    fly.runtime.malloc((ulong)(clen + 1), arg)
     int idx = 0
     int i = 0
-    bool go = true
-    while go {
-        byte b = 0
-        fly.llvm.ptrByteAt(cl, i, b)
-        if b == 0 {
-            go = false
-        } else {
-            if b == 32 {
-                i = i + 1
-            } else {
-                scanToken(cl, i, tok)
-                int tokstart = 0
-                fly.llvm.ptrReadInt(tok, 0, tokstart)
-                int toklen = 0
-                fly.llvm.ptrReadInt(tok, 4, toklen)
-                fly.llvm.ptrReadInt(tok, 8, i)          // nextpos
-                if idx < count {
-                    pointer tp = cl + tokstart
-                    fillSlotLen(arr_base, idx, tp, toklen)
-                }
-                idx = idx + 1
-            }
-        }
-    }
-    fly.runtime.free(tok)
-}
-// countArgs / scanToken share the same simple tokenizer.
-private void countArgs(const pointer cl, int out) {
-    pointer tok = 0
-    fly.runtime.malloc(12, tok)
-    int n = 0
-    int i = 0
-    bool go = true
-    while go {
-        byte b = 0
-        fly.llvm.ptrByteAt(cl, i, b)
-        if b == 0 {
-            go = false
-        } else {
-            if b == 32 {
-                i = i + 1
-            } else {
-                scanToken(cl, i, tok)
-                fly.llvm.ptrReadInt(tok, 8, i)          // nextpos — MUST advance i
-                n = n + 1
-            }
-        }
-    }
-    fly.runtime.free(tok)
-    out = n
-}
-// scanToken — starting at `pos` (non-space), write the token bounds through `out3`:
-// [tokstart@0, toklen@4, nextpos@8]. A leading '"' starts a quoted span. All params
-// are const (out3 is written-through) so this stays a ZERO-return C-ABI function —
-// a multi-out signature is not expressible in the fly.runtime calling convention.
-private void scanToken(const pointer cl, const int pos, const pointer out3) {
-    int tokstart = 0
-    int toklen = 0
-    int i = pos
-    byte first = 0
-    fly.llvm.ptrByteAt(cl, i, first)
-    if first == 34 {                                    // '"'
+    byte b = 0
+    fly.llvm.ptrByteAt(cl, i, b)
+    while b == 32 || b == 9 {
         i = i + 1
-        tokstart = i
-        bool go = true
-        while go {
-            byte b = 0
-            fly.llvm.ptrByteAt(cl, i, b)
-            if b == 0 {
-                go = false
-            } elsif b == 34 {
-                go = false
-            } else {
-                i = i + 1
-            }
-        }
-        toklen = i - tokstart
-        byte c = 0
-        fly.llvm.ptrByteAt(cl, i, c)
-        if c == 34 {
-            i = i + 1
-        }
-    } else {
-        tokstart = i
-        bool go = true
-        while go {
-            byte b = 0
-            fly.llvm.ptrByteAt(cl, i, b)
-            if b == 0 {
-                go = false
-            } elsif b == 32 {
-                go = false
-            } else {
-                i = i + 1
-            }
-        }
-        toklen = i - tokstart
+        fly.llvm.ptrByteAt(cl, i, b)
     }
-    fly.llvm.ptrPokeInt(out3, 0, tokstart)
-    fly.llvm.ptrPokeInt(out3, 4, toklen)
-    fly.llvm.ptrPokeInt(out3, 8, i)                     // nextpos
+    if b != 0 {
+        // The program name.
+        int k = 0
+        if b == 34 {                                    // '"'
+            i = i + 1
+            fly.llvm.ptrByteAt(cl, i, b)
+            while b != 0 && b != 34 {
+                fly.llvm.ptrPokeByte(arg, k, b)
+                k = k + 1
+                i = i + 1
+                fly.llvm.ptrByteAt(cl, i, b)
+            }
+            if b == 34 {
+                i = i + 1
+            }
+        } else {
+            while b != 0 && b != 32 && b != 9 {
+                fly.llvm.ptrPokeByte(arg, k, b)
+                k = k + 1
+                i = i + 1
+                fly.llvm.ptrByteAt(cl, i, b)
+            }
+        }
+        if arr_base != 0 && idx < count {
+            fillSlotLen(arr_base, idx, arg, k)
+        }
+        idx = idx + 1
+    }
+    bool more = true
+    while more {
+        fly.llvm.ptrByteAt(cl, i, b)
+        while b == 32 || b == 9 {
+            i = i + 1
+            fly.llvm.ptrByteAt(cl, i, b)
+        }
+        if b == 0 {
+            more = false
+        } else {
+            int k = 0
+            bool quoted = false
+            bool inArg = true
+            while inArg {
+                fly.llvm.ptrByteAt(cl, i, b)
+                if b == 0 {
+                    inArg = false
+                } elsif !quoted && (b == 32 || b == 9) {
+                    inArg = false
+                } elsif b == 92 {                       // '\': a run of them
+                    int nb = 0
+                    while b == 92 {
+                        nb = nb + 1
+                        i = i + 1
+                        fly.llvm.ptrByteAt(cl, i, b)
+                    }
+                    int keep = nb
+                    if b == 34 {
+                        keep = nb / 2
+                    }
+                    int j = 0
+                    while j < keep {
+                        fly.llvm.ptrPokeByte(arg, k, 92)
+                        k = k + 1
+                        j = j + 1
+                    }
+                    if b == 34 && nb % 2 == 1 {         // an escaped quote: literal
+                        fly.llvm.ptrPokeByte(arg, k, 34)
+                        k = k + 1
+                        i = i + 1
+                    }
+                } elsif b == 34 {
+                    byte next = 0
+                    fly.llvm.ptrByteAt(cl, i + 1, next)
+                    if quoted && next == 34 {           // `""` in a quoted span: a quote
+                        fly.llvm.ptrPokeByte(arg, k, 34)
+                        k = k + 1
+                        i = i + 2
+                    } else {
+                        quoted = !quoted
+                        i = i + 1
+                    }
+                } else {
+                    fly.llvm.ptrPokeByte(arg, k, b)
+                    k = k + 1
+                    i = i + 1
+                }
+            }
+            if arr_base != 0 && idx < count {
+                fillSlotLen(arr_base, idx, arg, k)
+            }
+            idx = idx + 1
+        }
+    }
+    fly.runtime.free(arg)
+    out = idx
 }
 // env_init — accessors are stateless; kept as a defined no-op.
 public void env_init(const int argc, const pointer argv) {
@@ -1461,11 +1575,17 @@ private void fillSlotLen(const pointer arr_base, const int idx, const pointer sr
 
 // ── Process / concurrency ─────────────────────────────────────────────────────
 //
-// winCmdLine — the command line of a child, `"exe" arg1 arg2 …` (arg0 quoted with
-// '/' turned into '\', the rest space-separated), as a fresh UTF-16 buffer
-// the caller frees. The buffer is sized from the arguments. 0 when the line is
-// longer than CreateProcessW takes: 32767 UTF-16 units, the NUL included.
+// winCmdLine — the command line of a child as a fresh UTF-16 buffer the caller
+// frees: `"exe"` (arg0 quoted, '/' turned into '\') then each argument with the
+// rules of the Microsoft C runtime (winQuoteArg), so that the child's own split
+// (winSplitArgs, or any program's) gives back the arguments as they were, with
+// spaces, tabs, quotes, backslashes and any UTF-8 text (fly-lang/fly#345). The
+// buffer is sized from the arguments. 0 when the line is longer than
+// CreateProcessW takes: 32767 UTF-16 units, the NUL included.
 private void winCmdLine(const pointer path, const pointer argv, pointer out) {
+    // A UTF-16 unit comes from four bytes at most: past this the line cannot fit,
+    // and the positions below stay in an int. The exact count is the conversion's.
+    long limit = 131068
     ulong plen = 0
     fly.runtime.strlen(path, plen)
     long size = (long)plen + 3                                     // two quotes and the NUL
@@ -1479,14 +1599,21 @@ private void winCmdLine(const pointer path, const pointer argv, pointer out) {
         } else {
             ulong alen = 0
             fly.runtime.strlen(a, alen)
-            size = size + (long)alen + 1                           // the space before it
+            if (long)alen > limit {
+                out = 0
+                return
+            }
+            int qlen = 0
+            winQuoteArg(0, 0, a, qlen)                             // its length, quoted
+            size = size + (long)qlen + 1                           // the space before it
+            if size > limit {
+                out = 0
+                return
+            }
             n = n + 1
         }
     }
-    // A UTF-16 unit comes from four bytes at most: past this the line cannot fit
-    // whatever the code page, and the positions below stay in an int. The exact
-    // count is the conversion's.
-    if size > 131068 {
+    if size > limit {
         out = 0
         return
     }
@@ -1510,13 +1637,13 @@ private void winCmdLine(const pointer path, const pointer argv, pointer out) {
         fly.llvm.ptrPokeByte(cmd, p, 32)
         p = p + 1
         int cend = p
-        appendCStr(cmd, p, arg, cend)
+        winQuoteArg(cmd, p, arg, cend)
         p = cend
         i = i + 1
     }
     fly.llvm.ptrPokeByte(cmd, p, 0)
     int units = 0
-    fly.runtime.MultiByteToWideChar(0, 0, cmd, 0 - 1, 0, 0, units) // NUL included
+    fly.runtime.MultiByteToWideChar(65001, 0, cmd, 0 - 1, 0, 0, units) // CP_UTF8; NUL included
     if units <= 0 || units > 32767 {
         fly.runtime.free(cmd)
         out = 0
@@ -1525,9 +1652,84 @@ private void winCmdLine(const pointer path, const pointer argv, pointer out) {
     pointer w = 0
     fly.runtime.malloc((ulong)(units * 2), w)
     int m = 0
-    fly.runtime.MultiByteToWideChar(0, 0, cmd, 0 - 1, w, units, m)
+    fly.runtime.MultiByteToWideChar(65001, 0, cmd, 0 - 1, w, units, m)
     fly.runtime.free(cmd)
     out = w
+}
+
+// winQuoteArg — write the argument `src` at `buf + pos` as the Microsoft C runtime
+// reads it back, and give the position after it: as it is when it has no space,
+// tab, newline, vertical tab or quote and is not empty; otherwise between quotes,
+// a quote written `\"` and the backslashes before a quote, or before the closing
+// one, doubled. With `buf` 0 nothing is written: the position after it is its
+// length from `pos`.
+private void winQuoteArg(const pointer buf, const int pos, const pointer src, int nextpos) {
+    bool plain = true
+    int i = 0
+    byte b = 0
+    fly.llvm.ptrByteAt(src, 0, b)
+    if b == 0 {
+        plain = false
+    }
+    while b != 0 {
+        if b == 32 || b == 9 || b == 10 || b == 11 || b == 34 {
+            plain = false
+        }
+        i = i + 1
+        fly.llvm.ptrByteAt(src, i, b)
+    }
+    int p = pos
+    if plain {
+        if buf != 0 {
+            int pend = p
+            appendCStr(buf, p, src, pend)
+            p = pend
+        } else {
+            p = p + i
+        }
+        nextpos = p
+        return
+    }
+    winPutByte(buf, p, 34)
+    p = p + 1
+    i = 0
+    fly.llvm.ptrByteAt(src, i, b)
+    while b != 0 {
+        int nb = 0
+        while b == 92 {                                 // a run of '\'
+            nb = nb + 1
+            i = i + 1
+            fly.llvm.ptrByteAt(src, i, b)
+        }
+        int put = nb
+        if b == 0 {                                     // before the closing quote: doubled
+            put = nb * 2
+        } elsif b == 34 {                               // before a quote: doubled, and one for it
+            put = nb * 2 + 1
+        }
+        int j = 0
+        while j < put {
+            winPutByte(buf, p, 92)
+            p = p + 1
+            j = j + 1
+        }
+        if b != 0 {
+            winPutByte(buf, p, b)
+            p = p + 1
+            i = i + 1
+            fly.llvm.ptrByteAt(src, i, b)
+        }
+    }
+    winPutByte(buf, p, 34)
+    p = p + 1
+    nextpos = p
+}
+
+// winPutByte — `b` at `buf + pos`, nothing when `buf` is 0 (winQuoteArg measuring).
+private void winPutByte(const pointer buf, const int pos, const byte b) {
+    if buf != 0 {
+        fly.llvm.ptrPokeByte(buf, pos, b)
+    }
 }
 
 // proc_exec — start `path` with the arguments of argv (argv[0] is the path again),

@@ -460,5 +460,36 @@ public int fromA() {
     Remove-Item $L -Recurse -Force -ErrorAction SilentlyContinue
 }
 
+# -- 6. spaces and non-ASCII letters in every path (fly-lang/fly#345) ---------------
+# The toolchain installed under such a path (a user folder `C:\Users\First Last`,
+# `C:\Program Files`), a project in such a directory, an output with a space: the
+# runtime reads its command line, its directory and its environment in UTF-16 and
+# quotes every argument of a child with the Microsoft rules. It used to quote only
+# the program, and to read and convert text in the ANSI code page. The letters are
+# written as [char] so this file stays ASCII.
+$uni = "$([char]0xE9)$([char]0x65E5)"
+$TC = Join-Path (Resolve-Path $OUT).Path "Fly Tool $uni"
+$REL = ".fly/bootstrap/stage$STAGE"
+New-Item -ItemType Directory -Force "$TC/bin", "$TC/lib" | Out-Null
+foreach ($f in 'fly.exe', 'LLVM-C.dll', 'ld.lld.exe') { Copy-Item "$REL/bin/$f" "$TC/bin/$f" }
+Copy-Item "$REL/bin/mingw" "$TC/bin/mingw" -Recurse
+Copy-Item "$REL/lib/*" "$TC/lib" -Recurse
+$TFLY = "$TC/bin/fly.exe"
+$U = Join-Path (Resolve-Path $OUT).Path "my proj $([char]0xF6)"
+New-Item -ItemType Directory -Force $U | Out-Null
+$ui = Invoke-Bare ("Set-Location -LiteralPath '$U'; & '$TFLY' init --name uproj; if (`$LASTEXITCODE) { exit 1 }; " +
+    "& '$TFLY' build; if (`$LASTEXITCODE) { exit 1 }; & '$TFLY' run")
+if ($ui -notmatch 'rc=0' -or $ui -notmatch 'Hello, world!') {
+    Write-Host "  FAIL  fly init, build and run in '$U' with the toolchain in '$TC':"; Write-Host $ui; exit 1
+}
+$exe = "out dir/my pr$([char]0xF6)g"
+$uo = Invoke-Bare ("Set-Location -LiteralPath '$U'; New-Item -ItemType Directory -Force 'out dir' | Out-Null; " +
+    "& '$TFLY' --src-dir src -o '$exe'; if (`$LASTEXITCODE) { exit 1 }; & './$exe.exe'")
+if ($uo -notmatch 'rc=0' -or $uo -notmatch 'Hello, world!') {
+    Write-Host "  FAIL  fly -o '$exe' in '$U':"; Write-Host $uo; exit 1
+}
+Write-Host '  ok    a toolchain and a project under paths with spaces and non-ASCII letters: init, build, run, -o'
+Remove-Item $TC, $U -Recurse -Force -ErrorAction SilentlyContinue
+
 Write-Host 'test_fly_build: all checks passed'
 exit 0
