@@ -1150,7 +1150,8 @@ public class CodeGenExprOps {
         pointer b = cge.getBuilder()
 
         if k == ASTUnaryKind.OP_UNARY_NOT_LOG {
-            pointer val = cge.gen(e)
+            // `!n` on a number is `n == 0` (fly-lang/fly#199)
+            pointer val = cge.toBool(cge.gen(e), e.getType())
             pointer ty = cge.lowerType(node.getType())
             pointer one
             llvm.constInt(ty, 1, false, one)
@@ -1228,6 +1229,14 @@ public class CodeGenExprOps {
         pointer b = cge.getBuilder()
         pointer toTy = cge.lowerType(to)
 
+        // `(bool)n` is `n != 0` (fly-lang/fly#199)
+        if to != null {
+            if to.isBool() {
+                node.setLlvmValue(cge.toBool(val, from))
+                return
+            }
+        }
+
         pointer v = val
         bool fromF = false
         bool toF = false
@@ -1295,7 +1304,7 @@ public class CodeGenExprOps {
         pointer slot
         llvm.buildAlloca(b, ty, "tern.slot", slot)
 
-        pointer cv = cge.gen(node.getCond())
+        pointer cv = cge.genCond(node.getCond())
         pointer thenBB = cge.newBlock("tern.then")
         pointer elseBB = cge.newBlock("tern.else")
         pointer mergeBB = cge.newBlock("tern.end")

@@ -505,7 +505,7 @@ public string getDescription(const DiagID id) {
         return "unreachable code: the statement before it always leaves the function"
     }
     if id == DiagID.err_sema_condition_not_bool {
-        return "a condition must be 'bool', not '%0'; compare explicitly (e.g. 'x != 0')"
+        return "a condition must be a 'bool' or a number, not '%0'"
     }
     if id == DiagID.err_sema_privileged_call {
         return "'%0' can only be called from the standard library (namespace fly.*): use fly.mem or a std function"

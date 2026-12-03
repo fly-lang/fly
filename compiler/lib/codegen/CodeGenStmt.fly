@@ -554,7 +554,7 @@ public class CodeGenStmt {
                                    const SemaStmt elseS, const pointer mergeBB) {
         LLVM llvm = cge.getLLVM()
         pointer b = cge.getBuilder()
-        pointer cv = cge.gen(cond)
+        pointer cv = cge.genCond(cond)
         pointer thenBB = cge.newBlock("then")
         pointer nextBB = cge.newBlock("else")
         pointer cbr
@@ -621,7 +621,7 @@ public class CodeGenStmt {
         }
         SemaExpr cond = node.getCond()
         if cond != null {
-            pointer cv = cge.gen(cond)
+            pointer cv = cge.genCond(cond)
             pointer cbr
             llvm.buildCondBr(b, cv, bodyBB, exitBB, cbr)
             cge.setTerminated(true)

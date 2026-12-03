@@ -786,6 +786,10 @@ public void checkAssignTypes(const Resolver r, const SourceLocation loc, const S
         if ok && lc != null && rc != null {
             ok = rc.isDerivedOrEquals(lc)
         }
+    } elsif lhs.isBool() {
+        // a number, a pointer included, converts to bool: 0 is false, anything
+        // else true (fly-lang/fly#199); a string, an array or an object does not
+        ok = rhs.isBool() || rhs.isNumber()
     } elsif lhs.isEnum() {
         ok = rhs.isEnum() || rhs.isInteger()
         if ok && rhs.isEnum() {
@@ -1092,8 +1096,9 @@ public void checkCastTypes(const Resolver r, const SourceLocation loc, const Sem
     r.diagStr2(loc, DiagID.err_sema_invalid_cast, fromType.getName(), toType.getName())
 }
 
-// checkCondition — an `if` / `elsif` / loop / ternary condition must be `bool`.
-// The implicit `error` variable already reads as bool. An `int` condition used to resolve and then fail in the
+// checkCondition — an `if` / `elsif` / loop / ternary condition must be `bool`
+// or a number, which is false when it is 0 (fly-lang/fly#199): a pointer is a
+// number. The implicit `error` variable already reads as bool. An `int` condition used to resolve and then fail in the
 // LLVM verifier (`br` on an i32) with no source location. A null expression or
 // type was diagnosed where it failed to resolve; a generic type variable only
 // takes its real type at monomorphization.
@@ -1105,7 +1110,7 @@ public void checkCondition(const Resolver r, const SourceLocation loc, const Sem
     if t == null {
         return
     }
-    if t.isBool() {
+    if t.isBool() || t.isNumber() {
         return
     }
     if t.isError() {

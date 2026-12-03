@@ -404,6 +404,29 @@ public class Registry {
             return promo
         }
 
+        // Pass 2b: a number for a bool parameter (fly-lang/fly#199: 0 is false).
+        // After every numeric promotion, so `f(long)` still wins over `f(bool)`
+        // for an int argument.
+        Symbol toBool = null
+        int tb = 0
+        while tb < syms.size() {
+            Symbol s = syms.get(tb)
+            if s.getKind() == SymbolKind.FUNCTION {
+                List<SemaType> p = s.getParamTypes()
+                if p != null {
+                    if typesMatchBool(p, types) {
+                        if toBool == null {
+                            toBool = s
+                        }
+                    }
+                }
+            }
+            tb = tb + 1
+        }
+        if toBool != null {
+            return toBool
+        }
+
         // Pass 3: DEFAULT PARAMETERS — last resort, so an overload that takes the
         // supplied arity exactly always wins over one that would fall back on its
         // defaults. A candidate declaring MORE params than the call supplies matches
@@ -475,16 +498,7 @@ public bool outArgsSupplied(const Symbol s, const List<SemaType> types) {
         if pt == null {
             return false
         }
-        bool ok = matchClassOrEqual(pt, at)
-        if ok == false {
-            if at != null {
-                if pt.isNumber() {
-                    if at.isNumber() {
-                        ok = true
-                    }
-                }
-            }
-        }
+        bool ok = argFitsBool(pt, at)
         if ok == false {
             return false
         }
@@ -553,16 +567,7 @@ public bool defaultsMatch(const Symbol s, const List<SemaType> a) {
         if pt == null {
             return false
         }
-        bool ok = matchClassOrEqual(pt, at)
-        if ok == false {
-            if at != null {
-                if pt.isNumber() {
-                    if at.isNumber() {
-                        ok = true
-                    }
-                }
-            }
-        }
+        bool ok = argFitsBool(pt, at)
         if ok == false {
             return false
         }
@@ -622,6 +627,41 @@ public bool typesMatchStrict(const List<SemaType> p, const List<SemaType> a) {
         i = i + 1
     }
     return true
+}
+
+// typesMatchBool — the promotion rules plus a number (a pointer included) for a
+// bool parameter (fly-lang/fly#199).
+public bool typesMatchBool(const List<SemaType> p, const List<SemaType> a) {
+    if p.size() != a.size() {
+        return false
+    }
+    int i = 0
+    while i < p.size() {
+        SemaType pt = p.get(i)
+        SemaType at = a.get(i)
+        if pt == null {
+            return false
+        }
+        if argFitsBool(pt, at) == false {
+            return false
+        }
+        i = i + 1
+    }
+    return true
+}
+
+// argFitsBool — one parameter/argument pair under typesMatchBool.
+public bool argFitsBool(const SemaType pt, const SemaType at) {
+    if matchClassOrEqual(pt, at) {
+        return true
+    }
+    if at == null {
+        return false
+    }
+    if at.isNumber() == false {
+        return false
+    }
+    return pt.isNumber() || pt.isBool()
 }
 
 // typesMatchPromote — exact rules plus number→number widening.

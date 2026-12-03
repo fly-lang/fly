@@ -362,6 +362,10 @@ public class CodeGenExpr : SemaVisitor {
         if to == null {
             return r
         }
+        // a number (a pointer included) where a bool goes: false when it is 0
+        if to.isBool() {
+            return this.toBool(val, from)
+        }
         if from.isNumber() == false {
             return r
         }
@@ -403,6 +407,35 @@ public class CodeGenExpr : SemaVisitor {
             }
         }
         return r
+    }
+
+    // toBool — `val` (typed `from`) as a bool: a number, a pointer included, is
+    // false when it is 0 and true otherwise (fly-lang/fly#199); a float compares
+    // unordered, so NaN is true, and -0.0 is false. One compare, as `x != 0`
+    // would be. Anything else is returned as it is.
+    public pointer toBool(const pointer val, const SemaType from) {
+        if val == 0 || from == null {
+            return val
+        }
+        if from.isNumber() == false {
+            return val
+        }
+        pointer zero
+        this.llvm.constNull(this.lowerType(from), zero)
+        pointer r
+        if from.isFloat() {
+            this.llvm.buildFCmp(this.builder, 14, val, zero, "tobool", r)   // 14 = LLVMRealUNE
+        } else {
+            this.llvm.buildICmp(this.builder, 33, val, zero, "tobool", r)   // 33 = LLVMIntNE
+        }
+        return r
+    }
+
+    // genCond — a condition (`if`, a loop, a ternary) as a bool: a number is
+    // compared with 0 (toBool).
+    public pointer genCond(const SemaExpr e) {
+        pointer v = this.gen(e)
+        return this.toBool(v, e.getType())
     }
 
     // gen — codegen an expression as an rvalue, returning its LLVM value.
