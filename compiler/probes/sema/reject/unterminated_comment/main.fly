@@ -1,0 +1,4 @@
+// A block comment left open inside a function: reported where it starts.
+void main() {
+    /* abc
+}

@@ -55,7 +55,7 @@ public class SemaClassType : SemaType {
     List<SemaClassMethod> methodList   // every method incl. ctors, in declaration order (typed; no asMethod downcast)
     Map<string, SemaClassMethod> constructors
     SemaClassMethod defaultConstructor
-    SemaClassMethod destructor    // `-Name()` (fly-lang/fly#322), the first one declared; null if none
+    SemaClassMethod destructor    // `delete()` (fly-lang/fly#322), the first one declared; null if none
     SemaComment comment
     List<SemaTypeParam> typeParams
     Map<string, SemaClassType> specializations

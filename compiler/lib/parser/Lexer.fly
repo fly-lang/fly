@@ -15,12 +15,25 @@ public class Lexer {
     int pos
     int len
     SourceManager sm     // the buffer's manager: every location the lexer makes is tagged with it
+    // The first literal or comment the end of the file left open: where it
+    // starts (-1 = none) and what it is. The parser reports it in place of the
+    // error the swallowed rest of the file causes (Parser.reportErr).
+    int openStart
+    DiagID openId
 
     public Lexer(const string src) {
         this.source = src
         this.pos = 0
         this.len = str.len(src)
         this.sm = null
+        this.openStart = -1
+        this.openId = DiagID.err_parser_string_not_terminated
+        // A UTF-8 byte order mark opening the file is not part of the source
+        // (editors on Windows write one): skipped, as SourceManager starts line 1
+        // after it, so the columns of line 1 do not count it.
+        if hasByteOrderMark(src) {
+            this.pos = 3
+        }
     }
 
     public void setSourceManager(const SourceManager m) {
@@ -43,6 +56,23 @@ public class Lexer {
         }
         byte b = str.byteAt(this.source, i)
         return b
+    }
+
+    // noteOpen — a literal or comment starting at `start` reaches the end of the
+    // file unclosed; only the first one is kept.
+    public void noteOpen(const int start, const DiagID id) {
+        if this.openStart < 0 {
+            this.openStart = start
+            this.openId = id
+        }
+    }
+
+    public int getOpenStart() {
+        return this.openStart
+    }
+
+    public DiagID getOpenId() {
+        return this.openId
     }
 
     // here — the current position as a SourceLocation (byte offset). Line/col
@@ -73,11 +103,13 @@ public class Lexer {
                     }
                 } elsif c == 47 && this.byteAt(this.pos + 1) == 42 {
                     // block comment
+                    int commentStart = this.pos
                     this.advance()
                     this.advance()
                     bool inComment = true
                     while inComment {
                         if this.pos >= this.len {
+                            this.noteOpen(commentStart, DiagID.err_lex_unterminated_block_comment)
                             inComment = false
                         } elsif this.byteAt(this.pos) == 42 && this.byteAt(this.pos + 1) == 47 {
                             this.advance()
@@ -294,6 +326,7 @@ public class Lexer {
     // lexQuoted — string ("...") or char ('...') literal; `quote` is the delimiter
     // byte, `kind` the token kind. The token span covers the content (no delimiters).
     public Token lexQuoted(const SourceLocation loc, const int quote, const TokenKind kind) {
+        int open = this.pos
         this.advance()                 // opening delimiter
         int contentStart = this.pos
         while this.pos < this.len && this.byteAt(this.pos) != quote {
@@ -305,6 +338,10 @@ public class Lexer {
         int contentEnd = this.pos
         if this.pos < this.len {
             this.advance()             // closing delimiter
+        } elsif kind == TokenKind.CHAR {
+            this.noteOpen(open, DiagID.err_parser_char_not_terminated)
+        } else {
+            this.noteOpen(open, DiagID.err_parser_string_not_terminated)
         }
         return new Token(kind, loc, contentStart, contentEnd)
     }
@@ -312,6 +349,7 @@ public class Lexer {
     // lexRaw — a raw string literal `"""…"""`: everything up to the next `"""`, newlines
     // and backslashes included, is its text (no escape sequences).
     public Token lexRaw(const SourceLocation loc) {
+        int open = this.pos
         this.advance()
         this.advance()
         this.advance()
@@ -330,6 +368,8 @@ public class Lexer {
             this.advance()
             this.advance()
             this.advance()
+        } else {
+            this.noteOpen(open, DiagID.err_parser_raw_not_terminated)
         }
         Token t = new Token(TokenKind.STRING, loc, contentStart, contentEnd)
         t.setRaw(true)

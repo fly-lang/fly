@@ -1,0 +1,2 @@
+main.fly:6:16: error: cannot find 'nope' in this scope
+!no function or method named

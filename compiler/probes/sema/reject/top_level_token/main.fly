@@ -1,0 +1,5 @@
+// A character that begins no declaration at top level: said as such, once,
+// and the compiler frees what it parsed (no "object not deleted" report).
+void main() {
+}
+$

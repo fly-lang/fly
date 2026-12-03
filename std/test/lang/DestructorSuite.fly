@@ -2,7 +2,7 @@ import fly.assert
 import fly.str
 
 // ─────────────────────────────────────────────────────────────────────────────
-// DestructorSuite — `-ClassName()` runs on delete (fly-lang/fly#322).
+// DestructorSuite — `delete()` runs on delete (fly-lang/fly#322).
 //
 // `delete x` runs the destructor of the object's dynamic class, then those of
 // its base classes up the hierarchy, then frees the object. A class without a
@@ -30,7 +30,7 @@ class DtorPart {
         this.tag = tag
     }
 
-    -DtorPart() {
+    delete() {
         DtorLog.order = str.concat(DtorLog.order, this.tag)
     }
 }
@@ -47,7 +47,7 @@ class DtorBase : DtorShape {
         return 0
     }
 
-    -DtorBase() {
+    delete() {
         DtorLog.order = str.concat(DtorLog.order, "B")
         delete this.a
     }
@@ -70,7 +70,7 @@ class DtorLeaf : DtorMid {
         this.b = new DtorPart("b")
     }
 
-    -DtorLeaf() {
+    delete() {
         DtorLog.order = str.concat(DtorLog.order, "L")
         delete this.b
     }
@@ -82,7 +82,7 @@ class DtorFlaky : DtorBase {
         super()
     }
 
-    -DtorFlaky() {
+    delete() {
         DtorLog.order = str.concat(DtorLog.order, "F")
         fail 31, "destructor"
     }
@@ -94,7 +94,7 @@ class DtorBroken {
         fail 41, "constructor"
     }
 
-    -DtorBroken() {
+    delete() {
         DtorLog.order = str.concat(DtorLog.order, "X")
     }
 }

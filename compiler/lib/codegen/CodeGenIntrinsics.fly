@@ -241,6 +241,11 @@ public class CodeGenIntrinsics {
             }
             pointer cv = CodeGenIntrinsics.cloneIfString(cge, vv, ve.getType())
             llvm.buildStore(b, cv, bp)
+            // an array: the slot holds a reference of its own
+            SemaType pvt = ve.getType()
+            if pvt != null && pvt.isArray() {
+                CodeGenOwn.deepenAt(cge, bp, pvt)
+            }
             return
         }
         if str.equals(bn, "slotReadT") {
@@ -260,7 +265,17 @@ public class CodeGenIntrinsics {
             llvm.buildLoad2(b, ety2, bp2, "slrd", lv2)
             pointer cv2 = CodeGenIntrinsics.cloneIfString(cge, lv2, oe.getType())
             pointer ao = cge.genAddr(oe)
+            // an array: the out local drops what it held and takes a reference
+            // of its own to the element
+            SemaType rot = oe.getType()
+            bool rarr = rot != null && rot.isArray()
+            if rarr {
+                CodeGenOwn.releaseAt(cge, ao, rot)
+            }
             llvm.buildStore(b, cv2, ao)
+            if rarr {
+                CodeGenOwn.deepenAt(cge, ao, rot)
+            }
             return
         }
         if str.equals(bn, "slotHashT") {
@@ -310,8 +325,9 @@ public class CodeGenIntrinsics {
             if st != null {
                 owned = st.isString()
             }
-            // a struct element releases its members (fly-lang/fly#330)
-            if CodeGenOwn.structOf(st) != null {
+            // a struct element releases its members (fly-lang/fly#330), an array
+            // element its reference
+            if CodeGenOwn.structOf(st) != null || (st != null && st.isArray()) {
                 pointer bps = CodeGenIntrinsics.slotAddr(cge, args.get(0), args.get(1))
                 CodeGenOwn.releaseAt(cge, bps, st)
                 return

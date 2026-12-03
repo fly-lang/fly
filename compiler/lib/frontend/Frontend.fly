@@ -285,7 +285,9 @@ public class Frontend {
             while ei < inCount {
                 string ipath = fo.inputAt(ei)
                 string isrc = fs.readStr(ipath)
-                if str.isEmpty(isrc) {
+                // nothing read from a file that is not empty: it could not be
+                // read (an empty file is an empty module, like one of blank lines)
+                if str.isEmpty(isrc) && fs.size(ipath) != 0 {
                     io.printErrLn(str.concat("error: cannot read input file: ", ipath))
                     delete entryMods
                     return 1

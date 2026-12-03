@@ -2,7 +2,7 @@
 public enum Color {
     RED
 
-    -Color() {
+    delete() {
     }
 }
 

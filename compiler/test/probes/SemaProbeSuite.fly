@@ -15,7 +15,9 @@ import fly.data.List
 // has gone missing: a compiler that stops rejecting `int n = aLong` still passes
 // every one of them. Each probe is one rule in miniature:
 //   reject/<name>/main.fly    must NOT compile, and
-//   reject/<name>/expect.txt  holds a fragment of the diagnostic it must get.
+//   reject/<name>/expect.txt  holds, one per line, fragments of the diagnostics
+//                             it must get; a line starting with `!` must not
+//                             appear (an error that only follows from the first).
 //   accept/<name>/main.fly    must compile, link and exit 0 - the edge cases a
 //                             check must keep allowing. A probe with no main.fly
 //                             is a suite: built in test mode, its cases pass.
@@ -49,7 +51,7 @@ string rejectProbes() {
         string name = names.get(i)
         string what = str.concat("reject/", name)
         string src = path.join(root, name)
-        string expect = str.trim(readText(path.join(src, "expect.txt")))
+        List<string> want = fileLines(path.join(src, "expect.txt"))
         string dir = freshOut("sema/reject", name)
         List<string> args = new List<string>()
         addTarget(args)
@@ -62,14 +64,35 @@ string rejectProbes() {
         code, out, err = run(fly, args, dir, "compile")
         delete args
         string text = str.concat(out, err)
+        string expect = ""
+        string why = ""
+        int k = 0
+        while k < want.size() {
+            string line = want.get(k)
+            if str.startsWith(line, "!") {
+                string absent = str.substring(line, 1, str.len(line))
+                if str.isEmpty(why) && str.contains(text, absent) {
+                    why = str.concat("UNEXPECTED: ", absent)
+                }
+            } elsif str.isEmpty(line) == false {
+                if str.isEmpty(expect) {
+                    expect = line
+                }
+                if str.isEmpty(why) && str.contains(text, line) == false {
+                    why = str.concat("WRONG MSG (expected: ", str.concat(line, ")"))
+                }
+            }
+            k = k + 1
+        }
+        delete want
         if str.contains(text, "backend module verification failed") {
             bad(what, "INTERNAL error instead of a diagnostic")
             failed = addFail(failed, what)
         } elsif code == 0 {
             bad(what, str.concat("ACCEPTED (expected: ", str.concat(expect, ")")))
             failed = addFail(failed, what)
-        } elsif str.contains(text, expect) == false {
-            bad(what, str.concat("WRONG MSG (expected: ", str.concat(expect, ")")))
+        } elsif str.isEmpty(why) == false {
+            bad(what, why)
             show(text, 3)
             failed = addFail(failed, what)
         } else {

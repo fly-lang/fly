@@ -4,10 +4,10 @@ public class Res {
     public Res() {
     }
 
-    -Res() {
+    delete() {
     }
 
-    -Res() {
+    delete() {
     }
 }
 

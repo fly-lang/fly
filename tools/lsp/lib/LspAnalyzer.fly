@@ -2074,7 +2074,12 @@ public class LspAnalyzer {
                     while mi < members.size() {
                         ASTFunction mf = members.get(mi).asFunction()
                         if mf != null {
-                            result.add(new LspSym(mf.getName(), 6,
+                            // a destructor (named `-<class>` inside) shows as written
+                            string mname = mf.getName()
+                            if str.startsWith(mname, "-") {
+                                mname = "delete"
+                            }
+                            result.add(new LspSym(mname, 6,
                                 this.navSm.getLineNumber(mf.getNameLoc()),
                                 this.navSm.getColumnNumber(mf.getNameLoc()), this.navPath, c.getName()))
                         }

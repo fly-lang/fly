@@ -2,7 +2,7 @@
 public struct Pt {
     int x
 
-    -Pt() {
+    delete() {
     }
 }
 

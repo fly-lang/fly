@@ -1,0 +1,5 @@
+// A block comment left open after the last declaration swallows nothing the
+// parser needs: it is an error all the same (up to 0.15 it was accepted).
+void main() {
+}
+/* abc

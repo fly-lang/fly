@@ -13,7 +13,7 @@ class BigBox : Box {
         super()
     }
 
-    -BigBox() {
+    delete() {
         Log.order = str.concat(Log.order, "B")
     }
 }

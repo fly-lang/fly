@@ -1,0 +1,7 @@
+import fly.os.io
+
+// An argument that does not resolve is the error: the call it is passed to is
+// not reported again as matching no function.
+void main() {
+    io.printLn(nope)
+}

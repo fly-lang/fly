@@ -1,0 +1,43 @@
+import fly.data.List
+import fly.data.Map
+
+// Arrays as the elements of a List and the values of a Map: each slot holds a
+// reference of its own, so an array added from a function that has returned
+// is still there, and set/remove/delete release what the slot held. Up to
+// 0.15 `List<int[]>` did not compile (six errors inside list.fly.h).
+void fill(const List<int[]> l) {
+    int[] a = {1, 2, 3}
+    l.add(a)
+    int[] b = {4, 5}
+    l.add(b)
+}
+
+void main() {
+    List<int[]> l = new List<int[]>()
+    fill(l)
+    int[] junk = {7, 7, 7, 7}
+    int[] got = l.get(0)
+    if got[0] != 1 || got[2] != 3 || junk[0] != 7 {
+        fail 1, "List<int[]>.get after fill"
+    }
+    int[] c = {9}
+    l.set(1, c)
+    int[] g1 = l.get(1)
+    if g1[0] != 9 {
+        fail 2, "List<int[]>.set"
+    }
+    l.remove(0)
+    int[] g0 = l.get(0)
+    if g0[0] != 9 || l.size() != 1 {
+        fail 3, "List<int[]>.remove"
+    }
+    Map<string, int[]> m = new Map<string, int[]>()
+    int[] v = {42, 43}
+    m.put("k", v)
+    int[] mv = m.get("k")
+    if mv[1] != 43 {
+        fail 4, "Map<string, int[]>.get"
+    }
+    delete m
+    delete l
+}

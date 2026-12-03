@@ -627,7 +627,9 @@ public class Driver {
         }
 
         string src = fs.readStr(input)
-        if str.isEmpty(src) {
+        // nothing read from a file that is not empty: it could not be read (an
+        // empty file is a module without declarations, like one of blank lines)
+        if str.isEmpty(src) && fs.size(input) != 0 {
             io.printErrLn(str.concat("error: cannot read input file: ", input))
             return 1
         }

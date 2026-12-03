@@ -1,0 +1,2 @@
+main.fly:5:1: error: expected a type
+!not deleted

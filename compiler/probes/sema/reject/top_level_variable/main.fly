@@ -1,0 +1,6 @@
+// A variable cannot live at top level: one error that says so, not four
+// about parameters and parentheses.
+int calls = 0
+
+void main() {
+}

@@ -130,13 +130,20 @@ public class ResolverStmt {
         // `T[] k` with NEITHER a size NOR an initializer has no length to give it,
         // so it can only ever be an empty array nobody can fill: it is rejected
         // (B048 rule 2). It used to be accepted silently and hand back {null, 0}.
+        //
+        // A type parameter that stands for an array (`T res` in List<int[]>) is
+        // not that mistake: the generic code holds an element, the empty array
+        // until one is stored in it.
         if init == null {
             SemaType dt = slv.getType()
+            ASTType ldt = lv.getType()
             if dt != null {
                 SemaArrayType dat = dt.asArray()
                 if dat != null {
                     if dat.getSizeExpr() == null {
-                        r.diag(node.getLoc(), DiagID.err_sema_array_no_size_or_init)
+                        if ldt != null && ldt.asArrayType() != null {
+                            r.diag(node.getLoc(), DiagID.err_sema_array_no_size_or_init)
+                        }
                     } else {
                         // A SIZED array of objects is born full: codegen puts one
                         // `new C()` in every index, so the element must be

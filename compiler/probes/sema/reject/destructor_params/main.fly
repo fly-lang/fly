@@ -4,7 +4,7 @@ public class Res {
     public Res() {
     }
 
-    -Res(const int n) {
+    delete(const int n) {
     }
 }
 

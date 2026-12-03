@@ -141,7 +141,10 @@ public enum DiagID {
     err_sema_void_type,
     err_sema_const_overflow,
     err_sema_const_div_zero,
-    err_sema_const_shift
+    err_sema_const_shift,
+    err_parser_char_not_terminated,
+    err_parser_raw_not_terminated,
+    err_parser_top_level_variable
 }
 
 // getDiagClass — the class of a diagnostic id.
@@ -319,7 +322,16 @@ public string getDescription(const DiagID id) {
         return "function or method declaration is missing a type; use 'void' for no value"
     }
     if id == DiagID.err_parser_string_not_terminated {
-        return "unterminated string literal; missing closing quote"
+        return "unterminated string literal: the closing '\"' is missing"
+    }
+    if id == DiagID.err_parser_char_not_terminated {
+        return "unterminated character literal: the closing apostrophe is missing"
+    }
+    if id == DiagID.err_parser_raw_not_terminated {
+        return "unterminated raw string literal: the closing three double quotes are missing"
+    }
+    if id == DiagID.err_parser_top_level_variable {
+        return "a variable cannot be declared at top level: declare it inside a function, or as a static field of a class"
     }
     if id == DiagID.err_parser_import_wildcard_alias {
         return "wildcard import ('.*') cannot be combined with 'as' alias"
@@ -334,7 +346,7 @@ public string getDescription(const DiagID id) {
         return "unknown character '%0'; this character is not part of Fly's syntax"
     }
     if id == DiagID.err_lex_unterminated_block_comment {
-        return "unterminated /* comment"
+        return "unterminated comment: the closing '*/' is missing"
     }
     if id == DiagID.err_sema_unresolved_identifier {
         return "cannot find '%0' in this scope"

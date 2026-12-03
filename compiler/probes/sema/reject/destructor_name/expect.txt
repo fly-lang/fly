@@ -1,1 +1,0 @@
-a destructor is named after its class: '-Res()'

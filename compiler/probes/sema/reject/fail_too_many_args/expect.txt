@@ -1,0 +1,2 @@
+main.fly:3:19: error: 'fail' accepts at most 3 expressions
+!unclosed block

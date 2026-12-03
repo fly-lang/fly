@@ -728,10 +728,42 @@ public class Parser {
         return this.module
     }
 
+    // reportErr — report a syntax error at the current token. Only the FIRST
+    // error is reported: the parser stops at it (each caller unwinds), and what
+    // the unwinding finds — a block left without its '}', a call without its
+    // ')' — is the same error again, not a new one. When a literal or comment
+    // left open earlier swallowed the rest of the file, that is the error.
     public void reportErr(const DiagID id) {
-        DiagnosticBuilder b = this.diags.report(this.curLoc(), id)
+        this.reportErrAt(this.curLoc(), id, "")
+    }
+
+    // reportErrAt — reportErr at `loc`, with the argument `arg` for the
+    // message's '%0' (a message without one ignores it).
+    public void reportErrAt(const SourceLocation loc, const DiagID id, const string arg) {
+        if this.hadErr() {
+            return
+        }
+        if this.reportOpenLiteral(loc.getOffset()) {
+            return
+        }
+        DiagnosticBuilder b = this.diags.report(loc, id)
+        b.addStr(arg)
         b.emit()
         delete b
+    }
+
+    // reportOpenLiteral — the literal or comment the end of the file left open,
+    // if it starts at or before `offset` (an error past it is its consequence):
+    // reported where it starts; true when it was.
+    public bool reportOpenLiteral(const int offset) {
+        int open = this.lx.getOpenStart()
+        if open < 0 || open > offset {
+            return false
+        }
+        DiagnosticBuilder b = this.diags.report(slGetFileLocIn(open, this.sm), this.lx.getOpenId())
+        b.emit()
+        delete b
+        return true
     }
     // checkDeclName — a declared name (variable, parameter, field, method or
     // function) must not be a reserved word. Names in qualified paths still accept
@@ -764,7 +796,7 @@ public class Parser {
         this.mixArgs.add(str.concat("r;", str.concat(word, ";")))
     }
 
-    // noteEnumDestructor — `-Name()` in an enum (fly-lang/fly#322): reported with
+    // noteEnumDestructor — `delete()` in an enum (fly-lang/fly#322): reported with
     // the mixes, so the parse goes on past it.
     public void noteEnumDestructor(const SourceLocation loc, const string name) {
         this.mixLocs.add(loc)
@@ -810,10 +842,7 @@ public class Parser {
     }
 
     public void reportErrStr(const DiagID id, const string arg) {
-        DiagnosticBuilder b = this.diags.report(this.curLoc(), id)
-        b.addStr(arg)
-        b.emit()
-        delete b
+        this.reportErrAt(this.curLoc(), id, arg)
     }
     public void expectPunct(const string p) {
         if this.curIsPunct(p) {
@@ -896,6 +925,11 @@ public class Parser {
                     go = false
                 }
             }
+        }
+        // a comment left open at the end of the file swallowed nothing the parser
+        // needed, so nothing reported it yet
+        if this.hadErr() == false {
+            bool _open = this.reportOpenLiteral(this.cur.offset())
         }
         this.flushMixes()
         // the module holds the pool (deleting it drops the module); the parser
@@ -1056,8 +1090,18 @@ public class Parser {
             ASTEnum _e = this.parseEnum(mods)
             return
         }
-        // Otherwise a function: <ReturnType> name ( params ) { body }
-        ASTFunction _f = this.parseFunction(mods)
+        // Otherwise a function: <ReturnType> name ( params ) { body }. What
+        // cannot begin a type does not begin one: say what the file holds there.
+        if this.curIsBuiltinType() == false && this.cur.kind != TokenKind.IDENT && this.curIsEof() == false {
+            this.reportErrStr(DiagID.err_parser_unexpected_top_level_token, this.curText())
+            delete mods
+            return
+        }
+        ASTFunction f = this.parseFunction(mods)
+        // no function was made (an error was reported): nothing took the modifiers
+        if f == null {
+            delete mods
+        }
     }
 
     // ── ParseType ─────────────────────────────────────────────────────────────
@@ -1271,6 +1315,12 @@ public class Parser {
             this.bump()
         } else {
             this.reportErr(DiagID.err_parser_identifier_expected)
+            delete retTypes
+            return null
+        }
+        // `int calls = 0` at top level: a type and a name, then no parameters
+        if this.curIsPunct("(") == false && this.curIsPunct("<") == false {
+            this.reportErrAt(nloc, DiagID.err_parser_top_level_variable, "")
             delete retTypes
             return null
         }

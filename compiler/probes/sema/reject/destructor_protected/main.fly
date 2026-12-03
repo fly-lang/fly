@@ -4,7 +4,7 @@ public class Res {
     public Res() {
     }
 
-    protected -Res() {
+    protected delete() {
     }
 }
 

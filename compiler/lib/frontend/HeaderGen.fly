@@ -1299,8 +1299,9 @@ public class HeaderGen {
                         // overridden.
                         h = str.concat(h, "    ")
                         h = str.concat(h, HeaderGen.modifiersStr(meth.getModifiers()))
-                        // a destructor (`-Name`, fly-lang/fly#322) has no type either
-                        if isCtor == false && str.startsWith(meth.getName(), "-") == false {
+                        // a destructor (`delete()`, fly-lang/fly#322) has no type either
+                        bool isDtor = str.startsWith(meth.getName(), "-")
+                        if isCtor == false && isDtor == false {
                             string ret = HeaderGen.typeStr(meth.getReturnType())
                             if str.isEmpty(ret) {
                                 h = str.concat(h, "void ")
@@ -1309,7 +1310,11 @@ public class HeaderGen {
                                 h = str.concat(h, " ")
                             }
                         }
-                        h = str.concat(h, meth.getName())
+                        if isDtor {
+                            h = str.concat(h, "delete")
+                        } else {
+                            h = str.concat(h, meth.getName())
+                        }
                         h = str.concat(h, "(")
                         h = str.concat(h, HeaderGen.paramListStr(meth.getParams()))
                         // No `{}`: a header carries no bodies at all. The empty

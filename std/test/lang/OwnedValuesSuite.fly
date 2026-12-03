@@ -86,7 +86,7 @@ class OwnSizedBox {
     OwnCell[2] cells
     int[2][3] grid
 
-    -OwnSizedBox() {
+    delete() {
         OwnCell c0 = this.cells[0]
         OwnCell c1 = this.cells[1]
         delete c0

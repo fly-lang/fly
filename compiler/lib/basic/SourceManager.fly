@@ -48,8 +48,13 @@ public class SourceManager : Pooled {
         if this.linesBuilt {
             return
         }
-        this.lineStarts.add(0)
-        int i = 0
+        // line 1 starts after a byte order mark (Lexer skips it)
+        int first = 0
+        if hasByteOrderMark(this.buffer) {
+            first = 3
+        }
+        this.lineStarts.add(first)
+        int i = first
         while i < this.len {
             if this.byteAt(i) == 10 {
                 this.lineStarts.add(i + 1)
@@ -161,6 +166,17 @@ public class SourceManager : Pooled {
     public void free() {
         delete this.lineStarts
     }
+}
+
+// hasByteOrderMark — whether `s` opens with the UTF-8 byte order mark EF BB BF.
+public bool hasByteOrderMark(const string s) {
+    if str.len(s) < 3 {
+        return false
+    }
+    int b0 = str.byteAt(s, 0) & 255
+    int b1 = str.byteAt(s, 1) & 255
+    int b2 = str.byteAt(s, 2) & 255
+    return b0 == 239 && b1 == 187 && b2 == 191
 }
 
 // newSourceManager — convenience factory.

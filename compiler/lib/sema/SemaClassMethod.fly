@@ -52,8 +52,8 @@ public class SemaClassMethod : SemaFunctionBase {
     public bool isConstructor() {
         return this.ctorFlag
     }
-    // isDestructor — `-ClassName()` (fly-lang/fly#322): its name starts with the
-    // `-` no identifier can start with.
+    // isDestructor — `delete()` (fly-lang/fly#322): the parser names it `-<class>`,
+    // with the `-` no identifier can start with.
     public bool isDestructor() {
         return str.startsWith(this.getName(), "-")
     }

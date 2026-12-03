@@ -163,6 +163,15 @@ public class ResolverCall {
         // negated), "" otherwise: checkArgNarrowing needs it after every argument
         // is resolved, and the resolver tracks only the last literal
         List<string> argLits = new List<string>()
+        // an argument that reported an error has no type to match a function
+        // against, and a lookup that reported why it failed (a generic whose type
+        // cannot be inferred) has said it: neither is reported again as "no
+        // function matches"
+        DiagnosticsEngine ade = r.getReg().getDiags()
+        int argErrsBefore = 0
+        if ade != null {
+            argErrsBefore = ade.getNumErrors()
+        }
         int i = 0
         while i < astArgs.size() {
             ASTArg a = astArgs.get(i)
@@ -234,6 +243,10 @@ public class ResolverCall {
         }
 
         if sema == null {
+            bool alreadyDiagnosed = false
+            if ade != null {
+                alreadyDiagnosed = ade.getNumErrors() > argErrsBefore
+            }
             // Suppress a cascade error only when a VALUE receiver failed to resolve
             // AND it already reported its own diagnostic. A namespace-qualified call
             // (nsPath != null) has no value receiver — a missing function there IS a
@@ -269,7 +282,7 @@ public class ResolverCall {
                     parentFailed = r.reportPrivate(node.getLoc(), node.getName(), false, qns)
                 }
             }
-            if parentFailed == false {
+            if parentFailed == false && alreadyDiagnosed == false {
                 r.diagStr(node.getLoc(), DiagID.err_sema_function_not_found, node.getName())
             }
             r.setCurrentScope(savedScope)

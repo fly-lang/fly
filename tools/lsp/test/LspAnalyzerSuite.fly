@@ -800,14 +800,14 @@ suite LspAnalyzerSuite {
         }
         case "a destructor is a member of its class (fly-lang/fly#322)": {
             fs.dirCreateAll("lsp_suite_fx_dtor", 493)
-            string src = "class Res {\n\n    public Res() {\n    }\n\n    -Res() {\n    }\n}\n\n"
+            string src = "class Res {\n\n    public Res() {\n    }\n\n    delete() {\n    }\n}\n\n"
             src = str.concat(src, "void main() {\n    Res r = new Res()\n    delete r\n}\n")
             fs.writeStr("lsp_suite_fx_dtor/main.fly", src, 420)
             LspAnalyzer a = new LspAnalyzer()
             List<LspDiag> d = a.compileFile("lsp_suite_fx_dtor/main.fly")
             assert.assertEqI((int)d.size(), 0, 607)
             List<LspSym> syms = a.documentSymbols()
-            assert.assertTrue(symNamed(syms, "-Res", 6), 608)
+            assert.assertTrue(symNamed(syms, "delete", 6), 608)
             fs.dirDeleteAll("lsp_suite_fx_dtor")
             lsp.dropSyms(syms)
             lsp.dropDiags(d)
