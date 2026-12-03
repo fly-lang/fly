@@ -1,0 +1,30 @@
+import fly.os.env
+
+// Constant expressions at the edges of their types compile and keep their
+// value (fly-lang/fly#200): only a result that does not fit, a division by the
+// constant 0 or a shift count out of range is refused. A wrong value exits with
+// the number of its line.
+
+void check(const bool ok, const int line) {
+    if ok == false {
+        env.exit(line)
+    }
+}
+
+void main() {
+    int min = -2147483647 - 1
+    check(min == -2147483647 - 1, 16)
+    long wide = (long)2147483647 + 1
+    check(wide == 2147483648, 18)
+    int top = 1 << 31
+    check(top == min, 20)
+    int low = -8 >> 1
+    check(low == -4, 22)
+    uint all = 4294967295
+    check(all == 4294967295, 24)
+    pointer p = 0
+    pointer q = p - 1
+    check(q != 0, 27)
+    int x = 7
+    check(x / 7 == 1, 29)
+}

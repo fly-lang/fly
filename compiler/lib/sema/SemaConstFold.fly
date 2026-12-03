@@ -85,10 +85,29 @@ public class SemaConstFold : SemaVisitor {
 
     SemaConstValue result
     bool overflowed
+    bool runTimeShifts  // a shift as the program runs it (fly-lang/fly#200)
+    bool zeroDivisor    // the last overflow was a division by zero
+    bool badShift       // the last overflow was a shift count out of range
 
     public SemaConstFold() {
         this.result = null
         this.overflowed = false
+        this.runTimeShifts = false
+        this.zeroDivisor = false
+        this.badShift = false
+    }
+
+    // setRunTimeShifts — fold `<<` and `>>` as the program runs them: a count
+    // from 0 to the width of the type less one, the bits shifted out lost. Off,
+    // a shift that loses bits is out of range (a static initializer).
+    public void setRunTimeShifts(const bool on) {
+        this.runTimeShifts = on
+    }
+    public bool isZeroDivisor() {
+        return this.zeroDivisor
+    }
+    public bool isBadShift() {
+        return this.badShift
     }
 
     // fold — the value of `e`, or null when it is not a constant expression.
@@ -121,6 +140,8 @@ public class SemaConstFold : SemaVisitor {
     // outOfRange — no value, because a checked operation went out of range.
     public void outOfRange() {
         this.overflowed = true
+        this.zeroDivisor = false
+        this.badShift = false
         this.result = null
     }
 
@@ -338,6 +359,14 @@ public class SemaConstFold : SemaVisitor {
             this.checked(a | b, t)
         } elsif k == ASTBinaryKind.OP_BINARY_ARITH_XOR {
             this.checked(a ^ b, t)
+        } elsif this.runTimeShifts && k == ASTBinaryKind.OP_BINARY_ARITH_SHIFT_L {
+            if this.shiftCountOk(b, t) {
+                this.result = this.intValue(this.wrapTo(a << (int)b, t))
+            }
+        } elsif this.runTimeShifts && k == ASTBinaryKind.OP_BINARY_ARITH_SHIFT_R {
+            if this.shiftCountOk(b, t) {
+                this.result = this.intValue(a >> (int)b)
+            }
         } elsif k == ASTBinaryKind.OP_BINARY_ARITH_SHIFT_L {
             if b < 0 || b >= 63 {
                 this.outOfRange()
@@ -360,10 +389,26 @@ public class SemaConstFold : SemaVisitor {
         }
     }
 
+    // shiftCountOk — is `b` a shift count the program runs for integer type `t`
+    // (from 0 to its width less one); else out of range, as a bad shift.
+    public bool shiftCountOk(const long b, const SemaType t) {
+        int bits = t.getRank()
+        if bits % 2 == 1 {
+            bits = bits + 1
+        }
+        if b < 0 || b >= bits {
+            this.outOfRange()
+            this.badShift = true
+            return false
+        }
+        return true
+    }
+
     // divide — `/` or `%`, checked: a zero divisor and MIN / -1 are not values.
     public void divide(const long a, const long b, const SemaType t, const bool rem) {
         if b == 0 {
             this.outOfRange()
+            this.zeroDivisor = true
             return
         }
         long minL = math.wrapSubL(0, 1) << 63

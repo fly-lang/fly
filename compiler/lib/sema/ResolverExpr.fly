@@ -201,6 +201,7 @@ public class ResolverExpr {
                 }
             }
         }
+        checkConstArith(r, node, b, left, right)
         r.setCurrentExpr(b)
     }
 
@@ -219,6 +220,9 @@ public class ResolverExpr {
                         r.noteLiteral(u, r.getLitRaw(), true)
                     }
                 }
+            }
+            if uk == ASTUnaryKind.OP_UNARY_NEG {
+                checkConstNeg(r, node, u, inner)
             }
             // ++ / -- write their operand: not on a const variable.
             bool writes = uk == ASTUnaryKind.OP_UNARY_PRE_INCR || uk == ASTUnaryKind.OP_UNARY_POST_INCR
@@ -1120,6 +1124,127 @@ public void checkCondition(const Resolver r, const SourceLocation loc, const Sem
         return
     }
     r.diagStr(loc, DiagID.err_sema_condition_not_bool, t.getName())
+}
+
+// checkConstArith — an integer operator the program would stop on, known at
+// compile time (fly-lang/fly#200): an overflow between constants, a division
+// or remainder by the constant 0, a constant shift count out of range for the
+// type. Reported at the operator. An operand that overflowed has already been
+// reported where it is: its value is unknown and this check stops there.
+// Pointer arithmetic wraps (address arithmetic), as it does at run time.
+public void checkConstArith(const Resolver r, const ASTBinary node, const SemaBinary b, const SemaExpr left,
+        const SemaExpr right) {
+    if left == null || right == null {
+        return
+    }
+    SemaType t = b.getType()
+    if t == null {
+        return
+    }
+    if t.isInteger() == false {
+        return
+    }
+    ASTBinaryKind k = node.getBinaryKind()
+    string op = constOpSymbol(k)
+    if str.isEmpty(op) {
+        return
+    }
+    SemaConstFold f = new SemaConstFold()
+    f.setRunTimeShifts(true)
+    SemaConstValue rv = f.fold(right)
+    if rv == null {
+        delete f
+        return
+    }
+    if rv.getKind() != SemaConstKind.CONST_INT {
+        delete f
+        return
+    }
+    long count = rv.getInt()
+    if str.equals(op, "/") || str.equals(op, "%") {
+        if count == 0 {
+            r.diagStr(node.getOpLocation(), DiagID.err_sema_const_div_zero, op)
+            delete f
+            return
+        }
+    }
+    if str.equals(op, "<<") || str.equals(op, ">>") {
+        int bits = t.getRank()
+        if bits % 2 == 1 {
+            bits = bits + 1
+        }
+        if count < 0 || count >= bits {
+            r.diagStr2(node.getOpLocation(), DiagID.err_sema_const_shift, str.convertL(count), t.getName())
+        }
+        delete f
+        return
+    }
+    // a compound assignment computes from a variable: nothing more to know
+    if node.isCompoundAssign() || str.equals(t.getName(), "pointer") {
+        delete f
+        return
+    }
+    SemaConstValue lv = f.fold(left)
+    if lv == null {
+        delete f
+        return
+    }
+    SemaConstValue v = f.fold(b)
+    if v == null && f.isOverflowed() {
+        r.diagStr2(node.getOpLocation(), DiagID.err_sema_const_overflow, op, t.getName())
+    }
+    delete f
+}
+
+// checkConstNeg — `-x` over a constant whose negation does not fit its type
+// (`-(-2147483647 - 1)` in `int`), as the program would stop on it
+// (fly-lang/fly#200). A literal `-5` is its own value, never an overflow.
+public void checkConstNeg(const Resolver r, const ASTUnary node, const SemaUnary u, const SemaExpr inner) {
+    SemaType t = u.getType()
+    if t == null {
+        return
+    }
+    if t.isInteger() == false {
+        return
+    }
+    if str.equals(t.getName(), "pointer") {
+        return
+    }
+    SemaConstFold f = new SemaConstFold()
+    f.setRunTimeShifts(true)
+    if f.fold(inner) != null {
+        if f.fold(u) == null && f.isOverflowed() {
+            r.diagStr2(node.getLoc(), DiagID.err_sema_const_overflow, "-", t.getName())
+        }
+    }
+    delete f
+}
+
+// constOpSymbol — the operator `k` as the program's run-time checks name it, for
+// the integer operators checkConstArith looks at ("" for any other).
+public string constOpSymbol(const ASTBinaryKind k) {
+    if k == ASTBinaryKind.OP_BINARY_ARITH_ADD {
+        return "+"
+    }
+    if k == ASTBinaryKind.OP_BINARY_ARITH_SUB {
+        return "-"
+    }
+    if k == ASTBinaryKind.OP_BINARY_ARITH_MUL {
+        return "*"
+    }
+    if k == ASTBinaryKind.OP_BINARY_ARITH_DIV || k == ASTBinaryKind.OP_BINARY_ASSIGN_DIV {
+        return "/"
+    }
+    if k == ASTBinaryKind.OP_BINARY_ARITH_MOD || k == ASTBinaryKind.OP_BINARY_ASSIGN_MOD {
+        return "%"
+    }
+    if k == ASTBinaryKind.OP_BINARY_ARITH_SHIFT_L || k == ASTBinaryKind.OP_BINARY_ASSIGN_SHIFT_L {
+        return "<<"
+    }
+    if k == ASTBinaryKind.OP_BINARY_ARITH_SHIFT_R || k == ASTBinaryKind.OP_BINARY_ASSIGN_SHIFT_R {
+        return ">>"
+    }
+    return ""
 }
 
 // classMayAccess — may the code being resolved touch a PRIVATE member of

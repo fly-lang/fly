@@ -138,7 +138,10 @@ public enum DiagID {
     err_sema_private_other_file,
     err_sema_not_public_other_namespace,
     err_sema_private_several_files,
-    err_sema_void_type
+    err_sema_void_type,
+    err_sema_const_overflow,
+    err_sema_const_div_zero,
+    err_sema_const_shift
 }
 
 // getDiagClass — the class of a diagnostic id.
@@ -536,6 +539,15 @@ public string getDescription(const DiagID id) {
     }
     if id == DiagID.err_sema_void_type {
         return "'void' is not the type of a value: it is written only as the return type of a function or method"
+    }
+    if id == DiagID.err_sema_const_overflow {
+        return "integer overflow in '%0': the result of these constants does not fit '%1' (cast an operand to a wider type)"
+    }
+    if id == DiagID.err_sema_const_div_zero {
+        return "division by zero in '%0': the divisor is the constant 0"
+    }
+    if id == DiagID.err_sema_const_shift {
+        return "shift count %0 out of range for '%1': it must be at least 0 and less than the width of the type"
     }
     return "unknown diagnostic"
 }
