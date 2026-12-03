@@ -1,0 +1,12 @@
+void main() {
+    int n = 1
+    switch n {
+        case 1: {
+            break
+            n = 2
+        }
+        default: {
+            n = 3
+        }
+    }
+}

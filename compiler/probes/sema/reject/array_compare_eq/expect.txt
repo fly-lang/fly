@@ -1,0 +1,1 @@
+operands of type 'array' and 'array'

@@ -1305,6 +1305,17 @@ public class LLVM {
         delete lib
     }
 
+    public void buildFRem(const pointer b, const pointer lhs, const pointer rhs, const string name, pointer v) {
+        Ptr3StrArgs a = new Ptr3StrArgs()
+        a.a = b
+        a.b = lhs
+        a.c = rhs
+        a.s = name
+        CLang lib = new CLang("libLLVM-20.so")
+        lib.call("LLVMBuildFRem", a, v)
+        delete lib
+    }
+
     public void buildNeg(const pointer b, const pointer v, const string name, pointer result) {
         Ptr2StrArgs a = new Ptr2StrArgs()
         a.a = b

@@ -24,27 +24,36 @@ public class ResolverStmt {
         // Does control certainly leave the function inside this block? One exiting
         // statement is enough — whatever follows it is unreachable.
         bool anyExit = false
-        bool afterReturn = false
+        bool afterJump = false
+        bool jumps = false
         int i = 0
         while i < content.size() {
             ASTStmt s = content.get(i)
-            // A statement that follows a `return` in the same block can never
-            // run. It used to be lowered anyway, into a basic block with no
-            // terminator, and the build died in the LLVM verifier with no source
-            // location. Reported once per block, at the first dead statement.
-            // Only `return` is treated this way: a `fail` is routinely followed
-            // by the `return` that satisfies the every-path rule.
-            if afterReturn {
+            // A statement that follows a jump in the same block can never run: a
+            // `return`, a `break`, a `continue`, or a nested `{ }` block that
+            // jumps (fly-lang/fly#337). It used to be lowered anyway, into a
+            // basic block with no terminator, and the build died in the LLVM
+            // verifier with no source location. Reported once per block, at the
+            // first dead statement. A `fail` is not a jump here: it is routinely
+            // followed by the `return` that satisfies the every-path rule.
+            if afterJump {
                 r.diag(s.getLoc(), DiagID.err_sema_unreachable_code)
-                afterReturn = false
+                afterJump = false
             }
-            if s.getStmtKind() == ASTStmtKind.STMT_RETURN {
-                afterReturn = true
+            ASTStmtKind sk = s.getStmtKind()
+            if sk == ASTStmtKind.STMT_RETURN || sk == ASTStmtKind.STMT_BREAK || sk == ASTStmtKind.STMT_CONTINUE {
+                afterJump = true
+                jumps = true
             }
             r.setStmtExits(false)
             s.accept(r)
             if r.getStmtExits() {
                 anyExit = true
+            }
+            // a nested block left its own verdict on the way out
+            if sk == ASTStmtKind.STMT_BLOCK && r.getBlockJumps() {
+                afterJump = true
+                jumps = true
             }
             // A bare nested `{ }` block (scoping block, braced switch-case body)
             // resolves into r.lastBlock but attaches itself NOWHERE — every other
@@ -63,6 +72,7 @@ public class ResolverStmt {
         ResolverStmt.warnUnused(r)
         r.exitScope()
         r.setStmtExits(anyExit)
+        r.setBlockJumps(jumps)
     }
 
     // warnUnused — at the end of a block, the locals it declared that no name ever

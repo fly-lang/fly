@@ -85,6 +85,7 @@ public class ResolverExpr {
         SemaBinary b = SemaBuilder.CreateBinary(node, left, right)
         if node.isCompare() && left != null && right != null {
             checkSignCompare(r, node.getOpLocation(), left.getType(), right.getType(), lLit, lNeg, rLit, rNeg)
+            checkArrayCompare(r, node.getOpLocation(), left.getType(), right.getType())
         }
         // Numeric promotion: an arithmetic op over two numbers yields the wider type
         // (Stage 7). Comparisons/logic (bool) and assignments (assignee type) keep the
@@ -169,11 +170,14 @@ public class ResolverExpr {
                         }
                     }
                     ResolverExpr.noteParamWrite(r, l)
+                    string na = notAssignable(left)
                     // A `const` local, parameter or field is read-only (a field
                     // outside the one write constFieldLocked allows). Only the
                     // variable ITSELF is protected: `p.x = 1` through a const `p`
                     // writes a field of the object, which const does not cover.
-                    if writesConst(r, l, left) {
+                    if str.isEmpty(na) == false {
+                        r.diagStr(node.getOpLocation(), DiagID.err_sema_not_assignable, na)
+                    } elsif writesConst(r, l, left) {
                         string cn = "?"
                         ASTIdentifier cid = l.asIdentifier()
                         if cid != null {
@@ -211,6 +215,12 @@ public class ResolverExpr {
         SemaExpr inner = r.getCurrentExpr()
         SemaUnary u = SemaBuilder.CreateUnary(node, inner)
         ASTUnaryKind uk = node.getOpKind()
+        // `!x` is a truth value whatever x is: `!n` on a number is `n == 0`
+        // (fly-lang/fly#199). It used to keep the operand's type, so `!n` on an
+        // int was an int and codegen built an xor of i1 with i32 (fly-lang/fly#337).
+        if uk == ASTUnaryKind.OP_UNARY_NOT_LOG && inner != null {
+            u.setType(SemaBuiltin.getBoolType())
+        }
         if inner != null {
             // `-5` is still a constant for the narrowing check: re-record the
             // literal under the unary that negates it.
@@ -234,7 +244,10 @@ public class ResolverExpr {
             }
             if writes {
                 ResolverExpr.noteParamWrite(r, e)
-                if writesConst(r, e, inner) {
+                string na = notAssignable(inner)
+                if str.isEmpty(na) == false {
+                    r.diagStr(node.getLoc(), DiagID.err_sema_not_assignable, na)
+                } elsif writesConst(r, e, inner) {
                     string un = "?"
                     ASTIdentifier uid = e.asIdentifier()
                     if uid != null {
@@ -597,6 +610,32 @@ public class ResolverExpr {
             return true
         }
         return classMayAccess(r, attr.getClass()) == false
+    }
+
+    // notAssignable — why `target` cannot be written by `=`, a compound `+=` or
+    // `++`/`--`, or "" when it can: only a variable, a field or an array element
+    // has a place to store into. Codegen used to store through the VALUE of
+    // anything else (`3++`, `f() = 2`, `E.A = E.A`) and the build died in the LLVM
+    // verifier; `this = other` and `null = null` were accepted silently
+    // (fly-lang/fly#337).
+    public static string notAssignable(const SemaExpr target) {
+        SemaKind k = target.getKind()
+        if k == SemaKind.LOCAL_VAR || k == SemaKind.PARAM_VAR || k == SemaKind.ATTRIBUTE {
+            return ""
+        }
+        if k == SemaKind.MEMBER || k == SemaKind.ARRAY_ACCESS || k == SemaKind.ERROR_VAR {
+            return ""
+        }
+        if k == SemaKind.INSTANCE_VAR {
+            return "'this'"
+        }
+        if k == SemaKind.CALL {
+            return "the result of a call"
+        }
+        if k == SemaKind.VALUE || k == SemaKind.ENUM_ENTRY || k == SemaKind.ENUM_LIST {
+            return "a constant"
+        }
+        return "the result of an expression"
     }
 
     // writesConst — does writing `left` (resolved from `ast`) assign a const?
@@ -1398,6 +1437,19 @@ public bool isPlainUnsignedInt(const SemaType t) {
         return false
     }
     return str.equals(t.getName(), "pointer") == false
+}
+
+// checkArrayCompare — an array is not compared with `==`, `!=`, `<` and the
+// others: there is no defined meaning (same buffer? same elements?), and codegen
+// built an integer compare over two array values, which died in the LLVM verifier
+// (fly-lang/fly#337). Compare the elements in a loop instead.
+public void checkArrayCompare(const Resolver r, const SourceLocation loc, const SemaType lt, const SemaType rt) {
+    if lt == null || rt == null {
+        return
+    }
+    if lt.isArray() || rt.isArray() {
+        r.diagStr2(loc, DiagID.err_sema_types_operation, lt.getName(), rt.getName())
+    }
 }
 
 // checkSignCompare — a comparison of a signed with an unsigned integer is done

@@ -54,6 +54,10 @@ public class Resolver : ASTVisitor {
     // it can be left after all.
     bool stmtExits
     bool sawBreak
+    // Set by every block on its way out: some statement of its own jumps away
+    // (`return`, `break`, `continue`, or a nested block that does), so what
+    // follows the block in its parent can never run.
+    bool blockJumps
     SemaNameSpace currentNameSpace
 
     // result of the most recent expression / type / var resolution (typed per
@@ -145,6 +149,7 @@ public class Resolver : ASTVisitor {
         this.nrvoName = ""
         this.stmtExits = false
         this.sawBreak = false
+        this.blockJumps = false
         this.forInCounter = 0
         this.currentExpectedType = null
         this.litExpr = null
@@ -355,6 +360,12 @@ public class Resolver : ASTVisitor {
     }
     public void setStmtExits(const bool v) {
         this.stmtExits = v
+    }
+    public bool getBlockJumps() {
+        return this.blockJumps
+    }
+    public void setBlockJumps(const bool v) {
+        this.blockJumps = v
     }
     public bool getSawBreak() {
         return this.sawBreak

@@ -129,6 +129,16 @@ public class ResolverDecl {
         // explicit params
         List<ASTParam> params = node.getParams()
         int i = 0
+        // `main` takes none: the wrapper that calls it passes only the error
+        // pointer, and the build died in the LLVM verifier on the argument count
+        // (fly-lang/fly#337). Diagnose, and resolve none of them, so that a
+        // caller that keeps going after an error (cgIR in the test suites) sees
+        // the signature the wrapper expects.
+        if str.equals(node.getName(), "main") && params.size() > 0 {
+            ASTParam p0 = params.get(0)
+            r.diag(p0.getLoc(), DiagID.err_sema_main_params)
+            i = (int)params.size()
+        }
         while i < params.size() {
             ASTParam p = params.get(i)
             p.accept(r)

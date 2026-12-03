@@ -793,7 +793,11 @@ public class CodeGenExprOps {
                 llvm.buildSDiv(b, l, r, "div", v)
             }
         } elsif k == ASTBinaryKind.OP_BINARY_ARITH_MOD {
-            if uns {
+            // a float remainder has the sign of the dividend, like fmod
+            // (fly-lang/fly#337: srem on doubles died in the LLVM verifier)
+            if isF {
+                llvm.buildFRem(b, l, r, "rem", v)
+            } elsif uns {
                 llvm.buildURem(b, l, r, "rem", v)
             } else {
                 llvm.buildSRem(b, l, r, "rem", v)

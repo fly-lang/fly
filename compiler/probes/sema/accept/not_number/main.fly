@@ -1,0 +1,34 @@
+import fly.os.env
+
+// `!x` is a bool whatever x is: on a number it is `x == 0` (fly-lang/fly#199).
+// It kept the operand's type, and the build died in the LLVM verifier
+// (fly-lang/fly#337). Exits with the number of the check that failed.
+
+void check(const bool ok, const int code) {
+    if ok == false {
+        env.exit(code)
+    }
+}
+
+bool none(const int n) {
+    return !n
+}
+
+void main() {
+    int n = 0
+    bool b = !n
+    check(b, 1)
+    int m = 3
+    check(!m == false, 2)
+    check(!!m, 3)
+    long z = 0
+    int hit = 0
+    if !z {
+        hit = 1
+    }
+    check(hit == 1, 4)
+    check(none(0), 5)
+    check(none(7) == false, 6)
+    pointer p = 0
+    check(!p, 7)
+}

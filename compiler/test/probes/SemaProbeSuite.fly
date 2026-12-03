@@ -24,10 +24,13 @@ import fly.data.List
 //   warn/<name>/main.fly      must compile with the warnings its expect.txt
 //                             lists; a line starting with `!` must not appear.
 //
-// A reject probe fails three ways, told apart on purpose:
-//   ACCEPTED   the compiler took the program - the check is gone;
-//   INTERNAL   it died in the backend verifier instead of diagnosing;
-//   WRONG MSG  it was rejected, but not for the reason the probe is about.
+// A reject probe fails four ways, told apart on purpose:
+//   ACCEPTED     the compiler took the program - the check is gone;
+//   INTERNAL     it died in the backend verifier instead of diagnosing;
+//   NO POSITION  it was rejected, but no diagnostic names a place in a source
+//                file (`file.fly:line:col: error`) - the error a user cannot
+//                find (fly-lang/fly#337);
+//   WRONG MSG    it was rejected, but not for the reason the probe is about.
 //
 // The seed's verdicts: the same reject probes judged by the seed
 // (.fly/bootstrap/stage0), with the std headers of stage 1. The seed compiles
@@ -37,6 +40,25 @@ import fly.data.List
 // the seed hangs or crashes on carries a seed-skip.txt saying why, and is not
 // given to it: no run of a process here has a time limit.
 // ─────────────────────────────────────────────────────────────────────────────
+
+// hasPositionedError — some line of the compiler's output is an error at a
+// place in a source file: `<file>.fly:<line>:<col>: error` (a header included).
+bool hasPositionedError(const string text) {
+    List<string> lines = str.split(text, "\n")
+    bool found = false
+    int i = 0
+    while i < lines.size() && found == false {
+        string line = lines.get(i)
+        int at = str.indexOf(line, ": error")
+        if at > 0 {
+            string head = str.substring(line, 0, at)
+            found = str.contains(head, ".fly:") || str.contains(head, ".fly.h:")
+        }
+        i = i + 1
+    }
+    delete lines
+    return found
+}
 
 // rejectProbes — every reject probe refused, with its diagnostic. Returns the
 // probes that failed ("" when none).
@@ -90,6 +112,10 @@ string rejectProbes() {
             failed = addFail(failed, what)
         } elsif code == 0 {
             bad(what, str.concat("ACCEPTED (expected: ", str.concat(expect, ")")))
+            failed = addFail(failed, what)
+        } elsif hasPositionedError(text) == false {
+            bad(what, "NO POSITION: no error names a place in a source file")
+            show(text, 3)
             failed = addFail(failed, what)
         } elsif str.isEmpty(why) == false {
             bad(what, why)
