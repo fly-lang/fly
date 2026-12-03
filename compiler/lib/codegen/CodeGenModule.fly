@@ -3,6 +3,7 @@ namespace fly.compiler.codegen
 import fly.compiler.sema.*
 import fly.compiler.target.*
 import fly.compiler.basic.CodeGenOptions
+import fly.compiler.codegen.CodeGenOwn
 import fly.compiler.codegen.CodeGenLLVM
 import fly.compiler.codegen.CodeGenDebug
 import fly.compiler.codegen.CodeGenType
@@ -2071,8 +2072,9 @@ public class CodeGenModule {
     // destroyFn — `void @__fly_destroy.<ns>.<Class>(ptr err, ptr obj, i32 mode)`, the
     // release entry of the class's vtable (slot -1, see CodeGenClass.buildVTable):
     // what an object of exactly this class does before its memory goes — the free()
-    // the class resolves (CodeGenStmt.emitDestroy); nothing releases its fields
-    // (fly-lang/fly#321). It never frees `obj` itself: the caller does.
+    // the class resolves (CodeGenStmt.emitDestroy), then the values its fields own
+    // (CodeGenOwn.releaseFields, fly-lang/fly#324); the objects its fields refer
+    // to stay (fly-lang/fly#321). It never frees `obj` itself: the caller does.
     // `mode` is 0 (normal release); fly-lang/fly#235 adds the end-of-main teardown.
     // Built with the vtable, so `delete` through a base or interface type reaches
     // the free() of the dynamic class.
@@ -2122,6 +2124,9 @@ public class CodeGenModule {
         llvm.buildRetVoid(this.builder, rv0)
         llvm.positionBuilderAtEnd(this.builder, relBB)
         CodeGenStmt.emitDestroy(dcg, cls, objP, modeP)
+        // then the values the object owns: its strings, its arrays, the members
+        // of its structs — never the objects its fields refer to (fly-lang/fly#324)
+        CodeGenOwn.releaseFields(dcg, cls, objP)
         // the object's method table becomes the class's dead one: a call through a
         // reference left to it stops with a message (fly-lang/fly#314)
         if cls.getClassKind() == SemaClassKind.CLASS {

@@ -202,6 +202,12 @@ public class CodeGenCall {
                         pointer target
                         if oc.getClassKind() == SemaClassKind.STRUCT {
                             llvm.buildAlloca(b, sty, "outobj", target)
+                            // zeroed: the callee's return local lives here (NRVO)
+                            // and an assignment to it releases what it held
+                            // (fly-lang/fly#324)
+                            pointer zeroObj
+                            llvm.constNull(sty, zeroObj)
+                            llvm.buildStore(b, zeroObj, target)
                         } else {
                             // the callee stores its object's pointer here
                             llvm.constPointerNull(cge.ptrType(), target)

@@ -2,13 +2,13 @@ namespace fly.compiler.codegen
 
 import fly.compiler.sema.*
 import fly.compiler.ast.*
+import fly.compiler.codegen.CodeGenOwn
 import fly.compiler.codegen.CodeGenModule
 import fly.compiler.codegen.CodeGenExpr
 import fly.compiler.codegen.CodeGenBridge
 import fly.compiler.codegen.CodeGenLLVM
 import fly.compiler.codegen.CodeGenDebug
 import fly.compiler.codegen.CodeGenType
-import fly.compiler.codegen.CodeGenIntrinsics
 import fly.compiler.codegen.CodeGenTrace
 import fly.compiler.codegen.CodeGenError
 import llvm.api.*
@@ -1697,7 +1697,7 @@ public class CodeGenClass {
         cge.setHandleSafe(savedSafe)
         cge.setHandleDepth(savedDepth)
         if failBB != 0 {
-            emitFailedNew(cge, obj, false, failBB)
+            emitFailedNew(cge, cls, obj, false, failBB)
         }
         return obj
     }
@@ -1882,7 +1882,7 @@ public class CodeGenClass {
         cge.setHandleSafe(savedSafe)
         cge.setHandleDepth(savedDepth)
         if failBB != 0 {
-            emitFailedNew(cge, obj, isStruct, failBB)
+            emitFailedNew(cge, cls, obj, isStruct, failBB)
         }
         // `new CLang("libm.so")` → register the -lm linker flag (bridge)
         if CodeGenBridge.isCLangClass(cls) {
@@ -1895,12 +1895,14 @@ public class CodeGenClass {
     // `new` jumps (genNew): the memory of the half-built `obj` goes back to the
     // object heap (a struct on the stack has none to give back), then the failure
     // goes on where the check would have sent it. The class's free() does NOT
-    // run: the object was never built. Nothing releases its fields: a constructor
-    // that fails after it set one deletes it itself (fly-lang/fly#321).
+    // run: the object was never built. The values its fields own go with it (its
+    // strings, arrays, struct members: fly-lang/fly#324); an object a field refers
+    // to does not: a constructor that fails after it set one deletes it itself
+    // (fly-lang/fly#321).
     // An object that travels in the error (a method the constructor called
     // did `fail c, this`) belongs to the error: its `handle` deletes it.
-    public static void emitFailedNew(const CodeGenExpr cge, const pointer obj, const bool onStack,
-            const pointer failBB) {
+    public static void emitFailedNew(const CodeGenExpr cge, const SemaClassType cls, const pointer obj,
+            const bool onStack, const pointer failBB) {
         CodeGenModule cgm = cge.getCgm()
         LLVM llvm = cge.getLLVM()
         pointer b = cge.getBuilder()
@@ -1921,6 +1923,9 @@ public class CodeGenClass {
         llvm.buildCondBr(b, notInError, relBB, exitBB, cbr)
 
         cge.position(relBB)
+        // the values its fields took before the failure (fly-lang/fly#324): the
+        // object was zeroed, so a field not set yet holds nothing to release
+        CodeGenOwn.releaseFields(cge, cls, obj)
         if onStack == false {
             cgm.objFree(obj)
         }
@@ -2254,11 +2259,13 @@ public class CodeGenClass {
                     llvm.sizeOf(fsty, szV)
                     pointer mcv
                     llvm.buildMemCpy(b, fp, v, szV, mcv)
+                    // the member owns its strings and arrays (fly-lang/fly#324)
+                    if CodeGenOwn.ownedStructTemp(fe) == false {
+                        CodeGenOwn.deepen(cge, ac, fp)
+                    }
                 } else {
                     v = cge.coerce(v, fe.getType(), at)
-                    if fe.isOwnedStrTemp() == false {
-                        v = CodeGenIntrinsics.cloneIfString(cge, v, at)
-                    }
+                    v = CodeGenOwn.ownValue(cge, v, fe, at)
                     llvm.buildStore(b, v, fp)
                 }
             }

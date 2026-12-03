@@ -23,6 +23,11 @@ public class SemaMember : SemaExpr {
         this.memberAst = memberAst
         this.ref = ref
         this.staticAttr = null
+        if ref != null {
+            if ref.isStaticStorage() {
+                this.setStaticStorage(true)
+            }
+        }
         if parent != null {
             this.setParent(parent)
         }
@@ -39,6 +44,9 @@ public class SemaMember : SemaExpr {
     }
     public void setStaticAttr(const SemaClassAttribute a) {
         this.staticAttr = a
+        if a != null {
+            this.setStaticStorage(true)
+        }
     }
     public void accept(const SemaVisitor v) {
         v.visit(this)

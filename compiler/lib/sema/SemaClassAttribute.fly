@@ -56,6 +56,7 @@ public class SemaClassAttribute : SemaVar {
     }
     public void setStatic(const bool staticFlag) {
         this.staticFlag = staticFlag
+        this.setStaticStorage(staticFlag)
     }
     public SemaClassType getInherited() {
         return this.inherited

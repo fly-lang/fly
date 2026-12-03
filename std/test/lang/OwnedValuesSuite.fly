@@ -1,0 +1,190 @@
+import fly.assert
+
+// ─────────────────────────────────────────────────────────────────────────────
+// OwnedValuesSuite — a container owns its values (fly-lang/fly#324).
+//
+// A field, an element and a struct member own their string, their array
+// reference and their struct members, as a local does: a store gives the slot
+// a value of its own (a string copied, an array retained, a struct copied
+// member by member), an assignment releases what the slot held, and the
+// container releases what it holds when it goes (`delete`, the last reference
+// to an array, the end of a struct local's scope). An object a field refers to
+// is never released with it: that takes its own `delete`.
+//
+// These cases check the values: every copy is independent, and nothing a
+// container released is read again. The memory itself is guarded by the probes
+// under ci/leak_probes.
+//
+// Assert codes: 1xx fields, 2xx elements, 3xx struct members, 4xx arrays
+// shared between owners, 5xx objects in fields.
+// ─────────────────────────────────────────────────────────────────────────────
+
+struct OwnTag {
+    string name
+    int[] codes
+}
+
+class OwnBox {
+    string name
+    int[] xs
+    OwnTag tag
+    OwnBox other
+
+    void rename(const string n) {
+        name = n
+    }
+}
+
+OwnTag makeOwnTag(const string s) {
+    OwnTag t = new OwnTag()
+    t.name = s + "!"
+    t.codes = {1, 2, 3}
+    return t
+}
+
+suite OwnedValuesSuite {
+
+    void fieldTest() {
+        case "a string field keeps its own copy of a local": {
+            string s = "alpha"
+            OwnBox b = new OwnBox()
+            b.name = s
+            s = "beta"
+            assert.assertStr(b.name, "alpha", 101)
+            delete b
+        }
+        case "reassigning a field, from inside and outside a method": {
+            OwnBox b = new OwnBox()
+            b.name = "one" + "1"
+            b.rename("two")
+            assert.assertStr(b.name, "two", 102)
+            b.name = b.name
+            assert.assertStr(b.name, "two", 103)
+            b.name = b.name + "2"
+            assert.assertStr(b.name, "two2", 104)
+            delete b
+        }
+        case "a field read into a local outlives the object": {
+            OwnBox b = new OwnBox()
+            b.name = "kept" + "!"
+            string copy = b.name
+            delete b
+            assert.assertStr(copy, "kept!", 105)
+        }
+    }
+
+    void elementTest() {
+        case "an element keeps its own copy": {
+            string s = "gamma"
+            string[2] xs
+            xs[0] = s
+            s = "delta"
+            assert.assertStr(xs[0], "gamma", 201)
+        }
+        case "an element assigned to itself and to another": {
+            string[3] xs
+            xs[0] = "a" + "b"
+            xs[0] = xs[0]
+            xs[1] = xs[0]
+            xs[0] = "c"
+            assert.assertStr(xs[1], "ab", 202)
+            assert.assertStr(xs[0], "c", 203)
+        }
+        case "a literal copies the strings it is given": {
+            string s = "epsilon"
+            string[] xs = {s, "lit", s + "2"}
+            s = "zeta"
+            assert.assertStr(xs[0], "epsilon", 204)
+            assert.assertStr(xs[2], "epsilon2", 205)
+            string[] ys = xs
+            ys[1] = "changed"
+            assert.assertStr(xs[1], "changed", 206)
+        }
+        case "a nested array read into a local outlives its row": {
+            int[][] m = {{1, 2}, {3, 4}}
+            int[] row = m[1]
+            m[1] = {9}
+            assert.assertEqI(row[0], 3, 207)
+            assert.assertEqI(m[1][0], 9, 208)
+        }
+    }
+
+    void structTest() {
+        case "a struct copy is independent of its source": {
+            OwnTag a = makeOwnTag("t")
+            OwnTag b = a
+            b.name = "other"
+            b.codes = {7}
+            assert.assertStr(a.name, "t!", 301)
+            assert.assertEqI(a.codes[0], 1, 302)
+            assert.assertStr(b.name, "other", 303)
+        }
+        case "a struct assigned to itself keeps its members": {
+            OwnTag a = makeOwnTag("self")
+            a = a
+            assert.assertStr(a.name, "self!", 304)
+            assert.assertEqI(a.codes[2], 3, 305)
+        }
+        case "a struct field of an object, replaced and deleted": {
+            OwnTag a = makeOwnTag("f")
+            OwnBox b = new OwnBox()
+            b.tag = a
+            a.name = "changed"
+            assert.assertStr(b.tag.name, "f!", 306)
+            b.tag = makeOwnTag("g")
+            assert.assertStr(b.tag.name, "g!", 307)
+            delete b
+            assert.assertStr(a.name, "changed", 308)
+        }
+        case "struct elements copy and keep their members": {
+            OwnTag a = makeOwnTag("e")
+            OwnTag[2] ts
+            ts[0] = a
+            ts[1] = ts[0]
+            ts[0].name = "x"
+            assert.assertStr(ts[1].name, "e!", 309)
+            assert.assertStr(a.name, "e!", 310)
+            OwnTag[] lit = {a, makeOwnTag("l")}
+            a.name = "y"
+            assert.assertStr(lit[0].name, "e!", 311)
+            assert.assertStr(lit[1].name, "l!", 312)
+        }
+        case "a struct in a loop gets a fresh copy each time": {
+            string all = ""
+            int i = 0
+            while i < 3 {
+                OwnTag t = makeOwnTag("n")
+                t.name = t.name + "x"
+                all = all + t.name
+                i = i + 1
+            }
+            assert.assertStr(all, "n!xn!xn!x", 313)
+        }
+    }
+
+    void sharedTest() {
+        case "an array shared by two objects outlives the first delete": {
+            int[] xs = {5, 6}
+            OwnBox a = new OwnBox()
+            OwnBox b = new OwnBox()
+            a.xs = xs
+            b.xs = xs
+            delete a
+            assert.assertEqI(b.xs[1], 6, 401)
+            delete b
+            assert.assertEqI(xs[0], 5, 402)
+        }
+    }
+
+    void objectTest() {
+        case "delete does not release the object a field refers to": {
+            OwnBox a = new OwnBox()
+            OwnBox b = new OwnBox()
+            b.name = "b" + "!"
+            a.other = b
+            delete a
+            assert.assertStr(b.name, "b!", 501)
+            delete b
+        }
+    }
+}

@@ -2931,6 +2931,7 @@ public class LspAnalyzer {
             return loc
         }
         if t.kind == 3 {
+            delete loc
             return this.declLocationOf(t)
         }
         if t.kind != 2 {

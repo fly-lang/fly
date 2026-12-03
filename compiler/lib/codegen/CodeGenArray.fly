@@ -1,6 +1,7 @@
 namespace fly.compiler.codegen
 
 import fly.compiler.sema.*
+import fly.compiler.codegen.CodeGenOwn
 import fly.compiler.codegen.CodeGenExpr
 import fly.compiler.codegen.CodeGenModule
 import fly.compiler.codegen.CodeGenLLVM
@@ -60,7 +61,7 @@ public class CodeGenArray {
             int i = 0
             while i < n {
                 SemaExpr el = vals.get(i)
-                pointer ev = cge.gen(el)
+                pointer ev = CodeGenArray.elementArrayValue(cge, el, cge.gen(el))
                 ev = cge.coerce(ev, el.getType(), at.getElementType())
                 pointer idxC
                 llvm.constInt(i64t, (long)i, false, idxC)
@@ -68,7 +69,17 @@ public class CodeGenArray {
                 idxs.add(idxC)
                 pointer elemPtr
                 cg.buildGEP2N(b, elemLL, dataPtr, idxs, "arrelem", elemPtr)
-                CodeGenArray.storeElement(cge, elemPtr, ev, at.getElementType())
+                // each element owns its value, as an assigned one does
+                // (fly-lang/fly#324): `{"a", name}` copies both strings
+                SemaType elT = at.getElementType()
+                ev = CodeGenOwn.ownValue(cge, ev, el, elT)
+                CodeGenArray.storeElement(cge, elemPtr, ev, elT)
+                SemaClassType elS = CodeGenOwn.structOf(elT)
+                if elS != null {
+                    if CodeGenOwn.ownedStructTemp(el) == false {
+                        CodeGenOwn.deepen(cge, elS, elemPtr)
+                    }
+                }
                 i = i + 1
                 delete idxs
             }
@@ -771,12 +782,8 @@ public class CodeGenArray {
 
         cge.position(freeBB)
         SemaType elemT = at.getElementType()
-        SemaArrayType innerT = null
-        if elemT != null {
-            innerT = elemT.asArray()
-        }
-        if innerT != null {
-            CodeGenArray.releaseElements(cge, slot, dataPtr, innerT)
+        if CodeGenOwn.owns(elemT) {
+            CodeGenArray.releaseElements(cge, slot, dataPtr, elemT)
         }
         cgm.freeHandle(hdr)
         cge.br(doneBB)
@@ -784,12 +791,13 @@ public class CodeGenArray {
         cge.position(doneBB)
     }
 
-    // releaseElements — release every element of a NESTED array before its own
-    // buffer goes back. Each element is an inline %array, so its address is the
-    // slot emitRelease already knows how to take, and the recursion needs no
+    // releaseElements — release the value every element owns before the buffer
+    // goes back (CodeGenOwn.releaseAt): a nested array's reference, a string's
+    // buffer (fly-lang/fly#324), a struct's members. Each element is inline, so
+    // its address is the slot releaseAt takes, and the recursion needs no
     // special case.
     public static void releaseElements(const CodeGenExpr cge, const pointer slot, const pointer dataPtr,
-            const SemaArrayType innerT) {
+            const SemaType elemT) {
         LLVM llvm = cge.getLLVM()
         pointer b = cge.getBuilder()
         CodeGenModule cgm = cge.getCgm()
@@ -830,8 +838,8 @@ public class CodeGenArray {
         List<pointer> gi = new List<pointer>()
         gi.add(iBody)
         pointer elemSlot
-        cg.buildGEP2N(b, arrTy, dataPtr, gi, "arel.elem", elemSlot)
-        CodeGenArray.emitRelease(cge, elemSlot, innerT)
+        cg.buildGEP2N(b, CodeGenArray.elementLlvmType(cge, elemT), dataPtr, gi, "arel.elem", elemSlot)
+        CodeGenOwn.releaseAt(cge, elemSlot, elemT)
         pointer one
         llvm.constInt(i64t, 1, false, one)
         pointer iNext
@@ -841,6 +849,29 @@ public class CodeGenArray {
 
         cge.position(endBB)
         delete gi
+    }
+
+    // elementArrayValue — the %array VALUE of `e` gen'd as `v`. An element that
+    // is itself an array is represented by its ADDRESS (arrayAccess); where its
+    // value is stored (a declaration, an assignment, a literal), it is loaded
+    // first. Every other value as it is.
+    public static pointer elementArrayValue(const CodeGenExpr cge, const SemaExpr e, const pointer v) {
+        if e == null {
+            return v
+        }
+        if e.getKind() != SemaKind.ARRAY_ACCESS {
+            return v
+        }
+        SemaType t = e.getType()
+        if t == null {
+            return v
+        }
+        if t.isArray() == false {
+            return v
+        }
+        pointer lv
+        cge.getLLVM().buildLoad2(cge.getBuilder(), cge.getCgm().getArrayTy(), v, "arr.elv", lv)
+        return lv
     }
 
     // retainValueIfLValue — take a reference when an array value comes from an
@@ -867,7 +898,7 @@ public class CodeGenArray {
         }
         bool isLv = rhs.isVarExpr()
         if isLv == false {
-            if rhs.getKind() == SemaKind.MEMBER {
+            if rhs.getKind() == SemaKind.MEMBER || rhs.getKind() == SemaKind.ARRAY_ACCESS {
                 isLv = true
             }
         }

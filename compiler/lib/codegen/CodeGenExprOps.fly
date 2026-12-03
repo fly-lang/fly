@@ -5,6 +5,10 @@ import fly.compiler.ast.*
 import fly.compiler.codegen.CodeGenExpr
 import fly.compiler.codegen.CodeGenIntrinsics
 import fly.compiler.codegen.CodeGenError
+import fly.compiler.codegen.CodeGenOwn
+import fly.compiler.codegen.CodeGenArray
+import fly.compiler.codegen.CodeGenClass
+import fly.compiler.codegen.CodeGenModule
 import llvm.api.*
 import fly.data.List
 import fly.str
@@ -25,18 +29,24 @@ public class CodeGenExprOps {
     public static void assign(const CodeGenExpr cge, const SemaBinary node) {
         SemaExpr left = node.getLeft()
         SemaExpr right = node.getRight()
-        pointer rhs = cge.gen(right)
+        pointer rhs = CodeGenArray.elementArrayValue(cge, right, cge.gen(right))
         rhs = cge.coerce(rhs, right.getType(), left.getType())
-        // An ARRAY ELEMENT destination is settled HERE, ahead of clone-on-store.
-        // An element is a BORROW: the array owns its buffer and nothing else, and
-        // its release never walks the elements. Cloning a string into a slot would
-        // therefore hand the array a buffer nobody ever frees — so the value is
-        // stored as it comes. genAddr runs the bounds check and yields the element
-        // address, so a write is range-checked exactly like a read. A struct
-        // element is inline, so its fields are copied (CodeGenArray.storeElement).
+        // A STRUCT destination (a local, a parameter, a field, an element) gets a
+        // copy of its own, member by member, in the storage it already has; what
+        // it held is released first (fly-lang/fly#324).
+        if CodeGenOwn.structOf(left.getType()) != null {
+            if CodeGenExprOps.assignStruct(cge, left, right, rhs) {
+                node.setLlvmValue(rhs)
+                return
+            }
+        }
+        // An ARRAY ELEMENT owns its value like a local (fly-lang/fly#324): a
+        // string cloned, an array retained, and what the element held released.
+        // genAddr runs the bounds check and yields the element address, so a
+        // write is range-checked exactly like a read.
         if left.getKind() == SemaKind.ARRAY_ACCESS {
             pointer eaddr = cge.genAddr(left)
-            CodeGenArray.storeElement(cge, eaddr, rhs, left.getType())
+            CodeGenExprOps.storeOwned(cge, eaddr, rhs, right, left.getType())
             node.setLlvmValue(rhs)
             return
         }
@@ -45,18 +55,18 @@ public class CodeGenExprOps {
         // would drive `k = k` (and `k = f(k)`) through zero and free a buffer about
         // to be stored straight back.
         //
-        // The release is restricted to a LOCAL_VAR destination, for the same reason
-        // the string free-old is: a PARAMETER's slot is the CALLER's storage. For a
-        // synthetic `out` the caller allocas it without initialising it, so reading
-        // a "previous" buffer there would decrement whatever garbage was on the
-        // stack; for an ordinary array parameter the buffer is borrowed and belongs
-        // to the caller.
+        // The release is for a slot that owns its value (CodeGenOwn.ownedSlot: a
+        // local, a field, an element), as the string free-old is: a PARAMETER's
+        // slot is the CALLER's storage. For a synthetic `out` the caller allocas
+        // it without initialising it, so reading a "previous" buffer there would
+        // decrement whatever garbage was on the stack; for an ordinary array
+        // parameter the buffer is borrowed and belongs to the caller.
         SemaType alt = left.getType()
         if alt != null {
             if alt.isArray() {
                 pointer aaddr = cge.genAddr(left)
                 CodeGenArray.retainValueIfLValue(cge, rhs, right)
-                if left.getKind() == SemaKind.LOCAL_VAR {
+                if CodeGenOwn.ownedSlot(left) {
                     CodeGenArray.emitRelease(cge, aaddr, alt.asArray())
                 }
                 cge.getLLVM().buildStore(cge.getBuilder(), rhs, aaddr)
@@ -95,16 +105,16 @@ public class CodeGenExprOps {
         rhs = CodeGenIntrinsics.cloneIfStruct(cge, rhs, left.getType())
         pointer addr = cge.genAddr(left)
         LLVM llvm = cge.getLLVM()
-        // free-old-on-reassign: a string LOCAL owns its current buffer (clone-on-store
-        // gives it a unique owner), so free that buffer before overwriting — otherwise
-        // each reassignment leaks the previous value. Restricted to LOCAL_VAR: a
-        // parameter's initial buffer is BORROWED from the caller (freeing it would
-        // double-free), and field/element buffers belong to their container's lifetime.
-        // free(null) covers the {null,0} default before the first real assignment.
+        // free-old-on-reassign: a string local or field owns its current buffer
+        // (clone-on-store gives it a unique owner), so free that buffer before
+        // overwriting — otherwise each reassignment leaks the previous value. Not a
+        // parameter: its initial buffer is BORROWED from the caller (freeing it would
+        // double-free); not a static field (CodeGenOwn.ownedSlot). free(null) covers
+        // the {null,0} default before the first real assignment.
         SemaType lt = left.getType()
         if lt != null {
             if lt.isString() {
-                if left.getKind() == SemaKind.LOCAL_VAR {
+                if CodeGenOwn.ownedSlot(left) {
                     pointer oldv
                     llvm.buildLoad2(cge.getBuilder(), cge.getCgm().getStringTy(), addr, "oldstr", oldv)
                     pointer oldp
@@ -115,6 +125,83 @@ public class CodeGenExprOps {
         }
         llvm.buildStore(cge.getBuilder(), rhs, addr)
         node.setLlvmValue(rhs)
+    }
+
+    // assignStruct — `left = right` for a STRUCT `left` (fly-lang/fly#324): the
+    // value is made the destination's own first (a member-by-member copy into a
+    // temporary, or the temporary a call returned, taken as it is), then what the
+    // destination held is released, then the bytes go into its storage. In that
+    // order `p = p` and `xs[i] = xs[i]` copy before they release.
+    //
+    // The storage is the one the destination already has. A local or a parameter
+    // is a cell holding the address of its storage (its own, the caller's for a
+    // parameter or an NRVO local, whose return storage the caller zeroed); a
+    // field or an element holds the struct inline. A static field's first value
+    // may be a constant, so it is not released. False (nothing emitted) when the
+    // struct has no layout, for the caller's fallback.
+    public static bool assignStruct(const CodeGenExpr cge, const SemaExpr left, const SemaExpr right,
+            const pointer rhs) {
+        SemaClassType sc = CodeGenOwn.structOf(left.getType())
+        if sc == null || rhs == 0 {
+            return false
+        }
+        CodeGenModule cgm = cge.getCgm()
+        if sc.getLlvmStructType() == 0 {
+            CodeGenClass.declareStruct(cgm, sc)
+        }
+        pointer sty = sc.getLlvmStructType()
+        if sty == 0 {
+            return false
+        }
+        LLVM llvm = cge.getLLVM()
+        pointer b = cge.getBuilder()
+        bool owning = CodeGenOwn.fieldsOwn(sc)
+        pointer src = rhs
+        if owning {
+            if CodeGenOwn.ownedStructTemp(right) == false {
+                pointer tmp
+                llvm.buildAlloca(b, sty, "own.tmp", tmp)
+                CodeGenOwn.copyStruct(cge, sc, tmp, rhs, false)
+                src = tmp
+            }
+        }
+        SemaKind k = left.getKind()
+        pointer dst = cge.genAddr(left)
+        if dst == 0 {
+            return false
+        }
+        if k == SemaKind.LOCAL_VAR || k == SemaKind.PARAM_VAR {
+            pointer cell = dst
+            llvm.buildLoad2(b, cge.ptrType(), cell, "own.dst", dst)
+        }
+        if owning {
+            if left.isStaticStorage() == false {
+                CodeGenOwn.releaseFields(cge, sc, dst)
+            }
+        }
+        CodeGenOwn.copyStruct(cge, sc, dst, src, true)
+        return true
+    }
+
+    // storeOwned — store `val` (the value of `right`) into the slot at `addr` that
+    // owns its value (an element): a string cloned unless it is a temporary
+    // nobody else holds, an array retained when it comes from a variable, then
+    // what the slot held released, then the store (fly-lang/fly#324).
+    public static void storeOwned(const CodeGenExpr cge, const pointer addr, const pointer val,
+            const SemaExpr right, const SemaType t) {
+        pointer v = val
+        if t != null {
+            if t.isString() {
+                if right.isOwnedStrTemp() == false {
+                    v = CodeGenIntrinsics.cloneIfString(cge, val, t)
+                }
+                CodeGenOwn.releaseAt(cge, addr, t)
+            } elsif t.isArray() {
+                CodeGenArray.retainValueIfLValue(cge, val, right)
+                CodeGenOwn.releaseAt(cge, addr, t)
+            }
+        }
+        CodeGenArray.storeElement(cge, addr, v, t)
     }
 
     // assignStructOut — assigning a STRUCT to a PARAMETER copies the aggregate into

@@ -5,6 +5,7 @@ import fly.compiler.ast.*
 import fly.compiler.basic.SourceLocation
 import fly.compiler.basic.SourceManager
 import fly.compiler.basic.CodeGenOptions
+import fly.compiler.codegen.CodeGenOwn
 import fly.compiler.codegen.CodeGenModule
 import fly.compiler.codegen.CodeGenLLVM
 import fly.compiler.codegen.CodeGenDebug
@@ -559,10 +560,15 @@ public class CodeGenExpr : SemaVisitor {
 
     // releasesAtExit — does leaving its scope release something of `v`: a local
     // already declared (it has storage) that is a string or an array that did not
-    // escape. What emitFrameCleanup frees.
+    // escape, or a struct whose members own one (fly-lang/fly#324). What
+    // emitFrameCleanup frees.
     public bool releasesAtExit(const SemaLocalVar v) {
         if v.getLlvmAlloca() == 0 {
             return false
+        }
+        SemaClassType vsc = CodeGenOwn.structOf(v.getType())
+        if vsc != null {
+            return CodeGenOwn.fieldsOwn(vsc)
         }
         if v.isEscaped() {
             return false
@@ -575,7 +581,7 @@ public class CodeGenExpr : SemaVisitor {
     }
 
     // emitFrameCleanup — release one scope's owned locals: a string's buffer, one
-    // reference to an array. An object is never released here: that takes an
+    // reference to an array, a struct's members (fly-lang/fly#324). An object is never released here: that takes an
     // explicit `delete` (fly-lang/fly#321). A local with no storage yet is declared
     // further down than the exit being emitted, so it holds nothing and is
     // skipped. Last declared first (fly-lang/fly#258).
@@ -587,6 +593,18 @@ public class CodeGenExpr : SemaVisitor {
                 j = j - 1
                 SemaLocalVar v = allocs.get(j)
                 if v.getLlvmAlloca() == 0 {
+                    continue
+                }
+                // A struct local releases what its members own (fly-lang/fly#324).
+                // Its cell holds the address of its storage. Escaping does not
+                // matter: an argument is borrowed and every copy is a copy.
+                SemaClassType vsc = CodeGenOwn.structOf(v.getType())
+                if vsc != null {
+                    if CodeGenOwn.fieldsOwn(vsc) {
+                        pointer scell
+                        this.llvm.buildLoad2(this.builder, this.ptrType(), v.getLlvmAlloca(), "own.sl", scell)
+                        CodeGenOwn.releaseFields(this, vsc, scell)
+                    }
                     continue
                 }
                 // Strings and arrays: an ESCAPED local (see the escape marking in

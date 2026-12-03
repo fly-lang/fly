@@ -35,6 +35,11 @@ public class SemaExpr : SemaNode {
                         // "are you const?", but holds only a SemaExpr and cannot
                         // narrow it to SemaVar.isConstant(); so the flag is
                         // mirrored here as a plain field, like escapedFlag.
+    bool staticStorage  // this expression names a STATIC field (the attribute
+                        // itself, or a member access to one): its storage is a
+                        // module global whose first value may be a constant, so
+                        // an assignment does not release what it held
+                        // (fly-lang/fly#324). A plain field, like escapedFlag.
 
     public SemaExpr(const SemaKind kind, const SemaType type) {
         super(kind)
@@ -43,6 +48,7 @@ public class SemaExpr : SemaNode {
         this.escapedFlag = false
         this.ownedStrTemp = false
         this.constVar = false
+        this.staticStorage = false
     }
 
     public SemaType getType() {
@@ -68,6 +74,12 @@ public class SemaExpr : SemaNode {
     }
     public void setConstVar(const bool c) {
         this.constVar = c
+    }
+    public bool isStaticStorage() {
+        return this.staticStorage
+    }
+    public void setStaticStorage(const bool s) {
+        this.staticStorage = s
     }
 
     // asCall — narrow to SemaCall without a downcast (null on the base; SemaCall

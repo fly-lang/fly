@@ -1,6 +1,7 @@
 namespace fly.compiler.codegen
 
 import fly.compiler.sema.*
+import fly.compiler.codegen.CodeGenOwn
 import fly.compiler.codegen.CodeGenExpr
 import fly.compiler.codegen.CodeGenModule
 import fly.compiler.codegen.CodeGenIntrinsics
@@ -45,7 +46,7 @@ public class CodeGenStmt {
                 llvm.buildAlloca(b, ty, "arr", aalloca)
                 SemaExpr ainit = node.getExpr()
                 if ainit != null {
-                    pointer av = cge.gen(ainit)
+                    pointer av = CodeGenArray.elementArrayValue(cge, ainit, cge.gen(ainit))
                     // `int[] j = k` binds a SECOND OWNER to one buffer: retain, or
                     // the first scope exit frees it under the other name. This is
                     // one of TWO retain sites — the other is CodeGenExprOps.assign —
@@ -116,6 +117,11 @@ public class CodeGenStmt {
                     // storing the pointer would re-point the cell at callee memory
                     // and the caller would never see the value.
                     CodeGenExprOps.copyStructThroughSlot(cge, nrvoCell, niv, v.getType())
+                    // the copy owns its strings and arrays, unless it took a
+                    // temporary's (fly-lang/fly#324)
+                    if CodeGenOwn.ownedStructTemp(nrvoInit) == false {
+                        CodeGenOwn.deepen(cge, nct, callerData)
+                    }
                 } elsif CodeGenClass.needsFieldInit(nct) {
                     // `P p` built in the caller's slot: its initializers run there
                     // (fly-lang/fly#243), on the caller's storage
@@ -161,6 +167,14 @@ public class CodeGenStmt {
                 // local must get its own aggregate rather than a pointer into the
                 // initializer's storage. cloneIfStruct no-ops for everything else.
                 iv = CodeGenIntrinsics.cloneIfStruct(cge, iv, v.getType())
+                // ...whose strings and arrays are its own, unless it took a
+                // temporary's (fly-lang/fly#324)
+                SemaClassType ivs = CodeGenOwn.structOf(v.getType())
+                if ivs != null {
+                    if CodeGenOwn.ownedStructTemp(init) == false {
+                        CodeGenOwn.deepen(cge, ivs, iv)
+                    }
+                }
                 llvm.buildStore(b, iv, alloca)
                 // The local is declared only once its value is stored: a failure in
                 // the initializer leaves by an exit whose cleanup must skip it, since

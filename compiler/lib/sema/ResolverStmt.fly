@@ -202,6 +202,15 @@ public class ResolverStmt {
             if svt.isArray() {
                 blk.addAlloc(slv)
             }
+            // A STRUCT local owns the strings and arrays of its members, which
+            // every copy into it duplicates (fly-lang/fly#324): registered like a
+            // string; the cleanup skips a struct with no such member.
+            SemaClassType sct = svt.asClass()
+            if sct != null {
+                if sct.getClassKind() == SemaClassKind.STRUCT {
+                    blk.addAlloc(slv)
+                }
+            }
         }
     }
 
