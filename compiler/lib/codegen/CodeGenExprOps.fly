@@ -864,6 +864,10 @@ public class CodeGenExprOps {
         pointer b = cge.getBuilder()
         SemaType lt = left.getType()
         SemaType rt = right.getType()
+        if lt != null && rt != null && lt.isString() && rt.isString() {
+            CodeGenExprOps.appendString(cge, node)
+            return
+        }
         SemaType at = lt
         if lt != null {
             if rt != null {
@@ -969,13 +973,48 @@ public class CodeGenExprOps {
     // memcpy both halves, build the result struct. The buffer is owned (freed on scope
     // exit / overwrite by the string-ownership logic, like any fresh string).
     public static void stringConcat(const CodeGenExpr cge, const SemaBinary node) {
+        pointer v1 = cge.gen(node.getLeft())
+        pointer v2 = cge.gen(node.getRight())
+        pointer sval = CodeGenExprOps.concatValues(cge, v1, v2, node.getLeft(), node.getRight())
+        node.setLlvmValue(sval)
+        // Mark this result as a fresh OWNED heap buffer so an enclosing concat can
+        // free it once it has copied the bytes out (see freeOwnedConcatTemp).
+        node.setOwnedStrTemp(true)
+    }
+
+    // appendString — `s += t` (fly-lang/fly#338): `s = s + t` with `s` evaluated
+    // once. The concatenation is built first, then what the slot held is released
+    // (an owned slot, as a plain assignment releases it), then the new value is
+    // stored: `s += s` reads the old bytes before they are freed.
+    public static void appendString(const CodeGenExpr cge, const SemaBinary node) {
+        SemaExpr left = node.getLeft()
+        SemaExpr right = node.getRight()
+        LLVM llvm = cge.getLLVM()
+        CodeGenModule cgm = cge.getCgm()
+        pointer addr = cge.genAddr(left)
+        pointer cur
+        llvm.buildLoad2(cge.getBuilder(), cgm.getStringTy(), addr, "appold", cur)
+        pointer v2 = cge.gen(right)
+        // the left operand is the slot's own value: never freed as a temporary
+        pointer sval = CodeGenExprOps.concatValues(cge, cur, v2, null, right)
+        if CodeGenOwn.ownedSlot(left) {
+            pointer oldp
+            llvm.buildExtractValue(cge.getBuilder(), cur, 0, "appoldp", oldp)
+            cgm.freeHandle(oldp)
+        }
+        llvm.buildStore(cge.getBuilder(), sval, addr)
+        node.setLlvmValue(sval)
+    }
+
+    // concatValues — the %string holding the bytes of `v1` then `v2`, in a fresh
+    // malloc'd buffer. `le` / `re` are the operand expressions whose owned
+    // temporaries are freed once copied (null: nothing to free).
+    public static pointer concatValues(const CodeGenExpr cge, const pointer v1, const pointer v2, const SemaExpr le,
+            const SemaExpr re) {
         LLVM llvm = cge.getLLVM()
         pointer b = cge.getBuilder()
         CodeGenModule cgm = cge.getCgm()
         pointer ctx = cgm.getCtx()
-
-        pointer v1 = cge.gen(node.getLeft())
-        pointer v2 = cge.gen(node.getRight())
         pointer p1
         llvm.buildExtractValue(b, v1, 0, "s1p", p1)
         pointer sz1
@@ -1005,7 +1044,7 @@ public class CodeGenExprOps {
         // free it (end of the full-expression) instead of leaking it. See
         // freeOwnedConcatTemp: only a string-typed BINARY qualifies (fresh malloc,
         // never aliased); vars/literals/getters are borrowed and left untouched.
-        CodeGenExprOps.freeOwnedConcatTemp(cgm, node.getLeft(), p1)
+        CodeGenExprOps.freeOwnedConcatTemp(cgm, le, p1)
         // buf2 = buf + sz1  (i8 GEP)
         pointer i8t
         llvm.int8TypeInContext(ctx, i8t)
@@ -1017,7 +1056,7 @@ public class CodeGenExprOps {
         pointer mc2
         llvm.buildMemCpy(b, buf2, p2, sz2Ext, mc2)
         // Same for the right operand's temporary (e.g. a + (b + c)).
-        CodeGenExprOps.freeOwnedConcatTemp(cgm, node.getRight(), p2)
+        CodeGenExprOps.freeOwnedConcatTemp(cgm, re, p2)
 
         // result %string { buf, total }
         pointer strTy = cgm.getStringTy()
@@ -1031,11 +1070,8 @@ public class CodeGenExprOps {
         llvm.buildStore(b, total, f1)
         pointer sval
         llvm.buildLoad2(b, strTy, slot, "sccv", sval)
-        node.setLlvmValue(sval)
-        // Mark this result as a fresh OWNED heap buffer so an enclosing concat can
-        // free it once it has copied the bytes out (see freeOwnedConcatTemp).
-        node.setOwnedStrTemp(true)
         delete gidx
+        return sval
     }
 
     // freeOwnedConcatTemp — free a concat operand's buffer once its bytes have been

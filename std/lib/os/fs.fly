@@ -1180,7 +1180,7 @@ public string readBytes(const string path) {
     int total = 0
     bool go = true
     while go {
-        ulong want = fsize - total
+        ulong want = fsize - (ulong)total
         if want == 0 {
             go = false
         } else {

@@ -1,0 +1,9 @@
+// The code of a fail is an `int` (fly-lang/fly#338): a `uint` above
+// 2147483647 would turn into a negative code.
+void stop(const uint u) {
+    fail u
+}
+
+void main() {
+    stop(3000000000)
+}

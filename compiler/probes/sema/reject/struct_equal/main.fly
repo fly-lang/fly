@@ -1,0 +1,11 @@
+// A struct has no `==` (fly-lang/fly#338): it compiled to a compare of the two
+// addresses, so two equal structs were never equal. Compare the fields.
+struct P {
+    int x
+}
+
+void main() {
+    P p = new P()
+    P q = new P()
+    bool same = p == q
+}

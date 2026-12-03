@@ -1,0 +1,9 @@
+// The two branches of `?:` need a common type (fly-lang/fly#338): with `b`
+// false this one read the number 3 as a string (an invalid memory access).
+string pick(const bool b) {
+    return b ? "a" : 3
+}
+
+void main() {
+    string s = pick(false)
+}

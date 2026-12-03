@@ -1,0 +1,10 @@
+// A struct is not an operand of fail (fly-lang/fly#338): only an integer code,
+// a string message and an object.
+struct P {
+    int x
+}
+
+void main() {
+    P p = new P()
+    fail p
+}

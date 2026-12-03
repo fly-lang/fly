@@ -542,6 +542,18 @@ public class SemaBuilder {
         // node type, so sema just has to pick the right one.
         if falseExpr != null {
             t = selectWiderNumeric(t, falseExpr.getType())
+            // two classes, one derived from the other: the base holds both
+            // (`c ? aDog : anAnimal` is an Animal, fly-lang/fly#338)
+            SemaType ft = falseExpr.getType()
+            if t != null && ft != null {
+                SemaClassType tc = t.asClass()
+                SemaClassType fc = ft.asClass()
+                if tc != null && fc != null {
+                    if tc.isDerivedOrEquals(fc) {
+                        t = ft
+                    }
+                }
+            }
         }
         return new SemaTernary(ast, cond, trueExpr, falseExpr, t)
     }
@@ -549,7 +561,8 @@ public class SemaBuilder {
     // selectWiderNumeric — the branch type a mixed-width conditional carries:
     // float family beats integer, otherwise the greater numeric width wins
     // (rank rounded up to its even partner, as CodeGenExpr.numWidth does —
-    // parity only encodes signedness). Non-numeric or one-sided → keep `a`.
+    // parity only encodes signedness; at one width the unsigned one). Non-numeric
+    // or one-sided → keep `a`.
     public static SemaType selectWiderNumeric(const SemaType a, const SemaType b) {
         if a == null {
             return b
@@ -581,6 +594,12 @@ public class SemaBuilder {
             bw = bw + 1
         }
         if bw > aw {
+            return b
+        }
+        // one width, one signed and one unsigned: the unsigned one, as `u + 1`
+        // is; the sign check allows the pair only with a non-negative literal on
+        // the signed side (`c ? 1 : aUint` is a uint, fly-lang/fly#338)
+        if bw == aw && a.isInteger() && b.isInteger() && a.getRank() % 2 == 1 && b.getRank() % 2 == 0 {
             return b
         }
         return a

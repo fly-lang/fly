@@ -84,8 +84,10 @@ public class ResolverExpr {
         bool rNeg = r.isLitNeg()
         SemaBinary b = SemaBuilder.CreateBinary(node, left, right)
         if node.isCompare() && left != null && right != null {
-            checkSignCompare(r, node.getOpLocation(), left.getType(), right.getType(), lLit, lNeg, rLit, rNeg)
+            checkSignCompare(r, node.getOpLocation(), DiagID.err_sema_sign_compare, left.getType(), right.getType(),
+                    lLit, lNeg, rLit, rNeg)
             checkArrayCompare(r, node.getOpLocation(), left.getType(), right.getType())
+            checkStructCompare(r, node.getOpLocation(), left.getType(), right.getType())
         }
         // Numeric promotion: an arithmetic op over two numbers yields the wider type
         // (Stage 7). Comparisons/logic (bool) and assignments (assignee type) keep the
@@ -100,6 +102,13 @@ public class ResolverExpr {
                             if lt.isNumber() {
                                 if rtp.isNumber() {
                                     b.setType(promoteNumberTypes(lt, rtp))
+                                    // a signed and an unsigned of the same width have no
+                                    // common type: `u + i` trapped at run time (#338).
+                                    // A shift count is not mixed into the value.
+                                    if isShift(node.getBinaryKind()) == false {
+                                        checkSignCompare(r, node.getOpLocation(), DiagID.err_sema_sign_mix, lt, rtp,
+                                                lLit, lNeg, rLit, rNeg)
+                                    }
                                 }
                             }
                             // A string combines only with a string (`a + b` is
@@ -190,16 +199,15 @@ public class ResolverExpr {
                         r.diagStr(node.getOpLocation(), DiagID.err_sema_const_assign, cn)
                     }
                 }
-                // string `+=` (or any compound on strings) is UNDEFINED by the
-                // docs — reject rather than emit an integer op over %string.
-                if node.isCompoundAssign() {
-                    if left != null {
-                        SemaType clt = left.getType()
-                        if clt != null {
-                            if clt.isString() {
-                                r.diagStr(node.getOpLocation(), DiagID.err_sema_not_supported,
-                                        "compound assignments on strings")
-                            }
+                // `s += t` appends (CodeGenExprOps.compoundAssign), as `s = s + t`;
+                // no other compound operator applies to a string.
+                if node.isCompoundAssign() && left != null && right != null {
+                    SemaType clt = left.getType()
+                    SemaType crt = right.getType()
+                    if clt != null && crt != null && clt.isString() {
+                        if bk != ASTBinaryKind.OP_BINARY_ASSIGN_ADD {
+                            r.diagStr2(node.getOpLocation(), DiagID.err_sema_types_operation, clt.getName(),
+                                    crt.getName())
                         }
                     }
                 }
@@ -329,11 +337,17 @@ public class ResolverExpr {
         ASTExpr te = node.getTrueExpr()
         te.accept(r)
         SemaExpr trueE = r.getCurrentExpr()
+        bool tLit = trueE != null && trueE == r.getLitExpr()
+        bool tNeg = r.isLitNeg()
         ASTExpr fe = node.getFalseExpr()
         fe.accept(r)
         SemaExpr falseE = r.getCurrentExpr()
-        // numeric promotion of the two branches is deferred to Stage 7.
+        bool fLit = falseE != null && falseE == r.getLitExpr()
+        bool fNeg = r.isLitNeg()
         SemaTernary t = SemaBuilder.CreateTernary(node, cond, trueE, falseE)
+        if trueE != null && falseE != null {
+            checkTernaryTypes(r, node.getLoc(), trueE.getType(), falseE.getType(), tLit, tNeg, fLit, fNeg)
+        }
         r.setCurrentExpr(t)
     }
 
@@ -1457,8 +1471,11 @@ public void checkArrayCompare(const Resolver r, const SourceLocation loc, const 
 // as 4294967295). Rejected unless the signed side is a non-negative literal, or
 // the signed type is the wider one (`aLong < aUint` compares exactly). The
 // literal operands are passed in because only the last literal is tracked.
-public void checkSignCompare(const Resolver r, const SourceLocation loc, const SemaType lt, const SemaType rt,
-        const bool lLit, const bool lNeg, const bool rLit, const bool rNeg) {
+//
+// The same rule holds for arithmetic (`id` err_sema_sign_mix, fly-lang/fly#338):
+// `aUint + anInt` has no type holding both, and trapped at run time.
+public void checkSignCompare(const Resolver r, const SourceLocation loc, const DiagID id, const SemaType lt,
+        const SemaType rt, const bool lLit, const bool lNeg, const bool rLit, const bool rNeg) {
     SemaType st = null
     SemaType ut = null
     bool sLit = false
@@ -1483,5 +1500,76 @@ public void checkSignCompare(const Resolver r, const SourceLocation loc, const S
     if sLit && sNeg == false {
         return
     }
-    r.diagStr2(loc, DiagID.err_sema_sign_compare, st.getName(), ut.getName())
+    r.diagStr2(loc, id, st.getName(), ut.getName())
+}
+
+// checkTernaryTypes — the two branches of `c ? a : b` need a common type
+// (fly-lang/fly#338): two numbers (the wider one, SemaBuilder.CreateTernary; a
+// signed and an unsigned of one width only as arithmetic allows them), two
+// strings, two arrays, one enum, a bool with a bool, two classes of which one
+// derives from the other (the base). A `null` branch has no type and goes with
+// a class; a type variable is checked at its specialization. `int x = c ? 1 :
+// "two"` used to compile and read the string as a number.
+public void checkTernaryTypes(const Resolver r, const SourceLocation loc, const SemaType a, const SemaType b,
+        const bool aLit, const bool aNeg, const bool bLit, const bool bNeg) {
+    if a == null || b == null {
+        return
+    }
+    if a.getKind() == SemaKind.TYPE_PARAM || b.getKind() == SemaKind.TYPE_PARAM {
+        return
+    }
+    bool ok = false
+    if a.isNumber() && b.isNumber() {
+        checkSignCompare(r, loc, DiagID.err_sema_sign_mix, a, b, aLit, aNeg, bLit, bNeg)
+        return
+    } elsif a.isString() && b.isString() {
+        ok = true
+    } elsif a.isBool() && b.isBool() {
+        ok = true
+    } elsif a.isArray() && b.isArray() {
+        ok = a.isEquals(b)
+    } elsif a.isEnum() && b.isEnum() {
+        ok = a.isEquals(b)
+    } elsif a.isClass() && b.isClass() {
+        SemaClassType ac = a.asClass()
+        SemaClassType bc = b.asClass()
+        if ac != null && bc != null {
+            ok = ac.isDerivedOrEquals(bc) || bc.isDerivedOrEquals(ac)
+        }
+    }
+    if ok == false {
+        r.diagStr2(loc, DiagID.err_sema_ternary_types, typeLabel(a, b), typeLabel(b, a))
+    }
+}
+
+// isShift — `<<` and `>>`: the right operand is a bit count, not a value of
+// the left one's type.
+public bool isShift(const ASTBinaryKind k) {
+    return k == ASTBinaryKind.OP_BINARY_ARITH_SHIFT_L || k == ASTBinaryKind.OP_BINARY_ARITH_SHIFT_R
+}
+
+// checkStructCompare — a struct is a value with no `==`: the address compare
+// it compiled to made two equal structs unequal (fly-lang/fly#338).
+public void checkStructCompare(const Resolver r, const SourceLocation loc, const SemaType lt, const SemaType rt) {
+    SemaType st = null
+    if isStructType(lt) {
+        st = lt
+    } elsif isStructType(rt) {
+        st = rt
+    }
+    if st != null {
+        r.diagStr(loc, DiagID.err_sema_struct_compare, st.getName())
+    }
+}
+
+// isStructType — `t` is a struct (a value), not a class, interface or suite.
+public bool isStructType(const SemaType t) {
+    if t == null {
+        return false
+    }
+    SemaClassType c = t.asClass()
+    if c == null {
+        return false
+    }
+    return c.getClassKind() == SemaClassKind.STRUCT
 }

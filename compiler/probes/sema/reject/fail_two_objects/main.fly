@@ -1,0 +1,8 @@
+// fail takes at most one object (fly-lang/fly#338): `fail new C(), new C()`
+// kept the second one, and the first was never deleted.
+class C {
+}
+
+void main() {
+    fail new C(), new C()
+}

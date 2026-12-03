@@ -1,0 +1,9 @@
+// A signed and an unsigned of one width have no common type (fly-lang/fly#338):
+// `u + i` compiled, then stopped with an overflow at run time.
+long sum(const uint u, const int i) {
+    return u + i
+}
+
+void main() {
+    long r = sum(10, -1)
+}

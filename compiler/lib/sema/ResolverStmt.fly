@@ -807,6 +807,7 @@ public class ResolverStmt {
             third.accept(r)
             sf.setThird(r.getCurrentExpr())
         }
+        ResolverStmt.checkFailOperands(r, node, sf)
         ResolverStmt.checkFailThis(r, fn, first, sf.getFirst())
         ResolverStmt.checkFailThis(r, fn, second, sf.getSecond())
         ResolverStmt.checkFailThis(r, fn, third, sf.getThird())
@@ -820,6 +821,83 @@ public class ResolverStmt {
         // `fail` writes the error struct and returns — not stack unwinding, but
         // from this function's point of view control is gone.
         r.setStmtExits(true)
+    }
+
+    // checkFailOperands — `fail` takes an integer code, a string message and an
+    // object, at most one of each, in any order (fly-lang/fly#338). The code is an
+    // `int`: what does not convert to one implicitly needs a cast (`fail
+    // 3000000000` wrapped to a negative code, and the process exited 0). A float,
+    // a bool, an enum (its first constant is 0, "no failure"), a struct and an
+    // array are not operands; neither are two codes, messages or objects, of
+    // which only the last was kept (an object leaked).
+    public static void checkFailOperands(const Resolver r, const ASTFailStmt node, const SemaFailStmt sf) {
+        List<ASTExpr> asts = new List<ASTExpr>()
+        List<SemaExpr> ops = new List<SemaExpr>()
+        asts.add(node.getFirstExpr())
+        ops.add(sf.getFirst())
+        asts.add(node.getSecondExpr())
+        ops.add(sf.getSecond())
+        asts.add(node.getThirdExpr())
+        ops.add(sf.getThird())
+        bool code = false
+        bool msg = false
+        bool obj = false
+        int i = 0
+        while i < 3 {
+            ASTExpr a = asts.get(i)
+            SemaExpr e = ops.get(i)
+            SemaType t = null
+            if e != null {
+                t = e.getType()
+            }
+            if a != null && t != null && t.getKind() != SemaKind.TYPE_PARAM {
+                SourceLocation loc = a.getLoc()
+                SemaClassType c = t.asClass()
+                if t.isInteger() {
+                    if code {
+                        r.diagStr(loc, DiagID.err_sema_fail_twice, "integer code")
+                    }
+                    code = true
+                    ResolverStmt.checkFailCode(r, loc, e, t)
+                } elsif t.isString() {
+                    if msg {
+                        r.diagStr(loc, DiagID.err_sema_fail_twice, "string message")
+                    }
+                    msg = true
+                } elsif c != null && c.getClassKind() != SemaClassKind.STRUCT {
+                    if obj {
+                        r.diagStr(loc, DiagID.err_sema_fail_twice, "object")
+                    }
+                    obj = true
+                } else {
+                    r.diagStr(loc, DiagID.err_sema_fail_operand, t.getName())
+                }
+            }
+            i = i + 1
+        }
+        delete ops
+        delete asts
+    }
+
+    // checkFailCode — the integer code of a `fail` must fit an `int` as an `int`
+    // declaration would take it: a literal that fits, a narrower integer, or a
+    // cast. `pointer` never does.
+    public static void checkFailCode(const Resolver r, const SourceLocation loc, const SemaExpr e, const SemaType t) {
+        SemaType it = SemaBuiltin.getIntType()       // pooled: not deleted here
+        bool fits = true
+        if str.equals(t.getName(), "pointer") {
+            fits = false
+        } elsif isSignedInt(t) == false && t.getRank() >= it.getRank() {
+            fits = false                       // uint, ulong
+        } elsif t.getRank() > it.getRank() {
+            fits = false                       // long
+        }
+        if fits == false && e == r.getLitExpr() {
+            fits = intLiteralFits(r.getLitRaw(), r.isLitNeg(), it.getRank())
+        }
+        if fits == false {
+            r.diagStr(loc, DiagID.err_sema_fail_code_range, t.getName())
+        }
     }
 
     // checkFailThis — `fail …, this` in a constructor: a constructor that fails
