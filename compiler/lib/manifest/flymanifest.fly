@@ -95,7 +95,8 @@ public class FlyManifestReader {
         }
     }
 
-    // The issues of the manifest read last (error 212), in source order.
+    // The issues of the manifest read last (error 212; error 210: where it does not
+    // parse), in source order.
     public int issueCount() {
         return (int)this.issues.size()
     }
@@ -117,6 +118,18 @@ public class FlyManifestReader {
         p.takeTree(mod)
         this.pool = mod.getPool()
         if p.isSuccess() == false {
+            // where it does not parse, as an issue each: a syntax error used to
+            // be reported with no line or column (fly-lang/fly#347)
+            StoringDiagnosticConsumer sink = p.getSink()
+            int di = 0
+            while di < sink.count() {
+                int le = 0
+                int ce = 0
+                int line = str.toInt(sink.getLine(di), le)
+                int col = str.toInt(sink.getCol(di), ce)
+                this.issues.add(new ManifestIssue(line, col, sink.getText(di)))
+                di = di + 1
+            }
             errOut = 210
             Manifest result = new Manifest()
             delete p

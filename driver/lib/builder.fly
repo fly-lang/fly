@@ -230,15 +230,17 @@ public class Builder {
     }
 
     // invokeFly — run: fly <profile-flags> <link-flags> [--runtime-lib-dir <dir>]
-    // [--target=..] [extra] -o <output> <source>. Execs the compiler DIRECTLY (no
-    // shell): `source` and `output` are already ABSOLUTE (buildTarget), so no `cd`
-    // is needed — and `/bin/sh -c` does not exist on Windows (CreateProcessA maps
-    // `/bin/sh`→`\bin\sh`, absent → exit 127). Direct exec also needs no shellQuote
-    // (each arg is passed verbatim, never re-parsed by a shell). Returns true on exit 0.
-    public bool invokeFly(const string source, const string output, const string extra) {
+    // [--target=..] [extra] -o <output> --src-dir <the source's directory>.
+    // Execs the compiler DIRECTLY (no shell): `source` and `output` are already
+    // ABSOLUTE (buildTarget), so no `cd` is needed — and `/bin/sh -c` does not
+    // exist on Windows (CreateProcessA maps `/bin/sh`→`\bin\sh`, absent → exit
+    // 127). Direct exec also needs no shellQuote (each arg is passed verbatim,
+    // never re-parsed by a shell). `label` is what the progress line names.
+    // Returns true on exit 0.
+    public bool invokeFly(const string source, const string output, const string extra, const string label) {
         List<string> roots = new List<string>()
         roots.add(path.dirname(source))
-        bool result = this.runFly(null, roots, output, "", extra, source)
+        bool result = this.runFly(null, roots, output, "", extra, label)
         delete roots
         return result
     }
@@ -343,9 +345,10 @@ public class Builder {
                 proc.argsAdd(h, this.expandOut(tf.get(fi)))
                 fi = fi + 1
             }
-            if str.isEmpty(t.getEntry()) == false {
+            string entry = this.entryOf(t)
+            if str.isEmpty(entry) == false {
                 proc.argsAdd(h, "--entry")
-                proc.argsAdd(h, path.absolute(t.getEntry()))
+                proc.argsAdd(h, path.absolute(entry))
             }
             List<string> rp = t.getRpaths()
             int pi = 0
@@ -379,6 +382,96 @@ public class Builder {
         proc.argsFree(h)
         delete pairs
         return rc == 0
+    }
+
+    // entryOf — the file that holds an executable's main(): the named form's
+    // `entry`, or the `path` of a positional target. A positional executable is
+    // built from the file its path names, not from whatever its directory holds:
+    // the path used to name only a directory to discover main() in, so a missing
+    // file built the directory's other program, and two programs in one
+    // directory were "multiple main() functions" (fly-lang/fly#347). A library
+    // has no entry: its directory is the library.
+    public string entryOf(const Target t) {
+        if str.isEmpty(t.getEntry()) == false {
+            return t.getEntry()
+        }
+        if this.isNamed(t) == false && t.isBin() {
+            return t.getPath()
+        }
+        return ""
+    }
+
+    // pathError — what is wrong with the `path` of a positional target, "" when
+    // nothing is: it names a source file, which exists, inside the project. An
+    // empty path used to root the build in the directory ABOVE the project
+    // (the directory of the absolute "") (fly-lang/fly#347).
+    public string pathError(const Target t) {
+        string what = str.concat("target '", str.concat(t.getKey(), "': "))
+        string p = t.getPath()
+        if str.isEmpty(p) {
+            return str.concat(what, "no path (the source file to build)")
+        }
+        string quoted = str.concat("path '", str.concat(p, "'"))
+        if this.insideProject(p) == false {
+            return str.concat(what, str.concat(quoted, " is outside the project"))
+        }
+        if fs.exists(p) == false {
+            return str.concat(what, str.concat(quoted, " does not exist"))
+        }
+        if path.isFile(p) == false || str.endsWith(p, ".fly") == false {
+            return str.concat(what, str.concat(quoted, " is not a .fly source file"))
+        }
+        return ""
+    }
+
+    // insideProject — `p`, relative to the package root or absolute, stays below
+    // the root: no `..` climbs above it.
+    public bool insideProject(const string p) {
+        string bs = "\\"
+        string sl = "/"
+        string rel = str.replace(p, bs, sl)
+        if path.isAbsolute(p) {
+            string root = str.replace(path.absolute("."), bs, sl)
+            if str.endsWith(root, sl) == false {
+                root = str.concat(root, sl)
+            }
+            string a = rel
+            string r = root
+            if str.equals(this.hostOs(), "windows") {
+                a = str.toLower(rel)
+                r = str.toLower(root)
+            }
+            if str.startsWith(a, r) == false {
+                return false
+            }
+            rel = str.substring(rel, str.len(root), str.len(rel))
+        }
+        // walk the segments: a `..` below the root goes back up one
+        int depth = 0
+        int start = 0
+        int n = str.len(rel)
+        int i = 0
+        while i <= n {
+            bool atEnd = i == n
+            bool atSep = false
+            if atEnd == false {
+                atSep = str.byteAt(rel, i) == 47
+            }
+            if atEnd || atSep {
+                string seg = str.substring(rel, start, i)
+                if str.equals(seg, "..") {
+                    depth = depth - 1
+                    if depth < 0 {
+                        return false
+                    }
+                } elsif str.isEmpty(seg) == false && str.equals(seg, ".") == false {
+                    depth = depth + 1
+                }
+                start = i + 1
+            }
+            i = i + 1
+        }
+        return true
     }
 
     // ── named-form targets (0.15.2) ──────────────────────────────────────────
@@ -1043,8 +1136,11 @@ public class Builder {
             }
         }
         if this.isNamed(t) == false {
+            // the path is the entry of an executable: naming another file of
+            // the same directory builds another program
             string srcDir = path.dirname(path.absolute(t.getPath()))
-            return this.computeFpForDir(srcDir, kind, t.getName())
+            string what = str.concat(t.getName(), str.concat(" path=", t.getPath()))
+            return this.computeFpForDir(srcDir, kind, what)
         }
         // a named-form target: every root, and what else reaches the command line
         string head = this.fpHeader(kind, t.getName())
@@ -1159,6 +1255,13 @@ public class Builder {
             io.printLn(str.concat("  copy ", key))
             return this.copyFiles(t)
         }
+        if this.isNamed(t) == false {
+            string pe = this.pathError(t)
+            if str.isEmpty(pe) == false {
+                io.printErrLn(str.concat("error: ", pe))
+                return false
+            }
+        }
         // staged files and the package module are part of what is fingerprinted
         if t.getFiles().size() > 0 {
             this.stageFiles(t)
@@ -1182,11 +1285,11 @@ public class Builder {
             string lib = t.getLib()
             if str.equals(lib, "dynamic") || str.equals(lib, "both") {
                 string so = str.concat(this.outDir(), str.concat("/lib", str.concat(t.getName(), this.dynLibExt())))
-                ok = this.invokeFly(src, so, this.libShapeFlag(true))
+                ok = this.invokeFly(src, so, this.libShapeFlag(true), key)
             }
             if ok && (str.equals(lib, "dynamic") == false) {
                 string ar = str.concat(this.outDir(), str.concat("/lib", str.concat(t.getName(), ".a")))
-                ok = this.invokeFly(src, ar, this.libShapeFlag(false))
+                ok = this.invokeFly(src, ar, this.libShapeFlag(false), key)
             }
         } else {
             string o = str.concat(this.outDir(), str.concat("/", t.getName()))
@@ -1194,7 +1297,7 @@ public class Builder {
             List<string> broots = new List<string>()
             broots.add(path.dirname(src))
             broots.add(this.genDir(t))
-            ok = this.runFly(null, broots, o, "", "", src)
+            ok = this.runFly(t, broots, o, "", "", key)
             delete broots
         }
         if ok {

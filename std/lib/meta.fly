@@ -42,7 +42,7 @@ public class Dependency {
 // `$ORIGIN` being its own directory (@loader_path on macOS; Windows has none).
 public class Target {
     string   name       // output name (was the [targets] table key)
-    string   path       // source file, e.g. "src/main.fly": its directory is compiled
+    string   path       // source file, e.g. "src/main.fly": an executable's entry; its directory is compiled
     string   lib        // "" = executable; "static" | "dynamic" | "both" = library
     string[] srcDirs    // source roots, the first is the discovery root (instead of path)
     string[] files      // compile exactly these files (e.g. one per-platform runtime source)

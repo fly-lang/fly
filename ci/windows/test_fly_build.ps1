@@ -19,6 +19,8 @@
 #   7. the command line is strict: an unknown option, a missing or invalid value
 #      and an argument too many are errors, in every subcommand too, and
 #      --target-cpu / --mcmodel reach LLVM.
+#   8. fly init, the target paths of fly build, --entry, fly test and fly fmt
+#      do what they say (fly-lang/fly#347).
 # Run from stage2.ps1 (STAGE=2 by default). Exit 0 = all checks passed.
 # -----------------------------------------------------------------------------
 $ErrorActionPreference = 'Stop'
@@ -600,6 +602,196 @@ if ($cmRc -ne 0 -or -not (Get-Content "$C/large.s" -Raw).Contains('movabs') -or 
     Write-Host "  FAIL  --mcmodel large does not change the code (exit $cmRc):"; Write-Host $cm; exit 1
 }
 Write-Host '  ok    --target-cpu and --mcmodel reach the target machine'
+
+# -- 8. the project commands keep their word (fly-lang/fly#347) ----------------------
+# Run in .fly\bootstrap\test, each project a directory of its own.
+$C = Join-Path (Resolve-Path $OUT).Path 'commands'
+New-Item -ItemType Directory -Force $C | Out-Null
+$prog = @'
+import fly.os.io
+
+void main() {
+    io.printLn("NAME")
+}
+'@
+# Invoke-In DIR ARGS... - run the stage's fly in DIR; its output, `rc=<exit>` last.
+function Invoke-In([string]$Dir) {
+    Push-Location $Dir
+    try {
+        $o = & $FLY @args 2>&1 | Out-String
+        return "$o`nrc=$LASTEXITCODE"
+    } finally { Pop-Location }
+}
+
+# fly init writes over nothing, and only a manifest that loads
+$I = (New-Item -ItemType Directory -Force "$C/init/src").Parent.FullName
+'// my own program' | Set-Content "$I/src/main.fly" -Encoding UTF8
+$io = Invoke-In $I init --name mine
+if ($io -notmatch 'rc=3' -or $io -notmatch 'error: src/main.fly already exists' -or
+        (Get-Content "$I/src/main.fly" -Raw) -notmatch 'my own program' -or (Test-Path "$I/Manifest.fly")) {
+    Write-Host '  FAIL  fly init over an existing src/main.fly:'; Write-Host $io; exit 1
+}
+Remove-Item "$I/src" -Recurse -Force
+foreach ($bad in @(@('--name', 'Bad Name'), @('--version', '1 0'))) {
+    $io = Invoke-In $I init @bad
+    if ($io -notmatch 'rc=3' -or $io -notmatch 'error: no project created' -or (Test-Path "$I/Manifest.fly") -or
+            (Test-Path "$I/src")) {
+        Write-Host "  FAIL  fly init $bad wrote a project no command can read:"; Write-Host $io; exit 1
+    }
+}
+Write-Host '  ok    fly init writes over no src/main.fly, and refuses a name or a version the manifest refuses'
+
+# the path of a positional target is the file built: two programs in one
+# directory, announced by their names; a path missing, empty or above the
+# project is an error
+$T = (New-Item -ItemType Directory -Force "$C/targets/src").Parent.FullName
+$prog.Replace('NAME', 'program a') | Set-Content "$T/src/a.fly" -Encoding UTF8
+$prog.Replace('NAME', 'program b') | Set-Content "$T/src/b.fly" -Encoding UTF8
+function Set-Targets([string]$Targets) {
+    @"
+class Manifest : fly.meta.Manifest {
+    string name = "targets"
+    string version = "1.0.0"
+    Target[] targets = { $Targets }
+}
+"@ | Set-Content "$T/Manifest.fly" -Encoding UTF8
+}
+Set-Targets 'new Target("a", "src/a.fly", ""), new Target("b", "src/b.fly", "")'
+$to = Invoke-In $T build
+if ($to -notmatch 'rc=0' -or $to -notmatch '(?m)^  fly a\s*$' -or $to -notmatch '(?m)^  fly b\s*$') {
+    Write-Host '  FAIL  two positional targets in one directory:'; Write-Host $to; exit 1
+}
+$ta = (& "$T/.fly/debug/a.exe" 2>&1 | Out-String).Trim()
+$tb = (& "$T/.fly/debug/b.exe" 2>&1 | Out-String).Trim()
+if ($ta -ne 'program a' -or $tb -ne 'program b') { Write-Host "  FAIL  the two programs printed '$ta' and '$tb'"; exit 1 }
+$cases = @(
+    @('new Target("x", "src/nothere.fly", "")', "error: target 'x': path 'src/nothere.fly' does not exist"),
+    @('new Target("x", "", "")', "error: target 'x': no path (the source file to build)"),
+    @('new Target("x", "../a.fly", "")', "error: target 'x': path '../a.fly' is outside the project"))
+foreach ($tc in $cases) {
+    Set-Targets $tc[0]
+    $to = Invoke-In $T build
+    if ($to -notmatch 'rc=1' -or -not $to.Contains($tc[1])) { Write-Host "  FAIL  $($tc[0]):"; Write-Host $to; exit 1 }
+}
+Write-Host '  ok    a positional target builds the file its path names; a path missing, empty or above the project is an error'
+
+# a manifest that does not parse says where
+Set-Targets 'new Target("a", "src/a.fly" "")'
+$to = Invoke-In $T build
+if ($to -notmatch 'rc=210' -or $to -notmatch "Manifest.fly:4:\d+: error: ") {
+    Write-Host '  FAIL  a manifest syntax error without its place:'; Write-Host $to; exit 1
+}
+Write-Host '  ok    a manifest syntax error names its line and column'
+
+# --entry: a second program with no namespace, next to the first (the other
+# file's main() is not part of the build)
+$E = (New-Item -ItemType Directory -Force "$C/entry/tool", "$C/entry/app", "$C/entry/out")[0].Parent.FullName
+$prog.Replace('NAME', 'the tool') | Set-Content "$E/tool/Tool.fly" -Encoding UTF8
+$prog.Replace('NAME', 'the app') | Set-Content "$E/app/main.fly" -Encoding UTF8
+$eo = Invoke-In $E --entry tool/Tool.fly --src-dir tool --src-dir app -o out/tool
+$er = if (Test-Path "$E/out/tool.exe") { (& "$E/out/tool.exe" 2>&1 | Out-String).Trim() } else { '' }
+if ($eo -notmatch 'rc=0' -or $er -ne 'the tool') { Write-Host "  FAIL  --entry next to another main() (printed '$er'):"; Write-Host $eo; exit 1 }
+Write-Host '  ok    --entry builds a second program with no namespace next to the first'
+
+# fly test leaves out a *Suite.fly that declares no suite, and says so
+$U = (New-Item -ItemType Directory -Force "$C/tests/src").Parent.FullName
+@'
+class Manifest : fly.meta.Manifest {
+    string name = "tests"
+    string version = "1.0.0"
+    Target[] targets = { new Target("tests", "src/main.fly", "") }
+}
+'@ | Set-Content "$U/Manifest.fly" -Encoding UTF8
+$prog.Replace('NAME', 'main') | Set-Content "$U/src/main.fly" -Encoding UTF8
+$prog.Replace('NAME', 'not a suite') | Set-Content "$U/src/HelperSuite.fly" -Encoding UTF8
+@'
+namespace tests
+
+import fly.assert
+
+suite RealSuite {
+
+    void oneTest() {
+        case "one": {
+            assert.assertTrue(true, 1)
+        }
+    }
+}
+'@ | Set-Content "$U/src/RealSuite.fly" -Encoding UTF8
+$uo = Invoke-In $U test
+if ($uo -notmatch 'rc=0' -or $uo -notmatch '(?m)^  skip  src/HelperSuite \(no suite\)\s*$' -or
+        $uo -notmatch '(?m)^  PASS  src/RealSuite\s*$' -or $uo.Contains('not a suite')) {
+    Write-Host '  FAIL  fly test with a *Suite.fly that declares no suite:'; Write-Host $uo; exit 1
+}
+Write-Host '  ok    fly test leaves out a *Suite.fly that declares no suite, with a line saying so'
+
+# fly fmt: what it cannot format is an error; dot-directories are not entered;
+# a parse error names the file; switch bodies are laid out; the comment after
+# the `}` of a block that spans lines stays; formatting twice changes nothing
+$F = (New-Item -ItemType Directory -Force "$C/fmt/.fly/gen").Parent.Parent.FullName
+'x' | Set-Content "$F/notes.txt" -Encoding UTF8
+$oneLine = "void g() { return }`n"
+[IO.File]::WriteAllText("$F/.fly/gen/g.fly", $oneLine)
+foreach ($fc in @(@('nothere', "fmt: no such file or directory: 'nothere'"), @('notes.txt', "fmt: not a Fly source file: 'notes.txt'"))) {
+    $fo = Invoke-In $F fmt $fc[0]
+    if ($fo -notmatch 'rc=2' -or -not $fo.Contains($fc[1])) { Write-Host "  FAIL  fly fmt $($fc[0]):"; Write-Host $fo; exit 1 }
+}
+[IO.File]::WriteAllText("$F/bad.fly", "void main( {`n}`n")
+$fo = Invoke-In $F fmt bad.fly
+if ($fo -notmatch 'rc=2' -or $fo -notmatch '(?m)^bad\.fly:1:\d+: error: ') { Write-Host '  FAIL  a parse error of fly fmt:'; Write-Host $fo; exit 1 }
+Remove-Item "$F/bad.fly"
+$before = @'
+void f(const int x) {
+    if x > 0 {
+        x = 1
+    }  // stays here
+    if x > 1 { x = 2 }  // moves up
+    switch x { case 1: x = 3 case 2, 3: x = 4  break default: x = 5 }
+    switch x {
+        case 1: {
+            x = 6
+        }
+        default: x = 7  x = 8
+    }
+}
+'@
+$after = @'
+void f(const int x) {
+    if x > 0 {
+        x = 1
+    }  // stays here
+    if x > 1 { // moves up
+        x = 2
+    }
+    switch x {
+        case 1:
+            x = 3
+        case 2, 3:
+            x = 4
+            break
+        default:
+            x = 5
+    }
+    switch x {
+        case 1: {
+            x = 6
+        }
+        default:
+            x = 7
+            x = 8
+    }
+}
+'@
+[IO.File]::WriteAllText("$F/f.fly", $before.Replace("`r`n", "`n") + "`n")
+$fo = Invoke-In $F fmt .
+$got = [IO.File]::ReadAllText("$F/f.fly")
+if ($fo -notmatch 'rc=0' -or $got -ne ($after.Replace("`r`n", "`n") + "`n")) {
+    Write-Host '  FAIL  fly fmt laid f.fly out as:'; Write-Host $got; Write-Host $fo; exit 1
+}
+if ([IO.File]::ReadAllText("$F/.fly/gen/g.fly") -ne $oneLine) { Write-Host '  FAIL  fly fmt entered .fly/'; exit 1 }
+$fo = Invoke-In $F fmt --check .
+if ($fo -notmatch 'rc=0') { Write-Host '  FAIL  fly fmt is not stable on its own output:'; Write-Host $fo; exit 1 }
+Write-Host '  ok    fly fmt: errors for what it cannot format, no dot-directories, switch layout, comments in place, stable'
 
 Write-Host 'test_fly_build: all checks passed'
 exit 0

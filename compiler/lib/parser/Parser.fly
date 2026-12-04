@@ -134,6 +134,11 @@ public class Parser {
     // `return x` is located at `x`).
     List<int> stmtStarts
     List<ASTBlockStmt> stmtBlocks
+    // A switch is recorded as a block of its own, from its `{` to its `}`, whose
+    // "statements" are its `case`/`default` labels; the body of each label is a
+    // block too, listed here as well: it has no braces, and ends where the next
+    // label begins (fly-lang/fly#347).
+    List<ASTBlockStmt> caseBodies
     // Where each parameter starts (its modifiers included), and which parameter
     // list it belongs to (one group id per list), for wrapping long signatures.
     List<int> paramStarts
@@ -172,6 +177,7 @@ public class Parser {
         this.blocks = new List<ASTBlockStmt>()
         this.stmtStarts = new List<int>()
         this.stmtBlocks = new List<ASTBlockStmt>()
+        this.caseBodies = new List<ASTBlockStmt>()
         this.paramStarts = new List<int>()
         this.paramGroups = new List<int>()
         this.paramGroupId = 0
@@ -697,6 +703,18 @@ public class Parser {
         return this.stmtBlocks
     }
 
+    public List<ASTBlockStmt> getCaseBodies() {
+        return this.caseBodies
+    }
+
+    // noteStmt — record that a statement of `block` starts at the current token.
+    public void noteStmt(const ASTBlockStmt block) {
+        if this.recordBlocks {
+            this.stmtStarts.add(this.curLoc().getOffset())
+            this.stmtBlocks.add(block)
+        }
+    }
+
     // newParamGroup / noteParam — called by ParserFunction.parseParams; they
     // record nothing unless blocks are being recorded.
     public int newParamGroup() {
@@ -997,6 +1015,7 @@ public class Parser {
         delete this.blocks
         delete this.stmtStarts
         delete this.stmtBlocks
+        delete this.caseBodies
         delete this.paramStarts
         delete this.paramGroups
         delete this.diags
@@ -1482,10 +1501,7 @@ public class Parser {
     }
 
     public void parseStmt(const ASTBlockStmt block) {
-        if this.recordBlocks {
-            this.stmtStarts.add(this.curLoc().getOffset())
-            this.stmtBlocks.add(block)
-        }
+        this.noteStmt(block)
         if this.curIsKw("return") {
             this.parseReturn(block)
             return
@@ -1643,12 +1659,18 @@ public class Parser {
         this.reportWrappedCond()
         ASTExpr disc = this.parseExpr()
         s.setExpr(disc)
+        // the layout record of the switch's braces (see caseBodies): not in the tree
+        ASTBlockStmt layout = null
+        if this.recordBlocks {
+            layout = ASTBuilder.CreateBlockStmt(this.curLoc())
+        }
         this.expectPunct("{")
         bool sawDefault = false
         bool go = this.curIsPunct("}") == false && this.hadErr() == false
         while go {
             if this.curIsKw("case") {
                 SourceLocation cloc = this.curLoc()
+                this.noteLabel(layout)
                 this.bump()
                 ASTExpr cv = this.parseExpr()
                 // `case 3, 4:` — one case for several values: every value but the
@@ -1667,6 +1689,7 @@ public class Parser {
                 c.setExpr(cv)
                 ASTBlockStmt cbody = ASTBuilder.CreateBlockStmt(cloc)
                 this.parseCaseBody(cbody)
+                this.noteCaseBody(cbody)
                 c.setStmt(cbody)
                 s.addCase(c)
             } elsif this.curIsKw("default") {
@@ -1674,10 +1697,13 @@ public class Parser {
                     this.reportErr(DiagID.err_parser_syntax_default_error)
                 }
                 sawDefault = true
+                SourceLocation dloc = this.curLoc()
+                this.noteLabel(layout)
                 this.bump()
                 this.expectPunct(":")
-                ASTBlockStmt dbody = ASTBuilder.CreateBlockStmt(this.curLoc())
+                ASTBlockStmt dbody = ASTBuilder.CreateBlockStmt(dloc)
                 this.parseCaseBody(dbody)
+                this.noteCaseBody(dbody)
                 s.setDefault(dbody)
             } else {
                 go = false
@@ -1686,8 +1712,32 @@ public class Parser {
                 go = false
             }
         }
+        if layout != null {
+            layout.setEndLoc(this.curLoc())
+        }
         this.expectPunct("}")
+        if layout != null {
+            this.blocks.add(layout)
+        }
         block.addContent(s)
+    }
+
+    // noteLabel — a `case`/`default` label starts here, in the switch's layout
+    // record (null when blocks are not recorded).
+    public void noteLabel(const ASTBlockStmt layout) {
+        if layout != null {
+            this.noteStmt(layout)
+        }
+    }
+
+    // noteCaseBody — the body of a label, ended by the current token (the next
+    // label or the switch's `}`).
+    public void noteCaseBody(const ASTBlockStmt body) {
+        if this.recordBlocks {
+            body.setEndLoc(this.curLoc())
+            this.blocks.add(body)
+            this.caseBodies.add(body)
+        }
     }
 
     // parseCaseBody — statements up to the next case/default/'}'.
@@ -1696,6 +1746,7 @@ public class Parser {
                && this.curIsKw("default") == false && this.hadErr() == false
         while go {
             if this.curIsKw("break") {
+                this.noteStmt(body)
                 ASTBreakStmt _b = ASTBuilder.CreateBreakStmt(body, this.curLoc())
                 this.bump()
             } else {

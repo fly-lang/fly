@@ -46,6 +46,7 @@ public class Frontend {
     // time, which is what a one-shot CLI compile wants.
     ASTModuleCache modCache
     bool suiteEntry       // the build of one suite file on its own (FrontendOptions.getSuiteEntry)
+    bool programEntry     // --entry names the program's main() (FrontendOptions.getProgramEntry)
     List<string> defaultNsKeys   // the directories of the default namespace, as fileKeys (empty = all)
     bool walkFailed       // a directory or an entry of a walk could not be read (reportUnreadable)
     List<Pool> pools      // the pools of the files this compile parsed and no cache keeps
@@ -56,6 +57,7 @@ public class Frontend {
     public Frontend(const CompilerInstance ci) {
         this.ci = ci
         this.suiteEntry = false
+        this.programEntry = false
         this.defaultNsKeys = new List<string>()
         this.walkFailed = false
         this.pools = new List<Pool>()
@@ -761,8 +763,15 @@ public class Frontend {
     // nothing else: with no `namespace` it is outside the default namespace, so
     // the files with no namespace are not brought in, and a file declaring a
     // suite is never pulled (declaresSuite) - every suite is a build of its own.
+    //
+    // A program built from a named entry (`--entry <file>` outside test mode)
+    // has that file's main() and no other: a file that declares a top-level
+    // main() of its own is never pulled (declaresMain). The second program of a
+    // tree, with no `namespace` like the first, used to meet the first one's
+    // main() in the default namespace (fly-lang/fly#347).
     public bool resolveSourceDeps(const FrontendOptions fo, List<ASTModule> mods) {
         this.suiteEntry = fo.getSuiteEntry()
+        this.programEntry = fo.getProgramEntry()
         delete this.defaultNsKeys
         this.defaultNsKeys = new List<string>()
         int dk = 0
@@ -1031,10 +1040,14 @@ public class Frontend {
                         }
                         delete dp
                     }
-                    // a suite built on its own never reads another suite's file
+                    // a suite built on its own never reads another suite's file,
+                    // a program built from its entry never another program's
                     bool take = true
                     if this.suiteEntry {
                         take = this.declaresSuite(dm) == false
+                    }
+                    if this.programEntry && this.declaresMain(dm) {
+                        take = false
                     }
                     if take {
                         mods.add(dm)
@@ -1045,6 +1058,23 @@ public class Frontend {
             k = k + 1
         }
         return true
+    }
+
+    // declaresMain — does the module declare a top-level main()?
+    public bool declaresMain(const ASTModule m) {
+        List<ASTNode> nodes = m.getNodes()
+        int i = 0
+        while i < nodes.size() {
+            ASTNode nd = nodes.get(i)
+            ASTFunction f = nd.asFunction()
+            if f != null {
+                if str.equals(f.getName(), "main") {
+                    return true
+                }
+            }
+            i = i + 1
+        }
+        return false
     }
 
     // declaresSuite — does the module declare a `suite` at top level?

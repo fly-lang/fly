@@ -8,6 +8,7 @@ import fly.os.io
 import fly.os.path
 import fly.compiler.basic.*
 import fly.os.proc
+import fly.compiler.parser.scanTopLevelDecls
 
 // ─────────────────────────────────────────────────────────────────────────────
 // commands — the implementations of the project subcommands: init, version,
@@ -134,11 +135,13 @@ public int cmdInit(const string nameArg, const string versionArg) {
         io.printErrLn(str.concat("error: ", str.concat(manifestPath(), " already exists")))
         return 3
     }
-    fs.dirCreateAll("src", 493)
-
-    // src/main.fly — a valid Fly hello-world (void main + fly.os.io).
-    string prog = "namespace app\n\nimport fly.os.io\n\nvoid main() {\n    fly.os.io.printLn(\"Hello, world!\")\n}\n"
-    fs.writeStr("src/main.fly", prog, 420)
+    // Nothing is written over: a project's own main.fly used to be replaced by
+    // the template (fly-lang/fly#347).
+    string mainFile = "src/main.fly"
+    if fs.exists(mainFile) {
+        io.printErrLn(str.concat("error: ", str.concat(mainFile, " already exists")))
+        return 3
+    }
 
     // Manifest.fly — a class extending fly.meta.Manifest. Placeholders: %N% = name,
     // %V% = version, %F% = the current compiler version (the toolchain the project
@@ -156,10 +159,47 @@ class Manifest : fly.meta.Manifest {
 "
     string t1 = str.replace(manTpl, "%N%", name)
     string t2 = str.replace(t1, "%V%", ver)
-    fs.writeStr("Manifest.fly", str.replace(t2, "%F%", flyVersion()), 420)
+    string man = str.replace(t2, "%F%", flyVersion())
+
+    // The manifest must load before anything is written: a name or a version
+    // it refuses (`--name "Bad Name"`, `--version "1 0"`) used to leave a
+    // project no command could read (fly-lang/fly#347). The reader is the one
+    // every command uses, so init accepts exactly what they accept.
+    if initManifestOk(man, name, ver) == false {
+        return 3
+    }
+    fs.dirCreateAll("src", 493)
+
+    // src/main.fly — a valid Fly hello-world (void main + fly.os.io).
+    string prog = "namespace app\n\nimport fly.os.io\n\nvoid main() {\n    fly.os.io.printLn(\"Hello, world!\")\n}\n"
+    fs.writeStr(mainFile, prog, 420)
+    fs.writeStr("Manifest.fly", man, 420)
 
     io.printLn(str.concat("Created Manifest.fly + src/main.fly for ", name))
     return 0
+}
+
+// initManifestOk — the manifest text `fly init` would write loads: false with
+// every issue printed.
+public bool initManifestOk(const string man, const string name, const string ver) {
+    int e = 0
+    FlyManifestReader r = new FlyManifestReader()
+    Manifest m = r.read(man, e)
+    bool ok = e == 0
+    if ok == false {
+        int i = 0
+        while i < r.issueCount() {
+            io.printErrLn(str.concat("error: ", r.issueAt(i).getMessage()))
+            i = i + 1
+        }
+        string what = str.concat("error: no project created for --name '", name)
+        io.printErrLn(str.concat(what, str.concat("' --version '", str.concat(ver, "'"))))
+    }
+    if m != null {
+        delete m
+    }
+    delete r
+    return ok
 }
 
 // cmdBuild — read the manifest, build all targets (or one with `targetKey`).
@@ -328,6 +368,13 @@ public int cmdTest(const string profile, const bool force) {
         }
         if atEnd || atNl {
             string sf = str.trim(str.substring(list, start, i))
+            // a file named like a suite that declares none is not one: left out,
+            // with a line saying so. It used to be built as the program it is
+            // and run, its exit code reported as the suite's (fly-lang/fly#347).
+            if str.isEmpty(sf) == false && declaresNoSuite(sf) {
+                io.printLn(str.concat("  skip  ", str.concat(b.suiteKey(sf), " (no suite)")))
+                sf = ""
+            }
             if str.isEmpty(sf) == false {
                 string stem = b.suiteKey(sf)
                 string outp = str.concat(b.outDir(), str.concat("/", stem))
@@ -384,6 +431,18 @@ public int cmdTest(const string profile, const bool force) {
         delete mh
         return 1
     }
+}
+
+// declaresNoSuite — the source file reads, and declares no `suite` at top level
+// (the scan discovery uses: comments and literals skipped). A file that cannot
+// be read is left to the compile, which reports it.
+public bool declaresNoSuite(const string file) {
+    string src = fs.readStr(file)
+    if str.isEmpty(src) && fs.size(file) != 0 {
+        return false
+    }
+    string decls = scanTopLevelDecls(src)
+    return segCount(decls) <= 1
 }
 
 // cmdClean — remove what the builds of the project wrote: all of .fly/, or

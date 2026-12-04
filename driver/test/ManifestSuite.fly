@@ -271,6 +271,10 @@ suite ManifestSuite {
             FlyManifestReader mr = new FlyManifestReader()
             Manifest m = mr.read("namespace x  class C : Manifest { @@@ }", e)
             assert.assertEqI(e, 210, 42)
+            // where it does not parse is an issue, with its line and column
+            assert.assertTrue(mr.issueCount() > 0, 43)
+            assert.assertEqI(mr.issueAt(0).getLine(), 1, 44)
+            assert.assertTrue(mr.issueAt(0).getCol() > 1, 45)
             delete m
             delete mr
         }

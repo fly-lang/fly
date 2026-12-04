@@ -22,6 +22,8 @@
 #      source directory that cannot be read stops the build with its path;
 #   6. the command line is strict: unknown options, missing or invalid values and
 #      extra arguments are errors, and --target-cpu / --mcmodel reach LLVM.
+#   7. fly init, the target paths of fly build, --entry, fly test and fly fmt
+#      do what they say (fly-lang/fly#347).
 # Run from stage2.sh (STAGE=2 by default). Exit 0 = all checks passed.
 # -----------------------------------------------------------------------------
 set -euo pipefail
@@ -540,5 +542,204 @@ if [ "$(uname -m)" = x86_64 ]; then
     fi
 fi
 echo "  ok    --target-cpu and --mcmodel reach the target machine"
+
+# -- 7. the project commands keep their word (fly-lang/fly#347) ----------------------
+# Run in .fly/bootstrap/test, each project a directory of its own.
+C="$(cd "$OUT" && pwd)/commands"
+mkdir -p "$C"
+# prog NAME — a program that prints NAME
+prog() {
+    printf 'import fly.os.io\n\nvoid main() {\n    io.printLn("%s")\n}\n' "$1"
+}
+# run_in DIR ARGS... — run the stage's fly in DIR; its output, `rc=<exit>` last.
+run_in() {
+    local dir="$1"
+    shift
+    local rc=0
+    local o
+    o="$(cd "$dir" && "$FLY" "$@" 2>&1)" || rc=$?
+    printf '%s\nrc=%s\n' "$o" "$rc"
+}
+# has TEXT NEEDLE — TEXT holds NEEDLE as written
+has() {
+    case "$1" in
+        *"$2"*) return 0 ;;
+    esac
+    return 1
+}
+
+# fly init writes over nothing, and only a manifest that loads
+I="$C/init"
+mkdir -p "$I/src"
+echo '// my own program' > "$I/src/main.fly"
+io="$(run_in "$I" init --name mine)"
+if ! has "$io" 'rc=3' || ! has "$io" 'error: src/main.fly already exists' \
+        || ! grep -q 'my own program' "$I/src/main.fly" || [ -e "$I/Manifest.fly" ]; then
+    echo '  FAIL  fly init over an existing src/main.fly:'; echo "$io"; exit 1
+fi
+rm -rf "$I/src"
+for bad in name version; do
+    if [ "$bad" = name ]; then
+        io="$(run_in "$I" init --name 'Bad Name')"
+    else
+        io="$(run_in "$I" init --version '1 0')"
+    fi
+    if ! has "$io" 'rc=3' || ! has "$io" 'error: no project created' || [ -e "$I/Manifest.fly" ] || [ -e "$I/src" ]; then
+        echo "  FAIL  fly init with a bad $bad wrote a project no command can read:"; echo "$io"; exit 1
+    fi
+done
+echo '  ok    fly init writes over no src/main.fly, and refuses a name or a version the manifest refuses'
+
+# the path of a positional target is the file built: two programs in one
+# directory, announced by their names; a path missing, empty or above the
+# project is an error
+T="$C/targets"
+mkdir -p "$T/src"
+prog 'program a' > "$T/src/a.fly"
+prog 'program b' > "$T/src/b.fly"
+set_targets() {
+    printf 'class Manifest : fly.meta.Manifest {\n    string name = "targets"\n    string version = "1.0.0"\n    Target[] targets = { %s }\n}\n' "$1" > "$T/Manifest.fly"
+}
+set_targets 'new Target("a", "src/a.fly", ""), new Target("b", "src/b.fly", "")'
+to="$(run_in "$T" build)"
+if ! has "$to" 'rc=0' || ! printf '%s\n' "$to" | grep -qx '  fly a' || ! printf '%s\n' "$to" | grep -qx '  fly b'; then
+    echo '  FAIL  two positional targets in one directory:'; echo "$to"; exit 1
+fi
+ta="$("$T/.fly/debug/a" 2>&1 || true)"
+tb="$("$T/.fly/debug/b" 2>&1 || true)"
+[ "$ta" = 'program a' ] && [ "$tb" = 'program b' ] || { echo "  FAIL  the two programs printed '$ta' and '$tb'"; exit 1; }
+check_target() {
+    set_targets "$1"
+    to="$(run_in "$T" build)"
+    if ! has "$to" 'rc=1' || ! has "$to" "$2"; then
+        echo "  FAIL  $1:"; echo "$to"; exit 1
+    fi
+}
+check_target 'new Target("x", "src/nothere.fly", "")' "error: target 'x': path 'src/nothere.fly' does not exist"
+check_target 'new Target("x", "", "")' "error: target 'x': no path (the source file to build)"
+check_target 'new Target("x", "../a.fly", "")' "error: target 'x': path '../a.fly' is outside the project"
+echo '  ok    a positional target builds the file its path names; a path missing, empty or above the project is an error'
+
+# a manifest that does not parse says where
+set_targets 'new Target("a", "src/a.fly" "")'
+to="$(run_in "$T" build)"
+if ! has "$to" 'rc=210' || ! printf '%s\n' "$to" | grep -q '^Manifest.fly:4:[0-9]*: error: '; then
+    echo '  FAIL  a manifest syntax error without its place:'; echo "$to"; exit 1
+fi
+echo '  ok    a manifest syntax error names its line and column'
+
+# --entry: a second program with no namespace, next to the first (the other
+# file's main() is not part of the build)
+E="$C/entry"
+mkdir -p "$E/tool" "$E/app" "$E/out"
+prog 'the tool' > "$E/tool/Tool.fly"
+prog 'the app' > "$E/app/main.fly"
+eo="$(run_in "$E" --entry tool/Tool.fly --src-dir tool --src-dir app -o out/tool)"
+er="$("$E/out/tool" 2>&1 || true)"
+if ! has "$eo" 'rc=0' || [ "$er" != 'the tool' ]; then
+    echo "  FAIL  --entry next to another main() (printed '$er'):"; echo "$eo"; exit 1
+fi
+echo '  ok    --entry builds a second program with no namespace next to the first'
+
+# fly test leaves out a *Suite.fly that declares no suite, and says so
+U="$C/tests"
+mkdir -p "$U/src"
+cat > "$U/Manifest.fly" <<'EOF'
+class Manifest : fly.meta.Manifest {
+    string name = "tests"
+    string version = "1.0.0"
+    Target[] targets = { new Target("tests", "src/main.fly", "") }
+}
+EOF
+prog 'main' > "$U/src/main.fly"
+prog 'not a suite' > "$U/src/HelperSuite.fly"
+cat > "$U/src/RealSuite.fly" <<'EOF'
+namespace tests
+
+import fly.assert
+
+suite RealSuite {
+
+    void oneTest() {
+        case "one": {
+            assert.assertTrue(true, 1)
+        }
+    }
+}
+EOF
+uo="$(run_in "$U" test)"
+if ! has "$uo" 'rc=0' || ! printf '%s\n' "$uo" | grep -qx '  skip  src/HelperSuite (no suite)' \
+        || ! printf '%s\n' "$uo" | grep -qx '  PASS  src/RealSuite' || has "$uo" 'not a suite'; then
+    echo '  FAIL  fly test with a *Suite.fly that declares no suite:'; echo "$uo"; exit 1
+fi
+echo '  ok    fly test leaves out a *Suite.fly that declares no suite, with a line saying so'
+
+# fly fmt: what it cannot format is an error; dot-directories are not entered;
+# a parse error names the file; switch bodies are laid out; the comment after
+# the `}` of a block that spans lines stays; formatting twice changes nothing
+F="$C/fmt"
+mkdir -p "$F/.fly/gen"
+echo x > "$F/notes.txt"
+printf 'void g() { return }\n' > "$F/.fly/gen/g.fly"
+fo="$(run_in "$F" fmt nothere)"
+has "$fo" 'rc=2' && has "$fo" "fmt: no such file or directory: 'nothere'" || { echo '  FAIL  fly fmt nothere:'; echo "$fo"; exit 1; }
+fo="$(run_in "$F" fmt notes.txt)"
+has "$fo" 'rc=2' && has "$fo" "fmt: not a Fly source file: 'notes.txt'" || { echo '  FAIL  fly fmt notes.txt:'; echo "$fo"; exit 1; }
+printf 'void main( {\n}\n' > "$F/bad.fly"
+fo="$(run_in "$F" fmt bad.fly)"
+if ! has "$fo" 'rc=2' || ! printf '%s\n' "$fo" | grep -q '^bad\.fly:1:[0-9]*: error: '; then
+    echo '  FAIL  a parse error of fly fmt:'; echo "$fo"; exit 1
+fi
+rm -f "$F/bad.fly"
+cat > "$F/f.fly" <<'EOF'
+void f(const int x) {
+    if x > 0 {
+        x = 1
+    }  // stays here
+    if x > 1 { x = 2 }  // moves up
+    switch x { case 1: x = 3 case 2, 3: x = 4  break default: x = 5 }
+    switch x {
+        case 1: {
+            x = 6
+        }
+        default: x = 7  x = 8
+    }
+}
+EOF
+cat > "$F/want.txt" <<'EOF'
+void f(const int x) {
+    if x > 0 {
+        x = 1
+    }  // stays here
+    if x > 1 { // moves up
+        x = 2
+    }
+    switch x {
+        case 1:
+            x = 3
+        case 2, 3:
+            x = 4
+            break
+        default:
+            x = 5
+    }
+    switch x {
+        case 1: {
+            x = 6
+        }
+        default:
+            x = 7
+            x = 8
+    }
+}
+EOF
+fo="$(run_in "$F" fmt .)"
+if ! has "$fo" 'rc=0' || ! cmp -s "$F/f.fly" "$F/want.txt"; then
+    echo '  FAIL  fly fmt laid f.fly out as:'; cat "$F/f.fly"; echo "$fo"; exit 1
+fi
+[ "$(cat "$F/.fly/gen/g.fly")" = 'void g() { return }' ] || { echo '  FAIL  fly fmt entered .fly/'; exit 1; }
+fo="$(run_in "$F" fmt --check .)"
+has "$fo" 'rc=0' || { echo '  FAIL  fly fmt is not stable on its own output:'; echo "$fo"; exit 1; }
+echo '  ok    fly fmt: errors for what it cannot format, no dot-directories, switch layout, comments in place, stable'
 
 echo "test_fly_build: all checks passed"

@@ -20,9 +20,15 @@ import fly.os.io
 public class Formatter {
 
     bool ok
+    string file     // named in the parse errors ("" = none)
 
     public Formatter() {
         this.ok = true
+        this.file = ""
+    }
+
+    public void setFile(const string f) {
+        this.file = f
     }
 
     public bool isOk() {
@@ -41,6 +47,10 @@ public class Formatter {
         string lfEol = "\n"
         bool crlf = str.equals(lineEnding(src), crlfEol)
         string cur = str.replace(src, crlfEol, lfEol)
+        cur = this.hoistPass(cur)
+        if this.ok == false {
+            return src
+        }
         int pass = 0
         while pass < 16 {
             string next = this.layoutPass(cur)
@@ -83,14 +93,7 @@ public class Formatter {
         p.setRecordBlocks(true)
         ASTModule _ignored = p.parseModule("<fmt>")
         if p.isSuccess() == false {
-            // say why: line:col and message of each parse error
-            StoringDiagnosticConsumer sink = p.getSink()
-            int di = 0
-            while di < sink.count() {
-                string at = str.concat(sink.getLine(di), str.concat(":", sink.getCol(di)))
-                io.printErrLn(str.concat(str.concat("  ", at), str.concat(": ", sink.getText(di))))
-                di = di + 1
-            }
+            this.reportParseErrors(p)
             this.ok = false
             delete p
             return src
@@ -98,13 +101,14 @@ public class Formatter {
         List<ASTBlockStmt> blocks = p.getBlocks()
         List<int> starts = p.getStmtStarts()
         List<ASTBlockStmt> owners = p.getStmtBlocks()
+        List<ASTBlockStmt> cases = p.getCaseBodies()
 
         // the blocks that need a line break somewhere
         List<ASTBlockStmt> todo = new List<ASTBlockStmt>()
         int bi = 0
         while bi < blocks.size() {
             ASTBlockStmt b = blocks.get(bi)
-            if blockNeedsLayout(src, b, starts, owners) {
+            if this.needsLayout(src, b, starts, owners, cases) {
                 todo.add(b)
             }
             bi = bi + 1
@@ -125,15 +129,18 @@ public class Formatter {
                 while ci < starts.size() {
                     if owners.get(ci) == b {
                         int so = starts.get(ci)
-                        if isFirstOnLine(src, so) == false {
+                        bool onLabel = this.staysOnLabel(src, b, so, starts, owners, cases)
+                        if isFirstOnLine(src, so) == false && onLabel == false {
                             offs.add(so)
                             indents.add(inner)
                         }
                     }
                     ci = ci + 1
                 }
+                // a case body has no closing brace: it ends where the next
+                // label (or the switch's `}`) begins, which the switch places
                 int rb = b.getEndLoc().getOffset()
-                if isFirstOnLine(src, rb) == false {
+                if this.listHasBlock(cases, b) == false && isFirstOnLine(src, rb) == false {
                     offs.add(rb)
                     indents.add(base)
                 }
@@ -155,9 +162,163 @@ public class Formatter {
         return result
     }
 
+    // reportParseErrors — `<file>:line:col: error: <message>` for each parse error
+    // (the file left out when the formatter was given none).
+    public void reportParseErrors(const Parser p) {
+        StoringDiagnosticConsumer sink = p.getSink()
+        int di = 0
+        while di < sink.count() {
+            string at = str.concat(sink.getLine(di), str.concat(":", sink.getCol(di)))
+            if str.isEmpty(this.file) == false {
+                at = str.concat(this.file, str.concat(":", at))
+            }
+            io.printErrLn(str.concat(at, str.concat(": error: ", sink.getText(di))))
+            di = di + 1
+        }
+    }
+
+    // needsLayout — blockNeedsLayout, for a case body too: its statements are
+    // checked, and its end is the next label, which the switch places.
+    public bool needsLayout(const string src, const ASTBlockStmt b, const List<int> starts,
+            const List<ASTBlockStmt> owners, const List<ASTBlockStmt> cases) {
+        if this.listHasBlock(cases, b) == false {
+            return blockNeedsLayout(src, b, starts, owners)
+        }
+        int i = 0
+        while i < starts.size() {
+            if owners.get(i) == b && isFirstOnLine(src, starts.get(i)) == false {
+                if this.staysOnLabel(src, b, starts.get(i), starts, owners, cases) == false {
+                    return true
+                }
+            }
+            i = i + 1
+        }
+        return false
+    }
+
+    // staysOnLabel — the statement at `so` is the `{` block a case body opens
+    // with on the label's line (`case 1: {`), which stays there: only its own
+    // statements are laid out, below the label.
+    public bool staysOnLabel(const string src, const ASTBlockStmt b, const int so, const List<int> starts,
+            const List<ASTBlockStmt> owners, const List<ASTBlockStmt> cases) {
+        if this.listHasBlock(cases, b) == false || this.byteIs(src, so, 123) == false {
+            return false
+        }
+        int lb = b.getLoc().getOffset()
+        if lineStartOf(src, so) != lineStartOf(src, lb) {
+            return false
+        }
+        int i = 0
+        while i < starts.size() {
+            if owners.get(i) == b && starts.get(i) < so {
+                return false
+            }
+            i = i + 1
+        }
+        return true
+    }
+
+    // listHasBlock — `b` is one of `list`.
+    public bool listHasBlock(const List<ASTBlockStmt> list, const ASTBlockStmt b) {
+        int i = 0
+        while i < list.size() {
+            if list.get(i) == b {
+                return true
+            }
+            i = i + 1
+        }
+        return false
+    }
+
+    // hoistPass — the comment that ends a one-line block (`if c { a }  // why`)
+    // moves to the end of the `{` line, the block's first statement to the line
+    // below it: `if c { // why` / `    a }`, which the layout passes then finish.
+    // Only a block written on one line: the comment after the `}` of a block
+    // that spans lines stays where it is (it used to be moved too, by the tidy
+    // pass, which could not tell the two apart; fly-lang/fly#347).
+    public string hoistPass(const string src) {
+        Parser p = new Parser(src)
+        p.setRecordBlocks(true)
+        ASTModule _ignored = p.parseModule("<fmt>")
+        if p.isSuccess() == false {
+            this.reportParseErrors(p)
+            this.ok = false
+            delete p
+            return src
+        }
+        List<ASTBlockStmt> blocks = p.getBlocks()
+        List<int> stmts = p.getStmtStarts()
+        List<ASTBlockStmt> owners = p.getStmtBlocks()
+        List<int> starts = new List<int>()
+        List<int> ends = new List<int>()
+        List<string> texts = new List<string>()
+        int bi = 0
+        while bi < blocks.size() {
+            ASTBlockStmt b = blocks.get(bi)
+            int lb = b.getLoc().getOffset()
+            int rb = b.getEndLoc().getOffset()
+            if this.byteIs(src, lb, 123) && this.byteIs(src, rb, 125) && lineEndOf(src, lb) > rb {
+                this.hoistComment(src, b, stmts, owners, starts, ends, texts)
+            }
+            bi = bi + 1
+        }
+        if starts.size() == 0 {
+            delete texts
+            delete ends
+            delete starts
+            delete p
+            return src
+        }
+        string result = this.applyEdits(starts, ends, texts, src)
+        delete texts
+        delete ends
+        delete starts
+        delete p
+        return result
+    }
+
+    // hoistComment — the edits of hoistPass for the one-line block `b`, if a
+    // `//` comment follows its `}` on that line.
+    public void hoistComment(const string src, const ASTBlockStmt b, const List<int> stmts,
+            const List<ASTBlockStmt> owners, const List<int> starts, const List<int> ends, const List<string> texts) {
+        int lb = b.getLoc().getOffset()
+        int rb = b.getEndLoc().getOffset()
+        int n = str.len(src)
+        int a = rb + 1
+        while a < n && isBlankAt(src, a, false) {
+            a = a + 1
+        }
+        bool isComment = this.byteIs(src, a, 47) && this.byteIs(src, a + 1, 47)
+        if isComment == false {
+            return
+        }
+        // the first statement of the block (none: an empty body stays as written)
+        int first = 0 - 1
+        int i = 0
+        while i < stmts.size() {
+            if owners.get(i) == b {
+                int so = stmts.get(i)
+                if first < 0 || so < first {
+                    first = so
+                }
+            }
+            i = i + 1
+        }
+        if first < 0 {
+            return
+        }
+        int ce = lineEndOf(src, a)
+        string comment = str.substring(src, a, ce)
+        string inner = str.concat(lineIndent(src, lb), "    ")
+        starts.add(rb + 1)
+        ends.add(ce)
+        texts.add("")
+        starts.add(lb + 1)
+        ends.add(first)
+        texts.add(str.concat(" ", str.concat(comment, str.concat("\n", inner))))
+    }
+
     // tidyPass — fix, around every block, what expanding a one-liner leaves behind:
-    //   `}  // why`       the comment that ended the one-liner moves to the end of
-    //                     the `{` line (when that line ends with the `{`);
     //   `}` / `elsif …`   an `elsif`/`else` alone after a `}` line joins it: `} elsif …`;
     //   `f()    {`        the spaces that aligned one-liners collapse to one.
     // Offsets come from the parsed blocks, so nothing inside a string literal moves.
@@ -223,24 +384,7 @@ public class Formatter {
         while a < n && isBlankAt(src, a, false) {
             a = a + 1
         }
-        if this.byteIs(src, a, 47) && this.byteIs(src, a + 1, 47) {
-            // `}  // why`: only when the `{` line ends with the `{`
-            int lbEnd = lineEndOf(src, lb)
-            int t = lb + 1
-            while t < lbEnd && isBlankAt(src, t, true) {
-                t = t + 1
-            }
-            if t == lbEnd {
-                int ce = lineEndOf(src, a)
-                string comment = str.substring(src, a, ce)
-                starts.add(rb + 1)
-                ends.add(ce)
-                texts.add("")
-                starts.add(lb + 1)
-                ends.add(lb + 1)
-                texts.add(str.concat(" ", comment))
-            }
-        } elsif this.byteIs(src, a, 10) {
+        if this.byteIs(src, a, 10) {
             // `}` then a line that starts with `elsif` / `else`
             int w = a + 1
             while w < n && isBlankAt(src, w, false) {

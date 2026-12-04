@@ -151,7 +151,8 @@ public class BuildProfile {
 }
 
 // A build target. The positional form `new Target(name, path, lib)` names one
-// source file whose directory is compiled; the named form (0.15.2)
+// source file, inside the project, whose directory is compiled (an
+// executable's entry: Builder.entryOf); the named form (0.15.2)
 // `{ name = ..., srcDirs = {...}, ... }` also carries the fields below. No
 // `lib` = an executable. Paths are relative to the package root; in libDirs,
 // flags and a profile's debugPrefixMap, `@out` stands for the output directory.

@@ -836,6 +836,8 @@ public class Driver {
         fo.setTestMode(testMode)
         // --entry in test mode: one suite file, built on its own
         fo.setSuiteEntry(testMode && hasEntry)
+        // --entry outside test mode: the named file holds the program's only main()
+        fo.setProgramEntry(hasEntry && testMode == false)
         fo.setCreateShared(isShared)
         fo.setCreateLibrary(createLibrary)
         fo.setCreateHeader(createHeader)

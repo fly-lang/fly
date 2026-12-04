@@ -46,13 +46,25 @@ public int cmdFmt(const string pathsSemi, const bool check) {
         delete files
         return 2
     }
-    int i = 0
-    while i < np {
-        collectFlyFiles(segAt(pathsSemi, i), files)
-        i = i + 1
-    }
+    // A path that names nothing to format is an error: a nonexistent directory or
+    // a file that is not Fly source used to succeed with "0 file(s) reformatted"
+    // (fly-lang/fly#347).
     int changed = 0
     int broken = 0
+    int i = 0
+    while i < np {
+        string arg = segAt(pathsSemi, i)
+        if fs.exists(arg) == false {
+            io.printErrLn(str.concat(str.concat("fmt: no such file or directory: '", arg), "'"))
+            broken = broken + 1
+        } elsif path.isDir(arg) == false && str.endsWith(arg, ".fly") == false {
+            io.printErrLn(str.concat(str.concat("fmt: not a Fly source file: '", arg), "'"))
+            broken = broken + 1
+        } else {
+            collectFlyFiles(arg, files)
+        }
+        i = i + 1
+    }
     int fi = 0
     while fi < files.size() {
         string f = files.get(fi)
@@ -63,6 +75,8 @@ public int cmdFmt(const string pathsSemi, const bool check) {
             src = fs.readBytes(f)
         }
         Formatter fm = new Formatter()
+        // the parse errors name the file (`f:line:col: error: …`)
+        fm.setFile(f)
         string out = fm.format(src)
         if readable == false {
             io.printErrLn(str.concat(str.concat("fmt: cannot read '", f), "'"))
@@ -97,7 +111,10 @@ public int cmdFmt(const string pathsSemi, const bool check) {
 }
 
 // collectFlyFiles — `p` itself when it is a .fly file, else every .fly file
-// below it (never a .fly.h: generated headers are not sources).
+// below it (never a .fly.h: generated headers are not sources). A directory
+// whose name starts with a dot is never entered (discoverySkipsDir, the rule of
+// every source walk): .fly/ holds what builds write, generated sources among
+// them, and .git is not source (fly-lang/fly#347).
 public void collectFlyFiles(const string p, const List<string> out) {
     if path.isDir(p) == false {
         if str.endsWith(p, ".fly") {
@@ -126,7 +143,7 @@ public void collectFlyFiles(const string p, const List<string> out) {
         // by cmdFmt too
         if mem.readInt(items, off + 40) == 0 {
             out.add(full)
-        } else {
+        } elsif path.isDir(full) == false || discoverySkipsDir(entry) == false {
             collectFlyFiles(full, out)
         }
         i = i + 1
@@ -230,7 +247,9 @@ public bool blockNeedsLayout(const string src, const ASTBlockStmt b, const List<
     return isFirstOnLine(src, b.getEndLoc().getOffset()) == false
 }
 
-// isNestedIn — `b` lies strictly inside another block of `list`.
+// isNestedIn — `b` lies inside another block of `list`: it starts after the
+// other's start and ends before its end, or at it (the last body of a switch
+// ends at the switch's `}`).
 public bool isNestedIn(const ASTBlockStmt b, const List<ASTBlockStmt> list) {
     int l = b.getLoc().getOffset()
     int r = b.getEndLoc().getOffset()
@@ -239,7 +258,7 @@ public bool isNestedIn(const ASTBlockStmt b, const List<ASTBlockStmt> list) {
         ASTBlockStmt o = list.get(i)
         int ol = o.getLoc().getOffset()
         int orr = o.getEndLoc().getOffset()
-        if ol < l && r < orr {
+        if ol < l && r <= orr {
             return true
         }
         i = i + 1

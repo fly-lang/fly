@@ -377,6 +377,38 @@ suite BuilderSuite {
             delete b
             delete m
         }
+        case "a positional target: its path is the entry, inside the project": {
+            Manifest m = new Manifest()
+            Builder b = new Builder(m, "debug", false)
+            Target app = new Target("app", "app", "src/a.fly", "")
+            assert.assertStr(b.entryOf(app), "src/a.fly", 521)
+            Target lib = new Target("lib", "lib", "src/l.fly", "static")
+            assert.assertStr(b.entryOf(lib), "", 522)                // a library has no entry
+            Target named = new Target("tool", "tool", "", "")
+            named.getSrcDirs().add("tools/x")
+            assert.assertStr(b.entryOf(named), "", 523)
+            named.setEntry("tools/x/Tool.fly")
+            assert.assertStr(b.entryOf(named), "tools/x/Tool.fly", 524)
+            assert.assertTrue(b.insideProject("src/a.fly"), 525)
+            assert.assertTrue(b.insideProject("src/../b.fly"), 526)
+            assert.assertFalse(b.insideProject("../a.fly"), 527)
+            assert.assertFalse(b.insideProject("src/../../a.fly"), 528)
+            assert.assertTrue(b.insideProject(path.join(path.absolute("."), "x.fly")), 529)
+            Target empty = new Target("e", "e", "", "")
+            assert.assertStr(b.pathError(empty), "target 'e': no path (the source file to build)", 530)
+            Target above = new Target("u", "u", "../a.fly", "")
+            assert.assertStr(b.pathError(above), "target 'u': path '../a.fly' is outside the project", 534)
+            Target gone = new Target("g", "g", "no/such/file.fly", "")
+            assert.assertStr(b.pathError(gone), "target 'g': path 'no/such/file.fly' does not exist", 535)
+            delete gone
+            delete above
+            delete empty
+            delete named
+            delete lib
+            delete app
+            delete b
+            delete m
+        }
         case "the fingerprint lists files sorted, whatever the directory order": {
             string root = path.join(builderTmp(), "fly_fp_sort")
             if fs.exists(root) {
