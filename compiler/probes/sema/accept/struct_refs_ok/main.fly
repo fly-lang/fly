@@ -1,0 +1,23 @@
+// Only what a struct holds inline can close a cycle: a class reference is
+// a reference, so this is fine (fly-lang/fly#341).
+
+class Node {
+    Pair pair
+    Node next
+}
+
+struct Pair {
+    Node node
+    int v
+}
+
+void main() {
+    Pair p = new Pair()
+    p.v = 3
+    Node n = new Node()
+    n.pair = p
+    if n.pair.v != 3 {
+        fail 1
+    }
+    delete n
+}

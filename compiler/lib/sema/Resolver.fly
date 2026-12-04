@@ -1052,6 +1052,12 @@ public class Resolver : ASTVisitor {
         }
         this.deferInits = false
 
+        // a struct that holds itself by value has no layout: nothing after this
+        // can walk its fields (fly-lang/fly#341)
+        if ResolverClass.checkStructCycles(this, classes) {
+            return
+        }
+
         // the field initializers, now that every class has its members; one may
         // have been resolved already by an initializer that names its field
         int pi = 0

@@ -1,0 +1,11 @@
+// Two structs, each holding the other by value: reported once.
+struct S {
+    P p
+}
+
+struct P {
+    S s
+}
+
+void main() {
+}

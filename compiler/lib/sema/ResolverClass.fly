@@ -308,8 +308,20 @@ public class ResolverClass {
                     bc = null
                 }
             }
+            // a base that is the class itself, or derives from it, closes a cycle
+            // (fly-lang/fly#341): reported with the cycle, and not linked, so the
+            // hierarchy every later walk descends stays finite
+            string cycle = ""
             if bc != null {
                 ResolverClass.resolveClassType(r, bc)
+                cycle = ResolverClass.basePath(bc, cls)
+                if str.isEmpty(cycle) == false {
+                    string path = str.concat(str.concat(cls.getName(), " -> "), cycle)
+                    r.diagStr2(ac.getNameLoc(), DiagID.err_sema_inheritance_cycle, ResolverClass.kindAndName(cls), path)
+                    bc = null
+                }
+            }
+            if bc != null {
                 cls.addBaseClass(bc)
                 // a class with code needs the code of its bases (its vtable holds
                 // their methods); an unused specialization marks them on its use
@@ -497,6 +509,153 @@ public class ResolverClass {
             i = i + 1
         }
         return null
+    }
+
+    // basePath — "from -> … -> to" when `to` is `from` or one of its bases, through
+    // the bases linked so far, else "". The linked hierarchy has no cycle (a base
+    // that would close one is never linked), so the walk ends.
+    public static string basePath(const SemaClassType from, const SemaClassType to) {
+        if from == to {
+            return from.getName()
+        }
+        List<SemaClassType> bases = from.getBaseClasses()
+        int i = 0
+        while i < bases.size() {
+            string rest = ResolverClass.basePath(bases.get(i), to)
+            if str.isEmpty(rest) == false {
+                return str.concat(str.concat(from.getName(), " -> "), rest)
+            }
+            i = i + 1
+        }
+        return ""
+    }
+
+    // kindAndName — "class 'A'", "interface 'I'" or "struct 'S'", for a message.
+    public static string kindAndName(const SemaClassType cls) {
+        string kind = "class"
+        if cls.getClassKind() == SemaClassKind.INTERFACE {
+            kind = "interface"
+        } elsif cls.getClassKind() == SemaClassKind.STRUCT {
+            kind = "struct"
+        }
+        return str.concat(str.concat(str.concat(kind, " '"), cls.getName()), "'")
+    }
+
+    // checkStructCycles — a struct holds its struct fields and the elements of its
+    // sized array fields inline, and its base's fields too: one that holds itself
+    // that way, directly or through others, has no finite size, and creating it
+    // never ends (fly-lang/fly#341). Each such cycle is reported once, at the first
+    // struct of it in declaration order. True when one was found: the caller stops
+    // there, since the passes after it descend these fields.
+    public static bool checkStructCycles(const Resolver r, const List<SemaClassType> classes) {
+        List<SemaClassType> reported = new List<SemaClassType>()
+        int i = 0
+        while i < classes.size() {
+            SemaClassType root = classes.get(i)
+            if root.getClassKind() == SemaClassKind.STRUCT && ResolverClass.holds(reported, root) == false {
+                List<SemaClassType> path = new List<SemaClassType>()
+                List<SemaClassType> seen = new List<SemaClassType>()
+                path.add(root)
+                if ResolverClass.inlineReaches(root, root, path, seen) {
+                    string text = root.getName()
+                    int k = 1
+                    while k < path.size() {
+                        text = str.concat(str.concat(text, " -> "), path.get(k).getName())
+                        reported.add(path.get(k))
+                        k = k + 1
+                    }
+                    text = str.concat(str.concat(text, " -> "), root.getName())
+                    ASTClass ac = root.getAST()
+                    r.diagStr2(ac.getNameLoc(), DiagID.err_sema_struct_contains_itself, root.getName(), text)
+                    reported.add(root)
+                }
+                delete path
+                delete seen
+            }
+            i = i + 1
+        }
+        bool found = reported.size() > 0
+        delete reported
+        return found
+    }
+
+    // inlineReaches — does a struct held inline by `at` lead back to `root`? On
+    // true, `path` holds the structs from `root` to the last one before it;
+    // `seen` keeps a struct from being walked twice.
+    public static bool inlineReaches(const SemaClassType at, const SemaClassType root, const List<SemaClassType> path,
+            const List<SemaClassType> seen) {
+        List<SemaClassType> next = ResolverClass.inlineStructs(at)
+        bool found = false
+        int i = 0
+        while i < next.size() && found == false {
+            SemaClassType s = next.get(i)
+            if s == root {
+                found = true
+            } elsif ResolverClass.holds(seen, s) == false {
+                seen.add(s)
+                path.add(s)
+                if ResolverClass.inlineReaches(s, root, path, seen) {
+                    found = true
+                } else {
+                    int last = (int)path.size() - 1
+                    path.remove(last)
+                }
+            }
+            i = i + 1
+        }
+        delete next
+        return found
+    }
+
+    // holds — is `c` one of `list` (the same object)?
+    public static bool holds(const List<SemaClassType> list, const SemaClassType c) {
+        int i = 0
+        while i < list.size() {
+            if list.get(i) == c {
+                return true
+            }
+            i = i + 1
+        }
+        return false
+    }
+
+    // inlineStructs — the structs `s` holds inline: its struct base, the struct of
+    // each own instance field, the struct element of each sized array field.
+    public static List<SemaClassType> inlineStructs(const SemaClassType s) {
+        List<SemaClassType> res = new List<SemaClassType>()
+        List<SemaClassType> bases = s.getBaseClasses()
+        int b = 0
+        while b < bases.size() {
+            if bases.get(b).getClassKind() == SemaClassKind.STRUCT {
+                res.add(bases.get(b))
+            }
+            b = b + 1
+        }
+        List<SemaClassAttribute> own = s.getAttributeList()
+        int i = 0
+        while i < own.size() {
+            SemaClassAttribute a = own.get(i)
+            if a.isStatic() == false && a.getInherited() == null {
+                SemaType t = a.getType()
+                bool sized = true
+                while sized && t != null {
+                    SemaArrayType at = t.asArray()
+                    if at != null && at.getSizeExpr() != null {
+                        t = at.getElementType()
+                    } else {
+                        sized = false
+                    }
+                }
+                if t != null {
+                    SemaClassType c = t.asClass()
+                    if c != null && c.getClassKind() == SemaClassKind.STRUCT {
+                        res.add(c)
+                    }
+                }
+            }
+            i = i + 1
+        }
+        return res
     }
 
     // linkOverride — set meth.Overridden to the base method (matched by name +

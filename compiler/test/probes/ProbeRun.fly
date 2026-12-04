@@ -57,6 +57,23 @@ string flyUnderTest() {
     return stageFly(stage)
 }
 
+// optimizedOnly — why the probe in `src` is not given to this fly, or "". A
+// probe with an optimized-only.txt needs the optimized compiler a release ships
+// (stage 2 and later, -O2): stage 1's is built by the seed at -O0, with stack
+// frames several times larger, and runs out of its stack below the nesting
+// limits that probe stands at (fly-lang/fly#341).
+string optimizedOnly(const string src) {
+    string marker = path.join(src, "optimized-only.txt")
+    if fs.exists(marker) == false {
+        return ""
+    }
+    string stage = env.get("STAGE")
+    if str.equals(stage, "0") == false && str.equals(stage, "1") == false {
+        return ""
+    }
+    return str.trim(readText(marker))
+}
+
 // probeRoot — compiler/probes/<family>.
 string probeRoot(const string family) {
     return path.join("compiler/probes", family)

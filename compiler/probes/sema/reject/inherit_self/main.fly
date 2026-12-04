@@ -1,0 +1,6 @@
+// A class that is its own base.
+class A : A {
+}
+
+void main() {
+}

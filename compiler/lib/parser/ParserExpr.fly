@@ -23,11 +23,25 @@ public class ParserExpr {
         return ParserExpr.parseAssign(p)
     }
 
+    // parseAssign — an expression, a level of nesting deeper than where it stands
+    // (fly-lang/fly#341: Parser.enterNest).
     public static ASTExpr parseAssign(const Parser p) {
+        if p.enterNest() == false {
+            return ASTBuilder.CreateNullValue(p.curLoc())
+        }
+        p.beginExpr()
+        ASTExpr e = ParserExpr.parseAssignIn(p)
+        p.endExpr()
+        p.leaveNest()
+        return e
+    }
+
+    public static ASTExpr parseAssignIn(const Parser p) {
         ASTExpr left = ParserExpr.parseTernary(p)
         if p.curIsPunct("=") {
             SourceLocation oploc = p.curLoc()
             p.bump()
+            p.countOp(oploc)
             ASTExpr right = ParserExpr.parseAssign(p)
             return ASTBuilder.CreateBinary(oploc, ASTBinaryKind.OP_BINARY_ASSIGN, left, right)
         }
@@ -63,6 +77,7 @@ public class ParserExpr {
             if isCompound {
                 SourceLocation oploc = p.curLoc()
                 p.bump()
+                p.countOp(oploc)
                 ASTExpr right = ParserExpr.parseAssign(p)
                 return ASTBuilder.CreateBinary(oploc, ck, left, right)
             }
@@ -76,6 +91,7 @@ public class ParserExpr {
         if p.curIsPunct("?") {
             SourceLocation tloc = p.curLoc()
             p.bump()
+            p.countOp(tloc)
             ASTExpr t = ParserExpr.parse(p)
             SourceLocation floc = p.curLoc()
             if p.curIsPunct(":") {
@@ -83,7 +99,11 @@ public class ParserExpr {
             } else {
                 p.reportErr(DiagID.err_parser_ternary_expr)
             }
+            if p.enterNest() == false {
+                return ASTBuilder.CreateNullValue(p.curLoc())
+            }
             ASTExpr f = ParserExpr.parseTernary(p)
+            p.leaveNest()
             return ASTBuilder.CreateTernary(cond, tloc, t, floc, f)
         }
         return cond
@@ -105,6 +125,10 @@ public class ParserExpr {
             if prec >= minPrec && prec > 0 {
                 SourceLocation oploc = p.curLoc()
                 p.bump()
+                p.countOp(oploc)
+                if p.hadErr() {
+                    go = false
+                }
                 ASTExpr right = ParserExpr.parseBin(p, prec + 1)
                 string rightOp = p.getLastBinOp()
                 ParserExpr.checkMix(p, oploc, op, leftOp)
@@ -151,24 +175,24 @@ public class ParserExpr {
         if p.curIsIdent() && p.nxtIsIdent() && str.equals(p.curText(), "weak") {
             p.noteRemoved(p.curLoc(), "weak")
             p.bump()
-            return ParserExpr.parseUnary(p)
+            return ParserExpr.parseOperand(p)
         }
         if p.curIsPunct("!") {
             SourceLocation loc = p.curLoc()
             p.bump()
-            ASTExpr operand = ParserExpr.parseUnary(p)
+            ASTExpr operand = ParserExpr.parseOperand(p)
             return ASTBuilder.CreateUnary(loc, ASTUnaryKind.OP_UNARY_NOT_LOG, operand)
         }
         if p.curIsPunct("++") {
             SourceLocation loc = p.curLoc()
             p.bump()
-            ASTExpr operand = ParserExpr.parseUnary(p)
+            ASTExpr operand = ParserExpr.parseOperand(p)
             return ASTBuilder.CreateUnary(loc, ASTUnaryKind.OP_UNARY_PRE_INCR, operand)
         }
         if p.curIsPunct("--") {
             SourceLocation loc = p.curLoc()
             p.bump()
-            ASTExpr operand = ParserExpr.parseUnary(p)
+            ASTExpr operand = ParserExpr.parseOperand(p)
             return ASTBuilder.CreateUnary(loc, ASTUnaryKind.OP_UNARY_PRE_DECR, operand)
         }
         // unary minus (B007, doc Appendix B): `-x` in operand position only —
@@ -177,10 +201,21 @@ public class ParserExpr {
         if p.curIsPunct("-") {
             SourceLocation loc = p.curLoc()
             p.bump()
-            ASTExpr operand = ParserExpr.parseUnary(p)
+            ASTExpr operand = ParserExpr.parseOperand(p)
             return ASTBuilder.CreateUnary(loc, ASTUnaryKind.OP_UNARY_NEG, operand)
         }
         return ParserExpr.parsePostfix(p)
+    }
+
+    // parseOperand — the operand of a prefix operator or a cast, a level of nesting
+    // deeper (fly-lang/fly#341).
+    public static ASTExpr parseOperand(const Parser p) {
+        if p.enterNest() == false {
+            return ASTBuilder.CreateNullValue(p.curLoc())
+        }
+        ASTExpr e = ParserExpr.parseUnary(p)
+        p.leaveNest()
+        return e
     }
 
     public static ASTExpr parsePostfix(const Parser p) {
@@ -188,6 +223,10 @@ public class ParserExpr {
         bool go = true
         while go {
             if p.curIsPunct(".") {
+                p.countOp(p.curLoc())
+                if p.hadErr() {
+                    go = false
+                }
                 p.bump()
                 SourceLocation loc = p.curLoc()
                 string nm = ""
@@ -210,6 +249,10 @@ public class ParserExpr {
                 // not after it, so it chains in both directions: `m[i][j]` reads a
                 // nested array and `k[i].f` reaches a field of an element.
                 SourceLocation sloc = p.curLoc()
+                p.countOp(sloc)
+                if p.hadErr() {
+                    go = false
+                }
                 p.bump()
                 ASTExpr idx = ParserExpr.parse(p)
                 p.expectPunct("]")
@@ -317,7 +360,7 @@ public class ParserExpr {
             if p.curIsBuiltinType() && p.nxtIsPunct(")") && p.curIsKw("error") == false {
                 ASTType castTy = p.parseBuiltinType()
                 p.expectPunct(")")
-                ASTExpr operand = ParserExpr.parseUnary(p)
+                ASTExpr operand = ParserExpr.parseOperand(p)
                 return ASTBuilder.CreateCast(operand, castTy)
             }
             ASTExpr e = ParserExpr.parse(p)

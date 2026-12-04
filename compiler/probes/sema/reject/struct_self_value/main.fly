@@ -1,0 +1,7 @@
+// A struct that holds itself by value has no finite size.
+struct S {
+    S inner
+}
+
+void main() {
+}

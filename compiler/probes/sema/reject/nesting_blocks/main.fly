@@ -1,0 +1,605 @@
+// 300 nested blocks: past the limit of 256 levels.
+void main() {
+    int x = 1
+    if x == 1 {
+    if x == 1 {
+    if x == 1 {
+    if x == 1 {
+    if x == 1 {
+    if x == 1 {
+    if x == 1 {
+    if x == 1 {
+    if x == 1 {
+    if x == 1 {
+    if x == 1 {
+    if x == 1 {
+    if x == 1 {
+    if x == 1 {
+    if x == 1 {
+    if x == 1 {
+    if x == 1 {
+    if x == 1 {
+    if x == 1 {
+    if x == 1 {
+    if x == 1 {
+    if x == 1 {
+    if x == 1 {
+    if x == 1 {
+    if x == 1 {
+    if x == 1 {
+    if x == 1 {
+    if x == 1 {
+    if x == 1 {
+    if x == 1 {
+    if x == 1 {
+    if x == 1 {
+    if x == 1 {
+    if x == 1 {
+    if x == 1 {
+    if x == 1 {
+    if x == 1 {
+    if x == 1 {
+    if x == 1 {
+    if x == 1 {
+    if x == 1 {
+    if x == 1 {
+    if x == 1 {
+    if x == 1 {
+    if x == 1 {
+    if x == 1 {
+    if x == 1 {
+    if x == 1 {
+    if x == 1 {
+    if x == 1 {
+    if x == 1 {
+    if x == 1 {
+    if x == 1 {
+    if x == 1 {
+    if x == 1 {
+    if x == 1 {
+    if x == 1 {
+    if x == 1 {
+    if x == 1 {
+    if x == 1 {
+    if x == 1 {
+    if x == 1 {
+    if x == 1 {
+    if x == 1 {
+    if x == 1 {
+    if x == 1 {
+    if x == 1 {
+    if x == 1 {
+    if x == 1 {
+    if x == 1 {
+    if x == 1 {
+    if x == 1 {
+    if x == 1 {
+    if x == 1 {
+    if x == 1 {
+    if x == 1 {
+    if x == 1 {
+    if x == 1 {
+    if x == 1 {
+    if x == 1 {
+    if x == 1 {
+    if x == 1 {
+    if x == 1 {
+    if x == 1 {
+    if x == 1 {
+    if x == 1 {
+    if x == 1 {
+    if x == 1 {
+    if x == 1 {
+    if x == 1 {
+    if x == 1 {
+    if x == 1 {
+    if x == 1 {
+    if x == 1 {
+    if x == 1 {
+    if x == 1 {
+    if x == 1 {
+    if x == 1 {
+    if x == 1 {
+    if x == 1 {
+    if x == 1 {
+    if x == 1 {
+    if x == 1 {
+    if x == 1 {
+    if x == 1 {
+    if x == 1 {
+    if x == 1 {
+    if x == 1 {
+    if x == 1 {
+    if x == 1 {
+    if x == 1 {
+    if x == 1 {
+    if x == 1 {
+    if x == 1 {
+    if x == 1 {
+    if x == 1 {
+    if x == 1 {
+    if x == 1 {
+    if x == 1 {
+    if x == 1 {
+    if x == 1 {
+    if x == 1 {
+    if x == 1 {
+    if x == 1 {
+    if x == 1 {
+    if x == 1 {
+    if x == 1 {
+    if x == 1 {
+    if x == 1 {
+    if x == 1 {
+    if x == 1 {
+    if x == 1 {
+    if x == 1 {
+    if x == 1 {
+    if x == 1 {
+    if x == 1 {
+    if x == 1 {
+    if x == 1 {
+    if x == 1 {
+    if x == 1 {
+    if x == 1 {
+    if x == 1 {
+    if x == 1 {
+    if x == 1 {
+    if x == 1 {
+    if x == 1 {
+    if x == 1 {
+    if x == 1 {
+    if x == 1 {
+    if x == 1 {
+    if x == 1 {
+    if x == 1 {
+    if x == 1 {
+    if x == 1 {
+    if x == 1 {
+    if x == 1 {
+    if x == 1 {
+    if x == 1 {
+    if x == 1 {
+    if x == 1 {
+    if x == 1 {
+    if x == 1 {
+    if x == 1 {
+    if x == 1 {
+    if x == 1 {
+    if x == 1 {
+    if x == 1 {
+    if x == 1 {
+    if x == 1 {
+    if x == 1 {
+    if x == 1 {
+    if x == 1 {
+    if x == 1 {
+    if x == 1 {
+    if x == 1 {
+    if x == 1 {
+    if x == 1 {
+    if x == 1 {
+    if x == 1 {
+    if x == 1 {
+    if x == 1 {
+    if x == 1 {
+    if x == 1 {
+    if x == 1 {
+    if x == 1 {
+    if x == 1 {
+    if x == 1 {
+    if x == 1 {
+    if x == 1 {
+    if x == 1 {
+    if x == 1 {
+    if x == 1 {
+    if x == 1 {
+    if x == 1 {
+    if x == 1 {
+    if x == 1 {
+    if x == 1 {
+    if x == 1 {
+    if x == 1 {
+    if x == 1 {
+    if x == 1 {
+    if x == 1 {
+    if x == 1 {
+    if x == 1 {
+    if x == 1 {
+    if x == 1 {
+    if x == 1 {
+    if x == 1 {
+    if x == 1 {
+    if x == 1 {
+    if x == 1 {
+    if x == 1 {
+    if x == 1 {
+    if x == 1 {
+    if x == 1 {
+    if x == 1 {
+    if x == 1 {
+    if x == 1 {
+    if x == 1 {
+    if x == 1 {
+    if x == 1 {
+    if x == 1 {
+    if x == 1 {
+    if x == 1 {
+    if x == 1 {
+    if x == 1 {
+    if x == 1 {
+    if x == 1 {
+    if x == 1 {
+    if x == 1 {
+    if x == 1 {
+    if x == 1 {
+    if x == 1 {
+    if x == 1 {
+    if x == 1 {
+    if x == 1 {
+    if x == 1 {
+    if x == 1 {
+    if x == 1 {
+    if x == 1 {
+    if x == 1 {
+    if x == 1 {
+    if x == 1 {
+    if x == 1 {
+    if x == 1 {
+    if x == 1 {
+    if x == 1 {
+    if x == 1 {
+    if x == 1 {
+    if x == 1 {
+    if x == 1 {
+    if x == 1 {
+    if x == 1 {
+    if x == 1 {
+    if x == 1 {
+    if x == 1 {
+    if x == 1 {
+    if x == 1 {
+    if x == 1 {
+    if x == 1 {
+    if x == 1 {
+    if x == 1 {
+    if x == 1 {
+    if x == 1 {
+    if x == 1 {
+    if x == 1 {
+    if x == 1 {
+    if x == 1 {
+    if x == 1 {
+    if x == 1 {
+    if x == 1 {
+    if x == 1 {
+    if x == 1 {
+    if x == 1 {
+    if x == 1 {
+    if x == 1 {
+    if x == 1 {
+    if x == 1 {
+    if x == 1 {
+    if x == 1 {
+    if x == 1 {
+    if x == 1 {
+    if x == 1 {
+    if x == 1 {
+    if x == 1 {
+    if x == 1 {
+    if x == 1 {
+    if x == 1 {
+    if x == 1 {
+    if x == 1 {
+    if x == 1 {
+    if x == 1 {
+    if x == 1 {
+    if x == 1 {
+    if x == 1 {
+    if x == 1 {
+    if x == 1 {
+    if x == 1 {
+    if x == 1 {
+    if x == 1 {
+    x = 2
+    }
+    }
+    }
+    }
+    }
+    }
+    }
+    }
+    }
+    }
+    }
+    }
+    }
+    }
+    }
+    }
+    }
+    }
+    }
+    }
+    }
+    }
+    }
+    }
+    }
+    }
+    }
+    }
+    }
+    }
+    }
+    }
+    }
+    }
+    }
+    }
+    }
+    }
+    }
+    }
+    }
+    }
+    }
+    }
+    }
+    }
+    }
+    }
+    }
+    }
+    }
+    }
+    }
+    }
+    }
+    }
+    }
+    }
+    }
+    }
+    }
+    }
+    }
+    }
+    }
+    }
+    }
+    }
+    }
+    }
+    }
+    }
+    }
+    }
+    }
+    }
+    }
+    }
+    }
+    }
+    }
+    }
+    }
+    }
+    }
+    }
+    }
+    }
+    }
+    }
+    }
+    }
+    }
+    }
+    }
+    }
+    }
+    }
+    }
+    }
+    }
+    }
+    }
+    }
+    }
+    }
+    }
+    }
+    }
+    }
+    }
+    }
+    }
+    }
+    }
+    }
+    }
+    }
+    }
+    }
+    }
+    }
+    }
+    }
+    }
+    }
+    }
+    }
+    }
+    }
+    }
+    }
+    }
+    }
+    }
+    }
+    }
+    }
+    }
+    }
+    }
+    }
+    }
+    }
+    }
+    }
+    }
+    }
+    }
+    }
+    }
+    }
+    }
+    }
+    }
+    }
+    }
+    }
+    }
+    }
+    }
+    }
+    }
+    }
+    }
+    }
+    }
+    }
+    }
+    }
+    }
+    }
+    }
+    }
+    }
+    }
+    }
+    }
+    }
+    }
+    }
+    }
+    }
+    }
+    }
+    }
+    }
+    }
+    }
+    }
+    }
+    }
+    }
+    }
+    }
+    }
+    }
+    }
+    }
+    }
+    }
+    }
+    }
+    }
+    }
+    }
+    }
+    }
+    }
+    }
+    }
+    }
+    }
+    }
+    }
+    }
+    }
+    }
+    }
+    }
+    }
+    }
+    }
+    }
+    }
+    }
+    }
+    }
+    }
+    }
+    }
+    }
+    }
+    }
+    }
+    }
+    }
+    }
+    }
+    }
+    }
+    }
+    }
+    }
+    }
+    }
+    }
+    }
+    }
+    }
+    }
+    }
+    }
+    }
+    }
+    }
+    }
+    }
+    }
+    }
+    }
+    }
+    }
+    }
+    }
+    }
+    }
+    }
+    }
+    }
+    }
+    }
+    }
+    }
+    }
+    }
+    }
+    }
+    }
+    }
+    }
+    }
+    }
+    }
+    }
+    }
+    }
+    }
+    }
+    }
+    }
+    }
+    }
+    }
+    }
+    }
+    }
+    }
+    }
+    }
+}

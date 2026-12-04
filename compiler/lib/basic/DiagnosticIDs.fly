@@ -163,7 +163,11 @@ public enum DiagID {
     err_sema_case_not_constant,
     err_sema_case_range,
     err_sema_case_duplicate,
-    note_sema_previous_case
+    note_sema_previous_case,
+    err_parser_nesting_too_deep,
+    err_parser_expr_too_long,
+    err_sema_inheritance_cycle,
+    err_sema_struct_contains_itself
 }
 
 // getDiagClass — the class of a diagnostic id.
@@ -273,6 +277,18 @@ public string getDescription(const DiagID id) {
     }
     if id == DiagID.err_parser_ternary_expr {
         return "expected ':' in ternary expression"
+    }
+    if id == DiagID.err_parser_nesting_too_deep {
+        return "nesting too deep (limit %0): blocks and expressions nest at most %0 levels"
+    }
+    if id == DiagID.err_parser_expr_too_long {
+        return "expression too long (limit %0 operators): split it with intermediate variables"
+    }
+    if id == DiagID.err_sema_inheritance_cycle {
+        return "%0 inherits from itself: %1"
+    }
+    if id == DiagID.err_sema_struct_contains_itself {
+        return "struct '%0' contains itself by value: %1"
     }
     if id == DiagID.err_sema_sign_compare {
         return "comparing a signed '%0' with an unsigned '%1' is done in '%1', where a negative value reads as a huge one: cast one side"

@@ -155,6 +155,16 @@ public class Parser {
     List<string> mixArgs         // reported when the module ends: "id;a;b" per entry
     Pool pool                // the pool of this file, until parseModule hands it to the module
     Pool keptPool            // the tree of the module parsed, until a caller takes it (takeTree)
+    // Nesting and expression length (fly-lang/fly#341): the parser and every pass
+    // after it descend the tree recursively, so its depth is bounded where it is
+    // built. `nest` counts the levels open now (statements in blocks, and inside an
+    // expression each sub-expression: parentheses, arguments, prefix operators);
+    // `exprOps` counts the operators of the outermost expression being parsed
+    // (`exprDepth` deep in parseAssign), whose chains make the tree deep without
+    // nesting (`x + x + …`).
+    int nest
+    int exprDepth
+    int exprOps
 
     public Parser(const string src) {
         // what the parser builds joins the pool of the file (fly-lang/fly#238)
@@ -182,9 +192,65 @@ public class Parser {
         this.paramGroups = new List<int>()
         this.paramGroupId = 0
         this.bodyLocals = new List<string>()
+        this.nest = 0
+        this.exprDepth = 0
+        this.exprOps = 0
         this.cur = this.lx.next()
         this.nxt = this.lx.next()
         this.prevLine = 0
+    }
+
+    // ── nesting and expression length (fly-lang/fly#341) ─────────────────────
+    // nestLimit — levels of nesting, blocks and expressions together. With the
+    // 1 MB main-thread stack of a Windows program, 256 levels of the deepest kind
+    // (parentheses) take about half of it.
+    public int nestLimit() {
+        return 256
+    }
+
+    // exprOpLimit — operators in one expression, each a level of the tree that the
+    // passes after the parser descend (about 0.7 KB of stack each). The worst case,
+    // such an expression inside 256 nested blocks (about 1 KB each), takes about
+    // 600 KB of the 1 MB.
+    public int exprOpLimit() {
+        return 512
+    }
+
+    // enterNest — open one more level; false (and an error, the parse then stops)
+    // past the limit, where the level is not opened.
+    public bool enterNest() {
+        if this.nest >= this.nestLimit() {
+            this.reportErrAt(this.curLoc(), DiagID.err_parser_nesting_too_deep, str.convert(this.nestLimit()))
+            return false
+        }
+        this.nest = this.nest + 1
+        return true
+    }
+
+    public void leaveNest() {
+        this.nest = this.nest - 1
+    }
+
+    // beginExpr / endExpr — around each expression; the outermost one starts the
+    // operator count again.
+    public void beginExpr() {
+        if this.exprDepth == 0 {
+            this.exprOps = 0
+        }
+        this.exprDepth = this.exprDepth + 1
+    }
+
+    public void endExpr() {
+        this.exprDepth = this.exprDepth - 1
+    }
+
+    // countOp — one more operator at `loc` in the current expression; an error
+    // past the limit (the parse then stops: hadErr).
+    public void countOp(const SourceLocation loc) {
+        this.exprOps = this.exprOps + 1
+        if this.exprOps > this.exprOpLimit() {
+            this.reportErrAt(loc, DiagID.err_parser_expr_too_long, str.convert(this.exprOpLimit()))
+        }
     }
 
     // ── token cursor ──────────────────────────────────────────────────────────
@@ -1500,7 +1566,16 @@ public class Parser {
         return block
     }
 
+    // parseStmt — one statement, a level of nesting deeper than its block.
     public void parseStmt(const ASTBlockStmt block) {
+        if this.enterNest() == false {
+            return
+        }
+        this.parseStmtIn(block)
+        this.leaveNest()
+    }
+
+    public void parseStmtIn(const ASTBlockStmt block) {
         this.noteStmt(block)
         if this.curIsKw("return") {
             this.parseReturn(block)

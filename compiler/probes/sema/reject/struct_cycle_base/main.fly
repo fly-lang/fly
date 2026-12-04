@@ -1,0 +1,11 @@
+// A struct holds its base's fields: B -> S (field) -> B (base).
+struct B {
+    S s
+}
+
+struct S : B {
+    int x
+}
+
+void main() {
+}

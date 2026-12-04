@@ -1,0 +1,1 @@
+struct 'T' inherits from itself: T -> T

@@ -39,6 +39,10 @@ import fly.data.List
 // seed-accepts.txt saying why, anything else must be refused by both. A probe
 // the seed hangs or crashes on carries a seed-skip.txt saying why, and is not
 // given to it: no run of a process here has a time limit.
+//
+// A probe with an optimized-only.txt stands at a nesting limit (fly-lang/fly#341)
+// and is given only to the optimized compiler of stage 2 and later: stage 1's,
+// built by the seed at -O0, runs out of its stack below those limits.
 // ─────────────────────────────────────────────────────────────────────────────
 
 // hasPositionedError — some line of the compiler's output is an error at a
@@ -73,6 +77,12 @@ string rejectProbes() {
         string name = names.get(i)
         string what = str.concat("reject/", name)
         string src = path.join(root, name)
+        string onlyOpt = optimizedOnly(src)
+        if str.isEmpty(onlyOpt) == false {
+            ok(str.concat(what, str.concat(" skipped - ", onlyOpt)))
+            i = i + 1
+            continue
+        }
         List<string> want = fileLines(path.join(src, "expect.txt"))
         string dir = freshOut("sema/reject", name)
         List<string> args = new List<string>()
@@ -200,6 +210,12 @@ string acceptProbes() {
         string name = names.get(i)
         string what = str.concat("accept/", name)
         string src = path.join(root, name)
+        string onlyOpt = optimizedOnly(src)
+        if str.isEmpty(onlyOpt) == false {
+            ok(str.concat(what, str.concat(" skipped - ", onlyOpt)))
+            i = i + 1
+            continue
+        }
         string dir = freshOut("sema/accept", name)
         List<string> args = new List<string>()
         addTarget(args)

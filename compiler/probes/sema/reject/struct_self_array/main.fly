@@ -1,0 +1,7 @@
+// The elements of a sized array field are held inline too.
+struct S {
+    S[2] kids
+}
+
+void main() {
+}
