@@ -1,0 +1,13 @@
+// The same ambiguity in a type name: `util.P` could be a type of the namespace
+// util or of the import probe.util (fly-lang/fly#248).
+namespace app
+
+import probe.util
+import util.extra
+
+void main() {
+    util.P p = new probe.util.P()
+    int x = p.tag + extra.one()
+    x = x + 1
+    delete p
+}

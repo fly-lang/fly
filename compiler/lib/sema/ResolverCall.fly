@@ -89,7 +89,17 @@ public class ResolverCall {
                             ts = r.suitePrivateType(cand.get(0), null)
                         }
                     } else {
-                        ts = ResolverType.pathType(r, cand)
+                        DiagnosticsEngine tde = r.getReg().getDiags()
+                        int tErrs = 0
+                        if tde != null {
+                            tErrs = tde.getNumErrors()
+                        }
+                        ts = ResolverType.pathType(r, parent.getLoc(), cand)
+                        if tde != null && tde.getNumErrors() > tErrs {
+                            r.setCurrentScope(savedScope)
+                            r.setCurrentExpr(null)
+                            return
+                        }
                     }
                     if ts != null {
                         SemaType tt = ts.getTypeRef()
@@ -101,6 +111,11 @@ public class ResolverCall {
                         }
                     }
                     if staticCls == null {
+                        if ResolverCall.ambiguousPrefix(r, parent.getLoc(), cand, "") {
+                            r.setCurrentScope(savedScope)
+                            r.setCurrentExpr(null)
+                            return
+                        }
                         if r.getReg().lookupNameSpaceByStrings(cand) != null {
                             nsPath = cand
                         }
@@ -1006,6 +1021,74 @@ public class ResolverCall {
         return null
     }
 
+    // ambiguousPrefix — a namespace prefix that names one namespace written in full
+    // and, through an import of the module, another one is an error
+    // (fly-lang/fly#248): with `import fly.llvm` and a `namespace llvm.api` in the
+    // program, `llvm.strSize(…)` could mean either, and neither wins; the full name
+    // says which. `last` is the name looked up after the prefix (a type in an
+    // expression path such as `left.Mode.ON`): when given, the prefix is
+    // ambiguous only if one of the two namespaces holds a TYPE of that name, so
+    // `llvm.api` and `util.extra.one()` stay the namespace paths they are.
+    // Reports at `loc` and returns true when ambiguous.
+    public static bool ambiguousPrefix(const Resolver r, const SourceLocation loc, const List<string> prefix,
+            const string last) {
+        if prefix == null {
+            return false
+        }
+        if prefix.size() == 0 {
+            return false
+        }
+        Registry reg = r.getReg()
+        SemaNameSpace direct = reg.lookupNameSpaceByStrings(prefix)
+        if direct == null {
+            return false
+        }
+        List<string> full = ResolverCall.expandNsPath(r, prefix)
+        if full == null {
+            return false
+        }
+        SemaNameSpace imported = reg.lookupNameSpaceByStrings(full)
+        if imported == null {
+            return false
+        }
+        if imported == direct {
+            return false
+        }
+        if str.isEmpty(last) == false {
+            SymbolTable dst = direct.getSymbols()
+            SymbolTable ist = imported.getSymbols()
+            if ResolverCall.isTypeSym(firstOf(dst.lookup(last))) == false &&
+                    ResolverCall.isTypeSym(firstOf(ist.lookup(last))) == false {
+                return false
+            }
+        }
+        r.diagStr2(loc, DiagID.err_sema_ambiguous_prefix, ResolverCall.dotted(prefix), ResolverCall.dotted(full))
+        return true
+    }
+
+    // isTypeSym — `s` names a type (a class, struct, enum, interface), not a
+    // function or a nested namespace.
+    public static bool isTypeSym(const Symbol s) {
+        if s == null {
+            return false
+        }
+        return s.getTypeRef() != null
+    }
+
+    // dotted — a name path written with dots, for a diagnostic.
+    public static string dotted(const List<string> names) {
+        string s = ""
+        int i = 0
+        while i < names.size() {
+            if i > 0 {
+                s = str.concat(s, ".")
+            }
+            s = str.concat(s, names.get(i))
+            i = i + 1
+        }
+        return s
+    }
+
     // flattenNsPath — if `e` is a pure identifier/member chain (a.b.c with no calls
     // or other expressions), return the dotted names as a string list; else null. Used
     // to detect a namespace-path call receiver before resolving it as a value.
@@ -1145,6 +1228,10 @@ public class ResolverCall {
             // `new probe.left.P()` by its namespace path, `new left.P()` through
             // the import of probe.left (fly-lang/fly#268)
             List<ASTName> names = ResolverCall.newTypeNames(node)
+            if ResolverType.ambiguousTypePrefix(r, node.getLoc(), names) {
+                delete names
+                return null
+            }
             tsym = reg.LookupQualifiedType(names)
             if tsym == null {
                 tsym = ResolverType.importedType(r, names)

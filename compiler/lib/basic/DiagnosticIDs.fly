@@ -122,6 +122,7 @@ public enum DiagID {
     err_sema_duplicate_member,
     err_sema_declaration,
     err_sema_privileged_call,
+    err_sema_ambiguous_prefix,
     warn_header_private_shipped,
     warn_sema_unused_variable,
     warn_sema_shadow,
@@ -594,6 +595,9 @@ public string getDescription(const DiagID id) {
     }
     if id == DiagID.err_sema_privileged_call {
         return "'%0' can only be called from the standard library (namespace fly.*): use fly.mem or a std function"
+    }
+    if id == DiagID.err_sema_ambiguous_prefix {
+        return "'%0' is a namespace and also the import of '%1': write the full name of the one you mean"
     }
     if id == DiagID.err_sema_destructor {
         return "destructor '%0': %1"

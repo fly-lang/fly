@@ -77,6 +77,10 @@ public class ResolverType {
             // types, or names brought into scope by an import).
             Symbol sym = null
             if names.size() > 1 {
+                if ResolverType.ambiguousTypePrefix(r, node.getLoc(), names) {
+                    r.setCurrentType(null)
+                    return
+                }
                 sym = reg.LookupQualifiedType(names)
                 // a prefix that is the last segment (or the alias) of an imported
                 // namespace — `left.P` after `import probe.left` — expands through
@@ -181,6 +185,21 @@ public class ResolverType {
         return result
     }
 
+    // ambiguousTypePrefix — the namespace prefix of a dotted type name (`left.P`)
+    // is ambiguous (ResolverCall.ambiguousPrefix): reported at `loc`.
+    public static bool ambiguousTypePrefix(const Resolver r, const SourceLocation loc, const List<ASTName> names) {
+        List<string> prefix = new List<string>()
+        int i = 0
+        while i < names.size() - 1 {
+            ASTName n = names.get(i)
+            prefix.add(n.getName())
+            i = i + 1
+        }
+        bool amb = ResolverCall.ambiguousPrefix(r, loc, prefix, "")
+        delete prefix
+        return amb
+    }
+
     // prefixNameSpace — the namespace a dotted type name is qualified with: the
     // names before the last, as a full path or through an import
     // (ResolverCall.expandNsPath). Null when they name no namespace.
@@ -209,8 +228,9 @@ public class ResolverType {
     // the type, the names before it its namespace, written in full or through an
     // import (its last segment or its alias, ResolverCall.expandNsPath). Null
     // when the path is no type: a single name, a first name that is a value in
-    // scope (a local shadows a prefix), a prefix that is no namespace.
-    public static Symbol pathType(const Resolver r, const List<string> path) {
+    // scope (a local shadows a prefix), a prefix that is no namespace, a prefix
+    // that is ambiguous (reported at `loc`, ResolverCall.ambiguousPrefix).
+    public static Symbol pathType(const Resolver r, const SourceLocation loc, const List<string> path) {
         if path == null {
             return null
         }
@@ -231,6 +251,10 @@ public class ResolverType {
         while i < path.size() - 1 {
             prefix.add(path.get(i))
             i = i + 1
+        }
+        if ResolverCall.ambiguousPrefix(r, loc, prefix, path.get(path.size() - 1)) {
+            delete prefix
+            return null
         }
         SemaNameSpace ns = reg.lookupNameSpaceByStrings(prefix)
         if ns == null {

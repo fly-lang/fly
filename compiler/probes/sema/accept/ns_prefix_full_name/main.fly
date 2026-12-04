@@ -1,0 +1,17 @@
+// Where a short prefix would be ambiguous (fly-lang/fly#248), the full names
+// stay legal: `probe.util.twice` and `probe.util.P` for the imported namespace,
+// `util.extra.one` for the other one. `util.extra` names a namespace in full,
+// so it is no ambiguous use of the prefix `util`.
+namespace app
+
+import probe.util
+import util.extra
+
+void main() {
+    probe.util.P p = new probe.util.P()
+    int x = probe.util.twice(p.tag) + util.extra.one() + extra.one()
+    if x != 4 {
+        fail 1
+    }
+    delete p
+}

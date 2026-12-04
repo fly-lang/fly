@@ -443,7 +443,16 @@ public class ResolverExpr {
         } else {
             List<string> fpath = ResolverCall.flattenNsPath(parent)
             r.keepStrings(fpath)
-            tsym = ResolverType.pathType(r, fpath)
+            DiagnosticsEngine tde = r.getReg().getDiags()
+            int tErrs = 0
+            if tde != null {
+                tErrs = tde.getNumErrors()
+            }
+            tsym = ResolverType.pathType(r, parent.getLoc(), fpath)
+            if tde != null && tde.getNumErrors() > tErrs {
+                r.setCurrentExpr(null)
+                return
+            }
         }
         if tsym != null {
             if ResolverExpr.typeMember(r, node, tsym.getTypeRef()) {
