@@ -32,7 +32,8 @@ namespace fly.runtime
 // the class's dead method table (a call on a deleted object stops with a message).
 //
 // A small span starts with its header and two bitmaps, one bit per slot: live and
-// child (teardown: referred to by another live object). Slots never used yet are
+// child (teardown: referred to by another live object; outside it, the object's
+// destructors are running, obj_dying). Slots never used yet are
 // taken from a bump index, so a fresh span is not touched slot by slot.
 //
 // A pointer outside the region is not ours: obj_free hands it to the system
@@ -742,6 +743,7 @@ private void ohFreeLarge(const pointer s) {
         return
     }
     fly.llvm.ptrPokeInt(s, 16, 0)
+    fly.llvm.ptrPokeInt(s, 76, 0)
     long size = 0
     fly.llvm.ptrReadLong(s, 96, size)
     ohUncount(size)
@@ -819,9 +821,55 @@ public void obj_free(const pointer p) {
     }
 }
 
+// obj_dying — `delete` is about to run the destructors of `p` (fly-lang/fly#334):
+// until obj_free takes it back, obj_check answers 2 for it, so a `delete` that
+// reaches it again from its own destructors (a node whose `next` is itself, a
+// cycle) stops as a double delete instead of running them again. The mark is
+// the slot's child bit, free outside the teardown and the walk of the static
+// fields: no destructor runs during either. In the teardown it does nothing.
+public void obj_dying(const pointer p) {
+    if ObjHeapState.state != 1 {
+        return
+    }
+    long a = (long)p
+    pointer cb = ObjHeapState.base
+    long bump = 0
+    fly.llvm.ptrReadLong(cb, 8, bump)
+    if a < (long)cb + 65536 || a >= bump {
+        return
+    }
+    long tearing = 0
+    fly.llvm.ptrReadLong(cb, 64, tearing)
+    if tearing != 0 {
+        return
+    }
+    bool locked = ObjHeapState.threaded != 0
+    if locked {
+        ohLock()
+    }
+    pointer s = a & (0 - 65536)
+    int kind = 0
+    fly.llvm.ptrReadInt(s, 0, kind)
+    if kind == 1 {
+        int idx = 0
+        ohSlot(s, a, idx)
+        if idx >= 0 {
+            int bmBytes = 0
+            fly.llvm.ptrReadInt(s, 84, bmBytes)
+            ohSetBit(s + 128 + bmBytes, idx, true)
+        }
+    } elsif kind == 2 {
+        fly.llvm.ptrPokeInt(s, 76, 1)
+    }
+    if locked {
+        ohUnlock()
+    }
+}
+
 // obj_check — before an object is destroyed: 0 go on (live, or not ours);
 // 1 skip it (teardown is releasing it already); 2 it is not a live object (a
-// double delete, or a pointer that never came from `new`).
+// double delete, or a pointer that never came from `new`), or its destructors
+// are running (obj_dying: a `delete` re-entering it).
 public void obj_check(const pointer p, int out) {
     out = 0
     if ObjHeapState.state != 1 {
@@ -856,6 +904,16 @@ public void obj_check(const pointer p, int out) {
         long m = one << (idx & 63)
         if (w & m) == 0 {
             out = dead
+            return
+        }
+        if tearing == 0 {
+            int bmBytes = 0
+            fly.llvm.ptrReadInt(s, 84, bmBytes)
+            bool dying = false
+            ohBit(s + 128 + bmBytes, idx, dying)
+            if dying {
+                out = 2
+            }
         }
         return
     }
@@ -869,6 +927,14 @@ public void obj_check(const pointer p, int out) {
         fly.llvm.ptrReadInt(s, 16, live)
         if live == 0 {
             out = dead
+            return
+        }
+        if tearing == 0 {
+            int dying2 = 0
+            fly.llvm.ptrReadInt(s, 76, dying2)
+            if dying2 != 0 {
+                out = 2
+            }
         }
         return
     }

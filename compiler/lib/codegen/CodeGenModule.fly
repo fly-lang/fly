@@ -270,9 +270,21 @@ public class CodeGenModule {
         delete tys
     }
 
+    // objDying — `obj_dying(p)`: the destructors of `p` are about to run, so a
+    // `delete` reaching it again from them is a double delete (fly-lang/fly#334).
+    public void objDying(const pointer p) {
+        List<pointer> tys = new List<pointer>()
+        tys.add(this.types.ptrType())
+        List<pointer> args = new List<pointer>()
+        args.add(p)
+        this.callVoidRt("obj_dying", tys, args)
+        delete args
+        delete tys
+    }
+
     // objCheck — `obj_check(p)` (i32): 0 the object is live (or not the heap's),
     // 1 the end-of-main teardown is releasing it already, 2 it is not a live
-    // object (a double delete).
+    // object (a double delete) or its destructors are running (obj_dying).
     public pointer objCheck(const pointer p) {
         LLVM llvm = this.cg.getLLVM()
         pointer i32Ty
@@ -2505,6 +2517,7 @@ public class CodeGenModule {
         pointer nullErr
         llvm.constNull(this.errorTy, nullErr)
         llvm.buildStore(b, nullErr, errSlot)
+        this.objDying(obj)
         pointer vt
         llvm.buildLoad2(b, ptrTy, obj, "vt", vt)
         pointer minus1

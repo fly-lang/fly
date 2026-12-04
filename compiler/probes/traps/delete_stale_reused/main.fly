@@ -1,0 +1,26 @@
+// The limit of the double-delete check (fly-lang/fly#334, the documented
+// behaviour): a second `delete` through another reference is caught only while
+// the freed slot is not reused. Here the next `new R()` takes the slot at once,
+// so `delete y` deletes `z`, and the next call on `z` stops on the dead method
+// table. A freed slot goes to the same class only, never to another one.
+public class R {
+
+    int v
+
+    public R() {
+        this.v = 1
+    }
+
+    public int get() {
+        return this.v
+    }
+}
+
+void main() {
+    R x = new R()
+    R y = x
+    delete x
+    R z = new R()
+    delete y
+    int n = z.get()
+}

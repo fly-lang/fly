@@ -1,0 +1,21 @@
+// A destructor that deletes a field referring to the object being deleted
+// (fly-lang/fly#334): the object is dying from the moment `delete` starts its
+// destructors, so the `delete` inside them is a double delete. It used to run
+// the destructor again, until the stack overflowed.
+public class Node {
+
+    Node next
+
+    public Node() {
+    }
+
+    delete() {
+        delete this.next
+    }
+}
+
+void main() {
+    Node a = new Node()
+    a.next = a
+    delete a
+}

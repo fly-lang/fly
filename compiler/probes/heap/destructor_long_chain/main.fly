@@ -1,0 +1,38 @@
+// A long chain deleted by a destructor that walks it with a loop
+// (fly-lang/fly#334): each node is detached before it is deleted, so its own
+// destructor finds `next` null and the stack does not grow with the chain. The
+// recursive form (`delete this.next`) overflows the stack at a few thousand
+// nodes on Windows; this form deletes any length.
+import fly.os.io
+
+public class Node {
+
+    Node next
+
+    public Node() {
+    }
+
+    delete() {
+        Node n = this.next
+        this.next = null
+        while n != null {
+            Node m = n.next
+            n.next = null
+            delete n
+            n = m
+        }
+    }
+}
+
+void main() {
+    Node head = null
+    int i = 0
+    while i < 200000 {
+        Node n = new Node()
+        n.next = head
+        head = n
+        i = i + 1
+    }
+    delete head
+    io.printLn("deleted")
+}
