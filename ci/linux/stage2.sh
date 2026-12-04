@@ -37,6 +37,9 @@ export STAGE=2
 # test_abi: the calling conventions of the compiler that ships must match the
 # seed's (a library and a program compiled by different releases link together).
 # test_leaks: programs that free their temporaries stay under a memory ceiling.
+# test_hardening: the headers of a built program and of the shipped tools carry
+# the system's protections - PIE, full RELRO, a non-executable stack, the stack
+# probes (fly-lang/fly#320).
 # What the compiler must refuse, the run-time traps, the object report and the
 # library boundary are the probe suites of compiler/test/probes (fly-lang/fly#305),
 # run by test_compiler with the compiler's suites.
@@ -48,6 +51,7 @@ export STAGE=2
 ./ci/linux/test_abi.sh
 ./ci/linux/test_leaks.sh
 ./ci/linux/test_dbg.sh
+./ci/linux/test_hardening.sh
 bash ./ci/linux/test_fly_build.sh
 
 echo "stage2: done — .fly/bootstrap/stage2/bin/fly"

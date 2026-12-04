@@ -113,7 +113,9 @@ public class CodeGenOptions {
         this.suiteName = ""
         this.testFilter = ""
         this.rdynamic = false
-        this.pie = false
+        // A program is position independent by default (fly-lang/fly#320): the code
+        // is generated PIC anyway, and a fixed load address defeats ASLR.
+        this.pie = true
         this.staticPie = false
         this.debugSymbols = false
         this.traceCalls = false

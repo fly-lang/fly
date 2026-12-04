@@ -188,7 +188,7 @@ public class Driver {
         bool compileOnly = false        // -c: emit the artifact, stop before linking
         bool isStatic = false
         bool isShared = false           // --lib-dyn: dynamic library (also sets PIC)
-        bool isPie = false
+        bool isPie = true               // PIE is the default (fly-lang/fly#320); -pie stays accepted
         bool noOutput = false
         bool verbose = false
         bool testMode = false
@@ -1726,7 +1726,8 @@ public class Driver {
         io.printErrLn("  --rpath <dir>        run-time library search path of the executable (ELF, Mach-O);")
         io.printErrLn("                       $ORIGIN is the executable's directory (@loader_path on macOS), and is")
         io.printErrLn("                       searched without asking when a dynamic library is linked")
-        io.printErrLn("  -static / -pie       link mode flags (ELF/Linux targets; ignored by the Windows linker)")
+        io.printErrLn("  -static / -pie       link mode flags (ELF/Linux targets; ignored by the Windows linker);")
+        io.printErrLn("                       a program is PIE by default, -static links it at a fixed address")
         io.printErrLn("  -O<n>                optimisation level 0..3")
         io.printErrLn("  -j, --jobs <n>       LLVM parallelism (0 = auto)")
         io.printErrLn("  --mcmodel <m>        code model: tiny, small, kernel, medium, large (default: the target's)")

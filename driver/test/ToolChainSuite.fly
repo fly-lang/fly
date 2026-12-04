@@ -99,9 +99,10 @@ suite ToolChainSuite {
             CodeGenOptions o1 = new CodeGenOptions()
             Triple tr1 = tripleParse("x86_64-unknown-linux-gnu")
             ToolChain a = new ToolChain(null, tr1, o1)
-            assert.assertFalse(a.getPIE(), 20)                 // default: no PIE
+            assert.assertTrue(a.getPIE(), 20)                  // default: PIE (fly-lang/fly#320)
+            o1.setPie(false)
+            assert.assertFalse(a.getPIE(), 21)                 // PIE turned off
             o1.setPie(true)
-            assert.assertTrue(a.getPIE(), 21)                  // PIE enabled
             o1.setStatic(true)
             assert.assertFalse(a.getPIE(), 22)                 // static cancels PIE
             CodeGenOptions o2 = new CodeGenOptions()

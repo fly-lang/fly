@@ -537,6 +537,17 @@ public class ToolChain {
 
         proc.argsAdd(h, "--eh-frame-hdr")
 
+        // Hardening (fly-lang/fly#320): full RELRO (the GOT and the other
+        // relocated data turn read-only once the loader has bound every symbol,
+        // at start-up) and a stack that is never executable, whatever an input
+        // object asks for. Both cost nothing once the program runs.
+        proc.argsAdd(h, "-z")
+        proc.argsAdd(h, "relro")
+        proc.argsAdd(h, "-z")
+        proc.argsAdd(h, "now")
+        proc.argsAdd(h, "-z")
+        proc.argsAdd(h, "noexecstack")
+
         string ldm = this.getLDMOption()
         if str.isEmpty(ldm) {
             io.printErrLn(str.concat("error: unknown target triple: ", this.t.getTriple()))
@@ -828,6 +839,13 @@ public class ToolChain {
             proc.argsAdd(h, "/stack:8388608")      // 8 MiB reserved, as in LinkWindowsGNU
         }
 
+        // Hardening (fly-lang/fly#320), as in LinkWindowsGNU: ASLR with a 64-bit
+        // range, data never executable, CET shadow-stack compatible.
+        proc.argsAdd(h, "/dynamicbase")
+        proc.argsAdd(h, "/highentropyva")
+        proc.argsAdd(h, "/nxcompat")
+        proc.argsAdd(h, "/cetcompat")
+
         this.addLibDirs(h, "/libpath:")
         proc.argsAdd(h, "/defaultlib:libcmt")
         proc.argsAdd(h, "/defaultlib:synchronization")
@@ -928,6 +946,15 @@ public class ToolChain {
         // Reproducible output: ld.lld in mingw mode stamps the link time into the
         // PE header unless told not to, so the same program linked twice differed.
         proc.argsAdd(h, "--no-insert-timestamp")
+        // Hardening (fly-lang/fly#320): ASLR with a 64-bit range and data never
+        // executable (ld.lld's mingw defaults, stated so a change of default cannot
+        // drop them), and the CET shadow-stack compatible flag, which the mingw
+        // driver spells only through the COFF linker. None costs anything at run
+        // time; the CPU checks every return against its shadow stack.
+        proc.argsAdd(h, "--dynamicbase")
+        proc.argsAdd(h, "--high-entropy-va")
+        proc.argsAdd(h, "--nxcompat")
+        proc.argsAdd(h, "--Xlink=-cetcompat")
         // The main thread's stack: 8 MiB reserved, as on Linux and macOS (the PE
         // default is 1 MiB). Reserved only: pages are committed as they are used.
         // A DLL's value is ignored, the executable's applies.

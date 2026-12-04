@@ -3090,6 +3090,15 @@ public class CodeGenModule {
     //
     // The header is 8 bytes, not 4, so a `long` or `double` element stays aligned.
     public pointer emitRCBufferAlloc(const pointer sizeV) {
+        return this.emitRCBufferAllocChecked(sizeV, null)
+    }
+
+    // emitRCBufferAllocChecked — emitRCBufferAlloc that, given the expression
+    // generator `cge`, stops the program with "out of memory at <where>" when the
+    // system allocator returns null (fly-lang/fly#320), instead of zeroing a
+    // null block. A sized array's length comes from the program; a literal's is
+    // a small constant (no check, cge null).
+    public pointer emitRCBufferAllocChecked(const pointer sizeV, const CodeGenExpr cge) {
         LLVM llvm = this.cg.getLLVM()
         pointer i64t
         llvm.int64TypeInContext(this.ctx, i64t)
@@ -3101,6 +3110,13 @@ public class CodeGenModule {
         pointer total
         llvm.buildAdd(this.builder, sizeV, hdr, "rcbuf.total", total)
         pointer raw = this.emitMalloc(total)
+        if cge != null {
+            pointer nullP
+            llvm.constNull(this.types.ptrType(), nullP)
+            pointer isNull
+            llvm.buildICmp(this.builder, 32, raw, nullP, "rcbuf.oom", isNull)    // 32 = LLVMIntEQ
+            cge.trapIf(isNull, "out of memory", "rcbuf")
+        }
 
         pointer zb
         llvm.constInt(i8t, 0, false, zb)
@@ -3343,6 +3359,7 @@ public class CodeGenModule {
         if this.codeGenOpts == null {
             return ""
         }
+        this.addStackProbes(ti)
         int optLevel = this.codeGenOpts.getOptLevel()
         if optLevel <= 0 {
             return ""
@@ -3359,6 +3376,36 @@ public class CodeGenModule {
         string msg = llvm.runPasses(this.module, pipeline, tm)
         llvm.disposeTargetMachine(tm)
         return msg
+    }
+
+    // addStackProbes — every function defined in the module touches each page of
+    // a frame larger than one page as it grows the stack (fly-lang/fly#320, the
+    // stack-clash protection): a big frame can no longer jump over the guard page
+    // into other memory. Linux and macOS, x86-64 and AArch64; Windows probes
+    // every large frame already (__chkstk). Frames under a page, nearly all of
+    // them in Fly since arrays live on the heap, get no code at all.
+    public void addStackProbes(const TargetInfo ti) {
+        if this.windowsTarget {
+            return
+        }
+        Triple tr = ti.getTriple()
+        Arch arch = tr.getArch()
+        if arch != Arch.X86_64 && arch != Arch.AARCH64 {
+            return
+        }
+        LLVM llvm = this.cg.getLLVM()
+        pointer fn = 0
+        llvm.getFirstFunction(this.module, fn)
+        while fn != 0 {
+            bool decl = false
+            llvm.isDeclaration(fn, decl)
+            if decl == false {
+                llvm.addFunctionStringAttr(fn, "probe-stack", "inline-asm")
+            }
+            pointer next = 0
+            llvm.getNextFunction(fn, next)
+            fn = next
+        }
     }
 
     // emitObjectOrAsm — emit `this.module` to `filename` as an object (fileType 1)

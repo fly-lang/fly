@@ -1075,6 +1075,45 @@ public class LLVM {
         delete lib
     }
 
+    // getFirstFunction / getNextFunction — walk the functions of a module (0 at
+    // the end).
+    public void getFirstFunction(const pointer mod, pointer out) {
+        Ptr1Args a = new Ptr1Args()
+        a.a = mod
+        CLang lib = new CLang("libLLVM-20.so")
+        lib.call("LLVMGetFirstFunction", a, out)
+        delete lib
+    }
+
+    public void getNextFunction(const pointer fn, pointer out) {
+        Ptr1Args a = new Ptr1Args()
+        a.a = fn
+        CLang lib = new CLang("libLLVM-20.so")
+        lib.call("LLVMGetNextFunction", a, out)
+        delete lib
+    }
+
+    // isDeclaration — true for a global (a function) without a body here.
+    public void isDeclaration(const pointer val, bool out) {
+        Ptr1Args a = new Ptr1Args()
+        a.a = val
+        CLang lib = new CLang("libLLVM-20.so")
+        lib.call("LLVMIsDeclaration", a, out)
+        delete lib
+    }
+
+    // addFunctionStringAttr — the string attribute `key`="value" on function `fn`
+    // itself (LLVMAddTargetDependentFunctionAttr: both are C strings).
+    public void addFunctionStringAttr(const pointer fn, const string key, const string value) {
+        Ptr3Args a = new Ptr3Args()
+        a.a = fn
+        a.b = cbuf(key)
+        a.c = cbuf(value)
+        CLang lib = new CLang("libLLVM-20.so")
+        lib.call("LLVMAddTargetDependentFunctionAttr", a)
+        delete lib
+    }
+
     public void setLinkage(const pointer val, const int linkage) {
         PtrIntArgs a = new PtrIntArgs()
         a.a = val

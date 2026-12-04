@@ -167,6 +167,12 @@ public class CodeGenArray {
         // A length resolves as `int` (i32) but the fat pointer's len field and the
         // byte-count arithmetic are both i64 — widen before either is used, or the
         // multiply and the insertvalue get mismatched operand types.
+        // The slot is empty ({null, 0}) while the sizes are evaluated: a size that
+        // fails (a negative one, a call that fails) leaves the scope through its
+        // cleanup, which releases the array in the slot (fly-lang/fly#320).
+        pointer emptyArr
+        llvm.constNull(cge.lowerType(at), emptyArr)
+        llvm.buildStore(b, emptyArr, alloca)
         List<pointer> lens = new List<pointer>()
         SemaArrayType cur = at
         while cur != null {
@@ -176,6 +182,7 @@ public class CodeGenArray {
             } else {
                 pointer lv = cge.gen(ce)
                 lv = cge.coerce(lv, ce.getType(), SemaBuiltin.getLongType())
+                CodeGenArray.sizeCheck(cge, lv)
                 lens.add(lv)
                 SemaType et = cur.getElementType()
                 cur = null
@@ -205,13 +212,28 @@ public class CodeGenArray {
         pointer elemLL = CodeGenArray.elementLlvmType(cge, at.getElementType())
         pointer elemSz
         llvm.sizeOf(elemLL, elemSz)
+        // A length whose byte count does not fit the address space stops the
+        // program as out of memory (fly-lang/fly#320): computed anyway, the count
+        // wrapped to a small buffer that every index up to the length then
+        // reached past. The size is never negative here (sizeCheck), so one
+        // unsigned compare against a folded constant does it.
+        pointer i64t
+        llvm.int64TypeInContext(cgm.getCtx(), i64t)
+        pointer maxBytes
+        llvm.constInt(i64t, 9223372036854775799, false, maxBytes)      // 2^63 - 1 - the 8-byte header
+        pointer maxLen
+        llvm.buildUDiv(b, maxBytes, elemSz, "arr.maxlen", maxLen)
+        pointer tooBig
+        llvm.buildICmp(b, 34, lenV, maxLen, "arr.toobig", tooBig)      // 34 = LLVMIntUGT
+        cge.trapIf(tooBig, "out of memory", "arr.oom")
         pointer total
         llvm.buildMul(b, lenV, elemSz, "arrbytes", total)
         // emitRCBufferAlloc zeroes the WHOLE block, header included, so the explicit
         // memset that used to stand here is now redundant — the elements are still
         // observable before anything stores to them (a for-in reads all N straight
-        // away), the zeroing has simply moved into the allocator.
-        pointer dataPtr = cgm.emitRCBufferAlloc(total)
+        // away), the zeroing has simply moved into the allocator. A block the
+        // system cannot give stops the program as out of memory.
+        pointer dataPtr = cgm.emitRCBufferAllocChecked(total, cge)
 
         // An array of CLASSES is born FULL: one `new C()` per index, built with the
         // no-argument constructor. The buffer alone would be a row of nulls and the
@@ -260,6 +282,46 @@ public class CodeGenArray {
         pointer sv
         llvm.buildInsertValue(b, s1, lenV, 1, "arr.l", sv)
         llvm.buildStore(b, sv, slot)
+    }
+
+    // sizeCode — the failure code of a sized array declared with a negative
+    // size (fly-lang/fly#320), after the index's 2989, the shift's 2990 and the
+    // conversion's 2991. Like them it propagates, sets main's exit status and
+    // can be caught with `handle`.
+    public static int sizeCode() {
+        return 2992
+    }
+
+    // sizeCheck — `T[n] x` fails when `n` is negative: the sizes are all
+    // evaluated before anything is allocated, so there is nothing to release.
+    // Before this the negative count became a huge allocation that failed, and
+    // the program stopped on a null buffer (or, at -1, made an array of
+    // length -1).
+    public static void sizeCheck(const CodeGenExpr cge, const pointer lenV) {
+        LLVM llvm = cge.getLLVM()
+        pointer b = cge.getBuilder()
+        pointer i64t
+        llvm.int64TypeInContext(cge.getCgm().getCtx(), i64t)
+        pointer zero64
+        llvm.constInt(i64t, 0, true, zero64)
+        pointer neg
+        llvm.buildICmp(b, 40, lenV, zero64, "arr.negsize", neg)        // 40 = LLVMIntSLT
+        if llvm.isFalseConstant(neg) {
+            return
+        }
+        pointer failBB = cge.newBlock("arr.size.fail")
+        pointer okBB = cge.newBlock("arr.size.ok")
+        pointer cbr
+        llvm.buildCondBr(b, neg, failBB, okBB, cbr)
+        cge.setTerminated(true)
+        cge.position(failBB)
+        string where = cge.stmtWhere()
+        string msg = "negative array size"
+        if str.isEmpty(where) == false {
+            msg = str.concat(msg, str.concat(" at ", where))
+        }
+        CodeGenError.failWithCode(cge, CodeGenArray.sizeCode(), msg)
+        cge.position(okBB)
     }
 
     // rowsCanFail — can building a row of type `rowT` fail? Only when the
