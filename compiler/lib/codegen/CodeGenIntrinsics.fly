@@ -279,7 +279,7 @@ public class CodeGenIntrinsics {
             return
         }
         if str.equals(bn, "slotHashT") {
-            // slotHashT(const T key, int out): FNV-1a for strings, value for ints
+            // slotHashT(const T key, int out): the seeded hash of hashValue
             SemaExpr ke = args.get(0)
             pointer kv = cge.gen(ke)
             pointer hv = CodeGenIntrinsics.hashValue(cge, kv, ke.getType())
@@ -705,105 +705,232 @@ public class CodeGenIntrinsics {
         return addr
     }
 
-    // hashValue — i32 hash of a value: FNV-1a over the bytes for strings (alloca
-    // + loop blocks — the self-host emits no phi), the truncated value otherwise.
+    // hashValue — the i32 hash of a key (slotHashT/slotHashAtT), keyed with the
+    // process's random seed (fly-lang/fly#327): the runtime's hash_seed, drawn by
+    // env_init before main. Keys cannot be chosen to collide in one probe chain
+    // (HashDoS), and keys spaced by a power of two do not cluster. The mix is the
+    // 64×64→128 multiply folded to 64 bits (mum, as in wyhash), with the seed in
+    // both operands: an integer (or pointer) is one mum of its 64 bits; a string
+    // one per 8 bytes, then one for the 0–7 tail bytes with the length (alloca +
+    // loop blocks — the self-host emits no phi). The 64 bits fold to 32.
     public static pointer hashValue(const CodeGenExpr cge, const pointer val, const SemaType t) {
         LLVM llvm = cge.getLLVM()
         pointer b = cge.getBuilder()
         CodeGenModule cgm = cge.getCgm()
         pointer i32t
         llvm.int32TypeInContext(cgm.getCtx(), i32t)
+        pointer i64t
+        llvm.int64TypeInContext(cgm.getCtx(), i64t)
+
+        List<pointer> noTys = new List<pointer>()
+        List<pointer> noArgs = new List<pointer>()
+        pointer seed = cgm.callRt("hash_seed", i64t, noTys, noArgs)
+        delete noArgs
+        delete noTys
+        // The two keys; constants from wyhash's secrets (decimal: Fly has no hex).
+        pointer c0
+        llvm.constInt(i64t, 3257665815644502181, false, c0)
+        pointer c1
+        llvm.constInt(i64t, 5418857496715711651, false, c1)
+        pointer c2
+        llvm.constInt(i64t, 2129725606500045391, false, c2)
+        pointer c3
+        llvm.constInt(i64t, 4983270260364809079, false, c3)
+        pointer k0
+        llvm.buildXor(b, seed, c0, "hk0", k0)
+        pointer k1
+        llvm.buildXor(b, seed, c1, "hk1", k1)
 
         bool isStr = false
         if t != null {
             isStr = t.isString()
         }
         if isStr == false {
-            // integers/pointers/enums: the value itself, sized to i32
-            pointer r = val
-            if t != null {
-                if t.isInteger() {
-                    int w = cge.numWidth(t)
-                    if w > 32 {
-                        llvm.buildTrunc(b, val, i32t, "hshT", r)
-                    } elsif w < 32 {
-                        llvm.buildZExt(b, val, i32t, "hshZ", r)
-                    }
+            // integers, enums, bools, pointers: their bits widened to 64
+            pointer vty
+            llvm.typeOf(val, vty)
+            pointer v64 = val
+            if llvm.typeKind(vty) == 12 {
+                llvm.buildPtrToInt(b, val, i64t, "hshP", v64)
+            } else {
+                int w = llvm.intTypeWidth(vty)
+                if w < 64 {
+                    llvm.buildZExt(b, val, i64t, "hshZ", v64)
+                } elsif w > 64 {
+                    llvm.buildTrunc(b, val, i64t, "hshT", v64)
                 }
             }
-            return r
+            pointer vx
+            llvm.buildXor(b, v64, k1, "hvx", vx)
+            pointer hi = CodeGenIntrinsics.mum(cge, vx, k0)
+            return CodeGenIntrinsics.fold32(cge, hi)
         }
 
-        // FNV-1a over the string bytes
         pointer sp
         llvm.buildExtractValue(b, val, 0, "hsp", sp)
         pointer sz32
         llvm.buildExtractValue(b, val, 1, "hsz", sz32)
-        pointer i64t
-        llvm.int64TypeInContext(cgm.getCtx(), i64t)
         pointer szl
         llvm.buildZExt(b, sz32, i64t, "hszw", szl)
         pointer i8t
         llvm.int8TypeInContext(cgm.getCtx(), i8t)
-
-        pointer hSlot
-        llvm.buildAlloca(b, i32t, "hacc", hSlot)
-        pointer init
-        llvm.constInt(i32t, 2166136261, false, init)
-        llvm.buildStore(b, init, hSlot)
-        pointer iSlot
-        llvm.buildAlloca(b, i64t, "hidx", iSlot)
         pointer zero64
         llvm.constInt(i64t, 0, false, zero64)
-        llvm.buildStore(b, zero64, iSlot)
-
-        pointer condBB = cge.newBlock("hash.cond")
-        pointer bodyBB = cge.newBlock("hash.body")
-        pointer exitBB = cge.newBlock("hash.exit")
-        cge.br(condBB)
-
-        cge.position(condBB)
-        pointer iv
-        llvm.buildLoad2(b, i64t, iSlot, "hi", iv)
-        pointer cmp
-        llvm.buildICmp(b, 36, iv, szl, "hlt", cmp)   // ULT
-        pointer cbr
-        llvm.buildCondBr(b, cmp, bodyBB, exitBB, cbr)
-        cge.setTerminated(true)
-
-        cge.position(bodyBB)
-        pointer iv2
-        llvm.buildLoad2(b, i64t, iSlot, "hi2", iv2)
-        List<pointer> gi = new List<pointer>()
-        gi.add(iv2)
-        CodeGenLLVM cg = cgm.getCg()
-        pointer bp
-        cg.buildGEP2N(b, i8t, sp, gi, "hbp", bp)
-        pointer bv
-        llvm.buildLoad2(b, i8t, bp, "hbv", bv)
-        pointer bz
-        llvm.buildZExt(b, bv, i32t, "hbz", bz)
-        pointer h0
-        llvm.buildLoad2(b, i32t, hSlot, "hh", h0)
-        pointer hx
-        llvm.buildXor(b, h0, bz, "hxr", hx)
-        pointer prime
-        llvm.constInt(i32t, 16777619, false, prime)
-        pointer hm
-        llvm.buildMul(b, hx, prime, "hml", hm)
-        llvm.buildStore(b, hm, hSlot)
         pointer one64
         llvm.constInt(i64t, 1, false, one64)
-        pointer inx
-        llvm.buildAdd(b, iv2, one64, "hin", inx)
-        llvm.buildStore(b, inx, iSlot)
-        cge.br(condBB)
+        pointer eight64
+        llvm.constInt(i64t, 8, false, eight64)
 
+        pointer hSlot
+        llvm.buildAlloca(b, i64t, "hacc", hSlot)
+        llvm.buildStore(b, k0, hSlot)
+        pointer iSlot
+        llvm.buildAlloca(b, i64t, "hidx", iSlot)
+        llvm.buildStore(b, zero64, iSlot)
+        pointer tSlot
+        llvm.buildAlloca(b, i64t, "htail", tSlot)
+        llvm.buildStore(b, zero64, tSlot)
+        CodeGenLLVM cg = cgm.getCg()
+
+        // Words: while i + 8 <= len { h = mum(word ^ k1, h ^ c2); i += 8 }
+        pointer wCondBB = cge.newBlock("hash.wcond")
+        pointer wBodyBB = cge.newBlock("hash.wbody")
+        pointer tCondBB = cge.newBlock("hash.tcond")
+        pointer tBodyBB = cge.newBlock("hash.tbody")
+        pointer exitBB = cge.newBlock("hash.exit")
+        cge.br(wCondBB)
+
+        cge.position(wCondBB)
+        pointer wi
+        llvm.buildLoad2(b, i64t, iSlot, "hwi", wi)
+        pointer wend
+        llvm.buildAdd(b, wi, eight64, "hwe", wend)
+        pointer wcmp
+        llvm.buildICmp(b, 37, wend, szl, "hwle", wcmp)   // ULE
+        pointer wbr
+        llvm.buildCondBr(b, wcmp, wBodyBB, tCondBB, wbr)
+        cge.setTerminated(true)
+
+        cge.position(wBodyBB)
+        pointer wi2
+        llvm.buildLoad2(b, i64t, iSlot, "hwi2", wi2)
+        List<pointer> wgi = new List<pointer>()
+        wgi.add(wi2)
+        pointer wp
+        cg.buildGEP2N(b, i8t, sp, wgi, "hwp", wp)
+        delete wgi
+        pointer word
+        llvm.buildLoad2(b, i64t, wp, "hwd", word)
+        llvm.setAlignment(word, 1)
+        pointer wx
+        llvm.buildXor(b, word, k1, "hwx", wx)
+        pointer wh
+        llvm.buildLoad2(b, i64t, hSlot, "hwh", wh)
+        pointer whx
+        llvm.buildXor(b, wh, c2, "hwhx", whx)
+        pointer wm = CodeGenIntrinsics.mum(cge, wx, whx)
+        llvm.buildStore(b, wm, hSlot)
+        pointer wnx
+        llvm.buildAdd(b, wi2, eight64, "hwn", wnx)
+        llvm.buildStore(b, wnx, iSlot)
+        cge.br(wCondBB)
+
+        // Tail: while i < len { t = t << 8 | byte; i += 1 } (0–7 bytes, no overflow)
+        cge.position(tCondBB)
+        pointer ti
+        llvm.buildLoad2(b, i64t, iSlot, "hti", ti)
+        pointer tcmp
+        llvm.buildICmp(b, 36, ti, szl, "htlt", tcmp)    // ULT
+        pointer tbr
+        llvm.buildCondBr(b, tcmp, tBodyBB, exitBB, tbr)
+        cge.setTerminated(true)
+
+        cge.position(tBodyBB)
+        pointer ti2
+        llvm.buildLoad2(b, i64t, iSlot, "hti2", ti2)
+        List<pointer> tgi = new List<pointer>()
+        tgi.add(ti2)
+        pointer tp
+        cg.buildGEP2N(b, i8t, sp, tgi, "htp", tp)
+        delete tgi
+        pointer tb
+        llvm.buildLoad2(b, i8t, tp, "htb", tb)
+        pointer tbz
+        llvm.buildZExt(b, tb, i64t, "htbz", tbz)
+        pointer tv
+        llvm.buildLoad2(b, i64t, tSlot, "htv", tv)
+        pointer tsh
+        llvm.buildShl(b, tv, eight64, "htsh", tsh)
+        pointer tor
+        llvm.buildOr(b, tsh, tbz, "htor", tor)
+        llvm.buildStore(b, tor, tSlot)
+        pointer tnx
+        llvm.buildAdd(b, ti2, one64, "htn", tnx)
+        llvm.buildStore(b, tnx, iSlot)
+        cge.br(tCondBB)
+
+        // Last: h = mum(tail ^ k1 ^ len, h ^ c3)
         cge.position(exitBB)
-        pointer hres
-        llvm.buildLoad2(b, i32t, hSlot, "hrs", hres)
-        delete gi
-        return hres
+        pointer et
+        llvm.buildLoad2(b, i64t, tSlot, "het", et)
+        pointer etk
+        llvm.buildXor(b, et, k1, "hetk", etk)
+        pointer etl
+        llvm.buildXor(b, etk, szl, "hetl", etl)
+        pointer eh
+        llvm.buildLoad2(b, i64t, hSlot, "heh", eh)
+        pointer ehx
+        llvm.buildXor(b, eh, c3, "hehx", ehx)
+        pointer em = CodeGenIntrinsics.mum(cge, etl, ehx)
+        return CodeGenIntrinsics.fold32(cge, em)
+    }
+
+    // mum — the 128-bit product of two i64 folded to 64 bits (low ^ high).
+    public static pointer mum(const CodeGenExpr cge, const pointer a, const pointer c) {
+        LLVM llvm = cge.getLLVM()
+        pointer b = cge.getBuilder()
+        CodeGenModule cgm = cge.getCgm()
+        pointer i64t
+        llvm.int64TypeInContext(cgm.getCtx(), i64t)
+        pointer i128t
+        llvm.intTypeInContext(cgm.getCtx(), 128, i128t)
+        pointer aw
+        llvm.buildZExt(b, a, i128t, "mua", aw)
+        pointer cw
+        llvm.buildZExt(b, c, i128t, "muc", cw)
+        pointer p
+        llvm.buildMul(b, aw, cw, "mup", p)
+        pointer lo
+        llvm.buildTrunc(b, p, i64t, "mul", lo)
+        pointer s64
+        llvm.constInt(i128t, 64, false, s64)
+        pointer ph
+        llvm.buildLShr(b, p, s64, "muh", ph)
+        pointer hi
+        llvm.buildTrunc(b, ph, i64t, "muhi", hi)
+        pointer r
+        llvm.buildXor(b, lo, hi, "mur", r)
+        return r
+    }
+
+    // fold32 — an i64 hash to the i32 slotHashT returns: high half ^ low half.
+    public static pointer fold32(const CodeGenExpr cge, const pointer h) {
+        LLVM llvm = cge.getLLVM()
+        pointer b = cge.getBuilder()
+        CodeGenModule cgm = cge.getCgm()
+        pointer i32t
+        llvm.int32TypeInContext(cgm.getCtx(), i32t)
+        pointer i64t
+        llvm.int64TypeInContext(cgm.getCtx(), i64t)
+        pointer s32
+        llvm.constInt(i64t, 32, false, s32)
+        pointer hs
+        llvm.buildLShr(b, h, s32, "fhs", hs)
+        pointer hx
+        llvm.buildXor(b, h, hs, "fhx", hx)
+        pointer r
+        llvm.buildTrunc(b, hx, i32t, "fhr", r)
+        return r
     }
 
     // valueCmp — i32 3-way compare (-1/0/+1, 0 = equal) of stored vs key, the

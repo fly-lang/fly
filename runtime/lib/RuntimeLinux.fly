@@ -34,6 +34,7 @@ public void stat(const pointer path, const pointer buf, int out) {}
 public void lstat(const pointer path, const pointer buf, int out) {}
 public void getdents64(const int fd, const pointer buf, const ulong size, long out) {}
 public void clock_gettime(const int clk, const pointer ts, int out) {}
+public void getrandom(const pointer buf, const ulong len, const uint flags, long out) {}
 public void nanosleep(const pointer req, const pointer rem, int out) {}
 public void getcwd(const pointer buf, const ulong size, pointer out) {}
 public void chdir(const pointer path, int out) {}
@@ -401,6 +402,17 @@ public void fs_lmtime(const pointer path, long out) {
         out = sec * 1000000000 + nsec
     }
     fly.runtime.free(st)
+}
+
+// rand_fill — `len` (at most 256) bytes from the kernel's random source into buf
+// (getrandom, glibc 2.25): out 1 when they are all there, 0 otherwise.
+public void rand_fill(const pointer buf, const ulong len, int out) {
+    long got = 0
+    fly.runtime.getrandom(buf, len, 0, got)
+    out = 0
+    if got == (long)len {
+        out = 1
+    }
 }
 
 // ── Time — clock_gettime / nanosleep (timespec { i64 sec@0, i64 nsec@8 }) ──────
@@ -813,6 +825,7 @@ public void env_all_fill(const pointer arr_base, const int count) {
 // emits as a defined C-ABI symbol rather than an unresolved extern).
 public void env_init(const int argc, const pointer argv) {
     int _unused = argc
+    fly.runtime.hash_init()
 }
 
 public void env_set(const pointer key, const pointer val, int out) {

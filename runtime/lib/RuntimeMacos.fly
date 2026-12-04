@@ -49,6 +49,7 @@ public void opendir(const pointer path, pointer out) {}
 public void readdir(const pointer dir, pointer out) {}
 public void closedir(const pointer dir, int out) {}
 public void clock_gettime(const int clk, const pointer ts, int out) {}
+public void getentropy(const pointer buf, const ulong len, int out) {}
 public void nanosleep(const pointer req, const pointer rem, int out) {}
 public void getcwd(const pointer buf, const ulong size, pointer out) {}
 public void chdir(const pointer path, int out) {}
@@ -489,6 +490,17 @@ public void fs_lmtime(const pointer path, long out) {
     fly.runtime.free(st)
 }
 
+// rand_fill — `len` (at most 256) bytes from the kernel's random source into buf
+// (getentropy): out 1 when they are all there, 0 otherwise.
+public void rand_fill(const pointer buf, const ulong len, int out) {
+    int rc = 0
+    fly.runtime.getentropy(buf, len, rc)
+    out = 0
+    if rc == 0 {
+        out = 1
+    }
+}
+
 // ── Time — clock_gettime (REALTIME=0, MONOTONIC=6) / nanosleep ───────────────
 // macos_timespec { i64 tv_sec @0, long tv_nsec @8 } (both 8 bytes on 64-bit).
 public void time_now_ns(long out) {
@@ -747,6 +759,7 @@ public void env_all_fill(const pointer arr_base, const int count) {
 // env_init — accessors need no stored state; kept as a defined no-op.
 public void env_init(const int argc, const pointer argv) {
     int _unused = argc
+    fly.runtime.hash_init()
 }
 
 // fillSlotFromCStr — copy the NUL-terminated C string `cstr` into a fresh malloc'd

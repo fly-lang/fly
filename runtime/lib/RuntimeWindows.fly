@@ -148,6 +148,8 @@ public void GetVersion(int out) {}
 // ntdll (-lntdll): the compat-shim-free version query — GetVersion lies (6.2/9200)
 // on modern Windows without a manifest. Takes RTL_OSVERSIONINFOW*, returns NTSTATUS.
 public void RtlGetVersion(const pointer info, int out) {}
+// advapi32 (-ladvapi32): RtlGenRandom, exported under this name; returns a BOOLEAN.
+public void SystemFunction036(const pointer buf, const uint len, byte out) {}
 public void GetModuleFileNameW(const pointer mod, const pointer buf, const int n, int out) {}
 public void GetCommandLineW(pointer out) {}
 public void strlen(const pointer s, ulong out) {}
@@ -943,6 +945,18 @@ public void dir_close(const pointer ctx) {
     fly.runtime.mem_free(ctx, 608)
 }
 
+// rand_fill — `len` bytes from the system's random source into buf (RtlGenRandom):
+// out 1 when they are all there, 0 otherwise.
+public void rand_fill(const pointer buf, const ulong len, int out) {
+    uint n = (uint)len
+    byte ok = 0
+    fly.runtime.SystemFunction036(buf, n, ok)
+    out = 0
+    if ok != 0 {
+        out = 1
+    }
+}
+
 // ── Time — FILETIME / QueryPerformanceCounter ────────────────────────────────
 // Windows FILETIME = 100-ns ticks since 1601; Unix epoch offset 116444736000000000.
 public void time_now_ns(long out) {
@@ -1552,6 +1566,7 @@ private void winSplitArgs(const pointer cl, const pointer arr_base, const int co
 // env_init — accessors are stateless; kept as a defined no-op.
 public void env_init(const int argc, const pointer argv) {
     int _unused = argc
+    fly.runtime.hash_init()
 }
 
 // fillSlotFromCStr — copy the NUL-terminated string at cstr into a slot.

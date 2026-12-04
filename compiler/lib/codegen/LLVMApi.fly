@@ -2744,6 +2744,28 @@ public class LLVM {
         return r
     }
 
+    // typeKind — the LLVMTypeKind of `ty` (8 integer, 12 pointer).
+    public int typeKind(const pointer ty) {
+        Ptr1Args a = new Ptr1Args()
+        a.a = ty
+        pointer k
+        CLang lib = new CLang("libLLVM-20.so")
+        lib.call("LLVMGetTypeKind", a, k)
+        int r = (int)k
+        delete lib
+        return r
+    }
+
+    // setAlignment — the alignment in bytes of a load or store (LLVMSetAlignment).
+    public void setAlignment(const pointer val, const int bytes) {
+        PtrIntArgs a = new PtrIntArgs()
+        a.a = val
+        a.n = bytes
+        CLang lib = new CLang("libLLVM-20.so")
+        lib.call("LLVMSetAlignment", a)
+        delete lib
+    }
+
     // diCreateDerefExpression — DW_OP_deref (0x06): the storage holds the
     // ADDRESS of the variable, not the variable itself.
     public void diCreateDerefExpression(const pointer db, pointer v) {

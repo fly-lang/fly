@@ -18,10 +18,13 @@ import fly.data.Set
 //   remove()  hit → tombstone + count--, miss, keys == 0 early out
 //   size() / free() — populated and never-used
 //
-// Capacity is a power of two starting at 8, so keys 8 apart share a bucket.
+// Capacity is a power of two starting at 8. The hash is keyed with a seed drawn
+// at random once per process (fly-lang/fly#327), so no set of keys is known to
+// share a bucket: the 3xx/4xx cases run on keys that MAY collide in a given run,
+// and the spread and churn cases (9xx) make chains and tombstone reuse certain.
 //
 // Assert codes: 1xx empty, 2xx basics, 3xx collisions, 4xx tombstones,
-// 5xx rehash, 6xx strings, 7xx element kinds.
+// 5xx rehash, 6xx strings, 7xx element kinds, 9xx seeded hash.
 // ─────────────────────────────────────────────────────────────────────────────
 
 suite SetSuite {
@@ -189,7 +192,7 @@ suite SetSuite {
             s.add(8)
             s.add(16)
             s.remove(8)
-            s.add(32)                                 // same bucket as 8 and 16
+            s.add(32)                                 // may share 8's bucket
             assert.assertEqI((int)s.size(), 2, 404)
             assert.assertTrue(s.has(32), 405)
             assert.assertTrue(s.has(16), 406)
@@ -476,6 +479,69 @@ suite SetSuite {
             assert.assertTrue(s.has(minI), 711)
             s.remove(minI)
             assert.assertFalse(s.has(minI), 712)
+            s.free()
+            delete s
+        }
+    }
+
+    // ── the seeded hash (fly-lang/fly#327) ───────────────────────────────────
+    void seededHashTest() {
+        case "long keys spaced by 2^32 spread over the buckets": {
+            // The old hash was the low 32 bits of the key: all of these hashed to
+            // 0 and the 1000 keys made one probe chain.
+            Set<long> s = new Set<long>()
+            long i = 1
+            while i <= 1000 {
+                s.add(i * 4294967296)
+                i = i + 1
+            }
+            assert.assertEqI((int)s.size(), 1000, 901)
+            assert.assertTrue(s.longestProbe() < 64, 902)
+            assert.assertTrue(s.has(1000 * 4294967296), 903)
+            s.free()
+            delete s
+        }
+        case "int keys spaced by 1024 spread over the buckets": {
+            Set<int> s = new Set<int>()
+            int i = 0
+            while i < 1000 {
+                s.add(i * 1024)
+                i = i + 1
+            }
+            assert.assertTrue(s.longestProbe() < 64, 904)
+            assert.assertTrue(s.has(999 * 1024), 905)
+            assert.assertFalse(s.has(999 * 1024 + 1), 906)
+            s.free()
+            delete s
+        }
+        case "churn reuses tombstones": {
+            Set<long> s = new Set<long>()
+            long i = 0
+            while i < 2000 {
+                s.add(i)
+                i = i + 1
+            }
+            i = 0
+            while i < 2000 {
+                s.remove(i)
+                i = i + 2
+            }
+            i = 2000
+            while i < 3000 {
+                s.add(i)
+                i = i + 1
+            }
+            assert.assertEqI((int)s.size(), 2000, 907)
+            int bad = 0
+            i = 0
+            while i < 3000 {
+                bool want = i >= 2000 || i % 2 == 1
+                if s.has(i) != want {
+                    bad = bad + 1
+                }
+                i = i + 1
+            }
+            assert.assertEqI(bad, 0, 908)
             s.free()
             delete s
         }

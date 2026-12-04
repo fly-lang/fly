@@ -20,11 +20,15 @@ import fly.data.Map
 //   remove()  hit → tombstone + count--, miss, keys == 0 early out
 //   size() / free() — free() on a populated map and on a never-used one
 //
-// Capacity is a power of two starting at 8, so keys 8 apart collide: {8,16,24,32}
-// all hash to the same bucket once the identity-ish int hash is masked.
+// Capacity is a power of two starting at 8. The hash is keyed with a seed drawn
+// at random once per process (fly-lang/fly#327), so no set of keys is known to
+// share a bucket: the 3xx/4xx cases run their sequences on keys that MAY collide
+// in a given run, and the spread and churn cases (95x) put enough keys at load
+// 3/4 that chains, tombstones on them and their reuse occur in every run.
 //
 // Assert codes: 1xx empty, 2xx basics, 3xx collisions, 4xx tombstones,
-// 5xx rehash, 6xx string keys, 7xx string values, 8xx mixed kinds.
+// 5xx rehash, 6xx string keys, 7xx string values, 8xx mixed kinds, 9xx free,
+// 95x seeded hash (spread of keys spaced by a power of two, churn).
 // ─────────────────────────────────────────────────────────────────────────────
 
 suite MapSuite {
@@ -150,8 +154,8 @@ suite MapSuite {
     // ── linear probing over colliding keys ───────────────────────────────────
     void collisionTest() {
         case "keys sharing a bucket chain forward": {
-            // 8/16/24 all mask to the same bucket at cap 8; staying at 3 entries
-            // keeps count*4 < cap*3 so no rehash intervenes.
+            // 8/16/24 may share a bucket at cap 8 (the hash is seeded); staying at
+            // 3 entries keeps count*4 < cap*3 so no rehash intervenes.
             Map<long, long> m = new Map<long, long>()
             m.put(8, 80)
             m.put(16, 160)
@@ -218,8 +222,8 @@ suite MapSuite {
             delete m
         }
         case "insert reuses the FIRST tombstone on the chain": {
-            // 8 and 16 collide; removing 8 leaves a tombstone ahead of 16. Putting
-            // 32 (same bucket) must land in that tombstone, not past 16.
+            // When 8 and 16 collide, removing 8 leaves a tombstone ahead of 16 and
+            // 32, if it shares the bucket, must land in it, not past 16.
             Map<long, long> m = new Map<long, long>()
             m.put(8, 80)
             m.put(16, 160)
@@ -627,6 +631,104 @@ suite MapSuite {
             assert.assertEqI(ml.get(2147483648), 3, 913)
             ml.free()
             delete ml
+        }
+    }
+
+    // ── the seeded hash (fly-lang/fly#327) ───────────────────────────────────
+    void seededHashTest() {
+        case "long keys spaced by 2^32 spread over the buckets": {
+            // The old hash was the low 32 bits of the key: all of these hashed to
+            // 0 and the 1000 keys made one probe chain.
+            Map<long, long> m = new Map<long, long>()
+            long i = 1
+            while i <= 1000 {
+                m.put(i * 4294967296, i)
+                i = i + 1
+            }
+            assert.assertEqI((int)m.size(), 1000, 950)
+            assert.assertTrue(m.longestProbe() < 64, 951)
+            assert.assertEqL(m.get(1000 * 4294967296), 1000, 952)
+            assert.assertTrue(m.has(4294967296), 953)
+            m.free()
+            delete m
+        }
+        case "int keys spaced by 1024 spread over the buckets": {
+            // The old hash was the key: masked by a capacity of 2048 these took
+            // two buckets.
+            Map<int, int> m = new Map<int, int>()
+            int i = 0
+            while i < 1000 {
+                m.put(i * 1024, i)
+                i = i + 1
+            }
+            assert.assertTrue(m.longestProbe() < 64, 954)
+            assert.assertEqI(m.get(999 * 1024), 999, 955)
+            m.free()
+            delete m
+        }
+        case "string keys with a shared prefix spread": {
+            Map<string, int> m = new Map<string, int>()
+            int i = 0
+            while i < 1000 {
+                m.put(str.concat("a-rather-long-shared-prefix-", str.convert(i)), i)
+                i = i + 1
+            }
+            assert.assertTrue(m.longestProbe() < 64, 956)
+            assert.assertEqI(m.get("a-rather-long-shared-prefix-777"), 777, 957)
+            assert.assertFalse(m.has("a-rather-long-shared-prefix-1000"), 958)
+            m.free()
+            delete m
+        }
+        case "strings differing only in length or byte order": {
+            Map<string, int> m = new Map<string, int>()
+            m.put("", 1)
+            m.put("\0", 2)
+            m.put("\0\0", 3)
+            m.put("ab", 4)
+            m.put("ba", 5)
+            m.put("abcdefgh", 6)
+            m.put("abcdefgh\0", 7)
+            m.put("hgfedcba", 8)
+            assert.assertEqI((int)m.size(), 8, 959)
+            assert.assertEqI(m.get(""), 1, 960)
+            assert.assertEqI(m.get("\0"), 2, 961)
+            assert.assertEqI(m.get("\0\0"), 3, 962)
+            assert.assertEqI(m.get("ba"), 5, 963)
+            assert.assertEqI(m.get("abcdefgh\0"), 7, 964)
+            assert.assertEqI(m.get("hgfedcba"), 8, 965)
+            m.free()
+            delete m
+        }
+        case "churn reuses tombstones": {
+            Map<long, long> m = new Map<long, long>()
+            long i = 0
+            while i < 2000 {
+                m.put(i, i)
+                i = i + 1
+            }
+            i = 0
+            while i < 2000 {
+                m.remove(i)
+                i = i + 2
+            }
+            i = 2000
+            while i < 3000 {
+                m.put(i, i)
+                i = i + 1
+            }
+            assert.assertEqI((int)m.size(), 2000, 966)
+            int bad = 0
+            i = 0
+            while i < 3000 {
+                bool want = i >= 2000 || i % 2 == 1
+                if m.has(i) != want {
+                    bad = bad + 1
+                }
+                i = i + 1
+            }
+            assert.assertEqI(bad, 0, 967)
+            m.free()
+            delete m
         }
     }
 }

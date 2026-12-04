@@ -4,7 +4,9 @@ import fly.llvm
 import fly.runtime
 
 // Map<K,V> — unordered hash map with open addressing + tombstones.
-// Keys hashed with slotHashT, compared with slotCmpT.
+// Keys hashed with slotHashT, compared with slotCmpT. The hash is keyed with a
+// random seed drawn once per process (fly-lang/fly#327): where a key lands, and so
+// the order of the buckets, changes from one run to the next.
 // Ownership: keys and values each follow the same rule independently — owned
 // values (string) are cloned on insert and freed on update/remove/free; trivial
 // values are copied; handles are borrowed. flags: 0=empty, 1=occupied, 2=tombstone.
@@ -290,5 +292,34 @@ public class Map<K, V> {
         this.flags = 0
         this.count = 0
         this.cap = 0
+    }
+
+    // longestProbe — the longest distance, in buckets, from a key's home bucket to
+    // the bucket that holds it (0 when every key sits at home). For the suites: a
+    // suite may call a private method (fly-lang/fly#291); the seeded hash keeps it
+    // short for keys spaced by a power of two (fly-lang/fly#327).
+    private pointer longestProbe() {
+        pointer most = 0
+        if this.keys == 0 {
+            return most
+        }
+        K kprobe
+        pointer i = 0
+        while i < this.cap {
+            byte fl = 0
+            fly.llvm.ptrByteAt(this.flags, i, fl)
+            if fl == 1 {
+                int h = 0
+                fly.llvm.slotHashAtT(this.keys, i * this.kstride, kprobe, h)
+                h = h & 2147483647
+                pointer home = h & (this.cap - 1)
+                pointer dist = (i + this.cap - home) & (this.cap - 1)
+                if dist > most {
+                    most = dist
+                }
+            }
+            i = i + 1
+        }
+        return most
     }
 }

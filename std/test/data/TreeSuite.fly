@@ -4,34 +4,26 @@ import fly.data.Tree
 
 // ─────────────────────────────────────────────────────────────────────────────
 // TreeSuite — exhaustive coverage of fly.data.Tree<K,V> (std/lib/data/tree.fly),
-// an ordered map over an UNBALANCED binary search tree.
-// A node is [ key | val | left(8) | right(8) ]; slotCmpT orders
+// an ordered map over an AVL tree (fly-lang/fly#327).
+// A node is [ key | val | left(8) | right(8) | height(1) ]; slotCmpT orders
 // keys (signed for integers, lexicographic for string).
 //
-// Every branch is reached. The delicate one is remove(), which has three shapes
-// times two link-back directions times the root special case:
-//
-//   left == 0            → splice in the right child   (leaf and right-only)
-//   right == 0           → splice in the left child    (left-only)
-//   two children         → copy the in-order successor's raw key/val bytes into
-//                          the node, then unlink the successor. Sub-cases:
-//                            succParent == cur  (successor is cur's right child;
-//                                                relink through rightOff)
-//                            succParent != cur  (successor found by descending
-//                                                left; relink through leftOff,
-//                                                and its own right child must
-//                                                survive)
-//   parent == 0          → the removed node was the root: this.root is rewritten
-//   isLeft true / false  → the parent link updated is left or right
-//   found == false       → missing key, and the empty tree (root == 0)
-//
-// put() covers: first node (root == 0), descend-left insert, descend-right
-// insert, and update-in-place (frees the old value, count unchanged).
+// put() covers: first node, descend-left and descend-right inserts, update in
+// place (frees the old value, count unchanged), and every rotation rebalance()
+// makes (single and double, both sides) — ordered inserts force the single ones,
+// the zig-zag sequences of 9xx the double ones.
+// remove() covers: a missing key, the empty tree, a leaf, a node with one child
+// (either side), a node with two children (its right subtree's smallest node is
+// unlinked and takes its place, key and value untouched), the root, and the
+// rebalancing on the way back up.
 // free() covers: a populated tree (iterative stack sized count+1) and a
 // never-used tree (root == 0, so no stack is allocated).
+// The 9xx cases check the shape itself through two private methods a suite may
+// call: height() (levels) and balanced() (every stored height right, the two
+// subtrees of every node within one level, size() nodes).
 //
 // Assert codes: 1xx empty, 2xx put/get, 3xx remove shapes, 4xx root removal,
-// 5xx bulk, 6xx string keys, 7xx string values, 8xx kinds.
+// 5xx bulk, 6xx string keys, 7xx string values, 8xx kinds, 9xx balance.
 // ─────────────────────────────────────────────────────────────────────────────
 
 suite TreeSuite {
@@ -618,8 +610,8 @@ suite TreeSuite {
             delete t
         }
         case "the two-children remove moves the successor's value": {
-            // cur's own key/val are freed and the successor's bytes are MOVED in,
-            // so the moved value must not be double-freed by the later free().
+            // 5's key/val are freed and the successor's node takes its place
+            // with its own value, which the later free() releases once.
             Tree<int, string> t = new Tree<int, string>()
             t.put(5, "five")
             t.put(3, "three")
@@ -680,6 +672,135 @@ suite TreeSuite {
             t.put(1, 4096)
             assert.assertEqP(t.get(1), 4096, 808)
             assert.assertNull(t.get(2), 809)
+            t.free()
+            delete t
+        }
+    }
+
+    // ── balance (fly-lang/fly#327): an AVL tree whatever the order of the keys ──
+    void balanceTest() {
+        case "ascending keys stay logarithmic": {
+            // The unbalanced tree made a list of these: 100000 levels.
+            Tree<long, long> t = new Tree<long, long>()
+            long i = 0
+            while i < 100000 {
+                t.put(i, i * 2)
+                i = i + 1
+            }
+            assert.assertEqI((int)t.size(), 100000, 901)
+            assert.assertTrue(t.height() <= 24, 902)   // 1.44·log2(100002) < 24
+            assert.assertTrue(t.balanced(), 903)
+            assert.assertEqL(t.get(99999), 199998, 904)
+            assert.assertTrue(t.has(0), 905)
+            t.free()
+            delete t
+        }
+        case "descending keys stay logarithmic": {
+            Tree<long, long> t = new Tree<long, long>()
+            long i = 100000
+            while i > 0 {
+                t.put(i, i)
+                i = i - 1
+            }
+            assert.assertTrue(t.height() <= 24, 906)
+            assert.assertTrue(t.balanced(), 907)
+            assert.assertEqL(t.get(1), 1, 908)
+            t.free()
+            delete t
+        }
+        case "zig-zag inserts take the double rotations": {
+            // 3,1,2 → left-right; 1,3,2 → right-left: one rotation of each kind
+            // brings the three keys to height 2 with 2 at the root.
+            Tree<int, int> a = new Tree<int, int>()
+            a.put(3, 3)
+            a.put(1, 1)
+            a.put(2, 2)
+            assert.assertEqI(a.height(), 2, 909)
+            assert.assertTrue(a.balanced(), 910)
+            a.free()
+            delete a
+            Tree<int, int> b = new Tree<int, int>()
+            b.put(1, 1)
+            b.put(3, 3)
+            b.put(2, 2)
+            assert.assertEqI(b.height(), 2, 911)
+            assert.assertTrue(b.balanced(), 912)
+            assert.assertEqI(b.get(3), 3, 913)
+            b.free()
+            delete b
+        }
+        case "every remove keeps the tree balanced": {
+            // 1000 keys in a scrambled order (7919 is prime to 1000), then 600
+            // removed in another, checking the shape after each one.
+            Tree<int, int> t = new Tree<int, int>()
+            int i = 0
+            while i < 1000 {
+                int k = (i * 7919) % 1000
+                t.put(k, k)
+                i = i + 1
+            }
+            assert.assertTrue(t.balanced(), 914)
+            int bad = 0
+            i = 0
+            while i < 600 {
+                t.remove((i * 389) % 1000)
+                if t.balanced() == false {
+                    bad = bad + 1
+                }
+                i = i + 1
+            }
+            assert.assertEqI(bad, 0, 915)
+            assert.assertEqI((int)t.size(), 400, 916)
+            int wrong = 0
+            i = 0
+            while i < 1000 {
+                bool gone = false
+                int j = 0
+                while j < 600 {
+                    if (j * 389) % 1000 == i {
+                        gone = true
+                    }
+                    j = j + 1
+                }
+                if t.has(i) == gone {
+                    wrong = wrong + 1
+                }
+                i = i + 1
+            }
+            assert.assertEqI(wrong, 0, 917)
+            t.free()
+            delete t
+        }
+        case "removing every key from an ordered tree": {
+            Tree<long, long> t = new Tree<long, long>()
+            long i = 0
+            while i < 5000 {
+                t.put(i, i)
+                i = i + 1
+            }
+            i = 0
+            while i < 5000 {
+                t.remove(i)
+                i = i + 1
+            }
+            assert.assertEqI((int)t.size(), 0, 918)
+            assert.assertEqI(t.height(), 0, 919)
+            assert.assertFalse(t.has(0), 920)
+            t.put(7, 70)                               // usable again
+            assert.assertEqL(t.get(7), 70, 921)
+            t.free()
+            delete t
+        }
+        case "ordered string keys stay logarithmic": {
+            Tree<string, int> t = new Tree<string, int>()
+            int i = 0
+            while i < 2000 {
+                t.put(str.concat("key-", str.padLeft(str.convert(i), 5, "0")), i)
+                i = i + 1
+            }
+            assert.assertTrue(t.height() <= 16, 922)   // 1.44·log2(2002) < 16
+            assert.assertTrue(t.balanced(), 923)
+            assert.assertEqI(t.get("key-01999"), 1999, 924)
             t.free()
             delete t
         }
