@@ -1,0 +1,1 @@
+the case label 4294967299 does not fit 'int', the type of the switch value

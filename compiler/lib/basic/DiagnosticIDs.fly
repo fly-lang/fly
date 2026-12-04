@@ -157,7 +157,13 @@ public enum DiagID {
     err_parser_raw_not_terminated,
     err_parser_top_level_variable,
     err_sema_not_assignable,
-    err_sema_main_params
+    err_sema_main_params,
+    err_sema_switch_type,
+    err_sema_case_type,
+    err_sema_case_not_constant,
+    err_sema_case_range,
+    err_sema_case_duplicate,
+    note_sema_previous_case
 }
 
 // getDiagClass — the class of a diagnostic id.
@@ -190,6 +196,9 @@ public DiagClass getDiagClass(const DiagID id) {
         return DiagClass.CLASS_NOTE
     }
     if id == DiagID.note_sema_overridden_method {
+        return DiagClass.CLASS_NOTE
+    }
+    if id == DiagID.note_sema_previous_case {
         return DiagClass.CLASS_NOTE
     }
     // every other id is a hard error
@@ -612,6 +621,24 @@ public string getDescription(const DiagID id) {
     }
     if id == DiagID.err_sema_main_params {
         return "'main' takes no parameters: the command line is read with fly.os.env"
+    }
+    if id == DiagID.err_sema_switch_type {
+        return "a switch selects on an integer, 'bool' or enum value, not on a '%0'"
+    }
+    if id == DiagID.err_sema_case_type {
+        return "a case label of type '%0' in a switch over '%1': a label has the type of the switch value"
+    }
+    if id == DiagID.err_sema_case_not_constant {
+        return "a case label must be a constant: a literal, an enum value, a 'static const' or an expression over them"
+    }
+    if id == DiagID.err_sema_case_range {
+        return "the case label %0 does not fit '%1', the type of the switch value"
+    }
+    if id == DiagID.err_sema_case_duplicate {
+        return "the case label %0 appears twice in this switch"
+    }
+    if id == DiagID.note_sema_previous_case {
+        return "the first label with that value is here"
     }
     return "unknown diagnostic"
 }

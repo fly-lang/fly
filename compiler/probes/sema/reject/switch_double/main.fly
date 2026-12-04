@@ -1,0 +1,15 @@
+// A switch never selects on a floating value: it compares integers.
+int pick(const double d) {
+    int r = 0
+    switch d {
+        case 1:
+            r = 1
+        default:
+            r = 9
+    }
+    return r
+}
+
+void main() {
+    int r = pick(1.0)
+}

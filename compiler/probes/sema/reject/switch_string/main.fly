@@ -1,0 +1,16 @@
+// A switch selects on an integer, bool or enum value: a string is compared
+// with str.equals. Up to 0.15.2 it stopped in the LLVM verifier.
+int pick(const string s) {
+    int r = 0
+    switch s {
+        case "a":
+            r = 1
+        default:
+            r = 9
+    }
+    return r
+}
+
+void main() {
+    int r = pick("a")
+}

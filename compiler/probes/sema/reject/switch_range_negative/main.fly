@@ -1,0 +1,15 @@
+// A negative label never matches an unsigned value.
+int pick(const uint u) {
+    int r = 0
+    switch u {
+        case -1:
+            r = 1
+        default:
+            r = 9
+    }
+    return r
+}
+
+void main() {
+    int r = pick(4294967295)
+}

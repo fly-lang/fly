@@ -1,0 +1,22 @@
+// The same enum constant on two labels: the second could never be taken.
+enum Color {
+    RED,
+    GREEN
+}
+
+int pick(const Color c) {
+    int r = 0
+    switch c {
+        case Color.RED:
+            r = 1
+        case Color.RED:
+            r = 2
+        default:
+            r = 9
+    }
+    return r
+}
+
+void main() {
+    int r = pick(Color.RED)
+}

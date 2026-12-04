@@ -1,0 +1,1 @@
+a case label of type 'Size' in a switch over 'Color'

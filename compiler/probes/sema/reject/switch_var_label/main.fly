@@ -1,0 +1,17 @@
+// A label is a constant: a variable is not known when the program is
+// compiled. Up to 0.15.2 it stopped in the LLVM verifier (a block without a
+// terminator).
+int pick(const int v, const int k) {
+    int r = 0
+    switch v {
+        case k:
+            r = 10
+        default:
+            r = 9
+    }
+    return r
+}
+
+void main() {
+    int r = pick(1, 1)
+}

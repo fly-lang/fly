@@ -697,22 +697,34 @@ public class CodeGenStmt {
         cge.setBreakTarget(exitBB)
         cge.setBreakDepth(cge.getFrameDepth())
 
-        // pre-create every case block and register the labels
-        SemaExpr selE = node.getExpr()
+        // pre-create every case block and register the labels. A label is a
+        // constant (Sema checks it, fly-lang/fly#336): its folded value, built
+        // at the selector's width, never code - an instruction for `K.A` or
+        // `2 * 3 + 1` would land after the switch, the block's terminator.
+        pointer selTy
+        llvm.typeOf(sel, selTy)
+        SemaConstFold fold = new SemaConstFold()
         List<pointer> caseBBs = new List<pointer>()
         int pi = 0
         while pi < n {
             SemaRuleStmt pr = cases.get(pi)
             SemaExpr caseE = pr.getExpr()
-            pointer onVal = cge.gen(caseE)
-            // case labels must match the selector's integer width (switch on a
-            // long with int case literals would otherwise mix i64/i32)
-            onVal = cge.coerce(onVal, caseE.getType(), selE.getType())
+            SemaConstValue cv = fold.fold(caseE)
+            long caseV = 0
+            if cv != null {
+                caseV = cv.getInt()
+                if cv.getKind() == SemaConstKind.CONST_BOOL && cv.getBool() {
+                    caseV = 1
+                }
+            }
+            pointer onVal
+            llvm.constInt(selTy, caseV, true, onVal)
             pointer caseBB = cge.newBlock("swcase")
             llvm.addCase(sw, onVal, caseBB)
             caseBBs.add(caseBB)
             pi = pi + 1
         }
+        delete fold
 
         int i = 0
         while i < n {

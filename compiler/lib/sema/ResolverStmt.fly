@@ -404,6 +404,10 @@ public class ResolverStmt {
         se.accept(r)
         SemaExpr sExpr = r.getCurrentExpr()
         SemaSwitchStmt ssw = SemaBuilder.CreateSwitchStmt(node, sExpr)
+        bool subjectOk = ResolverStmt.checkSwitchSubject(r, se, sExpr)
+        SemaConstFold fold = new SemaConstFold()
+        List<SemaConstValue> seen = new List<SemaConstValue>()
+        List<ASTExpr> seenAt = new List<ASTExpr>()
         // A switch exits when it has a default and no case can fall out of it: a
         // case ending in `break` continues after the switch, so it does not.
         bool allExit = true
@@ -417,6 +421,9 @@ public class ResolverStmt {
             ASTExpr ce = c.getExpr()
             ce.accept(r)
             SemaExpr cExpr = r.getCurrentExpr()
+            if subjectOk {
+                ResolverStmt.checkCaseLabel(r, fold, ce, cExpr, sExpr.getType(), seen, seenAt)
+            }
             ASTBlockStmt cs = c.getStmt()
             // No case falls into the next (from 0.15). A value of `case 3, 4:` other
             // than the last shares the next body: a null block, which codegen
@@ -450,6 +457,9 @@ public class ResolverStmt {
             ssw.setDefault(dBlk)
         }
 
+        delete seen
+        delete seenAt
+        delete fold
         ResolverStmt.warnNonExhaustive(r, node, sExpr)
         r.exitSwitch()
         SemaBlockStmt blk = r.getCurrentSemaBlock()
@@ -458,6 +468,136 @@ public class ResolverStmt {
         }
         r.setSawBreak(prevBreak)
         r.setStmtExits(allExit)
+    }
+
+    // checkSwitchSubject — a switch selects on an integer, a `bool` or an enum
+    // value: one LLVM switch compares integers (fly-lang/fly#336). A `string`,
+    // a floating value, a `pointer` or an object is an error at the subject.
+    // False also for a subject that did not resolve (already diagnosed): its
+    // labels are then not checked.
+    public static bool checkSwitchSubject(const Resolver r, const ASTExpr se, const SemaExpr sExpr) {
+        if sExpr == null {
+            return false
+        }
+        SemaType st = sExpr.getType()
+        if st == null {
+            return false
+        }
+        if st.isError() {
+            return false
+        }
+        if st.isBool() || st.isEnum() {
+            return true
+        }
+        if st.isInteger() && str.equals(st.getName(), "pointer") == false {
+            return true
+        }
+        r.diagStr(se.getLoc(), DiagID.err_sema_switch_type, st.getName())
+        return false
+    }
+
+    // checkCaseLabel — one label of a switch over `st`: a constant (SemaConstFold:
+    // a literal, an enum value, a `static const` field, an expression over them)
+    // of the subject's type that fits it, and not a value an earlier label of the
+    // same switch already has (fly-lang/fly#336). Up to 0.15.2 none was checked: a
+    // repeated or variable label, or a string subject, stopped in the LLVM
+    // verifier, and a label outside the type was cut to it (`case 300:` taken by a
+    // byte 44). `seen` and `seenAt` hold the values and labels so far.
+    public static void checkCaseLabel(const Resolver r, const SemaConstFold fold, const ASTExpr ce,
+                                      const SemaExpr cExpr, const SemaType st, const List<SemaConstValue> seen,
+                                      const List<ASTExpr> seenAt) {
+        if cExpr == null {
+            return
+        }
+        SemaType ct = cExpr.getType()
+        if ct == null {
+            return
+        }
+        if ct.isError() {
+            return
+        }
+        bool typeOk = false
+        if st.isEnum() {
+            typeOk = ct.isEnum() && ct.isEquals(st)
+        } elsif st.isBool() {
+            typeOk = ct.isBool()
+        } else {
+            typeOk = ct.isInteger() && str.equals(ct.getName(), "pointer") == false
+        }
+        if typeOk == false {
+            r.diagStr2(ce.getLoc(), DiagID.err_sema_case_type, ct.getName(), st.getName())
+            return
+        }
+        SemaConstValue v = fold.fold(cExpr)
+        if v == null {
+            // an overflow among constants was reported where it happens
+            if fold.isOverflowed() == false {
+                r.diag(ce.getLoc(), DiagID.err_sema_case_not_constant)
+            }
+            return
+        }
+        bool isBool = v.getKind() == SemaConstKind.CONST_BOOL
+        if st.isBool() != isBool {
+            return
+        }
+        if isBool == false && st.isInteger() && ResolverStmt.caseFits(fold, ce, v, st) == false {
+            r.diagStr2(ce.getLoc(), DiagID.err_sema_case_range, ResolverStmt.caseText(v, st), st.getName())
+            return
+        }
+        int i = 0
+        while i < seen.size() {
+            SemaConstValue p = seen.get(i)
+            if p.getInt() == v.getInt() && p.getBool() == v.getBool() {
+                r.diagStr(ce.getLoc(), DiagID.err_sema_case_duplicate, ResolverStmt.caseText(v, st))
+                ASTExpr first = seenAt.get(i)
+                r.diag(first.getLoc(), DiagID.note_sema_previous_case)
+                return
+            }
+            i = i + 1
+        }
+        seen.add(v)
+        seenAt.add(ce)
+    }
+
+    // caseFits — does integer label `v` (written `ce`) lie in the range of the
+    // subject's type `st`? A ulong literal above the long range keeps its bit
+    // pattern, a negative long: written as a literal (a `-` is an operator over
+    // the literal, never part of it), it fits a 64-bit unsigned subject.
+    public static bool caseFits(const SemaConstFold fold, const ASTExpr ce, const SemaConstValue v,
+                                const SemaType st) {
+        if fold.fits(v.getInt(), st) {
+            return true
+        }
+        return st.getRank() == 64 && ce.getExprKind() == ASTExprKind.EXPR_VALUE
+    }
+
+    // caseText — a label's value as the messages show it: the enum constant's
+    // name, `true`/`false`, or the integer.
+    public static string caseText(const SemaConstValue v, const SemaType st) {
+        if v.getKind() == SemaConstKind.CONST_BOOL {
+            if v.getBool() {
+                return "true"
+            }
+            return "false"
+        }
+        SemaEnumType et = st.asEnum()
+        if et != null {
+            List<ASTNode> nodes = et.getAST().getNodes()
+            long index = 0
+            int j = 0
+            while j < nodes.size() {
+                ASTNode n = nodes.get(j)
+                ASTEnumEntry e = n.asEnumEntry()
+                if e != null {
+                    if index == v.getInt() {
+                        return e.getName()
+                    }
+                    index = index + 1
+                }
+                j = j + 1
+            }
+        }
+        return str.convertL(v.getInt())
     }
 
     // warnNonExhaustive — a switch over an enum, with no default, that leaves some
