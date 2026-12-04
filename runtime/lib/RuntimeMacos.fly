@@ -77,6 +77,11 @@ public void execv(const pointer path, const pointer argv, int out) {}
 public void waitpid(const int pid, const pointer status, const int options, int out) {}
 public void dup2(const int oldfd, const int newfd, int out) {}
 public void pthread_create(const pointer thread, const pointer attr, const pointer start, const pointer arg, int out) {}
+public void pthread_attr_init(const pointer attr, int out) {}
+public void pthread_attr_setstacksize(const pointer attr, const ulong size, int out) {}
+public void pthread_attr_destroy(const pointer attr, int out) {}
+public void dlopen(const pointer path, const int mode, pointer out) {}
+public void dlsym(const pointer lib, const pointer name, pointer out) {}
 public void __ulock_wait(const int op, const pointer addr, const long value, const int timeout, int out) {}
 public void __ulock_wake(const int op, const pointer addr, const long wake, int out) {}
 // sockets — all in libSystem, so no extra -l. socket()/accept() return a 32-bit
@@ -876,12 +881,36 @@ public void proc_exec(const pointer path, const pointer argv, int out) {
         out = 128 + low
     }
 }
+// proc_symbol — the address of a libSystem function, 0 when there is none: dlsym
+// on the program's own handle (dlopen(NULL, RTLD_NOW)), which searches its
+// libraries too. For tests that need a function address (Fly has no function
+// values yet).
+public void proc_symbol(const pointer name, pointer out) {
+    pointer self = 0
+    fly.runtime.dlopen(0, 2, self)
+    fly.runtime.dlsym(self, name, out)
+}
+// thread_spawn → pthread_create with a stack of stackSize bytes reserved (a
+// multiple of the page size: fly.sync rounds it; without it a macOS thread gets
+// 512 KiB); returns the pthread_t handle (truncated to int), -1 on failure.
 public void thread_spawn(const pointer fn, const pointer arg, const ulong stackSize, int out) {
     objHeapThreaded()                    // alloc and free lock from now on
     pointer th = 0
     fly.runtime.malloc(8, th)
+    // pthread_attr_t: 56 bytes on x86_64 Linux, 64 on arm64 Linux and on macOS.
+    pointer attr = 0
+    fly.runtime.malloc(64, attr)
     int rc = 0
-    fly.runtime.pthread_create(th, 0, fn, arg, rc)
+    fly.runtime.pthread_attr_init(attr, rc)
+    if rc == 0 {
+        fly.runtime.pthread_attr_setstacksize(attr, stackSize, rc)
+    }
+    if rc == 0 {
+        fly.runtime.pthread_create(th, attr, fn, arg, rc)
+    }
+    int drc = 0
+    fly.runtime.pthread_attr_destroy(attr, drc)
+    fly.runtime.free(attr)
     if rc == 0 {
         long t = 0
         fly.llvm.ptrReadLong(th, 0, t)

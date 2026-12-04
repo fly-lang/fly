@@ -2,6 +2,7 @@ namespace fly.test.runtime
 
 import fly.mem
 import fly.runtime
+import fly.llvm
 import fly.os.fs
 import fly.os.env
 import fly.os.proc
@@ -502,6 +503,26 @@ suite RuntimeWindowsSuite {
             assert.assertFalse(fs.exists(dir), 118)
         }
     }
+
+    // ── threads and stack (fly-lang/fly#350) ─────────────────────────────────
+    // Fly has no function values yet, so the thread runs kernel32's DeleteFileA
+    // on a file of the test, found with proc_symbol: the file going away
+    // proves the thread ran.
+    void threadTest() {
+        case "a thread runs with 64 KiB and with 8 MiB of stack reserved": {
+            assert.assertTrue(threadDeletes("rt_win_thread_a.txt", 65536), 131)
+            assert.assertTrue(threadDeletes("rt_win_thread_b.txt", 8388608), 132)
+        }
+        case "the program reserves 8 MiB of stack for its main thread": {
+            // PE: e_lfanew at 60; the optional header follows the 4-byte signature
+            // and the 20-byte file header; PE32+ magic 0x20b, SizeOfStackReserve
+            // (8 bytes) at 72 into it.
+            string exe = fs.readBytes(env.exePath())
+            long pe = leLong(exe, 60, 4)
+            assert.assertTrue(leLong(exe, (int)pe + 24, 2) == 523, 133)
+            assert.assertTrue(leLong(exe, (int)pe + 96, 8) == 8388608, 134)
+        }
+    }
 }
 
 // trickyArg — the arguments of the quoting case: each one breaks a command line
@@ -537,4 +558,61 @@ private string trickyArg(const int i) {
         default:
             return "plain"
     }
+}
+
+// threadDeletes — start a thread with `stack` bytes of stack reserved that runs
+// DeleteFileA(file), then wait up to 5 s for the file to go. False when the
+// thread did not start or the file is still there.
+private bool threadDeletes(const string file, const ulong stack) {
+    fs.writeStr(file, "x", 420)
+    pointer name = cString("DeleteFileA")
+    pointer entry = 0
+    fly.runtime.proc_symbol(name, entry)
+    fly.runtime.free(name)
+    if entry == 0 {
+        return false
+    }
+    pointer path = cString(file)
+    int id = 0
+    fly.runtime.thread_spawn(entry, path, stack, id)
+    if id == 0 - 1 {
+        fly.runtime.free(path)
+        return false
+    }
+    int waited = 0
+    while fs.exists(file) && waited < 500 {
+        fly.runtime.time_sleep(0, 10000000)
+        waited = waited + 1
+    }
+    if fs.exists(file) {
+        return false
+    }
+    fly.runtime.free(path)
+    return true
+}
+
+// cString — `s` as a NUL-terminated C string the caller frees.
+private pointer cString(const string s) {
+    int n = str.len(s)
+    pointer p = 0
+    fly.runtime.malloc((ulong)(n + 1), p)
+    int i = 0
+    while i < n {
+        fly.llvm.ptrPokeByte(p, i, str.byteAt(s, i))
+        i = i + 1
+    }
+    fly.llvm.ptrPokeByte(p, n, 0)
+    return p
+}
+
+// leLong — the `size`-byte little-endian number at `at` in `s`.
+private long leLong(const string s, const int at, const int size) {
+    long v = 0
+    int i = size - 1
+    while i >= 0 {
+        int b = (int)str.byteAt(s, at + i) & 255
+        v = v * 256 + b
+        i = i - 1
+    }
+    return v
 }

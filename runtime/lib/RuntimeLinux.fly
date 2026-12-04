@@ -58,6 +58,9 @@ public void execv(const pointer path, const pointer argv, int out) {}
 public void waitpid(const int pid, const pointer status, const int options, int out) {}
 public void dup2(const int oldfd, const int newfd, int out) {}
 public void pthread_create(const pointer thread, const pointer attr, const pointer start, const pointer arg, int out) {}
+public void pthread_attr_init(const pointer attr, int out) {}
+public void pthread_attr_setstacksize(const pointer attr, const ulong size, int out) {}
+public void pthread_attr_destroy(const pointer attr, int out) {}
 // futex via libc's syscall() wrapper (@syscall). One fixed arity (number + 5 args);
 // SYS_futex ignores the trailing args it doesn't use.
 // Raw syscall(2). Address-carrying args are `pointer` (a1/a4/a5 = uaddr/timeout/
@@ -942,14 +945,34 @@ private void posixExecRedirect(const pointer path, const pointer argv, const poi
     }
 }
 
-// thread_spawn → pthread_create (inherits stack/env); returns the pthread_t handle
-// (truncated to int) on success, -1 on failure. Detached-style spawn: not joined.
+// proc_symbol — the address of a C library function, 0 when there is none:
+// dlsym(RTLD_DEFAULT = 0, name). For tests that need a function address (Fly has
+// no function values yet).
+public void proc_symbol(const pointer name, pointer out) {
+    fly.runtime.dlsym(0, name, out)
+}
+// thread_spawn → pthread_create with a stack of stackSize bytes reserved (a
+// multiple of the page size, at least PTHREAD_STACK_MIN: fly.sync rounds it);
+// returns the pthread_t handle (truncated to int) on success, -1 on failure.
+// Detached-style spawn: not joined.
 public void thread_spawn(const pointer fn, const pointer arg, const ulong stackSize, int out) {
     objHeapThreaded()                    // alloc and free lock from now on
     pointer th = 0
     fly.runtime.malloc(8, th)
+    // pthread_attr_t: 56 bytes on x86_64 Linux, 64 on arm64 Linux and on macOS.
+    pointer attr = 0
+    fly.runtime.malloc(64, attr)
     int rc = 0
-    fly.runtime.pthread_create(th, 0, fn, arg, rc)
+    fly.runtime.pthread_attr_init(attr, rc)
+    if rc == 0 {
+        fly.runtime.pthread_attr_setstacksize(attr, stackSize, rc)
+    }
+    if rc == 0 {
+        fly.runtime.pthread_create(th, attr, fn, arg, rc)
+    }
+    int drc = 0
+    fly.runtime.pthread_attr_destroy(attr, drc)
+    fly.runtime.free(attr)
     if rc == 0 {
         long t = 0
         fly.llvm.ptrReadLong(th, 0, t)

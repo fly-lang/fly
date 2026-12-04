@@ -1,1 +1,0 @@
-The v0.15.2 seed has no limit on an expression's operators: it accepts these 513, and overflows its stack further on (past about 1,000 with the 1 MB stack of Windows). From 0.16.0 an expression has at most 512 operators (fly-lang/fly#341).

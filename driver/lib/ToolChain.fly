@@ -824,6 +824,8 @@ public class ToolChain {
         proc.argsAdd(h, str.concat("/out:", outPath))
         if buildDll {
             proc.argsAdd(h, "/dll")
+        } else {
+            proc.argsAdd(h, "/stack:8388608")      // 8 MiB reserved, as in LinkWindowsGNU
         }
 
         this.addLibDirs(h, "/libpath:")
@@ -926,6 +928,13 @@ public class ToolChain {
         // Reproducible output: ld.lld in mingw mode stamps the link time into the
         // PE header unless told not to, so the same program linked twice differed.
         proc.argsAdd(h, "--no-insert-timestamp")
+        // The main thread's stack: 8 MiB reserved, as on Linux and macOS (the PE
+        // default is 1 MiB). Reserved only: pages are committed as they are used.
+        // A DLL's value is ignored, the executable's applies.
+        if buildDll == false {
+            proc.argsAdd(h, "--stack")
+            proc.argsAdd(h, "8388608")
+        }
         proc.argsAdd(h, str.concat("-L", slib))
         proc.argsAdd(h, str.concat("-L", builtinsDir))
         this.addLibDirs(h, "-L")

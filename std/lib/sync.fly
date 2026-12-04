@@ -42,13 +42,18 @@ public struct Thread {
     int id
 }
 
-// spawn starts fn(arg) in a new thread. stack=0 uses the default (1 MB).
+// spawnThread starts fn(arg) in a new thread whose stack reserves `stack` bytes,
+// rounded up to a multiple of 64 KiB; 0 reserves 8 MiB, the main thread's stack
+// on every platform. The stack is reserved, not committed: memory is taken as the
+// thread uses it.
 public Thread spawnThread(const pointer fn, const pointer arg, const ulong stack) {
     Thread res = new Thread()
     ulong sz = stack
     if sz == 0 {
-        sz = 1048576
+        sz = 8388608
     }
+    ulong unit = 65536
+    sz = (sz + unit - 1) / unit * unit
     int t = 0
     fly.runtime.thread_spawn(fn, arg, sz, t)
     res.id = t

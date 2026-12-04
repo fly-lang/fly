@@ -48,6 +48,8 @@ public void VirtualFree(const pointer addr, const ulong size, const int type, in
 public void CreateThread(const pointer attrs, const ulong stack, const pointer start, const pointer param,
         const int flags, const pointer threadId, pointer out) {}
 public void CloseHandle(const pointer h, int out) {}
+public void GetModuleHandleA(const pointer name, pointer out) {}
+public void GetProcAddress(const pointer module, const pointer name, pointer out) {}
 public void CreateProcessW(const pointer app, const pointer cmd, const pointer pa, const pointer ta, const int inherit,
         const int flags, const pointer env, const pointer cwd, const pointer si, const pointer pi, int out) {}
 public void GetLastError(int out) {}
@@ -1960,12 +1962,27 @@ private void appendCStrPath(const pointer buf, const int pos, const pointer src,
     }
     nextpos = p
 }
+// proc_symbol — the address of a kernel32 function, 0 when there is none. For
+// tests that need a function address (Fly has no function values yet).
+public void proc_symbol(const pointer name, pointer out) {
+    pointer kname = 0
+    toCStr("kernel32.dll", kname)
+    pointer k32 = 0
+    fly.runtime.GetModuleHandleA(kname, k32)
+    fly.runtime.free(kname)
+    fly.runtime.GetProcAddress(k32, name, out)
+}
+// thread_spawn → CreateThread with a stack of stackSize bytes reserved; returns
+// the thread id, -1 on failure. The handle is closed: the thread is not joined.
 public void thread_spawn(const pointer fn, const pointer arg, const ulong stackSize, int out) {
     objHeapThreaded()                    // alloc and free lock from now on
     pointer tidp = 0
     fly.runtime.malloc(4, tidp)
     pointer h = 0
-    fly.runtime.CreateThread(0, stackSize, fn, arg, 0, tidp, h)
+    // STACK_SIZE_PARAM_IS_A_RESERVATION (0x10000): stackSize is the stack the
+    // thread reserves, committed as it is used; without the flag it would be
+    // committed up front and the reserve would be the executable's.
+    fly.runtime.CreateThread(0, stackSize, fn, arg, 65536, tidp, h)
     if h == 0 {
         out = 0 - 1
     } else {

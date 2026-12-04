@@ -2,6 +2,7 @@ namespace fly.test.runtime
 
 import fly.mem
 import fly.runtime
+import fly.llvm
 import fly.os.fs
 import fly.os.env
 import fly.os.proc
@@ -276,4 +277,58 @@ suite RuntimeMacosSuite {
             assert.assertEqI(rc, 127, 101)
         }
     }
+    // ── threads: thread_spawn reserves the stack it is given (fly-lang/fly#350) ──
+    // Fly has no function values yet, so the thread runs libc's unlink on a file
+    // of the test, found with proc_symbol: the file going away proves the thread ran.
+    void threadTest() {
+        case "a thread runs with 64 KiB and with 8 MiB of stack reserved": {
+            assert.assertTrue(threadUnlinks("rt_macos_thread_a.txt", 65536), 111)
+            assert.assertTrue(threadUnlinks("rt_macos_thread_b.txt", 8388608), 112)
+        }
+    }
+}
+
+// threadUnlinks — start a thread with `stack` bytes of stack reserved that runs
+// unlink(file), then wait up to 5 s for the file to go. False when the thread
+// did not start or the file is still there.
+private bool threadUnlinks(const string file, const ulong stack) {
+    fs.writeStr(file, "x", 420)
+    pointer name = cString("unlink")
+    pointer entry = 0
+    fly.runtime.proc_symbol(name, entry)
+    fly.runtime.free(name)
+    if entry == 0 {
+        return false
+    }
+    pointer path = cString(file)
+    int id = 0
+    fly.runtime.thread_spawn(entry, path, stack, id)
+    if id == 0 - 1 {
+        fly.runtime.free(path)
+        return false
+    }
+    int waited = 0
+    while fs.exists(file) && waited < 500 {
+        fly.runtime.time_sleep(0, 10000000)
+        waited = waited + 1
+    }
+    if fs.exists(file) {
+        return false
+    }
+    fly.runtime.free(path)
+    return true
+}
+
+// cString — `s` as a NUL-terminated C string the caller frees.
+private pointer cString(const string s) {
+    int n = str.len(s)
+    pointer p = 0
+    fly.runtime.malloc((ulong)(n + 1), p)
+    int i = 0
+    while i < n {
+        fly.llvm.ptrPokeByte(p, i, str.byteAt(s, i))
+        i = i + 1
+    }
+    fly.llvm.ptrPokeByte(p, n, 0)
+    return p
 }

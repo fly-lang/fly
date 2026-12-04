@@ -201,9 +201,9 @@ public class Parser {
     }
 
     // ── nesting and expression length (fly-lang/fly#341) ─────────────────────
-    // nestLimit — levels of nesting, blocks and expressions together. With the
-    // 1 MB main-thread stack of a Windows program, 256 levels of the deepest kind
-    // (parentheses) take about half of it.
+    // nestLimit — levels of nesting, blocks and expressions together: 256 levels
+    // of the deepest kind (parentheses) take about 0.5 MB of the compiler's 8 MB
+    // main-thread stack (fly-lang/fly#350).
     public int nestLimit() {
         return 256
     }
@@ -211,9 +211,9 @@ public class Parser {
     // exprOpLimit — operators in one expression, each a level of the tree that the
     // passes after the parser descend (about 0.7 KB of stack each). The worst case,
     // such an expression inside 256 nested blocks (about 1 KB each), takes about
-    // 600 KB of the 1 MB.
+    // 3 MB of the 8 MB.
     public int exprOpLimit() {
-        return 512
+        return 4096
     }
 
     // enterNest — open one more level; false (and an error, the parse then stops)
