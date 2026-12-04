@@ -2571,15 +2571,17 @@ public class CodeGenClass {
     // methodSlot — vtable slot of a method: 1 + its position in the FLATTENED
     // virtual-method list. Overrides keep the base's slot (vmethods replaces
     // in-place), so a base-typed dispatch and a derived object agree on the slot.
+    // A method that is not there is a compiler defect: it stops the compilation
+    // instead of calling slot 1, which ran another method (fly-lang/fly#352).
     public static int methodSlot(const SemaClassType cls, const SemaFunctionBase fn) {
         List<SemaClassMethod> ms = vmethods(cls)
         int slot = indexOfMethodSig(ms, fn)
-        if slot >= 0 {
-            delete ms
-            return slot + 1
-        }
         delete ms
-        return 1
+        if slot < 0 {
+            fail 1, str.concat(str.concat(str.concat("internal: method '", fn.getName()),
+                    str.concat("' has no slot in the vtable of '", cls.getName())), "'")
+        }
+        return slot + 1
     }
 
     // allAttributes — every field, base classes first then own, in declaration
