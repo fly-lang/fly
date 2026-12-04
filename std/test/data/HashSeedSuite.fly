@@ -1,0 +1,137 @@
+namespace fly.test.data
+
+import fly.assert
+import fly.str
+import fly.data.Map
+import fly.data.Set
+
+// ─────────────────────────────────────────────────────────────────────────────
+// HashSeedSuite — the spread of the seeded hash of Map and Set over MANY seeds
+// (fly-lang/fly#360). MapSuite and SetSuite see one seed per run, the one the
+// process drew; here each case sets the key itself (fly.runtime.hash_set_seed,
+// hence the fly.* namespace), so a result cannot depend on the draw.
+//
+// With one mum per hash, keys that differ in a few bits (i * 1024, 0..999,
+// short decimal strings) piled up for about 1.7% of the seeds: probe chains of
+// hundreds of buckets. With the second round the longest chain over 10,000
+// seeds was 51 (an ideal random hash: 43), so the bound 64 holds for every seed.
+//
+// Each helper sets the seed, fills a fresh container, measures the longest
+// probe, frees it and sets the old seed back BEFORE the assert: a failing case
+// leaves no container hashed under a foreign key.
+//
+// Assert codes: 1xx int keys spaced by 1024, 2xx consecutive int keys,
+// 3xx short string keys, 4xx Set, 5xx seeds that broke the one-round hash.
+// ─────────────────────────────────────────────────────────────────────────────
+
+suite HashSeedSuite {
+
+    // nextSeed — xorshift64: 200 different, well-spread seeds, the same at every run.
+    ulong nextSeed(const ulong x) {
+        ulong y = x ^ (x << 13)
+        y = y ^ (y >> 7)
+        y = y ^ (y << 17)
+        return y
+    }
+
+    // mapSpread — the longest probe of a Map<int, int> of 1000 keys i * step.
+    pointer mapSpread(const ulong seed, const int step) {
+        ulong old = 0
+        fly.runtime.hash_seed(old)
+        fly.runtime.hash_set_seed(seed)
+        Map<int, int> m = new Map<int, int>()
+        int i = 0
+        while i < 1000 {
+            m.put(i * step, i)
+            i = i + 1
+        }
+        pointer most = m.longestProbe()
+        m.free()
+        delete m
+        fly.runtime.hash_set_seed(old)
+        return most
+    }
+
+    // stringSpread — the longest probe of a Map<string, int> of "0" … "999".
+    pointer stringSpread(const ulong seed) {
+        ulong old = 0
+        fly.runtime.hash_seed(old)
+        fly.runtime.hash_set_seed(seed)
+        Map<string, int> m = new Map<string, int>()
+        int i = 0
+        while i < 1000 {
+            m.put(str.convert(i), i)
+            i = i + 1
+        }
+        pointer most = m.longestProbe()
+        m.free()
+        delete m
+        fly.runtime.hash_set_seed(old)
+        return most
+    }
+
+    // setSpread — the longest probe of a Set<int> of 1000 keys i * 1024.
+    pointer setSpread(const ulong seed) {
+        ulong old = 0
+        fly.runtime.hash_seed(old)
+        fly.runtime.hash_set_seed(seed)
+        Set<int> s = new Set<int>()
+        int i = 0
+        while i < 1000 {
+            s.add(i * 1024)
+            i = i + 1
+        }
+        pointer most = s.longestProbe()
+        s.free()
+        delete s
+        fly.runtime.hash_set_seed(old)
+        return most
+    }
+
+    void spreadTest() {
+        case "int keys spaced by 1024 spread for 200 seeds": {
+            ulong seed = 88172645463325252
+            int n = 0
+            while n < 200 {
+                seed = this.nextSeed(seed)
+                assert.assertTrue(this.mapSpread(seed, 1024) < 64, 101)
+                n = n + 1
+            }
+        }
+        case "consecutive int keys spread for 200 seeds": {
+            ulong seed = 88172645463325252
+            int n = 0
+            while n < 200 {
+                seed = this.nextSeed(seed)
+                assert.assertTrue(this.mapSpread(seed, 1) < 64, 201)
+                n = n + 1
+            }
+        }
+        case "short string keys spread for 200 seeds": {
+            ulong seed = 88172645463325252
+            int n = 0
+            while n < 200 {
+                seed = this.nextSeed(seed)
+                assert.assertTrue(this.stringSpread(seed) < 64, 301)
+                n = n + 1
+            }
+        }
+        case "Set int keys spaced by 1024 spread for 200 seeds": {
+            ulong seed = 88172645463325252
+            int n = 0
+            while n < 200 {
+                seed = this.nextSeed(seed)
+                assert.assertTrue(this.setSpread(seed) < 64, 401)
+                n = n + 1
+            }
+        }
+        case "seeds that broke the one-round hash": {
+            // Longest probe with one round: 439, 313, 722, 637; with two: 17, 12, 9, 10.
+            assert.assertTrue(this.mapSpread(4864754005125443258, 1024) < 64, 501)
+            assert.assertTrue(this.mapSpread(3304212560929309480, 1024) < 64, 502)
+            assert.assertTrue(this.mapSpread(3006719765624823776, 1024) < 64, 503)
+            assert.assertTrue(this.mapSpread(2577745116481516507, 1024) < 64, 504)
+            assert.assertTrue(this.setSpread(3006719765624823776) < 64, 505)
+        }
+    }
+}

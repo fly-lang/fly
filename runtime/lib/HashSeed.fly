@@ -20,6 +20,14 @@ public void hash_seed(ulong out) {
     out = HashState.seed
 }
 
+// hash_set_seed — replaces the key, for the std suites that check the spread of
+// the hash over many seeds (fly-lang/fly#360). A Map or Set filled under the old
+// key cannot find its keys under the new one: free them before, and set the old
+// key back after.
+public void hash_set_seed(const ulong seed) {
+    HashState.seed = seed
+}
+
 // hash_init — the key from 8 random bytes (rand_fill, one per system). If the
 // system gives none, the clock: weaker, still different at every run.
 public void hash_init() {

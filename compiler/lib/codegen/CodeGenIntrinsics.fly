@@ -712,7 +712,8 @@ public class CodeGenIntrinsics {
     // 64×64→128 multiply folded to 64 bits (mum, as in wyhash), with the seed in
     // both operands: an integer (or pointer) is one mum of its 64 bits; a string
     // one per 8 bytes, then one for the 0–7 tail bytes with the length (alloca +
-    // loop blocks — the self-host emits no phi). The 64 bits fold to 32.
+    // loop blocks — the self-host emits no phi). Every hash ends with a second
+    // mum (finish), then the 64 bits fold to 32.
     public static pointer hashValue(const CodeGenExpr cge, const pointer val, const SemaType t) {
         LLVM llvm = cge.getLLVM()
         pointer b = cge.getBuilder()
@@ -763,7 +764,7 @@ public class CodeGenIntrinsics {
             pointer vx
             llvm.buildXor(b, v64, k1, "hvx", vx)
             pointer hi = CodeGenIntrinsics.mum(cge, vx, k0)
-            return CodeGenIntrinsics.fold32(cge, hi)
+            return CodeGenIntrinsics.finish(cge, hi, c2, k1)
         }
 
         pointer sp
@@ -882,7 +883,22 @@ public class CodeGenIntrinsics {
         pointer ehx
         llvm.buildXor(b, eh, c3, "hehx", ehx)
         pointer em = CodeGenIntrinsics.mum(cge, etl, ehx)
-        return CodeGenIntrinsics.fold32(cge, em)
+        return CodeGenIntrinsics.finish(cge, em, c2, k1)
+    }
+
+    // finish — the second round every hash ends with, then the fold to 32 bits:
+    // mum(h ^ c2, k1). One mum is close to linear in its input: keys that differ
+    // in a few bits (i * 1024, 0..999, short strings) went to buckets in an
+    // arithmetic progression, and for about 1.7% of the seeds they piled up in
+    // chains hundreds of buckets long (fly-lang/fly#360). The second mum spreads
+    // them as a random hash does (measured over 10,000 seeds).
+    public static pointer finish(const CodeGenExpr cge, const pointer h, const pointer c2, const pointer k1) {
+        LLVM llvm = cge.getLLVM()
+        pointer b = cge.getBuilder()
+        pointer hx
+        llvm.buildXor(b, h, c2, "hfx", hx)
+        pointer h2 = CodeGenIntrinsics.mum(cge, hx, k1)
+        return CodeGenIntrinsics.fold32(cge, h2)
     }
 
     // mum — the 128-bit product of two i64 folded to 64 bits (low ^ high).
