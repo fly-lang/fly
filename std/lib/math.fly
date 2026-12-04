@@ -510,26 +510,30 @@ public ulong rngNext(const fly_rng rng) {
     return res
 }
 
+// splitmix — the SplitMix64 mix. Its constants, 0x9e3779b97f4a7c15, 0xbf58476d1ce4e5b9
+// and 0x94d049bb133111eb, are built from their 32-bit halves in decimal: Fly has no
+// hexadecimal literals, and the v0.15.2 seed overflows on a decimal literal above the
+// long range (fly-lang/fly#332).
 private ulong splitmix(const ulong s) {
-    ulong z = fly.math.wrapAddUL(s, 0x9e3779b97f4a7c15)
-    z = fly.math.wrapMulUL(z ^ (z >> 30), 0xbf58476d1ce4e5b9)
-    z = fly.math.wrapMulUL(z ^ (z >> 27), 0x94d049bb133111eb)
+    ulong z = fly.math.wrapAddUL(s, ((ulong)2654435769 << 32) | 2135587861)
+    z = fly.math.wrapMulUL(z ^ (z >> 30), ((ulong)3210233709 << 32) | 484763065)
+    z = fly.math.wrapMulUL(z ^ (z >> 27), ((ulong)2496678331 << 32) | 321982955)
     return z ^ (z >> 31)
 }
 
 public void randSeed(const fly_rng rng, const ulong seed) {
     ulong s = seed
     ulong z = 0
-    s = fly.math.wrapAddUL(s, 0x9e3779b97f4a7c15)
+    s = fly.math.wrapAddUL(s, ((ulong)2654435769 << 32) | 2135587861)
     z = fly.math.splitmix(s)
     rng.s0 = z
-    s = fly.math.wrapAddUL(s, 0x9e3779b97f4a7c15)
+    s = fly.math.wrapAddUL(s, ((ulong)2654435769 << 32) | 2135587861)
     z = fly.math.splitmix(s)
     rng.s1 = z
-    s = fly.math.wrapAddUL(s, 0x9e3779b97f4a7c15)
+    s = fly.math.wrapAddUL(s, ((ulong)2654435769 << 32) | 2135587861)
     z = fly.math.splitmix(s)
     rng.s2 = z
-    s = fly.math.wrapAddUL(s, 0x9e3779b97f4a7c15)
+    s = fly.math.wrapAddUL(s, ((ulong)2654435769 << 32) | 2135587861)
     z = fly.math.splitmix(s)
     rng.s3 = z
 }

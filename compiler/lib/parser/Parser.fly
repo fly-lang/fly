@@ -897,8 +897,22 @@ public class Parser {
         this.mixArgs.add(str.concat(kind, str.concat(";", str.concat(arg, ";"))))
     }
 
+    // noteNumber — a number literal `text` at `loc` that is not one (fly-lang/fly#332):
+    // `type` "" when it is malformed (`0x10`, `12abc`, `2.5.3`), else the type it
+    // does not fit ("ulong", "double"). Reported with the mixes, so the parse goes
+    // on and every bad literal of the module is reported. A number token holds no ';'.
+    public void noteNumber(const SourceLocation loc, const string text, const string type) {
+        this.mixLocs.add(loc)
+        if str.len(type) == 0 {
+            this.mixArgs.add(str.concat("n;", str.concat(text, ";")))
+        } else {
+            this.mixArgs.add(str.concat("o;", str.concat(text, str.concat(";", type))))
+        }
+    }
+
     // flushMixes — report the mixes noteMix recorded, the removed words, the
-    // destructors written in an enum and the declaration rules noteDecl recorded.
+    // destructors written in an enum, the declaration rules noteDecl recorded and
+    // the number literals noteNumber recorded.
     public void flushMixes() {
         int i = 0
         while i < this.mixLocs.size() {
@@ -919,10 +933,15 @@ public class Parser {
                 id = DiagID.err_parser_empty_enum
             } elsif str.startsWith(e, "g") {
                 id = DiagID.err_parser_empty_type_params
+            } elsif str.startsWith(e, "n") {
+                id = DiagID.err_parser_bad_number
+            } elsif str.startsWith(e, "o") {
+                id = DiagID.err_parser_number_range
             }
             DiagnosticBuilder b = this.diags.report(this.mixLocs.get(i), id)
             b.addStr(str.substring(rest, 0, s2))
-            if id == DiagID.err_parser_mixed_operators || id == DiagID.err_parser_comparison_operand {
+            bool twoArgs = id == DiagID.err_parser_mixed_operators || id == DiagID.err_parser_comparison_operand
+            if twoArgs || id == DiagID.err_parser_number_range {
                 b.addStr(str.substring(rest, s2 + 1, str.len(rest)))
             }
             b.emit()

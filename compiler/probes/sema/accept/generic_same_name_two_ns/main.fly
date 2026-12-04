@@ -20,9 +20,9 @@ void main() {
     if x != 10 || y != 20 {
         fail 1
     }
-    long lx = b.pick(2L)
-    long ly = a.pick(2L)
-    if lx != 40L || ly != 20L {
+    long lx = b.pick((long)2)
+    long ly = a.pick((long)2)
+    if lx != 40 || ly != 20 {
         fail 2
     }
     if other.pick(3) != 60 || viaA(3) != 30 {

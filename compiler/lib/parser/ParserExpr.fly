@@ -305,12 +305,88 @@ public class ParserExpr {
         return call
     }
 
+    // checkNumber — a number literal is decimal digits, an optional fraction ('.' and
+    // digits) and an optional exponent ('e' or 'E', a sign, digits), and its value fits:
+    // an integer at most the largest ulong, a floating-point one finite as a double
+    // (fly-lang/fly#332). The lexer takes the letters and dots that follow the digits
+    // into the token, and nothing read the text again: `0x10` compiled as 10, `12abc`
+    // as 12, `2.5.3` as 0.0, a too-long integer wrapped and `1e400` was inf.
+    public static void checkNumber(const Parser p, const SourceLocation loc, const string text) {
+        int n = str.len(text)
+        int i = ParserExpr.skipDigits(text, 0, n)
+        int digitsEnd = i
+        bool isFloat = false
+        if i < n && ParserExpr.byteOf(text, i) == 46 {
+            isFloat = true
+            i = ParserExpr.skipDigits(text, i + 1, n)
+        }
+        if i < n {
+            int e = ParserExpr.byteOf(text, i)
+            if e == 101 || e == 69 {
+                isFloat = true
+                i = i + 1
+                if i < n {
+                    int sg = ParserExpr.byteOf(text, i)
+                    if sg == 43 || sg == 45 {
+                        i = i + 1
+                    }
+                }
+                int expStart = i
+                i = ParserExpr.skipDigits(text, i, n)
+                if i == expStart {
+                    i = -1
+                }
+            }
+        }
+        if i != n {
+            p.noteNumber(loc, text, "")
+            return
+        }
+        if isFloat {
+            int err = 0
+            double _v = str.toDouble(text, err)
+            if err != 0 {
+                p.noteNumber(loc, text, "double")
+            }
+            return
+        }
+        // an integer: its digits without the leading zeros, against the largest ulong
+        int first = 0
+        while first < digitsEnd - 1 && ParserExpr.byteOf(text, first) == 48 {
+            first = first + 1
+        }
+        int len = digitsEnd - first
+        bool tooBig = len > 20
+        if len == 20 {
+            tooBig = str.compare(str.substring(text, first, digitsEnd), "18446744073709551615") > 0
+        }
+        if tooBig {
+            p.noteNumber(loc, text, "ulong")
+        }
+    }
+
+    // skipDigits — the index of the first byte of `text` from `i` (of `n`) that is
+    // not a decimal digit.
+    public static int skipDigits(const string text, const int i, const int n) {
+        int k = i
+        while k < n && ParserExpr.byteOf(text, k) >= 48 && ParserExpr.byteOf(text, k) <= 57 {
+            k = k + 1
+        }
+        return k
+    }
+
+    // byteOf — byte `i` of `text`, 0..255.
+    public static int byteOf(const string text, const int i) {
+        return str.byteAt(text, i) & 255
+    }
+
     // parseLiteral — a value literal (number/string/bool/null), or null if the current
     // token is not a literal. Split out of parsePrimary to keep each method small (a
     // monolithic many-branch method trips a codegen "Broken function").
     public static ASTExpr parseLiteral(const Parser p) {
         SourceLocation loc = p.curLoc()
         if p.curIsNumber() {
+            ParserExpr.checkNumber(p, loc, p.curText())
             ASTNumberValue n = ASTBuilder.CreateNumberValue(loc, p.curText())
             p.bump()
             return n

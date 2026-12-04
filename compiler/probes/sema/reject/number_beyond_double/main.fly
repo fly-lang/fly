@@ -1,0 +1,6 @@
+// fly-lang/fly#332: a floating-point literal beyond the range of a double compiled
+// as inf.
+void main() {
+    double a = 1e400
+    double b = 2.5E+999
+}

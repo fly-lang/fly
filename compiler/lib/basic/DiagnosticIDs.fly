@@ -140,6 +140,8 @@ public enum DiagID {
     warn_sema_non_exhaustive_switch,
     warn_sema_param_missing_const,
     err_parser_bad_escape,
+    err_parser_bad_number,
+    err_parser_number_range,
     err_sema_generic_new_no_args,
     err_sema_symbol_protected,
     err_sema_protected_placement,
@@ -268,6 +270,12 @@ public string getDescription(const DiagID id) {
     }
     if id == DiagID.err_parser_identifier_expected {
         return "expected an identifier here"
+    }
+    if id == DiagID.err_parser_bad_number {
+        return "invalid number literal '%0': a number is decimal digits with an optional fraction and exponent ('42', '3.14', '1.5e-3'); Fly has no hexadecimal, binary or suffixed literals"
+    }
+    if id == DiagID.err_parser_number_range {
+        return "number literal '%0' does not fit '%1'"
     }
     if id == DiagID.err_parser_bad_escape {
         return "invalid escape sequence '%0' in a string literal: a backslash takes n, t, r, 0, a backslash, a quote, an apostrophe, xHH (two hex digits) or u{H} (a code point up to 10FFFF); a raw literal between three double quotes keeps backslashes as written"

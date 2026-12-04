@@ -1,0 +1,4 @@
+invalid number literal '12abc'
+invalid number literal '7L'
+invalid number literal '3.abc'
+invalid number literal '1e'

@@ -1,0 +1,8 @@
+// fly-lang/fly#332: letters after the digits (12abc compiled as 12), a suffix, a
+// fraction followed by letters and an exponent without digits.
+void main() {
+    int a = 12abc
+    long b = 7L
+    double c = 3.abc
+    double d = 1e
+}

@@ -1,0 +1,28 @@
+// fly-lang/fly#332: the edges of the number literals stay valid: the limits of long
+// and ulong, leading zeros, a fraction with no digits after the '.', exponents of
+// every form and a value too small for a double (it reads as 0.0).
+void main() {
+    long lmin = -9223372036854775808
+    long lmax = 9223372036854775807
+    ulong umax = 18446744073709551615
+    ulong uzeros = 00018446744073709551615
+    int i = 007
+    double a = 1.
+    double b = 1e3
+    double c = 1.5E+2
+    double d = 2.5e-3
+    double e = 1.7976931348623157e308
+    double f = 1e-400
+    if lmin != -9223372036854775807 - 1 || lmax != 9223372036854775807 || i != 7 {
+        fail 1
+    }
+    if umax != uzeros || umax / 2 != 9223372036854775807 {
+        fail 2
+    }
+    if a != 1.0 || b != 1000.0 || c != 150.0 || d != 0.0025 || f != 0.0 {
+        fail 3
+    }
+    if e < 1.0e308 {
+        fail 4
+    }
+}

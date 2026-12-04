@@ -29,8 +29,8 @@ void main() {
         fail 2
     }
     left.Mode m = left.Mode.OFF
-    long big = right.same(7L)
-    if m != left.Mode.OFF || big != 7L || side.three() != 3 {
+    long big = right.same((long)7)
+    if m != left.Mode.OFF || big != 7 || side.three() != 3 {
         fail 3
     }
     string s = left.pick("abc")

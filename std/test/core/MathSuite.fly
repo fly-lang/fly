@@ -532,6 +532,17 @@ suite MathSuite {
             }
             assert.assertTrue(same, 903)
         }
+        case "seeding mixes with the SplitMix64 constants": {
+            // The constants were written in hexadecimal, which Fly does not have: they
+            // compiled to their decimal digits (0x9e3779b97f4a7c15 as 93779974715) and
+            // seeded another stream (fly-lang/fly#332). Values computed independently.
+            fly_rng r = new fly_rng()
+            math.randSeed(r, 0)
+            assert.assertEqL((long)r.s0, 7960286522194355700, 1035)
+            assert.assertEqL((long)r.s3, 1961750202426094747, 1036)
+            assert.assertEqL((long)math.rngNext(r), 4768932952251265552, 1037)
+            assert.assertEqL((long)math.rngNext(r), -2278064527814809304, 1038)
+        }
         case "distinct seeds diverge": {
             fly_rng a = new fly_rng()
             fly_rng b = new fly_rng()

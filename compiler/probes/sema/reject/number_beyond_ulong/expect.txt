@@ -1,0 +1,2 @@
+number literal '99999999999999999999999' does not fit 'ulong'
+number literal '18446744073709551616' does not fit 'ulong'
