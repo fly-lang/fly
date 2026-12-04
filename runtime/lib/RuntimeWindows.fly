@@ -76,7 +76,9 @@ public void setsockopt(const long s, const int level, const int opt, const point
 public void getsockopt(const long s, const int level, const int opt, const pointer val, const pointer len, int out) {}
 public void getsockname(const long s, const pointer addr, const pointer len, int out) {}
 public void getpeername(const long s, const pointer addr, const pointer len, int out) {}
-public void gethostbyname(const pointer name, pointer out) {}
+public void getaddrinfo(const pointer node, const pointer service, const pointer hints, const pointer res,
+        int out) {}
+public void freeaddrinfo(const pointer res) {}
 public void gethostbyaddr(const pointer addr, const int len, const int type, pointer out) {}
 public void closesocket(const long s, int out) {}
 public void ioctlsocket(const long s, const int cmd, const pointer argp, int out) {}
@@ -2801,49 +2803,72 @@ public void net_peer_port(const long s, int out) {
     out = (h << 8) | l
 }
 
-// net_resolve_all — every A record for `host`, as packed host-order ints in a
-// caller-provided buffer of `maxCount` slots. Returns the count, -1 on failure.
+// net_resolve_all — every IPv4 address of `host`, written as packed host-order
+// ints into a caller-provided buffer of `maxCount` slots. Returns the number
+// written, or -1 when the name does not resolve.
+//
+// getaddrinfo, asked for AF_INET + SOCK_STREAM so each address comes back once.
+// Every call gets a list of its own, released here with freeaddrinfo: no static
+// buffer, so two threads resolving at once each read their own answer. The
+// Winsock2 addrinfo:
+//   int ai_flags@0, int ai_family@4, int ai_socktype@8, int ai_protocol@12,
+//   size_t ai_addrlen@16, char *ai_canonname@24,
+//   struct sockaddr *ai_addr@32, struct addrinfo *ai_next@40 (48 bytes).
+// glibc swaps ai_addr and ai_canonname (ai_addr@24).
+// A sockaddr_in holds the address at byte 4, in network order, on every system.
 public void net_resolve_all(const pointer host, const pointer buf, const int maxCount, int out) {
     pointer wsa = 0
     fly.runtime.malloc(512, wsa)
     int wrc = 0
     fly.runtime.WSAStartup(514, wsa, wrc)
     fly.runtime.free(wsa)
-    pointer he = 0
-    fly.runtime.gethostbyname(host, he)
-    if he == 0 {
-        out = 0 - 1
-        return
-    }
-    long lstl = 0
-    fly.llvm.ptrReadLong(he, 24, lstl)               // h_addr_list
-    pointer lst = 0
-    lst = lstl
-    if lst == 0 {
+    pointer hints = 0
+    fly.runtime.malloc(48, hints)
+    fly.llvm.ptrPokeLong(hints, 0, 0)
+    fly.llvm.ptrPokeLong(hints, 8, 0)
+    fly.llvm.ptrPokeLong(hints, 16, 0)
+    fly.llvm.ptrPokeLong(hints, 24, 0)
+    fly.llvm.ptrPokeLong(hints, 32, 0)
+    fly.llvm.ptrPokeLong(hints, 40, 0)
+    fly.llvm.ptrPokeInt(hints, 4, 2)                 // ai_family = AF_INET
+    fly.llvm.ptrPokeInt(hints, 8, 1)                 // ai_socktype = SOCK_STREAM
+    pointer slot = 0
+    fly.runtime.malloc(8, slot)
+    fly.llvm.ptrPokeLong(slot, 0, 0)
+    int rc = 0
+    fly.runtime.getaddrinfo(host, 0, hints, slot, rc)
+    long headl = 0
+    fly.llvm.ptrReadLong(slot, 0, headl)
+    fly.runtime.free(hints)
+    fly.runtime.free(slot)
+    pointer head = 0
+    head = headl
+    if rc != 0 {
         out = 0 - 1
         return
     }
     int n = 0
+    pointer cur = head
     bool go = true
     while go {
-        if n >= maxCount {
+        if cur == 0 {
+            go = false
+        } elsif n >= maxCount {
             go = false
         } else {
             long al = 0
-            fly.llvm.ptrReadLong(lst, n * 8, al)
+            fly.llvm.ptrReadLong(cur, 32, al)               // ai_addr
             pointer a = 0
             a = al
-            if a == 0 {
-                go = false
-            } else {
+            if a != 0 {
                 byte b0 = 0
                 byte b1 = 0
                 byte b2 = 0
                 byte b3 = 0
-                fly.llvm.ptrByteAt(a, 0, b0)
-                fly.llvm.ptrByteAt(a, 1, b1)
-                fly.llvm.ptrByteAt(a, 2, b2)
-                fly.llvm.ptrByteAt(a, 3, b3)
+                fly.llvm.ptrByteAt(a, 4, b0)                // sockaddr_in.sin_addr
+                fly.llvm.ptrByteAt(a, 5, b1)
+                fly.llvm.ptrByteAt(a, 6, b2)
+                fly.llvm.ptrByteAt(a, 7, b3)
                 int i0 = b0 & 255
                 int i1 = b1 & 255
                 int i2 = b2 & 255
@@ -2852,7 +2877,17 @@ public void net_resolve_all(const pointer host, const pointer buf, const int max
                 fly.llvm.ptrPokeInt(buf, n * 4, packed)
                 n = n + 1
             }
+            long nl = 0
+            fly.llvm.ptrReadLong(cur, 40, nl)               // ai_next
+            cur = nl
         }
+    }
+    if head != 0 {
+        fly.runtime.freeaddrinfo(head)
+    }
+    if n == 0 {
+        out = 0 - 1
+        return
     }
     out = n
 }
@@ -2906,34 +2941,50 @@ public void net_reverse_dns(const int addr, const pointer buf, const int cap, in
     out = n
 }
 
-// net_resolve4 — host name → packed host-order IPv4; 0 on failure. Winsock2's
-// hostent puts h_addr_list at offset 24, same as glibc and libSystem (two shorts
-// plus padding fill 16..23 instead of two ints).
+// net_resolve4 — host name → packed host-order IPv4 (the first address
+// getaddrinfo returns); 0 on failure. Same lookup and Winsock2 layout as
+// net_resolve_all.
 public void net_resolve4(const pointer host, int out) {
     pointer wsa = 0
     fly.runtime.malloc(512, wsa)
     int wrc = 0
     fly.runtime.WSAStartup(514, wsa, wrc)
     fly.runtime.free(wsa)
-    pointer he = 0
-    fly.runtime.gethostbyname(host, he)
-    if he == 0 {
+    pointer hints = 0
+    fly.runtime.malloc(48, hints)
+    fly.llvm.ptrPokeLong(hints, 0, 0)
+    fly.llvm.ptrPokeLong(hints, 8, 0)
+    fly.llvm.ptrPokeLong(hints, 16, 0)
+    fly.llvm.ptrPokeLong(hints, 24, 0)
+    fly.llvm.ptrPokeLong(hints, 32, 0)
+    fly.llvm.ptrPokeLong(hints, 40, 0)
+    fly.llvm.ptrPokeInt(hints, 4, 2)                 // ai_family = AF_INET
+    fly.llvm.ptrPokeInt(hints, 8, 1)                 // ai_socktype = SOCK_STREAM
+    pointer slot = 0
+    fly.runtime.malloc(8, slot)
+    fly.llvm.ptrPokeLong(slot, 0, 0)
+    int rc = 0
+    fly.runtime.getaddrinfo(host, 0, hints, slot, rc)
+    long headl = 0
+    fly.llvm.ptrReadLong(slot, 0, headl)
+    fly.runtime.free(hints)
+    fly.runtime.free(slot)
+    pointer head = 0
+    head = headl
+    if rc != 0 {
         out = 0
         return
     }
-    long lstl = 0
-    fly.llvm.ptrReadLong(he, 24, lstl)              // h_addr_list
-    pointer lst = 0
-    lst = lstl
-    if lst == 0 {
+    if head == 0 {
         out = 0
         return
     }
-    long a0l = 0
-    fly.llvm.ptrReadLong(lst, 0, a0l)               // h_addr_list[0]
-    pointer a0 = 0
-    a0 = a0l
-    if a0 == 0 {
+    long al = 0
+    fly.llvm.ptrReadLong(head, 32, al)               // ai_addr
+    pointer a = 0
+    a = al
+    if a == 0 {
+        fly.runtime.freeaddrinfo(head)
         out = 0
         return
     }
@@ -2941,14 +2992,15 @@ public void net_resolve4(const pointer host, int out) {
     byte b1 = 0
     byte b2 = 0
     byte b3 = 0
-    fly.llvm.ptrByteAt(a0, 0, b0)
-    fly.llvm.ptrByteAt(a0, 1, b1)
-    fly.llvm.ptrByteAt(a0, 2, b2)
-    fly.llvm.ptrByteAt(a0, 3, b3)
+    fly.llvm.ptrByteAt(a, 4, b0)                // sockaddr_in.sin_addr
+    fly.llvm.ptrByteAt(a, 5, b1)
+    fly.llvm.ptrByteAt(a, 6, b2)
+    fly.llvm.ptrByteAt(a, 7, b3)
     int i0 = b0 & 255
     int i1 = b1 & 255
     int i2 = b2 & 255
     int i3 = b3 & 255
+    fly.runtime.freeaddrinfo(head)
     out = (i0 << 24) | (i1 << 16) | (i2 << 8) | i3
 }
 

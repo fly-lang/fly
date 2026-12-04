@@ -262,7 +262,7 @@ public int peerPort(const long s) {
 // here and never reaches DNS. Returns 0 on failure (empty input, unknown host,
 // resolver error, no A record).
 //
-// Name lookup goes through gethostbyname. With glibc that pulls the NSS modules
+// Name lookup goes through getaddrinfo (IPv4 only). With glibc that pulls the NSS modules
 // in via dlopen, so a --static binary may fail to resolve a real hostname;
 // literals and anything in the hosts file (including "localhost") are unaffected.
 public int resolve(const string host) {

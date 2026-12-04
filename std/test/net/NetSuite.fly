@@ -703,6 +703,26 @@ suite NetSuite {
             assert.assertEqI(net.peerAddr(0 - 1), 0, 721)
             assert.assertEqI(net.peerPort(0 - 1), 0 - 1, 722)
         }
+        case "lookups in flight keep their own answers": {
+            // Each lookup gets a list of its own from getaddrinfo: a second
+            // lookup, or a failing one, leaves the first list as it was (the old
+            // gethostbyname shared one static buffer between all callers).
+            if skipSockets() {
+                assert.assertTrue(true, 723)
+            } else {
+                pointer h1 = net.resolveAll("localhost")
+                assert.assertNotNull(h1, 723)
+                int first = net.addrAt(h1, 0)
+                pointer h2 = net.resolveAll("localhost")
+                assert.assertNotNull(h2, 724)
+                assert.assertTrue(h1 != h2, 725)
+                assert.assertEqI(net.resolve("fly-no-such-host-xyzabc.invalid"), 0, 726)
+                assert.assertEqI(net.addrAt(h1, 0), first, 727)
+                assert.assertEqI((net.addrAt(h2, 0) >> 24) & 255, 127, 728)
+                net.addrFree(h2)
+                net.addrFree(h1)
+            }
+        }
     }
 
     // ── the raw-buffer sender and the full shutdown ──────────────────────────
