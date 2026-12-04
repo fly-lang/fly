@@ -43,6 +43,12 @@ import fly.str
 //   307 missing ':'        308 bad object member    309 malformed \u
 //   310 unpaired surrogate   311 content after the value 312 malformed number
 //   313 unescaped control byte in a string
+//   314 arrays/objects nested deeper than the limit (512 for parse(), the
+//       maxDepth of parseDepth())
+//
+// The depth limit exists because the reader recurses once per nested array or
+// object: without it a few hundred bytes of `[` exhaust the stack and kill the
+// process (fly-lang/fly#326). 512 levels take well under 1 MB of stack.
 
 // ── StrBuf: a growable byte buffer, so nothing concatenates in a loop ─────────
 //
@@ -692,7 +698,8 @@ public string writePretty(const pointer v, const int indent) {
 
 // ── Parsing ──────────────────────────────────────────────────────────────────
 //
-// Parser state handle (16 bytes): [0..3] int pos, [4..7] int n, [8..11] int err.
+// Parser state handle (24 bytes): [0..3] int pos, [4..7] int n, [8..11] int err,
+// [12..15] int depth (arrays/objects open around the cursor), [16..19] int maxDepth.
 
 private int psErr(const pointer ps) {
     return mem.readInt(ps, 8)
@@ -1067,15 +1074,31 @@ private pointer pObject(const string src, const pointer ps) {
     return o
 }
 
+// pContainer — an array or object one level deeper, or error 314 past the limit
+// (checked BEFORE recursing, so the stack never grows past maxDepth frames).
+private pointer pContainer(const string src, const pointer ps, const int c) {
+    int d = mem.readInt(ps, 12) + 1
+    if d > mem.readInt(ps, 16) {
+        mem.writeInt(ps, 8, 314)
+        return nodeNew(0)
+    }
+    mem.writeInt(ps, 12, d)
+    pointer v = 0
+    if c == 123 {
+        v = pObject(src, ps)
+    } else {
+        v = pArray(src, ps)
+    }
+    mem.writeInt(ps, 12, d - 1)
+    return v
+}
+
 // pValue — dispatch on the first non-whitespace byte.
 private pointer pValue(const string src, const pointer ps) {
     psSkipWs(src, ps)
     int c = psCur(src, ps)
-    if c == 123 {
-        return pObject(src, ps)
-    }
-    if c == 91 {
-        return pArray(src, ps)
+    if c == 123 || c == 91 {
+        return pContainer(src, ps, c)
     }
     if c == 34 {
         string s = pRawString(src, ps)
@@ -1121,14 +1144,25 @@ private pointer pValue(const string src, const pointer ps) {
     return nodeNew(0)
 }
 
-// parse — JSON text → the root value. errOut is 0 on success, else a 30x code
+// parse — JSON text → the root value. errOut is 0 on success, else a 3xx code
 // (see the table at the top of this file). The handle is never 0; on error it
-// is a partially-built tree that the caller must still freeValue().
+// is a partially-built tree that the caller must still freeValue(). Arrays and
+// objects may nest 512 levels deep; deeper is error 314.
 public pointer parse(const string src, int errOut) {
-    pointer ps = mem.alloc(16)
+    return parseDepth(src, 512, errOut)
+}
+
+// parseDepth — parse() with another nesting limit: maxDepth arrays/objects may
+// enclose one another (the root counts as 1), deeper is error 314. A maxDepth
+// below 1 accepts no array or object at all. Raise it only as far as the stack
+// of the parsing thread allows: every level costs a few hundred bytes of stack.
+public pointer parseDepth(const string src, const int maxDepth, int errOut) {
+    pointer ps = mem.alloc(24)
     mem.writeInt(ps, 0, 0)
     mem.writeInt(ps, 4, str.len(src))
     mem.writeInt(ps, 8, 0)
+    mem.writeInt(ps, 12, 0)
+    mem.writeInt(ps, 16, maxDepth)
     pointer v = pValue(src, ps)
     if psErr(ps) == 0 {
         // only whitespace may follow the root value ("[1] x", "1 2", "truex"
@@ -1139,6 +1173,6 @@ public pointer parse(const string src, int errOut) {
         }
     }
     errOut = mem.readInt(ps, 8)
-    mem.free(ps, 16)
+    mem.free(ps, 24)
     return v
 }

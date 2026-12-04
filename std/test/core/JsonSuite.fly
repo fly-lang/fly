@@ -27,7 +27,8 @@ int byteOf(const string s, const int i) {
 // Numbers keep their raw literal text: asNumber() converts it (str.toDouble),
 // asInt() parses the integral part, asString() returns the literal itself.
 //
-// Assert codes: 1xx scalars/kinds, 2xx arrays, 3xx objects, 4xx parse errors,
+// Assert codes: 1xx scalars/kinds, 2xx arrays, 3xx objects, 4xx parse errors
+// (49x the nesting limit),
 // 5xx escapes on read, 6xx escapes on write, 7xx writer and round-trip.
 // ─────────────────────────────────────────────────────────────────────────────
 
@@ -416,6 +417,53 @@ suite JsonSuite {
             pointer w = json.parse(mkJson("|a~nb~t|"), e2)
             assert.assertEqI(e2, 0, 485)                     // the escaped forms are fine
             json.freeValue(w)
+        }
+        case "nesting deeper than 512 levels is 314, not a stack overflow": {
+            // fly-lang/fly#326: the reader recursed once per level with no limit,
+            // so ~800 bytes of `[` killed the process with a stack overflow
+            int e1 = 0
+            pointer ok = json.parse(str.concat(str.repeat("[", 512), str.repeat("]", 512)), e1)
+            assert.assertEqI(e1, 0, 490)
+            json.freeValue(ok)
+            int e2 = 0
+            pointer deep = json.parse(str.concat(str.repeat("[", 513), str.repeat("]", 513)), e2)
+            assert.assertEqI(e2, 314, 491)
+            json.freeValue(deep)
+            int e3 = 0
+            pointer bomb = json.parse(str.repeat("[", 100000), e3)
+            assert.assertEqI(e3, 314, 492)
+            json.freeValue(bomb)
+            int e4 = 0
+            string objs = str.concat(str.repeat(mkJson("{|a|:"), 600), str.concat("1", str.repeat("}", 600)))
+            pointer o = json.parse(objs, e4)
+            assert.assertEqI(e4, 314, 493)
+            json.freeValue(o)
+            int e5 = 0
+            pointer mixed = json.parse(str.repeat(mkJson("[{|a|:"), 300), e5)
+            assert.assertEqI(e5, 314, 494)
+            json.freeValue(mixed)
+        }
+        case "parseDepth takes another nesting limit": {
+            int e1 = 0
+            pointer a = json.parseDepth("[[[]]]", 3, e1)
+            assert.assertEqI(e1, 0, 495)
+            json.freeValue(a)
+            int e2 = 0
+            pointer b = json.parseDepth("[[[]]]", 2, e2)
+            assert.assertEqI(e2, 314, 496)
+            json.freeValue(b)
+            int e3 = 0
+            pointer c = json.parseDepth("1", 0, e3)               // a scalar needs no level
+            assert.assertEqI(e3, 0, 497)
+            json.freeValue(c)
+            int e4 = 0
+            pointer d = json.parseDepth("[]", 0, e4)
+            assert.assertEqI(e4, 314, 498)
+            json.freeValue(d)
+            int e5 = 0
+            pointer f = json.parseDepth(str.concat(str.repeat("[", 600), str.repeat("]", 600)), 600, e5)
+            assert.assertEqI(e5, 0, 499)
+            json.freeValue(f)
         }
     }
 

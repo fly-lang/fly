@@ -30,6 +30,16 @@ import fly.os.path
 //   10 an entry could not be written to disk
 //   11 an entry whose path escapes the destination directory (see safeName)
 //   12 a stored block whose NLEN is not the one's complement of its LEN
+//   13 the decompressed output would exceed the size limit (see below)
+//
+// SIZE LIMIT (fly-lang/fly#326). A DEFLATE stream expands up to ~1032:1, so a
+// 1 MB "zip bomb" asks for 1 GB and a few MB more overflow the output size: the
+// process ran out of memory or stopped on an integer overflow. inflate, gunzip
+// and extractTarGz therefore stop at 256 MiB of output with error 13; the *Max
+// variants take another limit (at most 2147483647 bytes, the int range of the
+// output). gunzip also fails at once when the size its trailer declares is
+// already past the limit. No ratio is checked: DEFLATE bounds the ratio itself,
+// and the size limit is what bounds memory.
 //
 // The `& 255` on every byte read is load-bearing, not defensive: byte→int
 // widening SIGN-EXTENDS on Linux and ZERO-EXTENDS on Windows. In a bit reader
@@ -52,6 +62,7 @@ import fly.os.path
 //   [32..35] int     outLen
 //   [36..39] int     outCap
 //   [40..43] int     err     — first error only; later ones do not overwrite it
+//   [44..47] int     maxOut  — output size limit; one byte more is error 13
 
 // ── small shared helpers ──────────────────────────────────────────────────────
 
@@ -144,12 +155,24 @@ private int getBits(const pointer st, const int n) {
     return res
 }
 
-// putByte — append one byte to the output, doubling the buffer when it fills.
+// putByte — append one byte to the output, doubling the buffer when it fills
+// (never past maxOut). A byte beyond maxOut is error 13 and is not written.
 private void putByte(const pointer st, const int b) {
+    if stErr(st) != 0 {
+        return
+    }
     int len = mem.readInt(st, 32)
+    int maxOut = mem.readInt(st, 44)
+    if len >= maxOut {
+        setErr(st, 13)
+        return
+    }
     int cap = mem.readInt(st, 36)
     if len >= cap {
-        int newCap = cap * 2
+        int newCap = maxOut
+        if cap < maxOut / 2 {
+            newCap = cap * 2
+        }
         if newCap < 1024 {
             newCap = 1024
         }
@@ -350,6 +373,9 @@ private void storedBlock(const pointer st) {
     while i < n {
         putByte(st, byteOfBuf(src, pos + i))
         i = i + 1
+        if stErr(st) != 0 {
+            i = n
+        }
     }
     mem.writeInt(st, 12, pos + n)
 }
@@ -398,6 +424,9 @@ private void codes(const pointer st, const pointer lenH, const pointer distH) {
                                         pointer ob = mem.readPtr(st, 24)
                                         putByte(st, byteOfBuf(ob, from + c))
                                         c = c + 1
+                                        if stErr(st) != 0 {
+                                            c = length
+                                        }
                                     }
                                 }
                             }
@@ -568,8 +597,9 @@ private void dynamicBlock(const pointer st) {
 
 // ── the public decompressors ──────────────────────────────────────────────────
 
-// inflateRange — a raw DEFLATE stream living in data[start..end).
-private string inflateRange(const string data, const int start, const int end, int errOut) {
+// inflateRange — a raw DEFLATE stream living in data[start..end), at most
+// maxOut bytes of output (error 13 past it).
+private string inflateRange(const string data, const int start, const int end, const int maxOut, int errOut) {
     string res = ""
     errOut = 0
     int n = 0
@@ -589,7 +619,16 @@ private string inflateRange(const string data, const int start, const int end, i
     mem.writePtr(st, 0, whole)
     mem.writeInt(st, 8, end)
     mem.writeInt(st, 12, start)
-    int cap = span * 4
+    int limit = maxOut
+    if limit < 0 {
+        limit = 0
+    }
+    mem.writeInt(st, 44, limit)
+    // first guess at the output: 4x the input, never past the limit
+    int cap = limit
+    if span < limit / 4 {
+        cap = span * 4
+    }
     if cap < 1024 {
         cap = 1024
     }
@@ -646,9 +685,15 @@ private string inflateRange(const string data, const int start, const int end, i
     return res
 }
 
-// inflate — decompress a raw DEFLATE stream (no gzip or zlib wrapper).
+// inflate — decompress a raw DEFLATE stream (no gzip or zlib wrapper), at most
+// 256 MiB of output (error 13 past it).
 public string inflate(const string data, int errOut) {
-    return inflateRange(data, 0, str.len(data), errOut)
+    return inflateMax(data, 268435456, errOut)
+}
+
+// inflateMax — inflate with another output limit: maxBytes bytes at most.
+public string inflateMax(const string data, const int maxBytes, int errOut) {
+    return inflateRange(data, 0, str.len(data), maxBytes, errOut)
 }
 
 // isGzip — true when data starts with the gzip magic 0x1F 0x8B and names DEFLATE
@@ -677,8 +722,13 @@ public bool isGzip(const string data) {
 // are performed: the CRC-32 catches corruption in transit and the ISIZE catches
 // truncation, which a CRC alone would miss on a stream that happens to end at a
 // block boundary. A caller that gets "" with errOut 0 decompressed an empty
-// file, which is a legitimate answer.
+// file, which is a legitimate answer. At most 256 MiB of output (error 13).
 public string gunzip(const string data, int errOut) {
+    return gunzipMax(data, 268435456, errOut)
+}
+
+// gunzipMax — gunzip with another output limit: maxBytes bytes at most.
+public string gunzipMax(const string data, const int maxBytes, int errOut) {
     string res = ""
     errOut = 0
     int n = str.len(data)
@@ -787,8 +837,15 @@ public string gunzip(const string data, int errOut) {
         return res
     }
 
+    // the trailer's ISIZE is the size modulo 2^32: one past the limit fails
+    // before inflating anything (a smaller one is checked as the bytes come)
+    long limitL = maxBytes
+    if wantSize > limitL {
+        errOut = 13
+        return res
+    }
     int ie = 0
-    res = inflateRange(data, pos, end, ie)
+    res = inflateRange(data, pos, end, maxBytes, ie)
     if ie != 0 {
         errOut = ie
         res = ""
@@ -1305,8 +1362,14 @@ public bool extractTar(const string data, const string destDir, int errOut) {
 }
 
 // extractTarGz — read a .tar.gz from disk, verify it and unpack it under
-// destDir. This is the whole of what `tar -xzf` was being spawned for.
+// destDir. This is the whole of what `tar -xzf` was being spawned for. The
+// uncompressed archive may be 256 MiB at most (error 13).
 public bool extractTarGz(const string archivePath, const string destDir, int errOut) {
+    return extractTarGzMax(archivePath, destDir, 268435456, errOut)
+}
+
+// extractTarGzMax — extractTarGz with another limit on the uncompressed archive.
+public bool extractTarGzMax(const string archivePath, const string destDir, const int maxBytes, int errOut) {
     errOut = 0
     if fs.exists(archivePath) == false {
         errOut = 1
@@ -1314,7 +1377,7 @@ public bool extractTarGz(const string archivePath, const string destDir, int err
     }
     string raw = fs.readBytes(archivePath)
     int ge = 0
-    string tarBytes = gunzip(raw, ge)
+    string tarBytes = gunzipMax(raw, maxBytes, ge)
     if ge != 0 {
         errOut = ge
         return false

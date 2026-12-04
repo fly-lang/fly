@@ -31,7 +31,7 @@ import fly.assert
 //
 // Assert codes: 1xx gzip framing and errors, 2xx decompression, 3xx tar
 // enumeration, 4xx content fidelity, 5xx safeName, 6xx extraction to disk,
-// 7xx corrupt input.
+// 7xx corrupt input, 8xx the output size limit.
 // ─────────────────────────────────────────────────────────────────────────────
 
 string fixturePath() {
@@ -69,6 +69,64 @@ private string rawBytes(const int[] bs) {
     }
     string r = str.fromBytes(buf, n)
     return r
+}
+
+// putBit — set bit `at` of buf (LSB first, as DEFLATE packs its stream).
+private int putBit(const pointer buf, const int at, const int bit) {
+    if bit != 0 {
+        int idx = at / 8
+        byte cur = mem.readByte(buf, idx)
+        int v = cur
+        v = (v & 255) | (1 << (at % 8))
+        mem.writeByte(buf, idx, (byte)v)
+    }
+    return at + 1
+}
+
+// putCode — an n-bit Huffman code, most significant bit first.
+private int putCode(const pointer buf, const int at, const int code, const int n) {
+    int pos = at
+    int i = n - 1
+    while i >= 0 {
+        pos = putBit(buf, pos, (code >> i) & 1)
+        i = i - 1
+    }
+    return pos
+}
+
+// bombDeflate — a "zip bomb": one fixed-Huffman DEFLATE block holding the
+// literal 'a' and then `matches` copies of length 258 at distance 1, 13 bits
+// each. It inflates to 1 + 258 * matches bytes of 'a' (fly-lang/fly#326).
+private string bombDeflate(const int matches) {
+    int bits = 3 + 8 + matches * 13 + 7
+    int n = (bits + 7) / 8
+    pointer buf = mem.alloc(n + 1)
+    mem.zero(buf, n + 1)
+    int at = putBit(buf, 0, 1)                  // BFINAL
+    at = putBit(buf, at, 1)                     // BTYPE = 01, fixed codes
+    at = putBit(buf, at, 0)
+    at = putCode(buf, at, 48 + 97, 8)           // literal 'a'
+    int k = 0
+    while k < matches {
+        at = putCode(buf, at, 192 + 5, 8)       // length symbol 285 = 258 bytes
+        at = putCode(buf, at, 0, 5)             // distance symbol 0 = 1 back
+        k = k + 1
+    }
+    at = putCode(buf, at, 0, 7)                 // end of block
+    string r = str.fromBytes(buf, n)
+    return r
+}
+
+// gzipOf — a gzip member around a raw DEFLATE stream; the trailer declares
+// `isize` and a zero CRC (the cases using it fail before the CRC is checked).
+private string gzipOf(const string deflate, const int isize) {
+    int[] head = {31, 139, 8, 0, 0, 0, 0, 0, 0, 255}
+    int b0 = isize & 255
+    int b1 = (isize >> 8) & 255
+    int b2 = (isize >> 16) & 255
+    int b3 = (isize >> 24) & 255
+    int[] tail = {0, 0, 0, 0, b0, b1, b2, b3}
+    return str.concat(str.concat(rawBytes(head), deflate), rawBytes(tail))
 }
 
 // digestOf — the bare hex SHA-256 of a string's bytes.
@@ -235,6 +293,66 @@ suite TarGzSuite {
             int e2 = 0
             targz.inflate(rawBytes(off), e2)
             assert.assertEqI(e2, 12, 212)
+        }
+    }
+
+    // ── the output size limit (fly-lang/fly#326) ───────────────────────────────
+    void limitTest() {
+        case "inflateMax stops at its limit with error 13": {
+            string bomb = bombDeflate(100)              // 25801 bytes of output
+            int e1 = 0
+            string all = targz.inflateMax(bomb, 25801, e1)
+            assert.assertEqI(e1, 0, 801)                // exactly at the limit is fine
+            assert.assertEqI(str.len(all), 25801, 802)
+            int e2 = 0
+            string cut = targz.inflateMax(bomb, 25800, e2)
+            assert.assertEqI(e2, 13, 803)
+            assert.assertEmpty(cut, 804)
+            int e3 = 0
+            targz.inflateMax(bomb, 0, e3)
+            assert.assertEqI(e3, 13, 805)
+            int[] empty = {1, 0, 0, 255, 255}           // a stored block of 0 bytes
+            int e4 = 0
+            targz.inflateMax(rawBytes(empty), 0, e4)
+            assert.assertEqI(e4, 0, 806)
+        }
+        case "inflate stops a bomb past 256 MiB": {
+            // 1.7 MB that would inflate to 256 MiB + 129 bytes: it used to grow
+            // until memory ran out or the size overflowed (error 134)
+            int e = 0
+            string out = targz.inflate(bombDeflate(1040448), e)
+            assert.assertEqI(e, 13, 807)
+            assert.assertEmpty(out, 808)
+        }
+        case "gunzip fails at once when the trailer declares more than the limit": {
+            int[] stored = {1, 3, 0, 252, 255, 97, 98, 99}
+            int e1 = 0
+            targz.gunzip(gzipOf(rawBytes(stored), 300000000), e1)
+            assert.assertEqI(e1, 13, 811)
+            int e2 = 0
+            targz.gunzipMax(gzipOf(rawBytes(stored), 300000000), 2147483647, e2)
+            assert.assertEqI(e2, 8, 812)                // within that limit: the size is wrong
+            int e3 = 0
+            targz.gunzipMax(gzipOf(rawBytes(stored), 4), 3, e3)
+            assert.assertEqI(e3, 13, 813)
+        }
+        case "gunzipMax stops a bomb whose trailer lies": {
+            int e = 0
+            string out = targz.gunzipMax(gzipOf(bombDeflate(100), 10), 1000, e)
+            assert.assertEqI(e, 13, 814)
+            assert.assertEmpty(out, 815)
+        }
+        case "extractTarGzMax refuses an archive past its limit": {
+            string dest = "fly_tgz_limit"
+            fs.dirDeleteAll(dest)
+            int e1 = 0
+            assert.assertFalse(targz.extractTarGzMax(fixturePath(), dest, 512, e1), 821)
+            assert.assertEqI(e1, 13, 822)
+            assert.assertFalse(fs.exists(path.join(dest, "pkg")), 823)
+            int e2 = 0
+            assert.assertTrue(targz.extractTarGzMax(fixturePath(), dest, 2147483647, e2), 824)
+            assert.assertEqI(e2, 0, 825)
+            fs.dirDeleteAll(dest)
         }
     }
 
