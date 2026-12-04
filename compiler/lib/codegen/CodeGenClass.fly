@@ -1473,14 +1473,17 @@ public class CodeGenClass {
     }
 
     // ifaceMethodIndex — the entry of interface method `fn` in any itable of
-    // `iface`: its position in the interface's own method order.
+    // `iface`: its position in the interface's own method order. A method that is
+    // not there is a compiler defect: it stops the compilation instead of calling
+    // entry 0, which ran another method (fly-lang/fly#333).
     public static int ifaceMethodIndex(const SemaClassType iface, const SemaFunctionBase fn) {
         List<SemaClassMethod> ims = vmethods(iface)
         int idx = indexOfMethodSig(ims, fn)
-        if idx < 0 {
-            idx = 0
-        }
         delete ims
+        if idx < 0 {
+            fail 1, str.concat(str.concat(str.concat("internal: method '", fn.getName()),
+                    str.concat("' has no entry in the itable of '", iface.getName())), "'")
+        }
         return idx
     }
 
@@ -2623,18 +2626,36 @@ public class CodeGenClass {
     // slots, then for each own method that takes a slot, replace the inherited slot
     // of the same signature (override) or append a new slot. This keeps slot indices
     // stable across the hierarchy so single-vtable dispatch is correct.
+    //
+    // A class or a struct takes the slots of its FIRST base (the class or struct it
+    // extends). An INTERFACE takes those of EVERY base, in declaration order, a
+    // signature two bases share in one entry: `interface I3 : I1, I2` lists I1's
+    // methods, then I2's, then its own. Following only the first base left I2's
+    // methods out of I3's itable, and a call through I3 ran entry 0
+    // (fly-lang/fly#333).
     public static List<SemaClassMethod> vmethods(const SemaClassType cls) {
         List<SemaClassMethod> r = new List<SemaClassMethod>()
         List<SemaClassType> bases = cls.getBaseClasses()
-        if bases.size() > 0 {
-            SemaClassType base = bases.get(0)
+        pointer nb = bases.size()
+        if nb > 1 && cls.getClassKind() != SemaClassKind.INTERFACE {
+            nb = 1
+        }
+        int bi = 0
+        while bi < nb {
+            SemaClassType base = bases.get(bi)
             List<SemaClassMethod> bm = vmethods(base)
             int i = 0
             while i < bm.size() {
-                r.add(bm.get(i))
+                SemaClassMethod inh = bm.get(i)
+                // the first base's slots go in as they are (no duplicates there);
+                // a later base's method already listed keeps its entry
+                if bi == 0 || indexOfMethodSig(r, inh) < 0 {
+                    r.add(inh)
+                }
                 i = i + 1
             }
             delete bm
+            bi = bi + 1
         }
         List<SemaClassMethod> own = cls.getMethodList()
         int j = 0

@@ -59,6 +59,78 @@ public class ExecReg {
     }
 }
 
+// An interface with two bases (fly-lang/fly#333): its itable lists the methods
+// of each base in order, then its own. The diamond (ExecIJoin over ExecILeft and
+// ExecIRight, both over ExecIRoot) keeps one entry for root().
+interface ExecIOne {
+    int one()
+}
+
+interface ExecITwo {
+    int get()
+    int other()
+}
+
+interface ExecIThree : ExecIOne, ExecITwo {
+    int third()
+}
+
+public class ExecImplThree : ExecIThree {
+    public ExecImplThree() { }
+
+    public int one() {
+        return 1
+    }
+
+    public int get() {
+        return 7
+    }
+
+    public int other() {
+        return 8
+    }
+
+    public int third() {
+        return 3
+    }
+}
+
+interface ExecIRoot {
+    int root()
+}
+
+interface ExecILeft : ExecIRoot {
+    int left()
+}
+
+interface ExecIRight : ExecIRoot {
+    int right()
+}
+
+interface ExecIJoin : ExecILeft, ExecIRight {
+    int join()
+}
+
+public class ExecImplJoin : ExecIJoin {
+    public ExecImplJoin() { }
+
+    public int root() {
+        return 10
+    }
+
+    public int left() {
+        return 20
+    }
+
+    public int right() {
+        return 30
+    }
+
+    public int join() {
+        return 40
+    }
+}
+
 public class ExecShape {
     ExecPt origin
     public ExecShape() {
@@ -114,6 +186,34 @@ suite ExecClassSuite {
             ExecAnimal a = new ExecAnimal()
             assert.assertEqI(a.speak(), 1, 221)
             delete a
+        }
+        case "an interface with two bases calls each base's methods (#333)": {
+            ExecImplThree o = new ExecImplThree()
+            ExecIThree c = o
+            assert.assertEqI(c.one(), 1, 231)
+            assert.assertEqI(c.get(), 7, 232)
+            assert.assertEqI(c.other(), 8, 233)
+            assert.assertEqI(c.third(), 3, 234)
+            ExecITwo t = c
+            assert.assertEqI(t.get(), 7, 235)
+            assert.assertEqI(t.other(), 8, 236)
+            ExecIOne u = c
+            assert.assertEqI(u.one(), 1, 237)
+            delete o
+        }
+        case "a diamond of interfaces keeps one entry for the shared base (#333)": {
+            ExecImplJoin o = new ExecImplJoin()
+            ExecIJoin j = o
+            assert.assertEqI(j.root(), 10, 241)
+            assert.assertEqI(j.left(), 20, 242)
+            assert.assertEqI(j.right(), 30, 243)
+            assert.assertEqI(j.join(), 40, 244)
+            ExecIRight r = j
+            assert.assertEqI(r.root(), 10, 245)
+            assert.assertEqI(r.right(), 30, 246)
+            ExecIRoot b = j
+            assert.assertEqI(b.root(), 10, 247)
+            delete o
         }
     }
 
