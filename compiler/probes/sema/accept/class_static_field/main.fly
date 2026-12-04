@@ -1,0 +1,19 @@
+// A static field of a class, written by the constructor through the class name
+// (fly-lang/fly#201).
+public class Reg {
+    static int count = 0
+
+    public Reg() {
+        Reg.count = Reg.count + 1
+    }
+}
+
+void main() {
+    Reg a = new Reg()
+    Reg b = new Reg()
+    delete a
+    delete b
+    if Reg.count != 2 {
+        fail 1, "static field"
+    }
+}

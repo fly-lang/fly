@@ -1,0 +1,54 @@
+// A suite's instance field keeps what a case writes, and its helper methods
+// (locals, an if, a loop) are called through this (fly-lang/fly#201).
+import fly.assert
+
+suite StateProbeSuite {
+
+    int stash
+
+    int plainLocals(const int v) {
+        int a = v + 1
+        int b = a * 2
+        return b
+    }
+
+    int withLoop(const int v) {
+        int sum = 0
+        int i = 0
+        while i < v {
+            sum = sum + i
+            i = i + 1
+        }
+        return sum
+    }
+
+    int withIf(const int v) {
+        int r = 0
+        if v > 2 {
+            r = 100
+        } else {
+            r = 200
+        }
+        return r
+    }
+
+    void fieldTest() {
+        case "write then read a suite field": {
+            this.stash = 41
+            this.stash = this.stash + 1
+            assert.assertEqI(this.stash, 42, 101)
+        }
+    }
+
+    void shapesTest() {
+        case "locals only": {
+            assert.assertEqI(this.plainLocals(4), 10, 111)
+        }
+        case "if in helper": {
+            assert.assertEqI(this.withIf(5), 100, 112)
+        }
+        case "loop in helper": {
+            assert.assertEqI(this.withLoop(4), 6, 113)
+        }
+    }
+}

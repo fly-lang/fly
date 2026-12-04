@@ -1,0 +1,21 @@
+// An array declared with a size has that many zeroed elements, a size of 0 is
+// an empty array, and an element can be written and read by index
+// (fly-lang/fly#201).
+void main() {
+    int[3] k
+    int n = 0
+    int sum = 0
+    for v in k {
+        n = n + 1
+        sum = sum + v
+    }
+    int[0] e
+    int m = 0
+    for v in e {
+        m = m + 1
+    }
+    k[1] = 7
+    if n != 3 || sum != 0 || m != 0 || k[1] != 7 {
+        fail 1, "array declarations"
+    }
+}

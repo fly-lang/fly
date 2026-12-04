@@ -1,0 +1,9 @@
+// The values of a multi-return call are not an array: `f()[1]` indexes the
+// first value, an int (fly-lang/fly#201). Receive both with `q, m = f()`.
+int, int divmod(const int a, const int b) {
+    return a / b, a % b
+}
+
+void main() {
+    int m = divmod(17, 5)[1]
+}

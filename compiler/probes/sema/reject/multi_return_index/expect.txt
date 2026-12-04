@@ -1,0 +1,1 @@
+'int' is not an array; only arrays can be indexed

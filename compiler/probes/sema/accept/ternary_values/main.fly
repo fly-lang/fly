@@ -1,0 +1,12 @@
+// `?:` as a value: after a comparison, on a bool local, and with arms of
+// different widths, where the result takes the wider type (fly-lang/fly#201).
+void main() {
+    int r = 1 + 2 == 3 ? 10 : 20
+    bool c = true
+    int s = c ? 1 : 2
+    bool d = false
+    long t = d ? 1 : 4294967296
+    if r != 10 || s != 1 || t != 4294967296 {
+        fail 1, "ternary"
+    }
+}

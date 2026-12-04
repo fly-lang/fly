@@ -1,0 +1,8 @@
+// `const` locals, a string and an int, are read like any other (fly-lang/fly#201).
+void main() {
+    const string k = "fixed"
+    const int n = 5
+    if n != 5 || k != "fixed" {
+        fail 1, "const locals"
+    }
+}

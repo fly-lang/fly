@@ -1,0 +1,13 @@
+// `++a` and `--a` as statements, and `b--` inside an expression, which yields
+// the old value (fly-lang/fly#201).
+void main() {
+    int a = 5
+    ++a
+    --a
+    ++a
+    int b = 10
+    int r = b-- + 1
+    if a != 6 || r != 11 || b != 9 {
+        fail 1, "prefix and postfix"
+    }
+}

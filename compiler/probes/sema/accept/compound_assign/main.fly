@@ -1,0 +1,9 @@
+// `a += 5` adds to a (fly-lang/fly#201: once miscompiled by one compiler and
+// rejected by the other).
+void main() {
+    int a = 10
+    a += 5
+    if a != 15 {
+        fail 1, "compound assignment"
+    }
+}

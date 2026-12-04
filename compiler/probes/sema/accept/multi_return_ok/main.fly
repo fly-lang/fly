@@ -1,0 +1,14 @@
+// A function with two return values: a plain assignment binds the first, a
+// multi-assignment to declared receivers takes both (fly-lang/fly#201).
+int, int divmod(const int a, const int b) {
+    return a / b, a % b
+}
+
+void main() {
+    int q = divmod(17, 5)
+    int m = 0
+    q, m = divmod(17, 5)
+    if q != 3 || m != 2 {
+        fail 1, "multiple return values"
+    }
+}

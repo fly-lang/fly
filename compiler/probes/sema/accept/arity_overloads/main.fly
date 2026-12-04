@@ -1,0 +1,15 @@
+// Two free functions with the same name that differ only in the number of
+// parameters: each call finds its own (fly-lang/fly#201).
+int pick(const int a) {
+    return 1
+}
+
+int pick(const int a, const int b) {
+    return 2
+}
+
+void main() {
+    if pick(1, 2) != 2 || pick(1) != 1 {
+        fail 1, "overloads by arity"
+    }
+}

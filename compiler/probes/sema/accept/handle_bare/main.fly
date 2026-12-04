@@ -1,0 +1,20 @@
+// A bare `handle` consumes a failure: the rest of the block does not run, `error`
+// is true after it, and main ends normally with exit code 0 (fly-lang/fly#201).
+void failer() {
+    fail 5
+}
+
+void main() {
+    int seen = 0
+    handle {
+        failer()
+        seen = 1
+    }
+    bool caught = false
+    if error {
+        caught = true
+    }
+    if caught == false || seen != 0 {
+        fail 1, "bare handle"
+    }
+}

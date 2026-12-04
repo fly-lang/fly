@@ -1,0 +1,3 @@
+'|' and '&' share one precedence level
+'|' and '>>' share one precedence level
+'|' and '^' share one precedence level
