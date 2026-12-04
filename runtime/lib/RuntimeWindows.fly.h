@@ -39,7 +39,7 @@ public void getsockname(const long s, const pointer addr, const pointer len, int
 public void getpeername(const long s, const pointer addr, const pointer len, int out)
 public void getaddrinfo(const pointer node, const pointer service, const pointer hints, const pointer res, int out)
 public void freeaddrinfo(const pointer res)
-public void gethostbyaddr(const pointer addr, const int len, const int type, pointer out)
+public void getnameinfo(const pointer sa, const int salen, const pointer host, const int hostlen, const pointer serv, const int servlen, const int flags, int out)
 public void closesocket(const long s, int out)
 public void ioctlsocket(const long s, const int cmd, const pointer argp, int out)
 public void WSAPoll(const pointer fds, const int nfds, const int timeout, int out)

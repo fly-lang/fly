@@ -81,7 +81,8 @@ public void getpeername(const long s, const pointer addr, const pointer len, int
 public void getaddrinfo(const pointer node, const pointer service, const pointer hints, const pointer res,
         int out) {}
 public void freeaddrinfo(const pointer res) {}
-public void gethostbyaddr(const pointer addr, const int len, const int type, pointer out) {}
+public void getnameinfo(const pointer sa, const int salen, const pointer host, const int hostlen,
+        const pointer serv, const int servlen, const int flags, int out) {}
 public void closesocket(const long s, int out) {}
 public void ioctlsocket(const long s, const int cmd, const pointer argp, int out) {}
 public void WSAPoll(const pointer fds, const int nfds, const int timeout, int out) {}
@@ -2925,31 +2926,37 @@ public void net_resolve_all(const pointer host, const pointer buf, const int max
 }
 
 // net_reverse_dns — the host name for a packed IPv4, written NUL-free into buf.
-// Returns the byte length, or -1 when there is no PTR record.
+// Returns the byte length, or -1 when the address has no PTR record.
+//
+// getnameinfo with NI_NAMEREQD (4 in Winsock2), so an address with no name fails
+// instead of coming back in numeric form. The sockaddr_in and the name buffer
+// (NI_MAXHOST = 1025 bytes) belong to the call: no static result is shared between
+// callers.
+//
+// The Winsock2 sockaddr_in (16 bytes): sin_family@0 (16 bits, AF_INET = 2, written
+// as its low byte), sin_port@2, sin_addr@4 in network order, zero@8.
 public void net_reverse_dns(const int addr, const pointer buf, const int cap, int out) {
     pointer wsa = 0
     fly.runtime.malloc(512, wsa)
     int wrc = 0
     fly.runtime.WSAStartup(514, wsa, wrc)
     fly.runtime.free(wsa)
-    pointer raw = 0
-    fly.runtime.malloc(4, raw)
-    fly.llvm.ptrPokeByte(raw, 0, (byte)((addr >> 24) & 255))
-    fly.llvm.ptrPokeByte(raw, 1, (byte)((addr >> 16) & 255))
-    fly.llvm.ptrPokeByte(raw, 2, (byte)((addr >> 8) & 255))
-    fly.llvm.ptrPokeByte(raw, 3, (byte)(addr & 255))
-    pointer he = 0
-    fly.runtime.gethostbyaddr(raw, 4, 2, he)         // AF_INET = 2
-    fly.runtime.free(raw)
-    if he == 0 {
-        out = 0 - 1
-        return
-    }
-    long nml = 0
-    fly.llvm.ptrReadLong(he, 0, nml)                 // h_name
+    pointer sa = 0
+    fly.runtime.malloc(16, sa)
+    fly.llvm.ptrPokeLong(sa, 0, 0)
+    fly.llvm.ptrPokeLong(sa, 8, 0)
+    fly.llvm.ptrPokeByte(sa, 0, 2)                  // sin_family = AF_INET, low byte
+    fly.llvm.ptrPokeByte(sa, 4, (byte)((addr >> 24) & 255))
+    fly.llvm.ptrPokeByte(sa, 5, (byte)((addr >> 16) & 255))
+    fly.llvm.ptrPokeByte(sa, 6, (byte)((addr >> 8) & 255))
+    fly.llvm.ptrPokeByte(sa, 7, (byte)(addr & 255))
     pointer nm = 0
-    nm = nml
-    if nm == 0 {
+    fly.runtime.malloc(1025, nm)
+    int rc = 0
+    fly.runtime.getnameinfo(sa, 16, nm, 1025, 0, 0, 4, rc)
+    fly.runtime.free(sa)
+    if rc != 0 {
+        fly.runtime.free(nm)
         out = 0 - 1
         return
     }
@@ -2970,6 +2977,7 @@ public void net_reverse_dns(const int addr, const pointer buf, const int cap, in
         fly.llvm.ptrPokeByte(buf, i, b)
         i = i + 1
     }
+    fly.runtime.free(nm)
     out = n
 }
 

@@ -723,6 +723,21 @@ suite NetSuite {
                 net.addrFree(h1)
             }
         }
+        case "reverse lookups keep their own answers": {
+            // The loopback address has a name everywhere (localhost from the hosts
+            // file, or the machine's own name on Windows). Each lookup gets its name
+            // in a buffer of its own from getnameinfo: a later lookup, or a failing
+            // one, leaves an earlier answer as it was.
+            if skipSockets() {
+                assert.assertTrue(true, 729)
+            } else {
+                string first = net.reverseDns(net.loopback())
+                assert.assertNotEmpty(first, 729)
+                assert.assertEmpty(net.reverseDns(net.ipv4(192, 0, 2, 1)), 730)
+                string second = net.reverseDns(net.loopback())
+                assert.assertStr(second, first, 731)
+            }
+        }
     }
 
     // ── the raw-buffer sender and the full shutdown ──────────────────────────
