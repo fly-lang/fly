@@ -1,1 +1,2 @@
 'error' is not a declarable type
+!unclosed block
