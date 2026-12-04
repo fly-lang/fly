@@ -127,9 +127,83 @@ public class CodeGenOwn {
             return
         }
         SemaClassType sc = CodeGenOwn.structOf(t)
-        if sc != null {
+        if sc == null {
+            return
+        }
+        if CodeGenOwn.reachesItself(sc) {
+            CodeGenOwn.callRelease(cge, sc, addr)
+        } else {
             CodeGenOwn.releaseFields(cge, sc, addr)
         }
+    }
+
+    // callRelease — release the members of the struct `sc` at `addr` through its
+    // release function (CodeGenModule.structReleaseFn) instead of inline: `sc`
+    // reaches itself through an array, so the release is as deep as the data,
+    // known only at run time (fly-lang/fly#351).
+    public static void callRelease(const CodeGenExpr cge, const SemaClassType sc, const pointer addr) {
+        CodeGenModule cgm = cge.getCgm()
+        pointer fn = cgm.structReleaseFn(sc)
+        List<pointer> args = new List<pointer>()
+        args.add(addr)
+        pointer cv
+        cgm.getCg().buildCallN(cge.getBuilder(), cgm.structReleaseFnTy(), fn, args, "", cv)
+        delete args
+    }
+
+    // reachesItself — does a struct of class `sc` own, through its members, a
+    // value of its own type: `struct P { P[] more }`, or through another struct
+    // (`struct P { Q[] qs }`, `struct Q { P p }`), at any array depth. Its release
+    // cannot be unrolled at compile time: the walk would never end
+    // (fly-lang/fly#351). A struct that holds itself by VALUE is refused by the
+    // resolver (fly-lang/fly#341); an object is never owned, so a class field
+    // stops the walk.
+    public static bool reachesItself(const SemaClassType sc) {
+        List<SemaClassType> seen = new List<SemaClassType>()
+        bool r = CodeGenOwn.reachesFrom(sc, sc, seen)
+        delete seen
+        return r
+    }
+
+    // reachesFrom — does an instance of `cls` own a value of the struct `root`;
+    // `seen` holds the structs already walked, each walked once.
+    public static bool reachesFrom(const SemaClassType cls, const SemaClassType root,
+            const List<SemaClassType> seen) {
+        List<SemaClassAttribute> attrs = CodeGenClass.allAttributes(cls)
+        bool r = false
+        int i = 0
+        while i < attrs.size() {
+            SemaClassAttribute a = attrs.get(i)
+            if a.isStatic() == false && r == false {
+                SemaClassType fs = CodeGenOwn.ownedStruct(a.getType())
+                if fs != null {
+                    if fs == root {
+                        r = true
+                    } elsif ResolverClass.holds(seen, fs) == false {
+                        seen.add(fs)
+                        r = CodeGenOwn.reachesFrom(fs, root, seen)
+                    }
+                }
+            }
+            i = i + 1
+        }
+        delete attrs
+        return r
+    }
+
+    // ownedStruct — the struct whose members a slot of type `t` owns: the struct
+    // itself, or the struct element of an array, at any depth (`P[][]`). Null for
+    // every other type.
+    public static SemaClassType ownedStruct(const SemaType t) {
+        SemaType e = t
+        while e != null {
+            SemaArrayType at = e.asArray()
+            if at == null {
+                return CodeGenOwn.structOf(e)
+            }
+            e = at.getElementType()
+        }
+        return null
     }
 
     // releaseFields — release every value an instance of `cls` holds at `obj`

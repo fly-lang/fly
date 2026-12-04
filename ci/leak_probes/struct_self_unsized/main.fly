@@ -1,0 +1,43 @@
+// A struct that reaches itself through an array releases its members as deep
+// as the data goes (fly-lang/fly#351): built a few levels down, copied, held in
+// an object field, then released.
+struct P {
+    P[] more
+    string name
+}
+
+class Box {
+    P p
+}
+
+P level(const int depth, const string s) {
+    P p = new P()
+    p.name = s + "k"
+    if depth > 0 {
+        P a = level(depth - 1, s)
+        P b = level(depth - 1, s)
+        p.more = {a, b}
+    }
+    return p
+}
+
+int use(const string s) {
+    P p = level(3, s)
+    P copy = p
+    copy.more = {level(1, s)}
+    Box box = new Box()
+    box.p = p
+    box.p = copy
+    delete box
+    return 1
+}
+
+void main() {
+    string base = "abcdefghij"
+    int i = 0
+    long n = 0
+    while i < 200000 {
+        n = n + use(base)
+        i = i + 1
+    }
+}

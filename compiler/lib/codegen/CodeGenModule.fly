@@ -2151,6 +2151,53 @@ public class CodeGenModule {
         return fn
     }
 
+    // structReleaseFnTy — the type of every `@__fly_release.<struct>`: void (ptr addr).
+    public pointer structReleaseFnTy() {
+        LLVM llvm = this.cg.getLLVM()
+        pointer voidTy
+        llvm.voidTypeInContext(this.ctx, voidTy)
+        List<pointer> ps = new List<pointer>()
+        ps.add(this.types.ptrType())
+        pointer fty
+        this.cg.functionTypeN(voidTy, ps, false, fty)
+        delete ps
+        return fty
+    }
+
+    // structReleaseFn — `void @__fly_release.<ns>.<Struct>(ptr addr)`: release the
+    // values the struct at `addr` owns (CodeGenOwn.releaseFields), for a struct
+    // that reaches itself through an array (CodeGenOwn.reachesItself,
+    // fly-lang/fly#351). One per struct and module, WeakODR + COMDAT like
+    // `@__fly_destroy.`. Added to the module BEFORE its body is built, so the
+    // release of the struct's own elements calls it instead of expanding forever.
+    public pointer structReleaseFn(const SemaClassType sc) {
+        string name = str.concat("__fly_release.", this.classHelperQual(sc))
+        LLVM llvm = this.cg.getLLVM()
+        pointer fn
+        llvm.getNamedFunction(this.module, name, fn)
+        if fn != 0 {
+            return fn
+        }
+        llvm.addFunction(this.module, name, this.structReleaseFnTy(), fn)
+        llvm.setLinkage(fn, 6)
+        this.setWeakComdat(fn, name)
+
+        pointer savedLoc = this.helperEnter()
+        pointer callerBB = this.helperCaller()
+        pointer entryBB
+        llvm.appendBasicBlockInContext(this.ctx, fn, "entry", entryBB)
+        llvm.positionBuilderAtEnd(this.builder, entryBB)
+        CodeGenExpr dcg = new CodeGenExpr(this)
+        pointer addrP
+        llvm.getParam(fn, 0, addrP)
+        CodeGenOwn.releaseFields(dcg, sc, addrP)
+        pointer rv
+        llvm.buildRetVoid(this.builder, rv)
+        this.helperLeave(callerBB, savedLoc)
+        delete dcg
+        return fn
+    }
+
     // teardownFn — `@__fly_teardown()`, internal to the program's main module: the
     // end of `main` (fly-lang/fly#235). obj_teardown_begin prints the report of the
     // objects never deleted; when there are some, three passes call each one's
