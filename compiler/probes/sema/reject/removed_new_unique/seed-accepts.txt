@@ -1,1 +1,0 @@
-The v0.15.2 seed still has new unique; from 0.16 (fly-lang/fly#321) it is a compile error that names the replacement: new and an explicit delete.

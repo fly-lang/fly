@@ -1,1 +1,0 @@
-The v0.15.2 seed does not check what a struct holds by value: it accepts this struct (the probe stops before code generation, which overflows its stack). From 0.16.0 it is a compile error (fly-lang/fly#341).

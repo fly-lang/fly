@@ -1,1 +1,0 @@
-The v0.15.2 seed does not check the kind of a base: from 0.16.0 a class extends a class or a struct and implements interfaces, a struct extends only a struct, an interface only interfaces, each base is listed once, and nothing extends an enum, a builtin type or a type parameter (fly-lang/fly#340).

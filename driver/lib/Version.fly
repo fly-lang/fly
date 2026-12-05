@@ -1,10 +1,6 @@
 namespace fly.driver
 
 import fly.meta.package
-// SEED (v0.15.2): with `fly.meta` in the std's header, the seed takes `import
-// fly.meta.package` for a symbol of that header and never reads the generated
-// source; a wildcard import is matched exactly and pulls it. Drop with the next seed.
-import fly.meta.package.*
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Version — the compiler's version, as the root Manifest.fly declares it. Since

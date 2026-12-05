@@ -1,1 +1,0 @@
-The v0.15.2 seed finds a generic function by its name alone, in one table for the whole program: `a.only(1)` binds to the `only` of `two.b`. From 0.16 a generic function is looked up where the call names it (fly-lang/fly#276).

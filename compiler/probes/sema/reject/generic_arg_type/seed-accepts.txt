@@ -1,1 +1,0 @@
-The v0.15.2 seed binds T from the first argument and never checks the others against it: the call compiles and passes the second argument as the wrong type. From 0.16 every argument must fit the specialization (fly-lang/fly#339).

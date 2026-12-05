@@ -19,7 +19,7 @@ class Manifest : fly.meta.Manifest {
     string version = "0.16.0"
     string description = "The Fly programming language: compiler, runtime, standard library and tools"
     string license = "Apache-2.0"
-    string flyVersion = "0.15.2"
+    string flyVersion = "0.16.0"
     string homepage = "https://flylang.org"
     string repository = "https://github.com/fly-lang/fly"
 
@@ -52,8 +52,7 @@ class Manifest : fly.meta.Manifest {
     // Stage 1 (ci/*/stage1) builds the same targets with the seed, one at a
     // time, through the `stage1` profile (`stage1-debug` when CI embeds DWARF):
     // no --warnings-as-errors, since the seed's warnings are not the tree's
-    // contract, and its own output directory. The seed (0.15.2) knows neither
-    // `dir` nor `rpaths` and writes everything flat: stage 1 lays it out.
+    // contract, and the same output layout as stage 2.
     Profile[] profiles = {
         { name = "dist", optLevel = 2, debugInfo = false, warningsAsErrors = true,
           debugPrefixMap = "@root=.;@fly/lib=lib;@out=out" },

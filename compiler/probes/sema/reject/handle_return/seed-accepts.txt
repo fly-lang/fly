@@ -1,1 +1,0 @@
-The v0.15.2 seed takes a handle whose body ends in return as returning on every path, so a failure in the body skipped the return and the function returned zero. From 0.16 (fly-lang/fly#342) a handle never exits on every path by itself.

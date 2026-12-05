@@ -1,1 +1,0 @@
-The v0.15.2 seed lets a file of another namespace use a top-level function or type declared without a modifier. From 0.16 (fly-lang/fly#277) such a declaration is visible in its namespace only, as the Language Reference says: a use from another namespace is an error that names the namespace, and `public` is what opens it.

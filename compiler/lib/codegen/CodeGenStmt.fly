@@ -381,7 +381,7 @@ public class CodeGenStmt {
     // destructors, the class's own first and its bases' after, each run once —
     // except in the release at the end of `main` (`mode` 1), which frees the
     // memory only. Otherwise the class's free(), when it declares or inherits one
-    // (the tree keeps free() while the v0.15.2 seed builds it). Nothing releases
+    // (the tree's classes still declare free(): fly-lang/fly#325). Nothing releases
     // the fields: the destructor or free() does. The body of the class's release
     // entry (CodeGenModule.destroyFn), `mode` its parameter; a struct runs it
     // inline with 0.

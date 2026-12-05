@@ -1,2 +1,0 @@
-The v0.15.2 seed lets any value into a bool (it keeps the low bit of a number and does not check
-the kind): a string or an object stored into a bool is an error from 0.16.0 (fly-lang/fly#199).

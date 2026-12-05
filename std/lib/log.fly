@@ -53,12 +53,10 @@ class LogState {
 
 // ── private helpers ───────────────────────────────────────────────────────────
 
-// rankOf — a level's rank, ERROR=1 … TRACE=5, whatever number the compiler gives
-// the first enum constant (0 from 0.16; 1 for the seed that builds the std at
-// stage 1): 0 stays free for "off".
+// rankOf — a level's rank, ERROR=1 … TRACE=5: its value plus one (enum constants
+// count from 0), so that 0 stays free for "off".
 int rankOf(const LogLevel level) {
-    int r = level.value - LogLevel.ERROR.value
-    return r + 1
+    return level.value + 1
 }
 
 // parseValue — level name (case-insensitive) to its rank; 0 = unknown.

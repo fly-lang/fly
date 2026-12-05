@@ -31,13 +31,10 @@
 # only a script can build: a library compiled by the seed.
 #
 # ci/abi_probes/<name>/  lib/ by .fly\bootstrap\stage0 (the seed, the previous release):
-#   the calling convention across releases. SUSPENDED on this series
-#   ($SEED_NAMES_AGREE): from 0.16 a parameter of class, struct or enum type is
-#   spelled with its namespace in a symbol (`_C9probe.Rec`, fly-lang/fly#288;
-#   `_CRec` in the 0.15.2 seed), and a namespace with its dots
-#   (fly-lang/fly#283), so a library built by the seed does not link into a
-#   program built by this tree. The probes come back when the seed is a release
-#   that spells the symbols the same way: set $SEED_NAMES_AGREE to $true then.
+#   the calling convention across releases. Suspended on the 0.16 line, whose
+#   seed (0.15.2) spelled a symbol without its namespace (fly-lang/fly#283,
+#   fly-lang/fly#288); back from 0.17, whose seed spells them as the tree does
+#   (fly-lang/fly#308).
 #
 # STAGE selects the self-host under test (default 2, the compiler that ships).
 # -----------------------------------------------------------------------------
@@ -45,8 +42,6 @@ $ErrorActionPreference = 'Stop'
 $PSNativeCommandUseErrorActionPreference = $false
 Set-Location (Resolve-Path (Join-Path $PSScriptRoot '..\..'))
 . "$PSScriptRoot\gnu_common.ps1"
-
-$SEED_NAMES_AGREE = $false
 
 $STAGE = if ($env:STAGE) { $env:STAGE } else { '2' }
 $FLY = if ($env:FLY) { $env:FLY } else { ".fly/bootstrap/stage$STAGE/bin/fly.exe" }
@@ -56,12 +51,10 @@ $FLY = (Resolve-Path $FLY).Path
 # The seed. Not overridable by $env:FLY - the whole point of its probes is that
 # the two sides are DIFFERENT compilers.
 $SEED = '.fly/bootstrap/stage0/bin/fly.exe'
-if ($SEED_NAMES_AGREE) {
-    if (-not (Test-Path $SEED -PathType Leaf)) {
-        Write-Host "error: seed compiler '$SEED' not found - run ci\windows\stage0.ps1 first."; exit 1
-    }
-    $SEED = (Resolve-Path $SEED).Path
+if (-not (Test-Path $SEED -PathType Leaf)) {
+    Write-Host "error: seed compiler '$SEED' not found - run ci\windows\stage0.ps1 first."; exit 1
 }
+$SEED = (Resolve-Path $SEED).Path
 
 # The self-host loads LLVM-C.dll at runtime and reaches ld.lld from .fly\bootstrap\llvm\bin.
 $llvmBin = Join-Path (Get-Location) '.fly\bootstrap\llvm\bin'
@@ -78,15 +71,10 @@ New-Item -ItemType Directory -Force $OUT | Out-Null
 
 $failed = 0
 $passed = 0
-$skipped = 0
 $probes = @(Get-ChildItem 'ci/abi_probes' -Directory -ErrorAction SilentlyContinue | Sort-Object Name)
 foreach ($probe in $probes) {
     $seedSide = ($probe.Parent.Name -eq 'abi_probes')
     $name = if ($seedSide) { "seed/$($probe.Name)" } else { "lib/$($probe.Name)" }
-    if ($seedSide -and -not $SEED_NAMES_AGREE) {
-        Write-Host "  skip  $name - suspended: the seed spells the symbols differently (see the header)"
-        $skipped++; continue
-    }
     $libFly = if ($seedSide) { $SEED } else { $FLY }
     $stem = "abi_$($probe.Name)"
     $dir = Join-Path $OUT ($name -replace '/', '_')
@@ -206,7 +194,7 @@ foreach ($probe in $probes) {
     $passed++
 }
 
-if ($passed -eq 0 -and $failed -eq 0 -and $skipped -eq 0) { Write-Host 'error: no probe under ci/abi_probes'; exit 1 }
+if ($passed -eq 0 -and $failed -eq 0) { Write-Host 'error: no probe under ci/abi_probes'; exit 1 }
 if ($failed -gt 0) { Write-Host "test_abi: $failed probe(s) failed"; exit 1 }
-Write-Host "test_abi: all checks passed ($passed probe(s), $skipped suspended)"
+Write-Host "test_abi: all checks passed ($passed probe(s))"
 exit 0

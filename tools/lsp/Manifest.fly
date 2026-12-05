@@ -28,7 +28,7 @@ class Manifest : fly.meta.Manifest {
     string version = "0.16.0"
     string description = "The Fly language server"
     string license = "Apache-2.0"
-    string flyVersion = "0.15.2"
+    string flyVersion = "0.16.0"
     string homepage = "https://flylang.org"
     string repository = "https://github.com/fly-lang/fly"
 

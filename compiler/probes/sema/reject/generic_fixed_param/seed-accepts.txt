@@ -1,1 +1,0 @@
-The v0.15.2 seed never checks the arguments of a generic call against its parameters, the ones that are not T included: `pick(1, "s")` passes a string as an int. From 0.16 every argument must fit the specialization (fly-lang/fly#339).

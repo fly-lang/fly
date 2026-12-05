@@ -1,1 +1,0 @@
-The v0.15.2 seed accepts this declaration: from 0.16.0 an interface declares only method signatures, an abstract method has no body, only an abstract class declares a method without one, a class is not both final and abstract, a type parameter list is not empty, a modifier is written once with at most one visibility, and an enum has at least one constant (fly-lang/fly#340).
