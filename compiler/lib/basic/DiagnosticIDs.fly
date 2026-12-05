@@ -105,6 +105,8 @@ public enum DiagID {
     err_sema_final_class_subclassed,
     err_sema_private_override,
     err_sema_override_const,
+    err_sema_override_nofail,
+    err_sema_fail_in_nofail,
     note_sema_overridden_method,
     err_sema_break_outside_loop,
     err_sema_continue_outside_loop,
@@ -568,6 +570,12 @@ public string getDescription(const DiagID id) {
     }
     if id == DiagID.err_sema_override_const {
         return "parameter '%0' differs in 'const' from the method it overrides of '%1': 'const' decides how an argument is passed, so an override declares it as that method does"
+    }
+    if id == DiagID.err_sema_override_nofail {
+        return "'%0' must be declared 'nofail': the method it overrides of '%1' is, and its callers do not check for a failure"
+    }
+    if id == DiagID.err_sema_fail_in_nofail {
+        return "'fail' cannot leave the nofail function '%0': handle it inside, or drop 'nofail'"
     }
     if id == DiagID.note_sema_overridden_method {
         return "the method '%0' it overrides is declared here"

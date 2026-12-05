@@ -1,6 +1,7 @@
 namespace fly.compiler.codegen
 
 import fly.compiler.sema.*
+import fly.compiler.ast.ASTFunction
 import fly.compiler.target.*
 import fly.compiler.basic.CodeGenOptions
 import fly.compiler.codegen.CodeGenOwn
@@ -49,9 +50,20 @@ public class CodeGenModule {
     CodeGenDebug dbg              // DWARF line tables (--debug-symbols); null otherwise
     bool machO                    // the target emits Mach-O (set by configureTarget)
     bool windowsTarget            // the target is Windows (set by configureTarget)
+    // fly-lang/fly#317: the failure check after each call to a known Fly function,
+    // one entry per check: the function holding it (null in a module helper), the
+    // callee, the branch on the code, and whether its failing side returns.
+    List<SemaFunctionBase> chkCallers
+    List<SemaFunctionBase> chkCallees
+    List<pointer> chkBrs
+    List<int> chkExits
     string name
 
     public CodeGenModule(const string name) {
+        this.chkCallers = new List<SemaFunctionBase>()
+        this.chkCallees = new List<SemaFunctionBase>()
+        this.chkBrs = new List<pointer>()
+        this.chkExits = new List<int>()
         this.dbg = null
         this.machO = false
         this.windowsTarget = false
@@ -453,12 +465,137 @@ public class CodeGenModule {
             this.emitMainWrapper(mainFn)
         }
 
+        // the checks after calls no failure can come back from (fly-lang/fly#317),
+        // and the `nofail` the headers then say
+        this.dropDeadChecks()
+        int nb = 0
+        while nb < bodies.size() {
+            this.markInferredNofail(bodies.get(nb))
+            nb = nb + 1
+        }
+        int nc = 0
+        while nc < classes.size() {
+            List<SemaClassMethod> nms = classes.get(nc).getMethodList()
+            int nm = 0
+            while nm < nms.size() {
+                this.markInferredNofail(nms.get(nm))
+                nm = nm + 1
+            }
+            nc = nc + 1
+        }
+
         // the debug info is complete only once finalized — before verify/emit
         if this.dbg != null {
             this.dbg.finalize()
         }
         delete suites
         delete classes
+    }
+
+    // noteCheck — record the failure check `br` after a call to `callee` from
+    // `caller` (fly-lang/fly#317); `exits`: its failing side returns from the
+    // caller (not into a handle or a suite case).
+    public void noteCheck(const SemaFunctionBase caller, const SemaFunctionBase callee, const pointer br,
+            const bool exits) {
+        this.chkCallers.add(caller)
+        this.chkCallees.add(callee)
+        this.chkBrs.add(br)
+        if exits {
+            this.chkExits.add(1)
+        } else {
+            this.chkExits.add(0)
+        }
+    }
+
+    // calleeFails — can a failure come back from a call to `fn`? Not from a
+    // `nofail` one (the contract stops the program instead). From one defined
+    // elsewhere (a header, an abstract method), always. From one defined here,
+    // as found so far: an exit of its own, or a check after a call that can.
+    public bool calleeFails(const SemaFunctionBase fn) {
+        if fn.isNofail() {
+            return false
+        }
+        if fn.isBodyEmitted() == false {
+            return true
+        }
+        return fn.isFailsHere()
+    }
+
+    // dropDeadChecks — once every body is emitted (fly-lang/fly#317): find which
+    // functions a failure can leave, from the exits each one emitted, through
+    // the calls between them (a least fixpoint: a recursion with no exit of its
+    // own cannot fail), then turn every check after a call to a function that
+    // cannot fail into a branch never taken. The optimizer then deletes the
+    // check and its failing side; the calling convention does not change.
+    public void dropDeadChecks() {
+        bool changed = true
+        while changed {
+            changed = false
+            int i = 0
+            while i < this.chkBrs.size() {
+                SemaFunctionBase caller = this.chkCallers.get(i)
+                if caller != null && this.chkExits.get(i) == 1 {
+                    if caller.isFailsHere() == false {
+                        if this.calleeFails(this.chkCallees.get(i)) {
+                            caller.setFailsHere(true)
+                            changed = true
+                        }
+                    }
+                }
+                i = i + 1
+            }
+        }
+        LLVM llvm = this.cg.getLLVM()
+        pointer i1
+        llvm.int1TypeInContext(this.ctx, i1)
+        pointer never
+        llvm.constInt(i1, 0, false, never)
+        int j = 0
+        while j < this.chkBrs.size() {
+            if this.calleeFails(this.chkCallees.get(j)) == false {
+                llvm.setCondition(this.chkBrs.get(j), never)
+            }
+            j = j + 1
+        }
+    }
+
+    // markInferredNofail — a function defined here that no failure can leave, and
+    // that a call always reaches as it is (not a method an override elsewhere
+    // could stand for), says `nofail` in the header written for it, so the
+    // callers of the library skip the check too (fly-lang/fly#317).
+    public void markInferredNofail(const SemaFunctionBase fn) {
+        ASTFunction a = fn.getAST()
+        if a == null {
+            return
+        }
+        // set either way: a module's AST may be cached and compiled again
+        bool inferred = fn.isBodyEmitted() && fn.isFailsHere() == false
+        SemaClassMethod m = fn.asClassMethod()
+        if inferred && m != null {
+            if m.isDestructor() || CodeGenModule.overridable(m) {
+                inferred = false
+            }
+        }
+        a.setInferredNofail(inferred)
+    }
+
+    // overridable — can a call to `m` reach another method, an override in a
+    // subclass (here or in another compilation)? Not for a constructor, a static,
+    // private or final method, nor a method of a final class or of a struct.
+    public static bool overridable(const SemaClassMethod m) {
+        if m.isConstructor() || m.isStatic() || m.isFinal() {
+            return false
+        }
+        if m.getVisibility() == SemaVisibilityKind.PRIVATE {
+            return false
+        }
+        SemaClassType c = m.getClass()
+        if c != null {
+            if c.isFinal() || c.getClassKind() == SemaClassKind.STRUCT {
+                return false
+            }
+        }
+        return true
     }
 
     // suiteClasses — the SUITE classes this module defines (header-origin suites
@@ -1662,6 +1799,10 @@ public class CodeGenModule {
         }
 
         CodeGenExpr cge = new CodeGenExpr(this)
+        cge.setFunction(fn)
+        // a body of its own here: calls to it are judged by what it does
+        // (fly-lang/fly#317); without one it is defined elsewhere
+        fn.setBodyEmitted(fn.getBody() != null)
         // NRVO needs the return slot itself: the argument carrying the caller's
         // storage, so a local bound to it writes into the returned object.
         int ri = 0
@@ -3460,5 +3601,9 @@ public class CodeGenModule {
         delete this.dropNames
         delete this.dropFns
         delete this.dbg
+        delete this.chkCallers
+        delete this.chkCallees
+        delete this.chkBrs
+        delete this.chkExits
     }
 }

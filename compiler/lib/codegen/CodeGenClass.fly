@@ -1547,6 +1547,14 @@ public class CodeGenClass {
         }
 
         CodeGenExpr cge = new CodeGenExpr(cgm)
+        cge.setFunction(m)
+        // a body of its own here: calls to it are judged by what it does
+        // (fly-lang/fly#317); an abstract or interface method gets a stub
+        bool ownBody = m.getBody() != null && m.isAbstract() == false
+        if cls.getClassKind() == SemaClassKind.INTERFACE {
+            ownBody = false
+        }
+        m.setBodyEmitted(ownBody)
         pointer errParam
         llvm.getParam(f, 0, errParam)
         cge.setErrPtr(errParam)
@@ -1702,10 +1710,12 @@ public class CodeGenClass {
         bool initFields = needsFieldInit(cls)
         pointer savedSafe = cge.getHandleSafe()
         pointer savedDepth = cge.getHandleDepth()
+        bool savedRelay = cge.getRelayReturns()
         pointer failBB = 0
         if initFields || ctor != null {
             if cge.getErrPtr() != 0 {
                 failBB = cge.newBlock("anew.efail")
+                cge.setRelayReturns(cge.failReturns())
                 cge.setHandleSafe(failBB)
                 cge.setHandleDepth(cge.getFrameDepth())
             }
@@ -1724,11 +1734,12 @@ public class CodeGenClass {
                 pointer cty = ctor.getLlvmFnType()
                 pointer cv
                 cg.buildCallN(b, cty, cf, cargs, "", cv)
-                CodeGenError.propagate(cge)
+                CodeGenError.propagateCall(cge, ctor)
                 delete cargs
             }
         }
         cge.setHandleSafe(savedSafe)
+        cge.setRelayReturns(savedRelay)
         cge.setHandleDepth(savedDepth)
         if failBB != 0 {
             emitFailedNew(cge, cls, obj, false, failBB)
@@ -1833,10 +1844,12 @@ public class CodeGenClass {
         // new.fail leaves no scope: the exit it then takes frees what that exit leaves
         pointer savedSafe = cge.getHandleSafe()
         pointer savedDepth = cge.getHandleDepth()
+        bool savedRelay = cge.getRelayReturns()
         pointer failBB = 0
         if initFields || ctor != null {
             if cge.getErrPtr() != 0 {
                 failBB = cge.newBlock("new.fail")
+                cge.setRelayReturns(cge.failReturns())
                 cge.setHandleSafe(failBB)
                 cge.setHandleDepth(cge.getFrameDepth())
             }
@@ -1909,11 +1922,12 @@ public class CodeGenClass {
             pointer cv
             cg.buildCallN(b, cty, cf, argAddrs, "", cv)
             CodeGenExprOps.freeArgTemps(cge, argTemps)
-            CodeGenError.propagate(cge)
+            CodeGenError.propagateCall(cge, ctor)
             delete argTemps
             delete argAddrs
         }
         cge.setHandleSafe(savedSafe)
+        cge.setRelayReturns(savedRelay)
         cge.setHandleDepth(savedDepth)
         if failBB != 0 {
             emitFailedNew(cge, cls, obj, isStruct, failBB)
@@ -2155,7 +2169,18 @@ public class CodeGenClass {
         pointer cv
         cg.buildCallN(b, fnTy, fnPtr, argAddrs, "", cv)
         CodeGenExprOps.freeArgTemps(cge, argTemps)
-        CodeGenError.propagate(cge)
+        // the method the call reaches: the one named, unless an override can
+        // stand for it — then only a `nofail` one promises no failure (fly-lang/fly#317)
+        SemaFunctionBase reached = fn
+        if direct == false && asMeth != null {
+            if CodeGenModule.overridable(asMeth) && cls.isFinal() == false {
+                reached = null
+                if fn.isNofail() {
+                    reached = fn
+                }
+            }
+        }
+        CodeGenError.propagateCall(cge, reached)
         CodeGenExprOps.moveToReceivers(cge, recvCells, recvExprs)
         delete recvCells
         delete recvExprs

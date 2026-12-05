@@ -393,6 +393,7 @@ public List<string> declarationKeywords() {
     k.add("const")
     k.add("abstract")
     k.add("final")
+    k.add("nofail")
     return k
 }
 

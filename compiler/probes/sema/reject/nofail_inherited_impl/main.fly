@@ -1,0 +1,25 @@
+// The method that stands for a nofail interface method may be inherited from a
+// base class: it must be nofail too, or a call through the interface would not
+// check a failure it can return (fly-lang/fly#317).
+interface Counter {
+    int count() nofail
+}
+
+class Base {
+    public Base() { }
+
+    public int count() {
+        return 1
+    }
+}
+
+class Impl : Base, Counter {
+    public Impl() { }
+}
+
+void main() {
+    Impl i = new Impl()
+    int c = i.count()
+    c = c + 1
+    delete i
+}

@@ -1,0 +1,15 @@
+// A failure that comes back from a call inside a nofail function does not go
+// on to its caller: the program reports it and stops (fly-lang/fly#317).
+void boom(const int c) {
+    fail c, "boom"
+}
+
+int guarded(const int c) nofail {
+    boom(c)
+    return c
+}
+
+void main() {
+    int r = guarded(6)
+    r = r + 1
+}

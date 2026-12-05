@@ -61,6 +61,10 @@ public class CodeGenExpr : SemaVisitor {
     pointer returnSlotArg  // NRVO: the hidden return param's slot (ptr to the caller's cell)
     pointer nrvoCell       // NRVO: the bound local's own pointer cell (holds the caller's storage)
     SemaStmt curStmt       // the statement being generated: where a null trap reports
+    SemaFunctionBase fn    // the Fly function whose body this is, or null (a module helper):
+                           // its checks and exits are recorded (fly-lang/fly#317)
+    bool relayReturns      // handleSafe is a relay (a half-built object released, then on
+                           // to the outer exit) and that exit returns from the function
 
     public CodeGenExpr(const CodeGenModule cgm) {
         this.cgm = cgm
@@ -76,6 +80,8 @@ public class CodeGenExpr : SemaVisitor {
         this.continueDepth = 0
         this.errPtr = 0
         this.caseEndBB = 0
+        this.fn = null
+        this.relayReturns = false
         this.caseDepth = 0
         this.lastErrPtr = 0
         this.handleSafe = 0
@@ -157,6 +163,40 @@ public class CodeGenExpr : SemaVisitor {
     }
     public void setErrPtr(const pointer p) {
         this.errPtr = p
+    }
+    public SemaFunctionBase getFunction() {
+        return this.fn
+    }
+    public void setFunction(const SemaFunctionBase f) {
+        this.fn = f
+    }
+    public bool getRelayReturns() {
+        return this.relayReturns
+    }
+    public void setRelayReturns(const bool v) {
+        this.relayReturns = v
+    }
+    // failReturns — does a failure raised here leave the function? Not into a
+    // `handle` nor to a suite case's end; through a relay block, when the exit
+    // the relay goes on to does (fly-lang/fly#317).
+    public bool failReturns() {
+        if this.handleSafe != 0 {
+            return this.relayReturns
+        }
+        if this.caseEndBB != 0 {
+            return false
+        }
+        return true
+    }
+    // noteFailSource — a failure is raised here (a `fail`, a run-time check, a
+    // call this module cannot judge): if it leaves the function, the function
+    // can fail (fly-lang/fly#317).
+    public void noteFailSource() {
+        if this.fn != null {
+            if this.failReturns() {
+                this.fn.setFailsHere(true)
+            }
+        }
     }
 
     public CodeGenModule getCgm() {

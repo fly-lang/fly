@@ -1,0 +1,1 @@
+'count' must be declared 'nofail': the method it overrides of 'Counter' is

@@ -1,0 +1,20 @@
+namespace probe.prog
+
+// The header's nofail binds an implementation in another library or program:
+// it must repeat it (fly-lang/fly#317).
+import probe.calc
+
+class Box : calc.Sized {
+
+    public Box() {
+    }
+
+    public int size() {
+        return 5
+    }
+}
+
+void main() {
+    Box x = new Box()
+    delete x
+}

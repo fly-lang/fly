@@ -409,34 +409,6 @@ public class Frontend {
             }
         }
 
-        // 2c) headers (--lib / --header): emit a `.fly.h` per ENTRY module now that
-        // resolution has run (return/field/param types are known). HeaderGen writes
-        // them; the archive is built by the ci script over the object.
-        if fo.getCreateHeader() {
-            List<string> hpaths = new List<string>()
-            if this.headerPaths(entryMods, fo.getOutDir(), hpaths) == false {
-                delete hpaths
-                delete ctx
-                delete mods
-                delete entryNs
-                delete diags
-                delete opts
-                delete entryMods
-                return 1
-            }
-            // the non-public types the headers name, over the whole library: a
-            // header declares the ones its file holds (fly-lang/fly#295)
-            List<string> needed = new List<string>()
-            HeaderGen.neededTypes(entryMods, needed)
-            int hgi = 0
-            while hgi < entryMods.size() {
-                HeaderGen.generateAt(entryMods.get(hgi), hpaths.get(hgi), diags, needed)
-                hgi = hgi + 1
-            }
-            delete needed
-            delete hpaths
-        }
-
         // 3) codegen + verify
         this.trace("generating code")
         CodeGenModule cgm = new CodeGenModule(name)
@@ -460,6 +432,37 @@ public class Frontend {
             delete opts
             delete entryMods
             return 1
+        }
+
+        // 3b) headers (--lib / --header): emit a `.fly.h` per ENTRY module now that
+        // resolution has run (return/field/param types are known) and codegen has
+        // found which functions no failure can leave (their `nofail`,
+        // fly-lang/fly#317). HeaderGen writes them; the archive is built by the ci
+        // script over the object.
+        if fo.getCreateHeader() {
+            List<string> hpaths = new List<string>()
+            if this.headerPaths(entryMods, fo.getOutDir(), hpaths) == false {
+                delete hpaths
+                delete cgm
+                delete ctx
+                delete mods
+                delete entryNs
+                delete diags
+                delete opts
+                delete entryMods
+                return 1
+            }
+            // the non-public types the headers name, over the whole library: a
+            // header declares the ones its file holds (fly-lang/fly#295)
+            List<string> needed = new List<string>()
+            HeaderGen.neededTypes(entryMods, needed)
+            int hgi = 0
+            while hgi < entryMods.size() {
+                HeaderGen.generateAt(entryMods.get(hgi), hpaths.get(hgi), diags, needed)
+                hgi = hgi + 1
+            }
+            delete needed
+            delete hpaths
         }
 
         // 4) emit — for link mode (action 3) write an object to objPath and record it

@@ -110,6 +110,7 @@ public class ResolverClass {
         }
 
         ResolverClass.checkAbstractMethods(r, cls)
+        ResolverClass.checkNofailOverrides(r, cls)
         r.setCurrentClass(null)
     }
 
@@ -174,6 +175,133 @@ public class ResolverClass {
             j = j + 1
         }
         delete required
+    }
+
+    // checkNofailOverrides — a method that stands for a `nofail` method of a base
+    // or an interface is `nofail` too, written out (fly-lang/fly#317): a call
+    // through the base does not check for a failure, so none may come back from
+    // the method the call reaches. That method is the class's own one, or — when
+    // the class declares none — the one it inherits from a base class.
+    public static void checkNofailOverrides(const Resolver r, const SemaClassType cls) {
+        List<SemaClassMethod> promised = new List<SemaClassMethod>()
+        List<SemaClassMethod> reported = new List<SemaClassMethod>()
+        List<SemaClassType> bases = cls.getBaseClasses()
+        int i = 0
+        while i < bases.size() {
+            ResolverClass.collectNofail(bases.get(i), promised)
+            i = i + 1
+        }
+        int j = 0
+        while j < promised.size() {
+            SemaClassMethod nm = promised.get(j)
+            List<SemaType> ptypes = nm.getParamTypes()
+            SemaClassMethod impl = ResolverClass.ownMethod(cls, nm.getName(), ptypes)
+            SourceLocation loc = null
+            if impl != null {
+                ASTFunction ia = impl.getAST()
+                if ia != null {
+                    loc = ia.getNameLoc()
+                }
+            } else {
+                impl = ResolverClass.concreteInherited(cls, nm.getName(), ptypes)
+                ASTClass ac = cls.getAST()
+                if ac != null {
+                    loc = ac.getLoc()
+                }
+            }
+            bool bad = impl != null && impl != nm && loc != null
+            if bad {
+                bad = impl.isNofail() == false && ResolverClass.methodListed(reported, impl) == false
+            }
+            if bad {
+                reported.add(impl)
+                string owner = "?"
+                SemaClassType oc = nm.getClass()
+                if oc != null {
+                    owner = oc.getName()
+                }
+                r.diagStr2(loc, DiagID.err_sema_override_nofail, nm.getName(), owner)
+            }
+            j = j + 1
+        }
+        delete reported
+        delete promised
+    }
+
+    // methodListed — is `m` one of `ms`?
+    public static bool methodListed(const List<SemaClassMethod> ms, const SemaClassMethod m) {
+        int i = 0
+        while i < ms.size() {
+            if ms.get(i) == m {
+                return true
+            }
+            i = i + 1
+        }
+        return false
+    }
+
+    // collectNofail — the `nofail` methods anywhere in `base`'s chain.
+    public static void collectNofail(const SemaClassType base, const List<SemaClassMethod> out) {
+        List<SemaClassType> supers = base.getBaseClasses()
+        int i = 0
+        while i < supers.size() {
+            ResolverClass.collectNofail(supers.get(i), out)
+            i = i + 1
+        }
+        List<SemaClassMethod> ms = base.getMethodList()
+        int j = 0
+        while j < ms.size() {
+            SemaClassMethod m = ms.get(j)
+            if m.isNofail() && m.isConstructor() == false && m.isStatic() == false {
+                if m.getVisibility() != SemaVisibilityKind.PRIVATE {
+                    out.add(m)
+                }
+            }
+            j = j + 1
+        }
+    }
+
+    // ownMethod — the method `cls` itself declares with this name and these
+    // parameter types, or null.
+    public static SemaClassMethod ownMethod(const SemaClassType cls, const string name,
+            const List<SemaType> ptypes) {
+        List<SemaClassMethod> ms = cls.getMethodList()
+        int j = 0
+        while j < ms.size() {
+            SemaClassMethod m = ms.get(j)
+            if m.isConstructor() == false && str.equals(m.getName(), name) {
+                if ResolverClass.typesMatch(m.getParamTypes(), ptypes) {
+                    return m
+                }
+            }
+            j = j + 1
+        }
+        return null
+    }
+
+    // concreteInherited — the method with a body that `cls` inherits from its base
+    // classes (not interfaces) for this name and parameter types, or null.
+    public static SemaClassMethod concreteInherited(const SemaClassType cls, const string name,
+            const List<SemaType> ptypes) {
+        List<SemaClassType> bases = cls.getBaseClasses()
+        int i = 0
+        while i < bases.size() {
+            SemaClassType b = bases.get(i)
+            if b.getClassKind() != SemaClassKind.INTERFACE {
+                SemaClassMethod m = ResolverClass.ownMethod(b, name, ptypes)
+                if m != null {
+                    if m.isAbstract() == false && m.getVisibility() != SemaVisibilityKind.PRIVATE {
+                        return m
+                    }
+                }
+                SemaClassMethod up = ResolverClass.concreteInherited(b, name, ptypes)
+                if up != null {
+                    return up
+                }
+            }
+            i = i + 1
+        }
+        return null
     }
 
     // collectAbstract — gather the names of abstract methods declared anywhere in a

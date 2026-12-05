@@ -1,0 +1,72 @@
+// What `nofail` keeps allowing (fly-lang/fly#317): a failure handled inside, an
+// override and an implementation that repeat it, a stricter override of a method
+// that may fail, a call through the interface, and a constructor marked nofail.
+interface Area {
+    int area() nofail
+}
+
+class Shape : Area {
+    public Shape() nofail { }
+
+    public int area() nofail {
+        return 0
+    }
+
+    public int sides() {
+        return 0
+    }
+}
+
+class Square : Shape {
+    int side
+
+    public Square(const int side) nofail {
+        this.side = side
+    }
+
+    public int area() nofail {
+        return this.side * this.side
+    }
+
+    // stricter than the method it overrides: allowed
+    public int sides() nofail {
+        return 4
+    }
+}
+
+int risky(const int n) {
+    if n < 0 {
+        fail 3, "negative"
+    }
+    return n
+}
+
+// a failure caught inside never leaves
+int safe(const int n) nofail {
+    int r = 0
+    handle {
+        r = risky(n)
+    }
+    if error {
+        r = 0 - 1
+    }
+    return r
+}
+
+int total(const Area a) {
+    return a.area()
+}
+
+void main() {
+    Square s = new Square(3)
+    if total(s) != 9 {
+        fail 1
+    }
+    if s.sides() != 4 {
+        fail 2
+    }
+    if safe(5) != 5 || safe(0 - 5) != 0 - 1 {
+        fail 3
+    }
+    delete s
+}

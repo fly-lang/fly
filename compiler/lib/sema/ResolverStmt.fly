@@ -930,6 +930,11 @@ public class ResolverStmt {
         }
         if r.getHandleDepth() == 0 {
             fn.setFallible(true)
+            // a `fail` no handle catches leaves the function for sure: in a
+            // `nofail` one it is a contradiction written down (fly-lang/fly#317)
+            if fn.isNofail() {
+                r.diagStr(node.getLoc(), DiagID.err_sema_fail_in_nofail, fn.getName())
+            }
         }
         SemaFailStmt sf = SemaBuilder.CreateFailStmt(node)
         ASTExpr first = node.getFirstExpr()

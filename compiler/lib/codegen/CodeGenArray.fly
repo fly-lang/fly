@@ -393,10 +393,12 @@ public class CodeGenArray {
         // arow.fail leaves no scope: the exit it then takes frees what that exit leaves
         pointer savedSafe = cge.getHandleSafe()
         pointer savedDepth = cge.getHandleDepth()
+        bool savedRelay = cge.getRelayReturns()
         pointer failBB = 0
         if cge.getErrPtr() != 0 {
             if CodeGenArray.rowsCanFail(rowT) {
                 failBB = cge.newBlock("arow.fail")
+                cge.setRelayReturns(cge.failReturns())
                 cge.setHandleSafe(failBB)
                 cge.setHandleDepth(cge.getFrameDepth())
             }
@@ -418,6 +420,7 @@ public class CodeGenArray {
         cge.br(condBB)
 
         cge.setHandleSafe(savedSafe)
+        cge.setRelayReturns(savedRelay)
         cge.setHandleDepth(savedDepth)
         if failBB != 0 {
             CodeGenArray.emitFailedFill(cge, dataPtr, idxA, rowT, failBB)
@@ -533,9 +536,11 @@ public class CodeGenArray {
         // anew.fail leaves no scope: the exit it then takes frees what that exit leaves
         pointer savedSafe = cge.getHandleSafe()
         pointer savedDepth = cge.getHandleDepth()
+        bool savedRelay = cge.getRelayReturns()
         pointer failBB = 0
         if cge.getErrPtr() != 0 {
             failBB = cge.newBlock("anew.fail")
+            cge.setRelayReturns(cge.failReturns())
             cge.setHandleSafe(failBB)
             cge.setHandleDepth(cge.getFrameDepth())
         }
@@ -563,6 +568,7 @@ public class CodeGenArray {
         cge.br(condBB)
 
         cge.setHandleSafe(savedSafe)
+        cge.setRelayReturns(savedRelay)
         cge.setHandleDepth(savedDepth)
         if failBB != 0 {
             CodeGenArray.emitFailedFill(cge, dataPtr, idxA, cls, failBB)

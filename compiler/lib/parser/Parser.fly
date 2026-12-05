@@ -1431,6 +1431,14 @@ public class Parser {
     public List<ASTParam> parseParams() {
         return ParserFunction.parseParams(this)
     }
+    // parseNofail — the `nofail` written after a parameter list (fly-lang/fly#317).
+    public bool parseNofail() {
+        if this.curIsKw("nofail") {
+            this.bump()
+            return true
+        }
+        return false
+    }
 
     // ── ParseFunction ─────────────────────────────────────────────────────────
     public ASTFunction parseFunction(const List<ASTModifier> mods) {
@@ -1460,12 +1468,14 @@ public class Parser {
                     htp = this.parseTypeParams()
                 }
                 List<ASTParam> hparams = this.parseParams()
+                bool hnf = this.parseNofail()
                 ASTBlockStmt hbody = null
                 if this.curIsPunct("{") {
                     hbody = this.parseBlock()
                 }
                 ASTFunction hf = ASTBuilder.CreateFunction(this.module, loc, hn, mods, hparams, hbody)
                 hf.setNameLoc(hnloc)
+                hf.setNofail(hnf)
                 hf.setReturnType(ASTBuilder.CreateVoidType(loc))
                 List<ASTType> hftp = hf.getTypeParams()
                 int hti = 0
@@ -1516,6 +1526,7 @@ public class Parser {
             typeParams = this.parseTypeParams()
         }
         List<ASTParam> params = this.parseParams()
+        bool fnf = this.parseNofail()
         ASTBlockStmt body = null
         this.beginBody()
         if this.curIsPunct("{") {
@@ -1524,6 +1535,7 @@ public class Parser {
         ASTFunction f = ASTBuilder.CreateFunction(this.module, loc, nm, mods, params, body)
         this.endBody(f)
         f.setNameLoc(nloc)
+        f.setNofail(fnf)
         // A function ends where its body ends; a bodiless declaration keeps the
         // default (its own start), which yields an empty range rather than a wrong one.
         if body != null {

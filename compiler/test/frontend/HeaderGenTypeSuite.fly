@@ -166,6 +166,15 @@ suite HeaderGenTypeSuite {
             assert.assertTrue(str.contains(h, "abstract"), 203)
             assert.assertTrue(str.contains(h, "area()"), 204)
         }
+        // fly-lang/fly#317: `nofail` travels after the parameters
+        case "nofail is written after the parameters": {
+            string src = "namespace hg.nf\n\npublic int one() nofail {\n    return 1\n}\n\npublic interface Sized {\n    int size() nofail\n}\n\npublic class Box {\n    public int get() nofail {\n        return 2\n    }\n    public int put() {\n        return 3\n    }\n}\n"
+            string h = genHeader("hg_fx_nf", src)
+            assert.assertTrue(str.contains(h, "public int one() nofail"), 501)
+            assert.assertTrue(str.contains(h, "int size() nofail"), 502)
+            assert.assertTrue(str.contains(h, "public int get() nofail"), 503)
+            assert.assertFalse(str.contains(h, "put() nofail"), 504)
+        }
         case "a module with generics still ships ONE .fly.h, bodies inside": {
             // The template bodies must travel for monomorphization, but they
             // travel INSIDE the header: `.fly.h` is the only textual file a lib

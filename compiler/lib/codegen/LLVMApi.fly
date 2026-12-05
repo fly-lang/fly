@@ -1960,6 +1960,16 @@ public class LLVM {
         delete lib
     }
 
+    // setCondition — the condition of the conditional branch `br` becomes `cond`.
+    public void setCondition(const pointer br, const pointer cond) {
+        Ptr2Args a = new Ptr2Args()
+        a.a = br
+        a.b = cond
+        CLang lib = new CLang("libLLVM-20.so")
+        lib.call("LLVMSetCondition", a)
+        delete lib
+    }
+
     public void buildSwitch(const pointer b, const pointer val, const pointer defaultBB, const int numCases,
             pointer v) {
         // LLVMBuildSwitch(B, V, Else, NumCases) = (ptr, ptr, ptr, int)
