@@ -1,0 +1,5 @@
+namespace lib.util
+
+int inner() {
+    return 5
+}

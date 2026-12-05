@@ -1,0 +1,9 @@
+int count(const int k) {
+    return k - 5
+}
+
+void main() {
+    int n = count(2)
+    int[n] a
+    a[0] = 1
+}

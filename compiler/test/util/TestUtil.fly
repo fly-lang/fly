@@ -8,8 +8,6 @@ import fly.compiler.codegen.*
 import fly.data.*
 import fly.assert
 import fly.os.fs
-import fly.mem
-import fly.llvm
 import fly.str
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -46,6 +44,9 @@ public string cgIR(const string src) {
         // A returned value can no longer be set on the way out, so the call site
         // zeroes the slot instead (CodeGenCall): failing hands back an empty
         // string, and this case fails alone.
+        delete ctx
+        delete mods
+        delete p
         fail 92, "cgIR: source did not resolve"
     }
     CodeGenModule cgm = new CodeGenModule("t")
@@ -54,7 +55,12 @@ public string cgIR(const string src) {
     string vmsg = cgm.verifyMsg(ok)
     assert.assertStr(vmsg, "", 93)
     cgm.emitIR("/tmp/cg/suite.ll")
-    return fs.readStr("/tmp/cg/suite.ll")
+    string result = fs.readStr("/tmp/cg/suite.ll")
+    delete cgm
+    delete ctx
+    delete mods
+    delete p
+    return result
 }
 
 // resolveSrc — parse + resolve, returning whether any sema error was recorded.
@@ -68,7 +74,11 @@ public bool resolveSrc(const string src, const int tag) {
     modules.add(m)
     SemaContext ctx = new SemaContext(diags)
     List<SemaModule> resolved = ctx.Resolve(modules, false)
-    return diags.hasErrorOccurred()
+    bool result = diags.hasErrorOccurred()
+    delete ctx
+    delete modules
+    delete p
+    return result
 }
 
 // resolveHeaderSrc — resolveSrc, but with the module marked as a preloaded
@@ -86,16 +96,9 @@ public bool resolveHeaderSrc(const string src, const int tag) {
     modules.add(m)
     SemaContext ctx = new SemaContext(diags)
     List<SemaModule> resolved = ctx.Resolve(modules, false)
-    return diags.hasErrorOccurred()
-}
-
-// dquote — a one-character string containing a double quote (byte 34); string
-// literals keep escapes raw, so the quote byte is built at runtime.
-public string dquote() {
-    pointer buf = mem.alloc(1)
-    byte q = 34
-    fly.llvm.strPoke(buf, 0, q)
-    string s = ""
-    fly.llvm.strMake(buf, 1, s)
-    return s
+    bool result = diags.hasErrorOccurred()
+    delete ctx
+    delete modules
+    delete p
+    return result
 }

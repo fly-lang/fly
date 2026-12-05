@@ -1,0 +1,52 @@
+// A static initializer that fails makes the access that started it fail, like a
+// call (fly-lang/fly#256): a handle catches it, the fields initialized before
+// it keep their values and the next access runs it again. Unhandled, it reaches
+// main: `error <code>: <message>` and the exit code.
+namespace probe.heap
+
+import fly.os.io
+import fly.str
+
+public class Gate {
+
+    public static int tries = 0
+}
+
+public class Conf {
+
+    public static string name = Conf.load("name")
+    public static int port = Conf.read()
+    public static string tail = Conf.load("tail")
+
+    public static string load(const string what) {
+        io.printLn(str.concat("load ", what))
+        return what
+    }
+
+    public static int read() {
+        Gate.tries = Gate.tries + 1
+        if Gate.tries != 2 {
+            fail 7, str.concat("no port, try ", str.convert(Gate.tries))
+        }
+        return 8080
+    }
+}
+
+void main() {
+    handle {
+        io.printLn(Conf.tail)
+    }
+    if error {
+        io.printLn("first access failed")
+    }
+    io.printLn(str.convert(Conf.port))
+    io.printLn(Conf.tail)
+    Gate.tries = 2
+    io.printLn(str.convert(Later.v))
+    io.printLn("not reached")
+}
+
+public class Later {
+
+    public static int v = Conf.read()
+}

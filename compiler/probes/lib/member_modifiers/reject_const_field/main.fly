@@ -1,0 +1,9 @@
+namespace probe.prog
+
+import probe.shapes
+
+void main() {
+    shapes.Box b = new shapes.Box(8)
+    b.seal = 1
+    delete b
+}

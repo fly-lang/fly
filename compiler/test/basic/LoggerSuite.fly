@@ -13,20 +13,24 @@ suite LoggerSuite {
             lg.attrInt("id", 7)
             lg.attrBool("flag", true)
             assert.assertStr(lg.end(), "Node{name=foo, id=7, flag=true}", 1)
+            delete lg
         }
         case "single attr": {
             Logger lg = new Logger("T")
             lg.attrInt("n", 42)
             assert.assertStr(lg.end(), "T{n=42}", 2)
+            delete lg
         }
         case "empty record": {
             Logger lg = new Logger("X")
             assert.assertStr(lg.end(), "X{}", 3)
+            delete lg
         }
         case "bool false": {
             Logger lg = new Logger("B")
             lg.attrBool("ok", false)
             assert.assertStr(lg.end(), "B{ok=false}", 4)
+            delete lg
         }
     }
 }

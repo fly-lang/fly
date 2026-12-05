@@ -3,7 +3,8 @@ namespace fly.compiler.ast
 import fly.compiler.basic.*
 import fly.compiler.ast.*
 
-// ASTBuilderLoopInStmt — 1:1 port of fly/.../ASTBuilderLoopInStmt.cpp.
+// ASTBuilderLoopInStmt — builder for a for-in loop: Create() makes the ASTLoopInStmt
+// (item, list, body) and appends it to the parent block; setCycle() replaces the body.
 public class ASTBuilderLoopInStmt {
 
     ASTLoopInStmt loopStmt

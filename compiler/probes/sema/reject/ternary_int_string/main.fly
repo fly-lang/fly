@@ -1,0 +1,9 @@
+// The two branches of `?:` need a common type (fly-lang/fly#338): this one
+// compiled and read the string as a number.
+int pick(const bool b) {
+    return b ? 1 : "two"
+}
+
+void main() {
+    int x = pick(false)
+}

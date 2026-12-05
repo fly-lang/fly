@@ -1,0 +1,20 @@
+// An array releases its strings with its last reference (fly-lang/fly#324):
+// a literal copies the strings it is given, a sized array owns what is stored.
+int fill(const string s) {
+    string[] lit = {s, "abcdefghij", s + "k"}
+    string[3] sized
+    sized[0] = s + "k"
+    sized[1] = s
+    string[] other = lit
+    return 3
+}
+
+void main() {
+    string base = "abcdefghij"
+    int i = 0
+    long n = 0
+    while i < 1000000 {
+        n = n + fill(base)
+        i = i + 1
+    }
+}

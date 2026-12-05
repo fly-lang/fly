@@ -1,23 +1,26 @@
 namespace fly.lsp
 
 import fly.str
-import fly.mem
 import fly.json
 import fly.codec
 import fly.data.List
 import fly.compiler.sema.SymbolKind
 
 // ─────────────────────────────────────────────────────────────────────────────
-// LspProtocol — LSP type mapping. Port of tools/lsp/{include,lib}/LspProtocol.
+// LspProtocol — LSP type mapping: URI ↔ path conversion and the builders of
+// the JSON values the server sends.
 //
-// The reference builds llvm::json objects; here every builder returns a fly.json
-// node handle (an opaque pointer). Ownership follows fly.json's rule: `put`/`add`
+// Every builder returns a fly.json node handle (an opaque pointer). Ownership
+// follows fly.json's rule: `put`/`add`
 // take ownership of the child, and freeing the root frees the whole tree — so a
 // node is attached to exactly one parent and only roots are ever freed.
 //
 // Positions: LSP is 0-based, the compiler is 1-based. The subtraction happens
 // HERE and nowhere else, so a mixed-up caller cannot produce an off-by-one that
-// looks right in one place and wrong in another.
+// looks right in one place and wrong in another. And LSP counts a line's
+// characters in UTF-16 code units, the compiler in bytes: LspText converts both
+// ways with the line's text, so a column after an accented letter or an emoji
+// lands where the editor shows it.
 // ─────────────────────────────────────────────────────────────────────────────
 
 // LspDiag — one diagnostic, 1-BASED compiler coordinates. Kept as a class so the
@@ -41,13 +44,15 @@ public class LspDiag {
 }
 
 // uriToPath — "file:///c%3A/x/y.fly" → "c:/x/y.fly", "file:///home/u/y.fly" →
-// "/home/u/y.fly". The reference strips the scheme and nothing else; real
-// editors percent-encode the drive colon, so the decode is not optional here.
+// "/home/u/y.fly". Stripping the scheme is not enough: real editors
+// percent-encode the drive colon, so the decode is not optional.
+// A URI of another scheme (an `untitled:` buffer never saved) has no path: "".
 public string uriToPath(const string uri) {
     string s = uri
-    if str.startsWith(s, "file://") {
-        s = str.substring(s, 7, str.len(s))
+    if str.startsWith(s, "file://") == false {
+        return ""
     }
+    s = str.substring(s, 7, str.len(s))
     int de = 0
     string dec = codec.percentDecode(s, de)
     if de == 0 {
@@ -72,9 +77,13 @@ public string uriToPath(const string uri) {
     return s
 }
 
-// pathToUri — the inverse: a Windows drive path gains the extra slash.
+// pathToUri — the inverse: a Windows drive path gains the extra slash, and each
+// byte that may not stand in a URI path as it is (a space, `#`, `%`, `?`, a
+// byte of a non-ASCII letter) is percent-encoded, as the editor writes the URI of
+// the same file: a URI written otherwise names a document the editor does not
+// have open.
 public string pathToUri(const string path) {
-    string p = str.replace(path, "\\", "/")
+    string p = uriEscape(str.replace(path, "\\", "/"))
     bool drive = false
     if str.len(p) >= 2 {
         byte b1 = str.byteAt(p, 1)
@@ -89,6 +98,184 @@ public string pathToUri(const string path) {
     } else {
         return str.concat("file://", p)
     }
+}
+
+// uriEscape — `p` with every byte other than a letter, a digit, `-._~/:` written
+// as `%XX` (upper-case hex, RFC 3986).
+public string uriEscape(const string p) {
+    string hex = "0123456789ABCDEF"
+    string out = ""
+    int start = 0
+    int n = str.len(p)
+    int i = 0
+    while i < n {
+        byte b = str.byteAt(p, i)
+        int c = b
+        c = c & 255
+        bool keep = (c >= 48 && c <= 58) || (c >= 65 && c <= 90) || (c >= 97 && c <= 122)
+        if keep == false {
+            keep = c == 45 || c == 46 || c == 95 || c == 126 || c == 47
+        }
+        if keep == false {
+            out = str.concat(out, str.substring(p, start, i))
+            out = str.concat(out, str.concat("%", str.substring(hex, c / 16, c / 16 + 1)))
+            out = str.concat(out, str.substring(hex, c % 16, c % 16 + 1))
+            start = i + 1
+        }
+        i = i + 1
+    }
+    if start == 0 {
+        return p
+    }
+    return str.concat(out, str.substring(p, start, n))
+}
+
+// LspText — the text of one file, to convert its columns: the compiler's are
+// 1-based bytes, LSP's 0-based UTF-16 code units. A byte of UTF-8 counts as the
+// units of the character it starts: none for a continuation byte (10xxxxxx), two
+// for the first of four (a character outside the BMP: a surrogate pair), one for
+// any other. Lines past the end, and columns past a line's end, clamp to it.
+public class LspText {
+    string src
+    List<int> starts             // byte offset of each line's first byte
+
+    public LspText(const string src) {
+        this.src = src
+        this.starts = new List<int>()
+        this.starts.add(0)
+        int n = str.len(src)
+        int i = 0
+        while i < n {
+            byte b = str.byteAt(src, i)
+            int c = b
+            c = c & 255
+            if c == 10 {
+                this.starts.add(i + 1)
+            }
+            i = i + 1
+        }
+    }
+
+    public void free() {
+        delete this.starts
+    }
+
+    // lineStart — the byte offset of 1-based `line`, clamped to the text.
+    int lineStart(const int line1) {
+        int l = line1 - 1
+        if l < 0 {
+            l = 0
+        }
+        if l >= this.starts.size() {
+            l = (int)this.starts.size() - 1
+        }
+        return this.starts.get(l)
+    }
+
+    // lineEnd — the byte offset just after 1-based `line`'s last character (its
+    // `\n` and a `\r` before it not counted).
+    int lineEnd(const int line1) {
+        int l = line1 - 1
+        if l < 0 {
+            l = 0
+        }
+        int e = str.len(this.src)
+        if l + 1 < this.starts.size() {
+            e = this.starts.get(l + 1) - 1
+        }
+        if e > this.lineStart(line1) {
+            byte b = str.byteAt(this.src, e - 1)
+            int c = b
+            c = c & 255
+            if c == 13 {
+                e = e - 1
+            }
+        }
+        return e
+    }
+
+    // lineText — the text of 1-based `line1`, without its end of line.
+    public string lineText(const int line1) {
+        return str.substring(this.src, this.lineStart(line1), this.lineEnd(line1))
+    }
+
+    // unitsOf — the UTF-16 units the byte at `i` counts for.
+    int unitsOf(const int i) {
+        byte b = str.byteAt(this.src, i)
+        int c = b
+        c = c & 255
+        if c >= 128 && c < 192 {
+            return 0
+        }
+        if c >= 240 {
+            return 2
+        }
+        return 1
+    }
+
+    // utf16Of — the 0-based UTF-16 character of the 1-based byte column `col1`
+    // of `line1`.
+    public int utf16Of(const int line1, const int col1) {
+        int s = this.lineStart(line1)
+        int e = this.lineEnd(line1)
+        int stop = s + col1 - 1
+        if stop > e {
+            stop = e
+        }
+        int units = 0
+        int i = s
+        while i < stop {
+            units = units + this.unitsOf(i)
+            i = i + 1
+        }
+        if col1 - 1 > e - s {
+            // a column past the end (an end of range after the last character)
+            units = units + (col1 - 1 - (e - s))
+        }
+        return units
+    }
+
+    // byteColOf — the 1-based byte column of the 0-based UTF-16 character `ch0`
+    // of `line1`: the character that holds that unit, the line's end past it.
+    public int byteColOf(const int line1, const int ch0) {
+        int s = this.lineStart(line1)
+        int e = this.lineEnd(line1)
+        int units = 0
+        int i = s
+        while i < e {
+            int u = this.unitsOf(i)
+            if u > 0 && units + u > ch0 {
+                return i - s + 1
+            }
+            units = units + u
+            i = i + 1
+        }
+        return e - s + 1
+    }
+}
+
+// mkPositionIn — the LSP Position of a 1-based site of `text` (null: a text not
+// known, the byte column taken as it is).
+public pointer mkPositionIn(const LspText text, const int line1, const int col1) {
+    if text == null {
+        return mkPosition(line1, col1)
+    }
+    int l = line1 - 1
+    if l < 0 {
+        l = 0
+    }
+    pointer o = json.newObject()
+    json.put(o, "line", json.newInt(l))
+    json.put(o, "character", json.newInt(text.utf16Of(line1, col1)))
+    return o
+}
+
+// mkRangeIn — the range of `len` bytes at a 1-based site of `text`.
+public pointer mkRangeIn(const LspText text, const int line1, const int col1, const int len) {
+    pointer o = json.newObject()
+    json.put(o, "start", mkPositionIn(text, line1, col1))
+    json.put(o, "end", mkPositionIn(text, line1, col1 + len))
+    return o
 }
 
 // mkPosition — an LSP Position node from 1-based compiler coordinates.
@@ -117,22 +304,15 @@ public pointer mkRange(const int line1, const int col1) {
     return o
 }
 
-// mkDiagnostic — one LSP Diagnostic node.
-public pointer mkDiagnostic(const LspDiag d) {
+// mkDiagnostic — one LSP Diagnostic node, its columns converted with the text of
+// its file (null: taken as they are).
+public pointer mkDiagnostic(const LspDiag d, const LspText text) {
     pointer o = json.newObject()
-    json.put(o, "range", mkRange(d.line, d.col))
+    json.put(o, "range", mkRangeIn(text, d.line, d.col, 1))
     json.put(o, "severity", json.newInt(d.severity))
     json.put(o, "source", json.newString("fly"))
     json.put(o, "message", json.newString(d.message))
     return o
-}
-
-// lfStr — a one-byte "\n" string; literals keep escapes raw in this dialect.
-public string lfStr() {
-    pointer p = mem.alloc(1)
-    mem.writeByte(p, 0, 10)
-    string s = str.fromBytes(p, 1)
-    return s
 }
 
 // isInternalName — a name the compiler made up, never one the user typed: the
@@ -143,7 +323,9 @@ public bool isInternalName(const string n) {
     return str.startsWith(n, "__")
 }
 
-// completionKindOf — SymbolKind → LSP CompletionItemKind.
+// completionKindOf — SymbolKind → LSP CompletionItemKind (3 Function, 5 Field,
+// 6 Variable, 7 Class, 9 Module, 13 Enum, 14 Keyword, 20 EnumMember,
+// 25 TypeParameter, 1 Text for the rest).
 public int completionKindOf(const SymbolKind k) {
     if k == SymbolKind.FUNCTION {
         return 3
@@ -154,11 +336,23 @@ public int completionKindOf(const SymbolKind k) {
     if k == SymbolKind.LOCAL_VAR || k == SymbolKind.PARAM || k == SymbolKind.VAR {
         return 6
     }
-    if k == SymbolKind.ATTRIBUTE || k == SymbolKind.ENUM_ENTRY {
+    if k == SymbolKind.ATTRIBUTE {
         return 5
+    }
+    if k == SymbolKind.ENUM_ENTRY {
+        return 20
+    }
+    if k == SymbolKind.ENUM {
+        return 13
     }
     if k == SymbolKind.NAMESPACE {
         return 9
+    }
+    if k == SymbolKind.TYPE {
+        return 25
+    }
+    if k == SymbolKind.BUILTIN_TYPE {
+        return 14
     }
     return 1
 }
@@ -349,11 +543,12 @@ public class LspLink {
     }
 }
 
-// mkDocumentLink — `{"range":…,"target":"file:///…"}`.
-public pointer mkDocumentLink(const LspLink l) {
+// mkDocumentLink — `{"range":…,"target":"file:///…"}`, the columns converted with
+// the text of the file the link is in (null: taken as they are).
+public pointer mkDocumentLink(const LspLink l, const LspText text) {
     pointer range = json.newObject()
-    json.put(range, "start", mkPosition(l.line, l.colStart))
-    json.put(range, "end", mkPosition(l.line, l.colEnd))
+    json.put(range, "start", mkPositionIn(text, l.line, l.colStart))
+    json.put(range, "end", mkPositionIn(text, l.line, l.colEnd))
     pointer o = json.newObject()
     json.put(o, "range", range)
     json.put(o, "target", json.newString(pathToUri(l.target)))

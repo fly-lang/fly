@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # -----------------------------------------------------------------------------
 # test_dbg.sh - smoke-test the bundled debugger (lldb, shipped under its
-# original LLVM name next to fly by link_fly.sh when FLY_BUNDLE_LLVM=1).
+# original LLVM name next to fly when FLY_BUNDLE_LLVM=1: the llvm-*-bin copy target).
 # Mirror of ci/windows/test_dbg.ps1.
 #
 # Three checks, cheap and deterministic (no Python — the bundled lldb is built
@@ -20,9 +20,9 @@
 #   * bundle build (lldb next to fly) - the SHIPPED layout. With
 #     FLY_BUNDLE_LLVM=1 a missing lldb is a FAILURE: the artifact would be
 #     incomplete. This is what CI runs.
-#   * plain dev build - the debugger stage0 provisions into build/llvm/bin
-#     (RUNPATH $ORIGIN/../lib finds liblldb in build/llvm/lib), the very files
-#     link_fly.sh would bundle. This used to SKIP, which meant a dev build never
+#   * plain dev build - the debugger stage0 provisions into .fly/bootstrap/llvm/bin
+#     (RUNPATH $ORIGIN/../lib finds liblldb in .fly/bootstrap/llvm/lib), the very files
+#     the bundle copies. This used to SKIP, which meant a dev build never
 #     exercised the DWARF round-trip at all. Only the
 #     shipped LAYOUT is left untested here, and only CI can test it.
 # Skips (exit 0) only when neither exists (stage0 was never run).
@@ -33,15 +33,15 @@ cd "$(dirname "$0")/../.."
 STAGE="${STAGE:-2}"
 # BIN is the directory holding the debugger under test - lldb AND lldb-dap
 # (check 3) - so the two always come from the same layout.
-BIN="build/stage$STAGE/bin"
+BIN=".fly/bootstrap/stage$STAGE/bin"
 DBG="$BIN/lldb"
-FLY="build/stage$STAGE/bin/fly"
+FLY=".fly/bootstrap/stage$STAGE/bin/fly"
 
 if [ ! -x "$DBG" ]; then
     if [ "${FLY_BUNDLE_LLVM:-0}" = "1" ]; then
         echo "error: $DBG missing but FLY_BUNDLE_LLVM=1 - the bundle is incomplete."; exit 1
     fi
-    LLVM_BIN="build/llvm/bin"
+    LLVM_BIN=".fly/bootstrap/llvm/bin"
     if [ ! -x "$LLVM_BIN/lldb" ]; then
         echo "test_dbg: skipped (no lldb next to fly nor in $LLVM_BIN - run ci/linux/stage0.sh)"; exit 0
     fi
@@ -51,7 +51,7 @@ if [ ! -x "$DBG" ]; then
 fi
 [ -x "$FLY" ] || { echo "error: '$FLY' not found - build stage $STAGE first."; exit 1; }
 
-OUT="build/test/dbg"
+OUT=".fly/bootstrap/test/dbg"
 mkdir -p "$OUT"
 
 # -- 1. version ----------------------------------------------------------------

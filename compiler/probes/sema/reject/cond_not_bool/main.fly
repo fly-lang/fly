@@ -1,0 +1,6 @@
+void main() {
+    string a = "x"
+    if a {
+        a = "y"
+    }
+}

@@ -16,6 +16,7 @@ suite InputFileSuite {
             assert.assertStr(mb.getBufferName(), "a.fly", 1)
             assert.assertStr(mb.getBuffer(), "int main(){return 0}", 2)
             assert.assertFalse(mb.isEmpty(), 3)
+            delete mb
         }
     }
 
@@ -33,6 +34,7 @@ suite InputFileSuite {
             assert.assertTrue(inf.isBuffer(), 17)
             MemoryBuffer b = inf.getBuffer()
             assert.assertStr(b.getBuffer(), "void main() {}", 18)
+            delete inf
         }
     }
 
@@ -48,6 +50,10 @@ suite InputFileSuite {
             assert.assertTrue(ci.getSourceManager() != null, 21)
             FrontendOptions got = ci.getFrontendOptions()
             assert.assertStr(got.getOutputFile(), "out", 22)
+            delete ci
+            delete to
+            delete cgo
+            delete fo
         }
     }
 }

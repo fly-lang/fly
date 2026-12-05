@@ -8,9 +8,11 @@ import fly.compiler.sema.SemaClassType
 import fly.compiler.sema.SemaComment
 import fly.compiler.sema.SemaExpr
 import fly.compiler.sema.SemaVisibilityKind
+import fly.compiler.sema.SemaConstValue
 import fly.compiler.ast.ASTAttribute
 
-// SemaClassAttribute — a resolved class member variable. 1:1 with C++.
+// SemaClassAttribute — a resolved class member variable: its owning class,
+// visibility, static flag, the class it is inherited from and its initializer.
 public class SemaClassAttribute : SemaVar {
 
     SemaClassType classType
@@ -19,12 +21,19 @@ public class SemaClassAttribute : SemaVar {
     SemaClassType inherited
     SemaComment comment
     SemaExpr initExpr
+    SemaConstValue constInit
+    bool headerInit
+    bool initPending
 
     public SemaClassAttribute(const ASTAttribute attrAst, const SemaClassType classType, const SemaType type) {
         super(attrAst, SemaKind.ATTRIBUTE, type)
         this.classType = classType
         this.visibility = SemaVisibilityKind.DEFAULT
         this.staticFlag = false
+        this.initExpr = null
+        this.constInit = null
+        this.headerInit = false
+        this.initPending = false
     }
 
     public SemaClassType getClass() {
@@ -47,6 +56,7 @@ public class SemaClassAttribute : SemaVar {
     }
     public void setStatic(const bool staticFlag) {
         this.staticFlag = staticFlag
+        this.setStaticStorage(staticFlag)
     }
     public SemaClassType getInherited() {
         return this.inherited
@@ -60,6 +70,47 @@ public class SemaClassAttribute : SemaVar {
     public void setInitExpr(const SemaExpr initExpr) {
         this.initExpr = initExpr
     }
+
+    // getConstInit — a STATIC field's folded initializer (SemaConstFold): the
+    // initial value of its global. Null without an initializer.
+    public SemaConstValue getConstInit() {
+        return this.constInit
+    }
+    public void setConstInit(const SemaConstValue constInit) {
+        this.constInit = constInit
+    }
+
+    // isHeaderInit — a field of a HEADER type whose declaration has an
+    // initializer: the archive's fieldinit routine sets it (HeaderGen).
+    public bool isHeaderInit() {
+        return this.headerInit
+    }
+    public void setHeaderInit(const bool headerInit) {
+        this.headerInit = headerInit
+    }
+
+    // isInitPending: the initializer is still to be resolved: it waits until
+    // every class has its members (Resolver.Resolve), or for the first
+    // expression that names the field.
+    public bool isInitPending() {
+        return this.initPending
+    }
+    public void setInitPending(const bool initPending) {
+        this.initPending = initPending
+    }
+
+    // isLazyStatic: a STATIC field whose initializer runs on first use
+    // (fly-lang/fly#256): not a constant, or marked so by a library header.
+    public bool isLazyStatic() {
+        if this.staticFlag == false {
+            return false
+        }
+        if this.headerInit {
+            return true
+        }
+        return this.initExpr != null && this.constInit == null
+    }
+
     public void accept(const SemaVisitor v) {
         v.visit(this)
     }

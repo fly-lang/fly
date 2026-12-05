@@ -1,0 +1,13 @@
+namespace two.b
+
+public T pick<T>(T v) {
+    return v * 20
+}
+
+public T twice<T>(T v) {
+    return scale(v) + scale(v)
+}
+
+public T scale<T>(T v) {
+    return v * 20
+}

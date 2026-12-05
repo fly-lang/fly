@@ -1,0 +1,1 @@
+a signed 'int' and an unsigned 'uint' cannot be mixed in arithmetic

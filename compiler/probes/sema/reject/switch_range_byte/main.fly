@@ -1,0 +1,16 @@
+// Up to 0.15.2 the label 300 was cut to a byte (44) and a byte 44 took it.
+int pick(const byte b) {
+    int r = 0
+    switch b {
+        case 300:
+            r = 1
+        default:
+            r = 9
+    }
+    return r
+}
+
+void main() {
+    byte b = 44
+    int r = pick(b)
+}

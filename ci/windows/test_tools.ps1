@@ -10,34 +10,39 @@
 # Optional SELECTOR (first argument, or $env:FLY_TEST_SUITE): a suite name.
 # Empty = every tool suite.
 #
-# Each suite is built AND run in one shot by `--suite=<Name>`; fly's exit code
-# is the suite's. The LSP suites reach the compiler through the analyzer, so
-# they get --src-dir compiler/lib and need LLVM-C.dll on PATH; the registry
-# suite is std-only.
+# Each suite is built AND run in one shot by `--suite=<Name>`, from its tool's
+# own directory (a package with its Manifest.fly, fly-lang/fly#296); fly's exit
+# code is the suite's. The LSP suites reach the compiler through the analyzer:
+# they link the stage's compiler library (lib/compiler, the root Manifest's
+# `compiler` target) as fly-lsp does, name LLVM for it, and need LLVM-C.dll on
+# PATH; the registry suite is std-only.
 # -----------------------------------------------------------------------------
 $ErrorActionPreference = 'Stop'
 $PSNativeCommandUseErrorActionPreference = $false
 Set-Location (Resolve-Path (Join-Path $PSScriptRoot '..\..'))
-# the package module (build\gen\package.fly) the compiler sources need, from Manifest.fly
-& "$PSScriptRoot\gen_package.ps1" | Out-Null
 
 $SEL = if ($args.Count -gt 0 -and $args[0]) { $args[0] } elseif ($env:FLY_TEST_SUITE) { $env:FLY_TEST_SUITE } else { '' }
 
 $STAGE = if ($env:STAGE) { $env:STAGE } else { '2' }
-$FLY = if ($env:FLY) { $env:FLY } else { "build/stage$STAGE/bin/fly.exe" }
+$FLY = if ($env:FLY) { $env:FLY } else { ".fly/bootstrap/stage$STAGE/bin/fly.exe" }
 if (-not (Test-Path $FLY -PathType Leaf)) { Write-Host "error: compiler '$FLY' not found."; exit 1 }
 $FLY = (Resolve-Path $FLY).Path
+# The compiler's front end as a library, built by the stage (build_stage2).
+$CLIB = ".fly/bootstrap/stage$STAGE/lib/compiler"
+if (-not (Test-Path "$CLIB/fly_compiler_lib.lib" -PathType Leaf)) {
+    Write-Host "error: $CLIB\fly_compiler_lib.lib missing - run ci\windows\stage$STAGE.ps1 first."; exit 1
+}
 
-# The analyzer's import closure reaches CodeGen, so the suite executables import
+# The compiler library reaches CodeGen, so the suite executables import
 # LLVM-C.dll; they run from $OUT, not next to it.
-$llvmBin = Join-Path (Get-Location) 'build\llvm\bin'
+$llvmBin = Join-Path (Get-Location) '.fly\bootstrap\llvm\bin'
 if (Test-Path (Join-Path $llvmBin 'LLVM-C.dll')) { $env:PATH = "$llvmBin;$env:PATH" }
 
-$OUT = 'build/test'
+$OUT = '.fly/bootstrap/test'
 $STD = 'std/lib'
 New-Item -ItemType Directory -Force $OUT | Out-Null
 
-# name, tool root, needs the compiler sources
+# name, tool root, links the compiler library
 $SUITES = @(
     @{ Name = 'LspProtocolSuite';    Root = 'tools/lsp';      Compiler = $true  },
     @{ Name = 'LspTransportSuite';   Root = 'tools/lsp';      Compiler = $true  },
@@ -51,7 +56,7 @@ foreach ($s in $SUITES) {
     if ($SEL -and $s.Name -ne $SEL) { continue }
     $log = "$OUT/tools_$($s.Name).log"
     if ($s.Compiler) {
-        & $FLY --suite=$($s.Name) --src-dir $($s.Root) --src-dir compiler/lib --src-dir build/gen `
+        & $FLY --suite=$($s.Name) --src-dir $($s.Root) -L $CLIB --link-lib LLVM-20 `
                -o "test_$($s.Name)" --out-dir $OUT -L $STD *> $log
     } else {
         & $FLY --suite=$($s.Name) --src-dir $($s.Root) `

@@ -61,6 +61,9 @@ suite SemaContextSuite {
             assert.assertTrue(body != null, 10)
             List<SemaStmt> content = body.getContent()
             assert.assertEqI((int)content.size(), 3, 11)
+            delete ctx
+            delete modules
+            delete p
         }
     }
 
@@ -91,6 +94,9 @@ suite SemaContextSuite {
 
             SemaStmt s = content.get(0)
             assert.assertTrue(s.getKind() == SemaKind.STMT_DECL, 22)
+            delete ctx
+            delete modules
+            delete p
         }
     }
 
@@ -122,6 +128,9 @@ suite SemaContextSuite {
             assert.assertTrue(s1.getKind() == SemaKind.STMT_IF, 33)
             SemaStmt s2 = content.get(2)
             assert.assertTrue(s2.getKind() == SemaKind.STMT_LOOP, 34)
+            delete ctx
+            delete modules
+            delete p
         }
     }
 
@@ -153,6 +162,9 @@ suite SemaContextSuite {
 
             SemaClassMethod dc = cls.getDefaultConstructor()
             assert.assertTrue(dc != null, 45)
+            delete ctx
+            delete modules
+            delete p
         }
     }
 
@@ -186,6 +198,9 @@ suite SemaContextSuite {
             // `return 5` lowers to the slot assignment plus the return
             List<SemaStmt> content = body.getContent()
             assert.assertEqI((int)content.size(), 2, 55)
+            delete ctx
+            delete modules
+            delete p
         }
     }
 
@@ -219,6 +234,9 @@ suite SemaContextSuite {
             assert.assertTrue(bwho != null, 65)
             SemaClassMethod ov = bwho.getOverridden()
             assert.assertTrue(ov != null, 66)
+            delete ctx
+            delete modules
+            delete p
         }
     }
 
@@ -243,6 +261,9 @@ suite SemaContextSuite {
             assert.assertTrue(esym != null, 71)
             SemaNode eref = esym.getRef()
             assert.assertTrue(eref.getKind() == SemaKind.TYPE_ENUM, 72)
+            delete ctx
+            delete modules
+            delete p
         }
     }
 
@@ -250,7 +271,8 @@ suite SemaContextSuite {
     // on the caller (out-param return convention).
     void resolveFunctionCallTest() {
         case "function call resolves + synthesizes out-var": {
-            Parser p = new Parser("int dbl(const int n) { return n + n }  int use() { int r = dbl(3)  return r }")
+            Parser p = new Parser(
+                    "int dbl(const int n) { return n + n }  int use() { int r = dbl(3)  return r }")
             ASTModule m = p.parseModule("t")
             assert.assertTrue(p.isSuccess(), 80)
 
@@ -267,6 +289,9 @@ suite SemaContextSuite {
             assert.assertStr(use.getName(), "use", 81)
             List<SemaLocalVar> locals = use.getLocalVars()
             assert.assertEqI((int)locals.size(), 1, 82)
+            delete ctx
+            delete modules
+            delete p
         }
     }
 
@@ -310,6 +335,9 @@ suite SemaContextSuite {
             assert.assertTrue(gb != null, 94)
             List<SemaStmt> gc = gb.getContent()
             assert.assertEqI((int)gc.size(), 2, 95)
+            delete ctx
+            delete modules
+            delete p
         }
     }
 }

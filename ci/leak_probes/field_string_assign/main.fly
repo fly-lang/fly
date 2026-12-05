@@ -1,0 +1,21 @@
+// An assignment to a string field releases the value it replaces
+// (fly-lang/fly#324), from inside a method (a bare field) and from outside.
+class Box {
+    string name
+
+    void rename(const string n) {
+        name = n
+    }
+}
+
+void main() {
+    string base = "abcdefghij"
+    Box b = new Box()
+    int i = 0
+    while i < 2000000 {
+        b.name = base + "k"
+        b.rename(base)
+        i = i + 1
+    }
+    delete b
+}

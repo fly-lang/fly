@@ -2,8 +2,7 @@ import fly.assert
 
 // ─────────────────────────────────────────────────────────────────────────────
 // ExecStructSuite — EXECUTED struct-by-value semantics (bug-hunt Phase 1).
-// The self-host implements the documented VALUE model (assignment copies);
-// the pinned STAGE=0 seed still aliases (B028, fixed on the reference HEAD).
+// The compiler implements the documented VALUE model (assignment copies; B028).
 // Struct VALUE LITERALS (`{x = 1, y = 2}`) are implemented since the B029 fix
 // (expected-type driven: the literal needs a struct-typed declaration target).
 //

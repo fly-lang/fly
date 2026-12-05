@@ -1,0 +1,5 @@
+// A string literal left open swallows the rest of the file: the error is the
+// literal, where it starts, not the block the swallowed '}' leaves open.
+void main() {
+    string s = "abc
+}

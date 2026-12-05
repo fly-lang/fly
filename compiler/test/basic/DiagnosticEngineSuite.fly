@@ -9,31 +9,40 @@ suite DiagnosticEngineSuite {
 
     void idsTest() {
         case "description + level + class": {
+            Pool casePool = openPool()
             assert.assertStr(getDescription(DiagID.err_parser_multiple_namespace),
                 "a file can contain only one 'namespace' declaration", 1)
             assert.assertTrue(getDefaultLevel(DiagID.err_parser_syntax_error) == DiagLevel.Error, 2)
             assert.assertTrue(getDiagClass(DiagID.err_parser_invalid_id) == DiagClass.CLASS_ERROR, 3)
             assert.assertStr(levelName(DiagLevel.Error), "error", 4)
             assert.assertStr(levelName(DiagLevel.Warning), "warning", 5)
+            delete casePool
         }
     }
 
     void formatTest() {
         case "%0 substitution": {
+            Pool casePool = openPool()
             List<string> args = new List<string>()
             args.add("class")
             string m = formatMessage(getDescription(DiagID.err_parser_invalid_id), args)
             assert.assertStr(m, "'class' is a reserved keyword and cannot be used as an identifier", 10)
+            delete args
+            delete casePool
         }
         case "no-placeholder description passes through": {
+            Pool casePool = openPool()
             List<string> args = new List<string>()
             string m = formatMessage("plain message", args)
             assert.assertStr(m, "plain message", 11)
+            delete args
+            delete casePool
         }
     }
 
     void engineTest() {
         case "report error increments count + renders line:col": {
+            Pool casePool = openPool()
             DiagnosticOptions opts = new DiagnosticOptions()
             StoringDiagnosticConsumer sink = new StoringDiagnosticConsumer()
             SourceManager sm = newSourceManager("t", "func bad here")
@@ -51,11 +60,17 @@ suite DiagnosticEngineSuite {
             string msg = sink.getMessage(0)
             // "1:6: error: unexpected 'bad' at top level; ..."
             assert.assertTrue(str.startsWith(msg, "1:6: error: unexpected 'bad' at top level"), 25)
+            delete db
+            delete eng
+            delete sink
+            delete opts
+            delete casePool
         }
     }
 
     void optionsTest() {
         case "ignoreWarnings suppresses; counts unaffected": {
+            Pool casePool = openPool()
             DiagnosticOptions opts = new DiagnosticOptions()
             opts.setIgnoreWarnings(true)
             StoringDiagnosticConsumer sink = new StoringDiagnosticConsumer()
@@ -66,11 +81,17 @@ suite DiagnosticEngineSuite {
             db.emit()
             assert.assertEqI(eng.getNumErrors(), 1, 30)
             assert.assertEqI(sink.count(), 1, 31)
+            delete db
+            delete eng
+            delete sink
+            delete opts
+            delete casePool
         }
     }
 
     void partialTest() {
         case "PartialDiagnostic replays through engine": {
+            Pool casePool = openPool()
             DiagnosticOptions opts = new DiagnosticOptions()
             StoringDiagnosticConsumer sink = new StoringDiagnosticConsumer()
             SourceManager sm = newSourceManager("t", "abc")
@@ -80,11 +101,17 @@ suite DiagnosticEngineSuite {
             pd.emitWith(eng)
             assert.assertEqI(eng.getNumErrors(), 1, 40)
             assert.assertTrue(str.contains(sink.getMessage(0), "'int' is a reserved keyword"), 41)
+            delete pd
+            delete eng
+            delete sink
+            delete opts
+            delete casePool
         }
     }
 
     void fixItTest() {
         case "fix-it hints construct": {
+            Pool casePool = openPool()
             SourceLocation loc = slGetFileLoc(5)
             FixItHint ins = fixItInsert(loc, ";")
             assert.assertStr(ins.getInsertText(), ";", 50)
@@ -93,6 +120,13 @@ suite DiagnosticEngineSuite {
             assert.assertStr(rep.getInsertText(), "out", 51)
             FixItHint rem = fixItRemove(r)
             assert.assertStr(rem.getInsertText(), "", 52)
+            delete rem
+            delete rep
+            delete r
+            SourceRange ir = ins.getRange()     // fixItInsert made it; a hint does not own its range
+            delete ir
+            delete ins
+            delete casePool
         }
     }
 }

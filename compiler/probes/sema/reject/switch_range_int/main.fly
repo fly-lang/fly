@@ -1,0 +1,16 @@
+// A label outside the type of the switch value can never match it. Up to
+// 0.15.2 it was cut to the type and matched: an int 3 took this case.
+int pick(const int x) {
+    int r = 0
+    switch x {
+        case 4294967299:
+            r = 1
+        default:
+            r = 9
+    }
+    return r
+}
+
+void main() {
+    int r = pick(3)
+}

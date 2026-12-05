@@ -1,0 +1,36 @@
+// Array literals traversed with for-in: the loop variable is bound to each
+// element, a cast may stand inside a literal, and a literal may nest (an
+// int[][] whose rows are read with for-in and with a chained subscript)
+// (fly-lang/fly#201).
+int sumOf(const int[] xs) {
+    int sum = 0
+    for x in xs {
+        sum = sum + x
+    }
+    return sum
+}
+
+void main() {
+    int[] xs = {10, 20, 30}
+    if sumOf(xs) != 60 {
+        fail 1, "for-in binding"
+    }
+    byte[] bs = {(byte)200, (byte)100}
+    int bsum = 0
+    for b in bs {
+        bsum = bsum + ((int)b & 255)
+    }
+    if bsum != 300 {
+        fail 2, "cast in an array literal"
+    }
+    int[][] grid = {{1, 2}, {3, 4}}
+    int gsum = 0
+    for row in grid {
+        for v in row {
+            gsum = gsum + v
+        }
+    }
+    if gsum != 10 || grid[1][0] != 3 {
+        fail 3, "nested array literal"
+    }
+}

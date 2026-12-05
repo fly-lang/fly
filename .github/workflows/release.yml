@@ -41,9 +41,9 @@ jobs:
         id: version
         shell: bash
         run: |
-          # The root Manifest.fly is the single source of the version (0.15.2):
-          # the same pattern ci/linux/gen_package.sh reads it with.
-          VERSION=$(bash ci/linux/gen_package.sh)
+          # The root Manifest.fly is the single source of the version (0.16.0):
+          # its `string version = "x.y.z"` line, the pattern test_fly_build reads too.
+          VERSION=$(sed -n 's/^[[:space:]]*string[[:space:]]\{1,\}version[[:space:]]*=[[:space:]]*"\([0-9]*\.[0-9]*\.[0-9]*\)".*/\1/p' Manifest.fly | head -1)
           [ -n "$VERSION" ] || { echo "ERROR: no version input and Manifest.fly has no 'string version = \"x.y.z\"' line"; exit 1; }
           echo "version=$VERSION" >> $GITHUB_OUTPUT
           echo "Resolved version: $VERSION"
@@ -59,37 +59,37 @@ jobs:
         uses: actions/download-artifact@v4
         with:
           name: linux-artifact-${{ steps.artifact.outputs.suffix }}
-          path: build/linux
+          path: .fly/bootstrap/linux
 
       - name: Download Windows artifact
         uses: actions/download-artifact@v4
         with:
           name: windows-artifact-${{ steps.artifact.outputs.suffix }}
-          path: build/windows
+          path: .fly/bootstrap/windows
 
       - name: Download macOS artifact
         uses: actions/download-artifact@v4
         with:
           name: macos-artifact-${{ steps.artifact.outputs.suffix }}
-          path: build/macos
+          path: .fly/bootstrap/macos
 
       - name: Package Linux
         run: |
-          cd build/linux
+          cd .fly/bootstrap/linux
           # download-artifact@v4 drops the Unix executable bit; restore it.
           chmod +x bin/*
           tar -czvf "$GITHUB_WORKSPACE/fly-${{ steps.version.outputs.version }}-${{ env.LINUX_FILE }}" *
 
       - name: Package macOS
         run: |
-          cd build/macos
+          cd .fly/bootstrap/macos
           # download-artifact@v4 drops the Unix executable bit; restore it.
           chmod +x bin/*
           tar -czvf "$GITHUB_WORKSPACE/fly-${{ steps.version.outputs.version }}-${{ env.MACOS_FILE }}" *
 
       - name: Package Windows
         run: |
-          cd build/windows
+          cd .fly/bootstrap/windows
           zip -r "$GITHUB_WORKSPACE/fly-${{ steps.version.outputs.version }}-${{ env.WIN_FILE }}" *
 
       - name: Verify artifacts

@@ -13,16 +13,45 @@ suite ParserClassSuite {
             assert.assertTrue(p.isSuccess(), 1)
             List<ASTNode> nodes = m.getNodes()
             assert.assertEqI((int)nodes.size(), 1, 2)
+            delete p
         }
         case "class with base + ctor": {
             Parser p = new Parser("public class Box : Base { int n  public Box(const int v) { this.n = v }  public int get() { return this.n } }")
             ASTModule m = p.parseModule("t")
             assert.assertTrue(p.isSuccess(), 3)
+            delete p
         }
         case "multiple bases": {
             Parser p = new Parser("class C : A, B { int x }")
             ASTModule m = p.parseModule("t")
             assert.assertTrue(p.isSuccess(), 4)
+            delete p
+        }
+    }
+
+    // A method with several return types, like a function (fly-lang/fly#349).
+    void multiReturnTest() {
+        case "method with two return types": {
+            Parser p = new Parser("class C { public int, string pair(const int v) { return v, \"x\" } }")
+            ASTModule m = p.parseModule("t")
+            assert.assertTrue(p.isSuccess(), 5)
+            ASTClass c = m.getNodes().get(0).asClass()
+            ASTFunction f = c.getNodes().get(0).asFunction()
+            assert.assertTrue(f.getReturnType() == null, 6)
+            assert.assertEqI((int)f.getReturnTypes().size(), 2, 7)
+            delete p
+        }
+        case "interface method with two return types": {
+            Parser p = new Parser("interface P { int, int split(const int v) }")
+            ASTModule m = p.parseModule("t")
+            assert.assertTrue(p.isSuccess(), 8)
+            delete p
+        }
+        case "attribute with two types is an error": {
+            Parser p = new Parser("class C { int, int x }")
+            ASTModule m = p.parseModule("t")
+            assert.assertFalse(p.isSuccess(), 9)
+            delete p
         }
     }
 }

@@ -1,0 +1,6 @@
+int rest(const int x) {
+    return x % 0
+}
+void main() {
+    int r = rest(7)
+}

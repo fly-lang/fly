@@ -6,8 +6,8 @@ import fly.compiler.sema.SemaExpr
 import fly.compiler.sema.SemaType
 import fly.compiler.ast.ASTBinary
 
-// SemaBinary — resolved binary operation. 1:1 with C++ SemaBinary; the result
-// type (C++ SelectType / numeric promotion) is computed by the resolver and
+// SemaBinary — resolved binary operation: the AST node and the two resolved
+// operands. The result type (numeric promotion) is computed by the resolver and
 // passed in, rather than in the constructor.
 public class SemaBinary : SemaExpr {
 

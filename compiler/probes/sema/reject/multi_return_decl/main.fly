@@ -1,0 +1,9 @@
+// A multi-assignment never declares: `int q, int m = f()` is not Fly. The
+// receivers are declared first, then `q, m = f()` (fly-lang/fly#201).
+int, int divmod(const int a, const int b) {
+    return a / b, a % b
+}
+
+void main() {
+    int q, int m = divmod(17, 5)
+}

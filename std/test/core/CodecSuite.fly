@@ -11,7 +11,7 @@ int byteAt(const string s, const int i) {
 }
 
 // bytesOf — a string from explicit byte values, for inputs a literal cannot hold.
-string bytesOf(const int a, const int b, const int c) {
+private string bytesOf(const int a, const int b, const int c) {
     string res
     pointer p = mem.alloc(3)
     mem.writeByte(p, 0, (byte)a)
@@ -121,6 +121,28 @@ suite CodecSuite {
             int e = 0
             assert.assertEmpty(codec.base64Decode("Zh", e), 222)
             assert.assertEqI(e, 3, 223)
+        }
+        case "padding that does not complete a group of 4 is error 3": {
+            // fly-lang/fly#344: these used to decode with errOut 0.
+            string[] bad = {"Zg=", "Zg====", "====", "=", "Zm9=v", "Zm9vZ===", "Zm9v===="}
+            int k = 0
+            for s in bad {
+                int e = 0
+                string got = codec.base64Decode(s, e)
+                assert.assertEmpty(got, 224 + k * 2)
+                if str.equals(s, "Zm9=v") {
+                    assert.assertEqI(e, 1, 225 + k * 2)       // a '=' in the middle
+                } else {
+                    assert.assertEqI(e, 3, 225 + k * 2)
+                }
+                k = k + 1
+            }
+            int e1 = 0
+            assert.assertStr(codec.base64Decode("Zm8=", e1), "fo", 240)
+            assert.assertEqI(e1, 0, 241)
+            int e2 = 0
+            assert.assertStr(codec.base64Decode("Zm9vYg==", e2), "foob", 242)
+            assert.assertEqI(e2, 0, 243)
         }
     }
 

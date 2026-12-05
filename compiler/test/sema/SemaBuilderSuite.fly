@@ -12,6 +12,7 @@ suite SemaBuilderSuite {
 
     void modifiersTest() {
         case "modifier folding": {
+            Pool casePool = openPool()
             SourceLocation loc = slGetFileLoc(0)
             List<ASTModifier> mods = new List<ASTModifier>()
             mods.add(ASTBuilder.CreateModifier(loc, ASTModifierKind.MOD_PUBLIC))
@@ -20,11 +21,14 @@ suite SemaBuilderSuite {
             assert.assertTrue(m.getVisibility() == SemaVisibilityKind.PUBLIC, 1)
             assert.assertTrue(m.isStatic(), 2)
             assert.assertTrue(m.isConstant() == false, 3)
+            delete mods
+            delete casePool
         }
     }
 
     void valueFactoryTest() {
         case "bool / int / float number values": {
+            Pool casePool = openPool()
             SourceLocation loc = slGetFileLoc(0)
             ASTBoolValue ab = new ASTBoolValue(loc, true)
             SemaBoolValue sb = SemaBuilder.CreateBoolValue(ab)
@@ -40,11 +44,13 @@ suite SemaBuilderSuite {
             SemaValue fv = SemaBuilder.CreateNumberValue(af)
             SemaType ft = fv.getType()
             assert.assertTrue(ft.isFloat(), 13)
+            delete casePool
         }
     }
 
     void classFactoryTest() {
         case "CreateClass + CreateClassMethod self-register": {
+            Pool casePool = openPool()
             SourceLocation loc = slGetFileLoc(0)
             ASTModule am = new ASTModule(loc, "t.fly")
             SymbolTable st = new SymbolTable(null)
@@ -62,18 +68,23 @@ suite SemaBuilderSuite {
 
             // a constructor method (name == class name)
             List<ASTParam> params = new List<ASTParam>()
-            ASTMethod actor = new ASTMethod(loc, mods, "Foo", params)
+            List<ASTModifier> mods2 = new List<ASTModifier>()     // a node owns the list it is given
+            ASTMethod actor = new ASTMethod(loc, mods2, "Foo", params)
             SemaClassMethod ctor = SemaBuilder.CreateClassMethod(foo, actor, st)
             assert.assertTrue(ctor.isConstructor(), 23)
 
-            ASTMethod arun = new ASTMethod(loc, mods, "run", params)
+            List<ASTModifier> mods3 = new List<ASTModifier>()     // a node owns the list it is given
+            List<ASTParam> params2 = new List<ASTParam>()     // a node owns the list it is given
+            ASTMethod arun = new ASTMethod(loc, mods3, "run", params2)
             SemaClassMethod run = SemaBuilder.CreateClassMethod(foo, arun, st)
             assert.assertTrue(run.isConstructor() == false, 24)
+            delete casePool
         }
     }
 
     void functionFactoryTest() {
         case "CreateFunction registers in module": {
+            Pool casePool = openPool()
             SourceLocation loc = slGetFileLoc(0)
             ASTModule am = new ASTModule(loc, "t.fly")
             SymbolTable st = new SymbolTable(null)
@@ -87,6 +98,7 @@ suite SemaBuilderSuite {
             assert.assertTrue(fn.getVisibility() == SemaVisibilityKind.PUBLIC, 31)
             List<SemaNode> ns = sm.getNodes()
             assert.assertEqI((int)ns.size(), 1, 32)
+            delete casePool
         }
     }
 }

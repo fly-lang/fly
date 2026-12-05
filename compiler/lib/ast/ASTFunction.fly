@@ -31,9 +31,6 @@ public class ASTFunction : ASTNode {
     // name of every local it declares.
     List<ASTReturnStmt> returnStmts
     List<string> localNames
-    List<string> ownerLocals   // locals that own a `new unique` object (directly or by a move)
-    List<string> sharedLocals  // locals holding a `new shared` reference (directly or copied)
-    List<string> fieldCopies   // "local=field": locals initialized from `this.field` (holders if the field holds)
 
     public ASTFunction(const SourceLocation loc, const List<ASTModifier> modifiers, const string name,
             const List<ASTParam> params, const ASTFunctionKind functionKind) {
@@ -46,9 +43,20 @@ public class ASTFunction : ASTNode {
         this.typeParams = new List<ASTType>()
         this.returnStmts = new List<ASTReturnStmt>()
         this.localNames = new List<string>()
-        this.ownerLocals = new List<string>()
-        this.sharedLocals = new List<string>()
-        this.fieldCopies = new List<string>()
+    }
+
+    // free — the lists the parser handed over are this node's (fly-lang/fly#238)
+    public void free() {
+        if this.modifiers != null {
+            delete this.modifiers
+        }
+        if this.params != null {
+            delete this.params
+        }
+        delete this.returnTypes
+        delete this.typeParams
+        delete this.returnStmts
+        delete this.localNames
     }
 
     public string getName() {
@@ -72,8 +80,14 @@ public class ASTFunction : ASTNode {
     public List<ASTType> getReturnTypes() {
         return this.returnTypes
     }
+    // setReturnTypes — copies the types: the list is the function's own.
     public void setReturnTypes(const List<ASTType> returnTypes) {
-        this.returnTypes = returnTypes
+        this.returnTypes.clear()
+        int i = 0
+        while i < returnTypes.size() {
+            this.returnTypes.add(returnTypes.get(i))
+            i = i + 1
+        }
     }
     public List<ASTReturnStmt> getReturnStmts() {
         return this.returnStmts
@@ -86,24 +100,6 @@ public class ASTFunction : ASTNode {
     }
     public void addLocalName(const string n) {
         this.localNames.add(n)
-    }
-    public List<string> getOwnerLocals() {
-        return this.ownerLocals
-    }
-    public void addOwnerLocal(const string n) {
-        this.ownerLocals.add(n)
-    }
-    public List<string> getSharedLocals() {
-        return this.sharedLocals
-    }
-    public void addSharedLocal(const string n) {
-        this.sharedLocals.add(n)
-    }
-    public List<string> getFieldCopies() {
-        return this.fieldCopies
-    }
-    public void addFieldCopy(const string pair) {
-        this.fieldCopies.add(pair)
     }
     public ASTFunction asFunction() {
         return this

@@ -7,7 +7,7 @@ import fly.mem
 // ── Process spawning ──────────────────────────────────────────────────────────
 //
 // Thin wrapper over the platform-dependent fly.runtime.proc_exec primitive
-// (fork/execve/wait4 on Linux, fork/execve/waitpid on macOS, CreateProcessA on
+// (fork/execve/wait4 on Linux, fork/execve/waitpid on macOS, CreateProcessW on
 // Windows). exec() spawns 'path' with the arguments collected in an ArgList,
 // inheriting the current environment, blocks until it finishes, and returns the
 // child exit code. This unblocks invoking external tools (e.g. the LLVM linker)
@@ -171,6 +171,49 @@ public int execCapture(const string path, const pointer h, const string outPath)
 
     fly.runtime.mem_free(cpath, 0)
     fly.runtime.mem_free(cout, 0)
+    fly.runtime.mem_free(argv, (ulong)(slots * 8))
+
+    return code
+}
+
+// execCaptureAll — execCapture with the child's STDERR captured too: STDOUT to
+// outPath and STDERR to errPath (each created/truncated; the same path for both
+// is not supported). Returns the child exit code (0..255), 128+signo if
+// signalled, or -1 on spawn failure (on Windows, a process that crashed returns
+// its exception code). For a caller that must tell the two streams apart: a
+// compiler's diagnostics, a program's run-time errors.
+public int execCaptureAll(const string path, const pointer h, const string outPath, const string errPath) {
+    int count = 0
+    pointer items = 0
+    if h != 0 {
+        items = mem.readPtr(h, 0)
+        count = mem.readInt(h, 8)
+    }
+
+    // argv = [ path, args..., NULL ] → (count + 2) pointer slots.
+    int slots = count + 2
+    pointer argv = 0
+    fly.runtime.mem_alloc((ulong)(slots * 8), argv)
+
+    pointer cpath = strToCstr(path)
+    mem.writePtr(argv, 0, cpath)
+
+    int i = 0
+    while i < count {
+        pointer cs = mem.readPtr(items, i * 8)
+        mem.writePtr(argv, (i + 1) * 8, cs)
+        i = i + 1
+    }
+    mem.writePtr(argv, (count + 1) * 8, 0)
+
+    pointer cout = strToCstr(outPath)
+    pointer cerr = strToCstr(errPath)
+    int code = 0
+    fly.runtime.proc_exec_redirect2(cpath, argv, cout, cerr, code)
+
+    fly.runtime.mem_free(cpath, 0)
+    fly.runtime.mem_free(cout, 0)
+    fly.runtime.mem_free(cerr, 0)
     fly.runtime.mem_free(argv, (ulong)(slots * 8))
 
     return code

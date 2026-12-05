@@ -2,10 +2,10 @@
 # -----------------------------------------------------------------------------
 # stage0.sh — set up stage 0 of the staged bootstrap on Linux:
 #
-#   • the LLVM toolchain (fly-lang/llvm release, built from upstream llvm/llvm-project) → build/llvm
+#   • the LLVM toolchain (fly-lang/llvm release, built from upstream llvm/llvm-project) → .fly/bootstrap/llvm
 #     libLLVM.so + ld.lld + llvm-config + compiler-rt builtins. NO system
 #     package manager: everything the build needs comes from this tarball.
-#   • the pinned bootstrap `fly` release ($FLY_VERSION below) → build/stage0
+#   • the pinned bootstrap `fly` release ($FLY_VERSION below) → .fly/bootstrap/stage0
 #     (bin/ + precompiled lib/)
 #
 # stage1.sh / stage2.sh build on top of these (see the stage map in stage1.sh).
@@ -66,9 +66,15 @@ ROOT="$(cd "$SCRIPT_DIR/../.." && pwd)"
 # tree may use is now bounded by what 0.14.9 can compile, not by the C++ code.
 # Its archive has the same layout the C++ seeds had: bin/ (fly and the bundled
 # tools) and lib/ (std + runtime archives and their headers).
-FLY_VERSION="${FLY_VERSION:-0.14.9}"
+#
+# From release/0.16.X the seed is the 0.15.2 self-host release: the first seed
+# that can build Fly with `fly build` (named-form targets and profiles in the
+# root Manifest.fly, the generated fly.meta.package module). Chain from scratch:
+# 0.13.19 → release/0.14.X → 0.14.9 → release/0.15.X → 0.15.2 → this branch.
+# What the tree may use is bounded by what 0.15.2 can compile.
+FLY_VERSION="${FLY_VERSION:-0.15.2}"
 
-BUILD_DIR="$ROOT/build"
+BUILD_DIR="$ROOT/.fly/bootstrap"
 STAGE0_DIR="$BUILD_DIR/stage0"
 FLY_BIN="$STAGE0_DIR/bin/fly"
 
@@ -87,7 +93,7 @@ fi
 # LLVM_ENABLE_LIBXML2=OFF + compiler-rt): a libLLVM.so with no external deps, the
 # lld linker, and libclang_rt.builtins.a — which the fly ToolChain links into every
 # executable it produces (this used to come from an apt LLVM; see the symlink below).
-# The tarball is ~1 GB; cache build/llvm in CI. The bundle build additionally needs
+# The tarball is ~1 GB; cache .fly/bootstrap/llvm in CI. The bundle build additionally needs
 # the lld static archives + LLVM/lld headers.
 LLVM_VERSION="${LLVM_VERSION:-20.1.8}"
 FORK_LLVM="$BUILD_DIR/llvm"
@@ -172,14 +178,14 @@ fi
 # errors out without them) — fail loudly here rather than at the first test link.
 if [ ! -f "$RT_BUILTINS" ]; then
     echo "error: $RT_BUILTINS missing — the fork LLVM tarball did not provide compiler-rt." >&2
-    echo "       (delete build/llvm and rerun; if it persists the fork release lacks compiler-rt)" >&2
+    echo "       (delete .fly/bootstrap/llvm and rerun; if it persists the fork release lacks compiler-rt)" >&2
     [ "$SOURCED" -eq 0 ] && exit 1 || return 1
 fi
 
 # No system LLVM, and no `sudo`: the self-host ToolChain finds the compiler-rt
-# builtins next to its own binary (link_fly.sh copies them into
-# build/stage<N>/lib/clang/…, the layout the release ships) or in build/llvm.
-# This used to `sudo ln -s build/llvm /usr/lib/llvm-20` so the ToolChain's
+# builtins next to its own binary (stage 1 and 2 copy them into
+# .fly/bootstrap/stage<N>/lib/clang/…, the layout the release ships) or in .fly/bootstrap/llvm.
+# This used to `sudo ln -s .fly/bootstrap/llvm /usr/lib/llvm-20` so the ToolChain's
 # system-path probe would hit — which also hid that a release without the
 # builtins could link nothing on a host without LLVM 20.
 
@@ -211,6 +217,9 @@ fi
 #   0.14.9   fly-0.14.9-{linux-x86_64,macos-arm64}.tar.gz, the self-host release of
 #            2026-11-20 (tag v0.14.9, release/0.14.X 1b7047976): the first
 #            self-host seed (SHA256SUMS of the release)
+#   0.15.2   fly-0.15.2-{linux-x86_64,macos-arm64}.tar.gz, the self-host release of
+#            2026-11-24 (tag v0.15.2, release/0.15.X 37f78e069, main dbe6f1734):
+#            the seed of release/0.16.X (SHA256SUMS of the release)
 seed_sha256() {
     case "$1/$2" in
         0.13.18/linux-x86_64) echo "f328c4d081de52140e3e704c6f73d71792f21b34b7039be8dc4470b7fb1bbf50" ;;
@@ -218,6 +227,8 @@ seed_sha256() {
         0.13.19/macos-arm64)  echo "f08d95898a321067eb5ca31c69a7b1e8c48bbd30ac1a02f123c3848ebd5ac484" ;;
         0.14.9/linux-x86_64)  echo "4d5f3eb67c0c9541eea0ce4214b6b3c1493f5e5195715422e6da6e4cc43cdd86" ;;
         0.14.9/macos-arm64)   echo "445afdd27c797a525d456fd21e84bcac38125b5a115c7101f4a338e185632489" ;;
+        0.15.2/linux-x86_64)  echo "cc8097e6b00641369f502aa22a4f2b2c44221ca130599fdb0327032d4bfe388e" ;;
+        0.15.2/macos-arm64)   echo "4235ce886c8eacff1943fb737ce9953f93e9a7940e12386edb5620ea8aad6cce" ;;
         *)                    echo "" ;;
     esac
 }
@@ -278,7 +289,7 @@ if [ "$have" != "$FLY_VERSION" ]; then
 fi
 
 # --- Environment -------------------------------------------------------------
-# The build/test scripts derive their compiler from $STAGE (see stage1.sh /
+# The .fly/bootstrap/test scripts derive their compiler from $STAGE (see stage1.sh /
 # stage2.sh) — no $FLY export needed. Only the fork LLVM is wired up: its bin on
 # PATH (ld.lld, llvm-config), its lib on LIBRARY_PATH (the `-lLLVM-20` link) and
 # LD_LIBRARY_PATH (the non-bundled staged `fly` loads libLLVM.so at run time).

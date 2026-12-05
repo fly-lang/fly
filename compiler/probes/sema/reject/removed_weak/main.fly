@@ -1,0 +1,14 @@
+// `weak h` was removed (fly-lang/fly#321): a reference that does not keep its
+// object is a plain reference, and the object is released with an explicit
+// `delete`.
+class Res {
+
+    public Res() {
+    }
+}
+
+void main() {
+    Res h = new Res()
+    Res w = weak h
+    delete h
+}

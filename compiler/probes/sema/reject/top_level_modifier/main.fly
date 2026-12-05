@@ -1,0 +1,4 @@
+// A modifier and then no declaration: the modifiers parsed are freed.
+void main() {
+}
+public

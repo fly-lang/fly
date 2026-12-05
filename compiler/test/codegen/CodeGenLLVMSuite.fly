@@ -10,8 +10,7 @@ import fly.assert
 // CodeGenLLVMSuite — the CodeGenLLVM array-marshalling layer (the `*N` helpers
 // that pack handle addresses into a buffer, since the CLang bridge can't pass
 // multi-element pointer arrays). Builds a real `int add(int,int)` via
-// functionTypeN and asserts the module verifies. No direct C++ analog — this is
-// the self-host's bridge-marshalling workaround.
+// functionTypeN and asserts the module verifies.
 //
 // NOTE: this drives the LLVM C API + pointer directly; that must live in a
 // top-level free function (`buildAddVerifies`), not a suite method, or the
@@ -29,9 +28,9 @@ public bool buildAddVerifies() {
     llvm.moduleCreateWithNameInContext("m", ctx, mod)
     pointer i32
     llvm.int32TypeInContext(ctx, i32)
-    List<long> params = new List<long>()
-    params.add((long)i32)
-    params.add((long)i32)
+    List<pointer> params = new List<pointer>()
+    params.add(i32)
+    params.add(i32)
     pointer fnTy
     cg.functionTypeN(i32, params, false, fnTy)
     pointer fn
@@ -51,6 +50,8 @@ public bool buildAddVerifies() {
     llvm.buildRet(b, sum, ret)
     bool ok = false
     llvm.verifyModule(mod, ok)
+    delete params
+    delete cg
     return ok
 }
 

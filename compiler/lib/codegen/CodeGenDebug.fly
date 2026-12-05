@@ -13,8 +13,8 @@ import fly.os.path
 import fly.os.env
 
 // ─────────────────────────────────────────────────────────────────────────────
-// CodeGenDebug — DWARF line tables for `--debug-symbols` (the seed's
-// CodeGenModule DBuilder + EmitDebugLocation, through the LLVM-C DIBuilder).
+// CodeGenDebug — DWARF line tables for `--debug-symbols`, built through the
+// LLVM-C DIBuilder.
 //
 // What it describes: one DICompileUnit per module, one DIFile per source file,
 // one DISubprogram per function or method body, and a !dbg location on every
@@ -361,6 +361,8 @@ public class CodeGenDebug {
         }
         pointer d
         this.llvm.diCreateStructType(this.db, this.cuFile, cls.getName(), this.cuFile, total * 8, 64, elems, count, d)
+        delete members
+        delete attrs
         return d
     }
 
@@ -504,6 +506,14 @@ public class CodeGenDebug {
     // finalize — must run before the module is verified or emitted.
     public void finalize() {
         this.llvm.diBuilderFinalize(this.db)
+    }
+
+    // free — the objects this one owns go with it.
+    public void free() {
+        delete this.fileNames
+        delete this.fileRefs
+        delete this.typeNames
+        delete this.typeRefs
     }
 }
 

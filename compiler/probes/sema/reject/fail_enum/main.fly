@@ -1,0 +1,10 @@
+// An enum is not a fail code (fly-lang/fly#338): its first constant is 0,
+// which reads as "no failure". `(int)` says it on purpose.
+enum E {
+    A,
+    B
+}
+
+void main() {
+    fail E.B
+}

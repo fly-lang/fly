@@ -7,7 +7,7 @@ import fly.assert
 
 // ─────────────────────────────────────────────────────────────────────────────
 // GenericsSuite — Stage 8: generic monomorphization. A generic class Wrapper<T>
-// used as Wrapper<int> produces a memoized specialization (mangled "Wrapper_int")
+// used as Wrapper<int> produces a memoized specialization (mangled "Wrapper<int>")
 // on the template, whose members are re-resolved with T → int — so the
 // specialization's get() returns int, not the type parameter.
 // ─────────────────────────────────────────────────────────────────────────────
@@ -40,9 +40,9 @@ suite GenericsSuite {
 
             // the specialization was created + memoized under its mangle key
             Map<string, SemaClassType> specs = wrapper.getSpecializations()
-            assert.assertTrue(specs.has("Wrapper_int"), 4)
-            SemaClassType spec = specs.get("Wrapper_int")
-            assert.assertStr(spec.getMangledName(), "Wrapper_int", 5)
+            assert.assertTrue(specs.has("Wrapper<int>"), 4)
+            SemaClassType spec = specs.get("Wrapper<int>")
+            assert.assertStr(spec.getMangledName(), "Wrapper<int>", 5)
 
             // T was substituted: the spec's get() returns int, not the type parameter
             SemaClassMethod get = spec.LookupMethod("get")
@@ -56,6 +56,9 @@ suite GenericsSuite {
             assert.assertTrue(val != null, 9)
             SemaType vt = val.getType()
             assert.assertTrue(vt.isInteger(), 10)
+            delete ctx
+            delete modules
+            delete p
         }
     }
 

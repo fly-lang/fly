@@ -1,0 +1,1 @@
+a struct extends only a struct, not the class 'Box'

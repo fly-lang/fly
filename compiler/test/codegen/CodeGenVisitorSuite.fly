@@ -11,7 +11,7 @@ import fly.assert
 // CodeGenVisitorSuite — the SemaVisitor double-dispatch the whole CodeGen layer
 // rides on: a base-typed SemaStmt → visit(SemaDeclStmt), and the decl's init
 // SemaExpr → visit(SemaIntValue) (a 3-level skip SemaIntValue→SemaValue→SemaExpr).
-// This is the self-host's `accept(SemaVisitor)` wiring, not a direct C++ analog.
+// This is the `accept(SemaVisitor)` wiring every Sema node implements.
 // (No CodeGen here, so the walk runs inline in the case.)
 // ─────────────────────────────────────────────────────────────────────────────
 
@@ -70,7 +70,6 @@ public class Probe : SemaVisitor {
     public void visit(const SemaArrayValue node) { }
     public void visit(const SemaStructValue node) { }
     public void visit(const SemaNullValue node) { }
-    public void visit(const SemaUnsetValue node) { }
     public void visit(const SemaLocalVar node) { }
     public void visit(const SemaParam node) { }
     public void visit(const SemaClassInstance node) { }
@@ -101,6 +100,10 @@ suite CodeGenVisitorSuite {
             s0.accept(probe)
             assert.assertTrue(probe.getDeclSeen(), 1)
             assert.assertTrue(probe.getIntSeen(), 2)
+            delete probe
+            delete ctx
+            delete mods
+            delete p
         }
     }
 }

@@ -3,8 +3,9 @@ namespace fly.data
 import fly.llvm
 import fly.runtime
 
-// Set<T> — hash set with open addressing + tombstones, the Fly analog of
-// C++ std::unordered_set<T>. Keys are hashed with slotHashT and compared with
+// Set<T> — unordered hash set with open addressing + tombstones; a key is stored
+// at most once. Keys are hashed with slotHashT (keyed with a random seed drawn
+// once per process, fly-lang/fly#327: bucket order changes between runs) and compared with
 // slotCmpT (lexicographic for string). Ownership: add deep-clones owned keys
 // (string); remove/free release them. flags: 0=empty, 1=occupied, 2=tombstone.
 // Sizes, capacities, strides and bucket cursors are `pointer` (the Fly usize);
@@ -55,9 +56,7 @@ public class Set<T> {
                 if rfl == 1 {
                     int rh = 0
                     fly.llvm.slotHashAtT(this.keys, ri * this.stride, probe, rh)
-                    if rh < 0 {
-                        rh = 0 - rh
-                    }
+                    rh = rh & 2147483647
                     pointer rb = rh & (newcap - 1)
                     byte rnfl = 0
                     fly.llvm.ptrByteAt(nflags, rb, rnfl)
@@ -83,9 +82,7 @@ public class Set<T> {
         }
         int ph = 0
         fly.llvm.slotHashT(key, ph)
-        if ph < 0 {
-            ph = 0 - ph
-        }
+        ph = ph & 2147483647
         pointer b = ph & (this.cap - 1)
         bool hasTs = false
         pointer ts = 0
@@ -140,9 +137,7 @@ public class Set<T> {
         }
         int hh = 0
         fly.llvm.slotHashT(key, hh)
-        if hh < 0 {
-            hh = 0 - hh
-        }
+        hh = hh & 2147483647
         pointer b = hh & (this.cap - 1)
         pointer probed = 0
         bool found = false
@@ -175,9 +170,7 @@ public class Set<T> {
         }
         int rh = 0
         fly.llvm.slotHashT(key, rh)
-        if rh < 0 {
-            rh = 0 - rh
-        }
+        rh = rh & 2147483647
         pointer b = rh & (this.cap - 1)
         pointer probed = 0
         while probed < this.cap {
@@ -231,5 +224,34 @@ public class Set<T> {
         this.flags = 0
         this.count = 0
         this.cap = 0
+    }
+
+    // longestProbe — the longest distance, in buckets, from a key's home bucket to
+    // the bucket that holds it (0 when every key sits at home). For the suites: a
+    // suite may call a private method (fly-lang/fly#291); the seeded hash keeps it
+    // short for keys spaced by a power of two (fly-lang/fly#327).
+    private pointer longestProbe() {
+        pointer most = 0
+        if this.keys == 0 {
+            return most
+        }
+        T kprobe
+        pointer i = 0
+        while i < this.cap {
+            byte fl = 0
+            fly.llvm.ptrByteAt(this.flags, i, fl)
+            if fl == 1 {
+                int h = 0
+                fly.llvm.slotHashAtT(this.keys, i * this.stride, kprobe, h)
+                h = h & 2147483647
+                pointer home = h & (this.cap - 1)
+                pointer dist = (i + this.cap - home) & (this.cap - 1)
+                if dist > most {
+                    most = dist
+                }
+            }
+            i = i + 1
+        }
+        return most
     }
 }

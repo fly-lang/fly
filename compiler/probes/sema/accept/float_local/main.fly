@@ -1,0 +1,11 @@
+// A float local keeps its value: 1.5 read back through a double is 1.5, not 0
+// (fly-lang/fly#201: an 8-byte store into the 4-byte slot lost it).
+void main() {
+    float f = 1.5
+    double d = (double)f
+    double q = d * 4.0
+    int code = (int)q
+    if code != 6 {
+        fail 1, "float local"
+    }
+}

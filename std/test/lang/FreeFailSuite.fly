@@ -1,0 +1,191 @@
+import fly.assert
+import fly.str
+
+// ─────────────────────────────────────────────────────────────────────────────
+// FreeFailSuite — a free() that fails is an ordinary failure (fly-lang/fly#260).
+//
+// A failure that leaves free() is checked like any other: a `delete` whose
+// free() fails is a failing statement, and a `handle` catches it. The object is
+// released all the same and the variable set to null. A free() that fails while
+// another failure is in flight (the deletion of the error's object by a handle,
+// the release at the end of main) does not replace it: it is attached to it, and
+// the handle consumes both.
+// What main reports (the codes, the `also:` lines, the exit code) is guarded by
+// the compiler/probes/heap free_fail_* probes: a suite sees only `error`.
+//
+// Assert codes: 1xx delete, 4xx loops, 6xx the error's object.
+// ─────────────────────────────────────────────────────────────────────────────
+
+class FreeLog {
+    public static int count = 0
+    public static string order = ""
+}
+
+// FreeFlaky — its free() logs its tag, then fails with its code (0: it does not).
+class FreeFlaky {
+
+    string tag
+    int code
+
+    public FreeFlaky(const string tag, const int code) {
+        this.tag = tag
+        this.code = code
+    }
+
+    public void free() {
+        FreeLog.count = FreeLog.count + 1
+        FreeLog.order = str.concat(FreeLog.order, this.tag)
+        if this.code != 0 {
+            fail this.code, "free"
+        }
+    }
+}
+
+// FreePair — owns two FreeFlaky; its free() deletes them, then fails.
+class FreePair {
+
+    FreeFlaky left
+    FreeFlaky right
+
+    public FreePair() {
+        this.left = new FreeFlaky("l", 0)
+        this.right = new FreeFlaky("r", 0)
+    }
+
+    public void free() {
+        delete this.left
+        delete this.right
+        FreeLog.order = str.concat(FreeLog.order, "p")
+        fail 70, "pair"
+    }
+}
+
+void freeFailReset() {
+    FreeLog.count = 0
+    FreeLog.order = ""
+}
+
+void freeFailThrowObject() {
+    FreeFlaky obj = new FreeFlaky("o", 61)
+    fail 60, obj
+}
+
+suite FreeFailSuite {
+
+    void deleteTest() {
+        case "a delete whose free() fails goes to the handle": {
+            freeFailReset()
+            FreeFlaky f = new FreeFlaky("d", 11)
+            bool after = false
+            handle {
+                delete f
+                after = true
+            }
+            bool caught = error
+            assert.assertTrue(caught, 101)
+            assert.assertFalse(after, 102)
+            assert.assertEqI(FreeLog.count, 1, 103)
+            assert.assertTrue(f == null, 104)
+        }
+        case "a delete whose free() succeeds goes on": {
+            freeFailReset()
+            FreeFlaky f = new FreeFlaky("d", 0)
+            bool after = false
+            handle {
+                delete f
+                after = true
+            }
+            bool caught = error
+            assert.assertFalse(caught, 111)
+            assert.assertTrue(after, 112)
+        }
+        case "a free() that releases the fields, then fails": {
+            freeFailReset()
+            FreePair p = new FreePair()
+            handle {
+                delete p
+            }
+            bool caught = error
+            assert.assertTrue(caught, 121)
+            assert.assertStr(FreeLog.order, "lrp", 122)
+            assert.assertEqI(FreeLog.count, 2, 123)
+            assert.assertTrue(p == null, 124)
+        }
+    }
+
+    void loopTest() {
+        case "a delete that fails before a break": {
+            freeFailReset()
+            int laps = 0
+            bool after = false
+            handle {
+                while true {
+                    FreeFlaky u = new FreeFlaky("u", 41)
+                    laps = laps + 1
+                    delete u
+                    break
+                }
+                after = true
+            }
+            bool caught = error
+            assert.assertTrue(caught, 401)
+            assert.assertFalse(after, 402)
+            assert.assertEqI(laps, 1, 403)
+            assert.assertEqI(FreeLog.count, 1, 404)
+        }
+        case "a delete that fails before a continue": {
+            freeFailReset()
+            int laps = 0
+            handle {
+                while laps < 3 {
+                    laps = laps + 1
+                    FreeFlaky u = new FreeFlaky("u", 42)
+                    delete u
+                    continue
+                }
+            }
+            bool caught = error
+            assert.assertTrue(caught, 411)
+            assert.assertEqI(laps, 1, 412)
+            assert.assertEqI(FreeLog.count, 1, 413)
+        }
+        case "a delete that fails in every lap of a loop": {
+            freeFailReset()
+            int i = 0
+            int caughtN = 0
+            while i < 100 {
+                handle {
+                    FreeFlaky u = new FreeFlaky("", 43)
+                    delete u
+                }
+                if error {
+                    caughtN = caughtN + 1
+                }
+                i = i + 1
+            }
+            assert.assertEqI(caughtN, 100, 421)
+            assert.assertEqI(FreeLog.count, 100, 422)
+        }
+    }
+
+    void errorObjectTest() {
+        case "the handle deletes the error's object, whose free() fails": {
+            freeFailReset()
+            bool innerCaught = false
+            bool after = false
+            handle {
+                handle {
+                    freeFailThrowObject()
+                }
+                innerCaught = error
+                after = true
+            }
+            bool outerCaught = error
+            // the new failure starts after the inner handle: nothing after it runs
+            assert.assertFalse(innerCaught, 601)
+            assert.assertFalse(after, 602)
+            assert.assertTrue(outerCaught, 603)
+            assert.assertStr(FreeLog.order, "o", 604)
+        }
+    }
+}

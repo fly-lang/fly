@@ -6,7 +6,7 @@ import fly.compiler.sema.SemaNode
 import fly.compiler.ast.ASTStmt
 
 // ─────────────────────────────────────────────────────────────────────────────
-// SemaStmt — base of every resolved statement, a 1:1 port of C++ SemaStmt.
+// SemaStmt — base of every resolved statement.
 // Holds a back-pointer to the originating AST statement.
 // ─────────────────────────────────────────────────────────────────────────────
 

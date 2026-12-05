@@ -1,0 +1,1 @@
+constant 'ON' is declared twice in enum 'Mode'

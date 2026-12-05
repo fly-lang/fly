@@ -41,4 +41,9 @@ public class ASTSwitchStmt : ASTStmt {
     public void accept(const ASTVisitor v) {
         v.visit(this)
     }
+
+    // free — the objects this one owns go with it.
+    public void free() {
+        delete this.cases
+    }
 }

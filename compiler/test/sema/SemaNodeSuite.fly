@@ -31,11 +31,13 @@ suite SemaNodeSuite {
             SemaNode n = new SemaNode(SemaKind.TYPE_CLASS)
             assert.assertTrue(n.getKind() == SemaKind.TYPE_CLASS, 20)
             assert.assertStr(n.str(), "TYPE_CLASS", 21)
+            delete n
         }
         case "SemaNode str tracks kind": {
             SemaNode m = new SemaNode(SemaKind.CALL)
             assert.assertStr(m.str(), "CALL", 22)
             assert.assertTrue(m.getKind() == SemaKind.CALL, 23)
+            delete m
         }
     }
 }

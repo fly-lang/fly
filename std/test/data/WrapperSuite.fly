@@ -16,14 +16,14 @@ import fly.data.Wrapper
 // Assert codes: 1xx scalars, 2xx string, 3xx handles and structs.
 // ─────────────────────────────────────────────────────────────────────────────
 
-class Node {
+private class Node {
     int v
     public Node(const int v) {
         this.v = v
     }
 }
 
-struct Point {
+private struct Point {
     int x
     int y
 }
@@ -38,36 +38,42 @@ suite WrapperSuite {
             w.set(0 - 7)
             assert.assertEqI(w.get(), 0 - 7, 102)
             assert.assertEqI(w.get(), 0 - 7, 103)      // get is not destructive
+            delete w
         }
         case "int: constructed from a variable, copied not aliased": {
             int src = 5
             Wrapper<int> w = new Wrapper<int>(src)
             src = 9
             assert.assertEqI(w.get(), 5, 104)
+            delete w
         }
         case "long": {
             Wrapper<long> w = new Wrapper<long>(9000000000)
             assert.assertEqL(w.get(), 9000000000, 105)
             w.set(0)
             assert.assertEqL(w.get(), 0, 106)
+            delete w
         }
         case "bool": {
             Wrapper<bool> w = new Wrapper<bool>(true)
             assert.assertTrue(w.get(), 107)
             w.set(false)
             assert.assertFalse(w.get(), 108)
+            delete w
         }
         case "double": {
             Wrapper<double> w = new Wrapper<double>(1.25)
             assert.assertApprox(w.get(), 1.25, 109)
             w.set(0.0 - 3.5)
             assert.assertApprox(w.get(), 0.0 - 3.5, 110)
+            delete w
         }
         case "byte": {
             Wrapper<byte> w = new Wrapper<byte>(200)
             assert.assertEqI((int)w.get() & 255, 200, 111)
             w.set(0)
             assert.assertEqI((int)w.get() & 255, 0, 112)
+            delete w
         }
         case "repeated set keeps only the last value": {
             Wrapper<int> w = new Wrapper<int>(0)
@@ -77,6 +83,7 @@ suite WrapperSuite {
                 i = i + 1
             }
             assert.assertEqI(w.get(), 49, 113)
+            delete w
         }
     }
 
@@ -86,18 +93,21 @@ suite WrapperSuite {
             Wrapper<string> w = new Wrapper<string>("hello")
             assert.assertStr(w.get(), "hello", 201)
             assert.assertStr(w.get(), "hello", 202)
+            delete w
         }
         case "construct from a runtime-built string": {
             string built = str.concat("foo", "bar")
             Wrapper<string> w = new Wrapper<string>(built)
             assert.assertStr(w.get(), "foobar", 203)
             assert.assertStr(built, "foobar", 204)     // source intact
+            delete w
         }
         case "set replaces the payload": {
             Wrapper<string> w = new Wrapper<string>("old")
             w.set("new")
             assert.assertStr(w.get(), "new", 205)
             assert.assertStrNe(w.get(), "old", 206)
+            delete w
         }
         case "empty string payload": {
             Wrapper<string> w = new Wrapper<string>("")
@@ -106,6 +116,7 @@ suite WrapperSuite {
             assert.assertStr(w.get(), "filled", 208)
             w.set("")
             assert.assertEmpty(w.get(), 209)
+            delete w
         }
         case "a wrapped string can be read into a local": {
             Wrapper<string> w = new Wrapper<string>("kept")
@@ -116,6 +127,7 @@ suite WrapperSuite {
             w.set("changed")
             assert.assertStr(a, "kept", 212)           // the read-out copy is stable
             assert.assertStr(w.get(), "changed", 213)
+            delete w
         }
     }
 
@@ -127,6 +139,7 @@ suite WrapperSuite {
             assert.assertNotNull(w.get(), 302)
             w.set(0)
             assert.assertNull(w.get(), 303)
+            delete w
         }
         case "class handle is borrowed, not cloned": {
             Node n = new Node(1)
@@ -136,6 +149,8 @@ suite WrapperSuite {
             assert.assertEqI(got.v, 99, 304)
             got.v = 7                                  // and back again
             assert.assertEqI(n.v, 7, 305)
+            delete w
+            delete n
         }
         case "set swaps the referenced object": {
             Node a = new Node(1)
@@ -150,6 +165,9 @@ suite WrapperSuite {
             Node after = w.get()
             assert.assertEqI(after.v, 2, 307)
             assert.assertEqI(a.v, 1, 308)              // the old object is untouched
+            delete w
+            delete b
+            delete a
         }
         case "struct payload is copied by value": {
             Point p = new Point()
@@ -159,6 +177,7 @@ suite WrapperSuite {
             Point got = w.get()
             assert.assertEqI(got.x, 1, 309)
             assert.assertEqI(got.y, 2, 310)
+            delete w
         }
         case "a struct assignment copies, it does not alias": {
             // Structs are VALUE types: `b = a` must snapshot a's contents, so a
@@ -189,6 +208,7 @@ suite WrapperSuite {
             Point got = w.get()
             p.x = 50
             assert.assertEqI(got.x, 5, 317)
+            delete w
         }
         case "nested wrapper": {
             Wrapper<int> inner = new Wrapper<int>(5)
@@ -196,6 +216,8 @@ suite WrapperSuite {
             assert.assertEqI(outer.get().get(), 5, 311)
             inner.set(6)
             assert.assertEqI(outer.get().get(), 6, 312)
+            delete outer
+            delete inner
         }
     }
 }

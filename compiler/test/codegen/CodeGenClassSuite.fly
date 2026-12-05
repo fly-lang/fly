@@ -14,12 +14,10 @@ import fly.test.util.*
 // ─────────────────────────────────────────────────────────────────────────────
 // CodeGenClassSuite — class lowering: struct layout (vtable ptr + fields), the
 // constructor, `new` (malloc + vtable store + ctor call), member access (GEP),
-// and method calls via vtable dispatch. Faithful port of
-// fly/test/CodeGen/CodeGenClassTest.cpp (CGClassAttributes / CGClassGetterMethod /
-// CGClassSetterMethod).
+// method calls via vtable dispatch, and a method call on a call result.
 //
-// DEFERRED (reference cases not yet supported): CGClassStaticAttributes /
-// CGClassStaticMethods (statics), CGAbstractClass, CGFinalClass.
+// Not covered here: static attributes and static methods, abstract classes,
+// final classes.
 // ─────────────────────────────────────────────────────────────────────────────
 
 suite CodeGenClassSuite {
@@ -39,8 +37,34 @@ suite CodeGenClassSuite {
                     fail s
                 }
             ")
-            assert.assertTrue(str.contains(ir, "%.Point = type { ptr, i32, i32 }"), 11)
-            assert.assertTrue(str.contains(ir, "@vtable..Point"), 12)
+            assert.assertTrue(str.contains(ir, "%..f_t.Point = type { ptr, i32, i32 }"), 11)
+            assert.assertTrue(str.contains(ir, "@vtable...f_t.Point"), 12)
+        }
+        // fly-lang/fly#294: the method table holds the methods a subclass can
+        // override - no constructor, no private method - which are the ones a
+        // library header lists. A private method is called directly.
+        case "no slot for a constructor or a private method": {
+            string ir = cgIR("
+                public class Point { int x
+                    public Point(int a) {
+                        this.x = a
+                    }
+                    private int twice() {
+                        return this.x * 2
+                    }
+                    public int sum() {
+                        return this.twice() + 1
+                    }
+                }
+                void main() { Point p = new Point(40)
+                    int s = p.sum()
+                    fail s
+                }
+            ")
+            // magic word, type info, release entry, itable directory, sum
+            assert.assertTrue(str.contains(ir, "@vtable...f_t.Point = constant [5 x ptr]"), 13)
+            assert.assertTrue(str.contains(ir, "ptr null, ptr @Point_F5..f_t3sum]"), 14)
+            assert.assertTrue(str.contains(ir, "call void @Point_F5..f_t5twice"), 15)
         }
     }
 
@@ -59,9 +83,12 @@ suite CodeGenClassSuite {
                     fail s
                 }
             ")
-            assert.assertTrue(str.contains(ir, "@malloc"), 21)
-            assert.assertTrue(str.contains(ir, "store ptr @vtable..Point"), 22)
-            assert.assertTrue(str.contains(ir, "call void @Point_F0"), 23)
+            // the object comes from the runtime's object heap (fly-lang/fly#235)
+            assert.assertTrue(str.contains(ir, "@obj_alloc"), 21)
+            // the object points at the vtable's address point, past the magic word,
+            // the type info and the release entry (fly-lang/fly#202, #235)
+            assert.assertTrue(str.contains(ir, "ptr @vtable...f_t.Point, i64 0, i64 3)"), 22)
+            assert.assertTrue(str.contains(ir, "call void @Point_F5..f_t"), 23)
         }
     }
 
@@ -80,16 +107,16 @@ suite CodeGenClassSuite {
                     fail s
                 }
             ")
-            assert.assertTrue(str.contains(ir, "getelementptr inbounds nuw %.Point"), 31)
+            assert.assertTrue(str.contains(ir, "getelementptr inbounds nuw %..f_t.Point"), 31)
             assert.assertTrue(str.contains(ir, "getelementptr ptr"), 32)  // vtable slot
         }
     }
 
     // Method chaining on a call-result: `makeBox(7).get()` calls a method on the
-    // RESULT of a function call. The self-host resolver is type-based (it resolves
-    // the method on the parent expr's return type), so chaining works without the
-    // "bind a temp" workaround the reference compiler needed before its fix. The
-    // cgIR helper already asserts parse-success + module verification.
+    // RESULT of a function call. The resolver is type-based (it resolves the
+    // method on the parent expr's return type), so the source needs no temporary
+    // bound to the result first. The cgIR helper already asserts parse-success +
+    // module verification.
     void chainTest() {
         case "method call on a call-result resolves + dispatches (f(x).g())": {
             string ir = cgIR("
@@ -104,6 +131,54 @@ suite CodeGenClassSuite {
             ")
             assert.assertTrue(str.contains(ir, "makeBox"), 41)            // receiver call emitted
             assert.assertTrue(str.contains(ir, "getelementptr ptr"), 42)  // get() via vtable on the result
+        }
+    }
+
+    // fly-lang/fly#352: the vtable slot of a method is 1 + its place in the
+    // class's method table. A method that is not in the table is a compiler
+    // defect and stops the compilation; it used to get slot 1, and the call ran
+    // the first method of the class.
+    void methodSlotTest() {
+        case "a method outside the vtable is an internal error, not slot 1": {
+            Pool casePool = openPool()
+            SourceLocation loc = slGetFileLoc(0)
+            ASTModule am = new ASTModule(loc, "t.fly")
+            SymbolTable st = new SymbolTable(null)
+            SemaModule sm = new SemaModule(am, st)
+
+            List<ASTModifier> modsA = new List<ASTModifier>()
+            List<ASTType> basesA = new List<ASTType>()
+            ASTClass acA = new ASTClass(ASTClassKind.CLASS, modsA, loc, "A", basesA)
+            SemaClassType a = new SemaClassType(acA, sm, st)
+            List<ASTParam> paramsRun = new List<ASTParam>()
+            List<ASTModifier> modsRun = new List<ASTModifier>()
+            ASTMethod amRun = new ASTMethod(loc, modsRun, "run", paramsRun)
+            SemaClassInstance instA = new SemaClassInstance(a)
+            SemaClassMethod run = new SemaClassMethod(amRun, a, instA, false, st)
+            a.addMethod(run)
+
+            List<ASTModifier> modsB = new List<ASTModifier>()
+            List<ASTType> basesB = new List<ASTType>()
+            ASTClass acB = new ASTClass(ASTClassKind.CLASS, modsB, loc, "B", basesB)
+            SemaClassType b = new SemaClassType(acB, sm, st)
+            List<ASTParam> paramsOther = new List<ASTParam>()
+            List<ASTModifier> modsOther = new List<ASTModifier>()
+            ASTMethod amOther = new ASTMethod(loc, modsOther, "other", paramsOther)
+            SemaClassInstance instB = new SemaClassInstance(b)
+            SemaClassMethod other = new SemaClassMethod(amOther, b, instB, false, st)
+            b.addMethod(other)
+
+            int slot = CodeGenClass.methodSlot(a, run)
+            assert.assertEqI(slot, 1, 51)
+
+            int wrong = 0
+            handle {
+                wrong = CodeGenClass.methodSlot(a, other)
+            }
+            bool stopped = error
+            assert.assertTrue(stopped, 52)
+            assert.assertEqI(wrong, 0, 53)
+            delete casePool
         }
     }
 }

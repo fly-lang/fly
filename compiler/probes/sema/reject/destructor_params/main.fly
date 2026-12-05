@@ -1,0 +1,12 @@
+// fly-lang/fly#322: destructor params.
+public class Res {
+
+    public Res() {
+    }
+
+    delete(const int n) {
+    }
+}
+
+void main() {
+}

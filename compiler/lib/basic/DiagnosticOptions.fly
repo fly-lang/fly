@@ -3,10 +3,9 @@ import fly.compiler.basic.*
 import fly.str
 
 // ─────────────────────────────────────────────────────────────────────────────
-// DiagnosticOptions — options controlling the diagnostics engine, ported from
-// include/Basic/DiagnosticOptions.h. The C++ version is a bitfield set generated
-// from DiagnosticOptions.def; here we keep the representative scalar options the
-// engine consults (warnings-as-errors, ignore-warnings, tab stop, error limit).
+// DiagnosticOptions — options controlling the diagnostics engine: plain scalar
+// fields (warnings-as-errors, ignore-warnings, pedantic, tab stop, error limit)
+// plus the list of warnings switched off by name.
 // ─────────────────────────────────────────────────────────────────────────────
 
 public class DiagnosticOptions {

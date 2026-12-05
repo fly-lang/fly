@@ -1,0 +1,20 @@
+// An enum constant is not an integer label: an enum is its own type.
+enum Color {
+    RED,
+    GREEN
+}
+
+int pick(const int v) {
+    int r = 0
+    switch v {
+        case Color.GREEN:
+            r = 1
+        default:
+            r = 9
+    }
+    return r
+}
+
+void main() {
+    int r = pick(1)
+}

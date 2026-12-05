@@ -83,21 +83,32 @@ public double clampF(const double x, const double lo, const double hi) {
     return res
 }
 
+// gcd — the greatest common divisor of |a| and |b|; gcd(0, 0) = 0. The
+// magnitudes are taken in ulong, so a = LONG_MIN works (gcd(LONG_MIN, 6) = 2).
+// Only a result of 2^63 — gcd(LONG_MIN, 0), gcd(LONG_MIN, LONG_MIN) — does not
+// fit a long: it overflows like `0 - LONG_MIN`.
 public long gcd(const long a, const long b) {
-    long u = a
-    long v = b
-    if u < 0 {
-        u = 0 - u
-    }
-    if v < 0 {
-        v = 0 - v
-    }
+    ulong u = fly.math.magnitudeU(a)
+    ulong v = fly.math.magnitudeU(b)
     while v != 0 {
-        long t = v
+        ulong t = v
         v = u % v
         u = t
     }
-    return u
+    if u == 0 {
+        return 0
+    }
+    long g = (long)(u - 1)
+    return g + 1
+}
+
+// magnitudeU — |x| as a ulong, exact for every long (LONG_MIN gives 2^63).
+private ulong magnitudeU(const long x) {
+    if x < 0 {
+        ulong zero = 0
+        return fly.math.wrapSubUL(zero, (ulong)x)
+    }
+    return (ulong)x
 }
 
 public long lcm(const long a, const long b) {
@@ -299,6 +310,12 @@ public double cbrt(const double x) {
     fly.llvm.fabs(x, v)
     double third = 0.3333333333333333
     fly.llvm.pow(v, third, res)
+    // pow(v, 1/3) is off by an ulp on perfect cubes (64 gives 3.9999999999999996)
+    // because 1/3 is not exact: one Newton step on r^3 = v corrects it. Skipped
+    // for 0, inf and NaN, where the step would divide by zero or by infinity.
+    if res > 0.0 && res < 1.0e100 {
+        res = res - (res * res * res - v) / (3.0 * res * res)
+    }
     if x < 0.0 {
         return 0.0 - res
     }
@@ -478,7 +495,7 @@ private ulong rngRotl(const ulong x, const int k) {
     return (x << kl) | (x >> r)
 }
 
-public ulong rngNext(fly_rng rng) {
+public ulong rngNext(const fly_rng rng) {
     ulong res
     ulong r = fly.math.rngRotl(fly.math.wrapMulUL(rng.s1, 5), 7)
     res = fly.math.wrapMulUL(r, 9)
@@ -493,31 +510,35 @@ public ulong rngNext(fly_rng rng) {
     return res
 }
 
+// splitmix — the SplitMix64 mix. Its constants, 0x9e3779b97f4a7c15, 0xbf58476d1ce4e5b9
+// and 0x94d049bb133111eb, are built from their 32-bit halves in decimal: Fly has no
+// hexadecimal literals, and the v0.15.2 seed overflows on a decimal literal above the
+// long range (fly-lang/fly#332).
 private ulong splitmix(const ulong s) {
-    ulong z = fly.math.wrapAddUL(s, 0x9e3779b97f4a7c15)
-    z = fly.math.wrapMulUL(z ^ (z >> 30), 0xbf58476d1ce4e5b9)
-    z = fly.math.wrapMulUL(z ^ (z >> 27), 0x94d049bb133111eb)
+    ulong z = fly.math.wrapAddUL(s, ((ulong)2654435769 << 32) | 2135587861)
+    z = fly.math.wrapMulUL(z ^ (z >> 30), ((ulong)3210233709 << 32) | 484763065)
+    z = fly.math.wrapMulUL(z ^ (z >> 27), ((ulong)2496678331 << 32) | 321982955)
     return z ^ (z >> 31)
 }
 
-public void randSeed(fly_rng rng, const ulong seed) {
+public void randSeed(const fly_rng rng, const ulong seed) {
     ulong s = seed
     ulong z = 0
-    s = fly.math.wrapAddUL(s, 0x9e3779b97f4a7c15)
+    s = fly.math.wrapAddUL(s, ((ulong)2654435769 << 32) | 2135587861)
     z = fly.math.splitmix(s)
     rng.s0 = z
-    s = fly.math.wrapAddUL(s, 0x9e3779b97f4a7c15)
+    s = fly.math.wrapAddUL(s, ((ulong)2654435769 << 32) | 2135587861)
     z = fly.math.splitmix(s)
     rng.s1 = z
-    s = fly.math.wrapAddUL(s, 0x9e3779b97f4a7c15)
+    s = fly.math.wrapAddUL(s, ((ulong)2654435769 << 32) | 2135587861)
     z = fly.math.splitmix(s)
     rng.s2 = z
-    s = fly.math.wrapAddUL(s, 0x9e3779b97f4a7c15)
+    s = fly.math.wrapAddUL(s, ((ulong)2654435769 << 32) | 2135587861)
     z = fly.math.splitmix(s)
     rng.s3 = z
 }
 
-public double randFloat(fly_rng rng) {
+public double randFloat(const fly_rng rng) {
     ulong r = fly.math.rngNext(rng)
     ulong m = r >> 11
     // 53 bits: exactly what a double's mantissa holds, so the conversion is exact
@@ -525,27 +546,25 @@ public double randFloat(fly_rng rng) {
     return d * 1.1102230246251565e-16
 }
 
-public long randInt(fly_rng rng, const long a, const long b) {
-    long lo = a
-    long hi = b
-    if lo > hi {
-        return lo
+// randInt — a value in [a, b] (both included); a when a > b. The offset from `a`
+// is counted in ulong: b - a does not fit a long when the range spans more than
+// half of it (randInt(rng, 0, LONG_MAX), randInt(rng, LONG_MIN, LONG_MAX)).
+public long randInt(const fly_rng rng, const long a, const long b) {
+    if a > b {
+        return a
     }
-    long range = hi - lo + 1
-    ulong r_u = fly.math.rngNext(rng)
-    long r = 0
-    fly.llvm.ulongToLong(r_u, r)
-    if r < 0 {
-        r = 0 - r
+    ulong span = fly.math.wrapSubUL((ulong)b, (ulong)a)
+    ulong r = fly.math.rngNext(rng)
+    long allOnes = -1
+    if span == (ulong)allOnes {
+        // Every long is in range: the draw itself, read as a long.
+        return (long)r
     }
-    if range == 0 {
-        return r
-    } else {
-        return lo + (r % range)
-    }
+    ulong off = r % (span + 1)
+    return (long)fly.math.wrapAddUL((ulong)a, off)
 }
 
-public double randNormal(fly_rng rng, const double mu, const double sigma) {
+public double randNormal(const fly_rng rng, const double mu, const double sigma) {
     double u1 = fly.math.randFloat(rng)
     double u2 = fly.math.randFloat(rng)
     if u1 <= 0.0 {

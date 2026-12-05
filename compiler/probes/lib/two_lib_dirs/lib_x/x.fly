@@ -1,0 +1,16 @@
+namespace probe.x
+
+// The first library of the probe (see compiler/test/probes/LibProbeSuite.fly): it is built
+// into its own directory, so the program reaches it only if every -L directory
+// is read, not just the last one (fly-lang/fly#287).
+public class P {
+    public int tag = 1
+}
+
+public P make() {
+    return new P()
+}
+
+public int value(P p) {
+    return 10 + p.tag
+}

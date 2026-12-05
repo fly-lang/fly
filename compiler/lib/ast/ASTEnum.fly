@@ -24,6 +24,17 @@ public class ASTEnum : ASTNode {
         this.nodes = new List<ASTNode>()
     }
 
+    // free — the lists the parser handed over are this node's (fly-lang/fly#238)
+    public void free() {
+        if this.modifiers != null {
+            delete this.modifiers
+        }
+        if this.bases != null {
+            delete this.bases
+        }
+        delete this.nodes
+    }
+
     public List<ASTNode> getNodes() {
         return this.nodes
     }

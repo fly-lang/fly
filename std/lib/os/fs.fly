@@ -210,7 +210,7 @@ public File openOpts(const string path, const int flags, const int perm) {
 }
 
 // close closes the file descriptor of f.
-public void close(File f) {
+public void close(const File f) {
     fly.runtime.fs_close(f.fd)
 }
 
@@ -251,7 +251,7 @@ public fly.os.io.Buf read(const string path) {
 
 // write writes the bytes of data to path, creating or truncating the file.
 // perm is the Unix permission mode (e.g. 0644 = 420).
-public void write(const string path, fly.os.io.Buf data, const int perm) {
+public void write(const string path, const fly.os.io.Buf data, const int perm) {
     pointer cpath = strToCstr(path)
     int flags = 577
     int fd = 0
@@ -267,7 +267,7 @@ public void write(const string path, fly.os.io.Buf data, const int perm) {
 
 // append appends the bytes of data to path, creating the file if needed.
 // perm is applied only when creating the file.
-public void append(const string path, fly.os.io.Buf data, const int perm) {
+public void append(const string path, const fly.os.io.Buf data, const int perm) {
     pointer cpath = strToCstr(path)
     int flags = 1089
     int fd = 0
@@ -283,14 +283,14 @@ public void append(const string path, fly.os.io.Buf data, const int perm) {
 
 // seekTo moves the file offset of f to offset using the whence strategy.
 // whence: 0=SEEK_SET, 1=SEEK_CUR, 2=SEEK_END.  Returns new offset in out.
-public long seekTo(File f, const long offset, const int whence) {
+public long seekTo(const File f, const long offset, const int whence) {
     long res
     fly.runtime.fs_seek(f.fd, offset, whence, res)
     return res
 }
 
 // seekPos returns the current file offset of f (SEEK_CUR with offset 0).
-public long seekPos(File f) {
+public long seekPos(const File f) {
     long res
     long zero = 0
     int cur = 1
@@ -362,7 +362,7 @@ public bool exists(const string path) {
 }
 
 // sync calls fsync on f, flushing OS buffers to persistent storage.
-public void sync(File f) {
+public void sync(const File f) {
     int ret = 0
     fly.runtime.fs_fsync(f.fd, ret)
 }
@@ -604,7 +604,7 @@ public void dirDeleteAll(const string path) {
 
 // dirEntriesFree releases what dirRead returned — every entry's name and the
 // entry array — then empties it, so a second call is harmless.
-public void dirEntriesFree(DirEntries d) {
+public void dirEntriesFree(const DirEntries d) {
     if d.items != 0 {
         ulong i = 0
         while i < d.len {
@@ -623,7 +623,91 @@ public void dirEntriesFree(DirEntries d) {
     d.cap = 0
 }
 
-// dirRead lists the entries in path (excluding "." and "..") and fills out.
+// dirEntryLess — does the entry at a come before the entry at b? Names are
+// compared byte by byte; a name that is the start of the other comes first.
+bool dirEntryLess(const pointer a, const pointer b) {
+    pointer aName = mem.readPtr(a, 0)
+    pointer bName = mem.readPtr(b, 0)
+    int aLen = mem.readInt(a, 8)
+    int bLen = mem.readInt(b, 8)
+    int common = aLen
+    if bLen < common {
+        common = bLen
+    }
+    int c = 0
+    if common > 0 {
+        c = mem.compare(aName, bName, common)
+    }
+    if c != 0 {
+        return c < 0
+    }
+    return aLen < bLen
+}
+
+// dirEntriesSift — heap step of dirEntriesSort: sink the entry at index start
+// to its place among the first count entries. tmp holds one entry for a swap.
+void dirEntriesSift(const pointer items, const ulong start, const ulong count, const pointer tmp) {
+    ulong root = start
+    bool go = true
+    while go {
+        ulong child = root * 2 + 1
+        if child >= count {
+            go = false
+        } else {
+            ulong next = child + 1
+            if next < count {
+                ulong childOff = child * 56
+                ulong nextOff = next * 56
+                if dirEntryLess(items + childOff, items + nextOff) {
+                    child = next
+                }
+            }
+            ulong rootOff = root * 56
+            ulong bigOff = child * 56
+            pointer rootSlot = items + rootOff
+            pointer bigSlot = items + bigOff
+            if dirEntryLess(rootSlot, bigSlot) {
+                mem.copy(tmp, rootSlot, 56)
+                mem.copy(rootSlot, bigSlot, 56)
+                mem.copy(bigSlot, tmp, 56)
+                root = child
+            } else {
+                go = false
+            }
+        }
+    }
+}
+
+// dirEntriesSort — put the count entries at items in the order of their
+// names (dirEntryLess). The operating system lists a directory in no promised
+// order, and the same directory may come back in another one; a heap sort
+// keeps a directory of tens of thousands of entries cheap.
+void dirEntriesSort(const pointer items, const ulong count) {
+    if count < 2 {
+        return
+    }
+    pointer tmp = 0
+    fly.runtime.mem_alloc(56, tmp)
+    ulong i = count / 2
+    while i > 0 {
+        i = i - 1
+        dirEntriesSift(items, i, count, tmp)
+    }
+    ulong end = count
+    while end > 1 {
+        end = end - 1
+        ulong endOff = end * 56
+        pointer last = items + endOff
+        mem.copy(tmp, items, 56)
+        mem.copy(items, last, 56)
+        mem.copy(last, tmp, 56)
+        dirEntriesSift(items, 0, end, tmp)
+    }
+    fly.runtime.mem_free(tmp, 56)
+}
+// dirRead lists the entries in path (excluding "." and ".."), sorted by name
+// byte by byte: the same directory always comes back in the same order, on every
+// operating system (fly-lang/fly#273).
 // DirEntry layout in raw heap memory (56 bytes, little-endian):
 //   0: string.ptr   (i64)   8 bytes
 //   8: string.size  (i32)   4 bytes
@@ -799,6 +883,7 @@ public DirEntries dirRead(const string path) {
 
     fly.runtime.dir_close(dh)
     fly.runtime.mem_free(dbuf, (ulong)bufsize)
+    dirEntriesSort(items, count)
     res.items = items
     res.len = count
     res.cap = cap
@@ -1095,7 +1180,7 @@ public string readBytes(const string path) {
     int total = 0
     bool go = true
     while go {
-        ulong want = fsize - total
+        ulong want = fsize - (ulong)total
         if want == 0 {
             go = false
         } else {

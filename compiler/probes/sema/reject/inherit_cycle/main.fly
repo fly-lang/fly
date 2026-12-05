@@ -1,0 +1,9 @@
+// Two classes, each the base of the other: reported once, at the first.
+class A : B {
+}
+
+class B : A {
+}
+
+void main() {
+}

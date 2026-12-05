@@ -1,0 +1,43 @@
+// A private method is not part of what a subclass inherits: a subclass may have
+// one of the same signature, and each class calls its own (fly-lang/fly#294 -
+// the subclass's used to replace the base's in the method table).
+class Base {
+    public Base() {
+    }
+    private int secret() {
+        return 1
+    }
+    private int first() {
+        return 10
+    }
+    public int run() {
+        return this.secret() + this.first()
+    }
+}
+class Derived : Base {
+    public Derived() {
+    }
+    private int secret() {
+        return 2
+    }
+    public int own() {
+        return this.secret()
+    }
+}
+void main() {
+    Derived d = new Derived()
+    int run = d.run()
+    int own = d.own()
+    Base b = d
+    int viaBase = b.run()
+    delete d
+    if run != 11 {
+        fail 1, "the base calls its own private methods"
+    }
+    if own != 2 {
+        fail 2, "the derived class calls its own"
+    }
+    if viaBase != 11 {
+        fail 3, "through the base"
+    }
+}

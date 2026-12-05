@@ -1,0 +1,1 @@
+a case label of type 'Color' in a switch over 'int'

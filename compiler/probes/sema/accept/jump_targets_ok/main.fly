@@ -1,0 +1,64 @@
+import fly.os.env
+
+// What stays valid around the checks of fly-lang/fly#337: a jump at the END of
+// a nested block, with statements after the loop that contains it; and every
+// kind of place an assignment or `++` can write to. Exits with the number of
+// the check that failed.
+
+class Box {
+    public int v
+    public static int count = 0
+
+    public Box() { }
+}
+
+struct Pair {
+    int a
+    int b
+}
+
+void check(const bool ok, const int code) {
+    if ok == false {
+        env.exit(code)
+    }
+}
+
+int loop() {
+    int i = 0
+    while true {
+        i++
+        if i == 3 {
+            break
+        }
+        if i == 1 {
+            continue
+        }
+    }
+    int k = i
+    i = k + 1
+    return i
+}
+
+void main() {
+    check(loop() == 4, 1)
+    int x = 1
+    x = 2
+    x += 3
+    x++
+    check(x == 6, 2)
+    int[] xs = {1, 2}
+    xs[0] = 5
+    xs[1]++
+    check(xs[0] + xs[1] == 8, 3)
+    Box bx = new Box()
+    bx.v = 4
+    bx.v++
+    check(bx.v == 5, 4)
+    Box.count = 2
+    Box.count++
+    check(Box.count == 3, 5)
+    delete bx
+    Pair p = {a = 1, b = 2}
+    p.a = 7
+    check(p.a == 7, 6)
+}

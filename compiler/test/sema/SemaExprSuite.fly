@@ -14,6 +14,7 @@ suite SemaExprSuite {
 
     void valueTest() {
         case "bool / int / float / string values": {
+            Pool casePool = openPool()
             SourceLocation loc = slGetFileLoc(0)
             SemaBoolType bt = new SemaBoolType()
             ASTBoolValue ab = new ASTBoolValue(loc, true)
@@ -37,8 +38,10 @@ suite SemaExprSuite {
             ASTStringValue astr = new ASTStringValue(loc, "hi")
             SemaStringValue ss = new SemaStringValue(astr, strt)
             assert.assertStr(ss.getValue(), "hi", 6)
+            delete casePool
         }
         case "array value holds elements": {
+            Pool casePool = openPool()
             SourceLocation loc = slGetFileLoc(0)
             SemaIntType it = new SemaIntType(SemaIntTypeKind.TYPE_INT, "int")
             ASTArrayValue aav = new ASTArrayValue(loc)
@@ -46,13 +49,15 @@ suite SemaExprSuite {
             ASTNumberValue an = new ASTNumberValue(loc, "1")
             SemaIntValue e = new SemaIntValue(an, it, "1")
             sav.addValue(e)
-            List<SemaValue> vs = sav.getValues()
+            List<SemaExpr> vs = sav.getValues()
             assert.assertEqI((int)vs.size(), 1, 7)
+            delete casePool
         }
     }
 
     void varTest() {
         case "SemaVar base: name + const + type": {
+            Pool casePool = openPool()
             SourceLocation loc = slGetFileLoc(0)
             List<ASTModifier> mods = new List<ASTModifier>()
             ASTBuiltinType bt = new ASTBuiltinType(loc, ASTBuiltinTypeKind.TYPE_INT)
@@ -65,6 +70,7 @@ suite SemaExprSuite {
             assert.assertTrue(v.isConstant(), 12)
             SemaType vt = v.getType()
             assert.assertTrue(vt.isInteger(), 13)
+            delete casePool
         }
     }
 }

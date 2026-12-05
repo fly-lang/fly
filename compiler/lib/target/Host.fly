@@ -20,6 +20,7 @@ public string hostTripleStr() {
     llvm.getDefaultTargetTriple(tp)
     pointer p = tp
     if p == 0 {
+        delete llvm
         return ""
     }
 
@@ -31,6 +32,7 @@ public string hostTripleStr() {
         b = mem.readByte(p, len)
     }
     string s = str.fromBytes(p, len)
+    delete llvm
     return s
 }
 
@@ -41,5 +43,7 @@ public Arch hostArch() {
         return Arch.UNKNOWN
     }
     Triple tr = tripleParse(t)
-    return tr.getArch()
+    Arch a = tr.getArch()
+    delete tr
+    return a
 }

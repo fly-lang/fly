@@ -6,7 +6,8 @@ import fly.compiler.sema.SemaExpr
 import fly.compiler.sema.SemaType
 import fly.compiler.ast.ASTUnary
 
-// SemaUnary — resolved unary operation. 1:1 with C++ SemaUnary.
+// SemaUnary — resolved unary operation: the AST node (which has the operator)
+// and the resolved operand.
 public class SemaUnary : SemaExpr {
 
     ASTUnary unaryAst

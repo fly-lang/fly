@@ -8,9 +8,8 @@ import fly.str
 
 // ─────────────────────────────────────────────────────────────────────────────
 // ParserClass — class/struct/interface/suite declaration parsing, split out of
-// Parser to mirror fly/compiler/Parser/ParserClass.cpp. Static methods threading
-// the Parser `p`. Members (attribute / constructor / method) self-register into
-// the class via ASTBuilder.Create*.
+// Parser. Static methods threading the Parser `p`. Members (attribute /
+// constructor / method) self-register into the class via ASTBuilder.Create*.
 // ─────────────────────────────────────────────────────────────────────────────
 
 public class ParserClass {
@@ -41,6 +40,7 @@ public class ParserClass {
         // generic type parameters: `class Box<T, U : Bound>`
         List<ASTType> typeParams = new List<ASTType>()
         if p.curIsPunct("<") {
+            delete typeParams
             typeParams = p.parseTypeParams()
         }
         // bases: ': Base (, Base)*'
@@ -66,8 +66,8 @@ public class ParserClass {
             ctp.add(typeParams.get(ti))
             ti = ti + 1
         }
+        delete typeParams
         p.expectPunct("{")
-        p.setCurClass(c)
         bool go = p.curIsPunct("}") == false && p.hadErr() == false
         while go {
             ParserClass.parseMember(p, c, nm)
@@ -75,7 +75,6 @@ public class ParserClass {
                 go = false
             }
         }
-        p.setCurClass(null)
         // The closing brace, BEFORE consuming it: with getLoc() it delimits the
         // class's own text, which HeaderGen slices to ship a generic template.
         c.setEndLoc(p.curLoc())
@@ -83,10 +82,17 @@ public class ParserClass {
         return c
     }
 
-    // parseMember — a constructor, method, or attribute.
+    // parseMember — a constructor, a destructor, a method or an attribute.
     public static void parseMember(const Parser p, const ASTClass c, const string className) {
         List<ASTModifier> mmods = p.parseModifiers()
         SourceLocation loc = p.curLoc()
+        // Destructor: delete ( ) { ... }  (fly-lang/fly#322).
+        // Its shape (no parameters, no modifier, one per class) is checked by
+        // Sema. `delete` is a reserved word, so no other member has that name.
+        if p.curIsKw("delete") && p.nxtIsPunct("(") {
+            ParserClass.parseDestructor(p, c, className, mmods, loc, null)
+            return
+        }
         // Constructor: ClassName ( ... ) { ... }  (name == class, no return type)
         if p.curIsNamePart() && str.equals(p.curText(), className) && p.nxtIsPunct("(") {
             p.bump()  // class name
@@ -102,6 +108,20 @@ public class ParserClass {
         }
         // Otherwise: Type name  →  method (if '(') or attribute
         ASTType ty = p.parseType()
+        // `void delete()`: a destructor written with a return type, which Sema
+        // reports
+        if p.curIsKw("delete") && p.nxtIsPunct("(") {
+            ParserClass.parseDestructor(p, c, className, mmods, loc, ty)
+            return
+        }
+        // A method with several return types: `T1, T2 name(...)`, as a
+        // function (fly-lang/fly#349). Only a method may follow such a list.
+        List<ASTType> retTypes = new List<ASTType>()
+        retTypes.add(ty)
+        while p.curIsPunct(",") {
+            p.bump()
+            retTypes.add(p.parseType())
+        }
         string nm = ""
         SourceLocation nloc = p.curLoc()      // the NAME token, for setNameLoc
         if p.curIsNamePart() {
@@ -110,6 +130,14 @@ public class ParserClass {
             p.bump()
         } else {
             p.reportErr(DiagID.err_parser_identifier_expected)
+            delete mmods            // no member took the modifiers
+            delete retTypes
+            return
+        }
+        if retTypes.size() > 1 && p.curIsPunct("(") == false {
+            p.reportErr(DiagID.err_parser_identifier_expected)
+            delete mmods
+            delete retTypes
             return
         }
         if p.curIsPunct("(") {
@@ -121,12 +149,15 @@ public class ParserClass {
             }
             ASTMethod meth = ASTBuilder.CreateClassMethod(loc, c, nm, mmods, params, mbody)
             p.endBody(meth)
-            meth.setReturnType(ty)
+            if retTypes.size() == 1 {
+                meth.setReturnType(ty)
+            } else {
+                meth.setReturnTypes(retTypes)
+            }
             meth.setNameLoc(nloc)
         } else {
             // Attribute, optionally with a field initializer: `Type name = expr`.
-            // Mirrors the local-var decl path (Parser.parseDecl); the reference
-            // parser did this too (ParserClass.cpp) — the self-host port dropped it.
+            // Mirrors the local-var decl path (Parser.parseDecl).
             ASTExpr init = null
             if p.curIsPunct("=") {
                 p.bump()
@@ -134,6 +165,29 @@ public class ParserClass {
             }
             ASTAttribute attr = ASTBuilder.CreateClassAttribute(loc, c, ty, nm, mmods, init)
             attr.setNameLoc(nloc)
+        }
+        delete retTypes
+    }
+
+    // parseDestructor — `delete(params) { body }`, the current token `delete`:
+    // a method named `-<class>`, a name no other member can have and no call
+    // can spell. `ty` is a return type written before it (an error for Sema).
+    public static void parseDestructor(const Parser p, const ASTClass c, const string className,
+            const List<ASTModifier> mmods, const SourceLocation loc, const ASTType ty) {
+        SourceLocation nloc = p.curLoc()
+        string nm = str.concat("-", className)
+        p.bump()  // delete
+        List<ASTParam> params = p.parseParams()
+        ASTBlockStmt dbody = null
+        p.beginBody()
+        if p.curIsPunct("{") {
+            dbody = p.parseBlock()
+        }
+        ASTMethod d = ASTBuilder.CreateClassMethod(loc, c, nm, mmods, params, dbody)
+        p.endBody(d)
+        d.setNameLoc(nloc)
+        if ty != null {
+            d.setReturnType(ty)
         }
     }
 }

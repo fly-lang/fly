@@ -1,0 +1,8 @@
+// fly-lang/fly#340: an interface method declared twice.
+interface Shape {
+    int sides()
+    int sides()
+}
+
+void main() {
+}

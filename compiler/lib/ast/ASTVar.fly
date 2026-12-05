@@ -14,6 +14,7 @@ public class ASTVar : ASTNode {
     string name
     List<ASTModifier> modifiers
     ASTExpr expr
+    bool lazyInit
 
     public ASTVar(const SourceLocation loc, const ASTType type, const string name, const List<ASTModifier> modifiers) {
         super(ASTKind.VAR, loc)
@@ -25,6 +26,14 @@ public class ASTVar : ASTNode {
         // rather than left to the allocator. See ASTBuilder.CreateParam for the
         // seed defect that once made it non-null.
         this.expr = null
+        this.lazyInit = false
+    }
+
+    // free — the lists the parser handed over are this node's (fly-lang/fly#238)
+    public void free() {
+        if this.modifiers != null {
+            delete this.modifiers
+        }
     }
 
     public ASTType getType() {
@@ -44,5 +53,15 @@ public class ASTVar : ASTNode {
     }
     public void setExpr(const ASTExpr expr) {
         this.expr = expr
+    }
+
+    // isLazyInit: a STATIC field whose initializer is not a constant (set by
+    // the resolver): it runs on the first use of such a field of its class
+    // (fly-lang/fly#256), and a library header marks the field.
+    public bool isLazyInit() {
+        return this.lazyInit
+    }
+    public void setLazyInit(const bool lazyInit) {
+        this.lazyInit = lazyInit
     }
 }

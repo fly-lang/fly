@@ -37,7 +37,7 @@ suite TokenKindsSuite {
         }
     }
 
-    // Fine-grained kinds (TokenKinds.def) used by the 1:1 parser port.
+    // Fine-grained kinds (TokenKinds.fly): one per keyword and punctuator, as the parser uses them.
     void keywordKindTest() {
         case "getKeywordKind": {
             assert.assertTrue(getKeywordKind("namespace") == TokenKind.kw_namespace, 20)

@@ -1,4 +1,4 @@
-namespace abi.probe
+namespace probe
 
 // The SEED-built side of the ABI probe (see ci/windows/test_abi.ps1). Every
 // function here is compiled by the pinned reference seed into an archive; the

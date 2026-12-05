@@ -10,15 +10,15 @@ set -u
 cd "$(dirname "$0")/../.."
 
 STAGE="${STAGE:-2}"
-EXE="build/stage$STAGE/bin/fly-registry"
-[ -x "$EXE" ] || { echo "error: '$EXE' not found - run build_registry.sh first."; exit 1; }
+EXE=".fly/bootstrap/stage$STAGE/bin/fly-registry"
+[ -x "$EXE" ] || { echo "error: '$EXE' not found - run ci/linux/stage2.sh first."; exit 1; }
 EXE="$(cd "$(dirname "$EXE")" && pwd)/$(basename "$EXE")"
 
 FIX="std/test/fixtures/regpkg.tar.gz"
 [ -f "$FIX" ] || { echo "error: fixture '$FIX' not found."; exit 1; }
 FIXABS="$(cd "$(dirname "$FIX")" && pwd)/$(basename "$FIX")"
 
-D="build/stage$STAGE/registry_test"
+D=".fly/bootstrap/stage$STAGE/registry_test"
 rm -rf "$D"; mkdir -p "$D"
 STORAGE="$(cd "$D" && pwd)"
 TOKEN="secret-token"
@@ -125,6 +125,86 @@ printf 'this is not a gzip archive at all' > "$TMP/junk.bin"
 build_request POST /v1/other/9.9.9 "$TOKEN" "$TMP/junk.bin" "$REQ"; serve_one "$REQ" "$RESP"
 check "$(head -c 32 "$RESP" | grep -q '400' && echo 1 || echo 0)" "a non-gzip publish body is rejected with 400"
 check "$([ ! -f "$STORAGE/other/9.9.9.tar.gz" ] && echo 1 || echo 0)" "the rejected upload left nothing on disk"
+
+# 10. a project fetches its dependency from the registry (fly-lang/fly#300).
+# The registry holds mypkg 1.0.0 and, published here, the free version
+# 1.0.0-RC1. A project names the registry in its manifest (`registries`, and
+# `registry` for the dependencies that name none) and `fly lock` resolves:
+# `^1.0` takes 1.0.0 - an operator never selects a free version - and
+# `1.0.0-RC1`, written in full, takes that one.
+build_request POST /v1/mypkg/1.0.0-RC1 "$TOKEN" "$FIXABS" "$REQ"; serve_one "$REQ" "$RESP"
+check "$(head -c 32 "$RESP" | grep -q '201' && echo 1 || echo 0)" "a free version (1.0.0-RC1) is published"
+
+FLYBIN="$(dirname "$EXE")/fly"
+SRVOUT="$TMP/serve.out"
+"$EXE" --storage "$STORAGE" --host 127.0.0.1 --port 0 --token "$TOKEN" > "$SRVOUT" 2>&1 &
+SRV=$!
+PORT=0; tries=0
+while [ "$PORT" -eq 0 ] && [ "$tries" -lt 200 ]; do
+    PORT=$(grep -oE 'ready[[:space:]]*:[[:space:]]*port[[:space:]]+[0-9]+' "$SRVOUT" 2>/dev/null | grep -oE '[0-9]+$' || echo 0)
+    [ -z "$PORT" ] && PORT=0
+    [ "$PORT" -eq 0 ] && sleep 0.05
+    tries=$((tries+1))
+done
+check "$([ "$PORT" -ne 0 ] && echo 1 || echo 0)" "the registry serves on a port ($PORT)"
+
+# lock_with <dir> <requirement> — a project whose one dependency is mypkg
+lock_with() {
+    mkdir -p "$D/$1"
+    cat > "$D/$1/Manifest.fly" << EOF
+class Consumer : fly.meta.Manifest {
+    string name = "consumer"
+    string version = "0.1.0"
+    Registry[] registries = { { name = "local", url = "http://127.0.0.1:$PORT" } }
+    string registry = "local"
+    Dependency[] dependencies = { new Dependency("mypkg", "$2") }
+    Target[] targets = { { name = "consumer", srcDirs = { "src" } } }
+}
+EOF
+    mkdir -p "$D/$1/src"
+    cat > "$D/$1/src/main.fly" << 'EOF'
+import fly.os.io
+import fly.str
+import mypkg
+
+void main() {
+    io.printLn(str.concat("mypkg answers ", str.convert(mypkg.answer())))
+}
+EOF
+    (cd "$D/$1" && FLYLANG_CACHE="$STORAGE/cache_$1" "$FLYBIN" lock > lock.log 2>&1)
+}
+# build_in <dir> — fly build of that project, with its own cache
+build_in() {
+    (cd "$D/$1" && FLYLANG_CACHE="$STORAGE/cache_$1" "$FLYBIN" build > build.log 2>&1)
+}
+if [ "$PORT" -ne 0 ]; then
+    lock_with consumer '^1.0'; lrc=$?
+    check "$([ $lrc -eq 0 ] && [ -f "$D/consumer/Lock.fly" ] && echo 1 || echo 0)" "fly lock resolves a dependency from the project's registry ($(tail -1 "$D/consumer/lock.log"))"
+    check "$(grep -q '"mypkg"' "$D/consumer/Lock.fly" 2>/dev/null && grep -q '"1.0.0"' "$D/consumer/Lock.fly" && ! grep -q 'RC1' "$D/consumer/Lock.fly" && echo 1 || echo 0)" "^1.0 locks mypkg 1.0.0, never the free 1.0.0-RC1"
+    check "$(find "$STORAGE/cache_consumer" -name Manifest.fly 2>/dev/null | grep -q . && echo 1 || echo 0)" "the package is unpacked in the cache"
+    lock_with consumer_rc '1.0.0-RC1'; lrc=$?
+    check "$([ $lrc -eq 0 ] && grep -q '"1.0.0-RC1"' "$D/consumer_rc/Lock.fly" 2>/dev/null && echo 1 || echo 0)" "a free version is had by writing it in full ($(tail -1 "$D/consumer_rc/lock.log"))"
+    lock_with consumer_none '^7.0'; lrc=$?
+    check "$([ $lrc -ne 0 ] && grep -q 'no version of mypkg satisfies' "$D/consumer_none/lock.log" && echo 1 || echo 0)" "a requirement no version satisfies is an error"
+
+    # 11. the build uses the dependency (fly-lang/fly#301): `fly build` builds
+    # mypkg as a library from its own manifest, under the project's output, and
+    # the program that imports it links it and runs.
+    build_in consumer; brc=$?
+    check "$([ $brc -eq 0 ] && echo 1 || echo 0)" "fly build of a project with a registry dependency ($(tail -1 "$D/consumer/build.log"))"
+    check "$(ls "$D/consumer/.fly/debug/deps/mypkg" 2>/dev/null | grep -q 'mypkg' && echo 1 || echo 0)" "the dependency is built under the project's output (target/debug/deps/mypkg)"
+    cr="$("$D/consumer/.fly/debug/consumer" 2>&1 || true)"
+    check "$([ "$cr" = "mypkg answers 42" ] && echo 1 || echo 0)" "the program calls a function of the dependency (printed: $cr)"
+    build_in consumer; brc=$?
+    check "$([ $brc -eq 0 ] && grep -q 'up-to-date consumer' "$D/consumer/build.log" && echo 1 || echo 0)" "a second build finds everything up to date"
+    # with no Lock.fly the build resolves by itself and writes it
+    lock_with consumer_fresh '^1.0'
+    rm -f "$D/consumer_fresh/Lock.fly"; rm -rf "$STORAGE/cache_consumer_fresh"
+    build_in consumer_fresh; brc=$?
+    fr="$("$D/consumer_fresh/.fly/debug/consumer" 2>&1 || true)"
+    check "$([ $brc -eq 0 ] && [ -f "$D/consumer_fresh/Lock.fly" ] && [ "$fr" = "mypkg answers 42" ] && echo 1 || echo 0)" "with no Lock.fly the build resolves, fetches and writes it ($(tail -1 "$D/consumer_fresh/build.log"))"
+fi
+kill "$SRV" 2>/dev/null; wait "$SRV" 2>/dev/null
 
 if [ "$failed" -ne 0 ]; then echo "test_registry: FAILED"; exit 1; fi
 echo "test_registry: all checks passed"

@@ -18,12 +18,12 @@ cd "$(dirname "$0")/../.."
 . ci/linux/platform.sh
 
 STAGE="${STAGE:-2}"
-FLY="${FLY:-build/stage$STAGE/bin/fly}"
+FLY="${FLY:-.fly/bootstrap/stage$STAGE/bin/fly}"
 [ -x "$FLY" ] || { echo "error: compiler '$FLY' not found."; exit 1; }
 FLY="$(cd "$(dirname "$FLY")" && pwd)/$(basename "$FLY")"
 
 CEILING_KB=$((20 * 1024))
-OUT="build/test/leaks"
+OUT=".fly/bootstrap/test/leaks"
 mkdir -p "$OUT"
 
 failed=0

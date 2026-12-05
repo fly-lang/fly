@@ -6,7 +6,7 @@ import fly.compiler.sema.SemaVar
 import fly.compiler.sema.SemaType
 import fly.compiler.ast.ASTParam
 
-// SemaParam — a resolved function/method parameter. 1:1 with C++.
+// SemaParam — a resolved function/method parameter.
 public class SemaParam : SemaVar {
     // The hidden return slot(s) the Resolver appends for a non-void signature are
     // parameters like any other at the ABI level, but they are not the user's:

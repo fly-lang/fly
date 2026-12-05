@@ -7,7 +7,7 @@ import fly.compiler.sema.SemaType
 import fly.compiler.sema.SemaComment
 import fly.compiler.ast.ASTEnumEntry
 
-// SemaEnumEntry — a resolved enum value. 1:1 with C++ SemaEnumEntry.
+// SemaEnumEntry — a resolved enum value: its AST entry, its index and its comment.
 public class SemaEnumEntry : SemaExpr {
 
     ASTEnumEntry entryAst

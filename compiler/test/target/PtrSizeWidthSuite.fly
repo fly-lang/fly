@@ -35,17 +35,28 @@ public string cgIRTarget(const string src, const string triple) {
     SemaContext ctx = new SemaContext(diags)
     List<SemaModule> mres = ctx.Resolve(mods, false)
     if diags.hasErrorOccurred() {
+        delete ctx
+        delete mods
+        delete p
         fail 92, "cgIRTarget: source did not resolve"
     }
     CodeGenModule cgm = new CodeGenModule("t")
-    TargetInfo ti = targetInfoCreate(new TargetOptions(triple))
+    TargetOptions tiOpts = new TargetOptions(triple)
+    TargetInfo ti = targetInfoCreate(tiOpts)
     cgm.configureTarget(ti)              // sets pointer width for pointer
     cgm.generate(ctx.getReg())
     bool ok = false
     cgm.verify(ok)
     assert.assertTrue(ok, 91)
     cgm.emitIR("/tmp/cg/pointer.ll")
-    return fs.readStr("/tmp/cg/pointer.ll")
+    delete ti
+    string result = fs.readStr("/tmp/cg/pointer.ll")
+    delete tiOpts
+    delete cgm
+    delete ctx
+    delete mods
+    delete p
+    return result
 }
 
 suite PtrSizeWidthSuite {

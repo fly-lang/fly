@@ -11,8 +11,8 @@ import fly.data.List
 import fly.str
 
 // ─────────────────────────────────────────────────────────────────────────────
-// CodeGenCall — lower a SemaCall to the uniform calling convention (from the
-// reference compiler): the callee is `void (errPtr, arg1, …, argN, [outPtr])` with
+// CodeGenCall — lower a SemaCall to Fly's uniform calling convention:
+// the callee is `void (errPtr, arg1, …, argN, [outPtr])` with
 // every operand passed BY POINTER. So the call site:
 //   1) passes the current function's error pointer (LLVM param 0) first,
 //   2) materialises each argument into a fresh alloca and passes that pointer,
@@ -30,13 +30,13 @@ public class CodeGenCall {
         SemaFunctionBase fn = node.getFunction()
 
         // fly.llvm.* calls lower to INLINE IR (no archive symbol exists) and
-        // fly.runtime.* to DIRECT C calls — mirrors the reference's
-        // CodeGenStdLibLLVM / CodeGenStdLibRuntime dispatch (audit V4 fase 2).
-        if str.equals(fn.getNamespaceName(), "fly_llvm") {
+        // fly.runtime.* to DIRECT C calls; both are handled by CodeGenIntrinsics
+        // (audit V4 fase 2).
+        if str.equals(fn.getNamespaceName(), "fly.llvm") {
             CodeGenIntrinsics.genLLVM(cge, node)
             return
         }
-        if str.equals(fn.getNamespaceName(), "fly_runtime") {
+        if str.equals(fn.getNamespaceName(), "fly.runtime") {
             CodeGenIntrinsics.genRuntime(cge, node)
             return
         }
@@ -90,16 +90,26 @@ public class CodeGenCall {
         // slot. Non-integer or exactly-matching args are stored as-is.
         List<SemaParam> calleeParams = fn.getParams()
         List<pointer> argTemps = new List<pointer>()
+        List<pointer> recvCells = new List<pointer>()
+        List<SemaExpr> recvExprs = new List<SemaExpr>()
         int i = 0
         while i < realCount {
             SemaExpr a = args.get(i)
 
+            // A receiver of a multi-assignment gets its result after the call,
+            // from a fresh slot (fly-lang/fly#330).
+            bool passedDirect = false
+            pointer rcell = CodeGenExprOps.recvTemp(cge, node, i, realCount)
+            if rcell != 0 {
+                argAddrs.add(rcell)
+                recvCells.add(rcell)
+                recvExprs.add(a)
+                passedDirect = true
+            }
             // Writable (non-const) param + variable arg: pass the ORIGINAL
             // storage address, so callee writes reach the caller's variable —
-            // multi-out functions like math.divmod(q, r) depend on it (audit V4;
-            // mirrors the reference's addArgs output-param fast-path).
-            bool passedDirect = false
-            if i < calleeParams.size() {
+            // multi-out functions like math.divmod(q, r) depend on it (audit V4).
+            if passedDirect == false && i < calleeParams.size() {
                 SemaParam cp = calleeParams.get(i)
                 if cp.isConstant() == false {
                     if a.isVarExpr() {
@@ -122,12 +132,10 @@ public class CodeGenCall {
                     }
                     cpConst = cp2.isConstant()
                 }
-                // Reference ABI: a CONST CLASS/INTERFACE/STRUCT argument is passed BY
+                // Calling convention: a CONST CLASS/INTERFACE/STRUCT argument is passed BY
                 // VALUE — the object pointer itself in the register — NOT wrapped in a
-                // temp. Mirrors fly/ CodeGenExpr::addArgs, which pushes an already-pointer
-                // value directly and only allocas non-pointer values: the reference keys
-                // purely on "the value is already a pointer", so it makes NO class/struct
-                // distinction here. Passing a handle by &temp made an archive callee store
+                // temp. The rule keys on "the value is already a pointer", so it makes NO
+                // class/struct distinction. Passing a handle by &temp made an archive callee store
                 // the temp's ADDRESS (a stack ptr) where the handle belongs → later virtual
                 // dispatch jumped to garbage; keeping STRUCTs off the same rule was that
                 // defect one level down — a `const StructType` arg reached a SEED-built
@@ -166,58 +174,15 @@ public class CodeGenCall {
         }
 
         // (3) out pointer for a non-void return. For a CLASS-kind result the
-        // reference convention is: the out slot holds a POINTER to storage the
-        // callee writes through — STRUCT results get a stack pre-allocation,
-        // CLASS/INTERFACE results a heap one (mirrors addArgs; without it the
-        // archive callee writes through garbage → segfault, audit V4 fase 2).
+        // out slot holds a POINTER: a STRUCT result gets a stack pre-allocation
+        // the callee writes through (without it the callee writes through
+        // garbage → segfault, audit V4 fase 2); a CLASS/INTERFACE slot starts
+        // null and the callee stores its object's pointer there.
         // One slot per synthetic out var, in declaration order; the FIRST is the
         // call's rvalue. Multi-return passes several, so this loops.
         pointer outPtr = 0
         if hasOut {
-            int oi = 0
-            while oi < outCount {
-                SemaLocalVar ov = outVar
-                if oi < outVars.size() {
-                    ov = outVars.get(oi)
-                }
-                SemaType ot = ov.getType()
-                pointer oty = cge.lowerType(ot)
-                pointer slot
-                llvm.buildAlloca(b, oty, "callout", slot)
-                // Zero the slot before the call. A callee that `fail`s returns
-                // without ever reaching a `return`, so the slot keeps whatever the
-                // stack held: the caller then read an uninitialised string and the
-                // first str call on it access-violated. Under the old out variable
-                // a fallible function assigned `out` before failing; there is no
-                // way to say that any more, so the default belongs here.
-                SemaClassType oc = null
-                if ot != null {
-                    oc = ot.asClass()
-                }
-                if oc == null {
-                    pointer zeroOut
-                    llvm.constNull(oty, zeroOut)
-                    llvm.buildStore(b, zeroOut, slot)
-                }
-                if oc != null {
-                    pointer sty = oc.getLlvmStructType()
-                    if sty != 0 {
-                        pointer target
-                        if oc.getClassKind() == SemaClassKind.STRUCT {
-                            llvm.buildAlloca(b, sty, "outobj", target)
-                        } else {
-                            llvm.buildMalloc(b, sty, "outobj", target)
-                        }
-                        llvm.buildStore(b, target, slot)
-                    }
-                }
-                ov.setLlvmAlloca(slot)
-                argAddrs.add(slot)
-                if oi == 0 {
-                    outPtr = slot
-                }
-                oi = oi + 1
-            }
+            outPtr = CodeGenCall.outSlots(cge, outVar, outVars, outCount, argAddrs)
         }
 
         CodeGenModule m = cge.getCgm()
@@ -226,6 +191,9 @@ public class CodeGenCall {
         cg.buildCallN(b, fnTy, fnVal, argAddrs, "", callV)
         CodeGenExprOps.freeArgTemps(cge, argTemps)
         CodeGenError.propagate(cge)
+        CodeGenExprOps.moveToReceivers(cge, recvCells, recvExprs)
+        delete recvCells
+        delete recvExprs
 
         // the call's rvalue is the out slot reloaded (void calls produce nothing).
         if hasOut {
@@ -235,5 +203,72 @@ public class CodeGenCall {
             node.setLlvmValue(loaded)
             CodeGenExprOps.markOwnedResult(node, outVar.getType())
         }
+        delete argTemps
+        delete argAddrs
+    }
+
+    // outSlots — one zeroed slot per synthetic out var of a call, in declaration
+    // order, each added to `argAddrs`; returns the FIRST, the call's rvalue.
+    // A multi-return callee carries several (`outVars`); a single-return call may
+    // record only `outVar`, so `outCount` says how many slots the callee takes.
+    // Shared by function calls and method calls (fly-lang/fly#349).
+    // For a CLASS-kind result the slot holds a POINTER: a STRUCT result gets a
+    // stack pre-allocation the callee writes through; a CLASS/INTERFACE slot
+    // starts null and the callee stores its object's pointer there.
+    public static pointer outSlots(const CodeGenExpr cge, const SemaLocalVar outVar,
+            const List<SemaLocalVar> outVars, const int outCount, const List<pointer> argAddrs) {
+        LLVM llvm = cge.getLLVM()
+        pointer b = cge.getBuilder()
+        pointer outPtr = 0
+        int oi = 0
+        while oi < outCount {
+            SemaLocalVar ov = outVar
+            if oi < outVars.size() {
+                ov = outVars.get(oi)
+            }
+            SemaType ot = ov.getType()
+            pointer oty = cge.lowerType(ot)
+            pointer slot
+            llvm.buildAlloca(b, oty, "callout", slot)
+            // Zero the slot before the call. A callee that `fail`s returns
+            // without ever reaching a `return`, so the slot keeps whatever the
+            // stack held: the caller then read an uninitialised string and the
+            // first str call on it access-violated.
+            SemaClassType oc = null
+            if ot != null {
+                oc = ot.asClass()
+            }
+            if oc == null {
+                pointer zeroOut
+                llvm.constNull(oty, zeroOut)
+                llvm.buildStore(b, zeroOut, slot)
+            }
+            if oc != null {
+                pointer sty = oc.getLlvmStructType()
+                if sty != 0 {
+                    pointer target
+                    if oc.getClassKind() == SemaClassKind.STRUCT {
+                        llvm.buildAlloca(b, sty, "outobj", target)
+                        // zeroed: the callee's return local lives here (NRVO)
+                        // and an assignment to it releases what it held
+                        // (fly-lang/fly#324)
+                        pointer zeroObj
+                        llvm.constNull(sty, zeroObj)
+                        llvm.buildStore(b, zeroObj, target)
+                    } else {
+                        // the callee stores its object's pointer here
+                        llvm.constPointerNull(cge.ptrType(), target)
+                    }
+                    llvm.buildStore(b, target, slot)
+                }
+            }
+            ov.setLlvmAlloca(slot)
+            argAddrs.add(slot)
+            if oi == 0 {
+                outPtr = slot
+            }
+            oi = oi + 1
+        }
+        return outPtr
     }
 }

@@ -3,8 +3,8 @@ namespace fly.compiler.sema
 import fly.compiler.ast.ASTComment
 
 // ─────────────────────────────────────────────────────────────────────────────
-// SemaComment — wraps a documentation comment attached to a declaration. 1:1 with
-// the C++ SemaComment (a standalone class, not a SemaNode).
+// SemaComment — wraps a documentation comment attached to a declaration. A
+// standalone class, not a SemaNode.
 // ─────────────────────────────────────────────────────────────────────────────
 
 public class SemaComment {

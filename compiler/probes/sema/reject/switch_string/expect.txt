@@ -1,0 +1,1 @@
+a switch selects on an integer, 'bool' or enum value, not on a 'string'

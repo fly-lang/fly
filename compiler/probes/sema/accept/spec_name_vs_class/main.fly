@@ -1,0 +1,68 @@
+// A specialization and a class are two types whatever the class is called:
+// Box<int> is `Box<int>` in its symbols, a name no class can be written with
+// (fly-lang/fly#288). Up to 0.15.x it was `Box_int`, the name of the class
+// below: the two shared one initializer and one release helper, and
+// `new Box_int()` ran the initializers of Box<int>.
+namespace probe.specname
+
+class Box<T> {
+    public T v
+    public int n = 5
+
+    public int id() {
+        return 1
+    }
+}
+
+class Box_int {
+    public long a = 3
+    public long b = 4
+    public long c = 9
+
+    public int id() {
+        return 2
+    }
+}
+
+class Pair<A, B> {
+    public A first
+    public B second
+    public int n = 6
+}
+
+class Pair_intlong {
+    public long c = 8
+}
+
+void main() {
+    Box<int> g = new Box<int>()
+    Box_int p = new Box_int()
+    int gid = g.id()
+    int pid = p.id()
+    int gn = g.n
+    long pc = p.c
+    delete g
+    delete p
+    if gid != 1 || pid != 2 {
+        fail 1
+    }
+    if gn != 5 {
+        fail 2
+    }
+    if pc != 9 {
+        fail 3
+    }
+
+    Pair<int, long> q = new Pair<int, long>()
+    Pair_intlong r = new Pair_intlong()
+    int qn = q.n
+    long rc = r.c
+    delete q
+    delete r
+    if qn != 6 {
+        fail 4
+    }
+    if rc != 8 {
+        fail 5
+    }
+}

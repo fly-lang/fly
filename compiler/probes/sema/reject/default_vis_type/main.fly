@@ -1,0 +1,13 @@
+// A class declared without a modifier is visible in its namespace only
+// (fly-lang/fly#277): another namespace can name it neither as a type, nor in
+// `new`, nor as the receiver of a static call.
+namespace app
+
+import lib.util
+
+void main() {
+    util.Plain p = new util.Plain()
+    int n = util.Plain.count() + p.v
+    delete p
+    n = n + 1
+}

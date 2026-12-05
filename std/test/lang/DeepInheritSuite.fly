@@ -20,7 +20,7 @@ import fly.assert
 
 enum Kind { NONE, LEAF }
 
-class A {
+private class A {
     Kind kind
     int a
     public A(const Kind k, const int x) {
@@ -42,7 +42,7 @@ class A {
     }
 }
 
-class B : A {
+private class B : A {
     int b
     public B(const Kind k, const int x, const int y) {
         super(k, x)
@@ -56,7 +56,7 @@ class B : A {
     }
 }
 
-class C : B {
+private class C : B {
     int c
     public C(const Kind k, const int x, const int y, const int z) {
         super(k, x, y)
@@ -106,24 +106,29 @@ suite DeepInheritSuite {
         case "a root method called on the deepest class": {
             D o = new D(Kind.LEAF, 1, 2, 3, 4)
             assert.assertEqI(o.getA(), 1, 101)
-            assert.assertEqI(o.kindVal(), 2, 102)      // Kind.LEAF == 2
+            assert.assertEqI(o.kindVal(), 1, 102)      // Kind.LEAF == 1
+            delete o
         }
         case "a root field read directly from depth 4": {
             D o = new D(Kind.LEAF, 1, 2, 3, 4)
             assert.assertEqI(o.deepA(), 1, 103)
+            delete o
         }
         case "an intermediate method reaching one level up": {
             D o = new D(Kind.LEAF, 1, 2, 3, 4)
             assert.assertEqI(o.getB(), 2, 104)
             assert.assertEqI(o.aPlusB(), 3, 105)       // 1 + 2
+            delete o
         }
         case "a method reaching two levels up": {
             D o = new D(Kind.LEAF, 1, 2, 3, 4)
             assert.assertEqI(o.reach(), 6, 106)        // a + b + c = 1 + 2 + 3
+            delete o
         }
         case "an inherited method calling another inherited method": {
             D o = new D(Kind.LEAF, 1, 2, 3, 4)
             assert.assertEqI(o.total(), 10, 107)       // reach() 6 + d 4
+            delete o
         }
         case "every level's own constructor argument landed": {
             D o = new D(Kind.LEAF, 10, 20, 30, 40)
@@ -131,6 +136,7 @@ suite DeepInheritSuite {
             assert.assertEqI(o.getB(), 20, 109)
             assert.assertEqI(o.reach(), 60, 110)       // 10 + 20 + 30
             assert.assertEqI(o.total(), 100, 111)
+            delete o
         }
     }
 
@@ -142,6 +148,7 @@ suite DeepInheritSuite {
             assert.assertEqI(o.getA(), 101, 201)
             assert.assertEqI(o.reach(), 106, 202)      // 101 + 2 + 3
             assert.assertEqI(o.total(), 110, 203)
+            delete o
         }
         case "a root method writes a field the deep methods read": {
             D o = new D(Kind.LEAF, 1, 2, 3, 4)
@@ -149,6 +156,7 @@ suite DeepInheritSuite {
             assert.assertEqI(o.deepA(), 50, 204)
             assert.assertEqI(o.reach(), 55, 205)       // 50 + 2 + 3
             assert.assertEqI(o.aPlusB(), 52, 206)
+            delete o
         }
         case "writes at different depths are independent fields": {
             D o = new D(Kind.LEAF, 1, 2, 3, 4)
@@ -157,6 +165,7 @@ suite DeepInheritSuite {
             assert.assertEqI(o.getA(), 101, 207)
             assert.assertEqI(o.getB(), 2, 208)         // untouched
             assert.assertEqI(o.total(), 111, 209)      // (101+2+3) + 5
+            delete o
         }
         case "repeated writes accumulate": {
             D o = new D(Kind.LEAF, 0, 0, 0, 0)
@@ -166,6 +175,7 @@ suite DeepInheritSuite {
                 i = i + 1
             }
             assert.assertEqI(o.getA(), 1000, 210)
+            delete o
         }
     }
 
@@ -179,11 +189,13 @@ suite DeepInheritSuite {
             assert.assertEqI(asA.getA(), 1, 301)
             assert.assertEqI(asB.aPlusB(), 3, 302)
             assert.assertEqI(asC.reach(), 6, 303)
+            delete o
         }
         case "through parameters typed at each level": {
             D o = new D(Kind.LEAF, 1, 2, 3, 4)
             assert.assertEqI(rootA(o), 1, 304)
             assert.assertEqI(reachOf(o), 6, 305)
+            delete o
         }
         case "a write through one reference is visible through another": {
             D o = new D(Kind.LEAF, 1, 2, 3, 4)
@@ -192,12 +204,14 @@ suite DeepInheritSuite {
             assert.assertEqI(o.deepA(), 9, 306)
             C asC = o
             assert.assertEqI(asC.reach(), 14, 307)     // 9 + 2 + 3
+            delete o
         }
         case "a mid-chain instance works on its own": {
             C c = new C(Kind.NONE, 1, 2, 3)
             assert.assertEqI(c.reach(), 6, 308)
-            assert.assertEqI(c.kindVal(), 1, 309)      // Kind.NONE == 1
+            assert.assertEqI(c.kindVal(), 0, 309)      // Kind.NONE == 0
             assert.assertEqI(rootA(c), 1, 310)
+            delete c
         }
     }
 
@@ -212,6 +226,10 @@ suite DeepInheritSuite {
             assert.assertEqI(b.aPlusB(), 5, 402)
             assert.assertEqI(c.reach(), 15, 403)
             assert.assertEqI(d.total(), 34, 404)       // (7+8+9) + 10
+            delete d
+            delete c
+            delete b
+            delete a
         }
         case "two deep instances stay separate": {
             D x = new D(Kind.LEAF, 1, 1, 1, 1)
@@ -220,6 +238,8 @@ suite DeepInheritSuite {
             assert.assertEqI(x.getA(), 101, 405)
             assert.assertEqI(y.getA(), 2, 406)
             assert.assertEqI(y.total(), 8, 407)
+            delete y
+            delete x
         }
         case "many deep instances built in a loop": {
             int bad = 0 - 1
@@ -230,14 +250,17 @@ suite DeepInheritSuite {
                     bad = i
                 }
                 i = i + 1
+                delete o
             }
             assert.assertEqI(bad, 0 - 1, 408)
         }
         case "the enum field survives the whole chain": {
             D leaf = new D(Kind.LEAF, 0, 0, 0, 0)
             D none = new D(Kind.NONE, 0, 0, 0, 0)
-            assert.assertEqI(leaf.kindVal(), 2, 409)
-            assert.assertEqI(none.kindVal(), 1, 410)
+            assert.assertEqI(leaf.kindVal(), 1, 409)
+            assert.assertEqI(none.kindVal(), 0, 410)
+            delete none
+            delete leaf
         }
     }
 }

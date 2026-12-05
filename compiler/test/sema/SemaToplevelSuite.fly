@@ -13,6 +13,7 @@ suite SemaToplevelSuite {
 
     void moduleTest() {
         case "module nodes + name": {
+            Pool casePool = openPool()
             SourceLocation loc = slGetFileLoc(0)
             ASTModule am = new ASTModule(loc, "t.fly")
             SymbolTable st = new SymbolTable(null)
@@ -20,11 +21,13 @@ suite SemaToplevelSuite {
             assert.assertStr(sm.getName(), "t.fly", 1)
             List<SemaNode> ns = sm.getNodes()
             assert.assertEqI((int)ns.size(), 0, 2)
+            delete casePool
         }
     }
 
     void classTest() {
         case "class kind + method lookup + attribute": {
+            Pool casePool = openPool()
             SourceLocation loc = slGetFileLoc(0)
             ASTModule am = new ASTModule(loc, "t.fly")
             SymbolTable st = new SymbolTable(null)
@@ -39,7 +42,8 @@ suite SemaToplevelSuite {
             assert.assertTrue(ft.isClass(), 12)
 
             List<ASTParam> params = new List<ASTParam>()
-            ASTMethod amth = new ASTMethod(loc, mods, "run", params)
+            List<ASTModifier> mods2 = new List<ASTModifier>()     // a node owns the list it is given
+            ASTMethod amth = new ASTMethod(loc, mods2, "run", params)
             SemaClassInstance inst = new SemaClassInstance(foo)
             SemaClassMethod meth = new SemaClassMethod(amth, foo, inst, false, st)
             foo.addMethod(meth)
@@ -48,8 +52,10 @@ suite SemaToplevelSuite {
             assert.assertTrue(found.isConstructor() == false, 14)
             SemaClassMethod miss = foo.LookupMethod("nope")
             assert.assertTrue(miss == null, 15)
+            delete casePool
         }
         case "inheritance queries": {
+            Pool casePool = openPool()
             SourceLocation loc = slGetFileLoc(0)
             ASTModule am = new ASTModule(loc, "t.fly")
             SymbolTable st = new SymbolTable(null)
@@ -57,7 +63,9 @@ suite SemaToplevelSuite {
             List<ASTModifier> mods = new List<ASTModifier>()
             List<ASTType> bases = new List<ASTType>()
             ASTClass acA = new ASTClass(ASTClassKind.CLASS, mods, loc, "A", bases)
-            ASTClass acB = new ASTClass(ASTClassKind.CLASS, mods, loc, "B", bases)
+            List<ASTModifier> mods2 = new List<ASTModifier>()     // a node owns the list it is given
+            List<ASTType> bases2 = new List<ASTType>()     // a node owns the list it is given
+            ASTClass acB = new ASTClass(ASTClassKind.CLASS, mods2, loc, "B", bases2)
             SemaClassType a = new SemaClassType(acA, sm, st)
             SemaClassType b = new SemaClassType(acB, sm, st)
             b.addBaseClass(a)
@@ -68,17 +76,20 @@ suite SemaToplevelSuite {
 
             // method inherited from base A via B
             List<ASTParam> params = new List<ASTParam>()
-            ASTMethod amth = new ASTMethod(loc, mods, "base", params)
+            List<ASTModifier> mods3 = new List<ASTModifier>()     // a node owns the list it is given
+            ASTMethod amth = new ASTMethod(loc, mods3, "base", params)
             SemaClassInstance inst = new SemaClassInstance(a)
             SemaClassMethod meth = new SemaClassMethod(amth, a, inst, false, st)
             a.addMethod(meth)
             SemaClassMethod viaB = b.LookupMethod("base")
             assert.assertTrue(viaB != null, 24)
+            delete casePool
         }
     }
 
     void enumTest() {
         case "enum entries lookup": {
+            Pool casePool = openPool()
             SourceLocation loc = slGetFileLoc(0)
             ASTModule am = new ASTModule(loc, "t.fly")
             SymbolTable st = new SymbolTable(null)
@@ -97,11 +108,13 @@ suite SemaToplevelSuite {
             assert.assertStr(got.getName(), "RED", 32)
             SemaEnumEntry no = col.LookupEntry("BLUE")
             assert.assertTrue(no == null, 33)
+            delete casePool
         }
     }
 
     void functionTest() {
         case "function visibility + generic flag": {
+            Pool casePool = openPool()
             SourceLocation loc = slGetFileLoc(0)
             SymbolTable st = new SymbolTable(null)
             List<ASTModifier> mods = new List<ASTModifier>()
@@ -112,6 +125,7 @@ suite SemaToplevelSuite {
             assert.assertTrue(fn.isGeneric() == false, 41)
             assert.assertTrue(fn.getVisibility() == SemaVisibilityKind.DEFAULT, 42)
             assert.assertTrue(fn.getKind() == SemaKind.FUNCTION, 43)
+            delete casePool
         }
     }
 }

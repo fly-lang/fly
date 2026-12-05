@@ -1,29 +1,11 @@
 import fly.json
 import fly.str
-import fly.mem
 import fly.assert
 
-// dq — a one-byte string holding a double quote (34). Fly string literals keep
-// escapes RAW, so a `"` cannot come from a literal; build it byte-wise. Same
-// trick as StrSuite's asciiChar.
-string dq() {
-    string res
-    pointer buf = mem.alloc(1)
-    mem.writeByte(buf, 0, 34)
-    res = str.fromBytes(buf, 1)
-    return res
-}
-
 // mkJson — turn a placeholder template into real JSON: every `|` becomes a double
-// quote and every `~` a backslash, so a case can spell a payload readably. The
-// suite is compiled by the seed (literals raw) and by the self-host (escapes
-// decoded), so no literal here may hold a real backslash: `~` stands for one.
+// quote and every `~` a backslash, so a case can spell a payload readably.
 string mkJson(const string tpl) {
-    string bs = ""
-    pointer buf = mem.alloc(1)
-    mem.writeByte(buf, 0, 92)
-    bs = str.fromBytes(buf, 1)
-    return str.replace(str.replace(tpl, "|", dq()), "~", bs)
+    return str.replace(str.replace(tpl, "|", "\""), "~", "\\")
 }
 
 // byteOf — the i-th byte of s as an int (byte widens to int by zero extension).
@@ -45,7 +27,8 @@ int byteOf(const string s, const int i) {
 // Numbers keep their raw literal text: asNumber() converts it (str.toDouble),
 // asInt() parses the integral part, asString() returns the literal itself.
 //
-// Assert codes: 1xx scalars/kinds, 2xx arrays, 3xx objects, 4xx parse errors,
+// Assert codes: 1xx scalars/kinds, 2xx arrays, 3xx objects, 4xx parse errors
+// (49x the nesting limit),
 // 5xx escapes on read, 6xx escapes on write, 7xx writer and round-trip.
 // ─────────────────────────────────────────────────────────────────────────────
 
@@ -97,6 +80,21 @@ suite JsonSuite {
             // asInt stops at the '.', so it yields the integral part.
             assert.assertEqI(json.asInt(f), 3, 116)
             json.freeValue(f)
+        }
+        case "asInt at and beyond the range of an int (fly-lang/fly#335)": {
+            int e = 0
+            pointer lo = json.parse("-2147483648", e)
+            assert.assertEqI(json.asInt(lo), 0 - 2147483647 - 1, 193)
+            json.freeValue(lo)
+            pointer hi = json.parse("2147483647", e)
+            assert.assertEqI(json.asInt(hi), 2147483647, 194)
+            json.freeValue(hi)
+            pointer over = json.parse("2147483648", e)
+            assert.assertEqI(json.asInt(over), 0, 195)
+            json.freeValue(over)
+            pointer big = json.parse("-12345678901234567890123", e)
+            assert.assertEqI(json.asInt(big), 0, 196)
+            json.freeValue(big)
         }
         case "an exponent form is consumed whole": {
             int e = 0
@@ -366,6 +364,107 @@ suite JsonSuite {
             assert.assertEqI(e, 0, 413)
             json.freeValue(v)
         }
+        case "content after the root value is 311": {
+            // fly-lang/fly#344: these were read up to the value with errOut 0
+            string[] docs = {"[1] garbage", "1 2", "{} x", "truex", "nullnull", "[]]", "0 ,"}
+            int k = 0
+            for d in docs {
+                int e = 0
+                pointer v = json.parse(d, e)
+                assert.assertEqI(e, 311, 420 + k)
+                json.freeValue(v)
+                k = k + 1
+            }
+            int e2 = 0
+            pointer w = json.parse(" [1] \n\t\r ", e2)
+            assert.assertEqI(e2, 0, 429)                    // trailing whitespace is fine
+            json.freeValue(w)
+        }
+        case "a malformed number is 312": {
+            string[] docs = {"-", "--1", "01", "-01", "1.", "1.e5", "1e", "1e+", "1E-", "[01]", "{|a|:1.}"}
+            int k = 0
+            for d in docs {
+                int e = 0
+                pointer v = json.parse(mkJson(d), e)
+                assert.assertEqI(e, 312, 430 + k)
+                json.freeValue(v)
+                k = k + 1
+            }
+        }
+        case "RFC 8259 numbers still parse": {
+            string[] docs = {"0", "-0", "10", "-12", "0.5", "-0.25", "1e5", "1E+5", "2e-3", "0e0", "1.5E10"}
+            int k = 0
+            for d in docs {
+                int e = 0
+                pointer v = json.parse(d, e)
+                assert.assertEqI(e, 0, 450 + k)
+                assert.assertStr(json.asString(v), d, 465 + k)
+                json.freeValue(v)
+                k = k + 1
+            }
+        }
+        case "a raw control byte in a string is 313": {
+            string[] docs = {"|a\nb|", "|\t|", "|\x01|", "{|k\r|:1}"}
+            int k = 0
+            for d in docs {
+                int e = 0
+                pointer v = json.parse(mkJson(d), e)
+                assert.assertEqI(e, 313, 480 + k)
+                json.freeValue(v)
+                k = k + 1
+            }
+            int e2 = 0
+            pointer w = json.parse(mkJson("|a~nb~t|"), e2)
+            assert.assertEqI(e2, 0, 485)                     // the escaped forms are fine
+            json.freeValue(w)
+        }
+        case "nesting deeper than 512 levels is 314, not a stack overflow": {
+            // fly-lang/fly#326: the reader recursed once per level with no limit,
+            // so ~800 bytes of `[` killed the process with a stack overflow
+            int e1 = 0
+            pointer ok = json.parse(str.concat(str.repeat("[", 512), str.repeat("]", 512)), e1)
+            assert.assertEqI(e1, 0, 490)
+            json.freeValue(ok)
+            int e2 = 0
+            pointer deep = json.parse(str.concat(str.repeat("[", 513), str.repeat("]", 513)), e2)
+            assert.assertEqI(e2, 314, 491)
+            json.freeValue(deep)
+            int e3 = 0
+            pointer bomb = json.parse(str.repeat("[", 100000), e3)
+            assert.assertEqI(e3, 314, 492)
+            json.freeValue(bomb)
+            int e4 = 0
+            string objs = str.concat(str.repeat(mkJson("{|a|:"), 600), str.concat("1", str.repeat("}", 600)))
+            pointer o = json.parse(objs, e4)
+            assert.assertEqI(e4, 314, 493)
+            json.freeValue(o)
+            int e5 = 0
+            pointer mixed = json.parse(str.repeat(mkJson("[{|a|:"), 300), e5)
+            assert.assertEqI(e5, 314, 494)
+            json.freeValue(mixed)
+        }
+        case "parseDepth takes another nesting limit": {
+            int e1 = 0
+            pointer a = json.parseDepth("[[[]]]", 3, e1)
+            assert.assertEqI(e1, 0, 495)
+            json.freeValue(a)
+            int e2 = 0
+            pointer b = json.parseDepth("[[[]]]", 2, e2)
+            assert.assertEqI(e2, 314, 496)
+            json.freeValue(b)
+            int e3 = 0
+            pointer c = json.parseDepth("1", 0, e3)               // a scalar needs no level
+            assert.assertEqI(e3, 0, 497)
+            json.freeValue(c)
+            int e4 = 0
+            pointer d = json.parseDepth("[]", 0, e4)
+            assert.assertEqI(e4, 314, 498)
+            json.freeValue(d)
+            int e5 = 0
+            pointer f = json.parseDepth(str.concat(str.repeat("[", 600), str.repeat("]", 600)), 600, e5)
+            assert.assertEqI(e5, 0, 499)
+            json.freeValue(f)
+        }
     }
 
     // ── escape decoding on read ──────────────────────────────────────────────
@@ -574,7 +673,7 @@ suite JsonSuite {
             assert.assertStr(json.write(o), mkJson("{|a|:9,|b|:2}"), 713)
             json.freeValue(o)
         }
-        case "add and put on the wrong kind are no-ops": {
+        case "add and put on the wrong kind add nothing and release the child": {
             pointer n = json.newInt(1)
             json.add(n, json.newInt(2))
             json.put(n, "k", json.newInt(3))

@@ -1,0 +1,277 @@
+import probe.statics.ledger.Ledger
+import probe.statics.ledger.North
+import probe.statics.shop.Shop
+import fly.assert
+import fly.str
+import fly.data.List
+
+// ─────────────────────────────────────────────────────────────────────────────
+// StaticInitSuite — static field initializers that are not constants
+// (fly-lang/fly#256).
+//
+// A static field whose initializer is a constant starts at it and no code runs.
+// Any other initializer is run on the FIRST USE: the first read or write of
+// such a field of a class runs every such initializer of that class, once, in
+// declaration order. So the order among classes and modules is the order of
+// use: an initializer that reads a static of another class has it initialized
+// first.
+//
+// An initializer that fails makes that access fail, like a call: the fields
+// initialized before it keep their values and the next access runs it again.
+// An initializer that reads a field of its class whose initializer has not run
+// yet (through a call, or through another class that reads it back) fails with
+// code 2990, "static initialization cycle".
+//
+// Assert codes: 1xx order and first use, 2xx failures, 3xx cycles,
+// 4xx two modules, 5xx objects.
+// ─────────────────────────────────────────────────────────────────────────────
+
+private class SiBox {
+
+    public int v
+
+    public SiBox(const int v) {
+        this.v = v
+    }
+}
+
+// SiTrace — what ran, in order. Its own field is a constant: reading it starts
+// nothing.
+private class SiTrace {
+
+    public static string log = ""
+
+    public static int note(const string what, const int v) {
+        log = str.concat(log, what)
+        return v
+    }
+}
+
+private class SiReg {
+
+    public static int plain = 1
+    public static int b = plain + 1
+    public static int n = compute()
+    public static List<int> xs = new List<int>()
+    public static SiBox box = new SiBox(SiTrace.note("box;", 7))
+    public static string name = str.concat("re", "g")
+    public static int late = SiTrace.note("late;", n + b)
+    public static const SiBox ORIGIN = new SiBox(3)
+    public int own
+
+    public SiReg() {
+        this.own = 0
+    }
+
+    public static int compute() {
+        return SiTrace.note("n;", 40)
+    }
+
+    public static int bump() {
+        n = n + 1
+        return n
+    }
+
+    public int bumpFrom() {
+        n = n + 10
+        this.own = n
+        return this.own
+    }
+}
+
+private class SiWrite {
+
+    public static int v = SiTrace.note("w;", 3)
+    public static int next = v + 1
+}
+
+private class SiSwitch {
+
+    public static bool failing = true
+}
+
+private class SiFlaky {
+
+    public static int first = SiTrace.note("f1;", 1)
+    public static int second = SiFlaky.risky()
+    public static int third = SiTrace.note("f3;", 3)
+
+    public static int risky() {
+        if SiSwitch.failing {
+            fail 61, "not yet"
+        }
+        return 2
+    }
+}
+
+private class SiLoop {
+
+    public static int a = SiLoop.peek()
+    public static int b = SiTrace.note("", 2)
+
+    public static int peek() {
+        return SiLoop.b
+    }
+}
+
+private class SiChain {
+
+    public static int a = SiTrace.note("", 1)
+    public static int b = SiChain.twice()
+
+    public static int twice() {
+        return a * 2
+    }
+}
+
+private class SiPing {
+
+    public static int a = SiPong.b + 1
+}
+
+private class SiPong {
+
+    public static int b = SiPing.a + 1
+}
+
+private class SiOwner {
+
+    public static SiBox kept = new SiBox(11)
+    public static SiBox later
+}
+
+suite StaticInitSuite {
+
+    // ── order and first use ──────────────────────────────────────────────────
+    void orderTest() {
+        case "nothing runs before the first use": {
+            assert.assertStr(SiTrace.log, "", 101)
+        }
+        case "a constant static field does not start the class": {
+            assert.assertEqI(SiReg.plain, 1, 102)
+            assert.assertStr(SiTrace.log, "", 103)
+        }
+        case "the first use runs every initializer of the class, in declaration order": {
+            assert.assertEqI(SiReg.b, 2, 104)
+            assert.assertStr(SiTrace.log, "n;box;late;", 105)
+            assert.assertEqI(SiReg.n, 40, 106)
+            assert.assertEqI(SiReg.box.v, 7, 107)
+            assert.assertStr(SiReg.name, "reg", 108)
+            assert.assertEqI(SiReg.late, 42, 109)
+            List<int> xs = SiReg.xs
+            xs.add(5)
+            assert.assertEqI((int)xs.size(), 1, 110)
+        }
+        case "they run once": {
+            assert.assertEqI(SiReg.late, 42, 111)
+            assert.assertStr(SiTrace.log, "n;box;late;", 112)
+        }
+        case "a static const takes a value that is not a constant": {
+            assert.assertEqI(SiReg.ORIGIN.v, 3, 113)
+        }
+        case "a write is a use: the initializers run first": {
+            SiWrite.v = 5
+            assert.assertStr(SiTrace.log, "n;box;late;w;", 114)
+            assert.assertEqI(SiWrite.v, 5, 115)
+            assert.assertEqI(SiWrite.next, 4, 116)
+        }
+        case "a method names the static fields of its class bare": {
+            assert.assertEqI(SiReg.bump(), 41, 117)
+            SiReg r = new SiReg()
+            assert.assertEqI(r.bumpFrom(), 51, 118)
+            assert.assertEqI(SiReg.n, 51, 119)
+            delete r
+        }
+    }
+
+    // ── failures ─────────────────────────────────────────────────────────────
+    void failTest() {
+        case "an initializer that fails makes the access fail": {
+            int v = 0
+            handle {
+                v = SiFlaky.third
+            }
+            bool caught = error
+            assert.assertTrue(caught, 201)
+            assert.assertEqI(v, 0, 202)
+            assert.assertStr(SiTrace.log, "n;box;late;w;f1;", 203)
+        }
+        case "the next access runs it again, and not the ones before it": {
+            int v = 0
+            handle {
+                v = SiFlaky.first
+            }
+            bool caught = error
+            assert.assertTrue(caught, 204)
+            assert.assertStr(SiTrace.log, "n;box;late;w;f1;", 205)
+        }
+        case "once it succeeds the rest runs": {
+            SiSwitch.failing = false
+            assert.assertEqI(SiFlaky.third, 3, 206)
+            assert.assertEqI(SiFlaky.second, 2, 207)
+            assert.assertEqI(SiFlaky.first, 1, 208)
+            assert.assertStr(SiTrace.log, "n;box;late;w;f1;f3;", 209)
+        }
+    }
+
+    // ── cycles ───────────────────────────────────────────────────────────────
+    void cycleTest() {
+        case "reading a later field of the class through a call fails": {
+            int v = 0
+            handle {
+                v = SiLoop.a
+            }
+            bool caught = error
+            assert.assertTrue(caught, 301)
+            handle {
+                v = SiLoop.b
+            }
+            bool again = error
+            assert.assertTrue(again, 302)
+        }
+        case "reading an earlier field through a call is fine": {
+            assert.assertEqI(SiChain.b, 2, 303)
+        }
+        case "two classes that need each other fail": {
+            int v = 0
+            handle {
+                v = SiPing.a
+            }
+            bool caught = error
+            assert.assertTrue(caught, 304)
+            assert.assertEqI(v, 0, 305)
+        }
+    }
+
+    // ── two modules ──────────────────────────────────────────────────────────
+    void modulesTest() {
+        case "a static of another module is initialized when an initializer uses it": {
+            assert.assertEqI(Shop.id, 2, 401)
+            assert.assertEqI(Ledger.count(), 2, 402)
+            assert.assertStr(Ledger.first(), "open", 403)
+            assert.assertEqI(Ledger.opened, 1, 404)
+        }
+        case "a cycle across two modules fails": {
+            int v = 0
+            handle {
+                v = North.a
+            }
+            bool caught = error
+            assert.assertTrue(caught, 405)
+        }
+    }
+
+    // ── objects ──────────────────────────────────────────────────────────────
+    void objectTest() {
+        // What a static field holds is not reported as not deleted, here or at
+        // the end of main (compiler/probes/heap/static_held).
+        case "a static field keeps its object": {
+            assert.assertEqI(SiOwner.kept.v, 11, 501)
+            SiOwner.later = new SiBox(12)
+            assert.assertEqI(SiOwner.later.v, 12, 502)
+        }
+        case "it is still there in the next case": {
+            assert.assertEqI(SiOwner.later.v, 12, 503)
+        }
+    }
+}

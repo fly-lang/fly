@@ -3,7 +3,7 @@ import fly.assert
 // ─────────────────────────────────────────────────────────────────────────────
 // ExecIncDecSuite — EXECUTED pre/post increment/decrement semantics (bug-hunt
 // Phase 1): value-of-expression vs side effect, statement forms, fields, and
-// loop-condition usage. Pins the C model; the oracle (STAGE=0) arbitrates.
+// loop-condition usage. Pins the C model.
 //
 // Assert codes: 1xx statement forms, 2xx expression values, 4xx loop
 // conditions.

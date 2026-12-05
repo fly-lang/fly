@@ -1,0 +1,5 @@
+part of a heap whole
+part via return
+selfish free
+whole free
+part of a whole deleted

@@ -1,0 +1,51 @@
+namespace fly.driver.test
+
+import fly.compiler.basic.Pool
+import fly.driver.*
+
+import fly.assert
+import fly.str
+
+// Offline-testable parts of the registry fetcher (isExact + exact resolveVersion).
+// Networked listVersions/fetch/publish need a live registry.
+
+suite RegistrySuite {
+
+    void exactTest() {
+        case "isExact classification": {
+            Pool casePool = new Pool()
+            casePool.activate()
+            Cache cache = new Cache()
+            RegistryFetcher rf = new RegistryFetcher(cache)
+            assert.assertTrue(rf.isExact("1.2.3"), 1)
+            assert.assertTrue(rf.isExact("v1.2.3"), 2)
+            assert.assertFalse(rf.isExact("^1.2.3"), 3)
+            assert.assertFalse(rf.isExact(">=1.0.0"), 4)
+            assert.assertFalse(rf.isExact("1.2"), 5)
+            delete rf
+            delete cache
+            delete casePool
+        }
+        case "resolveVersion normalises an exact req without network": {
+            Pool casePool = new Pool()
+            casePool.activate()
+            Cache cache = new Cache()
+            RegistryFetcher rf = new RegistryFetcher(cache)
+            assert.assertStr(rf.resolveVersion("http://x", "pkg", "v2.5.9"), "2.5.9", 6)
+            delete rf
+            delete cache
+            delete casePool
+        }
+        case "a free version is had by its text, without asking for the list": {
+            Pool casePool = new Pool()
+            casePool.activate()
+            Cache cache = new Cache()
+            RegistryFetcher rf = new RegistryFetcher(cache)
+            assert.assertStr(rf.resolveVersion("http://x", "pkg", "nightly"), "nightly", 7)
+            assert.assertStr(rf.resolveVersion("http://x", "pkg", "1.0.0-RC1"), "1.0.0-RC1", 8)
+            delete rf
+            delete cache
+            delete casePool
+        }
+    }
+}

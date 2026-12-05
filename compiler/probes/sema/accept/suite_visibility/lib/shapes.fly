@@ -1,0 +1,60 @@
+namespace lib.shapes
+
+// What lib.shapes shows to nobody outside it: a function, a class and an enum
+// without a modifier (the namespace only), and the private and protected
+// members of a public class.
+
+int inner() {
+    return 5
+}
+
+class Plain {
+
+    public int v
+
+    public Plain() {
+        this.v = 7
+    }
+
+    public static int count() {
+        return 1
+    }
+}
+
+enum Mode {
+    OFF,
+    ON
+}
+
+public class Box {
+
+    private int secret
+    protected int half
+    private static int made = 40
+
+    private Box(int v) {
+        this.secret = v
+        this.half = v / 2
+    }
+
+    public Box() {
+        this.secret = 1
+        this.half = 0
+    }
+
+    private int twice() {
+        return this.secret * 2
+    }
+
+    protected int halved() {
+        return this.half
+    }
+
+    private static int total() {
+        return 42
+    }
+
+    protected static int base() {
+        return 3
+    }
+}

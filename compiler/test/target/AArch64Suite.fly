@@ -18,6 +18,8 @@ suite AArch64Suite {
             assert.assertStr(ti.getDataLayout(), "e-m:e-p270:32:32-p271:32:32-p272:64:64-i8:8:32-i16:16:32-i64:64-i128:128-n32:64-S128-Fn32", 4)
             assert.assertEqI(ti.getPointerWidth(), 64, 5)
             assert.assertFalse(ti.isBigEndian(), 6)
+            delete ti
+            delete o
         }
         case "aarch64_be (BE)": {
             assert.assertTrue(archFromName("aarch64_be") == Arch.AARCH64_BE, 7)
@@ -25,6 +27,8 @@ suite AArch64Suite {
             TargetInfo ti = targetInfoCreate(o)
             assert.assertStr(ti.getDataLayout(), "E-m:e-p270:32:32-p271:32:32-p272:64:64-i8:8:32-i16:16:32-i64:64-i128:128-n32:64-S128-Fn32", 8)
             assert.assertTrue(ti.isBigEndian(), 9)
+            delete ti
+            delete o
         }
     }
 

@@ -4,18 +4,20 @@ import fly.compiler.sema.SymbolKind
 import fly.compiler.sema.SemaNode
 import fly.compiler.sema.SemaType
 import fly.compiler.sema.SemaExpr
+import fly.compiler.sema.SemaModule
 import fly.compiler.basic.SourceLocation
+import fly.compiler.basic.Pooled
 import fly.data.List
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Symbol — a symbol-table entry: a name, its kind, and a reference to the
-// resolved semantic object it denotes. 1:1 with the C++ `struct Symbol`.
+// resolved semantic object it denotes.
 //
-// The C++ `getRefAs<T>()` template downcast has no Fly analog: `getRef()` returns
-// the SemaNode base; callers narrow by `getKind()` + the concrete node's getters.
+// `getRef()` returns the SemaNode base and is not downcast: callers narrow by
+// `getKind()` + the typed views kept here (getExprRef, getTypeRef, getParamTypes).
 // ─────────────────────────────────────────────────────────────────────────────
 
-public class Symbol {
+public class Symbol : Pooled {
 
     string name
     SymbolKind kind
@@ -24,23 +26,60 @@ public class Symbol {
     SemaExpr exprRef            // the ref as a SemaExpr, for VAR/LOCAL_VAR/PARAM (else null)
     SemaType typeRef            // the ref as a SemaType, for BUILTIN_TYPE/CLASS/ENUM (else null)
     bool used                   // a name lookup found it (the unused-variable warning)
+    bool written                // a PARAM the body writes itself (the missing-const warning)
     SourceLocation declLoc      // where a LOCAL_VAR was declared (its name), else null
+    Symbol aliasOf              // `import ns.X as Y`: the symbol Y stands for, else null
+    SemaModule privateTo        // a top-level `private` function or type: its file, else null
 
     public Symbol(const string name, const SymbolKind kind, const SemaNode ref) {
+        super()
         this.name = name
         this.kind = kind
         this.ref = ref
         this.used = false
+        this.written = false
         this.declLoc = null
+        this.aliasOf = null
+        this.privateTo = null
+    }
+
+    // The file a top-level `private` symbol belongs to (fly-lang/fly#265): only
+    // that file's scope holds it. Null for every other symbol.
+    public SemaModule getPrivateTo() {
+        return this.privateTo
+    }
+
+    public void setPrivateTo(const SemaModule m) {
+        this.privateTo = m
+    }
+
+    // alias — `name` standing for `of` (`import geom.Circle as C`). Everything but
+    // the name reads through to `of`, which the resolver keeps completing (param
+    // types, type ref) after the import has been injected.
+    public static Symbol alias(const string name, const Symbol of) {
+        Symbol s = new Symbol(name, of.getKind(), of.getRef())
+        s.aliasOf = of
+        return s
+    }
+
+    // The symbol an import alias stands for, else null.
+    public Symbol getAliasOf() {
+        return this.aliasOf
     }
 
     public string getName() {
         return this.name
     }
     public SymbolKind getKind() {
+        if this.aliasOf != null {
+            return this.aliasOf.getKind()
+        }
         return this.kind
     }
     public SemaNode getRef() {
+        if this.aliasOf != null {
+            return this.aliasOf.getRef()
+        }
         return this.ref
     }
 
@@ -50,6 +89,19 @@ public class Symbol {
 
     public void setUsed(const bool u) {
         this.used = u
+        if this.aliasOf != null {
+            this.aliasOf.setUsed(u)
+        }
+    }
+
+    // A parameter the body writes itself (`p = …`, `p++`, a receiver, an out
+    // argument, `delete p`). Read by the missing-const warning (fly-lang/fly#259).
+    public bool isWritten() {
+        return this.written
+    }
+
+    public void setWritten(const bool w) {
+        this.written = w
     }
 
     public SourceLocation getDeclLoc() {
@@ -61,9 +113,12 @@ public class Symbol {
     }
 
     // Function signature for overload lookup. Set by the Resolver when inserting a
-    // function/method symbol (the C++ recovers this via static_cast on the ref;
-    // Fly has no downcast, so it is carried on the Symbol instead).
+    // function/method symbol (the ref is a SemaNode and is not downcast, so the
+    // signature is carried on the Symbol).
     public List<SemaType> getParamTypes() {
+        if this.aliasOf != null {
+            return this.aliasOf.getParamTypes()
+        }
         return this.paramTypes
     }
     public void setParamTypes(const List<SemaType> paramTypes) {
@@ -73,6 +128,9 @@ public class Symbol {
     // The variable this symbol denotes, as a SemaExpr (set for VAR/LOCAL_VAR/PARAM),
     // so an identifier reference can recover it without downcasting `ref`.
     public SemaExpr getExprRef() {
+        if this.aliasOf != null {
+            return this.aliasOf.getExprRef()
+        }
         return this.exprRef
     }
     public void setExprRef(const SemaExpr exprRef) {
@@ -82,6 +140,9 @@ public class Symbol {
     // The type this symbol denotes (set for BUILTIN_TYPE/CLASS/ENUM), recovered
     // without downcasting `ref`.
     public SemaType getTypeRef() {
+        if this.aliasOf != null {
+            return this.aliasOf.getTypeRef()
+        }
         return this.typeRef
     }
     public void setTypeRef(const SemaType typeRef) {

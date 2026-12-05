@@ -5,22 +5,20 @@ import fly.str
 
 // ─────────────────────────────────────────────────────────────────────────────
 // SourceManager — decodes a SourceLocation (an opaque byte offset) into line,
-// column and a PresumedLoc, ported from fly/include/Basic/SourceManager.{h,cpp}.
+// column and a PresumedLoc.
 //
-// The C++ SourceManager is a ~3500-line, multi-buffer, macro-aware service. The
-// self-host compiles ONE buffer with no macros and no #line, so this is the
-// single-buffer essence — but it KEEPS the C++ line cache
-// (ComputeLineNumbers / SourceLineCache): one O(n) scan builds a table of line
-// starts and every query is a binary search over it. Dropping that cache, as an
-// earlier revision did, made getLineNumber O(offset) and — since Parser.bump()
-// asks for the line of every token — parsing quadratic in file size.
+// A SourceManager serves ONE buffer, with no macros and no #line. It keeps a
+// line cache: one O(n) scan builds a table of line starts and every query is a
+// binary search over it. Without that cache, as in an earlier revision,
+// getLineNumber was O(offset) and — since Parser.bump() asks for the line of
+// every token — parsing was quadratic in file size.
 //
 // Behaviour matches the eager line/col the Lexer used to track (newline = byte
 // 10), so existing position assertions are preserved. Line/col are 1-based;
 // column counts from the last '\n'.
 // ─────────────────────────────────────────────────────────────────────────────
 
-public class SourceManager {
+public class SourceManager : Pooled {
     string filename
     string buffer
     int len
@@ -30,12 +28,12 @@ public class SourceManager {
     // Without it getLineNumber counted newlines from offset 0 on every call —
     // and Parser.bump() calls it for EVERY token, which made parsing quadratic
     // in file size: a 1300-line file spent 1.6s here alone. One O(n) scan plus a
-    // binary search per query replaces that. (The C++ SourceManager this was
-    // ported from had the same cache; the port dropped it.)
+    // binary search per query replaces that.
     List<int> lineStarts
     bool linesBuilt
 
     public SourceManager(const string filename, const string buffer) {
+        super()
         this.filename = filename
         this.buffer = buffer
         this.len = str.len(buffer)
@@ -50,8 +48,13 @@ public class SourceManager {
         if this.linesBuilt {
             return
         }
-        this.lineStarts.add(0)
-        int i = 0
+        // line 1 starts after a byte order mark (Lexer skips it)
+        int first = 0
+        if hasByteOrderMark(this.buffer) {
+            first = 3
+        }
+        this.lineStarts.add(first)
+        int i = first
         while i < this.len {
             if this.byteAt(i) == 10 {
                 this.lineStarts.add(i + 1)
@@ -88,20 +91,19 @@ public class SourceManager {
     }
 
     // getColumnNumber — 1-based column of the location: offset minus the start
-    // of its line. (C++ SourceManager::getColumnNumber simple path.)
+    // of its line.
     public int getColumnNumber(const SourceLocation loc) {
         int pos = loc.getOffset()
         return (pos - this.lineStarts.get(this.lineIndexOf(pos))) + 1
     }
 
     // getLineNumber — 1-based line of the location: 1 + the number of newlines
-    // before the offset. (C++ SourceManager::getLineNumber, sans line cache.)
+    // before the offset, found by binary search in the line table.
     public int getLineNumber(const SourceLocation loc) {
         return this.lineIndexOf(loc.getOffset()) + 1
     }
 
-    // getCharacterByte — byte at the location's offset (the single-buffer analog
-    // of C++ getCharacterData, which returns a pointer to that character).
+    // getCharacterByte — byte at the location's offset (256 past the end, as byteAt).
     public int getCharacterByte(const SourceLocation loc) {
         return this.byteAt(loc.getOffset())
     }
@@ -141,8 +143,8 @@ public class SourceManager {
     }
 
     // getSourceLine — the text of 1-based `line` (without the trailing newline).
-    // The ingredient TextDiagnostic needs to render a source snippet. (C++ uses
-    // SourceManager buffer + getLineNumber; here we scan the single buffer.)
+    // The ingredient TextDiagnostic needs to render a source snippet: the buffer
+    // is scanned from the line's start to the next '\n'.
     public string getSourceLine(const int line) {
         int start = this.getLineStartOffset(line)
         int end = start
@@ -159,6 +161,22 @@ public class SourceManager {
                               this.getLineNumber(loc), this.getColumnNumber(loc),
                               slInvalid())
     }
+
+    // free — the objects this one owns go with it.
+    public void free() {
+        delete this.lineStarts
+    }
+}
+
+// hasByteOrderMark — whether `s` opens with the UTF-8 byte order mark EF BB BF.
+public bool hasByteOrderMark(const string s) {
+    if str.len(s) < 3 {
+        return false
+    }
+    int b0 = str.byteAt(s, 0) & 255
+    int b1 = str.byteAt(s, 1) & 255
+    int b2 = str.byteAt(s, 2) & 255
+    return b0 == 239 && b1 == 187 && b2 == 191
 }
 
 // newSourceManager — convenience factory.

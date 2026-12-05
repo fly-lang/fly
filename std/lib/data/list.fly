@@ -3,9 +3,9 @@ namespace fly.data
 import fly.llvm
 import fly.runtime
 
-// List<T> — a growable contiguous sequence, the Fly analog of C++ std::vector<T>
-// / llvm::SmallVector<T>. Elements live in a sizeof(T)-strided heap buffer.
-// Ownership follows the C++/Rust model: owned values (string) are deep-cloned on
+// List<T> — a growable contiguous sequence, indexed from 0.
+// Elements live in a sizeof(T)-strided heap buffer.
+// Ownership: the list owns what it stores. Owned values (string) are deep-cloned on
 // insert and freed on removal/clear/free; trivial values are copied; class/array
 // handles are stored as-is (the pointee's lifetime stays with the caller).
 //

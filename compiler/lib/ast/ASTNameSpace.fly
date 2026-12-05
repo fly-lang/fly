@@ -16,6 +16,13 @@ public class ASTNameSpace : ASTNode {
         this.names = names
     }
 
+    // free — the lists the parser handed over are this node's (fly-lang/fly#238)
+    public void free() {
+        if this.names != null {
+            delete this.names
+        }
+    }
+
     public List<ASTName> getNames() {
         return this.names
     }

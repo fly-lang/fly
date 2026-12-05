@@ -1,0 +1,358 @@
+namespace fly.compiler.codegen
+
+import fly.compiler.sema.*
+import fly.compiler.codegen.CodeGenExpr
+import fly.compiler.codegen.CodeGenModule
+import fly.compiler.codegen.CodeGenClass
+import fly.compiler.codegen.CodeGenArray
+import fly.compiler.codegen.CodeGenIntrinsics
+import llvm.api.*
+import fly.data.List
+
+// ─────────────────────────────────────────────────────────────────────────────
+// CodeGenOwn — what a container owns (fly-lang/fly#324).
+//
+// A container owns its VALUES: the buffer of a `string`, one reference to an
+// array, and the strings and arrays of a struct it holds inline. It never owns an
+// object (a class instance): that goes only at an explicit `delete`.
+//
+// The rule is the one locals already follow, extended to fields, elements and
+// struct members:
+//   - every store gives the container a value of its own (a string is cloned, an
+//     array retained, a struct copied member by member);
+//   - an assignment releases what the slot held, after the new value is ready;
+//   - the container releases what it holds when it goes: an object at `delete`,
+//     an array when its last reference goes, a struct local at the end of its
+//     scope.
+// ─────────────────────────────────────────────────────────────────────────────
+
+public class CodeGenOwn {
+
+    public CodeGenOwn() { }
+
+    // structOf — the struct class `t` names, or null for every other type.
+    public static SemaClassType structOf(const SemaType t) {
+        if t == null {
+            return null
+        }
+        SemaClassType c = t.asClass()
+        if c == null {
+            return null
+        }
+        if c.getClassKind() != SemaClassKind.STRUCT {
+            return null
+        }
+        return c
+    }
+
+    // owns — does a slot of type `t` own something to release: a string, an
+    // array, or a struct with such a member.
+    public static bool owns(const SemaType t) {
+        if t == null {
+            return false
+        }
+        if t.isString() || t.isArray() {
+            return true
+        }
+        SemaClassType sc = CodeGenOwn.structOf(t)
+        if sc == null {
+            return false
+        }
+        return CodeGenOwn.fieldsOwn(sc)
+    }
+
+    // fieldsOwn — does an instance of `cls` (class or struct) hold a value to
+    // release in one of its own or inherited fields. Static fields are globals,
+    // not part of the instance.
+    public static bool fieldsOwn(const SemaClassType cls) {
+        List<SemaClassAttribute> attrs = CodeGenClass.allAttributes(cls)
+        bool r = false
+        int i = 0
+        while i < attrs.size() {
+            SemaClassAttribute a = attrs.get(i)
+            if a.isStatic() == false {
+                if CodeGenOwn.owns(a.getType()) {
+                    r = true
+                }
+            }
+            i = i + 1
+        }
+        delete attrs
+        return r
+    }
+
+    // ownedSlot — does an assignment to `left` replace a value its container
+    // owns, so that the old one is released: a local, an instance field (`o.f`,
+    // a bare `f` in a method), an element. Not a parameter: its slot is the
+    // caller's (a borrowed string, or the synthetic `out` the caller has not
+    // filled). Not a static field: its first value may be a constant.
+    public static bool ownedSlot(const SemaExpr left) {
+        if left == null {
+            return false
+        }
+        if left.isStaticStorage() {
+            return false
+        }
+        SemaKind k = left.getKind()
+        if k == SemaKind.LOCAL_VAR || k == SemaKind.MEMBER {
+            return true
+        }
+        if k == SemaKind.ATTRIBUTE || k == SemaKind.ARRAY_ACCESS {
+            return true
+        }
+        return false
+    }
+
+    // releaseAt — release the value of type `t` stored at `addr`: free a
+    // string's buffer, drop one reference to an array, release a struct's
+    // members. Nothing for any other type.
+    public static void releaseAt(const CodeGenExpr cge, const pointer addr, const SemaType t) {
+        if t == null {
+            return
+        }
+        CodeGenModule cgm = cge.getCgm()
+        LLVM llvm = cge.getLLVM()
+        pointer b = cge.getBuilder()
+        if t.isString() {
+            pointer sv
+            llvm.buildLoad2(b, cgm.getStringTy(), addr, "own.s", sv)
+            pointer sp
+            llvm.buildExtractValue(b, sv, 0, "own.sp", sp)
+            cgm.freeHandle(sp)
+            return
+        }
+        SemaArrayType at = t.asArray()
+        if at != null {
+            CodeGenArray.emitRelease(cge, addr, at)
+            return
+        }
+        SemaClassType sc = CodeGenOwn.structOf(t)
+        if sc == null {
+            return
+        }
+        if CodeGenOwn.reachesItself(sc) {
+            CodeGenOwn.callRelease(cge, sc, addr)
+        } else {
+            CodeGenOwn.releaseFields(cge, sc, addr)
+        }
+    }
+
+    // callRelease — release the members of the struct `sc` at `addr` through its
+    // release function (CodeGenModule.structReleaseFn) instead of inline: `sc`
+    // reaches itself through an array, so the release is as deep as the data,
+    // known only at run time (fly-lang/fly#351).
+    public static void callRelease(const CodeGenExpr cge, const SemaClassType sc, const pointer addr) {
+        CodeGenModule cgm = cge.getCgm()
+        pointer fn = cgm.structReleaseFn(sc)
+        List<pointer> args = new List<pointer>()
+        args.add(addr)
+        pointer cv
+        cgm.getCg().buildCallN(cge.getBuilder(), cgm.structReleaseFnTy(), fn, args, "", cv)
+        delete args
+    }
+
+    // reachesItself — does a struct of class `sc` own, through its members, a
+    // value of its own type: `struct P { P[] more }`, or through another struct
+    // (`struct P { Q[] qs }`, `struct Q { P p }`), at any array depth. Its release
+    // cannot be unrolled at compile time: the walk would never end
+    // (fly-lang/fly#351). A struct that holds itself by VALUE is refused by the
+    // resolver (fly-lang/fly#341); an object is never owned, so a class field
+    // stops the walk.
+    public static bool reachesItself(const SemaClassType sc) {
+        List<SemaClassType> seen = new List<SemaClassType>()
+        bool r = CodeGenOwn.reachesFrom(sc, sc, seen)
+        delete seen
+        return r
+    }
+
+    // reachesFrom — does an instance of `cls` own a value of the struct `root`;
+    // `seen` holds the structs already walked, each walked once.
+    public static bool reachesFrom(const SemaClassType cls, const SemaClassType root,
+            const List<SemaClassType> seen) {
+        List<SemaClassAttribute> attrs = CodeGenClass.allAttributes(cls)
+        bool r = false
+        int i = 0
+        while i < attrs.size() {
+            SemaClassAttribute a = attrs.get(i)
+            if a.isStatic() == false && r == false {
+                SemaClassType fs = CodeGenOwn.ownedStruct(a.getType())
+                if fs != null {
+                    if fs == root {
+                        r = true
+                    } elsif ResolverClass.holds(seen, fs) == false {
+                        seen.add(fs)
+                        r = CodeGenOwn.reachesFrom(fs, root, seen)
+                    }
+                }
+            }
+            i = i + 1
+        }
+        delete attrs
+        return r
+    }
+
+    // ownedStruct — the struct whose members a slot of type `t` owns: the struct
+    // itself, or the struct element of an array, at any depth (`P[][]`). Null for
+    // every other type.
+    public static SemaClassType ownedStruct(const SemaType t) {
+        SemaType e = t
+        while e != null {
+            SemaArrayType at = e.asArray()
+            if at == null {
+                return CodeGenOwn.structOf(e)
+            }
+            e = at.getElementType()
+        }
+        return null
+    }
+
+    // releaseFields — release every value an instance of `cls` holds at `obj`
+    // (a class object or a struct's storage), base fields included. The object
+    // fields are left alone: an object goes only at its `delete`.
+    public static void releaseFields(const CodeGenExpr cge, const SemaClassType cls, const pointer obj) {
+        if cls.getClassKind() == SemaClassKind.INTERFACE {
+            return
+        }
+        CodeGenModule cgm = cge.getCgm()
+        if cls.getLlvmStructType() == 0 {
+            CodeGenClass.declareStruct(cgm, cls)
+        }
+        pointer sty = cls.getLlvmStructType()
+        if sty == 0 {
+            return
+        }
+        LLVM llvm = cge.getLLVM()
+        List<SemaClassAttribute> attrs = CodeGenClass.allAttributes(cls)
+        int i = 0
+        while i < attrs.size() {
+            SemaClassAttribute a = attrs.get(i)
+            SemaType ft = a.getType()
+            if a.isStatic() == false {
+                if CodeGenOwn.owns(ft) {
+                    int idx = CodeGenClass.fieldIndex(cls, a.getName())
+                    pointer fp
+                    llvm.buildStructGEP2(cge.getBuilder(), sty, obj, idx, "own.f", fp)
+                    CodeGenOwn.releaseAt(cge, fp, ft)
+                }
+            }
+            i = i + 1
+        }
+        delete attrs
+    }
+
+    // deepen — make the struct of class `sc` copied byte for byte into `addr`
+    // the owner of its values: each string cloned, each array retained, each
+    // struct member deepened. What the bytes pointed to stays the source's.
+    public static void deepen(const CodeGenExpr cge, const SemaClassType sc, const pointer addr) {
+        if CodeGenOwn.fieldsOwn(sc) == false {
+            return
+        }
+        CodeGenModule cgm = cge.getCgm()
+        if sc.getLlvmStructType() == 0 {
+            CodeGenClass.declareStruct(cgm, sc)
+        }
+        pointer sty = sc.getLlvmStructType()
+        LLVM llvm = cge.getLLVM()
+        pointer b = cge.getBuilder()
+        List<SemaClassAttribute> attrs = CodeGenClass.allAttributes(sc)
+        int i = 0
+        while i < attrs.size() {
+            SemaClassAttribute a = attrs.get(i)
+            SemaType ft = a.getType()
+            if a.isStatic() == false {
+                if CodeGenOwn.owns(ft) {
+                    int idx = CodeGenClass.fieldIndex(sc, a.getName())
+                    pointer fp
+                    llvm.buildStructGEP2(b, sty, addr, idx, "own.d", fp)
+                    CodeGenOwn.deepenAt(cge, fp, ft)
+                }
+            }
+            i = i + 1
+        }
+        delete attrs
+    }
+
+    // deepenAt — the value of type `t` at `addr` was copied byte for byte: give
+    // it an owner of its own (see deepen).
+    public static void deepenAt(const CodeGenExpr cge, const pointer addr, const SemaType t) {
+        CodeGenModule cgm = cge.getCgm()
+        LLVM llvm = cge.getLLVM()
+        pointer b = cge.getBuilder()
+        if t.isString() {
+            pointer sv
+            llvm.buildLoad2(b, cgm.getStringTy(), addr, "own.ds", sv)
+            pointer cv = CodeGenIntrinsics.cloneIfString(cge, sv, t)
+            llvm.buildStore(b, cv, addr)
+            return
+        }
+        if t.isArray() {
+            pointer f0
+            llvm.buildStructGEP2(b, cgm.getArrayTy(), addr, 0, "own.da", f0)
+            pointer dp
+            llvm.buildLoad2(b, cge.ptrType(), f0, "own.dd", dp)
+            CodeGenArray.emitRetain(cge, dp)
+            return
+        }
+        SemaClassType sc = CodeGenOwn.structOf(t)
+        if sc != null {
+            CodeGenOwn.deepen(cge, sc, addr)
+        }
+    }
+
+    // ownValue — the value `v` of `e`, made a value its new slot owns: a string
+    // cloned unless it is a temporary nobody else holds, an array retained when
+    // it comes from a variable, a field or an element. A struct is copied where
+    // it lands (copyStruct, deepen). Anything else as it is.
+    public static pointer ownValue(const CodeGenExpr cge, const pointer v, const SemaExpr e, const SemaType t) {
+        if t == null {
+            return v
+        }
+        if t.isString() {
+            if e.isOwnedStrTemp() {
+                return v
+            }
+            return CodeGenIntrinsics.cloneIfString(cge, v, t)
+        }
+        if t.isArray() {
+            CodeGenArray.retainValueIfLValue(cge, v, e)
+        }
+        return v
+    }
+
+    // ownedStructTemp — is the struct value of `e` a temporary nobody else holds,
+    // so that a copy may take its members instead of duplicating them: the
+    // result of a call (the caller's own `outobj`) or a `new` of a struct, and a
+    // brace literal `{a = s, xs = {1}}`, built in a slot of its own whose strings
+    // and arrays it already owns (a copy that deepened it left them behind,
+    // fly-lang/fly#330). A VALUE of a struct type can only be that literal.
+    public static bool ownedStructTemp(const SemaExpr e) {
+        if e == null {
+            return false
+        }
+        if e.getKind() == SemaKind.CALL {
+            return true
+        }
+        return e.getKind() == SemaKind.VALUE && CodeGenOwn.structOf(e.getType()) != null
+    }
+
+    // copyStruct — copy the struct of class `sc` at `src` into `dst`: the bytes,
+    // then, unless `src` is a temporary handing its members over, an owner of
+    // their own for each value (deepen). memmove: `xs[i] = xs[i]` copies a struct
+    // onto itself.
+    public static void copyStruct(const CodeGenExpr cge, const SemaClassType sc, const pointer dst,
+            const pointer src, const bool moved) {
+        CodeGenModule cgm = cge.getCgm()
+        if sc.getLlvmStructType() == 0 {
+            CodeGenClass.declareStruct(cgm, sc)
+        }
+        pointer sty = sc.getLlvmStructType()
+        LLVM llvm = cge.getLLVM()
+        pointer szV
+        llvm.sizeOf(sty, szV)
+        pointer mv
+        llvm.buildMemMove(cge.getBuilder(), dst, src, szV, mv)
+        if moved == false {
+            CodeGenOwn.deepen(cge, sc, dst)
+        }
+    }
+}

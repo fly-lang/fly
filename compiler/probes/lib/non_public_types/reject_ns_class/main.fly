@@ -1,0 +1,13 @@
+namespace probe.prog
+
+import probe.shapes
+
+void main() {
+    shapes.S s = new shapes.S()
+    shapes.Helper h = s.helper()
+    int k = h.k
+    delete s
+    if k != 5 {
+        fail 1, "k"
+    }
+}

@@ -14,7 +14,7 @@ import fly.compiler.parser.*
 // ─────────────────────────────────────────────────────────────────────────────
 
 // Token — a single lexical token, recorded as a [start,end) slice of the source.
-public class Token {
+public class Token : Pooled {
     TokenKind kind
     SourceLocation loc
     int start
@@ -22,6 +22,7 @@ public class Token {
     bool raw     // a """…""" string literal: its text is taken as written, no escapes
 
     public Token(const TokenKind kind, const SourceLocation loc, const int start, const int end) {
+        super()
         this.kind = kind
         this.loc = loc
         this.start = start

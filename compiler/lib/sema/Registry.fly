@@ -21,12 +21,11 @@ import fly.str
 // ─────────────────────────────────────────────────────────────────────────────
 // Registry — central symbol/type registry: the builtin scope, the global scope,
 // the default namespace, the resolved modules and the function bodies pending
-// resolution. 1:1 with C++ Registry.
+// resolution.
 //
-// Stage-5 scope: exact-match function lookup only (numeric-promotion overload
-// resolution is added in Stage 7). Lookup failures return null; diagnostics
-// emission (C++ err_invalid_behavior) is left to the Resolver, which checks the
-// null results — the DiagnosticsEngine is stored for that future wiring.
+// Function lookup is exact first, then promotion-aware (LookupFunction). Lookup
+// failures return null; reporting is left to the Resolver, which checks the null
+// results and reaches the DiagnosticsEngine kept here through getDiags().
 // ─────────────────────────────────────────────────────────────────────────────
 
 public class Registry {
@@ -39,7 +38,6 @@ public class Registry {
     List<SemaFunctionBase> bodies
     List<SemaClassType> classes           // pending member resolution (typed; avoids SemaNode downcast)
     Map<string, SemaNameSpace> nsByPath   // dotted path → namespace (avoids ref downcast)
-    Map<string, SemaFunction> genericFns  // generic fn TEMPLATES by name (typed; avoids downcast)
 
     public Registry(const DiagnosticsEngine diags) {
         this.diags = diags
@@ -51,7 +49,6 @@ public class Registry {
         bool _ok = this.globalScope.insert(nsSym)
         this.modules = new List<SemaModule>()
         this.bodies = new List<SemaFunctionBase>()
-        this.genericFns = new Map<string, SemaFunction>()
         this.classes = new List<SemaClassType>()
         this.nsByPath = new Map<string, SemaNameSpace>()
     }
@@ -91,18 +88,6 @@ public class Registry {
         return this.bodies
     }
 
-    // generic function TEMPLATES, registered TYPED at declaration time so call
-    // resolution can specialize without a SemaFunctionBase→SemaFunction downcast
-    // (new narrowing virtuals mis-dispatch under the bootstrap — audit V4).
-    public void addGenericFn(const SemaFunction fn) {
-        this.genericFns.put(fn.getName(), fn)
-    }
-    public SemaFunction lookupGenericFn(const string name) {
-        if this.genericFns.has(name) {
-            return this.genericFns.get(name)
-        }
-        return null
-    }
     public void addClass(const SemaClassType cls) {
         this.classes.add(cls)
     }
@@ -155,7 +140,7 @@ public class Registry {
             // n.getName() DIRECTLY (not through a `string nm` local): a copied local
             // is auto-freed at loop-iteration end while the namespace would still
             // borrow it, corrupting the stored name. The AST node outlives the Sema
-            // tree, so borrowing its name (as the C++ StringRef does) is safe.
+            // tree, so borrowing its name is safe.
             string path = "ns"
             int i = 0
             while i < names.size() {
@@ -305,8 +290,8 @@ public class Registry {
         return r
     }
 
-    // LookupFunction — overload resolution (Stage 7). Two passes mirroring the C++
-    // Registry::FindFunctionMatches:
+    // LookupFunction — overload resolution. After the multi-return check below
+    // (pass 0), two passes:
     //   1. exact (inheritance-tolerant) match; if several, a strict no-upcast
     //      tie-break picks the most-derived/identical overload;
     //   2. promotion-aware match (numeric widening) as a fallback.
@@ -334,10 +319,14 @@ public class Registry {
             Symbol s = syms.get(f0)
             if s.getKind() == SymbolKind.FUNCTION {
                 if outArgsSupplied(s, types) {
+                    // one function may be listed twice: by its file and by its
+                    // namespace, which the file sees too
                     if full == null {
                         full = s
+                        fullCount = 1
+                    } elsif s != full {
+                        fullCount = fullCount + 1
                     }
-                    fullCount = fullCount + 1
                 }
             }
             f0 = f0 + 1
@@ -415,6 +404,29 @@ public class Registry {
             return promo
         }
 
+        // Pass 2b: a number for a bool parameter (fly-lang/fly#199: 0 is false).
+        // After every numeric promotion, so `f(long)` still wins over `f(bool)`
+        // for an int argument.
+        Symbol toBool = null
+        int tb = 0
+        while tb < syms.size() {
+            Symbol s = syms.get(tb)
+            if s.getKind() == SymbolKind.FUNCTION {
+                List<SemaType> p = s.getParamTypes()
+                if p != null {
+                    if typesMatchBool(p, types) {
+                        if toBool == null {
+                            toBool = s
+                        }
+                    }
+                }
+            }
+            tb = tb + 1
+        }
+        if toBool != null {
+            return toBool
+        }
+
         // Pass 3: DEFAULT PARAMETERS — last resort, so an overload that takes the
         // supplied arity exactly always wins over one that would fall back on its
         // defaults. A candidate declaring MORE params than the call supplies matches
@@ -434,6 +446,14 @@ public class Registry {
             d = d + 1
         }
         return def
+    }
+
+    // free — the objects this one owns go with it.
+    public void free() {
+        delete this.modules
+        delete this.bodies
+        delete this.classes
+        delete this.nsByPath
     }
 }
 
@@ -478,16 +498,7 @@ public bool outArgsSupplied(const Symbol s, const List<SemaType> types) {
         if pt == null {
             return false
         }
-        bool ok = matchClassOrEqual(pt, at)
-        if ok == false {
-            if at != null {
-                if pt.isNumber() {
-                    if at.isNumber() {
-                        ok = true
-                    }
-                }
-            }
-        }
+        bool ok = argFitsBool(pt, at)
         if ok == false {
             return false
         }
@@ -556,16 +567,7 @@ public bool defaultsMatch(const Symbol s, const List<SemaType> a) {
         if pt == null {
             return false
         }
-        bool ok = matchClassOrEqual(pt, at)
-        if ok == false {
-            if at != null {
-                if pt.isNumber() {
-                    if at.isNumber() {
-                        ok = true
-                    }
-                }
-            }
-        }
+        bool ok = argFitsBool(pt, at)
         if ok == false {
             return false
         }
@@ -625,6 +627,41 @@ public bool typesMatchStrict(const List<SemaType> p, const List<SemaType> a) {
         i = i + 1
     }
     return true
+}
+
+// typesMatchBool — the promotion rules plus a number (a pointer included) for a
+// bool parameter (fly-lang/fly#199).
+public bool typesMatchBool(const List<SemaType> p, const List<SemaType> a) {
+    if p.size() != a.size() {
+        return false
+    }
+    int i = 0
+    while i < p.size() {
+        SemaType pt = p.get(i)
+        SemaType at = a.get(i)
+        if pt == null {
+            return false
+        }
+        if argFitsBool(pt, at) == false {
+            return false
+        }
+        i = i + 1
+    }
+    return true
+}
+
+// argFitsBool — one parameter/argument pair under typesMatchBool.
+public bool argFitsBool(const SemaType pt, const SemaType at) {
+    if matchClassOrEqual(pt, at) {
+        return true
+    }
+    if at == null {
+        return false
+    }
+    if at.isNumber() == false {
+        return false
+    }
+    return pt.isNumber() || pt.isBool()
 }
 
 // typesMatchPromote — exact rules plus number→number widening.

@@ -1,0 +1,44 @@
+namespace probe.sinit.store
+
+import fly.str
+
+// The archive side of the probe (fly-lang/fly#256, see compiler/test/probes/LibProbeSuite.fly):
+// a class whose static initializers are not constants. They run in this
+// library, on the first use of such a field, whoever uses it first: code of the
+// library or a program that sees the class through its header, where the field
+// is marked (`= 0`) and the real initializer does not appear.
+public class Store {
+
+    public static int opened = 0
+    public static string name = Store.open("store")
+    public static int stock = Store.count()
+    public static const int LIMIT = 50
+    private static int hidden = stock + 1
+
+    public static string open(const string what) {
+        opened = opened + 1
+        return str.concat("the ", what)
+    }
+
+    public static int count() {
+        return 40
+    }
+
+    public static int secret() {
+        return hidden
+    }
+}
+
+// Flaky — its initializer fails until `ready` is set.
+public class Flaky {
+
+    public static bool ready = false
+    public static int value = Flaky.load()
+
+    public static int load() {
+        if ready == false {
+            fail 9, "the library is not ready"
+        }
+        return 5
+    }
+}

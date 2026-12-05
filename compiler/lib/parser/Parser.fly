@@ -10,15 +10,14 @@ import fly.mem
 // ─────────────────────────────────────────────────────────────────────────────
 // Parser — recursive descent over the token stream, building the inheritance AST
 // (ASTModule/ASTNameSpace/ASTImport/ASTClass/ASTEnum/ASTFunction/ASTType/ASTStmt/
-// ASTExpr …). Ported method-for-method from fly/compiler/Parser (Parser.cpp,
-// ParserClass/Enum/Function/Expr.cpp). The C++ creates nodes through ASTBuilder;
-// here nodes are created with their public constructors + setters/adders (the
-// bootstrap equivalent, since ASTBuilder is not ported). Token spellings are
-// matched by routing through the Lexer (the source owner).
+// ASTExpr …). Class, enum, parameter and expression parsing live in the companions
+// ParserClass / ParserEnum / ParserFunction / ParserExpr. Nodes are created
+// through ASTBuilder.Create* (a few directly with their constructors + setters).
+// Token spellings are matched by routing through the Lexer (the source owner).
 // ─────────────────────────────────────────────────────────────────────────────
 
 // binPrec — binary operator precedence (higher binds tighter; 0 = not binary).
-// FLAT levels (doc Appendix B, mirroring the reference getPrecedence — B011):
+// FLAT levels (doc Appendix B — B011):
 // logic, bitwise and shift share ONE left-to-right level, and equality shares
 // the relational level. The old table graduated them C-style, so `4|2&3` was 6
 // (C) instead of 2 (flat) and `true||false&&false` was true instead of false.
@@ -122,13 +121,9 @@ public class Parser {
     Token cur
     Token nxt
     List<Token> pending      // lookahead buffer: tokens probed past `nxt`, re-served by bump()
+    List<Token> probed       // what a declaration probe has read so far (probeNext/probeRestore)
     List<ASTReturnStmt> bodyReturns   // every `return` in the body being parsed
     List<string> bodyLocals           // every local name declared in that body
-    List<string> bodyOwners           // the locals that own a `new unique` object (by init or move)
-    List<string> bodyShared           // the locals holding a `new shared` reference (by init or copy)
-    List<string> bodyFieldCopies      // "local=field" for `C local = this.field` (and copies of those)
-    ASTClass curClass                 // the class whose body is being parsed (owning fields); null outside
-    ASTExpr lastWeak                  // the last `weak h` built: lets noteOwnerField spot `this.f = weak h`
     // Every block parsed, in order, for `fly fmt` (which needs where each block
     // and each of its statements starts). Off unless asked for: compiling never
     // needs it.
@@ -139,12 +134,18 @@ public class Parser {
     // `return x` is located at `x`).
     List<int> stmtStarts
     List<ASTBlockStmt> stmtBlocks
+    // A switch is recorded as a block of its own, from its `{` to its `}`, whose
+    // "statements" are its `case`/`default` labels; the body of each label is a
+    // block too, listed here as well: it has no braces, and ends where the next
+    // label begins (fly-lang/fly#347).
+    List<ASTBlockStmt> caseBodies
     // Where each parameter starts (its modifiers included), and which parameter
     // list it belongs to (one group id per list), for wrapping long signatures.
     List<int> paramStarts
     List<int> paramGroups
     int paramGroupId
     DiagnosticsEngine diags
+    DiagnosticOptions dopts
     StoringDiagnosticConsumer sink
     ASTModule module
     int prevLine             // line of the last CONSUMED token (0 before the first bump):
@@ -152,35 +153,104 @@ public class Parser {
     string lastBinOp         // top operator of the last parseBin result ("" = none)
     List<SourceLocation> mixLocs // ambiguous operator mixes found (see ParserExpr.checkMix),
     List<string> mixArgs         // reported when the module ends: "id;a;b" per entry
+    Pool pool                // the pool of this file, until parseModule hands it to the module
+    Pool keptPool            // the tree of the module parsed, until a caller takes it (takeTree)
+    // Nesting and expression length (fly-lang/fly#341): the parser and every pass
+    // after it descend the tree recursively, so its depth is bounded where it is
+    // built. `nest` counts the levels open now (statements in blocks, and inside an
+    // expression each sub-expression: parentheses, arguments, prefix operators);
+    // `exprOps` counts the operators of the outermost expression being parsed
+    // (`exprDepth` deep in parseAssign), whose chains make the tree deep without
+    // nesting (`x + x + …`).
+    int nest
+    int exprDepth
+    int exprOps
 
     public Parser(const string src) {
+        // what the parser builds joins the pool of the file (fly-lang/fly#238)
+        this.pool = new Pool()
+        this.pool.activate()
+        this.keptPool = null
         this.lx = new Lexer(src)
-        this.sm = new SourceManager("<input>", src)
+        this.sm = new SourceManager("<input>", src)     // in the pool: the locations point at it
         this.lx.setSourceManager(this.sm)   // before the first next(): every token is tagged
         this.sink = new StoringDiagnosticConsumer()
         this.lastBinOp = ""
         this.mixLocs = new List<SourceLocation>()
         this.mixArgs = new List<string>()
-        DiagnosticOptions opts = new DiagnosticOptions()
-        this.diags = new DiagnosticsEngine(opts, this.sink, this.sm)
+        this.dopts = new DiagnosticOptions()
+        this.diags = new DiagnosticsEngine(this.dopts, this.sink, this.sm)
         this.pending = new List<Token>()
+        this.probed = new List<Token>()
         this.bodyReturns = new List<ASTReturnStmt>()
         this.recordBlocks = false
         this.blocks = new List<ASTBlockStmt>()
         this.stmtStarts = new List<int>()
         this.stmtBlocks = new List<ASTBlockStmt>()
+        this.caseBodies = new List<ASTBlockStmt>()
         this.paramStarts = new List<int>()
         this.paramGroups = new List<int>()
         this.paramGroupId = 0
         this.bodyLocals = new List<string>()
-        this.bodyOwners = new List<string>()
-        this.bodyShared = new List<string>()
-        this.bodyFieldCopies = new List<string>()
-        this.curClass = null
-        this.lastWeak = null
+        this.nest = 0
+        this.exprDepth = 0
+        this.exprOps = 0
         this.cur = this.lx.next()
         this.nxt = this.lx.next()
         this.prevLine = 0
+    }
+
+    // ── nesting and expression length (fly-lang/fly#341) ─────────────────────
+    // nestLimit — levels of nesting, blocks and expressions together: 256 levels
+    // of the deepest kind (parentheses) take about 0.5 MB of the compiler's 8 MB
+    // main-thread stack (fly-lang/fly#350).
+    public int nestLimit() {
+        return 256
+    }
+
+    // exprOpLimit — operators in one expression, each a level of the tree that the
+    // passes after the parser descend (about 0.7 KB of stack each). The worst case,
+    // such an expression inside 256 nested blocks (about 1 KB each), takes about
+    // 3 MB of the 8 MB.
+    public int exprOpLimit() {
+        return 4096
+    }
+
+    // enterNest — open one more level; false (and an error, the parse then stops)
+    // past the limit, where the level is not opened.
+    public bool enterNest() {
+        if this.nest >= this.nestLimit() {
+            this.reportErrAt(this.curLoc(), DiagID.err_parser_nesting_too_deep, str.convert(this.nestLimit()))
+            return false
+        }
+        this.nest = this.nest + 1
+        return true
+    }
+
+    public void leaveNest() {
+        this.nest = this.nest - 1
+    }
+
+    // beginExpr / endExpr — around each expression; the outermost one starts the
+    // operator count again.
+    public void beginExpr() {
+        if this.exprDepth == 0 {
+            this.exprOps = 0
+        }
+        this.exprDepth = this.exprDepth + 1
+    }
+
+    public void endExpr() {
+        this.exprDepth = this.exprDepth - 1
+    }
+
+    // countOp — one more operator at `loc` in the current expression; an error
+    // past the limit (the parse then stops: hadErr).
+    public void countOp(const SourceLocation loc) {
+        this.exprOps = this.exprOps + 1
+        if this.exprOps > this.exprOpLimit() {
+            this.reportErrAt(loc, DiagID.err_parser_expr_too_long, str.convert(this.exprOpLimit()))
+        }
     }
 
     // ── token cursor ──────────────────────────────────────────────────────────
@@ -207,127 +277,150 @@ public class Parser {
         }
     }
 
-    // genericDeclAhead — with cur=identifier and nxt='<', probe forward over a
-    // balanced `<…>` and report whether an identifier follows the closing '>'
-    // (i.e. `Name<…> name` is a declaration, not a `Name < …` comparison). All
-    // probed tokens are pushed into `pending` so the stream is left untouched.
-    public bool genericDeclAhead() {
-        List<Token> scanned = new List<Token>()
-        int depth = 1
-        bool isDecl = false
-        bool go = true
-        while go {
-            Token t = this.nextRaw()
-            scanned.add(t)
-            if t.isEof() {
-                go = false
-            } else {
-                string tx = this.lx.tokenText(t)
-                if t.kind == TokenKind.PUNCT {
-                    // Balance `<…>` char-by-char, like matching parentheses: a fused
-                    // token contributes its whole leading run of `<` (open) or `>`
-                    // (close) — `<<`=+2, `>>`=-2, `>>=`=-2 — so nesting of any depth is
-                    // counted correctly. The list closes when the balance hits 0.
-                    int opens = this.leadingRun(tx, 60)
-                    if opens > 0 {
-                        depth = depth + opens
-                    } else {
-                        int closes = this.leadingRun(tx, 62)
-                        if closes > 0 {
-                            depth = depth - closes
-                            if depth <= 0 {
-                                Token after = this.nextRaw()
-                                scanned.add(after)
-                                if after.kind == TokenKind.IDENT {
-                                    isDecl = true
-                                }
-                                go = false
-                            }
-                        }
-                    }
-                }
-            }
-        }
-        int i = 0
-        while i < scanned.size() {
-            this.pending.add(scanned.get(i))
-            i = i + 1
-        }
-        return isDecl
+    // ── declaration lookahead ─────────────────────────────────────────────────
+    // A statement that starts with a name is a declaration or an expression, and
+    // only the tokens after the type tell which. The three probes below read
+    // ahead through probeNext, which records every token it pulls, and end with
+    // probeRestore, which hands them all back to `pending`: leaving one behind
+    // desynchronises the stream silently, which is far worse than a wrong answer.
+    public Token probeNext() {
+        Token t = this.nextRaw()
+        this.probed.add(t)
+        return t
     }
 
-    // qualifiedDeclAhead — cur is an identifier and nxt is '.', so this begins a
-    // dotted name `A.B.C…`. Probe the whole qualified name (optionally `A.B.C<…>`)
-    // and report whether a plain identifier (the variable name) follows it — i.e.
-    // `fly.os.env.StringArray args` is a DECLARATION, whereas `fly.os.env.argsGet()`
-    // (a call) or `fly.data.foo` (a namespaced value) is not. Mirrors the dotted-name
-    // branch of the reference Parser::isType. Probed tokens are restored into `pending`.
-    // bracketDeclAhead — cur is an identifier and nxt is '[', which is ambiguous:
-    // it starts either a DECLARATION of an array of a named type (`Cell[3] cs`,
-    // `Cell[] cs`) or an EXPRESSION statement subscripting a variable
-    // (`k[0] = 9`, `rows[i].use()`). The two are told apart by what follows the
-    // closing bracket run: an IDENTIFIER means a declaration — that identifier is
-    // the variable's name — and anything else means an expression.
+    public void probeRestore() {
+        int i = 0
+        while i < this.probed.size() {
+            this.pending.add(this.probed.get(i))
+            i = i + 1
+        }
+        this.probed.clear()
+    }
+
+    // probeDeclName — `after` is the token that follows a type's name or the '>'
+    // closing its type arguments. A declaration has the variable's name there, or
+    // a run of bracket groups and then the name (`Cell[3] cs`, `a.b.Cell[] cs`,
+    // `Box<int>[2] bs`).
+    public bool probeDeclName(const Token after) {
+        if after.kind == TokenKind.IDENT {
+            return true
+        }
+        if after.kind == TokenKind.PUNCT {
+            if this.lx.tokenText(after) == "[" {
+                return this.probeBracketRun()
+            }
+        }
+        return false
+    }
+
+    // probeBracketRun — the '[' that opens a bracket run was just read: the run
+    // belongs to an array TYPE when an identifier follows it (the variable's
+    // name), and to a subscript EXPRESSION otherwise (`k[0] = 9`,
+    // `rows[i].use()`, `shelf.slots[2] = v`).
     //
     // Consecutive groups form ONE run: `Cell[2][3] grid` closes the first ']' and
     // finds another '[', so the balance restarts instead of deciding early.
     // Subscripts nested INSIDE the brackets (`m[k[0]] = v`) are handled by the
     // depth counter rather than by stopping at the first ']'.
-    //
-    // Every probed token is pushed back into `pending`: leaving one behind
-    // desynchronises the stream silently, which is far worse than a wrong answer.
-    public bool bracketDeclAhead() {
-        List<Token> scanned = new List<Token>()
+    public bool probeBracketRun() {
         int depth = 1
         bool isDecl = false
         bool go = true
         while go {
-            Token t = this.nextRaw()
-            scanned.add(t)
+            Token t = this.probeNext()
             if t.isEof() {
                 go = false
-            } else {
-                if t.kind == TokenKind.PUNCT {
-                    string tx = this.lx.tokenText(t)
-                    if tx == "[" {
-                        depth = depth + 1
-                    } elsif tx == "]" {
-                        depth = depth - 1
-                        if depth <= 0 {
-                            Token after = this.nextRaw()
-                            scanned.add(after)
-                            if after.kind == TokenKind.IDENT {
-                                isDecl = true
-                                go = false
-                            } else {
-                                bool more = false
-                                if after.kind == TokenKind.PUNCT {
-                                    if this.lx.tokenText(after) == "[" {
-                                        more = true
-                                    }
-                                }
-                                // another dimension → keep balancing; otherwise decided
-                                if more {
-                                    depth = 1
-                                } else {
-                                    go = false
-                                }
-                            }
+            } elsif t.kind == TokenKind.PUNCT {
+                string tx = this.lx.tokenText(t)
+                if tx == "[" {
+                    depth = depth + 1
+                } elsif tx == "]" {
+                    depth = depth - 1
+                    if depth <= 0 {
+                        Token after = this.probeNext()
+                        bool more = false
+                        if after.kind == TokenKind.IDENT {
+                            isDecl = true
+                        } elsif after.kind == TokenKind.PUNCT {
+                            more = this.lx.tokenText(after) == "["
+                        }
+                        // another dimension → keep balancing; otherwise decided
+                        if more {
+                            depth = 1
+                        } else {
+                            go = false
                         }
                     }
                 }
             }
         }
-        int i = 0
-        while i < scanned.size() {
-            this.pending.add(scanned.get(i))
-            i = i + 1
+        return isDecl
+    }
+
+    // probeTypeArgs — a run of `opened` '<' characters was just read: balance the
+    // type arguments and report whether a declaration's name follows the closing
+    // '>' (probeDeclName). `<…>` is balanced char-by-char, like parentheses: a
+    // fused token contributes its whole leading run of `<` (open) or `>` (close)
+    // — `<<`=+2, `>>`=-2, `>>=`=-2 — so nesting of any depth is counted
+    // correctly. The list closes when the balance hits 0.
+    public bool probeTypeArgs(const int opened) {
+        int depth = opened
+        bool isDecl = false
+        bool go = true
+        while go {
+            Token t = this.probeNext()
+            if t.isEof() {
+                go = false
+            } elsif t.kind == TokenKind.PUNCT {
+                string tx = this.lx.tokenText(t)
+                int opens = this.leadingRun(tx, 60)
+                if opens > 0 {
+                    depth = depth + opens
+                } else {
+                    int closes = this.leadingRun(tx, 62)
+                    if closes > 0 {
+                        depth = depth - closes
+                        if depth <= 0 {
+                            Token after = this.probeNext()
+                            isDecl = this.probeDeclName(after)
+                            go = false
+                        }
+                    }
+                }
+            }
         }
         return isDecl
     }
 
+    // genericDeclAhead — with cur=identifier and nxt='<', probe forward over a
+    // balanced `<…>` and report whether a declaration's name follows the closing
+    // '>' (i.e. `Name<…> name` or `Name<…>[2] name` is a declaration, not a
+    // `Name < …` comparison).
+    public bool genericDeclAhead() {
+        bool isDecl = this.probeTypeArgs(1)
+        this.probeRestore()
+        return isDecl
+    }
+
+    // bracketDeclAhead — cur is an identifier and nxt is '[', which is ambiguous:
+    // it starts either a DECLARATION of an array of a named type (`Cell[3] cs`,
+    // `Cell[] cs`) or an EXPRESSION statement subscripting a variable
+    // (`k[0] = 9`, `rows[i].use()`). See probeBracketRun.
+    public bool bracketDeclAhead() {
+        bool isDecl = this.probeBracketRun()
+        this.probeRestore()
+        return isDecl
+    }
+
+    // qualifiedDeclAhead — cur is an identifier and nxt is '.', so this begins a
+    // dotted name `A.B.C…`. Probe the whole qualified name, with its type
+    // arguments (`A.B.C<…>`) and array brackets (`A.B.C[2]`, fly-lang/fly#269),
+    // and report whether a plain identifier (the variable name) follows it — i.e.
+    // `fly.os.env.StringArray args` and `probe.left.Cell[2] all` are
+    // DECLARATIONS, whereas `fly.os.env.argsGet()` (a call), `fly.data.foo` (a
+    // namespaced value) or `shelf.slots[2] = v` (a subscript) is not.
     public bool qualifiedDeclAhead() {
-        List<Token> scanned = new List<Token>()
         bool isDecl = false
         // cur is the first segment; nxt is '.'. Probing starts at the token after
         // nxt, which must be an identifier segment. `expectDot` alternates between
@@ -335,8 +428,7 @@ public class Parser {
         bool expectDot = false
         bool go = true
         while go {
-            Token t = this.nextRaw()
-            scanned.add(t)
+            Token t = this.probeNext()
             if t.isEof() {
                 go = false
             } elsif expectDot == false {
@@ -349,53 +441,19 @@ public class Parser {
                 string tx = this.lx.tokenText(t)
                 if t.kind == TokenKind.PUNCT && str.equals(tx, ".") {
                     expectDot = false   // chain continues; next must be an identifier
-                } elsif t.kind == TokenKind.IDENT {
-                    isDecl = true       // `…Segment name` → the var name follows
-                    go = false
                 } elsif t.kind == TokenKind.PUNCT && this.leadingRun(tx, 60) > 0 {
-                    // `…Segment<…>` — a qualified generic type; balance the angle
-                    // brackets, then a trailing identifier means a declaration.
-                    int depth = this.leadingRun(tx, 60)
-                    bool ga = true
-                    while ga {
-                        Token gt = this.nextRaw()
-                        scanned.add(gt)
-                        if gt.isEof() {
-                            ga = false
-                        } else {
-                            string gx = this.lx.tokenText(gt)
-                            if gt.kind == TokenKind.PUNCT {
-                                int op = this.leadingRun(gx, 60)
-                                if op > 0 {
-                                    depth = depth + op
-                                } else {
-                                    int cl = this.leadingRun(gx, 62)
-                                    if cl > 0 {
-                                        depth = depth - cl
-                                        if depth <= 0 {
-                                            Token after = this.nextRaw()
-                                            scanned.add(after)
-                                            if after.kind == TokenKind.IDENT {
-                                                isDecl = true
-                                            }
-                                            ga = false
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
+                    // `…Segment<…>` — a qualified generic type
+                    isDecl = this.probeTypeArgs(this.leadingRun(tx, 60))
                     go = false
                 } else {
-                    go = false   // '(' / '=' / operator → expression, not a declaration
+                    // `…Segment name` or `…Segment[…] name` → a declaration;
+                    // '(' / '=' / operator → an expression
+                    isDecl = this.probeDeclName(t)
+                    go = false
                 }
             }
         }
-        int i = 0
-        while i < scanned.size() {
-            this.pending.add(scanned.get(i))
-            i = i + 1
-        }
+        this.probeRestore()
         return isDecl
     }
 
@@ -449,6 +507,7 @@ public class Parser {
             this.pending.add(scanned.get(i))
             i = i + 1
         }
+        delete scanned
         return wrapped
     }
 
@@ -477,11 +536,10 @@ public class Parser {
     // followed by n t r 0, a backslash, a quote or an apostrophe; xHH (one byte);
     // u{H…} (a code point up to 10FFFF, not a surrogate, written as UTF-8). Any
     // other backslash sequence is an error: a raw literal (three double quotes)
-    // keeps backslashes as written. Up to 0.14 every literal was raw. No literal
-    // of this function contains a backslash (see Escapes.fly).
+    // keeps backslashes as written. Up to 0.14 every literal was raw.
     public string decodeEscapes(const string text) {
         int n = str.len(text)
-        string bs = byteString(92)
+        string bs = "\\"
         if str.indexOf(text, bs) < 0 {
             return text
         }
@@ -584,8 +642,8 @@ public class Parser {
     }
 
     // curKind / curIs — bridge the pragmatic Lexer's coarse token to the fine-grained
-    // TokenKind set, so parse methods can test precise kinds 1:1 with the C++ parser's
-    // Tok.is(tok::…). Keywords/punctuators resolve via the spelling tables.
+    // TokenKind set, so parse methods can test a precise kind (a given keyword or
+    // punctuator). Keywords/punctuators resolve via the spelling tables.
     public TokenKind curKind() {
         if this.cur.kind == TokenKind.IDENT {
             return TokenKind.identifier
@@ -648,129 +706,11 @@ public class Parser {
     // instead of walking the tree again — and the AST needs no narrowing helpers
     // (adding virtuals to the statement base is the vtable-shift risk this
     // codebase avoids). Fly has no nested functions, so one pair of lists is enough.
-    // noteOwner — `C name = new unique C()` or `C name = owner` (a move): `name`
-    // owns its object. Recorded per body so the resolver knows, BEFORE resolving
-    // any body, which functions hand an owner back through `return` (their
-    // callers then own the result) — resolution order cannot decide that.
-    // The same for `new shared`: `C name = new shared C()` or `C name = holder` (a
-    // counted copy) makes `name` a shared holder.
-    public void noteOwner(const string name, const ASTExpr init) {
-        ASTCall ic = init.asCall()
-        if ic != null {
-            if ic.getCallKind() == ASTCallKind.CALL_NEW_UNIQUE {
-                this.bodyOwners.add(name)
-            } elsif ic.getCallKind() == ASTCallKind.CALL_NEW_SHARED {
-                this.bodyShared.add(name)
-            }
-            return
-        }
-        // `C name = this.field`: a holder only if `field` holds, which the class
-        // may establish in a method parsed later — so record the pair and let the
-        // resolver decide (SemaFunctionBase.returnsShared).
-        ASTMember mem = init.asMember()
-        if mem != null {
-            ASTExpr recv = mem.getParent()
-            if recv != null {
-                ASTIdentifier rid = recv.asIdentifier()
-                if rid != null && rid.getParent() == null && str.equals(rid.getName(), "this") {
-                    this.bodyFieldCopies.add(str.concat(name, str.concat("=", mem.getName())))
-                }
-            }
-            return
-        }
-        ASTIdentifier id = init.asIdentifier()
-        if id == null {
-            return
-        }
-        if id.getParent() != null {
-            return
-        }
-        if listHas(this.bodyOwners, id.getName()) {
-            this.bodyOwners.add(name)
-        } elsif listHas(this.bodyShared, id.getName()) {
-            this.bodyShared.add(name)
-        } else {
-            // a copy of a field copy is a copy of the same field
-            string prefix = str.concat(id.getName(), "=")
-            int i = 0
-            while i < this.bodyFieldCopies.size() {
-                string pair = this.bodyFieldCopies.get(i)
-                if str.startsWith(pair, prefix) {
-                    string field = str.substring(pair, str.len(prefix), str.len(pair))
-                    this.bodyFieldCopies.add(str.concat(name, str.concat("=", field)))
-                    return
-                }
-                i = i + 1
-            }
-        }
-    }
-
-    // noteOwnerField — inside a method, `this.f = new unique C()` or `this.f = owner`
-    // makes `f` an OWNING field of the class being parsed: deleted with the object.
-    // Recorded before resolution, like the owner locals, so every read of `f` in
-    // any method is already known to borrow from an owner.
-    public void noteOwnerField(const ASTExpr left, const ASTExpr right) {
-        if this.curClass == null {
-            return
-        }
-        ASTMember m = left.asMember()
-        if m == null {
-            return
-        }
-        ASTExpr recv = m.getParent()
-        if recv == null {
-            return
-        }
-        ASTIdentifier rid = recv.asIdentifier()
-        if rid == null {
-            return
-        }
-        if rid.getParent() != null || str.equals(rid.getName(), "this") == false {
-            return
-        }
-        bool owned = false
-        bool held = false
-        ASTCall ic = right.asCall()
-        if ic != null {
-            owned = ic.getCallKind() == ASTCallKind.CALL_NEW_UNIQUE
-            held = ic.getCallKind() == ASTCallKind.CALL_NEW_SHARED
-        } else {
-            ASTIdentifier id = right.asIdentifier()
-            if id != null && id.getParent() == null {
-                owned = listHas(this.bodyOwners, id.getName())
-                held = listHas(this.bodyShared, id.getName())
-            }
-        }
-        if owned {
-            this.curClass.addOwnerField(m.getName())
-        }
-        // the same for a HOLDING field: `this.f = new shared C()` or a holder
-        if held {
-            this.curClass.addSharedField(m.getName())
-        }
-        // and for a WEAK field: `this.parent = weak p` (the cycle-breaking case)
-        if this.lastWeak != null && right == this.lastWeak {
-            this.curClass.addWeakField(m.getName())
-        }
-    }
-
-    public void setLastWeak(const ASTExpr w) {
-        this.lastWeak = w
-    }
-
-    public ASTClass getCurClass() {
-        return this.curClass
-    }
-    public void setCurClass(const ASTClass c) {
-        this.curClass = c
-    }
-
     public void beginBody() {
+        delete this.bodyReturns
         this.bodyReturns = new List<ASTReturnStmt>()
+        delete this.bodyLocals
         this.bodyLocals = new List<string>()
-        this.bodyOwners = new List<string>()
-        this.bodyShared = new List<string>()
-        this.bodyFieldCopies = new List<string>()
     }
     public void endBody(const ASTFunction f) {
         if f == null {
@@ -785,21 +725,6 @@ public class Parser {
         while j < this.bodyLocals.size() {
             f.addLocalName(this.bodyLocals.get(j))
             j = j + 1
-        }
-        int k = 0
-        while k < this.bodyOwners.size() {
-            f.addOwnerLocal(this.bodyOwners.get(k))
-            k = k + 1
-        }
-        int s = 0
-        while s < this.bodyShared.size() {
-            f.addSharedLocal(this.bodyShared.get(s))
-            s = s + 1
-        }
-        int fc = 0
-        while fc < this.bodyFieldCopies.size() {
-            f.addFieldCopy(this.bodyFieldCopies.get(fc))
-            fc = fc + 1
         }
         this.beginBody()
     }
@@ -844,6 +769,18 @@ public class Parser {
         return this.stmtBlocks
     }
 
+    public List<ASTBlockStmt> getCaseBodies() {
+        return this.caseBodies
+    }
+
+    // noteStmt — record that a statement of `block` starts at the current token.
+    public void noteStmt(const ASTBlockStmt block) {
+        if this.recordBlocks {
+            this.stmtStarts.add(this.curLoc().getOffset())
+            this.stmtBlocks.add(block)
+        }
+    }
+
     // newParamGroup / noteParam — called by ParserFunction.parseParams; they
     // record nothing unless blocks are being recorded.
     public int newParamGroup() {
@@ -875,9 +812,42 @@ public class Parser {
         return this.module
     }
 
+    // reportErr — report a syntax error at the current token. Only the FIRST
+    // error is reported: the parser stops at it (each caller unwinds), and what
+    // the unwinding finds — a block left without its '}', a call without its
+    // ')' — is the same error again, not a new one. When a literal or comment
+    // left open earlier swallowed the rest of the file, that is the error.
     public void reportErr(const DiagID id) {
-        DiagnosticBuilder b = this.diags.report(this.curLoc(), id)
+        this.reportErrAt(this.curLoc(), id, "")
+    }
+
+    // reportErrAt — reportErr at `loc`, with the argument `arg` for the
+    // message's '%0' (a message without one ignores it).
+    public void reportErrAt(const SourceLocation loc, const DiagID id, const string arg) {
+        if this.hadErr() {
+            return
+        }
+        if this.reportOpenLiteral(loc.getOffset()) {
+            return
+        }
+        DiagnosticBuilder b = this.diags.report(loc, id)
+        b.addStr(arg)
         b.emit()
+        delete b
+    }
+
+    // reportOpenLiteral — the literal or comment the end of the file left open,
+    // if it starts at or before `offset` (an error past it is its consequence):
+    // reported where it starts; true when it was.
+    public bool reportOpenLiteral(const int offset) {
+        int open = this.lx.getOpenStart()
+        if open < 0 || open > offset {
+            return false
+        }
+        DiagnosticBuilder b = this.diags.report(slGetFileLocIn(open, this.sm), this.lx.getOpenId())
+        b.emit()
+        delete b
+        return true
     }
     // checkDeclName — a declared name (variable, parameter, field, method or
     // function) must not be a reserved word. Names in qualified paths still accept
@@ -902,7 +872,47 @@ public class Parser {
         this.mixArgs.add(str.concat(kind, str.concat(";", str.concat(a0, str.concat(";", a1)))))
     }
 
-    // flushMixes — report the mixes noteMix recorded.
+    // noteRemoved — `new unique`, `new shared` or `weak` at `loc`: removed from the
+    // language (fly-lang/fly#321). Reported with the mixes, at the end, so the parse
+    // goes on as if the word were not there and nothing else is reported for it.
+    public void noteRemoved(const SourceLocation loc, const string word) {
+        this.mixLocs.add(loc)
+        this.mixArgs.add(str.concat("r;", str.concat(word, ";")))
+    }
+
+    // noteEnumDestructor — `delete()` in an enum (fly-lang/fly#322): reported with
+    // the mixes, so the parse goes on past it.
+    public void noteEnumDestructor(const SourceLocation loc, const string name) {
+        this.mixLocs.add(loc)
+        this.mixArgs.add(str.concat("d;", str.concat(name, ";")))
+    }
+
+    // noteDecl — a declaration rule broken at `loc` (fly-lang/fly#340): `kind` "t"
+    // something declared twice (`arg` the whole message), "e" an enum with no
+    // constant (`arg` its name), "g" an empty type parameter list. Reported with
+    // the mixes, so the parse goes on and reports nothing else for it. `arg`
+    // holds no ';'.
+    public void noteDecl(const SourceLocation loc, const string kind, const string arg) {
+        this.mixLocs.add(loc)
+        this.mixArgs.add(str.concat(kind, str.concat(";", str.concat(arg, ";"))))
+    }
+
+    // noteNumber — a number literal `text` at `loc` that is not one (fly-lang/fly#332):
+    // `type` "" when it is malformed (`0x10`, `12abc`, `2.5.3`), else the type it
+    // does not fit ("ulong", "double"). Reported with the mixes, so the parse goes
+    // on and every bad literal of the module is reported. A number token holds no ';'.
+    public void noteNumber(const SourceLocation loc, const string text, const string type) {
+        this.mixLocs.add(loc)
+        if str.len(type) == 0 {
+            this.mixArgs.add(str.concat("n;", str.concat(text, ";")))
+        } else {
+            this.mixArgs.add(str.concat("o;", str.concat(text, str.concat(";", type))))
+        }
+    }
+
+    // flushMixes — report the mixes noteMix recorded, the removed words, the
+    // destructors written in an enum, the declaration rules noteDecl recorded and
+    // the number literals noteNumber recorded.
     public void flushMixes() {
         int i = 0
         while i < this.mixLocs.size() {
@@ -913,12 +923,30 @@ public class Parser {
             DiagID id = DiagID.err_parser_mixed_operators
             if str.startsWith(e, "c") {
                 id = DiagID.err_parser_comparison_operand
+            } elsif str.startsWith(e, "r") {
+                id = DiagID.err_parser_removed_alloc
+            } elsif str.startsWith(e, "d") {
+                id = DiagID.err_parser_enum_destructor
+            } elsif str.startsWith(e, "t") {
+                id = DiagID.err_parser_declared_twice
+            } elsif str.startsWith(e, "e") {
+                id = DiagID.err_parser_empty_enum
+            } elsif str.startsWith(e, "g") {
+                id = DiagID.err_parser_empty_type_params
+            } elsif str.startsWith(e, "n") {
+                id = DiagID.err_parser_bad_number
+            } elsif str.startsWith(e, "o") {
+                id = DiagID.err_parser_number_range
             }
             DiagnosticBuilder b = this.diags.report(this.mixLocs.get(i), id)
             b.addStr(str.substring(rest, 0, s2))
-            b.addStr(str.substring(rest, s2 + 1, str.len(rest)))
+            bool twoArgs = id == DiagID.err_parser_mixed_operators || id == DiagID.err_parser_comparison_operand
+            if twoArgs || id == DiagID.err_parser_number_range {
+                b.addStr(str.substring(rest, s2 + 1, str.len(rest)))
+            }
             b.emit()
             i = i + 1
+            delete b
         }
     }
 
@@ -933,10 +961,21 @@ public class Parser {
     }
 
     public void reportErrStr(const DiagID id, const string arg) {
-        DiagnosticBuilder b = this.diags.report(this.curLoc(), id)
-        b.addStr(arg)
-        b.emit()
+        this.reportErrAt(this.curLoc(), id, arg)
     }
+
+    // hasName — is `n` one of `names`?
+    public bool hasName(const List<string> names, const string n) {
+        int i = 0
+        while i < names.size() {
+            if str.equals(names.get(i), n) {
+                return true
+            }
+            i = i + 1
+        }
+        return false
+    }
+
     public void expectPunct(const string p) {
         if this.curIsPunct(p) {
             this.bump()
@@ -1019,8 +1058,56 @@ public class Parser {
                 }
             }
         }
+        // a comment left open at the end of the file swallowed nothing the parser
+        // needed, so nothing reported it yet
+        if this.hadErr() == false {
+            bool _open = this.reportOpenLiteral(this.cur.offset())
+        }
         this.flushMixes()
+        // the module holds the pool (deleting it drops the module); the parser
+        // deletes it too, unless a caller takes the tree
+        m.setPool(this.pool)
+        this.pool.deactivate()
+        this.keptPool = this.pool
+        this.pool = null
         return m
+    }
+
+    // takeTree — the caller keeps `m` past the parser (a compile, a cache, a
+    // language server): from here on it deletes the tree, m.getPool(). Without
+    // it the tree goes with the parser, which is what a formatter, a manifest
+    // or lock file reader and a test want.
+    public void takeTree(const ASTModule m) {
+        if m != null && this.keptPool == m.getPool() {
+            this.keptPool = null
+        }
+    }
+
+    // free — a pool no module took (parseModule never ran), or the tree of the
+    // module parsed when no caller took it, goes with the parser.
+    public void free() {
+        if this.pool != null {
+            delete this.pool
+        }
+        if this.keptPool != null {
+            delete this.keptPool
+        }
+        delete this.lx
+        delete this.pending
+        delete this.probed
+        delete this.bodyReturns
+        delete this.bodyLocals
+        delete this.blocks
+        delete this.stmtStarts
+        delete this.stmtBlocks
+        delete this.caseBodies
+        delete this.paramStarts
+        delete this.paramGroups
+        delete this.diags
+        delete this.dopts
+        delete this.sink
+        delete this.mixLocs
+        delete this.mixArgs
     }
 
     // ── ParseNameSpace / ParseNames ───────────────────────────────────────────
@@ -1087,11 +1174,17 @@ public class Parser {
     }
 
     // ── ParseModifiers ────────────────────────────────────────────────────────
+    // A modifier is written once, and a declaration has at most one visibility
+    // (fly-lang/fly#340): `private private` and `public private` are errors at
+    // the second word.
     public List<ASTModifier> parseModifiers() {
         List<ASTModifier> mods = new List<ASTModifier>()
         bool go = true
         while go {
             SourceLocation loc = this.curLoc()
+            if this.cur.kind == TokenKind.KEYWORD {
+                this.checkModifier(mods)
+            }
             if this.curIsKw("public") {
                 mods.add(ASTBuilder.CreateModifier(loc,ASTModifierKind.MOD_PUBLIC))
                 this.bump()
@@ -1120,6 +1213,52 @@ public class Parser {
         return mods
     }
 
+    // checkModifier — the current token, a keyword, against the modifiers read
+    // before it: the same modifier again, or a second visibility, is an error.
+    public void checkModifier(const List<ASTModifier> mods) {
+        ASTModifierKind k = ASTModifierKind.MOD_CONSTANT
+        if this.curIsKw("public") {
+            k = ASTModifierKind.MOD_PUBLIC
+        } elsif this.curIsKw("private") {
+            k = ASTModifierKind.MOD_PRIVATE
+        } elsif this.curIsKw("protected") {
+            k = ASTModifierKind.MOD_PROTECTED
+        } elsif this.curIsKw("const") {
+            k = ASTModifierKind.MOD_CONSTANT
+        } elsif this.curIsKw("static") {
+            k = ASTModifierKind.MOD_STATIC
+        } elsif this.curIsKw("abstract") {
+            k = ASTModifierKind.MOD_ABSTRACT
+        } elsif this.curIsKw("final") {
+            k = ASTModifierKind.MOD_FINAL
+        } else {
+            return
+        }
+        bool vis = this.isVisibility(k)
+        int i = 0
+        while i < mods.size() {
+            ASTModifier m = mods.get(i)
+            ASTModifierKind mk = m.getModifierKind()
+            if mk == k {
+                this.noteDecl(this.curLoc(), "t",
+                    str.concat(str.concat("modifier '", this.curText()), "' is written twice"))
+                return
+            }
+            if vis && this.isVisibility(mk) {
+                this.noteDecl(this.curLoc(), "t",
+                    str.concat(str.concat("modifier '", this.curText()),
+                        "': a declaration has at most one of 'public', 'private' and 'protected'"))
+                return
+            }
+            i = i + 1
+        }
+    }
+
+    // isVisibility — public, private or protected.
+    public bool isVisibility(const ASTModifierKind k) {
+        return k == ASTModifierKind.MOD_PUBLIC || k == ASTModifierKind.MOD_PRIVATE || k == ASTModifierKind.MOD_PROTECTED
+    }
+
     // ── ParseNode (top-level declaration dispatch) ───────────────────────────
     public void parseNode(const ASTModule m) {
         // Nodes self-register into `this.module` via ASTBuilder.Create*.
@@ -1136,8 +1275,18 @@ public class Parser {
             ASTEnum _e = this.parseEnum(mods)
             return
         }
-        // Otherwise a function: <ReturnType> name ( params ) { body }
-        ASTFunction _f = this.parseFunction(mods)
+        // Otherwise a function: <ReturnType> name ( params ) { body }. What
+        // cannot begin a type does not begin one: say what the file holds there.
+        if this.curIsBuiltinType() == false && this.cur.kind != TokenKind.IDENT && this.curIsEof() == false {
+            this.reportErrStr(DiagID.err_parser_unexpected_top_level_token, this.curText())
+            delete mods
+            return
+        }
+        ASTFunction f = this.parseFunction(mods)
+        // no function was made (an error was reported): nothing took the modifiers
+        if f == null {
+            delete mods
+        }
     }
 
     // ── ParseType ─────────────────────────────────────────────────────────────
@@ -1239,22 +1388,35 @@ public class Parser {
             this.reportErr(DiagID.err_parser_invalid_type)
             return null
         }
-        // Array suffix: T[ size? ]
+        // Array suffix: T[ size? ], once per dimension. The dimensions read in
+        // the order of the subscripts: `int[2][3] g` is 2 rows of 3, indexed
+        // `g[i][j]` with i < 2 and j < 3 (fly-lang/fly#271). So the FIRST
+        // bracket group is the outermost array and the last one wraps the
+        // element type: the groups are collected, then nested last to first.
+        List<SourceLocation> dimLocs = new List<SourceLocation>()
+        List<ASTExpr> dimSizes = new List<ASTExpr>()
         bool ga = true
         while ga {
             if this.curIsPunct("[") {
-                SourceLocation aloc = this.curLoc()
+                dimLocs.add(this.curLoc())
                 this.bump()
                 ASTExpr size = null
                 if this.curIsPunct("]") == false {
                     size = this.parseExpr()
                 }
                 this.expectPunct("]")
-                t = ASTBuilder.CreateArrayType(aloc, t, size)
+                dimSizes.add(size)
             } else {
                 ga = false
             }
         }
+        int di = (int)dimSizes.size()
+        while di > 0 {
+            di = di - 1
+            t = ASTBuilder.CreateArrayType(dimLocs.get(di), t, dimSizes.get(di))
+        }
+        delete dimSizes
+        delete dimLocs
         return t
     }
 
@@ -1262,8 +1424,7 @@ public class Parser {
     // ── ParseTypeParams ───────────────────────────────────────────────────────
     // Generic type parameter declarations: `<T, U : Bound>`. The bound is parsed
     // ── ParseTypeParams / ParseParams ─────────────────────────────────────────
-    // Delegated to the ParserFunction companion (ParserFunction.fly), mirroring
-    // fly/compiler/Parser/ParserFunction.cpp.
+    // Delegated to the ParserFunction companion (ParserFunction.fly).
     public List<ASTType> parseTypeParams() {
         return ParserFunction.parseTypeParams(this)
     }
@@ -1295,6 +1456,7 @@ public class Parser {
                 this.bump()
                 List<ASTType> htp = new List<ASTType>()
                 if this.curIsPunct("<") {
+                    delete htp
                     htp = this.parseTypeParams()
                 }
                 List<ASTParam> hparams = this.parseParams()
@@ -1311,6 +1473,7 @@ public class Parser {
                     hftp.add(htp.get(hti))
                     hti = hti + 1
                 }
+                delete htp
                 return hf
             }
         }
@@ -1320,9 +1483,8 @@ public class Parser {
         // void — the Resolver lowers the list into the __out_N params that make up the
         // real ABI, and it drives that off getReturnTypes(). (The header writer used to
         // collapse such a signature to `void name(...)`, which dropped the out slots and
-        // left no caller able to match it; both writers now print the full list. Same
-        // parse path serves sources and headers here, so the reference's separate ParseHeader
-        // fix — which kept only the FIRST type — has no counterpart to port.)
+        // left no caller able to match it; both writers now print the full list. The
+        // same parse path serves sources and headers, so a header signature is read here too.)
         List<ASTType> retTypes = new List<ASTType>()
         retTypes.add(retType)
         while this.curIsPunct(",") {
@@ -1338,11 +1500,19 @@ public class Parser {
             this.bump()
         } else {
             this.reportErr(DiagID.err_parser_identifier_expected)
+            delete retTypes
+            return null
+        }
+        // `int calls = 0` at top level: a type and a name, then no parameters
+        if this.curIsPunct("(") == false && this.curIsPunct("<") == false {
+            this.reportErrAt(nloc, DiagID.err_parser_top_level_variable, "")
+            delete retTypes
             return null
         }
         // generic type parameters: `T identity<T>(...)`
         List<ASTType> typeParams = new List<ASTType>()
         if this.curIsPunct("<") {
+            delete typeParams
             typeParams = this.parseTypeParams()
         }
         List<ASTParam> params = this.parseParams()
@@ -1370,6 +1540,8 @@ public class Parser {
             ftp.add(typeParams.get(ti))
             ti = ti + 1
         }
+        delete typeParams
+        delete retTypes
         return f
     }
 
@@ -1413,11 +1585,17 @@ public class Parser {
         return block
     }
 
+    // parseStmt — one statement, a level of nesting deeper than its block.
     public void parseStmt(const ASTBlockStmt block) {
-        if this.recordBlocks {
-            this.stmtStarts.add(this.curLoc().getOffset())
-            this.stmtBlocks.add(block)
+        if this.enterNest() == false {
+            return
         }
+        this.parseStmtIn(block)
+        this.leaveNest()
+    }
+
+    public void parseStmtIn(const ASTBlockStmt block) {
+        this.noteStmt(block)
         if this.curIsKw("return") {
             this.parseReturn(block)
             return
@@ -1575,12 +1753,18 @@ public class Parser {
         this.reportWrappedCond()
         ASTExpr disc = this.parseExpr()
         s.setExpr(disc)
+        // the layout record of the switch's braces (see caseBodies): not in the tree
+        ASTBlockStmt layout = null
+        if this.recordBlocks {
+            layout = ASTBuilder.CreateBlockStmt(this.curLoc())
+        }
         this.expectPunct("{")
         bool sawDefault = false
         bool go = this.curIsPunct("}") == false && this.hadErr() == false
         while go {
             if this.curIsKw("case") {
                 SourceLocation cloc = this.curLoc()
+                this.noteLabel(layout)
                 this.bump()
                 ASTExpr cv = this.parseExpr()
                 // `case 3, 4:` — one case for several values: every value but the
@@ -1599,6 +1783,7 @@ public class Parser {
                 c.setExpr(cv)
                 ASTBlockStmt cbody = ASTBuilder.CreateBlockStmt(cloc)
                 this.parseCaseBody(cbody)
+                this.noteCaseBody(cbody)
                 c.setStmt(cbody)
                 s.addCase(c)
             } elsif this.curIsKw("default") {
@@ -1606,10 +1791,13 @@ public class Parser {
                     this.reportErr(DiagID.err_parser_syntax_default_error)
                 }
                 sawDefault = true
+                SourceLocation dloc = this.curLoc()
+                this.noteLabel(layout)
                 this.bump()
                 this.expectPunct(":")
-                ASTBlockStmt dbody = ASTBuilder.CreateBlockStmt(this.curLoc())
+                ASTBlockStmt dbody = ASTBuilder.CreateBlockStmt(dloc)
                 this.parseCaseBody(dbody)
+                this.noteCaseBody(dbody)
                 s.setDefault(dbody)
             } else {
                 go = false
@@ -1618,8 +1806,32 @@ public class Parser {
                 go = false
             }
         }
+        if layout != null {
+            layout.setEndLoc(this.curLoc())
+        }
         this.expectPunct("}")
+        if layout != null {
+            this.blocks.add(layout)
+        }
         block.addContent(s)
+    }
+
+    // noteLabel — a `case`/`default` label starts here, in the switch's layout
+    // record (null when blocks are not recorded).
+    public void noteLabel(const ASTBlockStmt layout) {
+        if layout != null {
+            this.noteStmt(layout)
+        }
+    }
+
+    // noteCaseBody — the body of a label, ended by the current token (the next
+    // label or the switch's `}`).
+    public void noteCaseBody(const ASTBlockStmt body) {
+        if this.recordBlocks {
+            body.setEndLoc(this.curLoc())
+            this.blocks.add(body)
+            this.caseBodies.add(body)
+        }
     }
 
     // parseCaseBody — statements up to the next case/default/'}'.
@@ -1628,6 +1840,7 @@ public class Parser {
                && this.curIsKw("default") == false && this.hadErr() == false
         while go {
             if this.curIsKw("break") {
+                this.noteStmt(body)
                 ASTBreakStmt _b = ASTBuilder.CreateBreakStmt(body, this.curLoc())
                 this.bump()
             } else {
@@ -1694,7 +1907,7 @@ public class Parser {
     }
 
     // ── case: standalone `case "label": { body }` — a suite test-case step
-    // (reference ParseSuiteCase; distinct from the switch case parsing). Valid
+    // (distinct from the switch case parsing). Valid
     // only inside a suite test-method: Sema validates the context. The label
     // must be a string literal; the body is an optional block-or-statement
     // (empty when the next token is the following `case` or the closing `}`). ──
@@ -1884,7 +2097,6 @@ public class Parser {
             this.bump()
             ASTExpr init = this.parseExpr()
             d.setExpr(init)
-            this.noteOwner(nm, init)
         }
     }
 
@@ -1908,6 +2120,7 @@ public class Parser {
                 this.bump()
             } else {
                 this.reportErr(DiagID.err_parser_identifier_expected)
+                delete names
                 return
             }
         }
@@ -1917,6 +2130,7 @@ public class Parser {
         // ParserExpr.parsePostfix, but the trailing segment MUST be a call.
         if this.curIsNamePart() == false {
             this.reportErr(DiagID.err_parser_multi_assign_call)
+            delete names
             return
         }
         SourceLocation cloc = this.curLoc()
@@ -1933,6 +2147,7 @@ public class Parser {
                 SourceLocation mloc = this.curLoc()
                 if this.curIsNamePart() == false {
                     this.reportErr(DiagID.err_parser_identifier_expected)
+                    delete names
                     return
                 }
                 string mn = this.curText()
@@ -1948,6 +2163,7 @@ public class Parser {
         }
         if call == null {
             this.reportErr(DiagID.err_parser_multi_assign_call)
+            delete names
             return
         }
 
@@ -1965,6 +2181,7 @@ public class Parser {
 
         ASTExprStmt s = ASTBuilder.CreateExprStmt(block, loc)
         s.setExpr(call)
+        delete names
     }
 
     public void parseExprStmt(const ASTBlockStmt block) {
@@ -1975,8 +2192,8 @@ public class Parser {
     }
 
     // ── ParseExpr ─────────────────────────────────────────────────────────────
-    // Expression parsing lives in the ParserExpr companion (ParserExpr.fly), mirroring
-    // fly/compiler/Parser/ParserExpr.cpp. ParserExpr uses STATIC methods threading `this`
+    // Expression parsing lives in the ParserExpr companion (ParserExpr.fly).
+    // ParserExpr uses STATIC methods threading `this`
     // (no stored Parser field) to avoid the Parser<->companion instance cycle that crashes
     // codegen (task #11).
     public ASTExpr parseExpr() {
@@ -1987,16 +2204,4 @@ public class Parser {
 // newParser — convenience factory.
 public Parser newParser(const string src) {
     return new Parser(src)
-}
-
-// listHas — `names` contains `n`.
-public bool listHas(const List<string> names, const string n) {
-    int i = 0
-    while i < names.size() {
-        if str.equals(names.get(i), n) {
-            return true
-        }
-        i = i + 1
-    }
-    return false
 }

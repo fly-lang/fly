@@ -1,0 +1,12 @@
+// `new unique` was removed (fly-lang/fly#321): an object is created with `new`
+// and released with an explicit `delete`.
+class Res {
+
+    public Res() {
+    }
+}
+
+void main() {
+    Res r = new unique Res()
+    delete r
+}

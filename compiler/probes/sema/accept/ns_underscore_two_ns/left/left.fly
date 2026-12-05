@@ -1,0 +1,17 @@
+namespace a.b_c
+
+public class P {
+    public int tag = 11
+
+    public int get() {
+        return this.tag
+    }
+}
+
+public int f() {
+    return 1
+}
+
+public P make() {
+    return new P()
+}

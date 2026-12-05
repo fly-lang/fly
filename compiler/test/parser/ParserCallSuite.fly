@@ -12,16 +12,19 @@ suite ParserCallSuite {
             ASTExpr e = p.parseExpr()
             assert.assertTrue(p.isSuccess(), 1)
             assert.assertTrue(e != null, 2)
+            delete p
         }
         case "no-arg call": {
             Parser p = new Parser("bar()")
             ASTExpr e = p.parseExpr()
             assert.assertTrue(p.isSuccess(), 3)
+            delete p
         }
         case "nested call": {
             Parser p = new Parser("f(g(1), h(2, 3))")
             ASTExpr e = p.parseExpr()
             assert.assertTrue(p.isSuccess(), 4)
+            delete p
         }
     }
 }

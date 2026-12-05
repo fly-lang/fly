@@ -146,6 +146,7 @@ suite ExecLoopSuite {
             }
             assert.assertEqI(sum, 60, 401)
             l.free()
+            delete l
         }
     }
 

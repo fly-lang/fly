@@ -1,0 +1,13 @@
+namespace probe.right
+
+public T same<T>(T v) {
+    return v
+}
+
+public int three() {
+    return 3
+}
+
+public class Q {
+    public int tag = 4
+}

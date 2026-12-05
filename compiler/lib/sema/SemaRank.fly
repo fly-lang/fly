@@ -11,7 +11,7 @@ import fly.compiler.sema.SemaFloatTypeKind
 //
 // The integer rank is the bit width, whose parity also encodes signedness
 // (even = unsigned); the float rank is bit-width * 10 so any float outranks every
-// integer. These mirror the C++ SemaIntTypeKind / SemaFloatTypeKind values.
+// integer. The kinds are the SemaIntTypeKind / SemaFloatTypeKind enums of SemaType.fly.
 // ─────────────────────────────────────────────────────────────────────────────
 
 public int semaIntRank(const SemaIntTypeKind k) {

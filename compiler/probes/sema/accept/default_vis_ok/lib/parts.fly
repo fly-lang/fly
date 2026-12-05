@@ -1,0 +1,23 @@
+namespace lib.util
+
+int inner() {
+    return 5
+}
+
+class Plain {
+
+    public int v
+
+    public Plain() {
+        this.v = 7
+    }
+
+    public static int count() {
+        return 1
+    }
+}
+
+enum Mode {
+    OFF,
+    ON
+}

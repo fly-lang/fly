@@ -1,0 +1,11 @@
+namespace probe.prog
+
+import probe.shapes
+
+void main() {
+    shapes.Pt p
+    p.x = 1
+    if p.x != 1 {
+        fail 1, "x"
+    }
+}

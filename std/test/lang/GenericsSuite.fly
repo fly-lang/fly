@@ -62,7 +62,7 @@ public class Pair<A, B> {
 }
 
 // A user class used as a generic type argument (handle semantics).
-public class Point {
+private class Point {
     public int x
     public int y
     public Point(const int px, const int py) {
@@ -82,12 +82,14 @@ suite GenericsSuite {
             assert.assertEqI(w.get(), 100, 102)
             w.set(0 - 7)
             assert.assertEqI(w.get(), 0 - 7, 103)
+            delete w
         }
         case "bool": {
             Wrapper<bool> w = new Wrapper<bool>(true)
             assert.assertTrue(w.get(), 104)
             w.set(false)
             assert.assertFalse(w.get(), 105)
+            delete w
         }
         case "long": {
             Wrapper<long> w = new Wrapper<long>(9999)
@@ -96,28 +98,33 @@ suite GenericsSuite {
             assert.assertEqL(w.get(), 1234567890, 107)
             w.set(0 - 9000000000)
             assert.assertEqL(w.get(), 0 - 9000000000, 108)
+            delete w
         }
         case "byte": {
             Wrapper<byte> w = new Wrapper<byte>(7)
             assert.assertEqI((int)w.get() & 255, 7, 109)
             w.set(200)
             assert.assertEqI((int)w.get() & 255, 200, 110)
+            delete w
         }
         case "short": {
             Wrapper<short> w = new Wrapper<short>(1234)
             assert.assertEqI((int)w.get(), 1234, 111)
             w.set((short)(0 - 1234))
             assert.assertEqI((int)w.get(), 0 - 1234, 112)
+            delete w
         }
         case "ulong": {
             Wrapper<ulong> w = new Wrapper<ulong>(9000000000)
             assert.assertEqL((long)w.get(), 9000000000, 113)
+            delete w
         }
         case "pointer": {
             Wrapper<pointer> w = new Wrapper<pointer>(4096)
             assert.assertEqP(w.get(), 4096, 114)
             w.set(0)
             assert.assertNull(w.get(), 115)
+            delete w
         }
         case "instantiations at different types are independent": {
             Wrapper<int> wi = new Wrapper<int>(1)
@@ -127,6 +134,9 @@ suite GenericsSuite {
             assert.assertEqI(wi.get(), 10, 116)
             assert.assertEqL(wl.get(), 2, 117)
             assert.assertTrue(wb.get(), 118)
+            delete wb
+            delete wl
+            delete wi
         }
     }
 
@@ -141,6 +151,7 @@ suite GenericsSuite {
             assert.assertApprox(w.get(), 0.0 - 1.5, 203)
             w.set(0.0)
             assert.assertApprox(w.get(), 0.0, 204)
+            delete w
         }
     }
 
@@ -151,6 +162,7 @@ suite GenericsSuite {
             assert.assertStr(w.get(), "hello", 301)
             w.set("world")
             assert.assertStr(w.get(), "world", 302)
+            delete w
         }
         case "each get() clones — reading twice is safe": {
             string built = str.concat("foo", "bar")
@@ -160,6 +172,7 @@ suite GenericsSuite {
             assert.assertStr(a, b, 303)
             assert.assertStr(a, "foobar", 304)
             assert.assertStr(built, "foobar", 305)     // the source is intact
+            delete w
         }
         case "a read-out copy is stable across a later set()": {
             Wrapper<string> w = new Wrapper<string>("first")
@@ -167,12 +180,14 @@ suite GenericsSuite {
             w.set("second")
             assert.assertStr(held, "first", 306)
             assert.assertStr(w.get(), "second", 307)
+            delete w
         }
         case "the empty string": {
             Wrapper<string> w = new Wrapper<string>("")
             assert.assertEmpty(w.get(), 308)
             w.set("x")
             assert.assertStr(w.get(), "x", 309)
+            delete w
         }
         case "many set/get cycles do not leak or alias": {
             Wrapper<string> w = new Wrapper<string>("seed")
@@ -182,6 +197,7 @@ suite GenericsSuite {
                 i = i + 1
             }
             assert.assertStr(w.get(), "v49", 310)
+            delete w
         }
     }
 
@@ -193,6 +209,8 @@ suite GenericsSuite {
             Point got = w.get()
             assert.assertEqI(got.x, 3, 401)
             assert.assertEqI(got.y, 4, 402)
+            delete w
+            delete pt
         }
         case "mutations through the original are visible": {
             Point pt = new Point(3, 4)
@@ -202,12 +220,16 @@ suite GenericsSuite {
             // (chained call member access).
             Point got = w.get()
             assert.assertEqI(got.x, 30, 403)
+            delete w
+            delete pt
         }
         case "mutations through the wrapper are visible outside": {
             Point pt = new Point(3, 4)
             Wrapper<Point> w = new Wrapper<Point>(pt)
             w.get().y = 40
             assert.assertEqI(pt.y, 40, 404)
+            delete w
+            delete pt
         }
         case "set swaps the referenced object": {
             Point a = new Point(1, 1)
@@ -221,6 +243,9 @@ suite GenericsSuite {
             Point after = w.get()
             assert.assertEqI(after.x, 2, 406)
             assert.assertEqI(a.x, 1, 407)              // the old object is untouched
+            delete w
+            delete b
+            delete a
         }
     }
 
@@ -273,21 +298,25 @@ suite GenericsSuite {
             Pair<int, string> p = new Pair<int, string>(7, "hi")
             assert.assertEqI(p.first(), 7, 601)
             assert.assertStr(p.second(), "hi", 602)
+            delete p
         }
         case "string and int, the mirror combination": {
             Pair<string, int> p = new Pair<string, int>("key", 9)
             assert.assertStr(p.first(), "key", 603)
             assert.assertEqI(p.second(), 9, 604)
+            delete p
         }
         case "long and double": {
             Pair<long, double> p = new Pair<long, double>(42, 3.5)
             assert.assertEqL(p.first(), 42, 605)
             assert.assertApprox(p.second(), 3.5, 606)
+            delete p
         }
         case "both parameters at the same type": {
             Pair<int, int> p = new Pair<int, int>(1, 2)
             assert.assertEqI(p.first(), 1, 607)
             assert.assertEqI(p.second(), 2, 608)
+            delete p
         }
         case "setters touch only their own slot": {
             Pair<int, string> p = new Pair<int, string>(7, "hi")
@@ -297,6 +326,7 @@ suite GenericsSuite {
             p.setSecond("bye")
             assert.assertStr(p.second(), "bye", 611)
             assert.assertEqI(p.first(), 70, 612)
+            delete p
         }
         case "a class handle as a type parameter": {
             Point pt = new Point(5, 6)
@@ -308,6 +338,8 @@ suite GenericsSuite {
             pt.x = 50
             Point f2 = p.first()
             assert.assertEqI(f2.x, 50, 614)
+            delete p
+            delete pt
         }
     }
 
@@ -319,6 +351,8 @@ suite GenericsSuite {
             a.set(10)
             assert.assertEqI(a.get(), 10, 701)
             assert.assertEqI(b.get(), 2, 702)
+            delete b
+            delete a
         }
         case "the same Pair specialization used twice": {
             Pair<int, string> a = new Pair<int, string>(1, "a")
@@ -328,6 +362,8 @@ suite GenericsSuite {
             assert.assertEqI(b.first(), 2, 704)
             assert.assertStr(a.second(), "a", 705)
             assert.assertStr(b.second(), "b", 706)
+            delete b
+            delete a
         }
         case "a generic nested inside a generic": {
             Wrapper<int> inner = new Wrapper<int>(5)
@@ -335,6 +371,8 @@ suite GenericsSuite {
             assert.assertEqI(outer.get().get(), 5, 707)
             inner.set(6)
             assert.assertEqI(outer.get().get(), 6, 708)
+            delete outer
+            delete inner
         }
         case "a Pair holding a Wrapper": {
             Wrapper<int> w = new Wrapper<int>(3)
@@ -343,6 +381,8 @@ suite GenericsSuite {
             assert.assertStr(p.second(), "tag", 710)
             w.set(4)
             assert.assertEqI(p.first().get(), 4, 711)
+            delete p
+            delete w
         }
         case "many instances of one specialization in a loop": {
             int bad = 0 - 1
@@ -353,6 +393,7 @@ suite GenericsSuite {
                     bad = i
                 }
                 i = i + 1
+                delete w
             }
             assert.assertEqI(bad, 0 - 1, 712)
         }

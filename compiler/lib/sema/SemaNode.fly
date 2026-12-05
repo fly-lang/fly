@@ -2,24 +2,24 @@ namespace fly.compiler.sema
 
 import fly.compiler.sema.SemaKind
 import fly.compiler.sema.SemaFunctionBase
+import fly.compiler.basic.Pooled
 
 // ─────────────────────────────────────────────────────────────────────────────
-// SemaNode — abstract base of every semantic node, a 1:1 port of the C++
-// `SemaNode` (include/Sema/SemaNode.h). Carries the SemaKind discriminator;
+// SemaNode — base of every semantic node. Carries the SemaKind discriminator;
 // concrete subclasses (types, expressions, statements, declarations) add their
 // resolved data and an `ASTxxx` back-pointer.
 //
-// The C++ base declares `virtual void accept(SemaVisitor&)` for the CodeGen pass.
-// That visitor is DEFERRED here (no self-hosted CodeGen consumes the Sema tree
-// yet): the Resolver walks the AST via ASTVisitor and produces these nodes as
-// data. SemaVisitor/accept will be wired alongside a future CodeGen port.
+// `accept(SemaVisitor)` is not declared here: the Resolver walks the AST via
+// ASTVisitor and produces these nodes as data, and only the body-level nodes
+// CodeGen visits declare it, on SemaExpr and SemaStmt (see SemaVisitor.fly).
 // ─────────────────────────────────────────────────────────────────────────────
 
-public class SemaNode {
+public class SemaNode : Pooled {
 
     SemaKind kind
 
     public SemaNode(const SemaKind kind) {
+        super()
         this.kind = kind
     }
 
@@ -27,8 +27,7 @@ public class SemaNode {
         return this.kind
     }
 
-    // str — the kind name, e.g. "TYPE_CLASS". Mirrors the C++ Logger-based str()
-    // without the logging scaffolding.
+    // str — the kind name, e.g. "TYPE_CLASS".
     public string str() {
         return this.kind.name
     }

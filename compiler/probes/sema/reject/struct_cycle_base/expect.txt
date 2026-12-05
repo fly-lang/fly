@@ -1,0 +1,1 @@
+struct 'B' contains itself by value: B -> S -> B

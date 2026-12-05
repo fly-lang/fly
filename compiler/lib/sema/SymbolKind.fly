@@ -1,8 +1,8 @@
 namespace fly.compiler.sema
 
 // ─────────────────────────────────────────────────────────────────────────────
-// SymbolKind — what a symbol-table entry names. 1:1 with the C++ `enum class
-// SymbolKind`. VAR/LOCAL_VAR/PARAM/ATTRIBUTE are the "variable" kinds (isVarKind).
+// SymbolKind — what a symbol-table entry names (Symbol.kind).
+// VAR/LOCAL_VAR/PARAM/ATTRIBUTE are the "variable" kinds (Symbol.isVarKind).
 // ─────────────────────────────────────────────────────────────────────────────
 
 public enum SymbolKind {

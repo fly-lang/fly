@@ -1,0 +1,23 @@
+class Box {
+    public int v
+}
+
+interface Sink {
+    void put(Box b)
+}
+
+// implementing an interface method is overriding it: const as the interface declares
+class S : Sink {
+    public void put(const Box b) {
+        b.v = 7
+    }
+}
+
+void main() {
+    Box x = new Box()
+    Sink s = new S()
+    s.put(x)
+    if x.v != 7 {
+        fail 1, "put"
+    }
+}

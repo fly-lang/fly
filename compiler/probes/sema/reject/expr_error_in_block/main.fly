@@ -1,0 +1,8 @@
+// An expression error inside nested blocks: that error only, without an
+// "unclosed block" after it (fly-lang/fly#356).
+void main() {
+    int n = 1
+    if n > 0 {
+        int x = )
+    }
+}

@@ -13,7 +13,7 @@ bool onlineTests() {
     return str.isEmpty(env.get("FLY_NET_ONLINE_TESTS")) == false
 }
 
-bool skipSockets() {
+private bool skipSockets() {
     return str.isEmpty(env.get("FLY_SKIP_NET_TESTS")) == false
 }
 

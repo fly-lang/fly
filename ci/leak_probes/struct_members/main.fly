@@ -1,0 +1,42 @@
+// A struct owns the strings and arrays of its members (fly-lang/fly#324): held
+// in an object field (released at `delete`), as a local (released at the end
+// of its scope), copied (each copy its own), in an array element.
+struct Tag {
+    string name
+    int[] codes
+}
+
+class Item {
+    Tag tag
+}
+
+Tag make(const string s) {
+    Tag t = new Tag()
+    t.name = s + "k"
+    t.codes = {1, 2, 3}
+    return t
+}
+
+int use(const string s) {
+    Tag a = make(s)
+    Tag b = a
+    b.name = s
+    Tag[2] ts
+    ts[0] = a
+    ts[1] = make(s)
+    Item it = new Item()
+    it.tag = a
+    it.tag = b
+    delete it
+    return 1
+}
+
+void main() {
+    string base = "abcdefghij"
+    int i = 0
+    long n = 0
+    while i < 1000000 {
+        n = n + use(base)
+        i = i + 1
+    }
+}

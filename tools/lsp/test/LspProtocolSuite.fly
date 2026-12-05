@@ -4,7 +4,7 @@ import fly.lsp.pathToUri
 import fly.lsp.mkPosition
 import fly.lsp.mkRange
 import fly.lsp.mkDiagnostic
-import fly.lsp.lfStr
+import fly.lsp.LspText
 import fly.lsp.completionKindOf
 import fly.lsp.tokenTypeOf
 import fly.lsp.severityOfWord
@@ -18,9 +18,8 @@ import fly.lsp
 import fly.data.List
 
 // ─────────────────────────────────────────────────────────────────────────────
-// LspProtocolSuite — coverage of tools/lsp/lib/LspProtocol.fly. Port of the
-// reference's LspProtocolTest.cpp, plus the parts that only exist here
-// (parseRendered, the kind maps).
+// LspProtocolSuite — coverage of tools/lsp/lib/LspProtocol.fly: the URI and
+// position conversions, the JSON builders, parseRendered and the kind maps.
 //
 // Every public symbol of the module is exercised. The JSON builders return
 // fly.json node handles: each case serializes with json.write and asserts on
@@ -32,8 +31,26 @@ import fly.data.List
 // off-by-one here is invisible in a screenshot and wrong in every editor.
 //
 // Assert codes: 1xx uri/path, 2xx positions/ranges, 3xx diagnostics,
-// 4xx kind maps, 5xx parseRendered, 6xx lfStr.
+// 4xx kind maps, 5xx parseRendered, 7xx diagFileSet.
 // ─────────────────────────────────────────────────────────────────────────────
+
+// bytes2 / bytes4 — a string of the given bytes (a letter of UTF-8 written by
+// its encoding, so this file stays ASCII).
+string bytes2(const int a, const int b) {
+    pointer p = mem.alloc(2)
+    mem.writeByte(p, 0, (byte)a)
+    mem.writeByte(p, 1, (byte)b)
+    return str.fromBytes(p, 2)
+}
+
+string bytes4(const int a, const int b, const int c, const int d) {
+    pointer p = mem.alloc(4)
+    mem.writeByte(p, 0, (byte)a)
+    mem.writeByte(p, 1, (byte)b)
+    mem.writeByte(p, 2, (byte)c)
+    mem.writeByte(p, 3, (byte)d)
+    return str.fromBytes(p, 4)
+}
 
 // jsonOf — serialize a node and free it; the text is what the assertion reads.
 string jsonOf(const pointer node) {
@@ -43,10 +60,8 @@ string jsonOf(const pointer node) {
 }
 
 // intAt / intAt2 — read a number out of a serialized node by key (or nested
-// key path). Assertions go through the PARSED value rather than the text
-// because string literals keep escapes raw here, so an expected `{"line":0}`
-// cannot be written inline — and asserting on structure is the stronger check
-// anyway: it survives a change in key order or spacing.
+// key path). Assertions go through the PARSED value rather than the text:
+// asserting on structure survives a change in key order or spacing.
 int intAt(const string body, const string key) {
     int e = 0
     pointer o = json.parse(body, e)
@@ -133,7 +148,8 @@ suite LspProtocolSuite {
     void uriTest() {
         case "a POSIX file URI loses its scheme and keeps its path": {
             assert.assertStr(lsp.uriToPath("file:///home/u/a.fly"), "/home/u/a.fly", 101)
-            assert.assertStr(lsp.uriToPath("/home/u/a.fly"), "/home/u/a.fly", 102)
+            // a URI of another scheme (a buffer never saved) names no file
+            assert.assertEmpty(lsp.uriToPath("untitled:Untitled-1"), 102)
             assert.assertEmpty(lsp.uriToPath(""), 103)
         }
         case "a Windows URI is percent-decoded and loses the syntactic slash": {
@@ -155,6 +171,18 @@ suite LspProtocolSuite {
             string p2 = "C:/x/y.fly"
             assert.assertStr(lsp.uriToPath(lsp.pathToUri(p2)), p2, 110)
         }
+        case "a byte that may not stand in a URI is percent-encoded, and decoded back": {
+            // the editor writes the URI of "my dir/a#1.fly" so; another spelling
+            // names a document it does not have open
+            assert.assertStr(lsp.pathToUri("/home/my dir/a#1.fly"), "file:///home/my%20dir/a%231.fly", 111)
+            assert.assertStr(lsp.pathToUri("C:/x/100%.fly"), "file:///C:/x/100%25.fly", 112)
+            string p3 = "/home/my dir/a#1.fly"
+            assert.assertStr(lsp.uriToPath(lsp.pathToUri(p3)), p3, 113)
+            // a letter of two bytes: each byte encoded
+            string e = str.concat("/tmp/", str.concat(bytes2(195, 168), ".fly"))
+            assert.assertStr(lsp.pathToUri(e), "file:///tmp/%C3%A8.fly", 114)
+            assert.assertStr(lsp.uriToPath(lsp.pathToUri(e)), e, 115)
+        }
     }
 
     // ── positions and ranges ─────────────────────────────────────────────────
@@ -174,6 +202,48 @@ suite LspProtocolSuite {
             assert.assertEqI(intAt(p, "line"), 0, 205)
             assert.assertEqI(intAt(p, "character"), 0, 206)
         }
+        case "LspText: an ASCII line, the byte column is the character": {
+            LspText tx = new LspText("abc
+int x = 1
+")
+            assert.assertEqI(tx.utf16Of(2, 5), 4, 211)
+            assert.assertEqI(tx.byteColOf(2, 4), 5, 212)
+            assert.assertEqI(tx.utf16Of(1, 1), 0, 213)
+            delete tx
+        }
+        case "LspText: after a letter of two bytes, one unit less than the bytes": {
+            // `s = "è" + f`: `f` is byte column 12, character 10
+            string line = str.concat("s = \"", str.concat(bytes2(195, 168), "\" + f"))
+            LspText tx = new LspText(line)
+            assert.assertEqI(tx.utf16Of(1, 12), 10, 214)
+            assert.assertEqI(tx.byteColOf(1, 10), 12, 215)
+            // the letter itself: character 5, byte column 6
+            assert.assertEqI(tx.byteColOf(1, 5), 6, 216)
+            delete tx
+        }
+        case "LspText: a character of four bytes counts two units (a surrogate pair)": {
+            string emoji = bytes4(240, 159, 152, 128)
+            LspText tx = new LspText(str.concat("// ", str.concat(emoji, " x")))
+            // `x` is byte column 9, character 6 (3 + 2 + 1)
+            assert.assertEqI(tx.utf16Of(1, 9), 6, 217)
+            assert.assertEqI(tx.byteColOf(1, 6), 9, 218)
+            // a character inside the pair lands on the emoji
+            assert.assertEqI(tx.byteColOf(1, 4), 4, 219)
+            delete tx
+        }
+        case "LspText: past the end of a line or of the text clamps": {
+            LspText tx = new LspText("ab
+cd")
+            // the  is not part of the line
+            assert.assertEqI(tx.byteColOf(1, 50), 3, 220)
+            // a column one past the end (the end of a range) stays one past
+            assert.assertEqI(tx.utf16Of(1, 3), 2, 221)
+            assert.assertEqI(tx.utf16Of(1, 4), 3, 222)
+            // a line past the end is the last one
+            assert.assertEqI(tx.byteColOf(9, 1), 2, 223)
+            assert.assertEqI(tx.utf16Of(2, 2), 1, 224)
+            delete tx
+        }
         case "mkRange spans one character at the given position": {
             string r = jsonOf(lsp.mkRange(3, 7))
             assert.assertEqI(intAt2(r, "start", "line"), 2, 207)
@@ -187,7 +257,7 @@ suite LspProtocolSuite {
     void diagnosticTest() {
         case "a diagnostic carries range, severity, source and message": {
             LspDiag d = new LspDiag(4, 5, 1, "boom", "a.fly")
-            string j = jsonOf(lsp.mkDiagnostic(d))
+            string j = jsonOf(lsp.mkDiagnostic(d, null))
             assert.assertEqI(intAt(j, "severity"), 1, 301)
             assert.assertStr(strAt(j, "source"), "fly", 302)
             assert.assertStr(strAt(j, "message"), "boom", 303)
@@ -197,12 +267,15 @@ suite LspProtocolSuite {
             // publishDiagnostics params, never inside a diagnostic.
             assert.assertFalse(hasKey(j, "file"), 306)
             assert.assertFalse(str.contains(j, "a.fly"), 307)
+            delete d
         }
         case "warning and hint severities pass through unchanged": {
-            assert.assertEqI(intAt(jsonOf(lsp.mkDiagnostic(new LspDiag(1, 1, 2, "w", ""))),
-                "severity"), 2, 308)
-            assert.assertEqI(intAt(jsonOf(lsp.mkDiagnostic(new LspDiag(1, 1, 3, "h", ""))),
-                "severity"), 3, 309)
+            LspDiag w = new LspDiag(1, 1, 2, "w", "")
+            assert.assertEqI(intAt(jsonOf(lsp.mkDiagnostic(w, null)), "severity"), 2, 308)
+            LspDiag h = new LspDiag(1, 1, 3, "h", "")
+            assert.assertEqI(intAt(jsonOf(lsp.mkDiagnostic(h, null)), "severity"), 3, 309)
+            delete h
+            delete w
         }
         case "a message containing a quote stays valid JSON": {
             // An unescaped quote in a diagnostic corrupts the whole frame, and
@@ -211,13 +284,25 @@ suite LspProtocolSuite {
             mem.writeByte(qp, 0, 34)
             string q = str.fromBytes(qp, 1)
             string msg = str.concat("say ", str.concat(q, "hi"))
-            string j = jsonOf(lsp.mkDiagnostic(new LspDiag(1, 1, 1, msg, "")))
+            LspDiag d = new LspDiag(1, 1, 1, msg, "")
+            string j = jsonOf(lsp.mkDiagnostic(d, null))
             int e = 0
             pointer parsed = json.parse(j, e)
             assert.assertEqI(e, 0, 310)
             json.freeValue(parsed)
             // …and the message survives the round trip byte for byte.
             assert.assertStr(strAt(j, "message"), msg, 311)
+            delete d
+        }
+        case "with the text of its file, a diagnostic's columns are UTF-16 characters": {
+            string line = str.concat("s = \"", str.concat(bytes2(195, 168), "\" + f"))
+            LspText tx = new LspText(line)
+            LspDiag d = new LspDiag(1, 12, 1, "boom", "a.fly")
+            string j = jsonOf(lsp.mkDiagnostic(d, tx))
+            assert.assertEqI(intAt3(j, "range", "start", "character"), 10, 312)
+            assert.assertEqI(intAt3(j, "range", "end", "character"), 11, 313)
+            delete d
+            delete tx
         }
     }
 
@@ -229,9 +314,12 @@ suite LspProtocolSuite {
             assert.assertEqI(lsp.completionKindOf(SymbolKind.LOCAL_VAR), 6, 403)
             assert.assertEqI(lsp.completionKindOf(SymbolKind.PARAM), 6, 404)
             assert.assertEqI(lsp.completionKindOf(SymbolKind.ATTRIBUTE), 5, 405)
-            assert.assertEqI(lsp.completionKindOf(SymbolKind.ENUM_ENTRY), 5, 406)
+            assert.assertEqI(lsp.completionKindOf(SymbolKind.ENUM_ENTRY), 20, 406)
             assert.assertEqI(lsp.completionKindOf(SymbolKind.NAMESPACE), 9, 407)
             assert.assertEqI(lsp.completionKindOf(SymbolKind.VALUE), 1, 408)
+            assert.assertEqI(lsp.completionKindOf(SymbolKind.ENUM), 13, 424)
+            assert.assertEqI(lsp.completionKindOf(SymbolKind.BUILTIN_TYPE), 14, 425)
+            assert.assertEqI(lsp.completionKindOf(SymbolKind.TYPE), 25, 426)
         }
         case "token types match the legend the server advertises": {
             // The order here IS the legend in onInitialize; a mismatch colours
@@ -272,6 +360,7 @@ suite LspProtocolSuite {
             assert.assertEqI(d.severity, 1, 504)
             assert.assertStr(d.message, "something broke", 505)
             assert.assertStr(d.file, "a.fly", 506)
+            delete d
         }
         case "warnings keep their severity and a message with colons survives": {
             LspDiag w = lsp.parseRendered("1:1: warning: a: b: c", "f")
@@ -280,6 +369,7 @@ suite LspProtocolSuite {
             // Only the FIRST ": " after the level ends the level word; the rest
             // belongs to the message.
             assert.assertStr(w.message, "a: b: c", 509)
+            delete w
         }
         case "anything not in that shape returns null, never a bogus diagnostic": {
             assert.assertTrue(lsp.parseRendered("", "f") == null, 510)
@@ -289,18 +379,6 @@ suite LspProtocolSuite {
             assert.assertTrue(lsp.parseRendered("12:34", "f") == null, 514)
             assert.assertTrue(lsp.parseRendered("12:34: nolevel", "f") == null, 515)
             assert.assertTrue(lsp.parseRendered("12:x: error: m", "f") == null, 516)
-        }
-    }
-
-    // ── lfStr ────────────────────────────────────────────────────────────────
-    void lfTest() {
-        case "lfStr is one real newline byte": {
-            string nl = lsp.lfStr()
-            assert.assertEqI(str.len(nl), 1, 601)
-            byte b = str.byteAt(nl, 0)
-            int c = b
-            c = c & 255
-            assert.assertEqI(c, 10, 602)
         }
     }
 
@@ -320,6 +398,8 @@ suite LspProtocolSuite {
             assert.assertStr(fs.get(0), "a.fly", 702)
             assert.assertStr(fs.get(1), "b.fly", 703)
             assert.assertStr(fs.get(2), "t.fly", 704)
+            lsp.dropDiags(ds)
+            delete fs
         }
         case "trigger already among the diagnostics is not duplicated": {
             List<LspDiag> ds = new List<LspDiag>()
@@ -328,12 +408,16 @@ suite LspProtocolSuite {
             List<string> fs = lsp.diagFileSet(ds, "t.fly")
             assert.assertEqI((int)fs.size(), 2, 705)
             assert.assertStr(fs.get(0), "t.fly", 706)
+            lsp.dropDiags(ds)
+            delete fs
         }
         case "no diagnostics: the clean trigger file alone (its clear)": {
             List<LspDiag> ds = new List<LspDiag>()
             List<string> fs = lsp.diagFileSet(ds, "clean.fly")
             assert.assertEqI((int)fs.size(), 1, 707)
             assert.assertStr(fs.get(0), "clean.fly", 708)
+            lsp.dropDiags(ds)
+            delete fs
         }
         case "a diagnostic with an empty file never mints an empty URI": {
             List<LspDiag> ds = new List<LspDiag>()
@@ -341,6 +425,8 @@ suite LspProtocolSuite {
             List<string> fs = lsp.diagFileSet(ds, "t.fly")
             assert.assertEqI((int)fs.size(), 1, 709)
             assert.assertStr(fs.get(0), "t.fly", 710)
+            lsp.dropDiags(ds)
+            delete fs
         }
     }
 }

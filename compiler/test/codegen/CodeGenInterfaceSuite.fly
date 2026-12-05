@@ -3,13 +3,13 @@ namespace fly.compiler.codegen.test.iface
 import fly.assert
 
 // ─────────────────────────────────────────────────────────────────────────────
-// CodeGenInterfaceSuite — PLACEHOLDER. Faithful port of fly/test/CodeGen/
-// CodeGenInterfaceTest.cpp is DEFERRED: interfaces are not implemented in the
-// self-host (no interface vtable / extends-interface lowering).
+// CodeGenInterfaceSuite — PLACEHOLDER: its one case asserts nothing about the
+// compiler. The compiler does lower interfaces (CodeGenClass.fly: one itable per
+// implemented interface, reached through the vtable's itable directory); no case
+// here checks that IR yet.
 //
-// Reference scenarios to port (CodeGenInterfaceTest.cpp):
-//   CGInterface, CGClassImplementsInterface (+ CGClassExtendsInterface /
-//   CGClassExtendsStructAndInterface from CodeGenClassTest.cpp).
+// Scenarios a real suite would cover: an interface declaration, a class
+// implementing an interface, a class extending a struct and an interface.
 // ─────────────────────────────────────────────────────────────────────────────
 
 suite CodeGenInterfaceSuite {

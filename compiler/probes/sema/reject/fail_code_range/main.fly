@@ -1,0 +1,5 @@
+// fail takes an integer code, a string message and an object, at most one of
+// each (Reference 9.7.2, fly-lang/fly#338): `fail 3000000000` wrapped to a negative code and the process exited 0.
+void main() {
+    fail 3000000000
+}

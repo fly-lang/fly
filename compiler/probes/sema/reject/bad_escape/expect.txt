@@ -1,0 +1,2 @@
+invalid escape sequence '\q' in a string literal
+!unclosed block

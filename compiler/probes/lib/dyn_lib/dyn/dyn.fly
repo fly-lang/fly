@@ -1,0 +1,50 @@
+namespace probe.dyn
+
+import fly.str
+
+// The library side of the probe (see compiler/test/probes/LibProbeSuite.fly): this directory is
+// named dyn/, so it is built with --lib-dyn into a dynamic library and its
+// header, and the program links it through -L (fly-lang/fly#289: the header
+// resolved the import and the library was never given to the linker).
+//
+// What crosses the boundary here is what crosses it on the three systems: a
+// value, a string, a failure, an object. The library and the program share one
+// runtime, the shared runtime the ToolChain links next to them
+// (fly-lang/fly#290): an object the library creates is deleted by the program
+// (`make`), and one left undeleted is in the report at the end of `main`.
+public class Counter {
+    public int n = 0
+
+    public void bump() {
+        this.n = this.n + 1
+    }
+}
+
+public int twice(const int n) {
+    return n * 2
+}
+
+public string greet(const string who) {
+    return str.concat("hello ", who)
+}
+
+public int refuse(const int n) {
+    if n > 0 {
+        fail 7, "refused by the library"
+    }
+    return 1
+}
+
+public int total(const int times) {
+    Counter c = new Counter()
+    for int i = 0; i < times; i++ {
+        c.bump()
+    }
+    int n = c.n
+    delete c
+    return n
+}
+
+public Counter make() {
+    return new Counter()
+}

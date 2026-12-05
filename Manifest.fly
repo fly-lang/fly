@@ -5,10 +5,10 @@ import fly.meta.*
 // ─────────────────────────────────────────────────────────────────────────────
 // Manifest.fly — the package manifest of Fly itself: compiler, runtime, standard
 // library and tools. Since 0.15.2 it is the SINGLE source of truth for the
-// version: the build scripts read `version` from here and generate the module
-// that answers `fly --version` (ci/*/gen_package), and release.yml tags the
-// release with it. Bump the version here and ONLY here; keep the line's shape
-// (`string version = "x.y.z"`) stable, the scripts read it with a pattern.
+// version: `fly build` writes it into the `fly.meta.package` module that
+// answers `fly --version`, and release.yml tags the release with it. Bump the
+// version here and ONLY here; keep the line's shape (`string version = "x.y.z"`)
+// stable: release.yml and test_fly_build read it with a pattern.
 //
 // `flyVersion` is the toolchain that builds this tree: the pinned stage-0 seed
 // (ci/*/stage0 FLY_VERSION).
@@ -16,46 +16,108 @@ import fly.meta.*
 
 class Manifest : fly.meta.Manifest {
     string name = "fly"
-    string version = "0.15.2"
+    string version = "0.16.0"
     string description = "The Fly programming language: compiler, runtime, standard library and tools"
     string license = "Apache-2.0"
-    string flyVersion = "0.14.9"
+    string flyVersion = "0.15.2"
     string homepage = "https://flylang.org"
     string repository = "https://github.com/fly-lang/fly"
 
-    // `fly build --profile dist` builds the whole toolchain into target/dist,
-    // in this order: runtime (one per OS) and the TLS archives, the standard
-    // library, the compiler, then the tools. A library lands in target/dist
-    // under its artifact name with its headers next to it, which is where the
-    // targets after it find it (`@out`). It is what the build scripts do today
-    // (ci/*/build_*); release/0.16.X bootstraps with it. The compiler and fly-lsp
-    // link the LLVM C API from the LLVM stage0 fetches (build/llvm/lib).
+    // `fly build --profile dist` builds the toolchain, laid out as a release:
+    // bin/ (fly, the linker, the debugger and, on Windows, the mingw sysroot) and
+    // lib/ (runtime, TLS and std archives with their headers, the LLVM shared
+    // libraries). In order: runtime (one per OS) and the TLS archives, the
+    // standard library, the compiler library, the fly program (the driver
+    // linked with it), then the LLVM pieces stage 0 fetched into
+    // .fly/bootstrap/ (copy targets). A library lands in lib/ with its headers, where the
+    // targets after it find it (`@out/lib`). The executables find lib/ at run
+    // time through `$ORIGIN/../lib` (Linux and macOS; Windows looks next to the
+    // executable).
+    //
+    // The tools are packages of their own (fly-lang/fly#296): tools/lsp and
+    // tools/registry, each with its Manifest.fly, built after this one with
+    // `fly build --out-dir <the same directory>` run in the tool's directory
+    // (ci/*/build_stage2). They link what this manifest built - the standard
+    // library and, for fly-lsp, the `compiler` library of lib/compiler - and
+    // land in the same bin/.
+    //
+    // Stage 2 (ci/*/stage2) is `fly build --profile dist --out-dir .fly/bootstrap/stage2`
+    // run by the stage-1 fly (`dist-debug` when CI embeds DWARF), and stage 3 the
+    // compiler again, by the stage-2 fly: the prefix map writes the package root,
+    // the compiling fly's lib/ and the output directory the same way whichever fly
+    // builds where, so the two objects can be compared byte for byte - and a
+    // release carries no path of the machine that built it. The toolchain is
+    // optimized at -O2 (fly-lang/fly#313).
+    //
+    // Stage 1 (ci/*/stage1) builds the same targets with the seed, one at a
+    // time, through the `stage1` profile (`stage1-debug` when CI embeds DWARF):
+    // no --warnings-as-errors, since the seed's warnings are not the tree's
+    // contract, and its own output directory. The seed (0.15.2) knows neither
+    // `dir` nor `rpaths` and writes everything flat: stage 1 lays it out.
     Profile[] profiles = {
-        { name = "dist", optLevel = 0, debugInfo = false, warningsAsErrors = true }
+        { name = "dist", optLevel = 2, debugInfo = false, warningsAsErrors = true,
+          debugPrefixMap = "@root=.;@fly/lib=lib;@out=out" },
+        { name = "dist-debug", optLevel = 2, debugInfo = true, warningsAsErrors = true,
+          debugPrefixMap = "@root=.;@fly/lib=lib;@out=out" },
+        { name = "stage1", optLevel = 0, debugInfo = false, warningsAsErrors = false },
+        { name = "stage1-debug", optLevel = 0, debugInfo = true, warningsAsErrors = false }
     }
 
     Target[] targets = {
-        { name = "runtime-linux", os = "linux", lib = "static", artifact = "fly_runtime_lib",
-          files = { "runtime/lib/RuntimeLinux.fly" } },
-        { name = "runtime-macos", os = "macos", lib = "static", artifact = "fly_runtime_lib",
-          files = { "runtime/lib/RuntimeMacos.fly" } },
-        { name = "runtime-windows", os = "windows", lib = "static", artifact = "fly_runtime_lib",
-          files = { "runtime/lib/RuntimeWindows.fly" } },
-        { name = "tls-stub", lib = "static", artifact = "fly_tls_stub",
-          files = { "runtime/lib/TlsStub.fly" }, libDirs = { "@out" } },
-        { name = "tls-openssl-linux", os = "linux", lib = "static", artifact = "fly_tls_lib",
-          files = { "runtime/lib/TlsOpenSSL.fly" }, libDirs = { "@out" } },
-        { name = "tls-openssl-macos", os = "macos", lib = "static", artifact = "fly_tls_lib",
-          files = { "runtime/lib/TlsOpenSSL.fly" }, libDirs = { "@out" } },
-        { name = "tls-schannel", os = "windows", lib = "static", artifact = "fly_tls_lib",
-          files = { "runtime/lib/TlsSchannel.fly" }, libDirs = { "@out" } },
-        { name = "std", lib = "static", artifact = "fly_std_lib",
-          srcDirs = { "std/lib" }, libDirs = { "@out" } },
-        { name = "fly", srcDirs = { "compiler" }, libDirs = { "@out" },
-          flags = { "--runtime-lib-dir", "@out", "--llvm-lib-dir", "build/llvm/lib" } },
-        { name = "fly-lsp", srcDirs = { "tools/lsp", "compiler/lib" }, entry = "tools/lsp/lib/FlyLsp.fly",
-          libDirs = { "@out" }, flags = { "--runtime-lib-dir", "@out", "--llvm-lib-dir", "build/llvm/lib" } },
-        { name = "fly-registry", srcDirs = { "tools/registry" }, entry = "tools/registry/lib/FlyRegistry.fly",
-          libDirs = { "@out" }, flags = { "--runtime-lib-dir", "@out" } }
+        // The LLVM C API declarations, first: lib/ holds every header before the
+        // compiler is compiled (stage 3 rebuilds it over a complete lib/).
+        { name = "llvm-header", dir = "lib", copy = { ".fly/bootstrap/stage0/lib/llvm.fly.h" } },
+        { name = "runtime-linux", os = "linux", lib = "static", artifact = "fly_runtime_lib", dir = "lib",
+          files = { "runtime/lib/RuntimeLinux.fly", "runtime/lib/ObjHeap.fly",
+                    "runtime/lib/HashSeed.fly" } },
+        { name = "runtime-macos", os = "macos", lib = "static", artifact = "fly_runtime_lib", dir = "lib",
+          files = { "runtime/lib/RuntimeMacos.fly", "runtime/lib/ObjHeap.fly",
+                    "runtime/lib/HashSeed.fly" } },
+        { name = "runtime-windows", os = "windows", lib = "static", artifact = "fly_runtime_lib", dir = "lib",
+          files = { "runtime/lib/RuntimeWindows.fly", "runtime/lib/ObjHeap.fly",
+                    "runtime/lib/HashSeed.fly" } },
+        { name = "tls-stub", lib = "static", artifact = "fly_tls_stub", dir = "lib",
+          files = { "runtime/lib/TlsStub.fly" }, libDirs = { "@out/lib" } },
+        { name = "tls-openssl-linux", os = "linux", lib = "static", artifact = "fly_tls_lib", dir = "lib",
+          files = { "runtime/lib/TlsOpenSSL.fly" }, libDirs = { "@out/lib" } },
+        { name = "tls-openssl-macos", os = "macos", lib = "static", artifact = "fly_tls_lib", dir = "lib",
+          files = { "runtime/lib/TlsOpenSSL.fly" }, libDirs = { "@out/lib" } },
+        { name = "tls-schannel", os = "windows", lib = "static", artifact = "fly_tls_lib", dir = "lib",
+          files = { "runtime/lib/TlsSchannel.fly" }, libDirs = { "@out/lib" } },
+        { name = "std", lib = "static", artifact = "fly_std_lib", dir = "lib",
+          srcDirs = { "std/lib" }, libDirs = { "@out/lib" } },
+        // The compiler (compiler/lib: front end and code generation, no entry) as
+        // a library, for the programs that link it: fly, just below, and
+        // tools/lsp. In a directory of its own, which no build reads unless it
+        // names it (`-L`), and which a release leaves out.
+        { name = "compiler", lib = "static", artifact = "fly_compiler_lib", dir = "lib/compiler",
+          srcDirs = { "compiler/lib" }, libDirs = { "@out/lib" } },
+        // The fly program: the driver (driver/lib: Driver.fly the entry, the
+        // commands, the package manager) linked with the compiler library
+        // (fly-lang/fly#306). The library's header does not carry the LLVM it
+        // calls, so the target names it.
+        { name = "fly", dir = "bin",
+          srcDirs = { "driver/lib" }, libDirs = { "@out/lib", "@out/lib/compiler" }, linkLibs = { "LLVM-20" },
+          rpaths = { "$ORIGIN/../lib" },
+          flags = { "--runtime-lib-dir", "@out/lib", "--llvm-lib-dir", ".fly/bootstrap/llvm/lib" } },
+
+        // The LLVM pieces a release ships, from .fly/bootstrap/ (stage 0). A `*` pattern
+        // may match nothing (an optional file); a plain path must exist.
+        { name = "llvm-windows", os = "windows", dir = "bin",
+          copy = { ".fly/bootstrap/llvm/bin/LLVM-C.dll", ".fly/bootstrap/llvm/bin/ld.lld.exe", ".fly/bootstrap/llvm/bin/lldb.exe",
+                   ".fly/bootstrap/llvm/bin/liblldb.dll", ".fly/bootstrap/llvm/bin/lldb-dap.exe", ".fly/bootstrap/llvm/bin/lldb-argdumper.exe",
+                   ".fly/bootstrap/mingw" } },
+        { name = "llvm-linux-bin", os = "linux", dir = "bin",
+          copy = { ".fly/bootstrap/llvm/bin/ld.lld", ".fly/bootstrap/llvm/bin/lldb", ".fly/bootstrap/llvm/bin/lldb-server",
+                   ".fly/bootstrap/llvm/bin/lldb-dap", ".fly/bootstrap/llvm/bin/lldb-argdumper" } },
+        { name = "llvm-linux-lib", os = "linux", dir = "lib",
+          copy = { ".fly/bootstrap/llvm/lib/libLLVM.so.20.1", ".fly/bootstrap/llvm/lib/liblldb.so.20.1" } },
+        { name = "llvm-linux-builtins", os = "linux", dir = "lib/clang/20/lib/x86_64-unknown-linux-gnu",
+          copy = { ".fly/bootstrap/llvm/lib/clang/20/lib/x86_64-unknown-linux-gnu/libclang_rt.builtins.a" } },
+        { name = "llvm-macos-bin", os = "macos", dir = "bin",
+          copy = { ".fly/bootstrap/llvm/bin/ld64.lld", ".fly/bootstrap/llvm/bin/lldb", ".fly/bootstrap/llvm/bin/lldb-dap",
+                   ".fly/bootstrap/llvm/bin/lldb-argdumper", ".fly/bootstrap/llvm/bin/debugserver*", ".fly/bootstrap/llvm/bin/dsymutil*" } },
+        { name = "llvm-macos-lib", os = "macos", dir = "lib",
+          copy = { ".fly/bootstrap/llvm/lib/libLLVM.dylib", ".fly/bootstrap/llvm/lib/liblldb*.dylib" } }
     }
 }

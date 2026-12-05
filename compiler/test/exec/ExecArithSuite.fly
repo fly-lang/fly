@@ -4,9 +4,8 @@ import fly.math
 // ─────────────────────────────────────────────────────────────────────────────
 // ExecArithSuite — EXECUTED integer/float arithmetic semantics (bug-hunt
 // campaign, Phase 1). Unlike the CodeGen* suites this binary is compiled BY the
-// compiler under test and the expectations run natively: STAGE=0 validates them
-// against the reference seed (the oracle), STAGE=1/2 against the self-host — a
-// case passing at 0 and failing at 2 is a self-host codegen bug.
+// compiler under test and the expectations run natively, so a failing case is a
+// codegen bug of that compiler.
 //
 // Assert codes: 1xx division/modulo signs, 2xx unary minus, 3xx literal typing,
 // 4xx overflow wrap, 5xx float basics, 6xx float↔int casts.
@@ -78,7 +77,7 @@ suite ExecArithSuite {
         }
     }
 
-    // From 0.15 `+ - *` stop on overflow (ci/trap_probes/int_overflow): wrapping is
+    // From 0.15 `+ - *` stop on overflow (compiler/probes/traps/int_overflow): wrapping is
     // asked for explicitly, with the fly.math wrap functions.
     void overflowWrapTest() {
         case "math.wrapAdd: int max plus one wraps to int min": {

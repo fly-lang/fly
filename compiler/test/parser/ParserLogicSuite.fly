@@ -11,11 +11,13 @@ suite ParserLogicSuite {
             Parser p = new Parser("a < b && c == d")
             ASTExpr e = p.parseExpr()
             assert.assertTrue(p.isSuccess(), 1)
+            delete p
         }
         case "or chain": {
             Parser p = new Parser("a || b || c >= d")
             ASTExpr e = p.parseExpr()
             assert.assertTrue(p.isSuccess(), 2)
+            delete p
         }
     }
 }

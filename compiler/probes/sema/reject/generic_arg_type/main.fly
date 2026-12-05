@@ -1,0 +1,11 @@
+// T is bound by the first argument (int): the second must fit it too
+T pick<T>(const T a, const T b) {
+    return b
+}
+
+void main() {
+    int y = pick(1, "hello")
+    if y == 0 {
+        return
+    }
+}

@@ -1,0 +1,13 @@
+// `util` is the import of probe.util and also a namespace of the program (the
+// root of util.extra): `util.twice(…)` could mean either, so it is an error and
+// the full name says which (fly-lang/fly#248). Up to 0.15.x the namespace won
+// and the import was not tried.
+namespace app
+
+import probe.util
+import util.extra
+
+void main() {
+    int x = util.twice(2) + extra.one()
+    x = x + 1
+}

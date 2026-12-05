@@ -1,0 +1,343 @@
+namespace fly.compiler.test.probes
+
+import fly.os.fs
+import fly.os.path
+import fly.str
+import fly.assert
+import fly.data.List
+
+// ─────────────────────────────────────────────────────────────────────────────
+// SemaProbeSuite — the compiler must still refuse what the language forbids
+// (compiler/probes/sema; it was ci/windows/test_sema.ps1 and
+// ci/linux/test_sema.sh, fly-lang/fly#305).
+//
+// The other suites only compile valid programs, so they cannot see a check that
+// has gone missing: a compiler that stops rejecting `int n = aLong` still passes
+// every one of them. Each probe is one rule in miniature:
+//   reject/<name>/main.fly    must NOT compile, and
+//   reject/<name>/expect.txt  holds, one per line, fragments of the diagnostics
+//                             it must get; a line starting with `!` must not
+//                             appear (an error that only follows from the first).
+//   accept/<name>/main.fly    must compile, link and exit 0 - the edge cases a
+//                             check must keep allowing. A probe with no main.fly
+//                             is a suite: built in test mode, its cases pass.
+//   warn/<name>/main.fly      must compile with the warnings its expect.txt
+//                             lists; a line starting with `!` must not appear.
+//
+// A reject probe fails four ways, told apart on purpose:
+//   ACCEPTED     the compiler took the program - the check is gone;
+//   INTERNAL     it died in the backend verifier instead of diagnosing;
+//   NO POSITION  it was rejected, but no diagnostic names a place in a source
+//                file (`file.fly:line:col: error`) - the error a user cannot
+//                find (fly-lang/fly#337);
+//   WRONG MSG    it was rejected, but not for the reason the probe is about.
+//
+// The seed's verdicts: the same reject probes judged by the seed
+// (.fly/bootstrap/stage0), with the std headers of stage 1. The seed compiles
+// the whole tree at stage 1, so what it accepts is part of the language's
+// effective definition: a probe it is known to accept carries a
+// seed-accepts.txt saying why, anything else must be refused by both. A probe
+// the seed hangs or crashes on carries a seed-skip.txt saying why, and is not
+// given to it: no run of a process here has a time limit.
+//
+// A probe with an optimized-only.txt stands at a nesting limit (fly-lang/fly#341)
+// and is given only to the optimized compiler of stage 2 and later: stage 1's,
+// built by the seed at -O0, runs out of its stack below those limits.
+// ─────────────────────────────────────────────────────────────────────────────
+
+// hasPositionedError — some line of the compiler's output is an error at a
+// place in a source file: `<file>.fly:<line>:<col>: error` (a header included).
+bool hasPositionedError(const string text) {
+    List<string> lines = str.split(text, "\n")
+    bool found = false
+    int i = 0
+    while i < lines.size() && found == false {
+        string line = lines.get(i)
+        int at = str.indexOf(line, ": error")
+        if at > 0 {
+            string head = str.substring(line, 0, at)
+            found = str.contains(head, ".fly:") || str.contains(head, ".fly.h:")
+        }
+        i = i + 1
+    }
+    delete lines
+    return found
+}
+
+// rejectProbes — every reject probe refused, with its diagnostic. Returns the
+// probes that failed ("" when none).
+string rejectProbes() {
+    begin()
+    string fly = flyUnderTest()
+    string root = probeRoot("sema/reject")
+    List<string> names = entryNames(root, true)
+    string failed = ""
+    int i = 0
+    while i < names.size() {
+        string name = names.get(i)
+        string what = str.concat("reject/", name)
+        string src = path.join(root, name)
+        string onlyOpt = optimizedOnly(src)
+        if str.isEmpty(onlyOpt) == false {
+            ok(str.concat(what, str.concat(" skipped - ", onlyOpt)))
+            i = i + 1
+            continue
+        }
+        List<string> want = fileLines(path.join(src, "expect.txt"))
+        string dir = freshOut("sema/reject", name)
+        List<string> args = new List<string>()
+        addTarget(args)
+        args.add("--src-dir")
+        args.add(src)
+        args.add("--no-output")
+        int code = 0
+        string out = ""
+        string err = ""
+        code, out, err = run(fly, args, dir, "compile")
+        delete args
+        string text = str.concat(out, err)
+        string expect = ""
+        string why = ""
+        int k = 0
+        while k < want.size() {
+            string line = want.get(k)
+            if str.startsWith(line, "!") {
+                string absent = str.substring(line, 1, str.len(line))
+                if str.isEmpty(why) && str.contains(text, absent) {
+                    why = str.concat("UNEXPECTED: ", absent)
+                }
+            } elsif str.isEmpty(line) == false {
+                if str.isEmpty(expect) {
+                    expect = line
+                }
+                if str.isEmpty(why) && str.contains(text, line) == false {
+                    why = str.concat("WRONG MSG (expected: ", str.concat(line, ")"))
+                }
+            }
+            k = k + 1
+        }
+        delete want
+        if str.contains(text, "backend module verification failed") {
+            bad(what, "INTERNAL error instead of a diagnostic")
+            failed = addFail(failed, what)
+        } elsif code == 0 {
+            bad(what, str.concat("ACCEPTED (expected: ", str.concat(expect, ")")))
+            failed = addFail(failed, what)
+        } elsif hasPositionedError(text) == false {
+            bad(what, "NO POSITION: no error names a place in a source file")
+            show(text, 3)
+            failed = addFail(failed, what)
+        } elsif str.isEmpty(why) == false {
+            bad(what, why)
+            show(text, 3)
+            failed = addFail(failed, what)
+        } else {
+            ok(what)
+        }
+        i = i + 1
+    }
+    delete names
+    return failed
+}
+
+// seedVerdicts — the seed refuses every reject probe, but the ones whose
+// seed-accepts.txt records that it accepts them. Skipped without a seed and
+// the std headers of stage 1. Returns the probes that failed ("" when none).
+string seedVerdicts() {
+    begin()
+    string seed = stageFly("0")
+    string seedLib = path.absolute(".fly/bootstrap/stage1/lib")
+    if fs.exists(seed) == false || path.isDir(seedLib) == false {
+        ok("seed verdicts skipped - no .fly/bootstrap/stage0 or .fly/bootstrap/stage1/lib")
+        return ""
+    }
+    string root = probeRoot("sema/reject")
+    List<string> names = entryNames(root, true)
+    string failed = ""
+    int i = 0
+    while i < names.size() {
+        string name = names.get(i)
+        string what = str.concat("seed/", name)
+        string src = path.join(root, name)
+        bool known = fs.exists(path.join(src, "seed-accepts.txt"))
+        // a probe the seed hangs or crashes on is not given to it at all
+        string skip = path.join(src, "seed-skip.txt")
+        if fs.exists(skip) {
+            ok(str.concat(what, str.concat(" skipped - ", str.trim(readText(skip)))))
+            i = i + 1
+            continue
+        }
+        string dir = freshOut("sema/seed", name)
+        List<string> args = new List<string>()
+        args.add("--src-dir")
+        args.add(src)
+        args.add("--no-output")
+        args.add("-L")
+        args.add(seedLib)
+        int code = 0
+        string out = ""
+        string err = ""
+        code, out, err = run(seed, args, dir, "compile")
+        delete args
+        bool accepted = code == 0
+        if accepted && known == false {
+            bad(what, "the seed ACCEPTS it and no seed-accepts.txt records why")
+            failed = addFail(failed, what)
+        } elsif accepted == false && known {
+            bad(what, "seed-accepts.txt is stale: the seed now REJECTS it")
+            failed = addFail(failed, what)
+        } elsif known {
+            ok(str.concat(what, " (recorded divergence: seed accepts)"))
+        } else {
+            ok(what)
+        }
+        i = i + 1
+    }
+    delete names
+    return failed
+}
+
+// acceptProbes — every accept probe compiles, links and exits 0. Returns the
+// probes that failed ("" when none).
+string acceptProbes() {
+    begin()
+    string fly = flyUnderTest()
+    string root = probeRoot("sema/accept")
+    List<string> names = entryNames(root, true)
+    string failed = ""
+    int i = 0
+    while i < names.size() {
+        string name = names.get(i)
+        string what = str.concat("accept/", name)
+        string src = path.join(root, name)
+        string onlyOpt = optimizedOnly(src)
+        if str.isEmpty(onlyOpt) == false {
+            ok(str.concat(what, str.concat(" skipped - ", onlyOpt)))
+            i = i + 1
+            continue
+        }
+        string dir = freshOut("sema/accept", name)
+        List<string> args = new List<string>()
+        addTarget(args)
+        if fs.exists(path.join(src, "main.fly")) == false {
+            args.add("--test")
+        }
+        args.add("--src-dir")
+        args.add(src)
+        args.add("-o")
+        args.add(exeName(name))
+        args.add("--out-dir")
+        args.add(dir)
+        int code = 0
+        string out = ""
+        string err = ""
+        code, out, err = run(fly, args, dir, "compile")
+        delete args
+        string exe = path.join(dir, exeName(name))
+        if code != 0 || fs.exists(exe) == false {
+            bad(what, "REJECTED")
+            show(str.concat(out, err), 5)
+            failed = addFail(failed, what)
+        } else {
+            List<string> none = new List<string>()
+            code, out, err = run(exe, none, dir, "run")
+            delete none
+            if code != 0 {
+                bad(what, str.concat("exit ", str.convert(code)))
+                failed = addFail(failed, what)
+            } else {
+                ok(what)
+            }
+        }
+        i = i + 1
+    }
+    delete names
+    return failed
+}
+
+// warnProbes — every warn probe compiles and runs, and its compile output
+// holds each line of expect.txt and none of its `!` lines. Returns the
+// probes that failed ("" when none).
+string warnProbes() {
+    begin()
+    string fly = flyUnderTest()
+    string root = probeRoot("sema/warn")
+    List<string> names = entryNames(root, true)
+    string failed = ""
+    int i = 0
+    while i < names.size() {
+        string name = names.get(i)
+        string what = str.concat("warn/", name)
+        string src = path.join(root, name)
+        string dir = freshOut("sema/warn", name)
+        List<string> args = new List<string>()
+        addTarget(args)
+        args.add("--src-dir")
+        args.add(src)
+        args.add("-o")
+        args.add(exeName(name))
+        args.add("--out-dir")
+        args.add(dir)
+        int code = 0
+        string out = ""
+        string err = ""
+        code, out, err = run(fly, args, dir, "compile")
+        delete args
+        string text = str.concat(out, err)
+        if code != 0 || fs.exists(path.join(dir, exeName(name))) == false {
+            bad(what, "REJECTED (a warning must not stop the build)")
+            show(text, 5)
+            failed = addFail(failed, what)
+        } else {
+            string why = ""
+            List<string> want = fileLines(path.join(src, "expect.txt"))
+            int k = 0
+            while k < want.size() && str.isEmpty(why) {
+                string line = want.get(k)
+                if str.startsWith(line, "!") {
+                    string absent = str.substring(line, 1, str.len(line))
+                    if str.contains(text, absent) {
+                        why = str.concat("unexpected: ", absent)
+                    }
+                } elsif str.isEmpty(line) == false && str.contains(text, line) == false {
+                    why = str.concat("missing: ", line)
+                }
+                k = k + 1
+            }
+            delete want
+            if str.isEmpty(why) {
+                ok(what)
+            } else {
+                bad(what, why)
+                failed = addFail(failed, what)
+            }
+        }
+        i = i + 1
+    }
+    delete names
+    return failed
+}
+
+suite SemaProbeSuite {
+
+    void rejectTest() {
+        case "every reject probe is refused with its diagnostic": {
+            assert.assertStr(rejectProbes(), "", 1)
+        }
+        case "the seed refuses them too, but the recorded ones": {
+            assert.assertStr(seedVerdicts(), "", 2)
+        }
+    }
+
+    void acceptTest() {
+        case "every accept probe compiles and exits 0": {
+            assert.assertStr(acceptProbes(), "", 3)
+        }
+    }
+
+    void warnTest() {
+        case "every warn probe gets its warnings, and only them": {
+            assert.assertStr(warnProbes(), "", 4)
+        }
+    }
+}

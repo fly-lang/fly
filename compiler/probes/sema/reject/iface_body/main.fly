@@ -1,0 +1,9 @@
+// fly-lang/fly#340: an interface method with a body.
+interface Shape {
+    int sides() {
+        return 3
+    }
+}
+
+void main() {
+}

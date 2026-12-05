@@ -1,0 +1,59 @@
+// A case body in braces, `break` on a line of its own, and a case without
+// break that does not fall into the next one (fly-lang/fly#201).
+int braced(const int v) {
+    int r = 0
+    switch v {
+        case 1: {
+            r = 10
+            break
+        }
+        case 2: {
+            r = 20
+            break
+        }
+        default: {
+            r = 99
+            break
+        }
+    }
+    return r
+}
+
+int lines(const int v) {
+    int r = 0
+    switch v {
+        case 1:
+            r = 10
+            break
+        case 2:
+            r = 20
+            break
+        default:
+            r = 99
+            break
+    }
+    return r
+}
+
+int noFallThrough(const int v) {
+    int hits = 0
+    switch v {
+        case 1:
+            hits = hits + 1
+        case 2:
+            hits = hits + 10
+    }
+    return hits
+}
+
+void main() {
+    if braced(2) != 20 || braced(7) != 99 {
+        fail 1, "braced case bodies"
+    }
+    if lines(2) != 20 || lines(1) != 10 {
+        fail 2, "break on its own line"
+    }
+    if noFallThrough(1) != 1 {
+        fail 3, "a case does not fall through"
+    }
+}

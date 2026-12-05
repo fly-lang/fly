@@ -3,19 +3,6 @@ import fly.mem
 import fly.assert
 import fly.data.List
 
-// asciiChar — a one-byte string for a given byte value. This suite is compiled by
-// the seed, which reads literals raw, and by the self-host, which decodes escapes
-// (from 0.15): no literal here may hold a backslash, so the whitespace bytes the
-// trim tests need, and the UTF-8 bytes of the character tests, are built byte-wise.
-// (The escapes themselves are tested in compiler/test/exec/ExecStringSuite.)
-string asciiChar(const int code) {
-    string res
-    pointer buf = mem.alloc(1)
-    mem.writeByte(buf, 0, (byte)code)
-    res = str.fromBytes(buf, 1)
-    return res
-}
-
 // ─────────────────────────────────────────────────────────────────────────────
 // StrSuite — exhaustive coverage of fly.str (std/lib/str.fly): every export,
 // each driven through its edge cases (empty inputs, needle longer than the
@@ -23,9 +10,9 @@ string asciiChar(const int code) {
 // function is taken.
 //
 // Several behaviours here are deliberately asymmetric and are PINNED as-is —
-// they are the reference compiler's semantics, not oversights to "fix" in a test:
+// they are fly.str's defined semantics, not oversights to "fix" in a test:
 //   indexOf(s, "")      →  0        contains(s, "")  →  true
-//   lastIndexOf(s, "")  → -1        count(s, "")     →  0
+//   lastIndexOf(s, "")  → len(s)    count(s, "")     →  0
 //   replace(s, "", to)  →  s        count is NON-OVERLAPPING (advances by |from|)
 //
 // The last two methods cover the `string` ==/!= operator (codegen emits a size
@@ -38,6 +25,18 @@ string asciiChar(const int code) {
 // 10xx split/join/compare/search, 11xx parsing.
 // ─────────────────────────────────────────────────────────────────────────────
 
+// strByteAtCode — 0 when str.byteAt(s, i) reads a byte, 2989 when it fails.
+private int strByteAtCode(const string s, const int i) {
+    int code = 0
+    handle {
+        byte _b = str.byteAt(s, i)
+    }
+    if error {
+        code = 2989
+    }
+    return code
+}
+
 suite StrSuite {
 
     // ── len / isEmpty / byteAt / fromBytes ───────────────────────────────────
@@ -46,21 +45,28 @@ suite StrSuite {
             assert.assertEqI(str.len("hello"), 5, 101)
             assert.assertEqI(str.len(""), 0, 102)
             assert.assertEqI(str.len(" "), 1, 103)
-            assert.assertEqI(str.len(asciiChar(9)), 1, 126)
+            assert.assertEqI(str.len("\t"), 1, 126)
         }
         case "three byte-built strings held at once stay distinct": {
             // Guards the trim cases below, which build their whitespace this way:
             // if the three results aliased, those tests would still pass by
             // accident (every byte is trimmable), so the bytes are checked here.
-            string tab = asciiChar(9)
-            string lf = asciiChar(10)
-            string cr = asciiChar(13)
+            string tab = "\t"
+            string lf = "\n"
+            string cr = "\r"
             byte b = str.byteAt(tab, 0)
             assert.assertEqI((int)b & 255, 9, 127)
             b = str.byteAt(lf, 0)
             assert.assertEqI((int)b & 255, 10, 128)
             b = str.byteAt(cr, 0)
             assert.assertEqI((int)b & 255, 13, 129)
+        }
+        case "byteAt outside the string fails with 2989 (fly-lang/fly#335)": {
+            assert.assertEqI(strByteAtCode("abc", 2), 0, 130)
+            assert.assertEqI(strByteAtCode("abc", 3), 2989, 131)
+            assert.assertEqI(strByteAtCode("abc", 0 - 1), 2989, 132)
+            assert.assertEqI(strByteAtCode("abc", 100000000), 2989, 133)
+            assert.assertEqI(strByteAtCode("", 0), 2989, 134)
         }
         case "isEmpty": {
             assert.assertTrue(str.isEmpty(""), 105)
@@ -155,9 +161,10 @@ suite StrSuite {
             assert.assertEqI(str.lastIndexOf("a.b.c", "."), 3, 230)
             assert.assertEqI(str.lastIndexOf("hello", "hello"), 0, 231)
         }
-        case "lastIndexOf misses, and an empty needle is -1": {
-            // Deliberately asymmetric with indexOf — pinned, not a typo.
-            assert.assertEqI(str.lastIndexOf("hello", ""), 0 - 1, 232)
+        case "lastIndexOf misses, and finds an empty needle at the end": {
+            // fly-lang/fly#344: an empty needle was -1, while indexOf finds it at 0
+            assert.assertEqI(str.lastIndexOf("hello", ""), 5, 232)
+            assert.assertEqI(str.lastIndexOf("", ""), 0, 290)
             assert.assertEqI(str.lastIndexOf("hi", "hello"), 0 - 1, 233)
             assert.assertEqI(str.lastIndexOf("hello", "z"), 0 - 1, 234)
             assert.assertEqI(str.lastIndexOf("", "a"), 0 - 1, 235)
@@ -206,10 +213,10 @@ suite StrSuite {
             assert.assertStr(str.trim("  hello  "), "hello", 311)
             assert.assertStr(str.trim("hello"), "hello", 312)         // nothing to trim
             assert.assertEmpty(str.trim(""), 313)
-            // trim recognises exactly four bytes: space, tab, LF, CR.
-            string tab = asciiChar(9)
-            string lf = asciiChar(10)
-            string cr = asciiChar(13)
+            // trim recognises six bytes: space, tab, LF, VT, FF, CR.
+            string tab = "\t"
+            string lf = "\n"
+            string cr = "\r"
             string padded = str.concat(str.concat(tab, lf), str.concat(" hi ", str.concat(cr, lf)))
             assert.assertStr(str.trim(padded), "hi", 314)
             assert.assertStr(str.trim("  a"), "a", 315)               // left only
@@ -219,11 +226,18 @@ suite StrSuite {
         case "trim on all-whitespace collapses to empty": {
             assert.assertEmpty(str.trim(" "), 318)
             assert.assertEmpty(str.trim("     "), 319)
-            string ws = str.concat(str.concat(asciiChar(9), asciiChar(13)),
-                                   str.concat(asciiChar(10), " "))
+            string ws = str.concat(str.concat("\t", "\r"),
+                                   str.concat("\n", " "))
             assert.assertEmpty(str.trim(ws), 320)
             assert.assertEmpty(str.trimLeft(ws), 331)
             assert.assertEmpty(str.trimRight(ws), 332)
+        }
+        case "trim removes VT and FF too": {
+            // fly-lang/fly#344: "\x0B" and "\x0C" used to be kept.
+            assert.assertStr(str.trim("\x0B\x0Chi\x0C\x0B"), "hi", 333)
+            assert.assertStr(str.trimLeft("\x0Bhi "), "hi ", 334)
+            assert.assertStr(str.trimRight(" hi\x0C"), " hi", 335)
+            assert.assertStr(str.trim("\x08hi\x0E"), "\x08hi\x0E", 336)   // neighbours kept
         }
         case "trimLeft": {
             assert.assertStr(str.trimLeft("  hello  "), "hello  ", 321)
@@ -347,8 +361,7 @@ suite StrSuite {
             // Undercounting occurrences mis-sizes the destination buffer in BOTH
             // directions: a LONGER replacement makes it too small, so the write loop
             // runs past the allocation (heap overflow); a SHORTER one makes it too
-            // large, so the tail keeps uninitialised bytes. These are the reference's
-            // own cases (std/test/str_test.fly, codes 183-187) kept in step.
+            // large, so the tail keeps uninitialised bytes.
             assert.assertStr(str.replace("aa", "a", "bb"), "bbbb", 540)      // grow
             assert.assertStr(str.replace("aaaa", "aa", "c"), "cc", 541)      // shrink
             assert.assertStr(str.replace("aaab", "a", ""), "b", 542)         // to empty
@@ -516,10 +529,10 @@ suite StrSuite {
     void charTest() {
         case "characters of 1, 2, 3 and 4 bytes": {
             // "Aé€😀": 41 | C3 A9 | E2 82 AC | F0 9F 98 80 — 10 bytes, 4 characters
-            string s = str.concat("A", str.concat(asciiChar(195), asciiChar(169)))
-            s = str.concat(s, str.concat(asciiChar(226), str.concat(asciiChar(130), asciiChar(172))))
-            string emoji = str.concat(asciiChar(240), asciiChar(159))
-            emoji = str.concat(emoji, str.concat(asciiChar(152), asciiChar(128)))
+            string s = str.concat("A", str.concat("\xc3", "\xa9"))
+            s = str.concat(s, str.concat("\xe2", str.concat("\x82", "\xac")))
+            string emoji = str.concat("\xf0", "\x9f")
+            emoji = str.concat(emoji, str.concat("\x98", "\x80"))
             s = str.concat(s, emoji)
             assert.assertEqI(str.len(s), 10, 901)
             assert.assertEqI(str.charCount(s), 4, 902)
@@ -536,18 +549,19 @@ suite StrSuite {
             List<string> cs = str.chars(s)
             assert.assertEqI((int)cs.size(), 4, 913)
             assert.assertStr(cs.get(3), emoji, 914)
+            delete cs
         }
         case "an invalid byte is one character, U+FFFD": {
-            string lone = asciiChar(128)                                    // stray continuation
+            string lone = "\x80"                                    // stray continuation
             assert.assertEqI(str.charCount(lone), 1, 921)
             assert.assertEqI(str.charCode(lone, 0), 65533, 922)
             assert.assertFalse(str.isUtf8(lone), 923)
-            string overlong = str.concat(asciiChar(192), asciiChar(128))    // C0 80
+            string overlong = str.concat("\xc0", "\x80")    // C0 80
             assert.assertEqI(str.charCount(overlong), 2, 924)
-            string surrogate = str.concat(asciiChar(237), str.concat(asciiChar(160), asciiChar(128)))
+            string surrogate = str.concat("\xed", str.concat("\xa0", "\x80"))
             assert.assertEqI(str.charCount(surrogate), 3, 925)
             assert.assertFalse(str.isUtf8(surrogate), 926)
-            string cut = str.concat(asciiChar(226), asciiChar(130))         // truncated
+            string cut = str.concat("\xe2", "\x82")         // truncated
             assert.assertEqI(str.charCount(cut), 2, 927)
         }
         case "fromCharCode encodes, and round-trips through charCode": {
@@ -593,12 +607,18 @@ suite StrSuite {
             assert.assertStr(two.get(1), "value", 1006)
             List<string> cs = str.split("xyz", "")
             assert.assertEqI((int)cs.size(), 3, 1007)
+            delete cs
+            delete two
+            delete one
+            delete p
         }
         case "join puts the separator between parts": {
             List<string> p = str.split("a b c", " ")
             assert.assertStr(str.join(p, "-"), "a-b-c", 1011)
             List<string> none = new List<string>()
             assert.assertStr(str.join(none, ","), "", 1012)
+            delete p
+            delete none
         }
         case "compare orders byte by byte, a prefix first": {
             assert.assertEqI(str.compare("abc", "abd"), 0 - 1, 1021)

@@ -8,7 +8,7 @@ import fly.compiler.sema.SemaRuleStmt
 import fly.compiler.ast.ASTStmt
 import fly.data.List
 
-// SemaSwitchStmt — a resolved switch (cases as SemaRuleStmt + optional default). 1:1.
+// SemaSwitchStmt — a resolved switch (cases as SemaRuleStmt + optional default).
 public class SemaSwitchStmt : SemaStmt {
 
     SemaExpr expr
@@ -38,5 +38,10 @@ public class SemaSwitchStmt : SemaStmt {
     }
     public void accept(const SemaVisitor v) {
         v.visit(this)
+    }
+
+    // free — the objects this one owns go with it.
+    public void free() {
+        delete this.cases
     }
 }

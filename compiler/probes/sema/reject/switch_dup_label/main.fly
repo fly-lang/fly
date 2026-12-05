@@ -1,0 +1,18 @@
+// Two labels with the same value: the second could never be taken. Up to
+// 0.15.2 it stopped in the LLVM verifier ("Duplicate integer as switch case").
+int pick(const int v) {
+    int r = 0
+    switch v {
+        case 1:
+            r = 10
+        case 1:
+            r = 20
+        default:
+            r = 9
+    }
+    return r
+}
+
+void main() {
+    int r = pick(1)
+}

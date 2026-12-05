@@ -1,0 +1,101 @@
+// What the checks of fly-lang/fly#338 must keep allowing: `?:` over two
+// numbers, two related classes or a class and `null`; a non-negative literal
+// with an unsigned value and an unsigned value in a wider signed type; `+=` on
+// a string (a local, a field, an element, the string itself); and a fail with
+// one code that fits an `int`, one message and one object.
+import fly.str
+
+class Animal {
+
+    public Animal() {
+    }
+
+    public string name() {
+        return "animal"
+    }
+}
+
+class Dog : Animal {
+
+    public Dog() {
+        super()
+    }
+
+    public string name() {
+        return "dog"
+    }
+}
+
+class Box {
+    string s
+
+    public Box() {
+    }
+}
+
+bool positive(const int n) {
+    return n > 0
+}
+
+void stop(const byte code) {
+    fail code, "stopped", new Box()
+}
+
+void main() {
+    bool yes = positive(3)
+    bool no = positive(-3)
+    Dog d = new Dog()
+    Animal a = new Animal()
+    Animal x = no ? d : a
+    Animal y = yes ? d : a
+    Animal z = yes ? null : a
+    if x.name() != "animal" || y.name() != "dog" || z != null {
+        fail 1, "?: over two classes"
+    }
+    double w = yes ? 1 : 2.5
+    uint u = 7
+    uint v = yes ? 1 : u
+    long l = 5
+    long m = l + u
+    uint k = u + 1
+    ushort us = 3
+    int t = us + (-4)
+    if w != 1.0 || v != 1 || m != 12 || k != 8 || t != -1 {
+        fail 2, "numbers"
+    }
+    string s = "a"
+    s += "b"
+    s += s
+    Box bx = new Box()
+    bx.s = "f"
+    bx.s += "g"
+    string[] xs = {"p", "q"}
+    xs[1] += "r"
+    string e = (s += "c")
+    if s != "ababc" || e != "ababc" || bx.s != "fg" || xs[1] != "qr" {
+        fail 3, "string +="
+    }
+    string acc = ""
+    int i = 0
+    while i < 1000 {
+        acc += "xy"
+        i = i + 1
+    }
+    if str.len(acc) != 2000 {
+        fail 4, "string += in a loop"
+    }
+    handle {
+        stop(5)
+    }
+    bool stopped = error
+    if stopped == false {
+        fail 5, "fail with a byte code, a message and an object"
+    }
+    int big = 3000
+    handle {
+        fail (int)(long)big, "cast"
+    }
+    delete bx
+    delete a
+    delete d
+}

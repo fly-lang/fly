@@ -1,12 +1,14 @@
 namespace fly.compiler.codegen
 
 import fly.compiler.sema.*
+import fly.compiler.codegen.CodeGenOwn
 import fly.compiler.codegen.CodeGenExpr
 import fly.compiler.codegen.CodeGenModule
 import fly.compiler.codegen.CodeGenIntrinsics
 import fly.compiler.codegen.CodeGenClass
 import fly.compiler.codegen.CodeGenTrace
 import fly.compiler.codegen.CodeGenDebug
+import fly.compiler.codegen.CodeGenError
 import llvm.api.*
 import fly.os.io
 import fly.str
@@ -42,20 +44,21 @@ public class CodeGenStmt {
             if vt.isArray() {
                 pointer aalloca
                 llvm.buildAlloca(b, ty, "arr", aalloca)
-                v.setLlvmAlloca(aalloca)
                 SemaExpr ainit = node.getExpr()
                 if ainit != null {
-                    pointer av = cge.gen(ainit)
+                    pointer av = CodeGenArray.elementArrayValue(cge, ainit, cge.gen(ainit))
                     // `int[] j = k` binds a SECOND OWNER to one buffer: retain, or
                     // the first scope exit frees it under the other name. This is
                     // one of TWO retain sites — the other is CodeGenExprOps.assign —
                     // because a declaration with an initializer and a plain
-                    // assignment are independent paths here (the reference routes
-                    // both through one). Missing this one breaks the commonest
-                    // shape of all.
+                    // assignment are independent paths here. Missing this one
+                    // breaks the commonest shape of all.
                     CodeGenArray.retainValueIfLValue(cge, av, ainit)
                     llvm.buildStore(b, av, aalloca)
+                    // declared only now: see the scalar branch below
+                    v.setLlvmAlloca(aalloca)
                 } else {
+                    v.setLlvmAlloca(aalloca)
                     CodeGenArray.storeDefault(cge, aalloca, vt.asArray())
                 }
                 return
@@ -114,6 +117,15 @@ public class CodeGenStmt {
                     // storing the pointer would re-point the cell at callee memory
                     // and the caller would never see the value.
                     CodeGenExprOps.copyStructThroughSlot(cge, nrvoCell, niv, v.getType())
+                    // the copy owns its strings and arrays, unless it took a
+                    // temporary's (fly-lang/fly#324)
+                    if CodeGenOwn.ownedStructTemp(nrvoInit) == false {
+                        CodeGenOwn.deepen(cge, nct, callerData)
+                    }
+                } elsif CodeGenClass.needsFieldInit(nct) {
+                    // `P p` built in the caller's slot: its initializers run there
+                    // (fly-lang/fly#243), on the caller's storage
+                    CodeGenClass.callFieldInit(cge, nct, callerData)
                 }
             } else {
                 v.setLlvmAlloca(slotArg)
@@ -140,7 +152,6 @@ public class CodeGenStmt {
 
             pointer alloca
             llvm.buildAlloca(b, ty, "lv", alloca)
-            v.setLlvmAlloca(alloca)
             SemaExpr init = node.getExpr()
             if init != null {
                 pointer iv = cge.gen(init)
@@ -156,14 +167,26 @@ public class CodeGenStmt {
                 // local must get its own aggregate rather than a pointer into the
                 // initializer's storage. cloneIfStruct no-ops for everything else.
                 iv = CodeGenIntrinsics.cloneIfStruct(cge, iv, v.getType())
+                // ...whose strings and arrays are its own, unless it took a
+                // temporary's (fly-lang/fly#324)
+                SemaClassType ivs = CodeGenOwn.structOf(v.getType())
+                if ivs != null {
+                    if CodeGenOwn.ownedStructTemp(init) == false {
+                        CodeGenOwn.deepen(cge, ivs, iv)
+                    }
+                }
                 llvm.buildStore(b, iv, alloca)
+                // The local is declared only once its value is stored: a failure in
+                // the initializer leaves by an exit whose cleanup must skip it, since
+                // the slot still holds stack garbage (fly-lang/fly#258).
+                v.setLlvmAlloca(alloca)
             } else {
+                v.setLlvmAlloca(alloca)
                 // A STRUCT variable is a POINTER CELL, so it needs STORAGE to point
                 // at: a second alloca of the struct body, zeroed, installed in the
                 // cell. Nulling the cell instead (what every other type wants, see
-                // below) left `P p  p.x = 3` writing through null. This mirrors the
-                // reference CodeGenVar::Alloca(), where the T->isStructTy() branch
-                // adds the data alloca for STRUCT-kind class types only — CLASS and
+                // below) left `P p  p.x = 3` writing through null. The data alloca
+                // is added for STRUCT-kind class types only — CLASS and
                 // INTERFACE are heap handles and keep the null store, both because a
                 // declared-but-unassigned handle must read as null and because the
                 // scope-exit cleanup would otherwise free a garbage pointer. Struct
@@ -191,6 +214,10 @@ public class CodeGenStmt {
                     llvm.constNull(sdataTy, sz)
                     llvm.buildStore(b, sz, sdata)
                     llvm.buildStore(b, sdata, alloca)
+                    // `P p` holds the zero value, then P's initializers (fly-lang/fly#243)
+                    if CodeGenClass.needsFieldInit(dct) {
+                        CodeGenClass.callFieldInit(cge, dct, sdata)
+                    }
                 } else {
                     // no initializer → DEFAULT-initialize (0 / null / empty struct):
                     // `T def  out = def` in the std templates relies on it, and an
@@ -208,25 +235,33 @@ public class CodeGenStmt {
 
     // deleteStmt — `delete x`: when x is not null, call its class's `free()` (if
     // it declares one), release the object, then store null into x. Deleting a
-    // null reference does nothing, and the null store makes a second `delete`, or
-    // the scope-exit release of a local created with `new`, a no-op instead of a
-    // double free.
+    // null reference does nothing, and the null store makes a second `delete` a
+    // no-op instead of a double free. A free() that fails (fly-lang/fly#260) still
+    // leaves the object released and x null; then the failure goes on from the
+    // `delete`, as from a failing call. The object's fields are not released: its
+    // free() or the caller does that (fly-lang/fly#321).
     public static void deleteStmt(const CodeGenExpr cge, const SemaDeleteStmt node) {
         SemaExpr target = node.getExpr()
         SemaClassType cls = target.getType().asClass()
         pointer slot = cge.genAddr(target)
-        // `delete h` on a shared holder lets go of h's reference only: the object
-        // goes when its last holder does.
-        if target.isSharedHolder() {
-            CodeGenStmt.emitReleaseSlot(cge, cls, slot)
-            return
-        }
-        // `delete w` on a weak reference lets go of the weak reference only.
-        if target.isWeakRef() {
-            CodeGenStmt.emitWeakReleaseSlot(cge, slot)
-            return
+        // an object already deleted (through another reference) is not a live
+        // slot of the object heap any more: stop here, with the position, before
+        // its vtable — now a free-list link — is followed (fly-lang/fly#235)
+        if cls.getClassKind() != SemaClassKind.STRUCT {
+            LLVM llvm = cge.getLLVM()
+            pointer obj
+            llvm.buildLoad2(cge.getBuilder(), cge.ptrType(), slot, "ddel", obj)
+            pointer rc = cge.getCgm().objCheck(obj)
+            pointer i32Ty
+            llvm.int32TypeInContext(cge.getCgm().getCtx(), i32Ty)
+            pointer two
+            llvm.constInt(i32Ty, 2, false, two)
+            pointer twice
+            llvm.buildICmp(cge.getBuilder(), 32, rc, two, "ddtwice", twice)
+            cge.trapIf(twice, str.concat("double delete of a '", str.concat(cls.getName(), "'")), "ddel")
         }
         CodeGenStmt.emitDeleteSlot(cge, cls, slot)
+        CodeGenError.propagate(cge)
     }
 
     // emitNullStore — store null into a reference slot: what a move leaves behind.
@@ -237,12 +272,11 @@ public class CodeGenStmt {
         llvm.buildStore(cge.getBuilder(), nul, slot)
     }
 
-    // emitDeleteSlot — the body of `delete`, for the reference stored at `slot`;
-    // also what a `new unique` owner runs when its scope ends.
+    // emitDeleteSlot — the body of `delete`, for the reference stored at `slot`.
     public static void emitDeleteSlot(const CodeGenExpr cge, const SemaClassType cls, const pointer slot) {
         // One `@__fly_drop.<class>` per class holds the body (emitDeleteBody), so a
-        // class owning a field of its own type (a list node owning the next one)
-        // recurses at run time, over real objects, not in the compiler.
+        // free() deleting a field of its own type (a list node deleting the next
+        // one) recurses at run time, over real objects, not in the compiler.
         CodeGenModule cgm = cge.getCgm()
         pointer fn = cgm.dropFn(cls)
         List<pointer> args = new List<pointer>()
@@ -250,11 +284,15 @@ public class CodeGenStmt {
         args.add(slot)
         pointer cv
         cgm.getCg().buildCallN(cge.getBuilder(), cgm.dropFnTy(), fn, args, "", cv)
+        delete args
     }
 
     // emitDeleteBody — what `@__fly_drop.<class>` does with the reference at `slot`:
     // nothing when it is null; otherwise free() (if the class declares one), the
-    // owning fields, the object itself, and null into the slot.
+    // object itself (back to the object heap), and null into the slot. An object
+    // the heap does not count as live is left alone: the end-of-main teardown
+    // releasing it already (a cycle, an object reached twice), or one already
+    // deleted (`delete` traps on that before calling here).
     public static void emitDeleteBody(const CodeGenExpr cge, const SemaClassType cls, const pointer slot) {
         LLVM llvm = cge.getLLVM()
         pointer b = cge.getBuilder()
@@ -270,221 +308,219 @@ public class CodeGenStmt {
         pointer cbr
         llvm.buildCondBr(b, notNull, doBB, endBB, cbr)
         cge.position(doBB)
-        CodeGenStmt.emitDestroy(cge, cls, obj)
-        cge.getCgm().freeHandle(obj)
-        llvm.buildStore(b, nul, slot)
-        cge.br(endBB)
-        cge.position(endBB)
-    }
-
-    // emitDestroy — what an object does before its memory goes: the class's free()
-    // (when it declares one), then its owning fields. Shared by `delete` and by the
-    // last release of a `new shared` object.
-    public static void emitDestroy(const CodeGenExpr cge, const SemaClassType cls, const pointer obj) {
-        SemaClassMethod freeM = CodeGenClass.findFreeMethod(cls)
-        if freeM != null {
-            CodeGenClass.callNoArgMethod(cge, cls, freeM, obj)
+        if cls.getClassKind() != SemaClassKind.STRUCT {
+            pointer rc = cge.getCgm().objCheck(obj)
+            pointer i32Ty
+            llvm.int32TypeInContext(cge.getCgm().getCtx(), i32Ty)
+            pointer zero
+            llvm.constInt(i32Ty, 0, false, zero)
+            pointer isLive
+            llvm.buildICmp(b, 32, rc, zero, "dellive", isLive)
+            pointer goBB = cge.newBlock("delete.live")
+            pointer skipBB = cge.newBlock("delete.skip")
+            pointer cbr2
+            llvm.buildCondBr(b, isLive, goBB, skipBB, cbr2)
+            cge.position(skipBB)
+            llvm.buildStore(b, nul, slot)
+            cge.br(endBB)
+            cge.position(goBB)
+            // dying until obj_free: a `delete` its destructors make of it again
+            // is a double delete, not a second run of them (fly-lang/fly#334)
+            cge.getCgm().objDying(obj)
         }
-        CodeGenStmt.emitDeleteOwnedFields(cge, cls, obj)
-    }
-
-    // ── `new shared` ──────────────────────────────────────────────────────────
-    //
-    // A shared object is allocated with a 16-byte header IN FRONT of it: the strong
-    // count at -16 and the weak count at -8 (for `new weak`). The object pointer is
-    // the one every other object has, so methods, fields and vtables are unchanged;
-    // only allocation and release know about the header. The counts are plain, not
-    // atomic: a shared object must not be shared between threads yet.
-
-    // emitRetain — count one more holder of `obj` (null does nothing).
-    public static void emitRetain(const CodeGenExpr cge, const pointer obj) {
-        CodeGenModule cgm = cge.getCgm()
-        List<pointer> args = new List<pointer>()
-        args.add(obj)
-        pointer cv
-        cgm.getCg().buildCallN(cge.getBuilder(), cgm.retainFnTy(), cgm.retainFn(), args, "", cv)
-    }
-
-    // emitReleaseSlot — the holder at `slot` lets go of its reference: one count
-    // less, the object destroyed and freed at zero, and null into the slot.
-    public static void emitReleaseSlot(const CodeGenExpr cge, const SemaClassType cls, const pointer slot) {
-        CodeGenModule cgm = cge.getCgm()
-        List<pointer> args = new List<pointer>()
-        args.add(cge.getErrPtr())
-        args.add(slot)
-        pointer cv
-        cgm.getCg().buildCallN(cge.getBuilder(), cgm.dropFnTy(), cgm.releaseFn(cls), args, "", cv)
-    }
-
-    // emitReleaseBody — `@__fly_release.<class>`: when the slot holds an object,
-    // decrement its strong count; at zero, destroy it (free(), owning fields) and,
-    // with no weak reference left, free the whole block from its header. Null
-    // goes into the slot either way: this holder no longer holds anything.
-    public static void emitReleaseBody(const CodeGenExpr cge, const SemaClassType cls, const pointer slot) {
-        LLVM llvm = cge.getLLVM()
-        pointer b = cge.getBuilder()
-        CodeGenModule cgm = cge.getCgm()
-        pointer ptrTy = cge.ptrType()
-        pointer i8Ty
-        llvm.int8TypeInContext(cgm.getCtx(), i8Ty)
-        pointer i64Ty
-        llvm.int64TypeInContext(cgm.getCtx(), i64Ty)
-        pointer obj
-        llvm.buildLoad2(b, ptrTy, slot, "rel", obj)
-        pointer nul
-        llvm.constPointerNull(ptrTy, nul)
-        pointer notNull
-        llvm.buildICmp(b, 33, obj, nul, "relnn", notNull)
-        pointer doBB = cge.newBlock("release.do")
-        pointer endBB = cge.newBlock("release.end")
-        pointer cbr
-        llvm.buildCondBr(b, notNull, doBB, endBB, cbr)
-        cge.position(doBB)
-        pointer hdr = CodeGenStmt.sharedHeader(cge, obj)
-        pointer strong
-        llvm.buildLoad2(b, i64Ty, hdr, "strong", strong)
-        pointer one
-        llvm.constInt(i64Ty, 1, false, one)
-        pointer left
-        llvm.buildSub(b, strong, one, "strong.left", left)
-        llvm.buildStore(b, left, hdr)
-        pointer zero
-        llvm.constInt(i64Ty, 0, false, zero)
-        pointer last
-        llvm.buildICmp(b, 32, left, zero, "lastref", last)
-        pointer destroyBB = cge.newBlock("release.destroy")
-        pointer doneBB = cge.newBlock("release.done")
-        pointer cbr2
-        llvm.buildCondBr(b, last, destroyBB, doneBB, cbr2)
-        cge.position(destroyBB)
-        CodeGenStmt.emitDestroy(cge, cls, obj)
-        // the block outlives the object while a weak reference may still look at
-        // the header; with none, it goes now
-        List<pointer> wIdx = new List<pointer>()
-        pointer eight
-        llvm.constInt(i64Ty, 8, false, eight)
-        wIdx.add(eight)
-        pointer weakP
-        cgm.getCg().buildGEP2N(b, i8Ty, hdr, wIdx, "weakp", weakP)
-        pointer weak
-        llvm.buildLoad2(b, i64Ty, weakP, "weak", weak)
-        pointer noWeak
-        llvm.buildICmp(b, 32, weak, zero, "noweak", noWeak)
-        pointer freeBB = cge.newBlock("release.free")
-        pointer cbr3
-        llvm.buildCondBr(b, noWeak, freeBB, doneBB, cbr3)
-        cge.position(freeBB)
-        cgm.freeHandle(hdr)
-        cge.br(doneBB)
-        cge.position(doneBB)
+        CodeGenStmt.emitDestroyDynamic(cge, cls, obj)
+        cge.getCgm().objFree(obj)
         llvm.buildStore(b, nul, slot)
         cge.br(endBB)
         cge.position(endBB)
     }
 
-    // ── `weak` ────────────────────────────────────────────────────────────────
-
-    // emitWeakGet — the object a weak reference points at while it lives, else
-    // null: what every read of a weak variable or field yields.
-    public static pointer emitWeakGet(const CodeGenExpr cge, const pointer obj) {
-        CodeGenModule cgm = cge.getCgm()
-        List<pointer> args = new List<pointer>()
-        args.add(obj)
-        pointer v
-        cgm.getCg().buildCallN(cge.getBuilder(), cgm.weakGetTy(), cgm.weakGetFn(), args, "weakget", v)
-        return v
-    }
-
-    // emitWeakRetain — one more weak reference to `obj` (null does nothing).
-    public static void emitWeakRetain(const CodeGenExpr cge, const pointer obj) {
-        CodeGenModule cgm = cge.getCgm()
-        List<pointer> args = new List<pointer>()
-        args.add(obj)
-        pointer cv
-        cgm.getCg().buildCallN(cge.getBuilder(), cgm.retainFnTy(), cgm.weakRetainFn(), args, "", cv)
-    }
-
-    // emitWeakReleaseSlot — the weak reference at `slot` goes (null into the slot).
-    public static void emitWeakReleaseSlot(const CodeGenExpr cge, const pointer slot) {
-        CodeGenModule cgm = cge.getCgm()
-        List<pointer> args = new List<pointer>()
-        args.add(slot)
-        pointer cv
-        cgm.getCg().buildCallN(cge.getBuilder(), cgm.retainFnTy(), cgm.weakReleaseFn(), args, "", cv)
-    }
-
-    // sharedHeader — the header of a shared object: 16 bytes before it.
-    public static pointer sharedHeader(const CodeGenExpr cge, const pointer obj) {
-        LLVM llvm = cge.getLLVM()
-        CodeGenModule cgm = cge.getCgm()
-        pointer i8Ty
-        llvm.int8TypeInContext(cgm.getCtx(), i8Ty)
-        pointer i64Ty
-        llvm.int64TypeInContext(cgm.getCtx(), i64Ty)
-        pointer minus16
-        llvm.constInt(i64Ty, 0 - 16, true, minus16)
-        List<pointer> idx = new List<pointer>()
-        idx.add(minus16)
-        pointer hdr
-        cgm.getCg().buildGEP2N(cge.getBuilder(), i8Ty, obj, idx, "shhdr", hdr)
-        return hdr
-    }
-
-    // emitDeleteOwnedFields — delete every OWNING field of `obj` (a field a method
-    // fills with `new unique` or an owner), after the class's free() and before
-    // the object goes: what the object owns goes with it. The fields are those of
-    // the STATIC type `cls`, bases included; deleting through a base or interface
-    // type therefore misses fields only a subclass declares (they leak, nothing
-    // is freed twice).
-    public static void emitDeleteOwnedFields(const CodeGenExpr cge, const SemaClassType cls, const pointer obj) {
-        if cls.getClassKind() == SemaClassKind.INTERFACE {
+    // emitDestroyDynamic — destroy `obj` (not null) as its DYNAMIC class: a class or
+    // interface object calls the release entry its vtable holds at slot -1
+    // (CodeGenModule.destroyFn), so deleting through a base or interface type
+    // still runs the free() of the real class (fly-lang/fly#202). A struct has no
+    // vtable and no subclass of its own: it is destroyed as its static type. The
+    // caller frees the memory.
+    public static void emitDestroyDynamic(const CodeGenExpr cge, const SemaClassType cls, const pointer obj) {
+        if cls.getClassKind() == SemaClassKind.STRUCT {
+            CodeGenStmt.emitDestroy(cge, cls, obj, 0)
             return
         }
-        List<SemaClassAttribute> attrs = CodeGenClass.allAttributes(cls)
+        CodeGenModule cgm = cge.getCgm()
+        LLVM llvm = cge.getLLVM()
+        pointer b = cge.getBuilder()
+        pointer ptrTy = cge.ptrType()
+        pointer vt
+        llvm.buildLoad2(b, ptrTy, obj, "vt", vt)
+        pointer i64Ty
+        llvm.int64TypeInContext(cgm.getCtx(), i64Ty)
+        pointer minus1
+        llvm.constInt(i64Ty, 0 - 1, true, minus1)
+        List<pointer> idx = new List<pointer>()
+        idx.add(minus1)
+        pointer entryP
+        cgm.getCg().buildGEP2N(b, ptrTy, vt, idx, "destroyp", entryP)
+        pointer entry
+        llvm.buildLoad2(b, ptrTy, entryP, "destroy", entry)
+        pointer i32Ty
+        llvm.int32TypeInContext(cgm.getCtx(), i32Ty)
+        pointer mode
+        llvm.constInt(i32Ty, 0, false, mode)
+        List<pointer> args = new List<pointer>()
+        args.add(cge.getErrPtr())
+        args.add(obj)
+        args.add(mode)
+        pointer cv
+        cgm.getCg().buildCallN(b, cgm.destroyFnTy(), entry, args, "", cv)
+        delete args
+        delete idx
+    }
+
+    // emitDestroy — what an object of exactly class `cls` does before its memory
+    // goes. With a destructor in its hierarchy (fly-lang/fly#322): the chain of
+    // destructors, the class's own first and its bases' after, each run once —
+    // except in the release at the end of `main` (`mode` 1), which frees the
+    // memory only. Otherwise the class's free(), when it declares or inherits one
+    // (the tree keeps free() while the v0.15.2 seed builds it). Nothing releases
+    // the fields: the destructor or free() does. The body of the class's release
+    // entry (CodeGenModule.destroyFn), `mode` its parameter; a struct runs it
+    // inline with 0.
+    //
+    // A release may run while a failure is in flight (a `handle` deleting the
+    // error's object, the release at the end of a `main` that failed), and a
+    // destructor or free() that fails must not replace it (fly-lang/fly#260): each
+    // runs into a slot of its own, and what it fails with joins the caller's slot
+    // (errMerge) — the failure there when it had none, else attached to the one in
+    // flight. So the base destructors still run after one that failed.
+    public static void emitDestroy(const CodeGenExpr cge, const SemaClassType cls, const pointer obj,
+            const pointer mode) {
+        if CodeGenStmt.hasDestructor(cls) {
+            if mode == 0 {
+                CodeGenStmt.emitDestructorChain(cge, cls, obj)
+                return
+            }
+            LLVM llvm = cge.getLLVM()
+            CodeGenModule cgm = cge.getCgm()
+            pointer i32Ty
+            llvm.int32TypeInContext(cgm.getCtx(), i32Ty)
+            pointer one
+            llvm.constInt(i32Ty, 1, false, one)
+            pointer atEnd
+            llvm.buildICmp(cge.getBuilder(), 32, mode, one, "atend", atEnd)
+            pointer runBB = cge.newBlock("dtor.run")
+            pointer doneBB = cge.newBlock("dtor.done")
+            pointer cbr
+            llvm.buildCondBr(cge.getBuilder(), atEnd, doneBB, runBB, cbr)
+            cge.position(runBB)
+            CodeGenStmt.emitDestructorChain(cge, cls, obj)
+            cge.br(doneBB)
+            cge.position(doneBB)
+            return
+        }
+        SemaClassMethod freeM = CodeGenClass.findFreeMethod(cls)
+        if freeM != null {
+            CodeGenStmt.emitOwnSlotCall(cge, cls, freeM, obj)
+        }
+    }
+
+    // hasDestructor — does `cls` or a base class declare a destructor?
+    public static bool hasDestructor(const SemaClassType cls) {
+        if cls.getDestructor() != null {
+            return true
+        }
+        List<SemaClassType> bases = cls.getBaseClasses()
         int i = 0
-        while i < attrs.size() {
-            SemaClassAttribute a = attrs.get(i)
-            // a WEAK field lets go of its weak reference (the observed object is
-            // not touched)
-            if a.isWeakRef() {
-                if cls.getLlvmStructType() == 0 {
-                    CodeGenClass.declareStruct(cge.getCgm(), cls)
-                }
-                int widx = CodeGenClass.fieldIndex(cls, a.getName())
-                pointer wPtr
-                cge.getLLVM().buildStructGEP2(cge.getBuilder(), cls.getLlvmStructType(), obj, widx, "weakfld", wPtr)
-                CodeGenStmt.emitWeakReleaseSlot(cge, wPtr)
-            }
-            // a HOLDING field lets go of its reference: the object goes only if
-            // that was the last one
-            if a.isSharedHolder() {
-                SemaType ht = a.getType()
-                SemaClassType hcls = ht.asClass()
-                if hcls != null {
-                    if cls.getLlvmStructType() == 0 {
-                        CodeGenClass.declareStruct(cge.getCgm(), cls)
-                    }
-                    int hidx = CodeGenClass.fieldIndex(cls, a.getName())
-                    pointer hPtr
-                    cge.getLLVM().buildStructGEP2(cge.getBuilder(), cls.getLlvmStructType(), obj, hidx, "heldfld", hPtr)
-                    CodeGenStmt.emitReleaseSlot(cge, hcls, hPtr)
-                }
-            }
-            if a.isUniqueOwner() {
-                SemaType at = a.getType()
-                SemaClassType fcls = at.asClass()
-                if fcls != null {
-                    if cls.getLlvmStructType() == 0 {
-                        CodeGenClass.declareStruct(cge.getCgm(), cls)
-                    }
-                    int idx = CodeGenClass.fieldIndex(cls, a.getName())
-                    pointer fldPtr
-                    cge.getLLVM().buildStructGEP2(cge.getBuilder(), cls.getLlvmStructType(), obj, idx, "ownfld", fldPtr)
-                    CodeGenStmt.emitDeleteSlot(cge, fcls, fldPtr)
+        while i < bases.size() {
+            SemaClassType b = bases.get(i)
+            if b.getClassKind() == SemaClassKind.CLASS {
+                if CodeGenStmt.hasDestructor(b) {
+                    return true
                 }
             }
             i = i + 1
         }
+        return false
+    }
+
+    // emitDestructorChain — the destructor of `cls`, when it declares one, then
+    // those of its base classes, up the hierarchy: called directly, never through
+    // the method table.
+    public static void emitDestructorChain(const CodeGenExpr cge, const SemaClassType cls, const pointer obj) {
+        SemaClassMethod d = cls.getDestructor()
+        if d != null {
+            CodeGenStmt.emitOwnSlotCall(cge, cls, d, obj)
+        }
+        List<SemaClassType> bases = cls.getBaseClasses()
+        int i = 0
+        while i < bases.size() {
+            SemaClassType b = bases.get(i)
+            if b.getClassKind() == SemaClassKind.CLASS {
+                CodeGenStmt.emitDestructorChain(cge, b, obj)
+            }
+            i = i + 1
+        }
+    }
+
+    // emitOwnSlotCall — `obj.m()` (no parameters, no result) into an error slot of
+    // its own, merged into the caller's afterwards (see emitDestroy).
+    public static void emitOwnSlotCall(const CodeGenExpr cge, const SemaClassType cls, const SemaClassMethod m,
+            const pointer obj) {
+        if cge.getErrPtr() == 0 {
+            CodeGenClass.callNoArgMethod(cge, cls, m, obj)
+            return
+        }
+        CodeGenModule cgm = cge.getCgm()
+        pointer outErr = cge.getErrPtr()
+        pointer own = cgm.freshErrSlot("freeerr")
+        cge.setErrPtr(own)
+        CodeGenClass.callNoArgMethod(cge, cls, m, obj)
+        cge.setErrPtr(outErr)
+        cgm.errMerge(outErr, own)
+    }
+
+    // emitMarkFields — the teardown's mark pass (release entry mode 2): tell the
+    // object heap which objects `obj` refers to through its fields
+    // (obj_mark_child), so they are released after it — its free() may delete
+    // them — and what a static field reaches through them is not reported.
+    // Nothing is released here.
+    public static void emitMarkFields(const CodeGenExpr cge, const SemaClassType cls, const pointer obj) {
+        if cls.getClassKind() == SemaClassKind.INTERFACE {
+            return
+        }
+        CodeGenModule cgm = cge.getCgm()
+        LLVM llvm = cge.getLLVM()
+        pointer ptrTy = cge.ptrType()
+        List<SemaClassAttribute> attrs = CodeGenClass.allAttributes(cls)
+        int i = 0
+        while i < attrs.size() {
+            SemaClassAttribute a = attrs.get(i)
+            SemaType at = a.getType()
+            SemaClassType fc = null
+            if at != null {
+                fc = at.asClass()
+            }
+            if fc != null {
+                if fc.getClassKind() != SemaClassKind.STRUCT {
+                    if cls.getLlvmStructType() == 0 {
+                        CodeGenClass.declareStruct(cgm, cls)
+                    }
+                    int idx = CodeGenClass.fieldIndex(cls, a.getName())
+                    pointer fp
+                    llvm.buildStructGEP2(cge.getBuilder(), cls.getLlvmStructType(), obj, idx, "markfld", fp)
+                    pointer fv
+                    llvm.buildLoad2(cge.getBuilder(), ptrTy, fp, "markv", fv)
+                    List<pointer> tys = new List<pointer>()
+                    tys.add(ptrTy)
+                    List<pointer> args = new List<pointer>()
+                    args.add(fv)
+                    cgm.callVoidRt("obj_mark_child", tys, args)
+                    delete args
+                    delete tys
+                }
+            }
+            i = i + 1
+        }
+        delete attrs
     }
 
     // ret — bare `return`: any attached value-assignment is gen'd, then ret void
@@ -497,16 +533,8 @@ public class CodeGenStmt {
         if e != null {
             pointer _ignore = cge.gen(e)
         }
-        // `return x` with x a `new unique` owner: the object now belongs to the
-        // caller, so x is left null and its scope-exit delete finds nothing.
-        List<SemaExpr> moves = node.getMoves()
-        int mi = 0
-        while mi < moves.size() {
-            CodeGenStmt.emitNullStore(cge, cge.genAddr(moves.get(mi)))
-            mi = mi + 1
-        }
         // The value is already in the return slot (strings cloned, arrays
-        // retained, the returned handle spared), so every scope's locals can go.
+        // retained), so every scope's locals can go.
         cge.emitReturnCleanup()
         CodeGenTrace.emitExit(cge)
         LLVM llvm = cge.getLLVM()
@@ -529,7 +557,7 @@ public class CodeGenStmt {
                                    const SemaStmt elseS, const pointer mergeBB) {
         LLVM llvm = cge.getLLVM()
         pointer b = cge.getBuilder()
-        pointer cv = cge.gen(cond)
+        pointer cv = cge.genCond(cond)
         pointer thenBB = cge.newBlock("then")
         pointer nextBB = cge.newBlock("else")
         pointer cbr
@@ -596,7 +624,7 @@ public class CodeGenStmt {
         }
         SemaExpr cond = node.getCond()
         if cond != null {
-            pointer cv = cge.gen(cond)
+            pointer cv = cge.genCond(cond)
             pointer cbr
             llvm.buildCondBr(b, cv, bodyBB, exitBB, cbr)
             cge.setTerminated(true)
@@ -669,22 +697,34 @@ public class CodeGenStmt {
         cge.setBreakTarget(exitBB)
         cge.setBreakDepth(cge.getFrameDepth())
 
-        // pre-create every case block and register the labels
-        SemaExpr selE = node.getExpr()
+        // pre-create every case block and register the labels. A label is a
+        // constant (Sema checks it, fly-lang/fly#336): its folded value, built
+        // at the selector's width, never code - an instruction for `K.A` or
+        // `2 * 3 + 1` would land after the switch, the block's terminator.
+        pointer selTy
+        llvm.typeOf(sel, selTy)
+        SemaConstFold fold = new SemaConstFold()
         List<pointer> caseBBs = new List<pointer>()
         int pi = 0
         while pi < n {
             SemaRuleStmt pr = cases.get(pi)
             SemaExpr caseE = pr.getExpr()
-            pointer onVal = cge.gen(caseE)
-            // case labels must match the selector's integer width (switch on a
-            // long with int case literals would otherwise mix i64/i32)
-            onVal = cge.coerce(onVal, caseE.getType(), selE.getType())
+            SemaConstValue cv = fold.fold(caseE)
+            long caseV = 0
+            if cv != null {
+                caseV = cv.getInt()
+                if cv.getKind() == SemaConstKind.CONST_BOOL && cv.getBool() {
+                    caseV = 1
+                }
+            }
+            pointer onVal
+            llvm.constInt(selTy, caseV, true, onVal)
             pointer caseBB = cge.newBlock("swcase")
             llvm.addCase(sw, onVal, caseBB)
             caseBBs.add(caseBB)
             pi = pi + 1
         }
+        delete fold
 
         int i = 0
         while i < n {
@@ -717,6 +757,7 @@ public class CodeGenStmt {
         cge.setBreakTarget(savedBreak)
         cge.setBreakDepth(savedBreakDepth)
         cge.position(exitBB)
+        delete caseBBs
     }
 
     // breakStmt / continueStmt — free the locals of the scopes being left (those

@@ -1,0 +1,52 @@
+// A namespace is told apart by its segments, not by how they read joined
+// (fly-lang/fly#283). `a.b_c` and `a_b.c` each declare `int f()` and a class
+// `P`; `app._f_p` declares the `helper` that `p.fly` of namespace app keeps
+// private; `x.z` and `y.z` end with the same segment and each declare a class
+// `P`. Every caller reaches its own.
+//
+// Up to 0.15 a symbol joined the segments of a namespace with '_', a character
+// a segment may contain, and Sema keyed a namespace by the same spelling:
+// the second `f` was "already defined in namespace 'c'", the two `helper`
+// were one symbol (`_F8app__f_p6helper_i`), and the classes of `x.z` and
+// `y.z` shared one vtable symbol (`vtable.z.P`: only the last segment was in
+// it). Now a symbol carries the namespace as written, with its dots.
+namespace probe.flat
+
+import a.b_c
+import a_b.c
+import app
+import app._f_p
+import x.z
+import y.z
+
+void main() {
+    if a.b_c.f() != 1 {
+        fail 1
+    }
+    if a_b.c.f() != 2 {
+        fail 2
+    }
+    a.b_c.P p1 = a.b_c.make()
+    a_b.c.P p2 = a_b.c.make()
+    if p1.get() != 11 || p2.get() != 22 {
+        fail 3
+    }
+    if app.viaP() != 1 {
+        fail 4
+    }
+    if app._f_p.helper() != 2 {
+        fail 5
+    }
+    x.z.P p3 = x.z.make()
+    y.z.P p4 = y.z.make()
+    if p3.get() != 33 || p4.get() != 44 {
+        fail 6
+    }
+    if p4.more != 5 {
+        fail 7
+    }
+    delete p1
+    delete p2
+    delete p3
+    delete p4
+}

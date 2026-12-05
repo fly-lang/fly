@@ -6,11 +6,11 @@ import fly.compiler.basic.*
 import fly.data.List
 import fly.str
 
-// ResolverCall — call resolution companion (decomposed into small helpers; the C++
-// visit(ASTCall) is ~530 lines). Stage-6 scope: exact-match resolution of a free
-// function `f(a)`, an instance method `obj.m(a)`, and a constructor `new C(a)`,
-// with synthetic out-var creation for non-void returns. Overload ranking is
-// Stage 7; super-calls and generic instantiation are Stage 8.
+// ResolverCall — call resolution companion of Resolver, decomposed into small
+// helpers: a free function `f(a)` (bare, namespace-qualified, or a generic
+// template to monomorphize), a method `obj.m(a)`, the `super` forms and a
+// constructor `new C(a)`, with synthetic out-var creation for non-void returns.
+// Overloads are ranked by Registry.LookupFunction.
 public class ResolverCall {
 
     public ResolverCall() { }
@@ -46,11 +46,12 @@ public class ResolverCall {
         // the value-receiver path below is skipped for namespace calls.
         List<string> nsPath = null
         SemaClassType staticCls = null
-        if parent != null && isNewKind(ck) == false && superRecv == false {
+        if parent != null && ck != ASTCallKind.CALL_NEW && superRecv == false {
             List<string> cand = ResolverCall.flattenNsPath(parent)
+            r.keepStrings(cand)
             if cand != null {
                 // A VALUE symbol (local/param/field) named like the FIRST segment
-                // shadows every namespace interpretation (reference parity): with
+                // shadows every namespace interpretation: with
                 // `LLVM llvm` in scope, `llvm.initX86()` is a method call even
                 // though a source-pulled `namespace llvm.api` registers the root
                 // namespace `llvm`. Same kind set as expandNsPath's own guard.
@@ -78,16 +79,43 @@ public class ResolverCall {
                     // segment names a class/type in scope. Resolved before the
                     // namespace/value paths (a class name is not a value; without
                     // this branch it dies with err_sema_type_not_a_value).
+                    // The class may be written with its namespace, in full or
+                    // through an import: `probe.left.P.m()`, `left.P.m()`
+                    // (fly-lang/fly#270).
+                    Symbol ts = null
                     if cand.size() == 1 {
-                        Symbol ts = r.getReg().LookupNamedType(cand.get(0), r.getCurrentScope())
-                        if ts != null {
-                            SemaType tt = ts.getTypeRef()
-                            if tt != null {
-                                staticCls = tt.asClass()
-                            }
+                        ts = r.getReg().LookupNamedType(cand.get(0), r.getCurrentScope())
+                        if ts == null {
+                            ts = r.suitePrivateType(cand.get(0), null)
+                        }
+                    } else {
+                        DiagnosticsEngine tde = r.getReg().getDiags()
+                        int tErrs = 0
+                        if tde != null {
+                            tErrs = tde.getNumErrors()
+                        }
+                        ts = ResolverType.pathType(r, parent.getLoc(), cand)
+                        if tde != null && tde.getNumErrors() > tErrs {
+                            r.setCurrentScope(savedScope)
+                            r.setCurrentExpr(null)
+                            return
+                        }
+                    }
+                    if ts != null {
+                        SemaType tt = ts.getTypeRef()
+                        if tt != null {
+                            staticCls = tt.asClass()
+                        }
+                        if staticCls != null {
+                            r.checkTypeAccess(parent.getLoc(), ts)
                         }
                     }
                     if staticCls == null {
+                        if ResolverCall.ambiguousPrefix(r, parent.getLoc(), cand, "") {
+                            r.setCurrentScope(savedScope)
+                            r.setCurrentExpr(null)
+                            return
+                        }
                         if r.getReg().lookupNameSpaceByStrings(cand) != null {
                             nsPath = cand
                         }
@@ -132,6 +160,7 @@ public class ResolverCall {
                 errsBefore = pde.getNumErrors()
             }
             parent.accept(r)
+            r.takeThisReceiver(parent)
             parentExpr = r.getCurrentExpr()
             if parentExpr != null {
                 parentType = parentExpr.getType()
@@ -149,6 +178,15 @@ public class ResolverCall {
         // negated), "" otherwise: checkArgNarrowing needs it after every argument
         // is resolved, and the resolver tracks only the last literal
         List<string> argLits = new List<string>()
+        // an argument that reported an error has no type to match a function
+        // against, and a lookup that reported why it failed (a generic whose type
+        // cannot be inferred) has said it: neither is reported again as "no
+        // function matches"
+        DiagnosticsEngine ade = r.getReg().getDiags()
+        int argErrsBefore = 0
+        if ade != null {
+            argErrsBefore = ade.getNumErrors()
+        }
         int i = 0
         while i < astArgs.size() {
             ASTArg a = astArgs.get(i)
@@ -201,7 +239,7 @@ public class ResolverCall {
         }
 
         SemaCall sema = null
-        if isNewKind(ck) {
+        if ck == ASTCallKind.CALL_NEW {
             sema = ResolverCall.resolveNew(r, node, savedScope, argTypes)
         } elsif superCtor || superRecv {
             sema = ResolverCall.resolveSuper(r, node, superCtor, argTypes)
@@ -209,6 +247,7 @@ public class ResolverCall {
             // static: method in the class scope, NO receiver attached — codegen
             // recognizes the receiver-less method call and passes a null `this`.
             Symbol ssym = ResolverCall.lookupMethodInHierarchy(r.getReg(), staticCls, node.getName(), argTypes)
+            checkCallAccess(r, node, ssym)
             sema = ResolverCall.makeCall(node, ssym)
         } elsif nsPath != null {
             sema = ResolverCall.resolveNamespaceCall(r, node, nsPath, argTypes)
@@ -219,6 +258,10 @@ public class ResolverCall {
         }
 
         if sema == null {
+            bool alreadyDiagnosed = false
+            if ade != null {
+                alreadyDiagnosed = ade.getNumErrors() > argErrsBefore
+            }
             // Suppress a cascade error only when a VALUE receiver failed to resolve
             // AND it already reported its own diagnostic. A namespace-qualified call
             // (nsPath != null) has no value receiver — a missing function there IS a
@@ -233,30 +276,42 @@ public class ResolverCall {
                     }
                 }
             }
-            if parentFailed == false {
+            // a private function of another file: say that, not "no function"
+            if parentFailed == false && staticCls == null {
+                bool bare = parent == null && ck != ASTCallKind.CALL_NEW && superCtor == false
+                SemaNameSpace qns = null
+                if nsPath != null {
+                    qns = r.getReg().lookupNameSpaceByStrings(nsPath)
+                }
+                if ck == ASTCallKind.CALL_NEW {
+                    // `new P()` of a type private to another file
+                    List<ASTName> nq = node.getQualifier()
+                    SemaNameSpace nns = null
+                    if nq.size() > 0 {
+                        nns = ResolverType.prefixNameSpace(r, ResolverCall.newTypeNames(node))
+                    }
+                    if nq.size() == 0 || nns != null {
+                        parentFailed = r.reportPrivate(node.getLoc(), node.getName(), true, nns)
+                    }
+                } elsif bare || qns != null {
+                    parentFailed = r.reportPrivate(node.getLoc(), node.getName(), false, qns)
+                }
+            }
+            if parentFailed == false && alreadyDiagnosed == false {
                 r.diagStr(node.getLoc(), DiagID.err_sema_function_not_found, node.getName())
             }
             r.setCurrentScope(savedScope)
             r.setCurrentExpr(null)
+            delete argLits
+            delete argTypes
+            delete argExprs
             return
         }
 
+        // a function without a modifier belongs to its namespace
+        r.checkFunctionAccess(node.getLoc(), node.getName(), sema.getFunction())
         ResolverCall.checkPrivileged(r, node, sema)
         ResolverCall.checkArgNarrowing(r, sema, astArgs, argExprs, argLits)
-        if ck == ASTCallKind.CALL_NEW_UNIQUE {
-            ASTExpr site = r.getUniqueSite()
-            if site != node {
-                r.diagStr(node.getLoc(), DiagID.err_sema_unique_move,
-                        "it must initialize a variable declaration, which then owns the object (C x = new unique C())")
-            }
-        } elsif ck == ASTCallKind.CALL_NEW_SHARED {
-            ASTExpr ssite = r.getUniqueSite()
-            if ssite != node {
-                r.diagStr(node.getLoc(), DiagID.err_sema_shared_ref,
-                        "it must initialize a variable declaration, which then holds it (C x = new shared C())")
-            }
-        }
-
         // Multi-assignment verification (B027): the parser lowered `q, r = f(x)`
         // to the full call form and recorded the receiver count — the matched
         // callee must expose EXACTLY that many out slots, or a same-arity
@@ -273,8 +328,12 @@ public class ResolverCall {
                 r.diagStr(node.getLoc(), DiagID.err_sema_multi_assign_arity, node.getName())
                 r.setCurrentScope(savedScope)
                 r.setCurrentExpr(null)
+                delete argLits
+                delete argTypes
+                delete argExprs
                 return
             }
+            ResolverCall.checkConstReceivers(r, astArgs, argExprs, mrc)
         }
 
         int j = 0
@@ -295,6 +354,9 @@ public class ResolverCall {
         sema.setErrorHandler(r.getCurrentErrorHandler())
         r.setCurrentScope(savedScope)
         r.setCurrentExpr(sema)
+        delete argLits
+        delete argTypes
+        delete argExprs
     }
 
     // resolveSuper — `super(args)` resolves the FIRST base class's constructor;
@@ -320,6 +382,7 @@ public class ResolverCall {
         } else {
             sym = ResolverCall.lookupMethodInHierarchy(reg, base, node.getName(), argTypes)
         }
+        checkCallAccess(r, node, sym)
         SemaCall sc = ResolverCall.makeCall(node, sym)
         if sc == null {
             return null
@@ -345,9 +408,66 @@ public class ResolverCall {
             sym = null
         }
         if sym == null {
-            return ResolverCall.resolveGenericCall(r, node, argTypes)
+            // the caller's scope: the file's own template (also a `private` one),
+            // or one its namespace or an import brought in
+            SemaFunction tpl = ResolverCall.genericInScope(r.getCurrentScope(), node.getName())
+            if tpl == null && r.inSuite() {
+                return ResolverCall.suitePrivateCall(r, node, argTypes, null)
+            }
+            return ResolverCall.resolveGenericCall(r, node, argTypes, tpl)
         }
         return ResolverCall.makeCall(node, sym)
+    }
+
+    // suitePrivateCall — inside a suite, a call that nothing visible answers may
+    // name a `private` function of another file (fly-lang/fly#291): each such
+    // file is asked for the overload, or the generic template, that takes the
+    // arguments. Null when none does, and when two files do (the caller
+    // reports it: Resolver.reportPrivate).
+    public static SemaCall suitePrivateCall(const Resolver r, const ASTCall node, const List<SemaType> argTypes,
+            const SemaNameSpace inNs) {
+        Registry reg = r.getReg()
+        List<SemaModule> files = r.suitePrivateFiles(node.getName(), false, inNs)
+        Symbol hit = null
+        SemaFunction hitTpl = null
+        int hits = 0
+        int i = 0
+        while i < files.size() {
+            SemaModule pm = files.get(i)
+            SymbolTable ps = pm.getSymbols()
+            Symbol sym = reg.LookupFunction(node.getName(), argTypes, ps)
+            if sym != null {
+                // the file's own private, not something the file merely sees
+                if sym.getPrivateTo() != pm || ResolverCall.isGenericTemplate(sym) {
+                    sym = null
+                }
+            }
+            if sym != null {
+                hit = sym
+                hitTpl = null
+                hits = hits + 1
+            } else {
+                SemaFunction tpl = ResolverCall.genericInScope(ps, node.getName())
+                if tpl != null {
+                    if tpl.getModule() == pm && tpl.getVisibility() == SemaVisibilityKind.PRIVATE {
+                        hit = null
+                        hitTpl = tpl
+                        hits = hits + 1
+                    }
+                }
+            }
+            i = i + 1
+        }
+        if hits != 1 {
+            delete files
+            return null
+        }
+        if hitTpl != null {
+            delete files
+            return ResolverCall.resolveGenericCall(r, node, argTypes, hitTpl)
+        }
+        delete files
+        return ResolverCall.makeCall(node, hit)
     }
 
     // resolveNamespaceCall — free function looked up in the namespace `nsPath`
@@ -359,6 +479,23 @@ public class ResolverCall {
             const List<SemaType> argTypes) {
         Registry reg = r.getReg()
         Symbol sym = reg.LookupFunctionInNamespace(nsPath, node.getName(), argTypes)
+        // where a generic template of that name is looked for: the named
+        // namespace, like the function (fly-lang/fly#276)
+        SymbolTable gscope = null
+        SemaNameSpace qns = reg.lookupNameSpaceByStrings(nsPath)
+        if qns != null {
+            gscope = qns.getSymbols()
+            // the file's own namespace, written out: its private functions too
+            SemaModule own = r.getCurrentModule()
+            if own != null {
+                if qns == own.getNameSpace() {
+                    gscope = own.getSymbols()
+                    if sym == null {
+                        sym = reg.LookupFunction(node.getName(), argTypes, gscope)
+                    }
+                }
+            }
+        }
         if sym == null && nsPath.size() > 1 {
             List<string> parentNs = new List<string>()
             int pi = 0
@@ -375,19 +512,51 @@ public class ResolverCall {
                     if tt != null {
                         SemaClassType qcls = tt.asClass()
                         if qcls != null {
+                            r.checkTypeAccess(node.getLoc(), ts)
                             sym = ResolverCall.lookupMethodInHierarchy(reg, qcls, node.getName(), argTypes)
+                            checkCallAccess(r, node, sym)
                         }
                     }
                 }
             }
+            delete parentNs
         }
         if ResolverCall.isGenericTemplate(sym) {
             sym = null
         }
         if sym == null {
-            return ResolverCall.resolveGenericCall(r, node, argTypes)
+            SemaFunction tpl = ResolverCall.genericInScope(gscope, node.getName())
+            if tpl == null && qns != null && r.inSuite() {
+                return ResolverCall.suitePrivateCall(r, node, argTypes, qns)
+            }
+            return ResolverCall.resolveGenericCall(r, node, argTypes, tpl)
         }
         return ResolverCall.makeCall(node, sym)
+    }
+
+    // genericInScope — the generic function template called `name` that the scope
+    // `sc` holds, or null. A template is found where a function of that name
+    // would be: there is no lookup by name alone (fly-lang/fly#276).
+    public static SemaFunction genericInScope(const SymbolTable sc, const string name) {
+        if sc == null {
+            return null
+        }
+        List<Symbol> syms = sc.lookupInParents(name)
+        if syms == null {
+            return null
+        }
+        SemaFunction found = null
+        int i = 0
+        while i < syms.size() && found == null {
+            Symbol s = syms.get(i)
+            if ResolverCall.isGenericTemplate(s) {
+                SemaNode ref = s.getRef()
+                SemaFunctionBase fb = ref.asFunctionBase()
+                found = fb.asFunction()
+            }
+            i = i + 1
+        }
+        return found
     }
 
     // isGenericTemplate — the symbol is the generic TEMPLATE itself, not one of its
@@ -484,6 +653,41 @@ public class ResolverCall {
                     // writes it back into the caller's variable, so the value flows the
                     // other way (`ptrReadLong(p, i, aPointer)` stores a long into a pointer)
                     ResolverCall.checkOutNarrowing(r, ae.getLoc(), ax.getType(), p.getType())
+                    ASTExpr oe = ae.asExpr()
+                    if oe != null {
+                        ResolverExpr.noteParamWrite(r, oe)
+                    }
+                }
+            }
+            i = i + 1
+        }
+    }
+    // checkConstReceivers — the receivers of a multi-assignment are the last `mrc`
+    // arguments (the parser lowered `a, k = f()` to `f(a, k)`), and the call writes
+    // each of them: a `const` one is the `cannot assign` error of `k = 1`, under the
+    // same rule (fly-lang/fly#244). A receiver is always a bare name, so writesConst
+    // also sees a const field named inside a method; a constructor still sets its
+    // own uninitialized const field this way, as it may with `v = 1`.
+    public static void checkConstReceivers(const Resolver r, const List<ASTArg> astArgs,
+            const List<SemaExpr> argExprs, const int mrc) {
+        int i = (int)argExprs.size() - mrc
+        if i < 0 {
+            i = 0
+        }
+        while i < argExprs.size() {
+            SemaExpr rx = argExprs.get(i)
+            ASTArg ra = astArgs.get(i)
+            ASTNode rn = ra.getExpr()
+            ASTExpr re = rn.asExpr()
+            if rx != null && re != null {
+                ResolverExpr.noteParamWrite(r, re)
+                if ResolverExpr.writesConst(r, re, rx) {
+                    string rname = "?"
+                    ASTIdentifier rid = re.asIdentifier()
+                    if rid != null {
+                        rname = rid.getName()
+                    }
+                    r.diagStr(re.getLoc(), DiagID.err_sema_const_assign, rname)
                 }
             }
             i = i + 1
@@ -509,14 +713,22 @@ public class ResolverCall {
         if loses {
             r.diagStr2(loc, DiagID.err_sema_narrowing, pt.getName(), at.getName())
         }
-    }    // resolveGenericCall — monomorphize a generic TEMPLATE for this call: infer
+    }
+
+    // resolveGenericCall — monomorphize the generic TEMPLATE `tpl` for this call
+    // (the caller found it where the call names it; null when there is none): infer
     // each type param from the argument types (declaration order), get-or-create
     // the specialization, resolve its signature once and queue its body for
-    // phase-C resolution + codegen (audit V4; mirrors the reference).
-    public static SemaCall resolveGenericCall(const Resolver r, const ASTCall node, const List<SemaType> argTypes) {
+    // phase-C resolution + codegen (audit V4).
+    public static SemaCall resolveGenericCall(const Resolver r, const ASTCall node, const List<SemaType> argTypes,
+            const SemaFunction tpl) {
         Registry reg = r.getReg()
-        SemaFunction tpl = reg.lookupGenericFn(node.getName())
         if tpl == null {
+            return null
+        }
+        if tpl.getVisibility() == SemaVisibilityKind.PRIVATE && tpl.getModule() != r.getCurrentModule() &&
+                r.inSuite() == false {
+            // private to another file: the caller reports it (Resolver.reportPrivate)
             return null
         }
 
@@ -528,28 +740,20 @@ public class ResolverCall {
             SemaTypeParam tp = tps.get(pi)
             SemaType bound = null
             int aj = 0
-            while aj < tparams.size() {
+            while aj < tparams.size() && bound == null {
                 if aj < argTypes.size() {
                     SemaParam pj = tparams.get(aj)
-                    SemaType pt = pj.getType()
-                    if pt != null {
-                        if pt.getKind() == SemaKind.TYPE_PARAM {
-                            if str.equals(pt.getName(), tp.getName()) {
-                                if bound == null {
-                                    bound = ResolverCall.substTypeParam(r, argTypes.get(aj))
-                                }
-                            }
-                        }
-                    }
+                    bound = ResolverCall.bindTypeParam(r, pj.getType(), argTypes.get(aj), tp.getName())
                 }
                 aj = aj + 1
             }
             if bound == null {
-                // The reference reports this and stops. Falling through silently is
+                // Report it and stop. Falling through silently is
                 // what let `T make<T>()` — a type parameter that appears only in the
                 // return type, so nothing can bind it — reach codegen as an
                 // unsubstituted TypeParam and crash inside LLVM-C.
                 r.diagStr(node.getLoc(), DiagID.err_sema_generic_not_instantiable, node.getName())
+                delete inferred
                 return null
             }
             inferred.add(bound)
@@ -564,21 +768,23 @@ public class ResolverCall {
         // turned into inline IR by CodeGenIntrinsics (CodeGenCall dispatches on the
         // same namespace names). For them a missing body is the normal shape.
         bool lowered = false
-        if str.equals(tpl.getNamespaceName(), "fly_llvm") {
+        if str.equals(tpl.getNamespaceName(), "fly.llvm") {
             lowered = true
         }
-        if str.equals(tpl.getNamespaceName(), "fly_runtime") {
+        if str.equals(tpl.getNamespaceName(), "fly.runtime") {
             lowered = true
         }
         ASTFunction tast = tpl.getAST()
         if tast != null && lowered == false {
             if tast.getBody() == null {
                 r.diagStr(tast.getNameLoc(), DiagID.err_sema_generic_template_no_body, tpl.getName())
+                delete inferred
                 return null
             }
         }
         SemaFunction spec = SemaBuilder.CreateFunctionSpecialization(tpl, inferred, r.getCurrentScope())
         if spec == null {
+            delete inferred
             return null
         }
 
@@ -593,6 +799,9 @@ public class ResolverCall {
             SemaFunctionBase savedFn = r.getCurrentFunction()
             SemaBlockStmt savedBlock = r.getCurrentSemaBlock()
             SemaError savedEH = r.getCurrentErrorHandler()
+            // the signature is resolved in the template's file; the rest of
+            // the caller's body reads the caller's imports (fly-lang/fly#275)
+            SemaModule savedMod = r.getCurrentModule()
 
             ResolverDecl.resolveSignature(r, spec)
             reg.addBody(spec)
@@ -603,22 +812,94 @@ public class ResolverCall {
             r.setCurrentFunctionBase(savedFn)
             r.setCurrentSemaBlock(savedBlock)
             r.setCurrentErrorHandler(savedEH)
+            r.setCurrentModule(savedMod)
         }
 
-        return SemaBuilder.CreateCall(node, ResolverCall.callResultType(spec), spec)
+        // T is bound from the first argument that names it: every argument must
+        // still fit the specialized parameters, or `pick(1, "s")` passed a string
+        // as an int and `pick(1, 2, 3)` reached the backend (fly-lang/fly#339).
+        // A mismatch is the caller's "no function matches this call".
+        if ResolverCall.genericArgsFit(r, spec, argTypes) == false {
+            delete inferred
+            return null
+        }
+
+        SemaCall result = SemaBuilder.CreateCall(node, ResolverCall.callResultType(spec), spec)
+        delete inferred
+        return result
     }
 
-    // expandNsPath — resolve a SHORT namespace prefix through the current module's
-    // imports (Java-style semantics, mirroring the reference): the first segment
-    // of `cand` must equal an import's alias — or, for unaliased PLAIN imports,
-    // its LAST path segment (`import fly.assert` → `assert`). On a match, the
-    // import's full path replaces the first segment and the result must name a
-    // registered namespace. WILDCARD imports are SKIPPED: `import fly.str.*`
-    // injects the namespace's symbols for BARE calls and does NOT bind the
-    // `str.` prefix (canonical semantics — the reference's ResolveImports only
-    // inserts the namespace SYMBOL for a plain import). Returns null when nothing
-    // matches, or when the first segment resolves as a VALUE in the current
-    // scope (locals shadow namespace prefixes).
+    // bindTypeParam — the type an argument of type `at` gives the type parameter
+    // `name` through a parameter of type `pt`: `at` itself when `pt` is the
+    // parameter, the element type when both are arrays (`T[]` takes an `int[]`,
+    // fly-lang/fly#339), null when `pt` does not name it.
+    public static SemaType bindTypeParam(const Resolver r, const SemaType pt, const SemaType at, const string name) {
+        if pt == null || at == null {
+            return null
+        }
+        if pt.getKind() == SemaKind.TYPE_PARAM {
+            if str.equals(pt.getName(), name) {
+                return ResolverCall.substTypeParam(r, at)
+            }
+            return null
+        }
+        SemaArrayType pa = pt.asArray()
+        SemaArrayType aa = at.asArray()
+        if pa == null || aa == null {
+            return null
+        }
+        return ResolverCall.bindTypeParam(r, pa.getElementType(), aa.getElementType(), name)
+    }
+
+    // genericArgsFit — the call's arguments against the parameters of the
+    // specialization `spec` (T bound), under the rules of the overload lookup
+    // (Registry.LookupFunction): as many arguments as explicit parameters, fewer
+    // when every parameter left out has a default, or every out slot of a
+    // multi-return supplied; each argument fits its parameter (argFitsBool). A
+    // parameter whose type did not resolve already has its error; an argument
+    // typed by an enclosing template's T is read as its binding (substTypeParam).
+    public static bool genericArgsFit(const Resolver r, const SemaFunction spec, const List<SemaType> argTypes) {
+        List<SemaParam> ps = spec.getParams()
+        int outs = spec.getOutParamCount()
+        int np = (int)ps.size() - outs
+        int na = (int)argTypes.size()
+        if na > np {
+            if outs < 2 || na != ps.size() {
+                return false
+            }
+        } elsif na < np {
+            ASTFunction fa = spec.getAST()
+            if fa == null {
+                return false
+            }
+            List<ASTParam> dps = fa.getParams()
+            if dps.size() != np {
+                return false
+            }
+            int k = na
+            while k < np {
+                ASTParam dp = dps.get(k)
+                if dp.getExpr() == null {
+                    return false
+                }
+                k = k + 1
+            }
+        }
+        int i = 0
+        while i < na {
+            SemaParam p = ps.get(i)
+            SemaType pt = p.getType()
+            if pt != null {
+                SemaType at = ResolverCall.substTypeParam(r, argTypes.get(i))
+                if argFitsBool(pt, at) == false {
+                    return false
+                }
+            }
+            i = i + 1
+        }
+        return true
+    }
+
     // checkPrivileged — `fly.llvm.*` (compiler intrinsics) and `fly.runtime.*` (the
     // operating-system primitives) are callable only from the standard library and
     // the toolchain, i.e. from a module whose namespace is `fly` or under `fly.`
@@ -633,9 +914,9 @@ public class ResolverCall {
             return
         }
         string target = ""
-        if str.equals(fn.getNamespaceName(), "fly_llvm") {
+        if str.equals(fn.getNamespaceName(), "fly.llvm") {
             target = "fly.llvm."
-        } elsif str.equals(fn.getNamespaceName(), "fly_runtime") {
+        } elsif str.equals(fn.getNamespaceName(), "fly.runtime") {
             target = "fly.runtime."
         } else {
             return
@@ -644,12 +925,21 @@ public class ResolverCall {
             return
         }
         string cur = r.currentNsFlat()
-        if str.equals(cur, "fly") || str.startsWith(cur, "fly_") {
+        if str.equals(cur, "fly") || str.startsWith(cur, "fly.") {
             return
         }
         r.diagStr(node.getLoc(), DiagID.err_sema_privileged_call, str.concat(target, fn.getName()))
     }
 
+    // expandNsPath — resolve a SHORT namespace prefix through the current module's
+    // imports (Java-style semantics): the first segment of `cand` must equal an
+    // import's alias — or, for unaliased PLAIN imports, its LAST path segment
+    // (`import fly.assert` → `assert`). On a match, the import's full path
+    // replaces the first segment and the result must name a registered
+    // namespace. WILDCARD imports are SKIPPED: `import fly.str.*` injects the
+    // namespace's symbols for BARE calls and does NOT bind the `str.` prefix.
+    // Returns null when nothing matches, or when the first segment resolves as a
+    // VALUE in the current scope (locals shadow namespace prefixes).
     public static List<string> expandNsPath(const Resolver r, const List<string> cand) {
         if cand == null {
             return null
@@ -719,6 +1009,7 @@ public class ResolverCall {
                             full.add(cand.get(t2))
                             t2 = t2 + 1
                         }
+                        r.keepStrings(full)
                         if reg.lookupNameSpaceByStrings(full) != null {
                             return full
                         }
@@ -728,6 +1019,74 @@ public class ResolverCall {
             i = i + 1
         }
         return null
+    }
+
+    // ambiguousPrefix — a namespace prefix that names one namespace written in full
+    // and, through an import of the module, another one is an error
+    // (fly-lang/fly#248): with `import fly.llvm` and a `namespace llvm.api` in the
+    // program, `llvm.strSize(…)` could mean either, and neither wins; the full name
+    // says which. `last` is the name looked up after the prefix (a type in an
+    // expression path such as `left.Mode.ON`): when given, the prefix is
+    // ambiguous only if one of the two namespaces holds a TYPE of that name, so
+    // `llvm.api` and `util.extra.one()` stay the namespace paths they are.
+    // Reports at `loc` and returns true when ambiguous.
+    public static bool ambiguousPrefix(const Resolver r, const SourceLocation loc, const List<string> prefix,
+            const string last) {
+        if prefix == null {
+            return false
+        }
+        if prefix.size() == 0 {
+            return false
+        }
+        Registry reg = r.getReg()
+        SemaNameSpace direct = reg.lookupNameSpaceByStrings(prefix)
+        if direct == null {
+            return false
+        }
+        List<string> full = ResolverCall.expandNsPath(r, prefix)
+        if full == null {
+            return false
+        }
+        SemaNameSpace imported = reg.lookupNameSpaceByStrings(full)
+        if imported == null {
+            return false
+        }
+        if imported == direct {
+            return false
+        }
+        if str.isEmpty(last) == false {
+            SymbolTable dst = direct.getSymbols()
+            SymbolTable ist = imported.getSymbols()
+            if ResolverCall.isTypeSym(firstOf(dst.lookup(last))) == false &&
+                    ResolverCall.isTypeSym(firstOf(ist.lookup(last))) == false {
+                return false
+            }
+        }
+        r.diagStr2(loc, DiagID.err_sema_ambiguous_prefix, ResolverCall.dotted(prefix), ResolverCall.dotted(full))
+        return true
+    }
+
+    // isTypeSym — `s` names a type (a class, struct, enum, interface), not a
+    // function or a nested namespace.
+    public static bool isTypeSym(const Symbol s) {
+        if s == null {
+            return false
+        }
+        return s.getTypeRef() != null
+    }
+
+    // dotted — a name path written with dots, for a diagnostic.
+    public static string dotted(const List<string> names) {
+        string s = ""
+        int i = 0
+        while i < names.size() {
+            if i > 0 {
+                s = str.concat(s, ".")
+            }
+            s = str.concat(s, names.get(i))
+            i = i + 1
+        }
+        return s
     }
 
     // flattenNsPath — if `e` is a pure identifier/member chain (a.b.c with no calls
@@ -775,28 +1134,11 @@ public class ResolverCall {
         }
         Registry reg = r.getReg()
         Symbol sym = ResolverCall.lookupMethodInHierarchy(reg, cls, node.getName(), argTypes)
-        // A PRIVATE method is callable only from its own class, like a private
-        // field. The call is still built after the diagnostic, so the caller
-        // does not pile a misleading "no function matches" on top of it.
-        if sym != null {
-            SemaNode pref = sym.getRef()
-            SemaFunctionBase pfn = pref.asFunctionBase()
-            if pfn != null {
-                SemaClassMethod pm = pfn.asClassMethod()
-                if pm != null {
-                    if pm.getVisibility() == SemaVisibilityKind.PRIVATE {
-                        SemaClassType pown = pm.getClass()
-                        if classMayAccess(r, pown) == false {
-                            string pon = "?"
-                            if pown != null {
-                                pon = pown.getName()
-                            }
-                            r.diagStr2(node.getLoc(), DiagID.err_sema_symbol_not_accessible, node.getName(), pon)
-                        }
-                    }
-                }
-            }
-        }
+        // A PRIVATE method is callable only from its own class, a PROTECTED one
+        // from that class and its subclasses, like a field. The call is still
+        // built after the diagnostic, so the caller does not pile a misleading
+        // "no function matches" on top of it.
+        checkCallAccess(r, node, sym)
         return ResolverCall.makeCall(node, sym)
     }
 
@@ -862,12 +1204,60 @@ public class ResolverCall {
         return op.getType()
     }
 
+    // newTypeNames — the dotted type name of `new a.b.C()`: its qualifier, then C.
+    public static List<ASTName> newTypeNames(const ASTCall node) {
+        List<ASTName> qual = node.getQualifier()
+        List<ASTName> names = new List<ASTName>()
+        int qi = 0
+        while qi < qual.size() {
+            names.add(qual.get(qi))
+            qi = qi + 1
+        }
+        names.add(new ASTName(node.getLoc(), node.getName()))
+        return names
+    }
+
     // resolveNew — `new C(args)`: resolve the class type then its matching ctor (the
     // call's type IS the class).
     public static SemaCall resolveNew(const Resolver r, const ASTCall node, const SymbolTable scope,
             const List<SemaType> argTypes) {
         Registry reg = r.getReg()
-        Symbol tsym = reg.LookupNamedType(node.getName(), scope)
+        Symbol tsym = null
+        List<ASTName> qual = node.getQualifier()
+        if qual.size() > 0 {
+            // `new probe.left.P()` by its namespace path, `new left.P()` through
+            // the import of probe.left (fly-lang/fly#268)
+            List<ASTName> names = ResolverCall.newTypeNames(node)
+            if ResolverType.ambiguousTypePrefix(r, node.getLoc(), names) {
+                delete names
+                return null
+            }
+            tsym = reg.LookupQualifiedType(names)
+            if tsym == null {
+                tsym = ResolverType.importedType(r, names)
+            }
+            if tsym == null {
+                // the file's own namespace, written out: its private types too
+                SemaModule own = r.getCurrentModule()
+                SemaNameSpace qns = ResolverType.prefixNameSpace(r, names)
+                if own != null && qns != null && qns == own.getNameSpace() {
+                    tsym = reg.LookupNamedType(node.getName(), own.getSymbols())
+                }
+            }
+            if tsym == null {
+                // inside a suite, the private type of another file
+                SemaNameSpace pns = ResolverType.prefixNameSpace(r, names)
+                if pns != null {
+                    tsym = r.suitePrivateType(node.getName(), pns)
+                }
+            }
+            delete names
+        } else {
+            tsym = reg.LookupNamedType(node.getName(), scope)
+            if tsym == null {
+                tsym = r.suitePrivateType(node.getName(), null)
+            }
+        }
         if tsym == null {
             return null
         }
@@ -879,8 +1269,19 @@ public class ResolverCall {
         if cls == null {
             return null
         }
+        // a class without a modifier belongs to its namespace
+        r.checkTypeAccess(node.getLoc(), tsym)
+        // The constructors carry the class's own name, which is not the written
+        // one under an import alias (`import geom.Circle as C` … `new C()`).
+        string ctorName = cls.getName()
         // Generic instantiation: new Wrapper<int>() — swap to the specialization.
+        // Without type arguments a generic class is only a template: it has no
+        // layout, and building one used to crash the compiler in codegen.
         List<ASTType> typeArgsAst = node.getTypeArgs()
+        if typeArgsAst.size() == 0 && cls.isGeneric() {
+            r.diagStr(node.getLoc(), DiagID.err_sema_generic_new_no_args, node.getName())
+            return null
+        }
         if typeArgsAst.size() > 0 {
             SemaClassType spec = ResolverType.instantiate(r, tt, typeArgsAst)
             if spec == null {
@@ -899,13 +1300,16 @@ public class ResolverCall {
             return null
         }
         // Header STRUCTS are plain stack objects (alloca + zero); header CLASSES
-        // follow the reference protocol in codegen (malloc + <Id>.init_ctor from
+        // follow the object-creation protocol in codegen (malloc + <ns>.<Class>.init_ctor from
         // the archive + mangled ctor) — both constructible now (audit V4 fase 2).
         SymbolTable cscope = cls.getSymbols()
-        Symbol csym = reg.LookupFunction(node.getName(), argTypes, cscope)
+        Symbol csym = reg.LookupFunction(ctorName, argTypes, cscope)
         if csym == null {
             return null
         }
+        // A private or protected constructor: `new` is allowed only where the
+        // constructor itself may be called.
+        checkCallAccess(r, node, csym)
         SemaNode ref = csym.getRef()
         SemaFunctionBase ctor = ref.asFunctionBase()
         if ctor == null {
@@ -1069,12 +1473,4 @@ public class ResolverCall {
         cf.addLocalVar(v)
         return v
     }
-}
-
-// isNewKind — any `new` form: plain, `new unique`, `new shared`, `new weak`.
-public bool isNewKind(const ASTCallKind k) {
-    if k == ASTCallKind.CALL_NEW || k == ASTCallKind.CALL_NEW_UNIQUE {
-        return true
-    }
-    return k == ASTCallKind.CALL_NEW_SHARED || k == ASTCallKind.CALL_NEW_WEAK
 }

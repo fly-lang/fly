@@ -1,0 +1,1 @@
+fly-lang/fly#331: the values must survive the optimizer.

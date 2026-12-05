@@ -1,0 +1,331 @@
+namespace fly.compiler.test.probes
+
+import fly.os.fs
+import fly.os.env
+import fly.os.path
+import fly.str
+import fly.assert
+import fly.data.List
+
+// ─────────────────────────────────────────────────────────────────────────────
+// LibProbeSuite — the library boundary: a package archive and its .fly.h on
+// one side, a program that imports it through -L on the other
+// (compiler/probes/lib; it was the lib_probes part of ci/*/test_abi,
+// fly-lang/fly#305).
+//
+// The other suites compile a program and everything it uses in one go, so they
+// cannot see what only exists across that boundary: the symbol a header
+// consumer builds for a function it never saw the body of, and the convention
+// it calls it with. Each probe is a directory with
+//   lib/       compiled with --lib -> object + .fly.h; lib_<x>/ when there are
+//              several, each in a directory of its own with its own -L
+//              (fly-lang/fly#287);
+//   dyn/       (or dyn_<x>/) compiled with --lib-dyn instead: a dynamic library
+//              and its .fly.h, written next to the program, where a program
+//              looks for its dynamic libraries on every system (fly-lang/fly#289);
+//   prog/      the program, compiled by the fly under test with one -L per
+//              library; it checks every value it gets back and `fail`s with a
+//              distinct code, so a mismatch names the clause that broke;
+//              prog/expect-stderr.txt, when present, a fragment its run must
+//              print on stderr (fly-lang/fly#290: the end-of-main report);
+//   reject_<x>/  a program that must NOT compile against the same libraries,
+//              and expect.txt with a fragment of its diagnostic (fly-lang/fly#292);
+//   suite/     built with --test against them; its cases must pass.
+//
+// --lib writes the library's object under the bare name; it is given the
+// archive name a -L directory is scanned for (`.lib` on Windows, `.a`
+// elsewhere), and the linker reads it by content.
+//
+// The seed side of the library boundary (ci/abi_probes: a library built by the
+// previous release) stays in ci/*/test_abi, which needs the seed.
+// ─────────────────────────────────────────────────────────────────────────────
+
+// isLibDir / isDynDir — the library directories of a probe.
+bool isLibDir(const string name) {
+    return str.equals(name, "lib") || str.startsWith(name, "lib_")
+}
+
+bool isDynDir(const string name) {
+    return str.equals(name, "dyn") || str.startsWith(name, "dyn_")
+}
+
+// hasHeader — does `dir` hold a .fly.h?
+bool hasHeader(const string dir) {
+    List<string> files = entryNames(dir, false)
+    bool found = false
+    int i = 0
+    while i < files.size() {
+        if str.endsWith(files.get(i), ".fly.h") {
+            found = true
+        }
+        i = i + 1
+    }
+    delete files
+    return found
+}
+
+// dynName — the file of a dynamic library called `stem` on this host.
+string dynName(const string stem) {
+    if onWindows() {
+        return str.concat(stem, ".dll")
+    }
+    if str.equals(env.osname(), "macos") {
+        return str.concat(stem, ".dylib")
+    }
+    return str.concat(stem, ".so")
+}
+
+// buildLibs — every library of the probe, each added to `libArgs` as a -L.
+// Returns "" or what went wrong.
+string buildLibs(const string fly, const string src, const string dir, const string stem, const string stdLib,
+        List<string> libArgs) {
+    List<string> subs = entryNames(src, true)
+    string why = ""
+    int seen = 0
+    int i = 0
+    while i < subs.size() && str.isEmpty(why) {
+        string sub = subs.get(i)
+        if isLibDir(sub) || isDynDir(sub) {
+            seen = seen + 1
+            string libStem = stem
+            if str.equals(sub, "lib") == false {
+                libStem = str.concat(str.concat(stem, "_"), sub)
+            }
+            List<string> args = new List<string>()
+            int code = 0
+            string out = ""
+            string err = ""
+            if isDynDir(sub) {
+                args.add("--lib-dyn")
+                addTarget(args)
+                args.add("-o")
+                args.add(libStem)
+                args.add("--out-dir")
+                args.add(dir)
+                args.add("--src-dir")
+                args.add(path.join(src, sub))
+                args.add("-L")
+                args.add(stdLib)
+                code, out, err = run(fly, args, dir, sub)
+                if code != 0 {
+                    why = str.concat(str.concat("--lib-dyn ", sub), str.concat(", exit ", str.convert(code)))
+                    show(str.concat(out, err), 8)
+                } elsif fs.exists(path.join(dir, dynName(libStem))) == false || hasHeader(dir) == false {
+                    why = str.concat(str.concat("--lib-dyn ", sub), " produced no library or no header")
+                } else {
+                    libArgs.add("-L")
+                    libArgs.add(dir)
+                }
+            } else {
+                string libDir = path.join(dir, sub)
+                fs.dirCreateAll(libDir, 493)
+                args.add("--lib")
+                addTarget(args)
+                args.add("-o")
+                args.add(libStem)
+                args.add("--out-dir")
+                args.add(libDir)
+                args.add("--src-dir")
+                args.add(path.join(src, sub))
+                code, out, err = run(fly, args, dir, sub)
+                string bare = path.join(libDir, libStem)
+                string archive = str.concat(bare, ".a")
+                if onWindows() {
+                    archive = str.concat(bare, ".lib")
+                }
+                if code != 0 {
+                    why = str.concat(str.concat("--lib ", sub), str.concat(", exit ", str.convert(code)))
+                    show(str.concat(out, err), 8)
+                } else {
+                    if fs.exists(bare) {
+                        fs.move(bare, archive)
+                    }
+                    if fs.exists(archive) == false || hasHeader(libDir) == false {
+                        why = str.concat(str.concat("--lib ", sub), " produced no archive or no header")
+                    } else {
+                        libArgs.add("-L")
+                        libArgs.add(libDir)
+                    }
+                }
+            }
+            delete args
+        }
+        i = i + 1
+    }
+    delete subs
+    if seen == 0 && str.isEmpty(why) {
+        why = "no lib/, lib_<x>/, dyn/ or dyn_<x>/ directory"
+    }
+    return why
+}
+
+// compileWith — `fly` with the target, then `extra`, the libraries and the std
+// headers. Returns the exit code and the compiler's output.
+int, string compileWith(const string fly, const List<string> extra, const List<string> libArgs, const string stdLib,
+        const string dir, const string tag) {
+    List<string> args = new List<string>()
+    addTarget(args)
+    int i = 0
+    while i < extra.size() {
+        args.add(extra.get(i))
+        i = i + 1
+    }
+    i = 0
+    while i < libArgs.size() {
+        args.add(libArgs.get(i))
+        i = i + 1
+    }
+    args.add("-L")
+    args.add(stdLib)
+    int code = 0
+    string out = ""
+    string err = ""
+    code, out, err = run(fly, args, dir, tag)
+    delete args
+    return code, str.concat(out, err)
+}
+
+// libProbe — one probe, both sides and what the header must refuse. Returns ""
+// or what went wrong.
+string libProbe(const string fly, const string stdLib, const string src, const string name) {
+    string dir = freshOut("lib", name)
+    string stem = str.concat("abi_", name)
+    List<string> libArgs = new List<string>()
+    string why = buildLibs(fly, src, dir, stem, stdLib, libArgs)
+
+    // The program, through the headers, linked with the libraries; then run.
+    int code = 0
+    string text = ""
+    if str.isEmpty(why) {
+        List<string> extra = new List<string>()
+        extra.add("--src-dir")
+        extra.add(path.join(src, "prog"))
+        extra.add("-o")
+        extra.add(exeName(stem))
+        extra.add("--out-dir")
+        extra.add(dir)
+        code, text = compileWith(fly, extra, libArgs, stdLib, dir, "compile")
+        delete extra
+        string exe = path.join(dir, exeName(stem))
+        if code != 0 || fs.exists(exe) == false {
+            why = str.concat("program, exit ", str.convert(code))
+            show(text, 8)
+        } else {
+            List<string> none = new List<string>()
+            string out = ""
+            string err = ""
+            code, out, err = run(exe, none, dir, "run")
+            delete none
+            if code != 0 {
+                why = str.concat(str.concat("exit ", str.convert(code)),
+                        " - the two sides of the library boundary disagree")
+                show(str.concat(out, err), 8)
+            } else {
+                // prog/expect-stderr.txt: a fragment the run must print on stderr
+                // (the report at the end of main, fly-lang/fly#290)
+                string expectErr = path.join(path.join(src, "prog"), "expect-stderr.txt")
+                if fs.exists(expectErr) {
+                    string want = str.trim(readText(expectErr))
+                    if str.contains(err, want) == false {
+                        why = str.concat("stderr lacks: ", want)
+                        show(err, 8)
+                    }
+                }
+            }
+        }
+    }
+
+    // What the header must refuse, with the diagnostic of the source build.
+    if str.isEmpty(why) {
+        List<string> subs = entryNames(src, true)
+        int i = 0
+        while i < subs.size() && str.isEmpty(why) {
+            string sub = subs.get(i)
+            if str.startsWith(sub, "reject_") {
+                string rej = path.join(src, sub)
+                string expect = str.trim(readText(path.join(rej, "expect.txt")))
+                List<string> extra = new List<string>()
+                extra.add("--src-dir")
+                extra.add(rej)
+                extra.add("--no-output")
+                code, text = compileWith(fly, extra, libArgs, stdLib, dir, sub)
+                delete extra
+                if code == 0 {
+                    why = str.concat(sub, str.concat(" - ACCEPTED (expected: ", str.concat(expect, ")")))
+                } elsif str.contains(text, expect) == false {
+                    why = str.concat(sub, str.concat(" - WRONG MSG (expected: ", str.concat(expect, ")")))
+                    show(text, 5)
+                }
+            }
+            i = i + 1
+        }
+        delete subs
+    }
+
+    // A suite against the same libraries: not subject to visibility.
+    string suiteSrc = path.join(src, "suite")
+    if str.isEmpty(why) && path.isDir(suiteSrc) {
+        string suiteExe = exeName(str.concat(stem, "_suite"))
+        List<string> extra = new List<string>()
+        extra.add("--test")
+        extra.add("--src-dir")
+        extra.add(suiteSrc)
+        extra.add("-o")
+        extra.add(suiteExe)
+        extra.add("--out-dir")
+        extra.add(dir)
+        code, text = compileWith(fly, extra, libArgs, stdLib, dir, "suite_compile")
+        delete extra
+        if code != 0 || fs.exists(path.join(dir, suiteExe)) == false {
+            why = str.concat("suite, exit ", str.convert(code))
+            show(text, 8)
+        } else {
+            List<string> none = new List<string>()
+            string out = ""
+            string err = ""
+            code, out, err = run(path.join(dir, suiteExe), none, dir, "suite_run")
+            delete none
+            if code != 0 {
+                why = str.concat("suite run, exit ", str.convert(code))
+                show(str.concat(out, err), 8)
+            }
+        }
+    }
+    delete libArgs
+    return why
+}
+
+// libProbes — every library probe. Returns the probes that failed ("" when none).
+string libProbes() {
+    begin()
+    string fly = flyUnderTest()
+    // The standard library's headers, for a probe that imports it: the lib
+    // directory next to the compiler under test.
+    string stdLib = path.join(path.dirname(path.dirname(fly)), "lib")
+    string root = probeRoot("lib")
+    List<string> names = entryNames(root, true)
+    string failed = ""
+    int i = 0
+    while i < names.size() {
+        string name = names.get(i)
+        string why = libProbe(fly, stdLib, path.join(root, name), name)
+        if str.isEmpty(why) {
+            ok(name)
+        } else {
+            bad(name, why)
+            failed = addFail(failed, name)
+        }
+        i = i + 1
+    }
+    delete names
+    return failed
+}
+
+suite LibProbeSuite {
+
+    void libTest() {
+        case "every library probe links and agrees across the boundary": {
+            assert.assertStr(libProbes(), "", 1)
+        }
+    }
+}

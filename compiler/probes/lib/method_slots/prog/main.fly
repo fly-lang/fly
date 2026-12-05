@@ -1,0 +1,173 @@
+namespace probe.prog
+
+// The program side: every call the source of the library allows a program of
+// another namespace, each checked for the value of ITS method.
+import probe.shapes
+
+class Sub : shapes.V {
+
+    public Sub() {
+        super(1, 2, 3)
+    }
+
+    private int mine() {
+        return 7
+    }
+
+    public int get() {
+        return 70
+    }
+
+    protected int half() {
+        return 80
+    }
+
+    public int extra() {
+        return this.mine() + 90
+    }
+}
+
+class Leaf : shapes.Derived {
+
+    public Leaf() {
+        super()
+    }
+
+    private int secret() {
+        return 3
+    }
+
+    public int tail() {
+        return 10
+    }
+
+    public int leaf() {
+        return this.secret()
+    }
+}
+
+void main() {
+    shapes.V v = new shapes.V(7)
+    int get = v.get()
+    int twice = v.twice()
+    int size = v.size()
+    int inner = v.inner()
+    int viaHalf = v.viaHalf()
+    int end = v.end()
+    int bare = v.bare()
+    shapes.Sized z = v
+    int zsize = z.size()
+    delete v
+    if get != 7 {
+        fail 1, "get"
+    }
+    if twice != 14 {
+        fail 2, "twice"
+    }
+    if size != 1007 {
+        fail 3, "size"
+    }
+    if inner != 801 {
+        fail 4, "private methods from inside"
+    }
+    if viaHalf != 300 {
+        fail 5, "protected method from inside"
+    }
+    if end != 607 {
+        fail 6, "end"
+    }
+    if bare != 400 {
+        fail 7, "method without a modifier"
+    }
+    if zsize != 1007 {
+        fail 8, "through the interface"
+    }
+
+    shapes.V d = new shapes.V()
+    int dn = d.get()
+    delete d
+    if dn != 1 {
+        fail 9, "constructor without a modifier"
+    }
+
+    shapes.V p = shapes.V.pair(3, 4)
+    int pn = p.get()
+    delete p
+    if pn != 7 {
+        fail 10, "static method building through a private constructor"
+    }
+
+    Sub s = new Sub()
+    int sget = s.get()
+    int sextra = s.extra()
+    int stwice = s.twice()
+    int sinner = s.inner()
+    int send = s.end()
+    shapes.V sv = s
+    int svget = sv.get()
+    int svhalf = sv.viaHalf()
+    int svsize = sv.size()
+    delete s
+    if sget != 70 {
+        fail 11, "override of a library method"
+    }
+    if sextra != 97 {
+        fail 12, "method and private method of the subclass"
+    }
+    if stwice != 12 {
+        fail 13, "inherited method"
+    }
+    if sinner != 801 {
+        fail 14, "inherited method calling the library's private ones"
+    }
+    if send != 606 {
+        fail 15, "inherited method declared last"
+    }
+    if svget != 70 {
+        fail 16, "override through the library class"
+    }
+    if svhalf != 80 {
+        fail 17, "protected override called by the library"
+    }
+    if svsize != 1006 {
+        fail 18, "inherited method through the library class"
+    }
+
+    shapes.Derived dv = new shapes.Derived()
+    int drun = dv.run()
+    int down = dv.own()
+    delete dv
+    if drun != 1 {
+        fail 19, "the base calls its own private method"
+    }
+    if down != 2 {
+        fail 20, "the derived class calls its own private method"
+    }
+
+    Leaf l = new Leaf()
+    int lrun = l.run()
+    int lown = l.own()
+    int lleaf = l.leaf()
+    shapes.Base lb = l
+    int ltail = lb.tail()
+    delete l
+    if lrun != 1 {
+        fail 21, "run, two levels down"
+    }
+    if lown != 2 {
+        fail 22, "own, one level down"
+    }
+    if lleaf != 3 {
+        fail 23, "the program's private method"
+    }
+    if ltail != 10 {
+        fail 24, "override through the base of the base"
+    }
+
+    shapes.Only o = shapes.Only.make()
+    int on = o.n
+    delete o
+    if on != 5 {
+        fail 25, "class built by its static method"
+    }
+}

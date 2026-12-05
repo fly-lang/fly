@@ -1,0 +1,49 @@
+import fly.meta.*
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Manifest.fly — the package manifest of fly-registry, the Fly package registry
+// server. A package of its own inside the Fly tree (fly-lang/fly#296): it
+// compiles its own sources (lib/) and links the standard library the root
+// Manifest.fly built.
+//
+// Built after the root, into the same output directory, from this directory:
+//
+//     fly build --profile dist --out-dir <root>/.fly/bootstrap/stage2
+//
+// which is what ci/*/build_stage2 runs (`@out` below is that directory). The
+// suite of test/ is run by ci/*/test_tools.
+//
+// `version` is the version of Fly, the release this tool ships in: the root
+// Manifest.fly holds it, and ci/*/test_fly_build fails when the two differ.
+// Keep the line's shape (`string version = "x.y.z"`): the guard reads it with a
+// pattern.
+//
+// No `namespace`: a manifest with none is never taken for a source of the tree
+// (the root manifest declares one, and a second file of it would be read with it).
+// ─────────────────────────────────────────────────────────────────────────────
+
+class Manifest : fly.meta.Manifest {
+    string name = "fly-registry"
+    string version = "0.16.0"
+    string description = "The Fly package registry server"
+    string license = "Apache-2.0"
+    string flyVersion = "0.15.2"
+    string homepage = "https://flylang.org"
+    string repository = "https://github.com/fly-lang/fly"
+
+    // The profiles of the root manifest: the tools are built with the toolchain,
+    // by the same stage, and a release carries no path of the machine that built
+    // it (`@root` is this directory).
+    Profile[] profiles = {
+        { name = "dist", optLevel = 2, debugInfo = false, warningsAsErrors = true,
+          debugPrefixMap = "@root=.;@fly/lib=lib;@out=out" },
+        { name = "dist-debug", optLevel = 2, debugInfo = true, warningsAsErrors = true,
+          debugPrefixMap = "@root=.;@fly/lib=lib;@out=out" }
+    }
+
+    Target[] targets = {
+        { name = "fly-registry", dir = "bin", srcDirs = { "lib" }, entry = "lib/FlyRegistry.fly",
+          libDirs = { "@out/lib" }, rpaths = { "$ORIGIN/../lib" },
+          flags = { "--runtime-lib-dir", "@out/lib" } }
+    }
+}

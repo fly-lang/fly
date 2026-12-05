@@ -3,10 +3,9 @@ import fly.compiler.basic.*
 import fly.str
 
 // ─────────────────────────────────────────────────────────────────────────────
-// Logger — debug string builder, ported from compiler/Basic/Logger.cpp/.h.
-// Builds a structured "{key=val, key=val}" string. The C++ class overloads
-// Attr() by value type; Fly has no overloading, so the typed variants are
-// attrStr / attrBool / attrInt. Delimiters are inlined literals (no statics).
+// Logger — debug string builder. Builds a structured "<head>{key=val, key=val}"
+// string. One method per value type: attrStr / attrBool / attrInt. Delimiters
+// are inlined literals.
 // ─────────────────────────────────────────────────────────────────────────────
 
 public class Logger {

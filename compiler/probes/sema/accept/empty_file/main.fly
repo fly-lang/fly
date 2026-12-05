@@ -1,0 +1,4 @@
+// empty.fly, next to this file, has no bytes at all: an empty source file is a
+// module without declarations, like a file of blank lines.
+void main() {
+}

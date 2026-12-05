@@ -1,0 +1,12 @@
+namespace probe.prog
+
+import probe.shapes
+
+void main() {
+    shapes.V v = new shapes.V(7)
+    int h = v.hidden()
+    delete v
+    if h != 200 {
+        fail 1, "hidden"
+    }
+}

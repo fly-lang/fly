@@ -12,6 +12,7 @@ suite SemaStmtSuite {
 
     void blockTest() {
         case "block content + isEmpty": {
+            Pool casePool = openPool()
             SourceLocation loc = slGetFileLoc(0)
             ASTBlockStmt ab = new ASTBlockStmt(loc)
             SemaBlockStmt blk = new SemaBlockStmt(ab)
@@ -23,11 +24,13 @@ suite SemaStmtSuite {
             assert.assertTrue(blk.isEmpty() == false, 3)
             List<SemaStmt> c = blk.getContent()
             assert.assertEqI((int)c.size(), 1, 4)
+            delete casePool
         }
     }
 
     void simpleStmtTest() {
         case "break / continue / delete kinds": {
+            Pool casePool = openPool()
             SourceLocation loc = slGetFileLoc(0)
             ASTBreakStmt abr = new ASTBreakStmt(loc)
             SemaBreakStmt sbr = new SemaBreakStmt(abr)
@@ -35,11 +38,13 @@ suite SemaStmtSuite {
             ASTContinueStmt ac = new ASTContinueStmt(loc)
             SemaContinueStmt sc = new SemaContinueStmt(ac)
             assert.assertTrue(sc.getKind() == SemaKind.STMT_CONTINUE, 11)
+            delete casePool
         }
     }
 
     void ifTest() {
         case "if cond/then + elsif": {
+            Pool casePool = openPool()
             SourceLocation loc = slGetFileLoc(0)
             SemaBoolType bt = new SemaBoolType()
             ASTBoolValue abv = new ASTBoolValue(loc, true)
@@ -60,11 +65,13 @@ suite SemaStmtSuite {
             SemaRuleStmt r0 = el.get(0)
             SemaExpr re = r0.getExpr()
             assert.assertTrue(re.getKind() == SemaKind.VALUE, 22)
+            delete casePool
         }
     }
 
     void loopTest() {
         case "loop init/cond/body/post": {
+            Pool casePool = openPool()
             SourceLocation loc = slGetFileLoc(0)
             ASTLoopStmt al = new ASTLoopStmt(loc)
             SemaLoopStmt sl = new SemaLoopStmt(al, false)
@@ -72,6 +79,7 @@ suite SemaStmtSuite {
             assert.assertTrue(sl.getKind() == SemaKind.STMT_LOOP, 31)
             List<SemaStmt> ini = sl.getInit()
             assert.assertEqI((int)ini.size(), 0, 32)
+            delete casePool
         }
     }
 }

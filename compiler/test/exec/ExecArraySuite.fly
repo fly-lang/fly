@@ -4,9 +4,8 @@ import fly.str
 // ─────────────────────────────────────────────────────────────────────────────
 // ExecArraySuite — EXECUTED native-array semantics within the CURRENTLY
 // implemented surface: literals, T[]/T[N]/T[][], field/local init, for-in.
-// NOTE: `xs[i]` and `C[N]` now exist in BOTH compilers (the self-host port landed
-// after the reference work), so this suite may use them. `.length` exists in
-// neither and is still avoided.
+// NOTE: `xs[i]` and `C[N]` are implemented, so this suite uses them. `.length`
+// does not exist and is avoided.
 //
 // Assert codes: 1xx literals, 2xx params, 3xx strings, 4xx nested, 5xx reassign,
 // 6xx ownership (reference counting).

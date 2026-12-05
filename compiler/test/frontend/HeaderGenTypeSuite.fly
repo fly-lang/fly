@@ -40,10 +40,12 @@ string genPath(const string name, const string src) {
     string mpath = str.concat(dir, "/m.fly")
     // From 0.15 "\n" in a literal is already a newline, so this replace changes
     // nothing; it dates from when literals were raw.
-    fs.writeStr(mpath, str.replace(src, "\n", nl()), 420)
+    fs.writeStr(mpath, src, 420)
     Parser p = new Parser(fs.readStr(mpath))
     ASTModule m = p.parseModule(mpath)
-    return HeaderGen.generate(m, dir, null)
+    string result = HeaderGen.generate(m, dir, null)
+    delete p
+    return result
 }
 
 // genInto — write `src` as <base>/src/m.fly and generate into <base>/out, a
@@ -56,7 +58,7 @@ string genInto(const string name, const string src) {
     fs.dirCreateAll(sdir, 493)
     fs.dirCreateAll(odir, 493)
     string mpath = str.concat(sdir, "/m.fly")
-    fs.writeStr(mpath, str.replace(src, "\n", nl()), 420)
+    fs.writeStr(mpath, src, 420)
     // Pre-clean the OUTPUT dir: these fixtures outlive a run, so an artifact left
     // by an older compiler would answer the "was this written?" cases instead of
     // this build. That is exactly how the `.fly` companion, gone from the
@@ -72,6 +74,7 @@ string genInto(const string name, const string src) {
     Parser p = new Parser(fs.readStr(mpath))
     ASTModule m = p.parseModule(mpath)
     string written = HeaderGen.generate(m, odir, null)
+    delete p
     return odir
 }
 
@@ -81,19 +84,13 @@ string genHeader(const string dir, const string src) {
     return fs.readStr(pth)
 }
 
-// nl — one real newline byte (string literals keep escapes raw).
-string nl() {
-    pointer buf = fly.mem.alloc(1)
-    fly.mem.writeByte(buf, 0, 10)
-    string s = str.fromBytes(buf, 1)
-    return s
-}
-
 // ts — parse `src` as a type and render it.
 string ts(const string src) {
     Parser p = new Parser(src)
     ASTType t = p.parseType()
-    return HeaderGen.typeStr(t)
+    string result = HeaderGen.typeStr(t)
+    delete p
+    return result
 }
 
 suite HeaderGenTypeSuite {
@@ -136,6 +133,17 @@ suite HeaderGenTypeSuite {
         case "a computed size degrades to []": {
             assert.assertStr(ts("int[n]"), "int[]", 16)
         }
+        // The dimensions print in the order they are written, the first one
+        // outermost (fly-lang/fly#271): a header that swapped them would
+        // declare another type.
+        case "int[2][3] keeps the order of its dimensions": {
+            assert.assertStr(ts("int[2][3]"), "int[2][3]", 17)
+            assert.assertStr(ts("fly.data.List[4][5][6]"), "fly.data.List[4][5][6]", 18)
+        }
+        case "sized and unsized dimensions keep their places": {
+            assert.assertStr(ts("int[2][]"), "int[2][]", 19)
+            assert.assertStr(ts("int[][3]"), "int[][3]", 20)
+        }
     }
 
     // ── the shipped shape (2xx) ──────────────────────────────────────────────
@@ -166,6 +174,109 @@ suite HeaderGenTypeSuite {
             string outp = genPath("hg_fx_gen", src)
             assert.assertTrue(str.endsWith(outp, ".fly.h"), 205)
             assert.assertTrue(str.contains(fs.readStr(outp), "public Box() { }"), 207)
+        }
+        // fly-lang/fly#243: an initializer stays in the archive (it may reach
+        // private names); `= 0` marks the field, so code creating the type calls
+        // the archive's fieldinit routine. A static field with a constant is not
+        // marked; one whose initializer is not a constant is, once the resolver
+        // has said so (fly-lang/fly#256, compiler/probes/lib/static_init).
+        case "a field initializer is marked, not copied": {
+            string src = "namespace hg.init\n\nint hidden() {\n    return 4\n}\n\npublic class Box {\n"
+            src = str.concat(src, "    int v = hidden()\n    int w\n    static int n = 3\n}\n")
+            string h = genHeader("hg_fx_init", src)
+            assert.assertTrue(str.contains(h, "int v = 0  // set by the archive's field initializer"), 208)
+            assert.assertFalse(str.contains(h, "hidden()"), 209)
+            assert.assertFalse(str.contains(h, "int w ="), 210)
+            assert.assertFalse(str.contains(h, "int n ="), 211)
+        }
+        // fly-lang/fly#292: a member is written with its modifiers, so the reader
+        // applies to a library the rules it applies to its source. A private
+        // field stays (the layout needs it); a private method does not.
+        case "a member keeps its modifiers": {
+            string src = "namespace hg.mods\n\npublic class Box {\n    private int secret\n    protected int mid\n"
+            src = str.concat(src, "    int plain\n    private static int made\n    public const int seal\n")
+            src = str.concat(src, "    protected int half() { return 1 }\n    private int hidden() { return 2 }\n")
+            src = str.concat(src, "    public static int count() { return 3 }\n")
+            src = str.concat(src, "    public final int sealed() { return 4 }\n}\n")
+            string h = genHeader("hg_fx_mods", src)
+            assert.assertTrue(str.contains(h, "    private int secret\n"), 212)
+            assert.assertTrue(str.contains(h, "    protected int mid\n"), 213)
+            assert.assertTrue(str.contains(h, "    int plain\n"), 214)
+            assert.assertTrue(str.contains(h, "    private static int made\n"), 215)
+            assert.assertTrue(str.contains(h, "    public const int seal\n"), 216)
+            assert.assertTrue(str.contains(h, "    protected int half()\n"), 217)
+            assert.assertFalse(str.contains(h, "hidden"), 218)
+            assert.assertTrue(str.contains(h, "    public static int count()\n"), 219)
+            assert.assertTrue(str.contains(h, "    public final int sealed()\n"), 220)
+        }
+        case "a class keeps abstract and final": {
+            string src = "namespace hg.cmods\n\npublic abstract class Shape {\n    public abstract int sides()\n}\n\n"
+            src = str.concat(src, "public final class Leaf {\n    public int n\n}\n")
+            string h = genHeader("hg_fx_cmods", src)
+            assert.assertTrue(str.contains(h, "public abstract class Shape {"), 221)
+            assert.assertTrue(str.contains(h, "public final class Leaf {"), 222)
+        }
+        // fly-lang/fly#294: the header lists every method and constructor that
+        // is not private, in declaration order - the ones with a slot of the
+        // method table - so one without a modifier is there too.
+        case "every method that is not private is listed, in order": {
+            string src = "namespace hg.slots\n\npublic class V {\n    private V(int a, int b) { }\n"
+            src = str.concat(src, "    V() { }\n    private int hidden() { return 1 }\n")
+            src = str.concat(src, "    int bare() { return 2 }\n    protected int half() { return 3 }\n")
+            src = str.concat(src, "    public int get() { return 4 }\n}\n")
+            string h = genHeader("hg_fx_slots", src)
+            string want = "    V()\n    int bare()\n    protected int half()\n    public int get()\n}"
+            assert.assertTrue(str.contains(h, want), 223)
+            assert.assertFalse(str.contains(h, "hidden"), 224)
+            assert.assertFalse(str.contains(h, "private"), 225)
+        }
+        // Constructors all private: one line says so, without their parameters,
+        // or the reader would give the class the default constructor.
+        case "constructors all private leave one private line": {
+            string src = "namespace hg.only\n\npublic class Only {\n    public int n\n"
+            src = str.concat(src, "    private Only(int v) { this.n = v }\n")
+            src = str.concat(src, "    public static Only make() { return new Only(5) }\n}\n")
+            string h = genHeader("hg_fx_only", src)
+            assert.assertTrue(str.contains(h, "    public static Only make()\n    private Only()\n}"), 226)
+            assert.assertFalse(str.contains(h, "int v"), 227)
+        }
+        // fly-lang/fly#295: a type that is not public, named by a field, a
+        // signature or a base of what the header writes, is declared too -
+        // with its own modifier - or the header names a type nobody declares.
+        // A struct brings the types of its own fields; one nothing names stays out.
+        case "a non-public type the header names is declared": {
+            string src = "namespace hg.np\n\nclass Helper {\n    public int k\n    int hid() { return 1 }\n}\n\n"
+            src = str.concat(src, "private struct Deep {\n    Inner i\n    Mode m\n}\n\n")
+            src = str.concat(src, "struct Inner {\n    int x\n}\n\n")
+            src = str.concat(src, "private enum Mode {\n    ON,\n    OFF\n}\n\nenum Color {\n    RED\n}\n\n")
+            src = str.concat(src, "interface Named {\n    int id()\n}\n\nclass Base {\n    public int b\n}\n\n")
+            src = str.concat(src, "private class Unseen {\n    public int u\n}\n\nclass Arg {\n    public int a\n}\n\n")
+            src = str.concat(src, "public class S : Base, Named {\n    Helper h\n    Deep d\n")
+            src = str.concat(src, "    public int id() { return 1 }\n")
+            src = str.concat(src, "    public Color color(const Arg a) { return Color.RED }\n")
+            src = str.concat(src, "    private Unseen mine() { return null }\n}\n")
+            string h = genHeader("hg_fx_np", src)
+            assert.assertTrue(str.contains(h, "\nclass Helper {\n    public int k\n    int hid()\n}\n"), 228)
+            assert.assertTrue(str.contains(h, "\nprivate struct Deep {\n    Inner i\n    Mode m\n}\n"), 229)
+            assert.assertTrue(str.contains(h, "\nstruct Inner {\n    int x\n}\n"), 230)
+            assert.assertTrue(str.contains(h, "\nprivate enum Mode {\n    ON,\n    OFF\n}\n"), 231)
+            assert.assertTrue(str.contains(h, "\nenum Color {\n    RED\n}\n"), 232)
+            assert.assertTrue(str.contains(h, "\ninterface Named {\n    int id()\n}\n"), 233)
+            assert.assertTrue(str.contains(h, "\nclass Base {\n    public int b\n}\n"), 234)
+            assert.assertTrue(str.contains(h, "\nclass Arg {\n    public int a\n}\n"), 235)
+            // named by a private method only, which the header does not list
+            assert.assertFalse(str.contains(h, "Unseen"), 236)
+        }
+        case "a public function's signature brings its types": {
+            string src = "namespace hg.npf\n\nprivate class Out {\n    public int o\n}\n\nenum In {\n    A\n}\n\n"
+            src = str.concat(src, "class Stay {\n    public int s\n}\n\n")
+            src = str.concat(src, "public Out make(const In[] all) { return null }\n\n")
+            src = str.concat(src, "Stay inner() { return null }\n")
+            string h = genHeader("hg_fx_npf", src)
+            assert.assertTrue(str.contains(h, "\nprivate class Out {\n    public int o\n}\n"), 237)
+            assert.assertTrue(str.contains(h, "\nenum In {\n    A\n}\n"), 238)
+            // a function without a modifier is not in the header: neither is its type
+            assert.assertFalse(str.contains(h, "Stay"), 239)
         }
     }
 
@@ -218,6 +329,20 @@ suite HeaderGenTypeSuite {
             assert.assertTrue(str.contains(hdr, "scramble"), 312)
             // reached by nobody generic: it stays out
             assert.assertFalse(str.contains(hdr, "unused"), 313)
+        }
+        // fly-lang/fly#295: a non-public TYPE a template names is declared in
+        // the declaration half, once, without its bodies - not sliced.
+        case "a non-public type the template names is declared, not sliced": {
+            string src = "namespace hg.tnp\n\nprivate class Tag {\n    public int t\n"
+            src = str.concat(src, "    public Tag() { this.t = 3 }\n}\n\n")
+            src = str.concat(src, "class Spare {\n    public int s\n}\n\n")
+            src = str.concat(src, "public class Box<T> {\n    T v\n    Tag tag\n")
+            src = str.concat(src, "    public Box() { this.tag = new Tag() }\n}\n")
+            string odir = genInto("hg_fx_tnp", src)
+            string hdr = fs.readStr(str.concat(odir, "/m.fly.h"))
+            assert.assertTrue(str.contains(hdr, "\nprivate class Tag {\n    public int t\n    public Tag()\n}\n"), 314)
+            assert.assertFalse(str.contains(hdr, "this.t = 3"), 315)
+            assert.assertFalse(str.contains(hdr, "Spare"), 316)
         }
     }
 }

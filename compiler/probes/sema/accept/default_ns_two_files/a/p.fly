@@ -1,0 +1,11 @@
+public int one() {
+    return 1
+}
+
+private int helper() {
+    return 10
+}
+
+public int ten() {
+    return helper()
+}

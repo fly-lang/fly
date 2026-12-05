@@ -11,11 +11,27 @@ public class ResolverType {
 
     public ResolverType() { }
 
+    // builtin — a builtin type. `void` is the return type of a function or a
+    // method and nothing else (fly-lang/fly#50): a variable, a parameter, a
+    // field, an array element, a generic argument, a cast or one value of a
+    // multi-return is an error. The resolver names the one type node allowed to
+    // be `void` while it resolves a signature (Resolver.voidReturn).
     public static void builtin(const Resolver r, const ASTBuiltinType node) {
         ASTBuiltinTypeKind k = node.getBuiltinKind()
         SemaType t = SemaBuiltin.getIntType()
         if k == ASTBuiltinTypeKind.TYPE_VOID {
             t = SemaBuiltin.getVoidType()
+            if r.isVoidReturn(node) == false {
+                // once per node (a multi-return value is resolved again for its
+                // synthetic out parameter), then read as `int`, so that nothing
+                // downstream is built on a `void` value (`List<void>` would
+                // specialize a class around it)
+                if r.isVoidReported(node) == false {
+                    r.diag(node.getLoc(), DiagID.err_sema_void_type)
+                    r.setVoidReported(node)
+                }
+                t = SemaBuiltin.getIntType()
+            }
         } elsif k == ASTBuiltinTypeKind.TYPE_BOOL {
             t = SemaBuiltin.getBoolType()
         } elsif k == ASTBuiltinTypeKind.TYPE_BYTE {
@@ -61,12 +77,45 @@ public class ResolverType {
             // types, or names brought into scope by an import).
             Symbol sym = null
             if names.size() > 1 {
+                if ResolverType.ambiguousTypePrefix(r, node.getLoc(), names) {
+                    r.setCurrentType(null)
+                    return
+                }
                 sym = reg.LookupQualifiedType(names)
-            }
-            if sym == null {
+                // a prefix that is the last segment (or the alias) of an imported
+                // namespace — `left.P` after `import probe.left` — expands through
+                // the module's imports, as a call's prefix does (fly-lang/fly#268)
+                if sym == null {
+                    sym = ResolverType.importedType(r, names)
+                }
+            } else {
                 sym = reg.LookupNamedType(last.getName(), r.getCurrentScope())
             }
+            // the file's own namespace, written out: its private types too
+            SemaNameSpace qns = null
+            if names.size() > 1 {
+                qns = ResolverType.prefixNameSpace(r, names)
+                SemaModule own = r.getCurrentModule()
+                if sym == null && own != null && qns != null {
+                    if qns == own.getNameSpace() {
+                        sym = reg.LookupNamedType(last.getName(), own.getSymbols())
+                    }
+                }
+            }
+            if sym == null && (names.size() == 1 || qns != null) {
+                // inside a suite, the private type of another file
+                sym = r.suitePrivateType(last.getName(), qns)
+            }
+            if sym == null && (names.size() == 1 || qns != null) {
+                // a private type of another file: say that, not "unknown type"
+                if r.reportPrivate(node.getLoc(), last.getName(), true, qns) {
+                    r.setCurrentType(null)
+                    return
+                }
+            }
             if sym != null {
+                // a type without a modifier belongs to its namespace
+                r.checkTypeAccess(node.getLoc(), sym)
                 t = sym.getTypeRef()
             }
         }
@@ -106,6 +155,136 @@ public class ResolverType {
 
     // instantiate — build (or fetch) the specialization of generic `t` for `targs`;
     // null if `t` is not an instantiable generic class or a type arg fails to resolve.
+    // importedType — a dotted type name whose first segment names an import: the
+    // last segment of the imported namespace or its alias. The prefix expands to
+    // the full namespace path (ResolverCall.expandNsPath) and the last name is
+    // looked up there. Null when the prefix is no import.
+    public static Symbol importedType(const Resolver r, const List<ASTName> names) {
+        List<string> prefix = new List<string>()
+        int i = 0
+        while i < names.size() - 1 {
+            ASTName n = names.get(i)
+            prefix.add(n.getName())
+            i = i + 1
+        }
+        List<string> full = ResolverCall.expandNsPath(r, prefix)
+        if full == null {
+            delete prefix
+            return null
+        }
+        Registry reg = r.getReg()
+        SemaNameSpace ns = reg.lookupNameSpaceByStrings(full)
+        if ns == null {
+            delete prefix
+            return null
+        }
+        ASTName last = names.get(names.size() - 1)
+        SymbolTable nst = ns.getSymbols()
+        Symbol result = firstOf(nst.lookup(last.getName()))
+        delete prefix
+        return result
+    }
+
+    // ambiguousTypePrefix — the namespace prefix of a dotted type name (`left.P`)
+    // is ambiguous (ResolverCall.ambiguousPrefix): reported at `loc`.
+    public static bool ambiguousTypePrefix(const Resolver r, const SourceLocation loc, const List<ASTName> names) {
+        List<string> prefix = new List<string>()
+        int i = 0
+        while i < names.size() - 1 {
+            ASTName n = names.get(i)
+            prefix.add(n.getName())
+            i = i + 1
+        }
+        bool amb = ResolverCall.ambiguousPrefix(r, loc, prefix, "")
+        delete prefix
+        return amb
+    }
+
+    // prefixNameSpace — the namespace a dotted type name is qualified with: the
+    // names before the last, as a full path or through an import
+    // (ResolverCall.expandNsPath). Null when they name no namespace.
+    public static SemaNameSpace prefixNameSpace(const Resolver r, const List<ASTName> names) {
+        List<string> prefix = new List<string>()
+        int i = 0
+        while i < names.size() - 1 {
+            ASTName n = names.get(i)
+            prefix.add(n.getName())
+            i = i + 1
+        }
+        Registry reg = r.getReg()
+        SemaNameSpace ns = reg.lookupNameSpaceByStrings(prefix)
+        if ns == null {
+            List<string> full = ResolverCall.expandNsPath(r, prefix)
+            if full != null {
+                ns = reg.lookupNameSpaceByStrings(full)
+            }
+        }
+        delete prefix
+        return ns
+    }
+
+    // pathType — the type a dotted path of an EXPRESSION names, as in
+    // `probe.left.Mode.ON` or `left.P.count` (fly-lang/fly#270): the last name is
+    // the type, the names before it its namespace, written in full or through an
+    // import (its last segment or its alias, ResolverCall.expandNsPath). Null
+    // when the path is no type: a single name, a first name that is a value in
+    // scope (a local shadows a prefix), a prefix that is no namespace, a prefix
+    // that is ambiguous (reported at `loc`, ResolverCall.ambiguousPrefix).
+    public static Symbol pathType(const Resolver r, const SourceLocation loc, const List<string> path) {
+        if path == null {
+            return null
+        }
+        if path.size() < 2 {
+            return null
+        }
+        Registry reg = r.getReg()
+        Symbol head = reg.LookupName(path.get(0), r.getCurrentScope())
+        if head != null {
+            SymbolKind hk = head.getKind()
+            if hk == SymbolKind.VAR || hk == SymbolKind.LOCAL_VAR || hk == SymbolKind.PARAM ||
+                    hk == SymbolKind.ATTRIBUTE {
+                return null
+            }
+        }
+        List<string> prefix = new List<string>()
+        int i = 0
+        while i < path.size() - 1 {
+            prefix.add(path.get(i))
+            i = i + 1
+        }
+        if ResolverCall.ambiguousPrefix(r, loc, prefix, path.get(path.size() - 1)) {
+            delete prefix
+            return null
+        }
+        SemaNameSpace ns = reg.lookupNameSpaceByStrings(prefix)
+        if ns == null {
+            List<string> full = ResolverCall.expandNsPath(r, prefix)
+            if full != null {
+                ns = reg.lookupNameSpaceByStrings(full)
+            }
+        }
+        if ns == null {
+            delete prefix
+            return null
+        }
+        SymbolTable nst = ns.getSymbols()
+        Symbol sym = firstOf(nst.lookup(path.get(path.size() - 1)))
+        if sym == null {
+            // inside a suite, the private type of another file
+            sym = r.suitePrivateType(path.get(path.size() - 1), ns)
+        }
+        if sym == null {
+            delete prefix
+            return null
+        }
+        if sym.getTypeRef() == null {
+            delete prefix
+            return null
+        }
+        delete prefix
+        return sym
+    }
+
     public static SemaClassType instantiate(const Resolver r, const SemaType t, const List<ASTType> targs) {
         if t == null {
             return null
@@ -132,10 +311,12 @@ public class ResolverType {
             i = i + 1
         }
         if okAll == false {
+            delete typeArgs
             return null
         }
         List<SemaTypeParam> tparams = template.getTypeParams()
         if typeArgs.size() != tparams.size() {
+            delete typeArgs
             return null
         }
 
@@ -148,6 +329,7 @@ public class ResolverType {
         // HeaderGen's `.fly` companion exists to prevent.
         if ResolverClass.templateHasNoBodies(template) {
             r.diagStr(template.getAST().getNameLoc(), DiagID.err_sema_generic_template_no_body, template.getName())
+            delete typeArgs
             return null
         }
         SemaClassType spec = SemaBuilder.CreateSpecialization(template, typeArgs, r.getCurrentScope())
@@ -157,6 +339,7 @@ public class ResolverType {
         if r.isInBodies() {
             spec.markUsed()
         }
+        delete typeArgs
         return spec
     }
 

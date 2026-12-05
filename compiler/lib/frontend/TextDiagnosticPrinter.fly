@@ -7,10 +7,8 @@ import fly.str
 
 // ─────────────────────────────────────────────────────────────────────────────
 // TextDiagnosticPrinter — a DiagnosticConsumer that renders each diagnostic with
-// TextDiagnostic (caret + source snippet) to stderr. 1:1 with
-// fly/Frontend/TextDiagnosticPrinter.cpp (HandleDiagnostic → TextDiagnostic),
-// adapted: writes via fly.os.io.printErrLn (no raw_ostream / color), and receives
-// the rich Diagnostic the engine now builds.
+// TextDiagnostic (caret + source snippet) to stderr via fly.os.io.printErrLn (no
+// color), after an optional prefix, and counts the errors and warnings it printed.
 // ─────────────────────────────────────────────────────────────────────────────
 
 public class TextDiagnosticPrinter : DiagnosticConsumer {
@@ -50,5 +48,10 @@ public class TextDiagnosticPrinter : DiagnosticConsumer {
     }
     public int warningCount() {
         return this.warnings
+    }
+
+    // free — the objects this one owns go with it.
+    public void free() {
+        delete this.td
     }
 }

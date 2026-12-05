@@ -1,0 +1,8 @@
+namespace app
+
+import lib.util
+
+void main() {
+    int x = util.open() + util.secret()
+    x = x + 1
+}

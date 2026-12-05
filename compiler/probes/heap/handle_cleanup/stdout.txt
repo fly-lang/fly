@@ -1,0 +1,8 @@
+free object, failing call
+free nested object, fail
+free object, fail
+free object, failing initializer
+free object, failing new
+free object, index out of range
+free local, failure by return
+end

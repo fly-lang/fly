@@ -1,0 +1,22 @@
+class A {
+    public A() {
+    }
+    public int run() {
+        return 1
+    }
+}
+class B : A {
+    public B() {
+    }
+    private int run() {
+        return 2
+    }
+}
+void main() {
+    A a = new B()
+    int r = a.run()
+    delete a
+    if r != 1 {
+        fail 1, "run"
+    }
+}

@@ -1,6 +1,7 @@
 namespace fly.compiler.ast
 
 import fly.compiler.basic.SourceLocation
+import fly.compiler.basic.Pool
 import fly.compiler.ast.ASTKind
 import fly.compiler.ast.ASTNameSpace
 import fly.compiler.ast.ASTNode
@@ -12,17 +13,32 @@ public class ASTModule : ASTNode {
     ASTNameSpace nameSpace
     string name
     bool header
+    // the file tag of this module's symbols when its base name is not enough
+    // (fly.compiler.sema.FileTags); empty otherwise
+    string fileTag
     List<ASTNode> nodes
     // Imports also kept as a TYPED list: consumers that only need the import graph
     // (Frontend.resolveSourceDeps) read it without an ASTNode → ASTImport downcast.
     List<ASTImport> imports
+    // the pool of this file (basic/Pool.fly): every node, token and location the
+    // Parser built for it, this module included. Deleting it drops the module.
+    Pool pool
 
     public ASTModule(const SourceLocation loc, const string name) {
         super(ASTKind.MODULE, loc)
         this.name = name
         this.header = false
+        this.fileTag = ""
         this.nodes = new List<ASTNode>()
         this.imports = new List<ASTImport>()
+        this.pool = null
+    }
+
+    public Pool getPool() {
+        return this.pool
+    }
+    public void setPool(const Pool p) {
+        this.pool = p
     }
 
     public bool isHeader() {
@@ -33,6 +49,12 @@ public class ASTModule : ASTNode {
     }
     public string getName() {
         return this.name
+    }
+    public string getFileTag() {
+        return this.fileTag
+    }
+    public void setFileTag(const string fileTag) {
+        this.fileTag = fileTag
     }
     public ASTNameSpace getNameSpace() {
         return this.nameSpace
@@ -55,5 +77,11 @@ public class ASTModule : ASTNode {
 
     public void accept(const ASTVisitor v) {
         v.visit(this)
+    }
+
+    // free — the objects this one owns go with it.
+    public void free() {
+        delete this.nodes
+        delete this.imports
     }
 }

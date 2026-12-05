@@ -4,8 +4,8 @@ import fly.data.Set
 
 // ─────────────────────────────────────────────────────────────────────────────
 // SetSuite — exhaustive coverage of fly.data.Set<T> (std/lib/data/set.fly), an
-// open-addressing hash set with tombstones (the Fly analog of C++
-// std::unordered_set<T>). Same table machinery as Map minus the value array, so
+// open-addressing hash set with tombstones (unordered).
+// Same table machinery as Map minus the value array, so
 // the same branch list applies:
 //
 //   add()     stride-init; first-alloc (keys == 0 → cap 8); the REHASH block
@@ -18,10 +18,13 @@ import fly.data.Set
 //   remove()  hit → tombstone + count--, miss, keys == 0 early out
 //   size() / free() — populated and never-used
 //
-// Capacity is a power of two starting at 8, so keys 8 apart share a bucket.
+// Capacity is a power of two starting at 8. The hash is keyed with a seed drawn
+// at random once per process (fly-lang/fly#327), so no set of keys is known to
+// share a bucket: the 3xx/4xx cases run on keys that MAY collide in a given run,
+// and the spread and churn cases (9xx) make chains and tombstone reuse certain.
 //
 // Assert codes: 1xx empty, 2xx basics, 3xx collisions, 4xx tombstones,
-// 5xx rehash, 6xx strings, 7xx element kinds.
+// 5xx rehash, 6xx strings, 7xx element kinds, 9xx seeded hash.
 // ─────────────────────────────────────────────────────────────────────────────
 
 suite SetSuite {
@@ -32,6 +35,7 @@ suite SetSuite {
             Set<long> s = new Set<long>()
             assert.assertEqI((int)s.size(), 0, 101)
             s.free()
+            delete s
         }
         case "has / remove before any add": {
             Set<long> s = new Set<long>()
@@ -39,11 +43,13 @@ suite SetSuite {
             s.remove(42)
             assert.assertEqI((int)s.size(), 0, 103)
             s.free()
+            delete s
         }
         case "free on a never-used set": {
             Set<long> s = new Set<long>()
             s.free()
             assert.assertEqI((int)s.size(), 0, 104)
+            delete s
         }
         case "emptied set still answers misses": {
             Set<long> s = new Set<long>()
@@ -52,6 +58,7 @@ suite SetSuite {
             assert.assertEqI((int)s.size(), 0, 105)
             assert.assertFalse(s.has(1), 106)
             s.free()
+            delete s
         }
     }
 
@@ -68,6 +75,7 @@ suite SetSuite {
             assert.assertTrue(s.has(30), 204)
             assert.assertFalse(s.has(99), 205)
             s.free()
+            delete s
         }
         case "adding an existing key does not grow the set": {
             Set<long> s = new Set<long>()
@@ -78,6 +86,7 @@ suite SetSuite {
             assert.assertEqI((int)s.size(), 2, 206)
             assert.assertTrue(s.has(10), 207)
             s.free()
+            delete s
         }
         case "remove a present and a missing key": {
             Set<long> s = new Set<long>()
@@ -91,6 +100,7 @@ suite SetSuite {
             assert.assertEqI((int)s.size(), 1, 210)
             assert.assertTrue(s.has(10), 211)
             s.free()
+            delete s
         }
         case "zero is a real member": {
             Set<long> s = new Set<long>()
@@ -100,6 +110,7 @@ suite SetSuite {
             s.remove(0)
             assert.assertFalse(s.has(0), 214)
             s.free()
+            delete s
         }
         case "negative keys hash to a non-negative bucket": {
             Set<long> s = new Set<long>()
@@ -112,6 +123,7 @@ suite SetSuite {
             assert.assertFalse(s.has(0 - 1), 218)
             assert.assertEqI((int)s.size(), 1, 219)
             s.free()
+            delete s
         }
     }
 
@@ -127,6 +139,7 @@ suite SetSuite {
             assert.assertTrue(s.has(16), 303)
             assert.assertTrue(s.has(24), 304)
             s.free()
+            delete s
         }
         case "dedup inside a probe chain": {
             Set<long> s = new Set<long>()
@@ -135,6 +148,7 @@ suite SetSuite {
             s.add(16)                                 // found at chain position 1
             assert.assertEqI((int)s.size(), 2, 305)
             s.free()
+            delete s
         }
         case "remove the head of a chain keeps the tail reachable": {
             Set<long> s = new Set<long>()
@@ -147,6 +161,7 @@ suite SetSuite {
             assert.assertTrue(s.has(24), 308)
             assert.assertEqI((int)s.size(), 2, 309)
             s.free()
+            delete s
         }
         case "miss whose probe chain crosses a tombstone": {
             Set<long> s = new Set<long>()
@@ -155,6 +170,7 @@ suite SetSuite {
             s.remove(8)
             assert.assertFalse(s.has(32), 310)
             s.free()
+            delete s
         }
     }
 
@@ -169,18 +185,20 @@ suite SetSuite {
             assert.assertEqI((int)s.size(), 1, 402)
             assert.assertTrue(s.has(5), 403)
             s.free()
+            delete s
         }
         case "insert reuses the FIRST tombstone on the chain": {
             Set<long> s = new Set<long>()
             s.add(8)
             s.add(16)
             s.remove(8)
-            s.add(32)                                 // same bucket as 8 and 16
+            s.add(32)                                 // may share 8's bucket
             assert.assertEqI((int)s.size(), 2, 404)
             assert.assertTrue(s.has(32), 405)
             assert.assertTrue(s.has(16), 406)
             assert.assertFalse(s.has(8), 407)
             s.free()
+            delete s
         }
         case "repeated add/remove of the same key": {
             Set<long> s = new Set<long>()
@@ -194,6 +212,7 @@ suite SetSuite {
             }
             assert.assertFalse(s.has(7), 410)
             s.free()
+            delete s
         }
         case "churn leaves only the live keys": {
             Set<long> s = new Set<long>()
@@ -226,6 +245,7 @@ suite SetSuite {
             }
             assert.assertEqL(bad, 0 - 1, 412)
             s.free()
+            delete s
         }
     }
 
@@ -250,6 +270,7 @@ suite SetSuite {
             assert.assertEqL(bad, 0 - 1, 502)
             assert.assertFalse(s.has(200), 503)
             s.free()
+            delete s
         }
         case "rehash drops tombstones and keeps live keys": {
             Set<long> s = new Set<long>()
@@ -278,6 +299,7 @@ suite SetSuite {
             }
             assert.assertEqL(bad, 0 - 1, 505)
             s.free()
+            delete s
         }
         case "colliding keys survive a rehash": {
             Set<long> s = new Set<long>()
@@ -297,6 +319,7 @@ suite SetSuite {
             }
             assert.assertEqL(bad, 0 - 1, 507)
             s.free()
+            delete s
         }
         case "dedup still holds after a rehash": {
             Set<long> s = new Set<long>()
@@ -312,6 +335,7 @@ suite SetSuite {
             }
             assert.assertEqI((int)s.size(), 50, 508)
             s.free()
+            delete s
         }
         case "remove everything after a rehash": {
             Set<long> s = new Set<long>()
@@ -330,6 +354,7 @@ suite SetSuite {
             assert.assertEqI((int)s.size(), 1, 510)
             assert.assertTrue(s.has(1), 511)
             s.free()
+            delete s
         }
     }
 
@@ -346,6 +371,7 @@ suite SetSuite {
             assert.assertFalse(s.has("red"), 604)
             assert.assertEqI((int)s.size(), 1, 605)
             s.free()
+            delete s
         }
         case "dedup compares by content, not identity": {
             Set<string> s = new Set<string>()
@@ -356,6 +382,7 @@ suite SetSuite {
             assert.assertTrue(s.has(built), 607)
             assert.assertStr(built, "red", 608)       // source intact
             s.free()
+            delete s
         }
         case "empty string is a usable member": {
             Set<string> s = new Set<string>()
@@ -367,6 +394,7 @@ suite SetSuite {
             s.remove("")
             assert.assertFalse(s.has(""), 612)
             s.free()
+            delete s
         }
         case "remove then re-add a string key": {
             Set<string> s = new Set<string>()
@@ -378,6 +406,7 @@ suite SetSuite {
             s.remove("missing")
             assert.assertEqI((int)s.size(), 1, 615)
             s.free()
+            delete s
         }
         case "string members survive a rehash": {
             Set<string> s = new Set<string>()
@@ -398,6 +427,7 @@ suite SetSuite {
             assert.assertEqI(bad, 0 - 1, 617)
             assert.assertFalse(s.has("k60"), 618)
             s.free()                                  // frees all 60 clones
+            delete s
         }
     }
 
@@ -412,6 +442,7 @@ suite SetSuite {
             assert.assertTrue(s.has(2), 702)
             assert.assertFalse(s.has(3), 703)
             s.free()
+            delete s
         }
         case "Set<bool> collapses to at most two members": {
             Set<bool> s = new Set<bool>()
@@ -423,6 +454,7 @@ suite SetSuite {
             assert.assertTrue(s.has(true), 706)
             assert.assertTrue(s.has(false), 707)
             s.free()
+            delete s
         }
         case "Set<pointer>": {
             Set<pointer> s = new Set<pointer>()
@@ -433,6 +465,85 @@ suite SetSuite {
             assert.assertTrue(s.has(8192), 709)
             assert.assertFalse(s.has(1), 710)
             s.free()
+            delete s
+        }
+        case "an element hashing to INT_MIN (fly-lang/fly#335)": {
+            int minI = 0 - 2147483647 - 1
+            Set<int> s = new Set<int>()
+            s.add(minI)
+            int i = 0
+            while i < 100 {                                   // rehashes past it
+                s.add(i)
+                i = i + 1
+            }
+            assert.assertTrue(s.has(minI), 711)
+            s.remove(minI)
+            assert.assertFalse(s.has(minI), 712)
+            s.free()
+            delete s
+        }
+    }
+
+    // ── the seeded hash (fly-lang/fly#327) ───────────────────────────────────
+    void seededHashTest() {
+        case "long keys spaced by 2^32 spread over the buckets": {
+            // The old hash was the low 32 bits of the key: all of these hashed to
+            // 0 and the 1000 keys made one probe chain.
+            Set<long> s = new Set<long>()
+            long i = 1
+            while i <= 1000 {
+                s.add(i * 4294967296)
+                i = i + 1
+            }
+            assert.assertEqI((int)s.size(), 1000, 901)
+            assert.assertTrue(s.longestProbe() < 64, 902)
+            assert.assertTrue(s.has(1000 * 4294967296), 903)
+            s.free()
+            delete s
+        }
+        case "int keys spaced by 1024 spread over the buckets": {
+            Set<int> s = new Set<int>()
+            int i = 0
+            while i < 1000 {
+                s.add(i * 1024)
+                i = i + 1
+            }
+            assert.assertTrue(s.longestProbe() < 64, 904)
+            assert.assertTrue(s.has(999 * 1024), 905)
+            assert.assertFalse(s.has(999 * 1024 + 1), 906)
+            s.free()
+            delete s
+        }
+        case "churn reuses tombstones": {
+            Set<long> s = new Set<long>()
+            long i = 0
+            while i < 2000 {
+                s.add(i)
+                i = i + 1
+            }
+            i = 0
+            while i < 2000 {
+                s.remove(i)
+                i = i + 2
+            }
+            i = 2000
+            while i < 3000 {
+                s.add(i)
+                i = i + 1
+            }
+            assert.assertEqI((int)s.size(), 2000, 907)
+            int bad = 0
+            i = 0
+            while i < 3000 {
+                bool want = i >= 2000 || i % 2 == 1
+                if s.has(i) != want {
+                    bad = bad + 1
+                }
+                i = i + 1
+            }
+            assert.assertEqI(bad, 0, 908)
+            s.free()
+            delete s
         }
     }
 }

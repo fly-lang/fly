@@ -27,6 +27,7 @@ public class ResolverClass {
         SemaModule mod = r.getCurrentModule()
         SymbolTable clsScope = r.getCurrentScope()
         SemaClassType cls = SemaBuilder.CreateClass(mod, clsScope, node)
+        checkProtectedPlacement(r, node.getModifiers(), "a type")
         cls.setFromHeader(r.isCurrentModuleHeader())
 
         // Register generic type parameters (e.g. T in Wrapper<T>) as CLASS symbols in
@@ -51,8 +52,8 @@ public class ResolverClass {
 
         Symbol sym = new Symbol(node.getName(), SymbolKind.CLASS, cls)
         sym.setTypeRef(cls)
-        r.addSymbol(sym)
-        r.registerInNamespace(sym)        // publish for same-namespace sibling files
+        // file + namespace (the file alone when private), reports a duplicate
+        r.declareType(sym, node.getLoc(), cls.getVisibility() == SemaVisibilityKind.PRIVATE)
 
         Registry reg = r.getReg()
         reg.addClass(cls)
@@ -71,9 +72,26 @@ public class ResolverClass {
         // Resolve base classes first (depth-first) so inherited members exist before
         // this class's methods are matched against them; restore current scope/class
         // afterwards (base recursion moves them).
+        // The bases and the members' types are names written in the module that
+        // declares the class: they read its imports (`public left.P item`,
+        // fly-lang/fly#268) and its namespace (fly-lang/fly#277). The recursion
+        // into a base moves the current module, so it is set again after it.
+        SemaModule ownMod = cls.getModule()
+        if ownMod != null {
+            r.setCurrentModule(ownMod)
+        }
+        // `final` closes the hierarchy, `abstract` needs a subclass (fly-lang/fly#340)
+        if cls.isAbstract() && cls.isFinal() {
+            ASTClass fa = cls.getAST()
+            r.diagStr2(fa.getNameLoc(), DiagID.err_sema_declaration, cls.getName(),
+                "a class cannot be both 'final' and 'abstract'")
+        }
         ResolverClass.resolveBaseClasses(r, cls)
         r.setCurrentScope(cls.getSymbols())
         r.setCurrentClass(cls)
+        if ownMod != null {
+            r.setCurrentModule(ownMod)
+        }
 
         ASTClass ac = cls.getAST()
         List<ASTNode> nodes = ac.getNodes()
@@ -92,7 +110,6 @@ public class ResolverClass {
         }
 
         ResolverClass.checkAbstractMethods(r, cls)
-        ResolverClass.checkDiamond(r, cls)
         r.setCurrentClass(null)
     }
 
@@ -156,6 +173,7 @@ public class ResolverClass {
             }
             j = j + 1
         }
+        delete required
     }
 
     // collectAbstract — gather the names of abstract methods declared anywhere in a
@@ -207,122 +225,9 @@ public class ResolverClass {
         return false
     }
 
-    // checkDiamond — a class that inherits a DEFAULT (concrete) method of the same
-    // name from two unrelated interface bases must override it, else the call is
-    // ambiguous. Emits err_sema_diamond_ambiguous per unresolved conflict.
-    public static void checkDiamond(const Resolver r, const SemaClassType cls) {
-        List<string> dnames = new List<string>()
-        List<string> dsrcs = new List<string>()
-        List<SemaClassType> bases = cls.getBaseClasses()
-        int i = 0
-        while i < bases.size() {
-            SemaClassType b = bases.get(i)
-            if b.getClassKind() == SemaClassKind.INTERFACE {
-                ResolverClass.collectInterfaceDefaults(b, dnames, dsrcs)
-            }
-            i = i + 1
-        }
-
-        ASTClass ac = cls.getAST()
-        SourceLocation loc = ac.getLoc()
-        string cn = cls.getName()
-        List<string> reported = new List<string>()
-        int j = 0
-        while j < dnames.size() {
-            string name = dnames.get(j)
-            if ResolverClass.listHasStr(reported, name) == false {
-                int distinct = ResolverClass.distinctSourceCount(dnames, dsrcs, name)
-                if distinct >= 2 {
-                    if ResolverClass.hasOwnMethod(cls, name) == false {
-                        r.diagStr2(loc, DiagID.err_sema_diamond_ambiguous, name, cn)
-                        reported.add(name)
-                    }
-                }
-            }
-            j = j + 1
-        }
-    }
-
-    // collectInterfaceDefaults — gather (default-method-name, declaring-interface-name)
-    // pairs from an interface and its interface bases. The DECLARING interface is the
-    // source, so the same interface reached via two paths counts once (not a conflict).
-    public static void collectInterfaceDefaults(const SemaClassType iface, const List<string> dnames,
-            const List<string> dsrcs) {
-        List<SemaClassType> supers = iface.getBaseClasses()
-        int i = 0
-        while i < supers.size() {
-            SemaClassType s = supers.get(i)
-            if s.getClassKind() == SemaClassKind.INTERFACE {
-                ResolverClass.collectInterfaceDefaults(s, dnames, dsrcs)
-            }
-            i = i + 1
-        }
-        string srcName = iface.getName()
-        List<SemaClassMethod> ms = iface.getMethodList()
-        int j = 0
-        while j < ms.size() {
-            SemaClassMethod m = ms.get(j)
-            if m.isAbstract() == false {
-                if m.isConstructor() == false {
-                    dnames.add(m.getName())
-                    dsrcs.add(srcName)
-                }
-            }
-            j = j + 1
-        }
-    }
-
-    // distinctSourceCount — number of distinct declaring-interface names providing a
-    // default method named `name`.
-    public static int distinctSourceCount(const List<string> dnames, const List<string> dsrcs, const string name) {
-        List<string> seen = new List<string>()
-        int i = 0
-        while i < dnames.size() {
-            string nm = dnames.get(i)
-            if str.equals(nm, name) {
-                string src = dsrcs.get(i)
-                if ResolverClass.listHasStr(seen, src) == false {
-                    seen.add(src)
-                }
-            }
-            i = i + 1
-        }
-        return (int)seen.size()
-    }
-
-    // hasOwnMethod — cls declares its own (non-ctor) method named `name`, resolving a
-    // diamond by overriding.
-    public static bool hasOwnMethod(const SemaClassType cls, const string name) {
-        List<SemaClassMethod> ms = cls.getMethodList()
-        int i = 0
-        while i < ms.size() {
-            SemaClassMethod m = ms.get(i)
-            if m.isConstructor() == false {
-                if str.equals(m.getName(), name) {
-                    return true
-                }
-            }
-            i = i + 1
-        }
-        return false
-    }
-
-    // listHasStr — membership test on a string list.
-    public static bool listHasStr(const List<string> list, const string s) {
-        int i = 0
-        while i < list.size() {
-            string x = list.get(i)
-            if str.equals(x, s) {
-                return true
-            }
-            i = i + 1
-        }
-        return false
-    }
-
     // resolveClassTypeIsolated — resolve a (generic specialization) class while
     // preserving the enclosing resolution context, since resolveClassType overwrites
-    // the "current" fields and does not restore them (1:1 with C++).
+    // the "current" fields and does not restore them.
     public static void resolveClassTypeIsolated(const Resolver r, const SemaClassType spec) {
         SymbolTable savedScope = r.getCurrentScope()
         SemaClassType savedClass = r.getCurrentClass()
@@ -330,6 +235,7 @@ public class ResolverClass {
         SemaFunctionBase savedFn = r.getCurrentFunction()
         SemaBlockStmt savedBlock = r.getCurrentSemaBlock()
         SemaError savedEH = r.getCurrentErrorHandler()
+        SemaModule savedMod = r.getCurrentModule()
 
         ResolverClass.resolveClassType(r, spec)
 
@@ -339,6 +245,7 @@ public class ResolverClass {
         r.setCurrentFunctionBase(savedFn)
         r.setCurrentSemaBlock(savedBlock)
         r.setCurrentErrorHandler(savedEH)
+        r.setCurrentModule(savedMod)
     }
 
     // isTemplateClass — a generic class as written (Box<T>), not one of its
@@ -351,7 +258,7 @@ public class ResolverClass {
     }
 
     // noteFieldSpec — a field whose type is a CLASS specialization: the owner's
-    // code (drop of an owning field, free()) may call into it, so the field's
+    // code (its free(), the teardown's mark of its fields) may call into it, so the field's
     // specialization is used whenever the owner is — now, or at the owner's own
     // first use when the owner is an unused specialization itself.
     public static void noteFieldSpec(const SemaClassType cls, const SemaType t) {
@@ -376,8 +283,9 @@ public class ResolverClass {
     }
 
     // resolveBaseClasses — resolve each `extends` type to a class, resolve that base
-    // fully (depth-first), and link it. Non-class / unresolved bases are skipped
-    // (kind/diamond/abstract checks are Stage 8).
+    // fully (depth-first), and link it. A base of the wrong kind, or one listed
+    // twice, is an error and is not linked (fly-lang/fly#340); an unresolved one
+    // was reported where it is named.
     public static void resolveBaseClasses(const Resolver r, const SemaClassType cls) {
         ASTClass ac = cls.getAST()
         List<ASTType> bases = ac.getBases()
@@ -390,9 +298,30 @@ public class ResolverClass {
             SemaClassType bc = null
             if st != null {
                 bc = st.asClass()
+                string why = ResolverClass.baseKindError(cls, st, bc)
+                if str.isEmpty(why) == false {
+                    r.diagStr2(bt.getLoc(), DiagID.err_sema_declaration, cls.getName(), why)
+                    bc = null
+                } elsif bc != null && ResolverClass.hasBase(cls, bc) {
+                    r.diagStr2(bt.getLoc(), DiagID.err_sema_declaration, cls.getName(),
+                        str.concat(str.concat("'", bc.getName()), "' is listed twice among the bases"))
+                    bc = null
+                }
             }
+            // a base that is the class itself, or derives from it, closes a cycle
+            // (fly-lang/fly#341): reported with the cycle, and not linked, so the
+            // hierarchy every later walk descends stays finite
+            string cycle = ""
             if bc != null {
                 ResolverClass.resolveClassType(r, bc)
+                cycle = ResolverClass.basePath(bc, cls)
+                if str.isEmpty(cycle) == false {
+                    string path = str.concat(str.concat(cls.getName(), " -> "), cycle)
+                    r.diagStr2(ac.getNameLoc(), DiagID.err_sema_inheritance_cycle, ResolverClass.kindAndName(cls), path)
+                    bc = null
+                }
+            }
+            if bc != null {
                 cls.addBaseClass(bc)
                 // a class with code needs the code of its bases (its vtable holds
                 // their methods); an unused specialization marks them on its use
@@ -419,6 +348,316 @@ public class ResolverClass {
         }
     }
 
+    // baseKindError — why `st` cannot be a base of `cls` ("" when it can): a class
+    // extends a class or a struct and implements interfaces, a struct extends
+    // only a struct, an interface only interfaces (Reference 6.1-6.3); nothing
+    // extends an enum, a builtin type, an array or its own type parameter.
+    public static string baseKindError(const SemaClassType cls, const SemaType st, const SemaClassType bc) {
+        if st.getKind() == SemaKind.TYPE_PARAM {
+            return str.concat(str.concat("a type cannot extend its type parameter '", st.getName()), "'")
+        }
+        SemaClassKind k = cls.getClassKind()
+        string rule = "a class extends a class or a struct and implements interfaces"
+        if k == SemaClassKind.STRUCT {
+            rule = "a struct extends only a struct"
+        } elsif k == SemaClassKind.INTERFACE {
+            rule = "an interface extends only interfaces"
+        }
+        string what = ""
+        if bc == null {
+            if st.isEnum() {
+                what = str.concat(str.concat("the enum '", st.getName()), "'")
+            } else {
+                what = str.concat(str.concat("'", st.getName()), "'")
+            }
+        } else {
+            SemaClassKind bk = bc.getClassKind()
+            bool ok = false
+            if k == SemaClassKind.STRUCT {
+                ok = bk == SemaClassKind.STRUCT
+            } elsif k == SemaClassKind.INTERFACE {
+                ok = bk == SemaClassKind.INTERFACE
+            } else {
+                ok = bk != SemaClassKind.SUITE
+            }
+            if ok {
+                return ""
+            }
+            what = str.concat(str.concat(str.concat(ResolverClass.kindWord(bk), " '"), bc.getName()), "'")
+        }
+        return str.concat(str.concat(rule, ", not "), what)
+    }
+
+    // needsBody — must a method of `cls` have a body? Yes in a class, a struct or
+    // a suite that is not abstract, read from source: in a header a method with
+    // no body is defined in the library.
+    public static bool needsBody(const SemaClassType cls) {
+        if cls.getClassKind() == SemaClassKind.INTERFACE {
+            return false
+        }
+        if cls.isAbstract() {
+            return false
+        }
+        return cls.isFromHeader() == false
+    }
+
+    // kindWord — "the class", "the struct", "the interface", "the suite".
+    public static string kindWord(const SemaClassKind k) {
+        if k == SemaClassKind.STRUCT {
+            return "the struct"
+        }
+        if k == SemaClassKind.INTERFACE {
+            return "the interface"
+        }
+        if k == SemaClassKind.SUITE {
+            return "the suite"
+        }
+        return "the class"
+    }
+
+    // hasBase — is `bc` already one of the bases linked to `cls`?
+    public static bool hasBase(const SemaClassType cls, const SemaClassType bc) {
+        List<SemaClassType> bs = cls.getBaseClasses()
+        int i = 0
+        while i < bs.size() {
+            if bs.get(i) == bc {
+                return true
+            }
+            i = i + 1
+        }
+        return false
+    }
+
+    // returnsMatch — do two methods return the same types (none for `void`)?
+    // The return types are the synthetic trailing out parameters. A type that
+    // did not resolve matches anything: it was reported already.
+    public static bool returnsMatch(const SemaClassMethod a, const SemaClassMethod b) {
+        int n = a.getOutParamCount()
+        if n != b.getOutParamCount() {
+            return false
+        }
+        List<SemaParam> pa = a.getParams()
+        List<SemaParam> pb = b.getParams()
+        int ia = (int)pa.size() - n
+        int ib = (int)pb.size() - n
+        int i = 0
+        while i < n {
+            SemaParam qa = pa.get(ia + i)
+            SemaParam qb = pb.get(ib + i)
+            SemaType ta = qa.getType()
+            SemaType tb = qb.getType()
+            if ta != null && tb != null {
+                if ta.isEquals(tb) == false {
+                    return false
+                }
+            }
+            i = i + 1
+        }
+        return true
+    }
+
+    // checkOverrideReturn — an override, or a method implementing an interface
+    // method, returns what `base` returns (Reference 6.3, "the same signature"):
+    // a call through the base reads the result as the base's type
+    // (fly-lang/fly#340).
+    public static void checkOverrideReturn(const Resolver r, const SemaClassMethod meth,
+            const SemaClassMethod base, const ASTMethod node) {
+        if ResolverClass.returnsMatch(meth, base) {
+            return
+        }
+        string owner = "?"
+        SemaClassType oc = base.getClass()
+        if oc != null {
+            owner = oc.getName()
+        }
+        r.diagStr2(node.getNameLoc(), DiagID.err_sema_override_return, meth.getName(), owner)
+        ASTFunction ba = base.getAST()
+        if ba != null {
+            r.diagStr(ba.getNameLoc(), DiagID.note_sema_overridden_method, base.getName())
+        }
+    }
+
+    // ownTwin — a method of `cls` declared before `meth`, with its name and its
+    // parameter types; null if none. Destructors are checked on their own.
+    public static SemaClassMethod ownTwin(const SemaClassType cls, const SemaClassMethod meth) {
+        List<SemaClassMethod> ms = cls.getMethodList()
+        int i = 0
+        while i < ms.size() {
+            SemaClassMethod m = ms.get(i)
+            if m == meth {
+                return null
+            }
+            if m.isDestructor() == false && str.equals(m.getName(), meth.getName()) {
+                if ResolverClass.typesMatch(m.getParamTypes(), meth.getParamTypes()) {
+                    return m
+                }
+            }
+            i = i + 1
+        }
+        return null
+    }
+
+    // ownField — the field of `cls` (not of a base) named `name`, or null.
+    public static SemaClassAttribute ownField(const SemaClassType cls, const string name) {
+        List<SemaClassAttribute> fields = cls.getAttributeList()
+        int i = 0
+        while i < fields.size() {
+            SemaClassAttribute a = fields.get(i)
+            if str.equals(a.getName(), name) {
+                return a
+            }
+            i = i + 1
+        }
+        return null
+    }
+
+    // basePath — "from -> … -> to" when `to` is `from` or one of its bases, through
+    // the bases linked so far, else "". The linked hierarchy has no cycle (a base
+    // that would close one is never linked), so the walk ends.
+    public static string basePath(const SemaClassType from, const SemaClassType to) {
+        if from == to {
+            return from.getName()
+        }
+        List<SemaClassType> bases = from.getBaseClasses()
+        int i = 0
+        while i < bases.size() {
+            string rest = ResolverClass.basePath(bases.get(i), to)
+            if str.isEmpty(rest) == false {
+                return str.concat(str.concat(from.getName(), " -> "), rest)
+            }
+            i = i + 1
+        }
+        return ""
+    }
+
+    // kindAndName — "class 'A'", "interface 'I'" or "struct 'S'", for a message.
+    public static string kindAndName(const SemaClassType cls) {
+        string kind = "class"
+        if cls.getClassKind() == SemaClassKind.INTERFACE {
+            kind = "interface"
+        } elsif cls.getClassKind() == SemaClassKind.STRUCT {
+            kind = "struct"
+        }
+        return str.concat(str.concat(str.concat(kind, " '"), cls.getName()), "'")
+    }
+
+    // checkStructCycles — a struct holds its struct fields and the elements of its
+    // sized array fields inline, and its base's fields too: one that holds itself
+    // that way, directly or through others, has no finite size, and creating it
+    // never ends (fly-lang/fly#341). Each such cycle is reported once, at the first
+    // struct of it in declaration order. True when one was found: the caller stops
+    // there, since the passes after it descend these fields.
+    public static bool checkStructCycles(const Resolver r, const List<SemaClassType> classes) {
+        List<SemaClassType> reported = new List<SemaClassType>()
+        int i = 0
+        while i < classes.size() {
+            SemaClassType root = classes.get(i)
+            if root.getClassKind() == SemaClassKind.STRUCT && ResolverClass.holds(reported, root) == false {
+                List<SemaClassType> path = new List<SemaClassType>()
+                List<SemaClassType> seen = new List<SemaClassType>()
+                path.add(root)
+                if ResolverClass.inlineReaches(root, root, path, seen) {
+                    string text = root.getName()
+                    int k = 1
+                    while k < path.size() {
+                        text = str.concat(str.concat(text, " -> "), path.get(k).getName())
+                        reported.add(path.get(k))
+                        k = k + 1
+                    }
+                    text = str.concat(str.concat(text, " -> "), root.getName())
+                    ASTClass ac = root.getAST()
+                    r.diagStr2(ac.getNameLoc(), DiagID.err_sema_struct_contains_itself, root.getName(), text)
+                    reported.add(root)
+                }
+                delete path
+                delete seen
+            }
+            i = i + 1
+        }
+        bool found = reported.size() > 0
+        delete reported
+        return found
+    }
+
+    // inlineReaches — does a struct held inline by `at` lead back to `root`? On
+    // true, `path` holds the structs from `root` to the last one before it;
+    // `seen` keeps a struct from being walked twice.
+    public static bool inlineReaches(const SemaClassType at, const SemaClassType root, const List<SemaClassType> path,
+            const List<SemaClassType> seen) {
+        List<SemaClassType> next = ResolverClass.inlineStructs(at)
+        bool found = false
+        int i = 0
+        while i < next.size() && found == false {
+            SemaClassType s = next.get(i)
+            if s == root {
+                found = true
+            } elsif ResolverClass.holds(seen, s) == false {
+                seen.add(s)
+                path.add(s)
+                if ResolverClass.inlineReaches(s, root, path, seen) {
+                    found = true
+                } else {
+                    int last = (int)path.size() - 1
+                    path.remove(last)
+                }
+            }
+            i = i + 1
+        }
+        delete next
+        return found
+    }
+
+    // holds — is `c` one of `list` (the same object)?
+    public static bool holds(const List<SemaClassType> list, const SemaClassType c) {
+        int i = 0
+        while i < list.size() {
+            if list.get(i) == c {
+                return true
+            }
+            i = i + 1
+        }
+        return false
+    }
+
+    // inlineStructs — the structs `s` holds inline: its struct base, the struct of
+    // each own instance field, the struct element of each sized array field.
+    public static List<SemaClassType> inlineStructs(const SemaClassType s) {
+        List<SemaClassType> res = new List<SemaClassType>()
+        List<SemaClassType> bases = s.getBaseClasses()
+        int b = 0
+        while b < bases.size() {
+            if bases.get(b).getClassKind() == SemaClassKind.STRUCT {
+                res.add(bases.get(b))
+            }
+            b = b + 1
+        }
+        List<SemaClassAttribute> own = s.getAttributeList()
+        int i = 0
+        while i < own.size() {
+            SemaClassAttribute a = own.get(i)
+            if a.isStatic() == false && a.getInherited() == null {
+                SemaType t = a.getType()
+                bool sized = true
+                while sized && t != null {
+                    SemaArrayType at = t.asArray()
+                    if at != null && at.getSizeExpr() != null {
+                        t = at.getElementType()
+                    } else {
+                        sized = false
+                    }
+                }
+                if t != null {
+                    SemaClassType c = t.asClass()
+                    if c != null && c.getClassKind() == SemaClassKind.STRUCT {
+                        res.add(c)
+                    }
+                }
+            }
+            i = i + 1
+        }
+        return res
+    }
+
     // linkOverride — set meth.Overridden to the base method (matched by name +
     // explicit parameter types) it overrides, if any. LookupMethod already recurses
     // into base classes.
@@ -430,13 +669,92 @@ public class ResolverClass {
             SemaClassType b = bases.get(i)
             SemaClassMethod bm = b.LookupMethod(name)
             if bm != null {
-                List<SemaType> bp = bm.getParamTypes()
-                if ResolverClass.typesMatch(bp, ptypes) {
-                    meth.setOverridden(bm)
+                // a private method of a base is not overridden: the two are
+                // separate methods (CodeGenClass.takesSlot)
+                if bm.getVisibility() != SemaVisibilityKind.PRIVATE {
+                    List<SemaType> bp = bm.getParamTypes()
+                    if ResolverClass.typesMatch(bp, ptypes) {
+                        meth.setOverridden(bm)
+                    }
                 }
             }
             i = i + 1
         }
+    }
+
+    // checkOverrideConst — `const` decides how an argument is passed (a const one
+    // by value, a non-const one by reference, as the callee may write it back), and
+    // a call through the method table is built from the method it names: an
+    // override, or a method implementing an interface method, must declare const
+    // on each parameter as `base` does, or it reads its arguments one indirection
+    // off (fly-lang/fly#304). The explicit parameters only: the hidden return slots
+    // follow the return types, which must match anyway.
+    public static void checkOverrideConst(const Resolver r, const SemaClassMethod meth,
+            const SemaClassMethod base) {
+        if base.isStatic() {
+            return
+        }
+        List<SemaParam> mp = meth.getParams()
+        List<SemaParam> bp = base.getParams()
+        int n = (int)mp.size() - meth.getOutParamCount()
+        int nb = (int)bp.size() - base.getOutParamCount()
+        if nb < n {
+            n = nb
+        }
+        string owner = "?"
+        SemaClassType oc = base.getClass()
+        if oc != null {
+            owner = oc.getName()
+        }
+        bool noted = false
+        int i = 0
+        while i < n {
+            SemaParam p = mp.get(i)
+            SemaParam q = bp.get(i)
+            if p.isConstant() != q.isConstant() {
+                ASTVar pa = p.getAST()
+                r.diagStr2(pa.getNameLoc(), DiagID.err_sema_override_const, p.getName(), owner)
+                if noted == false {
+                    ASTFunction ba = base.getAST()
+                    if ba != null {
+                        r.diagStr(ba.getLoc(), DiagID.note_sema_overridden_method, base.getName())
+                    }
+                    noted = true
+                }
+            }
+            i = i + 1
+        }
+    }
+
+    // inheritedMethod — the method with this name and these explicit parameter
+    // types that `cls` inherits from a base class or an interface, any depth; null
+    // if none. Constructors and `private` methods are not inherited.
+    public static SemaClassMethod inheritedMethod(const SemaClassType cls, const string name,
+            const List<SemaType> ptypes) {
+        List<SemaClassType> bases = cls.getBaseClasses()
+        int i = 0
+        while i < bases.size() {
+            SemaClassType b = bases.get(i)
+            List<SemaClassMethod> ms = b.getMethodList()
+            int j = 0
+            while j < ms.size() {
+                SemaClassMethod m = ms.get(j)
+                if m.isConstructor() == false && m.getVisibility() != SemaVisibilityKind.PRIVATE {
+                    if str.equals(m.getName(), name) {
+                        if ResolverClass.typesMatch(m.getParamTypes(), ptypes) {
+                            return m
+                        }
+                    }
+                }
+                j = j + 1
+            }
+            SemaClassMethod up = ResolverClass.inheritedMethod(b, name, ptypes)
+            if up != null {
+                return up
+            }
+            i = i + 1
+        }
+        return null
     }
 
     // typesMatch — element-wise SemaType.isEquals over two explicit-param lists.
@@ -462,6 +780,20 @@ public class ResolverClass {
         return true
     }
 
+    // checkMemberPlacement — `protected` on a member of an interface, a struct or
+    // a suite: none of them has subclasses to open the member to.
+    public static void checkMemberPlacement(const Resolver r, const SemaClassType cls,
+            const List<ASTModifier> mods) {
+        SemaClassKind k = cls.getClassKind()
+        if k == SemaClassKind.INTERFACE {
+            checkProtectedPlacement(r, mods, "a member of an interface")
+        } elsif k == SemaClassKind.STRUCT {
+            checkProtectedPlacement(r, mods, "a member of a struct")
+        } elsif k == SemaClassKind.SUITE {
+            checkProtectedPlacement(r, mods, "a member of a suite")
+        }
+    }
+
     // attribute — visit(ASTAttribute): resolve the field type + optional initializer
     // and register the field on the class and in the class scope.
     public static void attribute(const Resolver r, const ASTAttribute node) {
@@ -470,44 +802,36 @@ public class ResolverClass {
         at.accept(r)
         SemaType t = r.getCurrentType()
         SemaClassAttribute attr = SemaBuilder.CreateClassAttribute(cls, node, t)
+        ResolverClass.checkMemberPlacement(r, cls, node.getModifiers())
+        // an interface has no fields; a field is declared once (fly-lang/fly#340)
+        if cls.getClassKind() == SemaClassKind.INTERFACE {
+            r.diagStr2(node.getNameLoc(), DiagID.err_sema_declaration, node.getName(),
+                "an interface declares only methods, not fields")
+        }
+        SemaClassAttribute twin = ResolverClass.ownField(cls, node.getName())
+        if twin != null {
+            r.diagStr2(node.getNameLoc(), DiagID.err_sema_duplicate_member,
+                str.concat(str.concat("field '", node.getName()), "'"), cls.getName())
+            ASTVar ta = twin.getAST()
+            r.diagStr(ta.getNameLoc(), DiagID.note_sema_previous_definition, node.getName())
+        }
         cls.addAttribute(attr)
         ResolverClass.noteFieldSpec(cls, t)
-        // An OWNING field (the parser saw `this.f = new unique ...` or an owner
-        // stored into it): deleted with the object, borrowed by every read.
-        ASTClass cast = cls.getAST()
-        if cast != null {
-            List<string> owners = cast.getOwnerFields()
-            int oi = 0
-            while oi < owners.size() {
-                if str.equals(owners.get(oi), node.getName()) {
-                    attr.setUniqueOwner(true)
-                }
-                oi = oi + 1
-            }
-            List<string> holders = cast.getSharedFields()
-            int hi = 0
-            while hi < holders.size() {
-                if str.equals(holders.get(hi), node.getName()) {
-                    attr.setSharedHolder(true)
-                }
-                hi = hi + 1
-            }
-            List<string> weaks = cast.getWeakFields()
-            int wi = 0
-            while wi < weaks.size() {
-                if str.equals(weaks.get(wi), node.getName()) {
-                    attr.setWeakRef(true)
-                }
-                wi = wi + 1
-            }
-        }
 
+        // The initializer is resolved by resolveInit: at once for a class resolved
+        // on its first use, otherwise once every class has its members.
+        // A HEADER field's `= 0` only says that the archive's routine sets it
+        // (HeaderGen): never resolved, as the real initializer stays out of sight.
         ASTExpr ie = node.getExpr()
-        if ie != null {
-            r.setExpectedType(t)            // so `T[] xs = {...}` types the literal
-            ie.accept(r)
-            r.setExpectedType(null)
-            attr.setInitExpr(r.getCurrentExpr())
+        if ie != null && cls.isFromHeader() {
+            attr.setHeaderInit(true)
+        } elsif ie != null {
+            attr.setInitPending(true)
+            if r.isDeferringInits() {
+                r.addPendingInit(attr)
+            } else {
+                ResolverClass.resolveInitIsolated(r, attr)
+            }
         }
 
         Symbol sym = new Symbol(node.getName(), SymbolKind.ATTRIBUTE, attr)
@@ -515,14 +839,142 @@ public class ResolverClass {
         r.addSymbol(sym)
     }
 
+    // resolveInitIsolated — resolve the initializer of `attr` in the scope of its
+    // class, whatever is being resolved now, and put the resolver back as it was.
+    public static void resolveInitIsolated(const Resolver r, const SemaClassAttribute attr) {
+        SymbolTable savedScope = r.getCurrentScope()
+        SemaClassType savedClass = r.getCurrentClass()
+        SemaEnumType savedEnum = r.getCurrentEnum()
+        SemaFunctionBase savedFn = r.getCurrentFunction()
+        SemaBlockStmt savedBlock = r.getCurrentSemaBlock()
+        SemaError savedEH = r.getCurrentErrorHandler()
+        SemaModule savedMod = r.getCurrentModule()
+        SemaExpr savedExpr = r.getCurrentExpr()
+        SemaType savedExpected = r.getExpectedType()
+        bool savedWatch = r.getThisWatch()
+
+        SemaClassType cls = attr.getClass()
+        r.setCurrentScope(cls.getSymbols())
+        r.setCurrentClass(cls)
+        // A call's result goes through a synthetic local, which is listed on the
+        // function being resolved (ResolverCall.synthOutVar; a call resolved
+        // with none has no value). An initializer is in no function: a method of
+        // its class stands in, as the list is only where the local is kept.
+        SemaFunctionBase holder = cls.getDefaultConstructor()
+        if holder == null {
+            List<SemaClassMethod> ms = cls.getMethodList()
+            if ms.size() > 0 {
+                holder = ms.get(0)
+            }
+        }
+        if holder != null {
+            r.setCurrentFunctionBase(holder)
+        }
+        SemaModule ownMod = cls.getModule()
+        if ownMod != null {
+            r.setCurrentModule(ownMod)
+        }
+        ResolverClass.resolveInit(r, attr)
+
+        r.setCurrentScope(savedScope)
+        r.setCurrentClass(savedClass)
+        r.setCurrentEnum(savedEnum)
+        r.setCurrentFunctionBase(savedFn)
+        r.setCurrentSemaBlock(savedBlock)
+        r.setCurrentErrorHandler(savedEH)
+        r.setCurrentModule(savedMod)
+        r.setCurrentExpr(savedExpr)
+        r.setExpectedType(savedExpected)
+        r.setThisWatch(savedWatch)
+    }
+
+    // resolveInit — a field's initializer. An INSTANCE field's runs when the
+    // object is created, before any constructor (CodeGenClass.emitFieldInits,
+    // fly-lang/fly#243), so it may read `this` and the fields declared before
+    // it: `this` is put in a scope of its own around it. A STATIC field's that
+    // folds to a constant (SemaConstFold) is the initial value of its global;
+    // any other runs on the first use of such a field of the class, in
+    // declaration order (CodeGenClass.emitStaticInitFns, fly-lang/fly#256).
+    // Both are checked like a declaration's initializer.
+    public static void resolveInit(const Resolver r, const SemaClassAttribute attr) {
+        attr.setInitPending(false)
+        SemaClassType cls = attr.getClass()
+        ASTVar node = attr.getAST()
+        ASTExpr ie = node.getExpr()
+        SemaType t = attr.getType()
+        bool instanceInit = attr.isStatic() == false
+        if instanceInit {
+            r.enterScope()
+            SemaClassInstance ti = cls.getThis()
+            if ti != null {
+                Symbol thisSym = new Symbol("this", SymbolKind.VAR, ti)
+                thisSym.setExprRef(ti)
+                r.addSymbol(thisSym)
+            }
+        }
+        r.setExpectedType(t)            // so `T[] xs = {...}` types the literal
+        // there `this` may only be a receiver, as in a constructor (fly-lang/fly#260)
+        bool savedWatch = r.getThisWatch()
+        r.setThisWatch(instanceInit)
+        ie.accept(r)
+        if instanceInit {
+            r.reportThisValues()
+        }
+        r.setThisWatch(savedWatch)
+        r.setExpectedType(null)
+        SemaExpr init = r.getCurrentExpr()
+        if instanceInit {
+            r.exitScope()
+        }
+        attr.setInitExpr(init)
+        if init != null {
+            checkAssignTypes(r, ie.getLoc(), t, init.getType())
+            checkNarrowing(r, ie.getLoc(), t, init)
+            if attr.isStatic() {
+                SemaConstFold cf = new SemaConstFold()
+                SemaConstValue cv = cf.fold(init)
+                if cv != null {
+                    attr.setConstInit(cv)
+                } elsif cf.isOverflowed() {
+                    r.diagStr(ie.getLoc(), DiagID.err_sema_static_init_overflow, node.getName())
+                } else {
+                    node.setLazyInit(true)
+                }
+                delete cf
+            }
+        }
+    }
+
     // method — visit(ASTMethod): build the method shell + signature (params +
     // synthetic 'out' for a declared return type), register `this` and the method
     // symbol, and queue the body for Phase C. A method with no body is abstract.
+    // checkDestructor — `delete()` (fly-lang/fly#322): only in a class, with no parameters, no return type and no modifier, one per class.
+    public static void checkDestructor(const Resolver r, const SemaClassType cls, const ASTMethod node) {
+        string written = "delete()"
+        SourceLocation loc = node.getNameLoc()
+        string why = ""
+        if cls.getClassKind() != SemaClassKind.CLASS {
+            why = "only a class has a destructor, not a struct or an interface"
+        } elsif node.getParams().size() > 0 {
+            why = "a destructor takes no parameters"
+        } elsif node.getReturnType() != null {
+            why = "a destructor has no return type"
+        } elsif node.getModifiers() != null && node.getModifiers().size() > 0 {
+            why = "a destructor takes no modifier: every 'delete' runs it"
+        } elsif cls.getDestructor() != null {
+            why = "a class has at most one destructor"
+        }
+        if str.isEmpty(why) == false {
+            r.diagStr2(loc, DiagID.err_sema_destructor, written, why)
+        }
+    }
+
     public static void method(const Resolver r, const ASTMethod node) {
         SemaClassType cls = r.getCurrentClass()
         r.enterScope()
         SymbolTable mscope = r.getCurrentScope()
         SemaClassMethod meth = SemaBuilder.CreateClassMethod(cls, node, mscope)
+        ResolverClass.checkMemberPlacement(r, cls, node.getModifiers())
         ASTBlockStmt body = node.getBody()
         // No body means ABSTRACT in ordinary source — but inside a preloaded
         // header it means DECLARED ELSEWHERE: the definition lives in the
@@ -536,15 +988,30 @@ public class ResolverClass {
         // carrying an explicit `abstract` modifier: nothing defines it anywhere,
         // least of all the archive. CreateClassMethod does NOT read that
         // modifier (only visibility/static/final), so the flag has to be taken
-        // from the AST right here — the reference makes the same exclusion, in
-        // ParserClass::ParseMethod, when it decides whether to synthesize the
-        // empty body that keeps a header method concrete.
+        // from the AST right here.
         // The CLASS is what remembers where it came from. Methods resolve in
         // PHASE B (resolveClassType, driven from Resolver.Resolve over the
         // registry), long after the module walk ended and reset the resolver's
         // currentModuleIsHeader to false — so asking the resolver here always
         // answered "not a header" and every declared method turned abstract.
         // declareClass captured the flag in phase A, while it was still true.
+        // A body where none may be, none where one must be (fly-lang/fly#340):
+        // an interface method and an `abstract` one have none, and only an
+        // abstract class (or an interface) declares a method without one.
+        SemaBuilderModifiers bmods = SemaBuilderModifiers.Build(node.getModifiers())
+        if meth.isDestructor() == false {
+            if body != null && cls.getClassKind() == SemaClassKind.INTERFACE {
+                r.diagStr2(node.getNameLoc(), DiagID.err_sema_declaration, node.getName(),
+                    "a method of an interface has no body: an interface declares only signatures")
+            } elsif body != null && bmods.isAbstract() {
+                r.diagStr2(node.getNameLoc(), DiagID.err_sema_declaration, node.getName(),
+                    "an abstract method has no body")
+            } elsif body == null && ResolverClass.needsBody(cls) {
+                string fix = str.concat(str.concat("declare '", cls.getName()), "' abstract or give the method a body")
+                r.diagStr2(node.getNameLoc(), DiagID.err_sema_declaration, node.getName(),
+                    str.concat("a method without a body is abstract, and only an abstract class declares one: ", fix))
+            }
+        }
         if body == null {
             bool external = cls.isFromHeader()
             if cls.getClassKind() == SemaClassKind.INTERFACE {
@@ -559,6 +1026,10 @@ public class ResolverClass {
             } else {
                 meth.setAbstract(true)
             }
+        }
+        // a destructor's shape (fly-lang/fly#322), before addMethod records it
+        if meth.isDestructor() {
+            ResolverClass.checkDestructor(r, cls, node)
         }
         cls.addMethod(meth)
 
@@ -590,7 +1061,10 @@ public class ResolverClass {
 
         ASTType rt = node.getReturnType()
         if rt != null {
+            // the one place a `void` is written (fly-lang/fly#50)
+            r.setVoidReturn(rt)
             rt.accept(r)
+            r.setVoidReturn(null)
             SemaType rtt = r.getCurrentType()
             meth.setReturnType(rtt)
             bool isVoidRet = false
@@ -641,6 +1115,45 @@ public class ResolverClass {
                     r.diagStr2(node.getLoc(), DiagID.err_sema_final_method_overridden, mn, fo)
                 }
             }
+            // A `private` method has no slot of the method table and is called
+            // directly, so it cannot stand for a method the class inherits: the
+            // call through the base (or the interface) would run the inherited
+            // one, the call through the class this one (fly-lang/fly#294).
+            if meth.getVisibility() == SemaVisibilityKind.PRIVATE {
+                SemaClassMethod inh = ResolverClass.inheritedMethod(cls, mn, meth.getParamTypes())
+                if inh != null {
+                    string owner = "?"
+                    SemaClassType oc = inh.getClass()
+                    if oc != null {
+                        owner = oc.getName()
+                    }
+                    r.diagStr2(node.getLoc(), DiagID.err_sema_private_override, mn, owner)
+                }
+            } elsif meth.isStatic() == false {
+                SemaClassMethod base = ResolverClass.inheritedMethod(cls, mn, meth.getParamTypes())
+                if base != null {
+                    ResolverClass.checkOverrideConst(r, meth, base)
+                    ResolverClass.checkOverrideReturn(r, meth, base, node)
+                }
+            }
+        }
+
+        // one method per name and parameter types in a class (fly-lang/fly#340):
+        // a second one used to be dropped from the scope, or win the call
+        if meth.isDestructor() == false {
+            SemaClassMethod twin = ResolverClass.ownTwin(cls, meth)
+            if twin != null {
+                string what = "method '"
+                if meth.isConstructor() {
+                    what = "constructor '"
+                }
+                r.diagStr2(node.getNameLoc(), DiagID.err_sema_duplicate_member,
+                    str.concat(str.concat(what, mn), "' with the same parameter types"), cn)
+                ASTFunction tfa = twin.getAST()
+                if tfa != null {
+                    r.diagStr(tfa.getNameLoc(), DiagID.note_sema_previous_definition, mn)
+                }
+            }
         }
 
         // `this` for non-static methods, added to the method scope so the body
@@ -656,7 +1169,7 @@ public class ResolverClass {
 
         // Queue the body for Phase C — except for a generic TEMPLATE's methods (a
         // template with no GenericTemplate back-pointer): only its specializations
-        // produce resolvable bodies (T → concrete), like the C++ IsGenericTemplate guard.
+        // produce resolvable bodies (T → concrete).
         if meth.isAbstract() == false {
             bool isTemplate = false
             if cls.isGeneric() {
@@ -704,6 +1217,7 @@ public class ResolverClass {
         SemaModule mod = r.getCurrentModule()
         SymbolTable enScope = r.getCurrentScope()
         SemaEnumType en = SemaBuilder.CreateEnum(mod, enScope, node)
+        checkProtectedPlacement(r, node.getModifiers(), "an enum")
         r.setCurrentEnum(en)
 
         List<ASTNode> nodes = node.getNodes()
@@ -717,8 +1231,7 @@ public class ResolverClass {
         r.exitScope()
         Symbol sym = new Symbol(node.getName(), SymbolKind.ENUM, en)
         sym.setTypeRef(en)
-        r.addSymbol(sym)
-        r.registerInNamespace(sym)        // publish for same-namespace sibling files
+        r.declareType(sym, node.getLoc(), en.getVisibility() == SemaVisibilityKind.PRIVATE)
         r.setCurrentEnum(null)
     }
 

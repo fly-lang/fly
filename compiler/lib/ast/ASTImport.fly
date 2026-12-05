@@ -21,6 +21,16 @@ public class ASTImport : ASTNode {
         this.wildcard = wildcard
     }
 
+    // free — the lists the parser handed over are this node's (fly-lang/fly#238)
+    public void free() {
+        if this.names != null {
+            delete this.names
+        }
+        if this.alias != null {
+            delete this.alias
+        }
+    }
+
     public List<ASTName> getNames() {
         return this.names
     }

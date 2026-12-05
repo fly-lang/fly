@@ -1,0 +1,61 @@
+// Struct values with strings and arrays (fly-lang/fly#330): elements of a List
+// and a Map (copied in, handed out, replaced, removed, released with the
+// container), a brace literal bound to a local, the result of a method, a
+// multiple assignment, and a struct with sized array fields.
+import fly.data.List
+import fly.data.Map
+
+struct Tag {
+    string name
+    int[] codes
+}
+
+struct Sized {
+    int[2] a
+    string[2] names
+}
+
+class Holder {
+    Tag tag
+
+    public Tag get() {
+        return this.tag
+    }
+}
+
+Tag, Tag swap(const Tag a, const Tag b) {
+    return b, a
+}
+
+int use(const int i) {
+    List<Tag> l = new List<Tag>()
+    Map<int, Tag> m = new Map<int, Tag>()
+    Tag s = {name = "a string of some length", codes = {1, 2, 3}}
+    l.add(s)
+    l.add(s)
+    m.put(i, s)
+    m.put(i, s)
+    Tag g = l.get(1)
+    Tag h = m.get(i)
+    l.set(0, h)
+    l.remove(1)
+    delete m
+    delete l
+    Holder o = new Holder()
+    o.tag = g
+    Tag r = o.get()
+    delete o
+    g, r = swap(g, r)
+    Sized z
+    z.names[1] = r.name
+    return g.codes[0] + z.a[0]
+}
+
+void main() {
+    int i = 0
+    long n = 0
+    while i < 1000000 {
+        n = n + use(i)
+        i = i + 1
+    }
+}

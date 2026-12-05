@@ -1,0 +1,6 @@
+void main() {
+    while true {
+        break
+        int x = 1
+    }
+}

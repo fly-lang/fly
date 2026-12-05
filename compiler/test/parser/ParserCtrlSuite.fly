@@ -11,6 +11,7 @@ suite ParserCtrlSuite {
             Parser p = new Parser("void f() { if x > 0 { a = 1 } elsif x < 0 { a = 2 } else { a = 3 } }")
             ASTModule m = p.parseModule("t")
             assert.assertTrue(p.isSuccess(), 1)
+            delete p
         }
     }
     void whileTest() {
@@ -18,6 +19,7 @@ suite ParserCtrlSuite {
             Parser p = new Parser("void f() { while c { if d { break } continue } }")
             ASTModule m = p.parseModule("t")
             assert.assertTrue(p.isSuccess(), 2)
+            delete p
         }
     }
 }

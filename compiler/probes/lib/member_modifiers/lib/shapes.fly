@@ -1,0 +1,70 @@
+namespace probe.shapes
+
+// The library side of the probe (see compiler/test/probes/LibProbeSuite.fly): a public class
+// whose members carry every modifier. The program sees the header alone, and
+// must be given - and refused - exactly what the source gives and refuses
+// (fly-lang/fly#292: the header wrote a member without its modifiers).
+public class Box {
+
+    private int secret
+    protected int mid
+    public int open
+    private static int made
+    protected static int shared
+    public static int total
+    public const int seal
+
+    public Box(const int v) {
+        this.secret = v
+        this.mid = v + 1
+        this.open = v + 2
+        this.seal = v + 3
+        Box.made = Box.made + 1
+        Box.total = Box.total + v
+    }
+
+    protected Box() {
+        this.secret = 1
+        this.mid = 2
+        this.open = 3
+        this.seal = 4
+    }
+
+    protected int half() {
+        return this.secret / 2
+    }
+
+    protected static int twice(const int n) {
+        Box.shared = Box.shared + 1
+        return n * 2
+    }
+
+    public static int count() {
+        return Box.made
+    }
+
+    public final int sealed() {
+        return this.seal
+    }
+
+    public int get() {
+        return this.secret
+    }
+}
+
+public abstract class Shape {
+
+    public Shape() {
+    }
+
+    public abstract int sides()
+}
+
+public final class Leaf {
+
+    public int n
+
+    public Leaf() {
+        this.n = 7
+    }
+}

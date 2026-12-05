@@ -1,0 +1,20 @@
+// A switch over an enum takes the constants of that enum, not numbers.
+enum Color {
+    RED,
+    GREEN
+}
+
+int pick(const Color c) {
+    int r = 0
+    switch c {
+        case 1:
+            r = 1
+        default:
+            r = 9
+    }
+    return r
+}
+
+void main() {
+    int r = pick(Color.GREEN)
+}

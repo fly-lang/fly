@@ -1,0 +1,23 @@
+// The files with no `namespace` are one namespace, the default one
+// (fly-lang/fly#278): a/p.fly and b/p.fly, two files with one base name, are
+// found like the files of any namespace and seen without an `import`, and
+// what they declare is this file's too. Each such file used to be a namespace
+// of its own, never read unless it was the entry, and the two p.fly, both
+// declaring `int one()`, emitted one symbol twice (see
+// reject/default_ns_dup_func). A `private` function stays in its file: this
+// file's helper() and the one of a/p.fly are two functions.
+
+private int helper() {
+    return 100
+}
+
+void main() {
+    Box b = new Box()
+    if one() != 1 || two() != 2 || b.v != 7 {
+        fail 1
+    }
+    if ten() != 10 || helper() != 100 {
+        fail 2
+    }
+    delete b
+}

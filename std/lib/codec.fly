@@ -226,6 +226,18 @@ private string b64Decode(const string s, int errOut) {
         }
         i = i + 1
     }
+    // Padding, when present, completes the last group of 4 and nothing more:
+    // one '=' after 3 characters, two after 2 (fly-lang/fly#344: "Zg=",
+    // "Zg====", "====" and "=" used to decode).
+    int pads = n - end
+    if pads > 0 {
+        bool padOk = n % 4 == 0 && pads <= 2 && rem != 1
+        if padOk == false {
+            fly.runtime.mem_free(buf, (ulong)cap)
+            errOut = 3
+            return res
+        }
+    }
     if rem == 1 {
         fly.runtime.mem_free(buf, (ulong)cap)
         errOut = 2
@@ -255,7 +267,8 @@ public string base64Encode(const string s) {
 
 // base64Decode — RFC 4648 section 4, accepting either alphabet and optional
 // padding. errOut: 0 ok, 1 bad character (whitespace included), 2 impossible
-// length, 3 non-zero leftover bits.
+// length, 3 bad padding ('=' that does not complete the last group of 4) or
+// non-zero leftover bits.
 public string base64Decode(const string s, int errOut) {
     return b64Decode(s, errOut)
 }

@@ -6,7 +6,7 @@ import fly.compiler.sema.SemaStmt
 import fly.compiler.sema.SemaBlockStmt
 import fly.compiler.ast.ASTTestStmt
 
-// SemaTestStmt — a resolved inline test { } block. 1:1.
+// SemaTestStmt — a resolved inline test { } block: its body.
 public class SemaTestStmt : SemaStmt {
 
     SemaBlockStmt body

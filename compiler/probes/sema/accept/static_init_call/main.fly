@@ -1,0 +1,25 @@
+// A static field's initializer may be any expression (fly-lang/fly#256): a call
+// to a function, or to a method of its own class declared after the field, by
+// its bare name. It runs on the first use of such a field of the class.
+int compute() {
+    return 3
+}
+
+class K {
+    public static int n = compute()
+    public static int m = twice(n)
+
+    public static int twice(const int v) {
+        return v * 2
+    }
+}
+
+void main() {
+    if K.m != 6 {
+        fail 1, "first value"
+    }
+    K.n = 9
+    if K.n != 9 {
+        fail 2, "second value"
+    }
+}

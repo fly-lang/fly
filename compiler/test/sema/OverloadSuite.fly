@@ -47,6 +47,9 @@ suite OverloadSuite {
             SemaLocalVar o1 = locals.get(1)
             SemaType t1 = o1.getType()
             assert.assertTrue(t1.isBool(), 5)      // f(true) → bool f
+            delete ctx
+            delete modules
+            delete p
         }
     }
 
@@ -72,6 +75,9 @@ suite OverloadSuite {
             // synthesizes one out-var. Zero would mean promotion failed.
             List<SemaLocalVar> locals = useG.getLocalVars()
             assert.assertEqI((int)locals.size(), 1, 12)
+            delete ctx
+            delete modules
+            delete p
         }
     }
 }

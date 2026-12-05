@@ -2,21 +2,21 @@ namespace fly.runtime
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Fly runtime — Windows (x64) backend, over Win32 (kernel32) + UCRT (Rust-style
-// FFI). Ported from fly/runtime/platform/Windows/*.c. On x64 __stdcall == the
-// default convention, so the symbols link undecorated.
+// FFI). On x64 __stdcall == the default convention, so the symbols link
+// undecorated.
 //
-// NOTE: written and compile-checked on Linux; NOT linked or run on Windows (no
-// SDK/toolchain here). Two families cannot be ported faithfully because Fly has
-// no working global/static storage (static class fields miscompile):
-//   • Directory enumeration (fs_getdents) — the C runtime maps virtual dir-fds to
-//     FindFirstFile state via a `static DirCtx s_dirs[16]` table. Without static
-//     state there is no int-fd → 64-bit-handle mapping, so directory LISTING is
-//     UNSUPPORTED here (fs_getdents returns -1; fs_open on a directory returns -1
-//     via _open). Regular-file I/O and stat are unaffected.
-//   • env_args — the C uses g_argc/g_argv (set by env_init). Here they are
-//     recovered statelessly from GetCommandLineA() with a simple quote-aware split.
+// This backend keeps no static state for directories or arguments:
+//   • Directory enumeration — there is no int-fd → 64-bit FindFirstFile HANDLE
+//     table, so the fd protocol is UNSUPPORTED here (fs_getdents returns -1;
+//     fs_open on a directory returns -1 via _wopen). A directory is listed with
+//     dir_open/dir_read/dir_close, whose state lives in a malloc'd context.
+//     Regular-file I/O and stat are unaffected.
+//   • env_args — recovered statelessly from GetCommandLineW(), split with the
+//     Microsoft rules; env_init stores nothing.
+//   • Text crosses the system in UTF-16 (the W calls) and Fly in UTF-8: every
+//     string is converted with CP_UTF8 (65001), never the ANSI code page.
 // Windows specifics vs POSIX: _open flag values differ (translated); stat via
-// GetFileAttributesExA (fabricated POSIX mode); time via FILETIME/QPC; futex via
+// GetFileAttributesExW (fabricated POSIX mode); time via FILETIME/QPC; futex via
 // WaitOnAddress/WakeByAddress; threads via CreateThread. Linked -lkernel32
 // -lsynchronization (+ UCRT).
 // ─────────────────────────────────────────────────────────────────────────────
@@ -25,8 +25,8 @@ namespace fly.runtime
 public void malloc(const ulong size, pointer out) {}
 public void free(const pointer ptr) {}
 public void realloc(const pointer ptr, const ulong size, pointer out) {}
-// UCRT low-level file I/O
-public void _open(const pointer path, const int oflag, const int pmode, int out) {}
+// UCRT low-level file I/O (the path is UTF-16: see winWidePath)
+public void _wopen(const pointer path, const int oflag, const int pmode, int out) {}
 public void _close(const int fd, int out) {}
 public void _read(const int fd, const pointer buf, const int count, int out) {}
 public void _write(const int fd, const pointer buf, const int count, int out) {}
@@ -38,10 +38,19 @@ public void WriteFile(const pointer h, const pointer buf, const int n, const poi
         int out) {}
 // process / thread
 public void ExitProcess(const int code) {}
+public void exit(const int code) {}             // proc_exit: runs the atexit handlers (the object heap teardown)
+// crash report (crash_init)
+public void SetUnhandledExceptionFilter(const pointer filter, pointer out) {}
+public void SetThreadStackGuarantee(const pointer size, int out) {}
+// object heap (ObjHeap.fly)
+public void VirtualAlloc(const pointer addr, const ulong size, const int type, const int protect, pointer out) {}
+public void VirtualFree(const pointer addr, const ulong size, const int type, int out) {}
 public void CreateThread(const pointer attrs, const ulong stack, const pointer start, const pointer param,
         const int flags, const pointer threadId, pointer out) {}
 public void CloseHandle(const pointer h, int out) {}
-public void CreateProcessA(const pointer app, const pointer cmd, const pointer pa, const pointer ta, const int inherit,
+public void GetModuleHandleA(const pointer name, pointer out) {}
+public void GetProcAddress(const pointer module, const pointer name, pointer out) {}
+public void CreateProcessW(const pointer app, const pointer cmd, const pointer pa, const pointer ta, const int inherit,
         const int flags, const pointer env, const pointer cwd, const pointer si, const pointer pi, int out) {}
 public void GetLastError(int out) {}
 public void WaitForSingleObject(const pointer h, const int ms, int out) {}
@@ -69,8 +78,11 @@ public void setsockopt(const long s, const int level, const int opt, const point
 public void getsockopt(const long s, const int level, const int opt, const pointer val, const pointer len, int out) {}
 public void getsockname(const long s, const pointer addr, const pointer len, int out) {}
 public void getpeername(const long s, const pointer addr, const pointer len, int out) {}
-public void gethostbyname(const pointer name, pointer out) {}
-public void gethostbyaddr(const pointer addr, const int len, const int type, pointer out) {}
+public void getaddrinfo(const pointer node, const pointer service, const pointer hints, const pointer res,
+        int out) {}
+public void freeaddrinfo(const pointer res) {}
+public void getnameinfo(const pointer sa, const int salen, const pointer host, const int hostlen,
+        const pointer serv, const int servlen, const int flags, int out) {}
 public void closesocket(const long s, int out) {}
 public void ioctlsocket(const long s, const int cmd, const pointer argp, int out) {}
 public void WSAPoll(const pointer fds, const int nfds, const int timeout, int out) {}
@@ -98,40 +110,49 @@ public void __atomic_store_4(const pointer ptr, const int val, const int memorde
 public void __atomic_compare_exchange_4(const pointer ptr, const pointer expected, const int desired, const int wk,
         const int success, const int failure, bool out) {}
 public void __atomic_fetch_add_4(const pointer ptr, const int val, const int memorder, int out) {}
-// filesystem (Win32)
-public void GetFileAttributesExA(const pointer path, const int level, const pointer info, int out) {}
-public void FindFirstFileA(const pointer path, const pointer data, pointer out) {}
-public void FindNextFileA(const pointer h, const pointer data, int out) {}
+// filesystem (Win32) — the wide calls: a path goes through winWidePath, which
+// lifts the 260-character limit of the ANSI ones (fly-lang/fly#284)
+public void MultiByteToWideChar(const int codePage, const int flags, const pointer src, const int srcLen,
+        const pointer dst, const int dstLen, int out) {}
+public void WideCharToMultiByte(const int codePage, const int flags, const pointer src, const int srcLen,
+        const pointer dst, const int dstLen, const pointer defChar, const pointer usedDef, int out) {}
+public void GetFullPathNameW(const pointer path, const int n, const pointer buf, const pointer filePart, int out) {}
+public void GetFileAttributesExW(const pointer path, const int level, const pointer info, int out) {}
+public void FindFirstFileW(const pointer path, const pointer data, pointer out) {}
+public void FindNextFileW(const pointer h, const pointer data, int out) {}
 public void FindClose(const pointer h, int out) {}
-public void CreateDirectoryA(const pointer path, const pointer sa, int out) {}
-public void RemoveDirectoryA(const pointer path, int out) {}
-public void DeleteFileA(const pointer path, int out) {}
-public void MoveFileExA(const pointer src, const pointer dst, const int flags, int out) {}
-public void CreateSymbolicLinkA(const pointer link, const pointer target, const int flags, int out) {}
-public void CreateFileA(const pointer path, const int access, const int share, const pointer sa, const int disp,
+public void CreateDirectoryW(const pointer path, const pointer sa, int out) {}
+public void RemoveDirectoryW(const pointer path, int out) {}
+public void DeleteFileW(const pointer path, int out) {}
+public void MoveFileExW(const pointer src, const pointer dst, const int flags, int out) {}
+public void CreateSymbolicLinkW(const pointer link, const pointer target, const int flags, int out) {}
+public void CreateFileW(const pointer path, const int access, const int share, const pointer sa, const int disp,
         const int attrs, const pointer templ, pointer out) {}
 public void SetFilePointerEx(const pointer h, const long dist, const pointer newp, const int method, int out) {}
 public void SetEndOfFile(const pointer h, int out) {}
-public void SetFileAttributesA(const pointer path, const int attrs, int out) {}
+public void SetFileAttributesW(const pointer path, const int attrs, int out) {}
 // time
 public void GetSystemTimeAsFileTime(const pointer ft) {}
 public void QueryPerformanceCounter(const pointer cnt, int out) {}
 public void QueryPerformanceFrequency(const pointer freq, int out) {}
 public void Sleep(const int ms) {}
-// environment
-public void GetCurrentDirectoryA(const int n, const pointer buf, int out) {}
-public void SetCurrentDirectoryA(const pointer path, int out) {}
-public void GetEnvironmentVariableA(const pointer name, const pointer buf, const int n, int out) {}
-public void SetEnvironmentVariableA(const pointer name, const pointer val, int out) {}
-public void GetEnvironmentStringsA(pointer out) {}
-public void FreeEnvironmentStringsA(const pointer block, int out) {}
-public void GetComputerNameA(const pointer buf, const pointer size, int out) {}
+// environment — the wide calls: Fly's strings are UTF-8, the ANSI ones would read
+// and write them in the machine's code page (fly-lang/fly#345)
+public void GetCurrentDirectoryW(const int n, const pointer buf, int out) {}
+public void SetCurrentDirectoryW(const pointer path, int out) {}
+public void GetEnvironmentVariableW(const pointer name, const pointer buf, const int n, int out) {}
+public void SetEnvironmentVariableW(const pointer name, const pointer val, int out) {}
+public void GetEnvironmentStringsW(pointer out) {}
+public void FreeEnvironmentStringsW(const pointer block, int out) {}
+public void GetComputerNameW(const pointer buf, const pointer size, int out) {}
 public void GetVersion(int out) {}
 // ntdll (-lntdll): the compat-shim-free version query — GetVersion lies (6.2/9200)
 // on modern Windows without a manifest. Takes RTL_OSVERSIONINFOW*, returns NTSTATUS.
 public void RtlGetVersion(const pointer info, int out) {}
-public void GetModuleFileNameA(const pointer mod, const pointer buf, const int n, int out) {}
-public void GetCommandLineA(pointer out) {}
+// advapi32 (-ladvapi32): RtlGenRandom, exported under this name; returns a BOOLEAN.
+public void SystemFunction036(const pointer buf, const uint len, byte out) {}
+public void GetModuleFileNameW(const pointer mod, const pointer buf, const int n, int out) {}
+public void GetCommandLineW(pointer out) {}
 public void strlen(const pointer s, ulong out) {}
 // math (libm) — declaration-only externs
 // text <-> double (libc): strtod parses, _gcvt formats with N significant digits.
@@ -152,6 +173,32 @@ public void hypot(const double x, const double y, double out) {}
 public void asinh(const double x, double out) {}
 public void acosh(const double x, double out) {}
 public void atanh(const double x, double out) {}
+
+// ── Object heap: virtual memory (ObjHeap.fly) ─────────────────────────────────
+
+public void vm_reserve(const ulong size, pointer out) {
+    fly.runtime.VirtualAlloc(0, size, 8192, 1, out)                // MEM_RESERVE, PAGE_NOACCESS
+}
+
+public void vm_commit(const pointer p, const ulong size, int out) {
+    pointer q = 0
+    fly.runtime.VirtualAlloc(p, size, 4096, 4, q)                  // MEM_COMMIT, PAGE_READWRITE
+    if q == 0 {
+        out = 0
+    } else {
+        out = 1
+    }
+}
+
+public void vm_decommit(const pointer p, const ulong size) {
+    int ok = 0
+    fly.runtime.VirtualFree(p, size, 16384, ok)                    // MEM_DECOMMIT
+}
+
+public void vm_release(const pointer p, const ulong size) {
+    int ok = 0
+    fly.runtime.VirtualFree(p, 0, 32768, ok)                       // MEM_RELEASE: the whole reservation
+}
 
 // ── Memory ────────────────────────────────────────────────────────────────────
 public void mem_alloc(const ulong size, pointer out) {
@@ -207,6 +254,13 @@ public void io_write(const int fd, const pointer buf, const ulong count, long ou
 
 // ── Process ───────────────────────────────────────────────────────────────────
 public void proc_exit(const int code) {
+    fly.runtime.exit(code)
+}
+
+// proc_abort — end the process now, WITHOUT the atexit handlers: a run-time trap
+// (null reference, overflow, double delete…) stops a program whose state is
+// broken, so the object heap's end-of-main teardown must not run its releases.
+public void proc_abort(const int code) {
     fly.runtime.ExitProcess(code)
 }
 
@@ -237,12 +291,209 @@ private void winOpenFlags(const int flags, int out) {
     }
     out = wf
 }
-// fs_open — regular files only (via _open). Directories: not supported here (no
-// static dir-fd table), so _open returns -1 for them → directory listing fails.
+// ── Paths ─────────────────────────────────────────────────────────────────────
+// Every path reaches Win32 through the wide (UTF-16) calls. The ANSI ones stop at
+// MAX_PATH (260 characters, 248 for a directory): past it they fail, and a file
+// that is there looked absent (fly-lang/fly#284). A path is converted in the
+// ANSI code page — what the ANSI calls did themselves, so the bytes of a name
+// mean what they meant — and one that is long once made absolute takes the
+// `\\?\` prefix (`\\?\UNC\` for `\\server\share`), which lifts the limit to
+// 32767 characters whatever the machine's settings. A shorter path goes as it is
+// given. Still bound by MAX_PATH, by the system: the current directory
+// (env_chdir) and the executable a process is started from.
+
+// winWide — `s` (NUL-terminated, UTF-8) as a fresh UTF-16 buffer the caller
+// frees; 0 when it cannot be converted.
+private void winWide(const pointer s, pointer out) {
+    int n = 0
+    fly.runtime.MultiByteToWideChar(65001, 0, s, 0 - 1, 0, 0, n)   // CP_UTF8; units, NUL included
+    if n <= 0 {
+        out = 0
+        return
+    }
+    pointer w = 0
+    fly.runtime.malloc((ulong)(n * 2), w)
+    int m = 0
+    fly.runtime.MultiByteToWideChar(65001, 0, s, 0 - 1, w, n, m)
+    out = w
+}
+
+// winNarrow — `w` (NUL-terminated, UTF-16) as a fresh UTF-8 buffer, NUL-terminated,
+// the caller frees; 0 when it cannot be converted.
+private void winNarrow(const pointer w, pointer out) {
+    int n = 0
+    fly.runtime.WideCharToMultiByte(65001, 0, w, 0 - 1, 0, 0, 0, 0, n) // bytes, NUL included
+    if n <= 0 {
+        out = 0
+        return
+    }
+    pointer s = 0
+    fly.runtime.malloc((ulong)n, s)
+    int m = 0
+    fly.runtime.WideCharToMultiByte(65001, 0, w, 0 - 1, s, n, 0, 0, m)
+    out = s
+}
+
+// winNarrowInto — `w` (NUL-terminated, UTF-16) in UTF-8 into `buf` of `cap` bytes,
+// NUL-terminated: the length in bytes, -1 when it does not fit or cannot be
+// converted. The contract of env_get, env_getcwd and env_exe_path.
+private void winNarrowInto(const pointer w, const pointer buf, const ulong cap, int out) {
+    int n = 0
+    fly.runtime.WideCharToMultiByte(65001, 0, w, 0 - 1, 0, 0, 0, 0, n) // bytes, NUL included
+    if n <= 0 || (ulong)n > cap {
+        out = 0 - 1
+        return
+    }
+    int m = 0
+    fly.runtime.WideCharToMultiByte(65001, 0, w, 0 - 1, buf, n, 0, 0, m)
+    out = n - 1
+}
+
+// winWidePath — the path `path` for a wide call: a fresh UTF-16 buffer the caller
+// frees, 0 when the path cannot be converted. GetFullPathNameW makes a long one
+// absolute (cwd, `.` and `..` resolved, `/` turned into `\`), which the prefix
+// requires: after `\\?\` the system takes the path literally.
+private void winWidePath(const pointer path, pointer out) {
+    pointer w = 0
+    winWide(path, w)
+    if w == 0 {
+        out = 0
+        return
+    }
+    int need = 0
+    fly.runtime.GetFullPathNameW(w, 0, 0, 0, need)                 // units, NUL included
+    if need < 249 {
+        out = w
+        return
+    }
+    pointer full = 0
+    fly.runtime.malloc((ulong)(need * 2), full)
+    int got = 0
+    fly.runtime.GetFullPathNameW(w, need, full, 0, got)            // units, NUL excluded
+    fly.runtime.free(w)
+    if got <= 0 || got >= need {
+        fly.runtime.free(full)
+        out = 0
+        return
+    }
+    byte b0 = 0
+    byte b1 = 0
+    byte b2 = 0
+    byte b3 = 0
+    fly.llvm.ptrByteAt(full, 0, b0)
+    fly.llvm.ptrByteAt(full, 2, b1)
+    fly.llvm.ptrByteAt(full, 4, b2)
+    fly.llvm.ptrByteAt(full, 6, b3)
+    int pre = 4                                                    // `\\?\`
+    int skip = 0
+    if b0 == 92 && b1 == 92 {
+        if b3 == 92 {
+            if b2 == 63 || b2 == 46 { // already `\\?\` or `\\.\`
+                out = full
+                return
+            }
+        }
+        // `\\?\UNC`, then the `\server\share` of `\\server\share`
+        pre = 7
+        skip = 1
+    }
+    pointer r = 0
+    fly.runtime.malloc((ulong)((pre + got + 1) * 2), r)
+    pointer dst = r + pre * 2
+    pointer src = full + skip * 2
+    ulong bytes = (ulong)((got - skip + 1) * 2)
+    fly.llvm.memcpy(dst, src, bytes)
+    fly.llvm.ptrPokeByte(r, 0, 92)
+    fly.llvm.ptrPokeByte(r, 1, 0)
+    fly.llvm.ptrPokeByte(r, 2, 92)
+    fly.llvm.ptrPokeByte(r, 3, 0)
+    fly.llvm.ptrPokeByte(r, 4, 63)
+    fly.llvm.ptrPokeByte(r, 5, 0)
+    fly.llvm.ptrPokeByte(r, 6, 92)
+    fly.llvm.ptrPokeByte(r, 7, 0)
+    if pre == 7 {
+        fly.llvm.ptrPokeByte(r, 8, 85)
+        fly.llvm.ptrPokeByte(r, 9, 0)
+        fly.llvm.ptrPokeByte(r, 10, 78)
+        fly.llvm.ptrPokeByte(r, 11, 0)
+        fly.llvm.ptrPokeByte(r, 12, 67)
+        fly.llvm.ptrPokeByte(r, 13, 0)
+    }
+    fly.runtime.free(full)
+    out = r
+}
+
+// winAttrs — GetFileAttributesEx of `path` into `info` (WIN32_FILE_ATTRIBUTE_DATA,
+// 36 bytes): 1 when it is there, 0 otherwise.
+private void winAttrs(const pointer path, const pointer info, int out) {
+    pointer w = 0
+    winWidePath(path, w)
+    if w == 0 {
+        out = 0
+        return
+    }
+    int ok = 0
+    fly.runtime.GetFileAttributesExW(w, 0, info, ok)
+    fly.runtime.free(w)
+    out = ok
+}
+
+// winFind — the entry `path` names, as FindFirstFile reports it (it does not
+// follow a symbolic link), into `ffd` (WIN32_FIND_DATAW, 592 bytes): 1 when it is
+// there, 0 otherwise.
+private void winFind(const pointer path, const pointer ffd, int out) {
+    pointer w = 0
+    winWidePath(path, w)
+    if w == 0 {
+        out = 0
+        return
+    }
+    pointer h = 0
+    fly.runtime.FindFirstFileW(w, ffd, h)
+    fly.runtime.free(w)
+    pointer inv = 0
+    inv = inv - 1
+    if h == inv {
+        out = 0
+        return
+    }
+    int rc = 0
+    fly.runtime.FindClose(h, rc)
+    out = 1
+}
+
+// winCreateFile — CreateFileW on `path`; INVALID_HANDLE_VALUE (-1) on failure.
+private void winCreateFile(const pointer path, const int access, const pointer sa, const int disp, pointer out) {
+    pointer inv = 0
+    inv = inv - 1
+    pointer w = 0
+    winWidePath(path, w)
+    if w == 0 {
+        out = inv
+        return
+    }
+    pointer h = 0
+    fly.runtime.CreateFileW(w, access, 0, sa, disp, 128, 0, h)     // no sharing, FILE_ATTRIBUTE_NORMAL
+    fly.runtime.free(w)
+    out = h
+}
+
+// fs_open — regular files only (via _wopen). Directories: not supported here (no
+// static dir-fd table), so _wopen returns -1 for them; a directory is listed with
+// dir_open.
 public void fs_open(const pointer path, const int flags, const int mode, int out) {
     int wf = 0
     winOpenFlags(flags, wf)
-    fly.runtime._open(path, wf, mode, out)
+    pointer w = 0
+    winWidePath(path, w)
+    if w == 0 {
+        out = 0 - 1
+        return
+    }
+    int fd = 0
+    fly.runtime._wopen(w, wf, mode, fd)
+    fly.runtime.free(w)
+    out = fd
 }
 public void fs_close(const int fd) {
     int r = 0
@@ -283,7 +534,7 @@ public void io_set_binary(const int fd, int out) {
         out = 0
     }
 }
-// stat via GetFileAttributesExA. WIN32_FILE_ATTRIBUTE_DATA: dwFileAttributes@0,
+// stat via GetFileAttributesExW. WIN32_FILE_ATTRIBUTE_DATA: dwFileAttributes@0,
 // nFileSizeHigh@28, nFileSizeLow@32. mode fabricated: dir=0040755 else 0100644.
 private void winSizeFromInfo(const pointer info, long out) {
     int hi = 0
@@ -298,7 +549,7 @@ public void fs_size(const pointer path, long out) {
     pointer info = 0
     fly.runtime.malloc(40, info)
     int ok = 0
-    fly.runtime.GetFileAttributesExA(path, 0, info, ok)
+    winAttrs(path, info, ok)
     if ok == 0 {
         out = 0 - 1
     } else {
@@ -310,7 +561,7 @@ public void fs_mode(const pointer path, int out) {
     pointer info = 0
     fly.runtime.malloc(40, info)
     int ok = 0
-    fly.runtime.GetFileAttributesExA(path, 0, info, ok)
+    winAttrs(path, info, ok)
     if ok == 0 {
         out = 0 - 1
     } else {
@@ -325,36 +576,28 @@ public void fs_mode(const pointer path, int out) {
     }
     fly.runtime.free(info)
 }
-// l* variants use FindFirstFileA (does not follow symlinks). WIN32_FIND_DATAA:
-// dwFileAttributes@0, nFileSizeHigh@28, nFileSizeLow@32; struct is 320 bytes.
+// l* variants use FindFirstFileW (does not follow symlinks). WIN32_FIND_DATAW:
+// dwFileAttributes@0, nFileSizeHigh@28, nFileSizeLow@32; struct is 592 bytes.
 public void fs_lsize(const pointer path, long out) {
     pointer ffd = 0
-    fly.runtime.malloc(320, ffd)
-    pointer h = 0
-    fly.runtime.FindFirstFileA(path, ffd, h)
-    pointer inv = 0
-    inv = inv - 1
-    if h == inv {
+    fly.runtime.malloc(592, ffd)
+    int ok = 0
+    winFind(path, ffd, ok)
+    if ok == 0 {
         out = 0 - 1
     } else {
-        int rc = 0
-        fly.runtime.FindClose(h, rc)
         winSizeFromInfo(ffd, out)
     }
     fly.runtime.free(ffd)
 }
 public void fs_lmode(const pointer path, int out) {
     pointer ffd = 0
-    fly.runtime.malloc(320, ffd)
-    pointer h = 0
-    fly.runtime.FindFirstFileA(path, ffd, h)
-    pointer inv = 0
-    inv = inv - 1
-    if h == inv {
+    fly.runtime.malloc(592, ffd)
+    int ok = 0
+    winFind(path, ffd, ok)
+    if ok == 0 {
         out = 0 - 1
     } else {
-        int rc = 0
-        fly.runtime.FindClose(h, rc)
         int attr = 0
         fly.llvm.ptrReadInt(ffd, 0, attr)
         int isrep = attr & 1024
@@ -404,7 +647,7 @@ public void fs_mtime(const pointer path, long out) {
     pointer info = 0
     fly.runtime.malloc(40, info)
     int ok = 0
-    fly.runtime.GetFileAttributesExA(path, 0, info, ok)
+    winAttrs(path, info, ok)
     if ok == 0 {
         out = 0 - 1
     } else {
@@ -414,23 +657,26 @@ public void fs_mtime(const pointer path, long out) {
 }
 public void fs_lmtime(const pointer path, long out) {
     pointer ffd = 0
-    fly.runtime.malloc(320, ffd)
-    pointer h = 0
-    fly.runtime.FindFirstFileA(path, ffd, h)
-    pointer inv = 0
-    inv = inv - 1
-    if h == inv {
+    fly.runtime.malloc(592, ffd)
+    int ok = 0
+    winFind(path, ffd, ok)
+    if ok == 0 {
         out = 0 - 1
     } else {
-        int rc = 0
-        fly.runtime.FindClose(h, rc)
         winMtimeFromInfo(ffd, out)
     }
     fly.runtime.free(ffd)
 }
 public void fs_mkdir(const pointer path, const int mode, int out) {
+    pointer w = 0
+    winWidePath(path, w)
+    if w == 0 {
+        out = 0 - 1
+        return
+    }
     int ok = 0
-    fly.runtime.CreateDirectoryA(path, 0, ok)
+    fly.runtime.CreateDirectoryW(w, 0, ok)
+    fly.runtime.free(w)
     if ok == 0 {
         out = 0 - 1
     } else {
@@ -438,8 +684,15 @@ public void fs_mkdir(const pointer path, const int mode, int out) {
     }
 }
 public void fs_rmdir(const pointer path, int out) {
+    pointer w = 0
+    winWidePath(path, w)
+    if w == 0 {
+        out = 0 - 1
+        return
+    }
     int ok = 0
-    fly.runtime.RemoveDirectoryA(path, ok)
+    fly.runtime.RemoveDirectoryW(w, ok)
+    fly.runtime.free(w)
     if ok == 0 {
         out = 0 - 1
     } else {
@@ -447,8 +700,15 @@ public void fs_rmdir(const pointer path, int out) {
     }
 }
 public void fs_unlink(const pointer path, int out) {
+    pointer w = 0
+    winWidePath(path, w)
+    if w == 0 {
+        out = 0 - 1
+        return
+    }
     int ok = 0
-    fly.runtime.DeleteFileA(path, ok)
+    fly.runtime.DeleteFileW(w, ok)
+    fly.runtime.free(w)
     if ok == 0 {
         out = 0 - 1
     } else {
@@ -456,8 +716,23 @@ public void fs_unlink(const pointer path, int out) {
     }
 }
 public void fs_rename(const pointer src, const pointer dst, int out) {
+    pointer ws = 0
+    winWidePath(src, ws)
+    if ws == 0 {
+        out = 0 - 1
+        return
+    }
+    pointer wd = 0
+    winWidePath(dst, wd)
+    if wd == 0 {
+        fly.runtime.free(ws)
+        out = 0 - 1
+        return
+    }
     int ok = 0
-    fly.runtime.MoveFileExA(src, dst, 1, ok)          // MOVEFILE_REPLACE_EXISTING
+    fly.runtime.MoveFileExW(ws, wd, 1, ok)            // MOVEFILE_REPLACE_EXISTING
+    fly.runtime.free(ws)
+    fly.runtime.free(wd)
     if ok == 0 {
         out = 0 - 1
     } else {
@@ -469,7 +744,7 @@ public void fs_fsync(const int fd, int out) {
 }
 public void fs_truncate(const pointer path, const long size, int out) {
     pointer h = 0
-    fly.runtime.CreateFileA(path, 1073741824, 0, 0, 3, 128, 0, h)   // GENERIC_WRITE, OPEN_EXISTING, NORMAL
+    winCreateFile(path, 1073741824, 0, 3, h)          // GENERIC_WRITE, OPEN_EXISTING
     pointer inv = 0
     inv = inv - 1
     if h == inv {
@@ -498,22 +773,44 @@ public void fs_chmod(const pointer path, const int mode, int out) {
     if wbit == 0 { // no write bit → READONLY
         attr = 1
     }
+    pointer w = 0
+    winWidePath(path, w)
+    if w == 0 {
+        out = 0 - 1
+        return
+    }
     int ok = 0
-    fly.runtime.SetFileAttributesA(path, attr, ok)
+    fly.runtime.SetFileAttributesW(w, attr, ok)
+    fly.runtime.free(w)
     if ok == 0 {
         out = 0 - 1
     } else {
         out = 0
     }
 }
+// The target is stored as it is written (it may be relative to the link): only
+// the link's own path is made long-path safe.
 public void fs_symlink(const pointer target, const pointer link, int out) {
-    int ok = 0
-    fly.runtime.CreateSymbolicLinkA(link, target, 2, ok)   // ALLOW_UNPRIVILEGED
-    if ok != 0 {
-        out = 0
+    pointer wl = 0
+    winWidePath(link, wl)
+    if wl == 0 {
+        out = 0 - 1
         return
     }
-    fly.runtime.CreateSymbolicLinkA(link, target, 0, ok)
+    pointer wt = 0
+    winWide(target, wt)
+    if wt == 0 {
+        fly.runtime.free(wl)
+        out = 0 - 1
+        return
+    }
+    int ok = 0
+    fly.runtime.CreateSymbolicLinkW(wl, wt, 2, ok)    // ALLOW_UNPRIVILEGED
+    if ok == 0 {
+        fly.runtime.CreateSymbolicLinkW(wl, wt, 0, ok)
+    }
+    fly.runtime.free(wl)
+    fly.runtime.free(wt)
     if ok != 0 {
         out = 0
     } else {
@@ -521,7 +818,7 @@ public void fs_symlink(const pointer target, const pointer link, int out) {
     }
 }
 public void fs_readlink(const pointer path, const pointer buf, const ulong size, int out) {
-    out = 0 - 1                                        // not implemented on Windows (matches C)
+    out = 0 - 1                                        // not implemented on Windows
 }
 // Directory enumeration is UNSUPPORTED without static dir-fd state (see header).
 public void fs_getdents(const int fd, const pointer buf, const ulong size, int out) {
@@ -533,10 +830,11 @@ public void fs_getdents(const int fd, const pointer buf, const ulong size, int o
 // FindNextFile which need a 64-bit HANDLE + iteration state. Since Fly has no
 // working static storage, the state lives in a malloc'd CONTEXT the handle points
 // at (mirrors the pointer-handle API in RuntimeLinux.fly). Context layout:
-//   @0  HANDLE h (8B, from FindFirstFileA)   @8  int hasPending (1 = @16 holds an
-//   un-emitted entry)                        @16 WIN32_FIND_DATAA (320B; the entry)
-// dir_read converts each pending WIN32_FIND_DATAA into a linux_dirent64 record the
-// std `dirRead` already parses: d_reclen@16 (u16), d_type@18, d_name@19 (NUL-term).
+//   @0  HANDLE h (8B, from FindFirstFileW)   @8  int hasPending (1 = @16 holds an
+//   un-emitted entry)                        @16 WIN32_FIND_DATAW (592B; the entry)
+// dir_read converts each pending WIN32_FIND_DATAW into a linux_dirent64 record the
+// std `dirRead` already parses: d_reclen@16 (u16), d_type@18, d_name@19 (NUL-term,
+// the UTF-16 name converted back to the ANSI code page).
 // "." / ".." are emitted like any entry — the std layer skips them.
 public void dir_open(const pointer path, pointer out) {
     ulong plen = 0
@@ -555,16 +853,23 @@ public void dir_open(const pointer path, pointer out) {
     fly.llvm.ptrPokeByte(pat, pl, 92)                  // '\'
     fly.llvm.ptrPokeByte(pat, pl + 1, 42)              // '*'
     fly.llvm.ptrPokeByte(pat, pl + 2, 0)
+    pointer wpat = 0
+    winWidePath(pat, wpat)
+    fly.runtime.free(pat)
+    if wpat == 0 {
+        out = 0
+        return
+    }
     pointer ctx = 0
-    fly.runtime.mem_alloc(340, ctx)
+    fly.runtime.mem_alloc(608, ctx)
     pointer data = ctx + 16
     pointer h = 0
-    fly.runtime.FindFirstFileA(pat, data, h)
-    fly.runtime.free(pat)
+    fly.runtime.FindFirstFileW(wpat, data, h)
+    fly.runtime.free(wpat)
     pointer inv = 0
     inv = inv - 1
     if h == inv {
-        fly.runtime.mem_free(ctx, 340)
+        fly.runtime.mem_free(ctx, 608)
         out = 0
         return
     }
@@ -583,11 +888,13 @@ public void dir_read(const pointer ctx, const pointer buf, const ulong size, int
         if hasPending == 0 {
             go = false
         } else {
-            pointer namePtr = ctx + 60                 // cFileName @ WIN32_FIND_DATAA+44
-            ulong nlen = 0
-            fly.runtime.strlen(namePtr, nlen)
-            int name_len = 0
-            fly.llvm.longToInt((long)nlen, name_len)
+            pointer namePtr = ctx + 60                 // cFileName @ WIN32_FIND_DATAW+44 (UTF-16)
+            int nbytes = 0                             // the name in UTF-8, NUL included
+            fly.runtime.WideCharToMultiByte(65001, 0, namePtr, 0 - 1, 0, 0, 0, 0, nbytes)
+            if nbytes < 1 {
+                nbytes = 1
+            }
+            int name_len = nbytes - 1
             int reclen = 19 + name_len + 1
             if written + reclen > szi {
                 go = false
@@ -607,12 +914,9 @@ public void dir_read(const pointer ctx, const pointer buf, const ulong size, int
                     dt = 4
                 }
                 fly.llvm.ptrPokeByte(rec, 18, dt)      // d_type
-                int j = 0
-                while j < name_len {
-                    byte nb = 0
-                    fly.llvm.ptrByteAt(namePtr, j, nb)
-                    fly.llvm.ptrPokeByte(rec, 19 + j, nb)
-                    j = j + 1
+                if name_len > 0 {
+                    int conv = 0
+                    fly.runtime.WideCharToMultiByte(65001, 0, namePtr, 0 - 1, rec + 19, nbytes, 0, 0, conv)
                 }
                 fly.llvm.ptrPokeByte(rec, 19 + name_len, 0)
                 written = written + reclen
@@ -621,7 +925,7 @@ public void dir_read(const pointer ctx, const pointer buf, const ulong size, int
                 pointer h = 0
                 h = hl
                 int nok = 0
-                fly.runtime.FindNextFileA(h, namePtr - 44, nok)
+                fly.runtime.FindNextFileW(h, namePtr - 44, nok)
                 if nok == 0 {
                     fly.llvm.ptrPokeInt(ctx, 8, 0)
                 } else {
@@ -639,7 +943,19 @@ public void dir_close(const pointer ctx) {
     h = hl
     int rc = 0
     fly.runtime.FindClose(h, rc)
-    fly.runtime.mem_free(ctx, 340)
+    fly.runtime.mem_free(ctx, 608)
+}
+
+// rand_fill — `len` bytes from the system's random source into buf (RtlGenRandom):
+// out 1 when they are all there, 0 otherwise.
+public void rand_fill(const pointer buf, const ulong len, int out) {
+    uint n = (uint)len
+    byte ok = 0
+    fly.runtime.SystemFunction036(buf, n, ok)
+    out = 0
+    if ok != 0 {
+        out = 1
+    }
 }
 
 // ── Time — FILETIME / QueryPerformanceCounter ────────────────────────────────
@@ -738,8 +1054,15 @@ private void copyCStr(const pointer src, const pointer dst, const ulong cap, int
     out = i
 }
 public void env_chdir(const pointer path, int out) {
+    pointer w = 0
+    winWide(path, w)
+    if w == 0 {
+        out = 0 - 1
+        return
+    }
     int ok = 0
-    fly.runtime.SetCurrentDirectoryA(path, ok)
+    fly.runtime.SetCurrentDirectoryW(w, ok)
+    fly.runtime.free(w)
     if ok == 0 {
         out = 0 - 1
     } else {
@@ -747,8 +1070,20 @@ public void env_chdir(const pointer path, int out) {
     }
 }
 public void env_set(const pointer key, const pointer val, int out) {
+    pointer wk = 0
+    winWide(key, wk)
+    pointer wv = 0
+    winWide(val, wv)
+    if wk == 0 || wv == 0 {
+        fly.runtime.free(wk)
+        fly.runtime.free(wv)
+        out = 0 - 1
+        return
+    }
     int ok = 0
-    fly.runtime.SetEnvironmentVariableA(key, val, ok)
+    fly.runtime.SetEnvironmentVariableW(wk, wv, ok)
+    fly.runtime.free(wk)
+    fly.runtime.free(wv)
     if ok == 0 {
         out = 0 - 1
     } else {
@@ -756,8 +1091,15 @@ public void env_set(const pointer key, const pointer val, int out) {
     }
 }
 public void env_delete(const pointer key, int out) {
+    pointer wk = 0
+    winWide(key, wk)
+    if wk == 0 {
+        out = 0 - 1
+        return
+    }
     int ok = 0
-    fly.runtime.SetEnvironmentVariableA(key, 0, ok)
+    fly.runtime.SetEnvironmentVariableW(wk, 0, ok)
+    fly.runtime.free(wk)
     if ok == 0 {
         out = 0 - 1
     } else {
@@ -765,49 +1107,68 @@ public void env_delete(const pointer key, int out) {
     }
 }
 public void env_getcwd(const pointer buf, const ulong cap, int out) {
-    int capi = 0
-    fly.llvm.longToInt((long)cap, capi)
-    int r = 0
-    fly.runtime.GetCurrentDirectoryA(capi, buf, r)
-    if r > 0 {
-        if r < capi {
-            out = r
-        } else {
-            out = 0 - 1
-        }
-    } else {
+    int need = 0
+    fly.runtime.GetCurrentDirectoryW(0, 0, need)                   // units, NUL included
+    if need <= 0 {
         out = 0 - 1
+        return
     }
+    pointer w = 0
+    fly.runtime.malloc((ulong)(need * 2), w)
+    int r = 0
+    fly.runtime.GetCurrentDirectoryW(need, w, r)
+    if r <= 0 || r >= need {
+        fly.runtime.free(w)
+        out = 0 - 1
+        return
+    }
+    winNarrowInto(w, buf, cap, out)
+    fly.runtime.free(w)
 }
+// env_get — the value of `key`, -1 when it is not set, empty, or does not fit.
 public void env_get(const pointer key, const pointer buf, const ulong size, int out) {
-    int szi = 0
-    fly.llvm.longToInt((long)size, szi)
-    int r = 0
-    fly.runtime.GetEnvironmentVariableA(key, buf, szi, r)
-    if r > 0 {
-        if r < szi {
-            out = r
-        } else {
-            out = 0 - 1
-        }
-    } else {
+    pointer wk = 0
+    winWide(key, wk)
+    if wk == 0 {
         out = 0 - 1
+        return
     }
+    int need = 0
+    fly.runtime.GetEnvironmentVariableW(wk, 0, 0, need)             // units, NUL included
+    if need <= 0 {
+        fly.runtime.free(wk)
+        out = 0 - 1
+        return
+    }
+    pointer w = 0
+    fly.runtime.malloc((ulong)(need * 2), w)
+    int r = 0
+    fly.runtime.GetEnvironmentVariableW(wk, w, need, r)
+    fly.runtime.free(wk)
+    if r <= 0 || r >= need {
+        fly.runtime.free(w)
+        out = 0 - 1
+        return
+    }
+    winNarrowInto(w, buf, size, out)
+    fly.runtime.free(w)
 }
 public void env_hostname(const pointer buf, const ulong size, int out) {
+    // 256 units: a NetBIOS name has 15 characters at most.
+    pointer w = 0
+    fly.runtime.malloc(512, w)
     pointer szp = 0
     fly.runtime.malloc(4, szp)
-    int szi = 0
-    fly.llvm.longToInt((long)size, szi)
-    fly.llvm.ptrPokeInt(szp, 0, szi)
+    fly.llvm.ptrPokeInt(szp, 0, 256)
     int ok = 0
-    fly.runtime.GetComputerNameA(buf, szp, ok)
+    fly.runtime.GetComputerNameW(w, szp, ok)
     if ok == 0 {
         out = 0 - 1
     } else {
-        fly.llvm.ptrReadInt(szp, 0, out)
+        winNarrowInto(w, buf, size, out)
     }
     fly.runtime.free(szp)
+    fly.runtime.free(w)
 }
 public void env_arch(const pointer buf, const ulong size, int out) {
     pointer src = 0
@@ -929,7 +1290,7 @@ public void env_kernelversion(const pointer buf, const ulong size, int out) {
 // major@4, minor@8, build@12, platform@16, WCHAR csd[128] — 276 bytes total);
 // falls back to GetVersion's compat values when it fails. Write-through pointer
 // on purpose: a non-const out param is not expressible in the fly.runtime
-// calling convention (see scanToken).
+// calling convention (one output at most).
 private void versionInfo(const pointer v3) {
     pointer info = 0
     fly.runtime.malloc(276, info)
@@ -972,25 +1333,24 @@ public void env_exe_path(const pointer buf, const ulong size, int out) {
         out = 0 - 1
         return
     }
-    int szi = 0
-    fly.llvm.longToInt((long)size, szi)
+    // 32768 units: the longest path Windows has (a module path may be a long one).
+    pointer w = 0
+    fly.runtime.malloc(65536, w)
     int n = 0
-    fly.runtime.GetModuleFileNameA(0, buf, szi, n)
-    if n == 0 {
+    fly.runtime.GetModuleFileNameW(0, w, 32768, n)
+    if n <= 0 || n >= 32768 {
+        fly.runtime.free(w)
         out = 0 - 1
         return
     }
-    if n >= szi {
-        out = 0 - 1
-        return
-    }
-    fly.llvm.ptrPokeByte(buf, n, 0)
-    out = n
+    winNarrowInto(w, buf, size, out)
+    fly.runtime.free(w)
 }
-// env_all — from GetEnvironmentStringsA (KEY=VAL\0KEY=VAL\0\0). No globals.
+// env_all — from GetEnvironmentStringsW (KEY=VAL\0KEY=VAL\0\0, UTF-16), each entry
+// in UTF-8. No globals.
 public void env_all_count(int out) {
     pointer env = 0
-    fly.runtime.GetEnvironmentStringsA(env)
+    fly.runtime.GetEnvironmentStringsW(env)
     if env == 0 {
         out = 0
         return
@@ -999,12 +1359,12 @@ public void env_all_count(int out) {
     int i = 0
     bool go = true
     while go {
-        byte b = 0
-        fly.llvm.ptrByteAt(env, i, b)
-        if b == 0 {
-            byte b2 = 0
-            fly.llvm.ptrByteAt(env, i + 1, b2)
-            if b2 == 0 {
+        short u = 0
+        fly.llvm.ptrReadShort(env, i * 2, u)
+        if u == 0 {
+            short u2 = 0
+            fly.llvm.ptrReadShort(env, i * 2 + 2, u2)
+            if u2 == 0 {
                 go = false
             } else {
                 n = n + 1
@@ -1015,12 +1375,12 @@ public void env_all_count(int out) {
         }
     }
     int rc = 0
-    fly.runtime.FreeEnvironmentStringsA(env, rc)
+    fly.runtime.FreeEnvironmentStringsW(env, rc)
     out = n
 }
 public void env_all_fill(const pointer arr_base, const int count) {
     pointer env = 0
-    fly.runtime.GetEnvironmentStringsA(env)
+    fly.runtime.GetEnvironmentStringsW(env)
     if env == 0 {
         return
     }
@@ -1029,15 +1389,21 @@ public void env_all_fill(const pointer arr_base, const int count) {
     int i = 0
     bool go = true
     while go {
-        byte b = 0
-        fly.llvm.ptrByteAt(env, i, b)
-        if b == 0 {
+        short u = 0
+        fly.llvm.ptrReadShort(env, i * 2, u)
+        if u == 0 {
             if i == start {
                 go = false                              // double NUL → end
             } else {
                 if idx < count {
-                    pointer entry = env + start
-                    fillSlotFromCStr(arr_base, idx, entry)
+                    pointer entry = 0
+                    winNarrow(env + start * 2, entry)
+                    if entry != 0 {
+                        fillSlotFromCStr(arr_base, idx, entry)
+                        fly.runtime.free(entry)
+                    } else {
+                        fillSlotLen(arr_base, idx, env, 0)
+                    }
                 }
                 idx = idx + 1
                 start = i + 1
@@ -1046,131 +1412,162 @@ public void env_all_fill(const pointer arr_base, const int count) {
         i = i + 1
     }
     int rc = 0
-    fly.runtime.FreeEnvironmentStringsA(env, rc)
+    fly.runtime.FreeEnvironmentStringsW(env, rc)
 }
-// env_args — recovered from GetCommandLineA() (a function, no globals). Simple
-// quote-aware split: "quoted spans" group spaces; otherwise whitespace-delimited.
+// env_args — recovered from GetCommandLineW() (a function, no globals), in UTF-8,
+// split with the rules of the Microsoft C runtime (fly-lang/fly#345): what a
+// parent built with them (winCmdLine below, or any other program) arrives as it
+// was given.
 public void env_args_count(int out) {
     pointer cl = 0
-    fly.runtime.GetCommandLineA(cl)
-    countArgs(cl, out)
+    winCommandLine(cl)
+    winSplitArgs(cl, 0, 0, out)
+    fly.runtime.free(cl)
 }
 public void env_args_fill(const pointer arr_base, const int count) {
     pointer cl = 0
-    fly.runtime.GetCommandLineA(cl)
-    // scanToken writes its 3 outputs [tokstart@0, toklen@4, nextpos@8] through this
-    // scratch buffer — a fly.runtime function may return only ONE value (the C-ABI
-    // convention: const params by value, first non-const → return), so a 3-out
-    // signature would silently drop toklen/nextpos and loop forever.
-    pointer tok = 0
-    fly.runtime.malloc(12, tok)
+    winCommandLine(cl)
+    int n = 0
+    winSplitArgs(cl, arr_base, count, n)
+    fly.runtime.free(cl)
+}
+// winCommandLine — this process's command line in UTF-8, a fresh buffer the caller
+// frees (empty when it cannot be converted).
+private void winCommandLine(pointer out) {
+    pointer w = 0
+    fly.runtime.GetCommandLineW(w)
+    pointer cl = 0
+    if w != 0 {
+        winNarrow(w, cl)
+    }
+    if cl == 0 {
+        fly.runtime.malloc(1, cl)
+        fly.llvm.ptrPokeByte(cl, 0, 0)
+    }
+    out = cl
+}
+// winSplitArgs — split the command line `cl` (UTF-8) into its arguments, the rules
+// of the Microsoft C runtime: the program name runs to the next space or tab, or
+// between two quotes, taken as it is; then the arguments are separated by spaces
+// and tabs outside quotes, a quote opens or closes a quoted span, `""` inside one
+// is a quote, and backslashes are literal except before a quote: 2n backslashes
+// and a quote are n backslashes and the quote opens or closes; 2n+1 are n
+// backslashes and a literal quote. The first `count` arguments go to the slots of
+// arr_base (none when it is 0); the number of arguments is the result.
+private void winSplitArgs(const pointer cl, const pointer arr_base, const int count, int out) {
+    ulong clenU = 0
+    fly.runtime.strlen(cl, clenU)
+    int clen = 0
+    fly.llvm.longToInt((long)clenU, clen)
+    pointer arg = 0                                     // one argument, decoded: never longer than the line
+    fly.runtime.malloc((ulong)(clen + 1), arg)
     int idx = 0
     int i = 0
-    bool go = true
-    while go {
-        byte b = 0
-        fly.llvm.ptrByteAt(cl, i, b)
-        if b == 0 {
-            go = false
-        } else {
-            if b == 32 {
-                i = i + 1
-            } else {
-                scanToken(cl, i, tok)
-                int tokstart = 0
-                fly.llvm.ptrReadInt(tok, 0, tokstart)
-                int toklen = 0
-                fly.llvm.ptrReadInt(tok, 4, toklen)
-                fly.llvm.ptrReadInt(tok, 8, i)          // nextpos
-                if idx < count {
-                    pointer tp = cl + tokstart
-                    fillSlotLen(arr_base, idx, tp, toklen)
-                }
-                idx = idx + 1
-            }
-        }
-    }
-    fly.runtime.free(tok)
-}
-// countArgs / scanToken share the same simple tokenizer.
-private void countArgs(const pointer cl, int out) {
-    pointer tok = 0
-    fly.runtime.malloc(12, tok)
-    int n = 0
-    int i = 0
-    bool go = true
-    while go {
-        byte b = 0
-        fly.llvm.ptrByteAt(cl, i, b)
-        if b == 0 {
-            go = false
-        } else {
-            if b == 32 {
-                i = i + 1
-            } else {
-                scanToken(cl, i, tok)
-                fly.llvm.ptrReadInt(tok, 8, i)          // nextpos — MUST advance i
-                n = n + 1
-            }
-        }
-    }
-    fly.runtime.free(tok)
-    out = n
-}
-// scanToken — starting at `pos` (non-space), write the token bounds through `out3`:
-// [tokstart@0, toklen@4, nextpos@8]. A leading '"' starts a quoted span. All params
-// are const (out3 is written-through) so this stays a ZERO-return C-ABI function —
-// a multi-out signature is not expressible in the fly.runtime calling convention.
-private void scanToken(const pointer cl, const int pos, const pointer out3) {
-    int tokstart = 0
-    int toklen = 0
-    int i = pos
-    byte first = 0
-    fly.llvm.ptrByteAt(cl, i, first)
-    if first == 34 {                                    // '"'
+    byte b = 0
+    fly.llvm.ptrByteAt(cl, i, b)
+    while b == 32 || b == 9 {
         i = i + 1
-        tokstart = i
-        bool go = true
-        while go {
-            byte b = 0
-            fly.llvm.ptrByteAt(cl, i, b)
-            if b == 0 {
-                go = false
-            } elsif b == 34 {
-                go = false
-            } else {
-                i = i + 1
-            }
-        }
-        toklen = i - tokstart
-        byte c = 0
-        fly.llvm.ptrByteAt(cl, i, c)
-        if c == 34 {
-            i = i + 1
-        }
-    } else {
-        tokstart = i
-        bool go = true
-        while go {
-            byte b = 0
-            fly.llvm.ptrByteAt(cl, i, b)
-            if b == 0 {
-                go = false
-            } elsif b == 32 {
-                go = false
-            } else {
-                i = i + 1
-            }
-        }
-        toklen = i - tokstart
+        fly.llvm.ptrByteAt(cl, i, b)
     }
-    fly.llvm.ptrPokeInt(out3, 0, tokstart)
-    fly.llvm.ptrPokeInt(out3, 4, toklen)
-    fly.llvm.ptrPokeInt(out3, 8, i)                     // nextpos
+    if b != 0 {
+        // The program name.
+        int k = 0
+        if b == 34 {                                    // '"'
+            i = i + 1
+            fly.llvm.ptrByteAt(cl, i, b)
+            while b != 0 && b != 34 {
+                fly.llvm.ptrPokeByte(arg, k, b)
+                k = k + 1
+                i = i + 1
+                fly.llvm.ptrByteAt(cl, i, b)
+            }
+            if b == 34 {
+                i = i + 1
+            }
+        } else {
+            while b != 0 && b != 32 && b != 9 {
+                fly.llvm.ptrPokeByte(arg, k, b)
+                k = k + 1
+                i = i + 1
+                fly.llvm.ptrByteAt(cl, i, b)
+            }
+        }
+        if arr_base != 0 && idx < count {
+            fillSlotLen(arr_base, idx, arg, k)
+        }
+        idx = idx + 1
+    }
+    bool more = true
+    while more {
+        fly.llvm.ptrByteAt(cl, i, b)
+        while b == 32 || b == 9 {
+            i = i + 1
+            fly.llvm.ptrByteAt(cl, i, b)
+        }
+        if b == 0 {
+            more = false
+        } else {
+            int k = 0
+            bool quoted = false
+            bool inArg = true
+            while inArg {
+                fly.llvm.ptrByteAt(cl, i, b)
+                if b == 0 {
+                    inArg = false
+                } elsif !quoted && (b == 32 || b == 9) {
+                    inArg = false
+                } elsif b == 92 {                       // '\': a run of them
+                    int nb = 0
+                    while b == 92 {
+                        nb = nb + 1
+                        i = i + 1
+                        fly.llvm.ptrByteAt(cl, i, b)
+                    }
+                    int keep = nb
+                    if b == 34 {
+                        keep = nb / 2
+                    }
+                    int j = 0
+                    while j < keep {
+                        fly.llvm.ptrPokeByte(arg, k, 92)
+                        k = k + 1
+                        j = j + 1
+                    }
+                    if b == 34 && nb % 2 == 1 {         // an escaped quote: literal
+                        fly.llvm.ptrPokeByte(arg, k, 34)
+                        k = k + 1
+                        i = i + 1
+                    }
+                } elsif b == 34 {
+                    byte next = 0
+                    fly.llvm.ptrByteAt(cl, i + 1, next)
+                    if quoted && next == 34 {           // `""` in a quoted span: a quote
+                        fly.llvm.ptrPokeByte(arg, k, 34)
+                        k = k + 1
+                        i = i + 2
+                    } else {
+                        quoted = !quoted
+                        i = i + 1
+                    }
+                } else {
+                    fly.llvm.ptrPokeByte(arg, k, b)
+                    k = k + 1
+                    i = i + 1
+                }
+            }
+            if arr_base != 0 && idx < count {
+                fillSlotLen(arr_base, idx, arg, k)
+            }
+            idx = idx + 1
+        }
+    }
+    fly.runtime.free(arg)
+    out = idx
 }
 // env_init — accessors are stateless; kept as a defined no-op.
 public void env_init(const int argc, const pointer argv) {
     int _unused = argc
+    fly.runtime.hash_init()
 }
 
 // fillSlotFromCStr — copy the NUL-terminated string at cstr into a slot.
@@ -1197,40 +1594,175 @@ private void fillSlotLen(const pointer arr_base, const int idx, const pointer sr
 }
 
 // ── Process / concurrency ─────────────────────────────────────────────────────
-public void proc_exec(const pointer path, const pointer argv, int out) {
-    // Build:  "path" arg1 arg2 …   (arg0 quoted; rest space-separated, as in C)
+//
+// winCmdLine — the command line of a child as a fresh UTF-16 buffer the caller
+// frees: `"exe"` (arg0 quoted, '/' turned into '\') then each argument with the
+// rules of the Microsoft C runtime (winQuoteArg), so that the child's own split
+// (winSplitArgs, or any program's) gives back the arguments as they were, with
+// spaces, tabs, quotes, backslashes and any UTF-8 text (fly-lang/fly#345). The
+// buffer is sized from the arguments. 0 when the line is longer than
+// CreateProcessW takes: 32767 UTF-16 units, the NUL included.
+private void winCmdLine(const pointer path, const pointer argv, pointer out) {
+    // A UTF-16 unit comes from four bytes at most: past this the line cannot fit,
+    // and the positions below stay in an int. The exact count is the conversion's.
+    long limit = 131068
+    ulong plen = 0
+    fly.runtime.strlen(path, plen)
+    long size = (long)plen + 3                                     // two quotes and the NUL
+    int n = 1
+    bool counting = true
+    while counting {
+        long a = 0
+        fly.llvm.ptrReadLong(argv, n * 8, a)
+        if a == 0 {
+            counting = false
+        } else {
+            ulong alen = 0
+            fly.runtime.strlen(a, alen)
+            if (long)alen > limit {
+                out = 0
+                return
+            }
+            int qlen = 0
+            winQuoteArg(0, 0, a, qlen)                             // its length, quoted
+            size = size + (long)qlen + 1                           // the space before it
+            if size > limit {
+                out = 0
+                return
+            }
+            n = n + 1
+        }
+    }
+    if size > limit {
+        out = 0
+        return
+    }
     pointer cmd = 0
-    fly.runtime.malloc(8192, cmd)
+    fly.runtime.malloc((ulong)size, cmd)
     int p = 0
     fly.llvm.ptrPokeByte(cmd, p, 34)
     p = p + 1        // '"'
-    // arg0 (exe): '/'→'\' normalised. Use a DISTINCT out var `aend` then `p = aend`
-    // — reusing `p` as both the pos arg and the out arg (appendCStrPath(cmd,p,path,p))
-    // makes the compiler cache `p` for the next statement BEFORE the out-param
-    // update, so the closing quote lands at the stale offset and clobbers arg0.
+    // A DISTINCT out var `aend`, then `p = aend`: with `p` as both the position
+    // and the out argument the next statement reads the stale `p`, and the closing
+    // quote lands on arg0.
     int aend = p
     appendCStrPath(cmd, p, path, aend)
     p = aend
     fly.llvm.ptrPokeByte(cmd, p, 34)
     p = p + 1        // '"'
     int i = 1
-    bool go = true
-    while go {
-        long a = 0
-        fly.llvm.ptrReadLong(argv, i * 8, a)
-        if a == 0 {
-            go = false
-        } else {
-            fly.llvm.ptrPokeByte(cmd, p, 32)
-            p = p + 1
-            int cend = p
-            appendCStr(cmd, p, a, cend)
-            p = cend
-            i = i + 1
-        }
+    while i < n {
+        long arg = 0
+        fly.llvm.ptrReadLong(argv, i * 8, arg)
+        fly.llvm.ptrPokeByte(cmd, p, 32)
+        p = p + 1
+        int cend = p
+        winQuoteArg(cmd, p, arg, cend)
+        p = cend
+        i = i + 1
     }
     fly.llvm.ptrPokeByte(cmd, p, 0)
-    // STARTUPINFOA (~104 B) zeroed, cb set; PROCESS_INFORMATION (24 B) zeroed.
+    int units = 0
+    fly.runtime.MultiByteToWideChar(65001, 0, cmd, 0 - 1, 0, 0, units) // CP_UTF8; NUL included
+    if units <= 0 || units > 32767 {
+        fly.runtime.free(cmd)
+        out = 0
+        return
+    }
+    pointer w = 0
+    fly.runtime.malloc((ulong)(units * 2), w)
+    int m = 0
+    fly.runtime.MultiByteToWideChar(65001, 0, cmd, 0 - 1, w, units, m)
+    fly.runtime.free(cmd)
+    out = w
+}
+
+// winQuoteArg — write the argument `src` at `buf + pos` as the Microsoft C runtime
+// reads it back, and give the position after it: as it is when it has no space,
+// tab, newline, vertical tab or quote and is not empty; otherwise between quotes,
+// a quote written `\"` and the backslashes before a quote, or before the closing
+// one, doubled. With `buf` 0 nothing is written: the position after it is its
+// length from `pos`.
+private void winQuoteArg(const pointer buf, const int pos, const pointer src, int nextpos) {
+    bool plain = true
+    int i = 0
+    byte b = 0
+    fly.llvm.ptrByteAt(src, 0, b)
+    if b == 0 {
+        plain = false
+    }
+    while b != 0 {
+        if b == 32 || b == 9 || b == 10 || b == 11 || b == 34 {
+            plain = false
+        }
+        i = i + 1
+        fly.llvm.ptrByteAt(src, i, b)
+    }
+    int p = pos
+    if plain {
+        if buf != 0 {
+            int pend = p
+            appendCStr(buf, p, src, pend)
+            p = pend
+        } else {
+            p = p + i
+        }
+        nextpos = p
+        return
+    }
+    winPutByte(buf, p, 34)
+    p = p + 1
+    i = 0
+    fly.llvm.ptrByteAt(src, i, b)
+    while b != 0 {
+        int nb = 0
+        while b == 92 {                                 // a run of '\'
+            nb = nb + 1
+            i = i + 1
+            fly.llvm.ptrByteAt(src, i, b)
+        }
+        int put = nb
+        if b == 0 {                                     // before the closing quote: doubled
+            put = nb * 2
+        } elsif b == 34 {                               // before a quote: doubled, and one for it
+            put = nb * 2 + 1
+        }
+        int j = 0
+        while j < put {
+            winPutByte(buf, p, 92)
+            p = p + 1
+            j = j + 1
+        }
+        if b != 0 {
+            winPutByte(buf, p, b)
+            p = p + 1
+            i = i + 1
+            fly.llvm.ptrByteAt(src, i, b)
+        }
+    }
+    winPutByte(buf, p, 34)
+    p = p + 1
+    nextpos = p
+}
+
+// winPutByte — `b` at `buf + pos`, nothing when `buf` is 0 (winQuoteArg measuring).
+private void winPutByte(const pointer buf, const int pos, const byte b) {
+    if buf != 0 {
+        fly.llvm.ptrPokeByte(buf, pos, b)
+    }
+}
+
+// proc_exec — start `path` with the arguments of argv (argv[0] is the path again),
+// wait for it, return its exit code; -1 when the process cannot be started, which
+// includes a command line longer than Windows takes.
+public void proc_exec(const pointer path, const pointer argv, int out) {
+    pointer cmd = 0
+    winCmdLine(path, argv, cmd)
+    if cmd == 0 {
+        out = 0 - 1
+        return
+    }
+    // STARTUPINFOW (104 B) zeroed, cb set; PROCESS_INFORMATION (24 B) zeroed.
     pointer si = 0
     fly.runtime.malloc(104, si)
     zeroMem(si, 104)
@@ -1239,7 +1771,7 @@ public void proc_exec(const pointer path, const pointer argv, int out) {
     fly.runtime.malloc(24, pi)
     zeroMem(pi, 24)
     int ok = 0
-    fly.runtime.CreateProcessA(0, cmd, 0, 0, 1, 0, 0, 0, si, pi, ok)
+    fly.runtime.CreateProcessW(0, cmd, 0, 0, 1, 0, 0, 0, si, pi, ok)
     if ok == 0 {
         out = 0 - 1
         fly.runtime.free(cmd)
@@ -1285,42 +1817,34 @@ public void proc_exec(const pointer path, const pointer argv, int out) {
 // Two byte-laid structs, both easy to get wrong:
 //   SECURITY_ATTRIBUTES (24 B): nLength u32@0, lpSecurityDescriptor ptr@8,
 //                               bInheritHandle i32@16
-//     — bInheritHandle MUST be TRUE, or CreateProcessA's bInheritHandles has
+//     — bInheritHandle MUST be TRUE, or CreateProcessW's bInheritHandles has
 //       nothing inheritable to pass on and the child writes nowhere.
-//   STARTUPINFOA (104 B): cb u32@0, dwFlags u32@60, hStdInput ptr@80,
+//   STARTUPINFOW (104 B): cb u32@0, dwFlags u32@60, hStdInput ptr@80,
 //                         hStdOutput ptr@88, hStdError ptr@96
 public void proc_exec_redirect(const pointer path, const pointer argv, const pointer outPath, int out) {
-    // Same command-line assembly as proc_exec: arg0 quoted with '/'→'\', the
-    // rest space-separated. `aend`/`cend` are DISTINCT out vars because reusing
-    // the position variable as both in-arg and out-arg makes the compiler cache
-    // the stale value (see the note in proc_exec).
+    winExecRedirect(path, argv, outPath, 0, out)
+}
+
+// proc_exec_redirect2 — proc_exec_redirect with the child's STDERR redirected
+// too, to errPath (created/truncated), so a caller can tell the two streams
+// apart (fly-lang/fly#305: the compiler's diagnostics and a program's run-time
+// errors go to stderr). Same results as proc_exec_redirect.
+public void proc_exec_redirect2(const pointer path, const pointer argv, const pointer outPath, const pointer errPath,
+        int out) {
+    winExecRedirect(path, argv, outPath, errPath, out)
+}
+
+// winExecRedirect — both: STDOUT to outPath, STDERR to errPath, or inherited
+// when errPath is 0.
+private void winExecRedirect(const pointer path, const pointer argv, const pointer outPath, const pointer errPath,
+        int out) {
+    // The command line first: one Windows does not take must not truncate outPath.
     pointer cmd = 0
-    fly.runtime.malloc(8192, cmd)
-    int p = 0
-    fly.llvm.ptrPokeByte(cmd, p, 34)
-    p = p + 1
-    int aend = p
-    appendCStrPath(cmd, p, path, aend)
-    p = aend
-    fly.llvm.ptrPokeByte(cmd, p, 34)
-    p = p + 1
-    int i = 1
-    bool go = true
-    while go {
-        long a = 0
-        fly.llvm.ptrReadLong(argv, i * 8, a)
-        if a == 0 {
-            go = false
-        } else {
-            fly.llvm.ptrPokeByte(cmd, p, 32)
-            p = p + 1
-            int cend = p
-            appendCStr(cmd, p, a, cend)
-            p = cend
-            i = i + 1
-        }
+    winCmdLine(path, argv, cmd)
+    if cmd == 0 {
+        out = 0 - 1
+        return
     }
-    fly.llvm.ptrPokeByte(cmd, p, 0)
 
     // An INHERITABLE handle on the output file.
     pointer sa = 0
@@ -1329,8 +1853,8 @@ public void proc_exec_redirect(const pointer path, const pointer argv, const poi
     fly.llvm.ptrPokeInt(sa, 0, 24)                     // nLength
     fly.llvm.ptrPokeInt(sa, 16, 1)                     // bInheritHandle = TRUE
     pointer hOut = 0
-    // GENERIC_WRITE = 1073741824, CREATE_ALWAYS = 2, FILE_ATTRIBUTE_NORMAL = 128
-    fly.runtime.CreateFileA(outPath, 1073741824, 0, sa, 2, 128, 0, hOut)
+    // GENERIC_WRITE = 1073741824, CREATE_ALWAYS = 2
+    winCreateFile(outPath, 1073741824, sa, 2, hOut)
     if hOut == 0 - 1 {
         fly.runtime.free(cmd)
         fly.runtime.free(sa)
@@ -1341,7 +1865,19 @@ public void proc_exec_redirect(const pointer path, const pointer argv, const poi
     pointer hIn = 0
     fly.runtime.GetStdHandle(0 - 10, hIn)              // STD_INPUT_HANDLE
     pointer hErr = 0
-    fly.runtime.GetStdHandle(0 - 12, hErr)             // STD_ERROR_HANDLE
+    if errPath == 0 {
+        fly.runtime.GetStdHandle(0 - 12, hErr)         // STD_ERROR_HANDLE
+    } else {
+        winCreateFile(errPath, 1073741824, sa, 2, hErr)
+        if hErr == 0 - 1 {
+            int che = 0
+            fly.runtime.CloseHandle(hOut, che)
+            fly.runtime.free(cmd)
+            fly.runtime.free(sa)
+            out = 0 - 1
+            return
+        }
+    }
 
     pointer si = 0
     fly.runtime.malloc(104, si)
@@ -1355,9 +1891,13 @@ public void proc_exec_redirect(const pointer path, const pointer argv, const poi
     fly.runtime.malloc(24, pi)
     zeroMem(pi, 24)
     int ok = 0
-    fly.runtime.CreateProcessA(0, cmd, 0, 0, 1, 0, 0, 0, si, pi, ok)
+    fly.runtime.CreateProcessW(0, cmd, 0, 0, 1, 0, 0, 0, si, pi, ok)
     int chc = 0
     fly.runtime.CloseHandle(hOut, chc)                 // the child owns its copy
+    if errPath != 0 {
+        int che2 = 0
+        fly.runtime.CloseHandle(hErr, che2)
+    }
     if ok == 0 {
         fly.runtime.free(cmd)
         fly.runtime.free(sa)
@@ -1415,7 +1955,7 @@ private void appendCStr(const pointer buf, const int pos, const pointer src, int
     nextpos = p
 }
 // appendCStrPath — like appendCStr but normalises '/' → '\' while copying. Used for
-// the executable path (arg0): CreateProcessA fails to resolve an app path that
+// the executable path (arg0): CreateProcessW fails to resolve an app path that
 // mixes separators (fly.os.path.join emits '/', exePath yields '\'), so the exe
 // must be pure-backslash. Args keep '/' (the linker accepts either).
 private void appendCStrPath(const pointer buf, const int pos, const pointer src, int nextpos) {
@@ -1438,11 +1978,27 @@ private void appendCStrPath(const pointer buf, const int pos, const pointer src,
     }
     nextpos = p
 }
+// proc_symbol — the address of a kernel32 function, 0 when there is none. For
+// tests that need a function address (Fly has no function values yet).
+public void proc_symbol(const pointer name, pointer out) {
+    pointer kname = 0
+    toCStr("kernel32.dll", kname)
+    pointer k32 = 0
+    fly.runtime.GetModuleHandleA(kname, k32)
+    fly.runtime.free(kname)
+    fly.runtime.GetProcAddress(k32, name, out)
+}
+// thread_spawn → CreateThread with a stack of stackSize bytes reserved; returns
+// the thread id, -1 on failure. The handle is closed: the thread is not joined.
 public void thread_spawn(const pointer fn, const pointer arg, const ulong stackSize, int out) {
+    objHeapThreaded()                    // alloc and free lock from now on
     pointer tidp = 0
     fly.runtime.malloc(4, tidp)
     pointer h = 0
-    fly.runtime.CreateThread(0, stackSize, fn, arg, 0, tidp, h)
+    // STACK_SIZE_PARAM_IS_A_RESERVATION (0x10000): stackSize is the stack the
+    // thread reserves, committed as it is used; without the flag it would be
+    // committed up front and the reserve would be the executable's.
+    fly.runtime.CreateThread(0, stackSize, fn, arg, 65536, tidp, h)
     if h == 0 {
         out = 0 - 1
     } else {
@@ -2084,7 +2640,7 @@ public void net_https_request(const pointer verb, const pointer host, const int 
 
     // Drain the body into outPath.
     pointer hFile = 0
-    fly.runtime.CreateFileA(outPath, 1073741824, 0, 0, 2, 128, 0, hFile)
+    winCreateFile(outPath, 1073741824, 0, 2, hFile)
     if hFile != 0 - 1 {
         pointer buf = 0
         fly.runtime.malloc(8192, buf)
@@ -2280,49 +2836,72 @@ public void net_peer_port(const long s, int out) {
     out = (h << 8) | l
 }
 
-// net_resolve_all — every A record for `host`, as packed host-order ints in a
-// caller-provided buffer of `maxCount` slots. Returns the count, -1 on failure.
+// net_resolve_all — every IPv4 address of `host`, written as packed host-order
+// ints into a caller-provided buffer of `maxCount` slots. Returns the number
+// written, or -1 when the name does not resolve.
+//
+// getaddrinfo, asked for AF_INET + SOCK_STREAM so each address comes back once.
+// Every call gets a list of its own, released here with freeaddrinfo: no static
+// buffer, so two threads resolving at once each read their own answer. The
+// Winsock2 addrinfo:
+//   int ai_flags@0, int ai_family@4, int ai_socktype@8, int ai_protocol@12,
+//   size_t ai_addrlen@16, char *ai_canonname@24,
+//   struct sockaddr *ai_addr@32, struct addrinfo *ai_next@40 (48 bytes).
+// glibc swaps ai_addr and ai_canonname (ai_addr@24).
+// A sockaddr_in holds the address at byte 4, in network order, on every system.
 public void net_resolve_all(const pointer host, const pointer buf, const int maxCount, int out) {
     pointer wsa = 0
     fly.runtime.malloc(512, wsa)
     int wrc = 0
     fly.runtime.WSAStartup(514, wsa, wrc)
     fly.runtime.free(wsa)
-    pointer he = 0
-    fly.runtime.gethostbyname(host, he)
-    if he == 0 {
-        out = 0 - 1
-        return
-    }
-    long lstl = 0
-    fly.llvm.ptrReadLong(he, 24, lstl)               // h_addr_list
-    pointer lst = 0
-    lst = lstl
-    if lst == 0 {
+    pointer hints = 0
+    fly.runtime.malloc(48, hints)
+    fly.llvm.ptrPokeLong(hints, 0, 0)
+    fly.llvm.ptrPokeLong(hints, 8, 0)
+    fly.llvm.ptrPokeLong(hints, 16, 0)
+    fly.llvm.ptrPokeLong(hints, 24, 0)
+    fly.llvm.ptrPokeLong(hints, 32, 0)
+    fly.llvm.ptrPokeLong(hints, 40, 0)
+    fly.llvm.ptrPokeInt(hints, 4, 2)                 // ai_family = AF_INET
+    fly.llvm.ptrPokeInt(hints, 8, 1)                 // ai_socktype = SOCK_STREAM
+    pointer slot = 0
+    fly.runtime.malloc(8, slot)
+    fly.llvm.ptrPokeLong(slot, 0, 0)
+    int rc = 0
+    fly.runtime.getaddrinfo(host, 0, hints, slot, rc)
+    long headl = 0
+    fly.llvm.ptrReadLong(slot, 0, headl)
+    fly.runtime.free(hints)
+    fly.runtime.free(slot)
+    pointer head = 0
+    head = headl
+    if rc != 0 {
         out = 0 - 1
         return
     }
     int n = 0
+    pointer cur = head
     bool go = true
     while go {
-        if n >= maxCount {
+        if cur == 0 {
+            go = false
+        } elsif n >= maxCount {
             go = false
         } else {
             long al = 0
-            fly.llvm.ptrReadLong(lst, n * 8, al)
+            fly.llvm.ptrReadLong(cur, 32, al)               // ai_addr
             pointer a = 0
             a = al
-            if a == 0 {
-                go = false
-            } else {
+            if a != 0 {
                 byte b0 = 0
                 byte b1 = 0
                 byte b2 = 0
                 byte b3 = 0
-                fly.llvm.ptrByteAt(a, 0, b0)
-                fly.llvm.ptrByteAt(a, 1, b1)
-                fly.llvm.ptrByteAt(a, 2, b2)
-                fly.llvm.ptrByteAt(a, 3, b3)
+                fly.llvm.ptrByteAt(a, 4, b0)                // sockaddr_in.sin_addr
+                fly.llvm.ptrByteAt(a, 5, b1)
+                fly.llvm.ptrByteAt(a, 6, b2)
+                fly.llvm.ptrByteAt(a, 7, b3)
                 int i0 = b0 & 255
                 int i1 = b1 & 255
                 int i2 = b2 & 255
@@ -2331,37 +2910,53 @@ public void net_resolve_all(const pointer host, const pointer buf, const int max
                 fly.llvm.ptrPokeInt(buf, n * 4, packed)
                 n = n + 1
             }
+            long nl = 0
+            fly.llvm.ptrReadLong(cur, 40, nl)               // ai_next
+            cur = nl
         }
+    }
+    if head != 0 {
+        fly.runtime.freeaddrinfo(head)
+    }
+    if n == 0 {
+        out = 0 - 1
+        return
     }
     out = n
 }
 
 // net_reverse_dns — the host name for a packed IPv4, written NUL-free into buf.
-// Returns the byte length, or -1 when there is no PTR record.
+// Returns the byte length, or -1 when the address has no PTR record.
+//
+// getnameinfo with NI_NAMEREQD (4 in Winsock2), so an address with no name fails
+// instead of coming back in numeric form. The sockaddr_in and the name buffer
+// (NI_MAXHOST = 1025 bytes) belong to the call: no static result is shared between
+// callers.
+//
+// The Winsock2 sockaddr_in (16 bytes): sin_family@0 (16 bits, AF_INET = 2, written
+// as its low byte), sin_port@2, sin_addr@4 in network order, zero@8.
 public void net_reverse_dns(const int addr, const pointer buf, const int cap, int out) {
     pointer wsa = 0
     fly.runtime.malloc(512, wsa)
     int wrc = 0
     fly.runtime.WSAStartup(514, wsa, wrc)
     fly.runtime.free(wsa)
-    pointer raw = 0
-    fly.runtime.malloc(4, raw)
-    fly.llvm.ptrPokeByte(raw, 0, (byte)((addr >> 24) & 255))
-    fly.llvm.ptrPokeByte(raw, 1, (byte)((addr >> 16) & 255))
-    fly.llvm.ptrPokeByte(raw, 2, (byte)((addr >> 8) & 255))
-    fly.llvm.ptrPokeByte(raw, 3, (byte)(addr & 255))
-    pointer he = 0
-    fly.runtime.gethostbyaddr(raw, 4, 2, he)         // AF_INET = 2
-    fly.runtime.free(raw)
-    if he == 0 {
-        out = 0 - 1
-        return
-    }
-    long nml = 0
-    fly.llvm.ptrReadLong(he, 0, nml)                 // h_name
+    pointer sa = 0
+    fly.runtime.malloc(16, sa)
+    fly.llvm.ptrPokeLong(sa, 0, 0)
+    fly.llvm.ptrPokeLong(sa, 8, 0)
+    fly.llvm.ptrPokeByte(sa, 0, 2)                  // sin_family = AF_INET, low byte
+    fly.llvm.ptrPokeByte(sa, 4, (byte)((addr >> 24) & 255))
+    fly.llvm.ptrPokeByte(sa, 5, (byte)((addr >> 16) & 255))
+    fly.llvm.ptrPokeByte(sa, 6, (byte)((addr >> 8) & 255))
+    fly.llvm.ptrPokeByte(sa, 7, (byte)(addr & 255))
     pointer nm = 0
-    nm = nml
-    if nm == 0 {
+    fly.runtime.malloc(1025, nm)
+    int rc = 0
+    fly.runtime.getnameinfo(sa, 16, nm, 1025, 0, 0, 4, rc)
+    fly.runtime.free(sa)
+    if rc != 0 {
+        fly.runtime.free(nm)
         out = 0 - 1
         return
     }
@@ -2382,37 +2977,54 @@ public void net_reverse_dns(const int addr, const pointer buf, const int cap, in
         fly.llvm.ptrPokeByte(buf, i, b)
         i = i + 1
     }
+    fly.runtime.free(nm)
     out = n
 }
 
-// net_resolve4 — host name → packed host-order IPv4; 0 on failure. Winsock2's
-// hostent puts h_addr_list at offset 24, same as glibc and libSystem (two shorts
-// plus padding fill 16..23 instead of two ints).
+// net_resolve4 — host name → packed host-order IPv4 (the first address
+// getaddrinfo returns); 0 on failure. Same lookup and Winsock2 layout as
+// net_resolve_all.
 public void net_resolve4(const pointer host, int out) {
     pointer wsa = 0
     fly.runtime.malloc(512, wsa)
     int wrc = 0
     fly.runtime.WSAStartup(514, wsa, wrc)
     fly.runtime.free(wsa)
-    pointer he = 0
-    fly.runtime.gethostbyname(host, he)
-    if he == 0 {
+    pointer hints = 0
+    fly.runtime.malloc(48, hints)
+    fly.llvm.ptrPokeLong(hints, 0, 0)
+    fly.llvm.ptrPokeLong(hints, 8, 0)
+    fly.llvm.ptrPokeLong(hints, 16, 0)
+    fly.llvm.ptrPokeLong(hints, 24, 0)
+    fly.llvm.ptrPokeLong(hints, 32, 0)
+    fly.llvm.ptrPokeLong(hints, 40, 0)
+    fly.llvm.ptrPokeInt(hints, 4, 2)                 // ai_family = AF_INET
+    fly.llvm.ptrPokeInt(hints, 8, 1)                 // ai_socktype = SOCK_STREAM
+    pointer slot = 0
+    fly.runtime.malloc(8, slot)
+    fly.llvm.ptrPokeLong(slot, 0, 0)
+    int rc = 0
+    fly.runtime.getaddrinfo(host, 0, hints, slot, rc)
+    long headl = 0
+    fly.llvm.ptrReadLong(slot, 0, headl)
+    fly.runtime.free(hints)
+    fly.runtime.free(slot)
+    pointer head = 0
+    head = headl
+    if rc != 0 {
         out = 0
         return
     }
-    long lstl = 0
-    fly.llvm.ptrReadLong(he, 24, lstl)              // h_addr_list
-    pointer lst = 0
-    lst = lstl
-    if lst == 0 {
+    if head == 0 {
         out = 0
         return
     }
-    long a0l = 0
-    fly.llvm.ptrReadLong(lst, 0, a0l)               // h_addr_list[0]
-    pointer a0 = 0
-    a0 = a0l
-    if a0 == 0 {
+    long al = 0
+    fly.llvm.ptrReadLong(head, 32, al)               // ai_addr
+    pointer a = 0
+    a = al
+    if a == 0 {
+        fly.runtime.freeaddrinfo(head)
         out = 0
         return
     }
@@ -2420,14 +3032,15 @@ public void net_resolve4(const pointer host, int out) {
     byte b1 = 0
     byte b2 = 0
     byte b3 = 0
-    fly.llvm.ptrByteAt(a0, 0, b0)
-    fly.llvm.ptrByteAt(a0, 1, b1)
-    fly.llvm.ptrByteAt(a0, 2, b2)
-    fly.llvm.ptrByteAt(a0, 3, b3)
+    fly.llvm.ptrByteAt(a, 4, b0)                // sockaddr_in.sin_addr
+    fly.llvm.ptrByteAt(a, 5, b1)
+    fly.llvm.ptrByteAt(a, 6, b2)
+    fly.llvm.ptrByteAt(a, 7, b3)
     int i0 = b0 & 255
     int i1 = b1 & 255
     int i2 = b2 & 255
     int i3 = b3 & 255
+    fly.runtime.freeaddrinfo(head)
     out = (i0 << 24) | (i1 << 16) | (i2 << 8) | i3
 }
 
@@ -2450,8 +3063,7 @@ public void str_slot_size(const pointer arr_base, const int idx, int out) {
 }
 
 // ── Error / suite-runner reporting ───────────────────────────────────────────
-// Mirrors the reference runtime/platform/{Err,Suite}.c. Called ONLY by
-// compiler-generated code: err_print by main's epilogue for an unhandled
+// Called ONLY by compiler-generated code: err_print by main's epilogue for an unhandled
 // error, suite_* by the implicit main() of a `suite` binary.
 
 // Write the NUL-terminated C string at s to fd (no-op for null/empty).
@@ -2485,7 +3097,7 @@ private void wrLit(const int fd, const string s) {
     fly.runtime.free(p)
 }
 
-// Write a single newline to fd (Fly string literals keep escapes raw).
+// Write a single newline to fd.
 private void wrNl(const int fd) {
     pointer p = 0
     fly.runtime.malloc(1, p)
@@ -2555,6 +3167,94 @@ private void wrFail(const int code, const pointer msg) {
 }
 
 // Print "error <code>[: <msg>]" to stderr — unhandled error reaching main().
+// ── Crash report (0.16) ─────────────────────────────────────────────────────
+// A fault the language does not check — an access through a raw pointer that
+// points nowhere, a stack overflow — used to end the program with only the
+// operating system's code. The compiler-generated main now calls crash_init
+// with a handler it generates (Fly has no function values yet) and two pieces
+// of its own static storage: `scratch`, a 256-byte buffer, and the address of
+// main's frame. On a fault the handler calls crash_report, which prints one line
+// to stderr and returns: the system then goes on as before (the same exit code,
+// a core file or a crash dump, a debugger stopping first). Nothing on this path
+// allocates: the fault may well have happened inside the allocator.
+
+// crWrite — a string literal to stderr, with no allocation.
+private void crWrite(const string s) {
+    pointer p = 0
+    fly.llvm.strGetPtr(s, p)
+    int n = 0
+    fly.llvm.strSize(s, n)
+    long w = 0
+    fly.runtime.io_write(2, p, (ulong)n, w)
+}
+
+// crHexLine — "0x" + the 16 hex digits of v + a newline, built in buf (at
+// least 19 bytes), to stderr.
+private void crHexLine(const long v, const pointer buf) {
+    string digits = "0123456789abcdef"
+    pointer dp = 0
+    fly.llvm.strGetPtr(digits, dp)
+    fly.llvm.ptrPokeByte(buf, 0, 48)
+    fly.llvm.ptrPokeByte(buf, 1, 120)
+    int i = 0
+    while i < 16 {
+        long shift = (long)(60 - i * 4)
+        long nib = (v >> shift) & 15
+        int ni = 0
+        fly.llvm.longToInt(nib, ni)
+        byte c = 0
+        fly.llvm.ptrByteAt(dp, ni, c)
+        fly.llvm.ptrPokeByte(buf, 2 + i, c)
+        i = i + 1
+    }
+    fly.llvm.ptrPokeByte(buf, 18, 10)
+    long w = 0
+    fly.runtime.io_write(2, buf, 19, w)
+}
+
+// crNl — a newline to stderr, from buf.
+private void crNl(const pointer buf) {
+    fly.llvm.ptrPokeByte(buf, 0, 10)
+    long w = 0
+    fly.runtime.io_write(2, buf, 1, w)
+}
+
+// crash_init — install `handler` (a LONG WINAPI unhandled-exception filter) and
+// reserve 64 KB of the main thread's stack for it, so a stack overflow can still
+// be reported (SetThreadStackGuarantee takes the size through a ULONG pointer:
+// scratch). The filter returns EXCEPTION_CONTINUE_SEARCH: Windows then ends the
+// process as it always did (same exit code, a crash dump where one is set up).
+public void crash_init(const pointer handler, const pointer scratch) {
+    fly.llvm.ptrPokeInt(scratch, 0, 65536)
+    int ok = 0
+    fly.runtime.SetThreadStackGuarantee(scratch, ok)
+    pointer prev = 0
+    fly.runtime.SetUnhandledExceptionFilter(handler, prev)
+}
+
+// crash_report — the generated filter's body (`info` is its EXCEPTION_POINTERS*;
+// `sig` and `stackRef` serve the POSIX backends). EXCEPTION_RECORD: code at 0,
+// ExceptionInformation at 32 — for an access violation [1] is the address.
+public void crash_report(const int sig, const pointer info, const pointer stackRef, const pointer scratch) {
+    long recL = 0
+    fly.llvm.ptrReadLong(info, 0, recL)
+    pointer rec = recL
+    int code = 0
+    fly.llvm.ptrReadInt(rec, 0, code)
+    if code == -1073741571 {                            // 0xC00000FD STATUS_STACK_OVERFLOW
+        crWrite("fatal error: stack overflow")
+        crNl(scratch)
+    } elsif code == -1073741819 {                       // 0xC0000005 STATUS_ACCESS_VIOLATION
+        long addr = 0
+        fly.llvm.ptrReadLong(rec, 40, addr)
+        crWrite("fatal error: invalid memory access at address ")
+        crHexLine(addr, scratch)
+    } else {
+        crWrite("fatal error: unhandled exception ")
+        crHexLine((long)code & 4294967295, scratch)
+    }
+}
+
 public void err_print(const int code, const pointer msg) {
     wrLit(2, "error ")
     wrDec(2, code)
@@ -2567,6 +3267,12 @@ public void err_print(const int code, const pointer msg) {
         }
     }
     wrNl(2)
+}
+
+// err_print_also — a failure attached to the one just reported (fly-lang/fly#260).
+public void err_print_also(const int code, const pointer msg) {
+    wrLit(2, "  also: ")
+    err_print(code, msg)
 }
 
 public void suite_begin(const pointer name) {

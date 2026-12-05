@@ -9,29 +9,23 @@ import fly.data.*
 import fly.assert
 import fly.os.fs
 import fly.str
-import fly.mem
-import fly.llvm
 import fly.test.util.*
 
 // ─────────────────────────────────────────────────────────────────────────────
 // CodeGenStringSuite — string literal lowering: `string` = %string { ptr, i32 }
-// (the size field is i32 in the REFERENCE ABI — archive strings carry an i32 len);
-// a literal becomes a private [N x i8] global + a constant { ptr, len }. Faithful
-// port of fly/test/CodeGen/CodeGenStringTest.cpp (CGDefaultStringLocalVar /
-// CGDefaultStringLocalVarAssignValue — the literal cases).
+// (the size field is i32 in the ABI of compiled Fly code — archive strings carry
+// an i32 len); a literal becomes a private [N x i8] global + a constant
+// { ptr, len }. One case: a string local initialized with a literal.
 //
-// Fly keeps string escapes RAW (`"a\"b"` stays `a\"b`), so the inner program's
-// quote is built at runtime via fly.llvm.strPoke + strMake (`dquote`).
-//
-// DEFERRED (needs the string runtime / fly.llvm intrinsic lowering): CGString-
-// ConcatNonConst / CGStringConcatConst / CGStringReassignConcat.
+// Not covered here: string concatenation (of constants, of non-constants, and
+// reassigning a string to a concatenation).
 // ─────────────────────────────────────────────────────────────────────────────
 
 suite CodeGenStringSuite {
 
     void literalTest() {
         case "string literal → %string type + private byte global": {
-            string Q = dquote()
+            string Q = "\""
             string a = str.concat("void main() { string s = ", Q)
             string b = str.concat(a, "hello")
             string c = str.concat(b, Q)

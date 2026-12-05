@@ -1,0 +1,7 @@
+// fly-lang/fly#340: a reserved word as the name of an enum.
+enum while {
+    ON
+}
+
+void main() {
+}

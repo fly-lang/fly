@@ -1,15 +1,26 @@
 # -----------------------------------------------------------------------------
-# test_fly_build.ps1 - `fly build` builds Fly itself (0.15.2, plan "level 2").
+# test_fly_build.ps1 - the toolchain `fly build` built is one of its own.
 #
-# The stage's fly runs `fly build --profile dist` on the repository: the root
-# Manifest.fly describes runtime, TLS archives, std, compiler and tools, and
-# everything must come out in target\dist. Then:
-#   1. the fly it built reports the version Manifest.fly declares;
-#   2. that fly compiles and runs a program against the std and runtime built
-#      next to it;
+# From 0.16 stage 2 IS `fly build --profile dist --out-dir .fly\bootstrap\stage2` on the
+# root Manifest.fly (runtime, TLS archives, std, compiler, tools and the LLVM
+# pieces a release ships), so .fly\bootstrap\stage<N> must be a complete release laid
+# out as bin\ and lib\. Then, with nothing on PATH but the system directory (no
+# .fly\bootstrap\llvm\bin, no option pointing into .fly\bootstrap\):
+#   1. the stage's fly starts and reports the version Manifest.fly declares;
+#   2. that fly compiles and runs a program with what lies next to it alone:
+#      the std and runtime in lib\, the linker and the mingw sysroot in bin\;
+#      at -O3 the optimization pipeline runs (fly-lang/fly#313);
 #   3. a scratch project built with `fly build` reads its own manifest through
-#      the generated fly.meta.package module (name() and version()).
-# release/0.16.X bootstraps with `fly build`: this is what it will rely on.
+#      the generated fly.meta.package module (name() and version());
+#   4. with no -o, an output under --out-dir is named by the entry's stem alone,
+#      or by the source directory when several suites share one executable;
+#   5. a source file under a path longer than 260 characters is compiled, and a
+#      source directory that cannot be read stops the build with its path;
+#   7. the command line is strict: an unknown option, a missing or invalid value
+#      and an argument too many are errors, in every subcommand too, and
+#      --target-cpu / --mcmodel reach LLVM.
+#   8. fly init, the target paths of fly build, --entry, fly test and fly fmt
+#      do what they say (fly-lang/fly#347).
 # Run from stage2.ps1 (STAGE=2 by default). Exit 0 = all checks passed.
 # -----------------------------------------------------------------------------
 $ErrorActionPreference = 'Stop'
@@ -17,32 +28,52 @@ $PSNativeCommandUseErrorActionPreference = $false
 Set-Location (Resolve-Path (Join-Path $PSScriptRoot '..\..'))
 
 $STAGE = if ($env:STAGE) { $env:STAGE } else { '2' }
-$FLY = (Resolve-Path "build/stage$STAGE/bin/fly.exe").Path
-$OUT = 'build/test/fly_build'
+$FLY = (Resolve-Path ".fly/bootstrap/stage$STAGE/bin/fly.exe").Path
+$OUT = '.fly/bootstrap/test/fly_build'
 Remove-Item $OUT -Recurse -Force -ErrorAction SilentlyContinue
 New-Item -ItemType Directory -Force $OUT | Out-Null
 
-$version = & "$PSScriptRoot\gen_package.ps1"
-
-# -- the toolchain, built by fly build -----------------------------------------
-Remove-Item 'target/dist' -Recurse -Force -ErrorAction SilentlyContinue
-& $FLY build --profile dist *> "$OUT/build.log"
-if ($LASTEXITCODE -ne 0) {
-    Write-Host "  FAIL  fly build --profile dist (exit $LASTEXITCODE)"; Get-Content "$OUT/build.log" | Select-Object -Last 20; exit 1
+# The version Manifest.fly declares (`string version = "x.y.z"`, its single source).
+$m = Select-String -Path 'Manifest.fly' -Pattern '^\s*string\s+version\s*=\s*"([0-9]+\.[0-9]+\.[0-9]+)"' | Select-Object -First 1
+if (-not $m) { Write-Host '  FAIL  Manifest.fly has no `string version = "x.y.z"` line'; exit 1 }
+$version = $m.Matches[0].Groups[1].Value
+# The tools are packages of their own (fly-lang/fly#296) and ship in the release
+# of Fly: their manifests carry its version, and must say the same.
+foreach ($tm in 'tools/lsp/Manifest.fly', 'tools/registry/Manifest.fly') {
+    $tv = Select-String -Path $tm -Pattern '^\s*string\s+version\s*=\s*"([0-9]+\.[0-9]+\.[0-9]+)"' | Select-Object -First 1
+    if (-not $tv -or $tv.Matches[0].Groups[1].Value -ne $version) {
+        Write-Host "  FAIL  $tm does not declare the version of Manifest.fly ($version)"; exit 1
+    }
 }
-foreach ($a in 'fly.exe', 'fly-lsp.exe', 'fly-registry.exe', 'fly_std_lib.lib', 'fly_runtime_lib.lib', 'fly_tls_stub.lib') {
-    if (-not (Test-Path "target/dist/$a")) { Write-Host "  FAIL  target\dist\$a missing"; exit 1 }
+Write-Host "  ok    the tools' manifests declare the version of Manifest.fly ($version)"
+
+# -- the layout of the release ----------------------------------------------------
+$R = ".fly/bootstrap/stage$STAGE"
+$want = @('bin/fly.exe', 'bin/fly-lsp.exe', 'bin/fly-registry.exe', 'bin/LLVM-C.dll', 'bin/ld.lld.exe', 'bin/lldb.exe',
+          'bin/lldb-dap.exe', 'bin/mingw/lib/crt2.o', 'lib/fly_std_lib.lib', 'lib/fly_runtime_lib.lib',
+          'lib/fly_tls_stub.lib', 'lib/fly_tls_lib.lib', 'lib/llvm.fly.h', 'lib/str.fly.h')
+foreach ($a in $want) {
+    if (-not (Test-Path "$R/$a")) { Write-Host "  FAIL  $R/$a missing"; exit 1 }
 }
-Write-Host '  ok    fly build --profile dist built runtime, TLS, std, fly, fly-lsp, fly-registry'
+Write-Host "  ok    $R holds bin\ (fly, tools, LLVM, mingw) and lib\ (archives, headers)"
 
-# -- 1. its version --------------------------------------------------------------
-$v = & target/dist/fly.exe --version 2>&1 | Out-String
-if ($v -notmatch [regex]::Escape("fly version $version ")) { Write-Host "  FAIL  target\dist\fly.exe --version: $v (want $version)"; exit 1 }
-Write-Host "  ok    the built fly reports $version (Manifest.fly)"
+# Invoke-Bare COMMAND - run a command in a fresh pwsh whose PATH is the system
+# directory only, so nothing is found through .fly\bootstrap\llvm\bin; returns its output
+# with the exit code on the last line.
+function Invoke-Bare([string]$cmd) {
+    $script = "`$env:PATH = '$env:SystemRoot\System32'; $cmd; `"rc=`$LASTEXITCODE`""
+    return (pwsh -NoProfile -Command $script 2>&1 | Out-String)
+}
 
-# -- 2. it compiles and runs a program on its own std and runtime ------------------
-$P = "$OUT/hello"
-New-Item -ItemType Directory -Force $P | Out-Null
+# -- 1. it starts on its own and reports its version -------------------------------
+$v = Invoke-Bare "& '$FLY' --version"
+if ($v -notmatch [regex]::Escape("fly version $version ")) {
+    Write-Host "  FAIL  $R/bin/fly.exe --version with a bare PATH: $v (want $version)"; exit 1
+}
+Write-Host "  ok    the stage's fly starts with a bare PATH and reports $version (Manifest.fly)"
+
+# -- 2. it compiles and runs a program with what lies next to it --------------------
+$P = (New-Item -ItemType Directory -Force "$OUT/hello").FullName
 @'
 import fly.os.io
 import fly.str
@@ -51,11 +82,45 @@ void main() {
     io.printLn(str.concat("hello ", str.convertD(0.25)))
 }
 '@ | Set-Content "$P/main.fly" -Encoding UTF8
-& target/dist/fly.exe --src-dir $P -o hello --out-dir $P --runtime-lib-dir target/dist -L target/dist --mingw-sysroot build/mingw *> "$P/compile.log"
-if ($LASTEXITCODE -ne 0) { Write-Host '  FAIL  the built fly compiling a program'; Get-Content "$P/compile.log" | Select-Object -Last 10; exit 1 }
-$run = & "$P/hello.exe" 2>&1 | Out-String
-if ($run.Trim() -ne 'hello 0.25') { Write-Host "  FAIL  program built by the built fly printed: $run"; exit 1 }
-Write-Host '  ok    the built fly compiles and runs a program on the std and runtime built with it'
+$c = Invoke-Bare "& '$FLY' --src-dir '$P' -o hello --out-dir '$P'"
+if ($c -notmatch 'rc=0') { Write-Host "  FAIL  the stage's fly compiling a program with no options:"; Write-Host $c; exit 1 }
+$run = Invoke-Bare "& '$P/hello.exe'"
+if ($run -notmatch '(?m)^hello 0\.25\s*$') { Write-Host "  FAIL  program built by the stage's fly printed: $run"; exit 1 }
+Write-Host "  ok    the stage's fly compiles and runs a program with no options: std, runtime, linker, sysroot of its own"
+
+# -- 2b. -O1..-O3 run LLVM's optimization pipeline (fly-lang/fly#313) ---------------
+# It never ran: -O3 wrote the IR of -O0. A local of a small function is an alloca
+# at -O0 and is gone at -O3 (mem2reg/SROA ran); the program still runs.
+$O = (New-Item -ItemType Directory -Force "$OUT/opt").FullName
+@'
+import fly.os.io
+import fly.str
+
+int twice(const int x) {
+    int y = x * 2
+    return y
+}
+
+void main() {
+    io.printLn(str.concat("twice ", str.convert(twice(21))))
+}
+'@ | Set-Content "$O/main.fly" -Encoding UTF8
+foreach ($lv in '0', '3') {
+    $e = & $FLY --src-dir $O "-O$lv" --emit-ll -o "o$lv.ll" --out-dir $O 2>&1 | Out-String
+    if ($LASTEXITCODE -ne 0) { Write-Host "  FAIL  --emit-ll -O$($lv):"; Write-Host $e; exit 1 }
+}
+$fnRe = '(?s)\ndefine [^\n]*twice[^\n]*\{.*?\n\}'
+$f0 = [regex]::Match((Get-Content "$O/o0.ll" -Raw), $fnRe).Value
+$f3 = [regex]::Match((Get-Content "$O/o3.ll" -Raw), $fnRe).Value
+if ($f0 -notmatch 'alloca') { Write-Host "  FAIL  twice() at -O0 has no alloca:"; Write-Host $f0; exit 1 }
+if ($f3 -eq '' -or $f3 -match 'alloca') {
+    Write-Host "  FAIL  twice() at -O3 is not optimized (the pipeline did not run):"; Write-Host $f3; exit 1
+}
+$b3 = & $FLY --src-dir $O -O3 -o opt3 --out-dir $O 2>&1 | Out-String
+if ($LASTEXITCODE -ne 0) { Write-Host '  FAIL  a program at -O3:'; Write-Host $b3; exit 1 }
+$r3 = & "$O/opt3.exe" 2>&1 | Out-String
+if ($r3.Trim() -ne 'twice 42') { Write-Host "  FAIL  the program at -O3 printed: $($r3.Trim())"; exit 1 }
+Write-Host '  ok    -O3 runs the optimization pipeline (no alloca left in a small function), and the program runs'
 
 # -- 3. a project reads its own manifest (fly.meta.package) -------------------------
 $J = (New-Item -ItemType Directory -Force "$OUT/proj").FullName
@@ -84,9 +149,649 @@ try {
     $rc = $LASTEXITCODE
 } finally { Pop-Location }
 if ($rc -ne 0) { Write-Host '  FAIL  fly build of a project'; Get-Content "$J/build.log" | Select-Object -Last 10; exit 1 }
-$pr = & "$J/target/debug/pkgdemo.exe" 2>&1 | Out-String
+$pr = & "$J/.fly/debug/pkgdemo.exe" 2>&1 | Out-String
 if ($pr.Trim() -ne 'pkgdemo 3.2.1') { Write-Host "  FAIL  fly.meta.package: the program printed '$($pr.Trim())'"; exit 1 }
 Write-Host '  ok    a program reads its manifest: fly.meta.package name() and version()'
+
+# A project's builds write below .fly/ alone (fly-lang/fly#285): the output in
+# .fly\<profile>, a build's own state in .fly\<profile>\.state; no target\.
+# `fly clean` removes .fly\.
+if (-not (Test-Path "$J/.fly/debug/.state") -or (Test-Path "$J/target")) {
+    Write-Host '  FAIL  the build did not write below .fly/ alone:'; Get-ChildItem -Force $J | ForEach-Object { $_.Name }; exit 1
+}
+Push-Location $J
+try { & $FLY clean *> $null } finally { Pop-Location }
+if ((Test-Path "$J/.fly") -or -not (Test-Path "$J/Manifest.fly")) { Write-Host '  FAIL  fly clean left .fly/ or took the manifest'; exit 1 }
+Write-Host '  ok    a project''s builds write below .fly/ alone, and fly clean removes it'
+
+# A manifest is checked against the fly.meta schema (fly-lang/fly#299): a field
+# it does not declare - `srcDir` for `srcDirs` - stops the build, with the place
+# it is written. It used to be left out without a word, and the project built
+# was not the one written. A version is its author's: any letters, digits, '.',
+# '-' and '_'.
+$B = (New-Item -ItemType Directory -Force "$OUT/projbad").FullName
+New-Item -ItemType Directory -Force "$B/src" | Out-Null
+Copy-Item "$J/src/main.fly" "$B/src/main.fly"
+$badManifest = @'
+import fly.meta.*
+
+class Manifest : fly.meta.Manifest {
+    string name = "pkgbad"
+    string version = "3.2.1.RC1-SNAPSHOT_demo"
+    Target[] targets = {
+        { name = "pkgbad", srcDir = { "src" } }
+    }
+}
+'@
+$badManifest | Set-Content "$B/Manifest.fly" -Encoding UTF8
+Push-Location $B
+try {
+    $bl = & $FLY build 2>&1 | Out-String
+    $brc = $LASTEXITCODE
+} finally { Pop-Location }
+if ($brc -eq 0 -or -not $bl.Contains("Manifest.fly:7:28: error: unknown field 'srcDir' in a target")) {
+    Write-Host "  FAIL  a manifest with a field the schema does not have (exit $brc):"; Write-Host $bl; exit 1
+}
+if (Test-Path "$B/target") { Write-Host '  FAIL  a manifest that is not valid built something'; exit 1 }
+Write-Host '  ok    a manifest field the schema does not have stops the build, with its place'
+$badManifest.Replace('srcDir = ', 'srcDirs = ') | Set-Content "$B/Manifest.fly" -Encoding UTF8
+Push-Location $B
+try {
+    & $FLY build *> "$B/build.log"
+    $brc = $LASTEXITCODE
+} finally { Pop-Location }
+if ($brc -ne 0) { Write-Host '  FAIL  fly build of the project once its manifest is right'; Get-Content "$B/build.log" | Select-Object -Last 10; exit 1 }
+$bv = & "$B/.fly/debug/pkgbad.exe" 2>&1 | Out-String
+if ($bv.Trim() -ne 'pkgbad 3.2.1.RC1-SNAPSHOT_demo') { Write-Host "  FAIL  a free-form version: the program printed '$($bv.Trim())'"; exit 1 }
+Write-Host '  ok    a version is its author''s: 3.2.1.RC1-SNAPSHOT_demo'
+
+# A project is built with its dependencies (fly-lang/fly#301). `app` depends on
+# the package next to it, by path: `fly build` resolves (there is no Lock.fly),
+# builds `greet` as a library from its own manifest under the project's output,
+# and gives it to the program that imports it. A changed source of the
+# dependency builds it again, and the program with it.
+$P = Join-Path (Resolve-Path $OUT).Path 'pathdep'
+Remove-Item $P -Recurse -Force -ErrorAction SilentlyContinue
+New-Item -ItemType Directory -Force "$P/greet/src", "$P/app/src" | Out-Null
+$greetManifest = @'
+class Manifest : fly.meta.Manifest {
+    string name = "greet"
+    string version = "1.0.0"
+    Target[] targets = { { name = "greet", lib = "static", srcDirs = { "src" } } }
+}
+'@
+$greetManifest | Set-Content "$P/greet/Manifest.fly" -Encoding UTF8
+$greetSource = @'
+namespace greet
+
+public string word() {
+    return "hello"
+}
+'@
+$greetSource | Set-Content "$P/greet/src/greet.fly" -Encoding UTF8
+@'
+class Manifest : fly.meta.Manifest {
+    string name = "app"
+    string version = "0.1.0"
+    Dependency[] dependencies = { new Dependency("greet", "", "", "", "", "", "", "../greet") }
+    Target[] targets = { { name = "app", srcDirs = { "src" } } }
+}
+'@ | Set-Content "$P/app/Manifest.fly" -Encoding UTF8
+@'
+import fly.os.io
+import greet
+
+void main() {
+    io.printLn(greet.word())
+}
+'@ | Set-Content "$P/app/src/main.fly" -Encoding UTF8
+function Invoke-AppBuild([string]$Log) {
+    $env:FLYLANG_CACHE = "$P/cache"
+    Push-Location "$P/app"
+    try {
+        & $FLY build *> $Log
+        return $LASTEXITCODE
+    } finally {
+        Pop-Location
+        Remove-Item Env:FLYLANG_CACHE
+    }
+}
+if ((Invoke-AppBuild "$P/build.log") -ne 0) { Write-Host '  FAIL  fly build of a project with a path dependency'; Get-Content "$P/build.log" | Select-Object -Last 10; exit 1 }
+$dr = (& "$P/app/.fly/debug/app.exe" 2>&1 | Out-String).Trim()
+if ($dr -ne 'hello') { Write-Host "  FAIL  a path dependency: the program printed '$dr'"; exit 1 }
+if (-not (Test-Path "$P/app/Lock.fly")) { Write-Host '  FAIL  the build did not write Lock.fly'; exit 1 }
+Write-Host '  ok    a project builds with a path dependency, and calls it'
+$greetSource.Replace('"hello"', '"ciao"') | Set-Content "$P/greet/src/greet.fly" -Encoding UTF8
+if ((Invoke-AppBuild "$P/build2.log") -ne 0) { Write-Host '  FAIL  the second build'; Get-Content "$P/build2.log" | Select-Object -Last 10; exit 1 }
+$dr = (& "$P/app/.fly/debug/app.exe" 2>&1 | Out-String).Trim()
+if ($dr -ne 'ciao') { Write-Host "  FAIL  a changed dependency: the program printed '$dr'"; Get-Content "$P/build2.log"; exit 1 }
+Write-Host '  ok    a changed source of the dependency rebuilds it and the program'
+$null = Invoke-AppBuild "$P/build3.log"
+if (-not (Get-Content "$P/build3.log" -Raw).Contains('up-to-date app')) { Write-Host '  FAIL  a third build is not up to date:'; Get-Content "$P/build3.log"; exit 1 }
+Write-Host '  ok    with nothing changed, everything is up to date'
+# a dependency with no library is told so
+$greetManifest.Replace('lib = "static", ', '') | Set-Content "$P/greet/Manifest.fly" -Encoding UTF8
+$nrc = Invoke-AppBuild "$P/build4.log"
+if ($nrc -eq 0 -or -not (Get-Content "$P/build4.log" -Raw).Contains("error: dependency 'greet' has no library target")) {
+    Write-Host "  FAIL  a dependency with no library target (exit $nrc):"; Get-Content "$P/build4.log"; exit 1
+}
+Write-Host '  ok    a dependency with no library target stops the build, and says so'
+
+
+# A target is linked again when a library it reads has changed (fly-lang/fly#310):
+# `app` links `greet`, a library target of the same manifest written into
+# @out/lib. Building `greet` alone, then `app`, relinks `app`; it used to report
+# it up to date and keep the old program. With nothing changed, both are up to date.
+$R = Join-Path (Resolve-Path $OUT).Path 'relink'
+Remove-Item $R -Recurse -Force -ErrorAction SilentlyContinue
+New-Item -ItemType Directory -Force "$R/greet", "$R/app" | Out-Null
+@'
+class Manifest : fly.meta.Manifest {
+    string name = "relink"
+    string version = "1.0.0"
+    Target[] targets = {
+        { name = "greet", lib = "static", artifact = "greet", dir = "lib", srcDirs = { "greet" } },
+        { name = "app", dir = "bin", srcDirs = { "app" }, libDirs = { "@out/lib" } }
+    }
+}
+'@ | Set-Content "$R/Manifest.fly" -Encoding UTF8
+$relinkLib = @'
+namespace demo.greet
+
+public string hello() {
+    return "version 1"
+}
+'@
+$relinkLib | Set-Content "$R/greet/greet.fly" -Encoding UTF8
+@'
+import fly.os.io
+import demo.greet
+
+void main() {
+    io.printLn(greet.hello())
+}
+'@ | Set-Content "$R/app/main.fly" -Encoding UTF8
+function Invoke-RelinkBuild([string]$Log, [string]$Target) {
+    Push-Location $R
+    try {
+        if ($Target) { & $FLY build --out-dir out --target $Target *> $Log } else { & $FLY build --out-dir out *> $Log }
+        return $LASTEXITCODE
+    } finally {
+        Pop-Location
+    }
+}
+if ((Invoke-RelinkBuild "$R/build.log" '') -ne 0) { Write-Host '  FAIL  fly build of a library and a program that links it'; Get-Content "$R/build.log" | Select-Object -Last 10; exit 1 }
+$rr = (& "$R/out/bin/app.exe" 2>&1 | Out-String).Trim()
+if ($rr -ne 'version 1') { Write-Host "  FAIL  the program linking a library target printed '$rr'"; exit 1 }
+$null = Invoke-RelinkBuild "$R/build2.log" ''
+$b2 = Get-Content "$R/build2.log" -Raw
+if (-not ($b2.Contains('up-to-date greet') -and $b2.Contains('up-to-date app'))) { Write-Host '  FAIL  a second build is not up to date:'; Get-Content "$R/build2.log"; exit 1 }
+$relinkLib.Replace('version 1', 'version 2') | Set-Content "$R/greet/greet.fly" -Encoding UTF8
+if ((Invoke-RelinkBuild "$R/build3.log" 'greet') -ne 0) { Write-Host '  FAIL  fly build --target greet'; Get-Content "$R/build3.log"; exit 1 }
+if ((Invoke-RelinkBuild "$R/build4.log" 'app') -ne 0) { Write-Host '  FAIL  fly build --target app'; Get-Content "$R/build4.log"; exit 1 }
+$rr = (& "$R/out/bin/app.exe" 2>&1 | Out-String).Trim()
+if ($rr -ne 'version 2') { Write-Host "  FAIL  a library rebuilt alone: the program printed '$rr' (not relinked)"; Get-Content "$R/build4.log"; exit 1 }
+Write-Host '  ok    a library rebuilt alone relinks the program that reads it (fly-lang/fly#310)'
+
+
+# -- 4. a default output name under --out-dir (fly-lang/fly#281) --------------------
+# With no -o the output is named after the entry: the file's stem alone under
+# --out-dir (never the file's directories, which do not exist there), and the
+# source directory's own name when several suites share one executable - `.`
+# being the directory it is.
+$S = (New-Item -ItemType Directory -Force "$OUT/suites").FullName
+New-Item -ItemType Directory -Force "$S/test", "$S/src" | Out-Null
+foreach ($n in 'One', 'Two') {
+    @"
+import fly.assert
+
+suite ${n}Suite {
+
+    void firstTest() {
+        case "first": {
+            assert.assertTrue(true, 1)
+        }
+    }
+}
+"@ | Set-Content "$S/test/${n}Suite.fly" -Encoding UTF8
+}
+Push-Location $S
+try {
+    & $FLY --src-dir . --out-dir out --suite *> "$S/suite.log"
+    $rc = $LASTEXITCODE
+} finally { Pop-Location }
+if ($rc -ne 0) {
+    Write-Host '  FAIL  fly --suite with no -o over suites in a subdirectory'
+    Get-Content "$S/suite.log" | Select-Object -Last 10; exit 1
+}
+$sl = Get-Content "$S/suite.log" -Raw
+foreach ($n in 'One', 'Two') {
+    if ($sl -notmatch "(?m)^suite ${n}Suite: 1 cases, 1 passed, 0 failed") {
+        Write-Host "  FAIL  fly --suite did not run ${n}Suite"; Write-Host $sl; exit 1
+    }
+}
+if (-not (Test-Path "$S/out/suites.exe")) {
+    Write-Host "  FAIL  fly --suite: no $S\out\suites.exe (the source directory's name)"; exit 1
+}
+Write-Host '  ok    fly --suite with no -o builds and runs the suites of a subdirectory: out\suites.exe'
+
+@'
+import fly.os.io
+
+void main() {
+    io.printLn("in a subdirectory")
+}
+'@ | Set-Content "$S/src/main.fly" -Encoding UTF8
+Push-Location $S
+try {
+    & $FLY --src-dir . --out-dir prog *> "$S/prog.log"
+    $rc = $LASTEXITCODE
+} finally { Pop-Location }
+if ($rc -ne 0) {
+    Write-Host '  FAIL  fly with no -o over a main() in a subdirectory'
+    Get-Content "$S/prog.log" | Select-Object -Last 10; exit 1
+}
+$sr = & "$S/prog/main.exe" 2>&1 | Out-String
+if ($sr.Trim() -ne 'in a subdirectory') { Write-Host "  FAIL  $S\prog\main.exe printed: $($sr.Trim())"; exit 1 }
+Write-Host "  ok    a program whose main() is in a subdirectory is named by the file's stem: prog\main.exe"
+
+# an output that cannot be written is named in the error
+Push-Location $S
+try {
+    $el = & $FLY --src-dir . -o missing/dir/app --out-dir prog 2>&1 | Out-String
+} finally { Pop-Location }
+if ($el -notmatch [regex]::Escape("object emission failed: cannot write 'prog/missing/dir/app.o'")) {
+    Write-Host "  FAIL  an unwritable object is not named: $el"; exit 1
+}
+Write-Host '  ok    a failed emission names the path it could not write'
+
+# -- 5. no source is left out without a word (fly-lang/fly#284) ----------------------
+# A source file under a path longer than 260 characters is read like any other
+# (the runtime's Win32 calls are the wide ones, `\\?\` when the path is long:
+# the ANSI calls stopped at MAX_PATH and the walk went on without the file), and
+# a directory the walk cannot read stops the build with its path. In the temp
+# directory, not in the tree: the length must not depend on where the checkout
+# is, and a tree this deep left in .fly\bootstrap\ is one many tools cannot delete.
+$L = Join-Path ([IO.Path]::GetTempPath()) "fly_long_paths_$PID"
+Remove-Item $L -Recurse -Force -ErrorAction SilentlyContinue
+$locked = "$L\deny\src\locked"
+try {
+    $deep = "$L\proj\src\a"
+    1..9 | ForEach-Object { $deep = "$deep\a_directory_with_a_long_name_x$_" }
+    New-Item -ItemType Directory -Force $deep | Out-Null
+    if ("$deep\p.fly".Length -le 260) { Write-Host "  FAIL  the probe path is only $("$deep\p.fly".Length) characters"; exit 1 }
+    @'
+import a
+import fly.os.io
+import fly.str
+
+void main() {
+    io.printLn(str.concat("from a long path: ", str.convert(a.fromA())))
+}
+'@ | Set-Content "$L\proj\src\main.fly" -Encoding UTF8
+    @'
+namespace a
+
+public int fromA() {
+    return 42
+}
+'@ | Set-Content "$deep\p.fly" -Encoding UTF8
+    $ll = & $FLY --src-dir "$L\proj\src" -o long --out-dir "$L\proj\out" 2>&1 | Out-String
+    if ($LASTEXITCODE -ne 0) { Write-Host '  FAIL  a program with a source file under a path longer than 260 characters:'; Write-Host $ll; exit 1 }
+    $lr = & "$L\proj\out\long.exe" 2>&1 | Out-String
+    if ($lr.Trim() -ne 'from a long path: 42') { Write-Host "  FAIL  the program printed: $($lr.Trim())"; exit 1 }
+    Write-Host "  ok    a source file under a path of $("$deep\p.fly".Length) characters is compiled, and the program runs"
+
+    # the object and the executable written under the long path too
+    $lo = & $FLY --src-dir "$L\proj\src" -o long --out-dir "$deep\out" 2>&1 | Out-String
+    if ($LASTEXITCODE -ne 0 -or -not (Test-Path "$deep\out\long.exe")) {
+        Write-Host '  FAIL  an output directory under a path longer than 260 characters:'; Write-Host $lo; exit 1
+    }
+    Write-Host '  ok    an output directory under such a path is written'
+
+    # a directory the walk cannot list
+    New-Item -ItemType Directory -Force $locked | Out-Null
+    Copy-Item "$L\proj\src\main.fly" "$L\deny\src\main.fly"
+    Copy-Item "$deep\p.fly" "$locked\p.fly"
+    icacls $locked /deny "${env:USERNAME}:(RD)" | Out-Null
+    $dl = & $FLY --src-dir "$L\deny\src" -o deny --out-dir "$L\deny\out" 2>&1 | Out-String
+    $drc = $LASTEXITCODE
+    if ($drc -eq 0 -or $dl -notmatch "error: cannot read directory '[^']*locked'") {
+        Write-Host "  FAIL  a source directory that cannot be read (exit $drc):"; Write-Host $dl; exit 1
+    }
+    Write-Host '  ok    a source directory that cannot be read stops the build with its path'
+} finally {
+    if (Test-Path $locked) { icacls $locked /remove:d "${env:USERNAME}" | Out-Null }
+    Remove-Item $L -Recurse -Force -ErrorAction SilentlyContinue
+}
+
+# -- 6. spaces and non-ASCII letters in every path (fly-lang/fly#345) ---------------
+# The toolchain installed under such a path (a user folder `C:\Users\First Last`,
+# `C:\Program Files`), a project in such a directory, an output with a space: the
+# runtime reads its command line, its directory and its environment in UTF-16 and
+# quotes every argument of a child with the Microsoft rules. It used to quote only
+# the program, and to read and convert text in the ANSI code page. The letters are
+# written as [char] so this file stays ASCII.
+$uni = "$([char]0xE9)$([char]0x65E5)"
+$TC = Join-Path (Resolve-Path $OUT).Path "Fly Tool $uni"
+$REL = ".fly/bootstrap/stage$STAGE"
+New-Item -ItemType Directory -Force "$TC/bin", "$TC/lib" | Out-Null
+foreach ($f in 'fly.exe', 'LLVM-C.dll', 'ld.lld.exe') { Copy-Item "$REL/bin/$f" "$TC/bin/$f" }
+Copy-Item "$REL/bin/mingw" "$TC/bin/mingw" -Recurse
+Copy-Item "$REL/lib/*" "$TC/lib" -Recurse
+$TFLY = "$TC/bin/fly.exe"
+$U = Join-Path (Resolve-Path $OUT).Path "my proj $([char]0xF6)"
+New-Item -ItemType Directory -Force $U | Out-Null
+$ui = Invoke-Bare ("Set-Location -LiteralPath '$U'; & '$TFLY' init --name uproj; if (`$LASTEXITCODE) { exit 1 }; " +
+    "& '$TFLY' build; if (`$LASTEXITCODE) { exit 1 }; & '$TFLY' run")
+if ($ui -notmatch 'rc=0' -or $ui -notmatch 'Hello, world!') {
+    Write-Host "  FAIL  fly init, build and run in '$U' with the toolchain in '$TC':"; Write-Host $ui; exit 1
+}
+$exe = "out dir/my pr$([char]0xF6)g"
+$uo = Invoke-Bare ("Set-Location -LiteralPath '$U'; New-Item -ItemType Directory -Force 'out dir' | Out-Null; " +
+    "& '$TFLY' --src-dir src -o '$exe'; if (`$LASTEXITCODE) { exit 1 }; & './$exe.exe'")
+if ($uo -notmatch 'rc=0' -or $uo -notmatch 'Hello, world!') {
+    Write-Host "  FAIL  fly -o '$exe' in '$U':"; Write-Host $uo; exit 1
+}
+Write-Host '  ok    a toolchain and a project under paths with spaces and non-ASCII letters: init, build, run, -o'
+Remove-Item $TC, $U -Recurse -Force -ErrorAction SilentlyContinue
+
+# -- 7. the command line is strict (fly-lang/fly#346) --------------------------------
+# An unknown option, a missing or invalid value, an argument too many and an
+# option combination that cannot do what it says are errors (exit 1, never 0
+# and never a crash), in the subcommands too. They used to be ignored: -O4 was
+# -O3, `fly build --relase` built the debug profile, `--suite --no-output`
+# exited 0 without running a suite.
+$C = (New-Item -ItemType Directory -Force "$OUT/cli").FullName
+@'
+import fly.os.io
+
+void main() {
+    io.printLn("cli")
+}
+'@ | Set-Content "$C/main.fly" -Encoding UTF8
+@'
+import fly.meta.*
+
+class Manifest : fly.meta.Manifest {
+    string name = "cli"
+    string version = "1.0.0"
+    Target[] targets = { new Target("cli", "main.fly", "") }
+}
+'@ | Set-Content "$C/Manifest.fly" -Encoding UTF8
+# Expect-CliError ARGS TEXT - fly ARGS, run in $C, exits 1 and prints TEXT.
+function Expect-CliError([string[]]$FlyArgs, [string]$Text) {
+    Push-Location $C
+    try {
+        $o = & $FLY @FlyArgs 2>&1 | Out-String
+        $rc = $LASTEXITCODE
+    } finally { Pop-Location }
+    if ($rc -ne 1 -or -not $o.Contains($Text)) {
+        Write-Host "  FAIL  fly $($FlyArgs -join ' '): want exit 1 and '$Text', got exit $($rc):"; Write-Host $o; exit 1
+    }
+}
+$cliErrors = @(
+    @(@('-O4', '--no-output'), "invalid value '4' for -O (expected 0, 1, 2 or 3)"),
+    @(@('-Ox', '--no-output'), "invalid value 'x' for -O"),
+    @(@('-O', '--emit-ll', '-o', 'x.ll'), "invalid value '--emit-ll' for -O"),
+    @(@('-O99999999999', '--no-output'), "invalid value '99999999999' for -O"),
+    @(@('-j', 'abc', '--no-output'), "invalid value 'abc' for -j (expected a number)"),
+    @(@('-j', '99999999999', '--no-output'), "invalid value '99999999999' for -j"),
+    @(@('--emit-ll', '--emit-bc'), 'cannot specify both --emit-ll and --emit-bc'),
+    @(@('-S', '--emit-ll'), 'cannot specify both --emit-as and --emit-ll'),
+    @(@('--suite', '--no-output'), 'cannot specify --suite with --no-output'),
+    @(@('--suite', '-c'), 'cannot specify --suite with'),
+    @(@('--suite', '--emit-ll'), 'cannot specify --suite with'),
+    @(@('--suite', '--lib-dyn'), 'cannot specify --suite with'),
+    @(@('--suite='), "option '--suite=' requires a value"),
+    @(@('--test='), "option '--test=' requires a value"),
+    @(@('--target='), "option '--target' requires a value"),
+    @(@('--version', 'extra'), "'--version' takes no other argument"),
+    @(@('version', 'extra'), "'version' takes no other argument"),
+    @(@('-L', 'nothere', '--no-output'), "-L: no directory 'nothere'"),
+    @(@('--src-dir', 'nothere', '--no-output'), "--src-dir: no directory 'nothere'"),
+    @(@('-v', 'build'), "'build' is a subcommand: it comes first"),
+    @(@('--mcmodel', 'banana', '-c'), "invalid --mcmodel 'banana'"),
+    @(@('--mcmodel', 'tiny', '-c'), '--mcmodel tiny is not supported for target'),
+    @(@('build', '--relase'), "unknown option '--relase' for fly build"),
+    @(@('build', '--profile'), "option '--profile' requires a value"),
+    @(@('build', '--target'), "option '--target' requires a value"),
+    @(@('build', '--release', '--profile', 'debug'), 'cannot specify both --release and --profile'),
+    @(@('build', '--profile', 'a', '--profile', 'b'), "option '--profile' given twice"),
+    @(@('build', '--target', 'nope'), "no target named 'nope' in the manifest"),
+    @(@('build', 'extra'), "unexpected argument 'extra'"),
+    @(@('test', '--bogus'), "unknown option '--bogus' for fly test"),
+    @(@('clean', '--bogus'), "unknown option '--bogus' for fly clean"),
+    @(@('run', 'a', 'b'), "unexpected argument 'a'"),
+    @(@('fmt', '--bogus', 'main.fly'), "unknown option '--bogus' for fly fmt"),
+    @(@('init', '--name'), "option '--name' requires a value")
+)
+foreach ($ce in $cliErrors) { Expect-CliError $ce[0] $ce[1] }
+Write-Host "  ok    $($cliErrors.Count) unknown options, invalid values and extra arguments are errors (exit 1)"
+Push-Location $C
+try {
+    $h = & $FLY build --help 2>&1 | Out-String
+    $hrc = $LASTEXITCODE
+    $ok = & $FLY -O 2 -j 4 --no-output 2>&1 | Out-String
+    $okrc = $LASTEXITCODE
+} finally { Pop-Location }
+if ($hrc -ne 0 -or -not $h.Contains('usage: fly build [--release | --profile <name>]')) {
+    Write-Host "  FAIL  fly build --help (exit $hrc):"; Write-Host $h; exit 1
+}
+if ($okrc -ne 0) { Write-Host "  FAIL  fly -O 2 -j 4 --no-output (exit $okrc):"; Write-Host $ok; exit 1 }
+Write-Host '  ok    fly build --help prints its options; -O 2 -j 4 are taken'
+# --target-cpu and --mcmodel reach LLVM's target machine: an unknown CPU is
+# reported by LLVM, a known one is not; the large code model calls through a
+# 64-bit address (movabs), the default one does not.
+Push-Location $C
+try {
+    $cpuBad = & $FLY --target-cpu banana -S -o bad.s 2>&1 | Out-String
+    $cpuOk = & $FLY --target-cpu x86-64-v3 -S -o v3.s 2>&1 | Out-String
+    $cpuOkRc = $LASTEXITCODE
+    $null = & $FLY -S -o small.s 2>&1
+    $cm = & $FLY --mcmodel large -S -o large.s 2>&1 | Out-String
+    $cmRc = $LASTEXITCODE
+} finally { Pop-Location }
+if (-not $cpuBad.Contains("'banana' is not a recognized processor")) {
+    Write-Host '  FAIL  --target-cpu banana did not reach LLVM:'; Write-Host $cpuBad; exit 1
+}
+if ($cpuOkRc -ne 0 -or $cpuOk.Contains('not a recognized processor')) {
+    Write-Host "  FAIL  --target-cpu x86-64-v3 (exit $cpuOkRc):"; Write-Host $cpuOk; exit 1
+}
+if ($cmRc -ne 0 -or -not (Get-Content "$C/large.s" -Raw).Contains('movabs') -or (Get-Content "$C/small.s" -Raw).Contains('movabs')) {
+    Write-Host "  FAIL  --mcmodel large does not change the code (exit $cmRc):"; Write-Host $cm; exit 1
+}
+Write-Host '  ok    --target-cpu and --mcmodel reach the target machine'
+
+# -- 8. the project commands keep their word (fly-lang/fly#347) ----------------------
+# Run in .fly\bootstrap\test, each project a directory of its own.
+$C = Join-Path (Resolve-Path $OUT).Path 'commands'
+New-Item -ItemType Directory -Force $C | Out-Null
+$prog = @'
+import fly.os.io
+
+void main() {
+    io.printLn("NAME")
+}
+'@
+# Invoke-In DIR ARGS... - run the stage's fly in DIR; its output, `rc=<exit>` last.
+function Invoke-In([string]$Dir) {
+    Push-Location $Dir
+    try {
+        $o = & $FLY @args 2>&1 | Out-String
+        return "$o`nrc=$LASTEXITCODE"
+    } finally { Pop-Location }
+}
+
+# fly init writes over nothing, and only a manifest that loads
+$I = (New-Item -ItemType Directory -Force "$C/init/src").Parent.FullName
+'// my own program' | Set-Content "$I/src/main.fly" -Encoding UTF8
+$io = Invoke-In $I init --name mine
+if ($io -notmatch 'rc=3' -or $io -notmatch 'error: src/main.fly already exists' -or
+        (Get-Content "$I/src/main.fly" -Raw) -notmatch 'my own program' -or (Test-Path "$I/Manifest.fly")) {
+    Write-Host '  FAIL  fly init over an existing src/main.fly:'; Write-Host $io; exit 1
+}
+Remove-Item "$I/src" -Recurse -Force
+foreach ($bad in @(@('--name', 'Bad Name'), @('--version', '1 0'))) {
+    $io = Invoke-In $I init @bad
+    if ($io -notmatch 'rc=3' -or $io -notmatch 'error: no project created' -or (Test-Path "$I/Manifest.fly") -or
+            (Test-Path "$I/src")) {
+        Write-Host "  FAIL  fly init $bad wrote a project no command can read:"; Write-Host $io; exit 1
+    }
+}
+Write-Host '  ok    fly init writes over no src/main.fly, and refuses a name or a version the manifest refuses'
+
+# the path of a positional target is the file built: two programs in one
+# directory, announced by their names; a path missing, empty or above the
+# project is an error
+$T = (New-Item -ItemType Directory -Force "$C/targets/src").Parent.FullName
+$prog.Replace('NAME', 'program a') | Set-Content "$T/src/a.fly" -Encoding UTF8
+$prog.Replace('NAME', 'program b') | Set-Content "$T/src/b.fly" -Encoding UTF8
+function Set-Targets([string]$Targets) {
+    @"
+class Manifest : fly.meta.Manifest {
+    string name = "targets"
+    string version = "1.0.0"
+    Target[] targets = { $Targets }
+}
+"@ | Set-Content "$T/Manifest.fly" -Encoding UTF8
+}
+Set-Targets 'new Target("a", "src/a.fly", ""), new Target("b", "src/b.fly", "")'
+$to = Invoke-In $T build
+if ($to -notmatch 'rc=0' -or $to -notmatch '(?m)^  fly a\s*$' -or $to -notmatch '(?m)^  fly b\s*$') {
+    Write-Host '  FAIL  two positional targets in one directory:'; Write-Host $to; exit 1
+}
+$ta = (& "$T/.fly/debug/a.exe" 2>&1 | Out-String).Trim()
+$tb = (& "$T/.fly/debug/b.exe" 2>&1 | Out-String).Trim()
+if ($ta -ne 'program a' -or $tb -ne 'program b') { Write-Host "  FAIL  the two programs printed '$ta' and '$tb'"; exit 1 }
+$cases = @(
+    @('new Target("x", "src/nothere.fly", "")', "error: target 'x': path 'src/nothere.fly' does not exist"),
+    @('new Target("x", "", "")', "error: target 'x': no path (the source file to build)"),
+    @('new Target("x", "../a.fly", "")', "error: target 'x': path '../a.fly' is outside the project"))
+foreach ($tc in $cases) {
+    Set-Targets $tc[0]
+    $to = Invoke-In $T build
+    if ($to -notmatch 'rc=1' -or -not $to.Contains($tc[1])) { Write-Host "  FAIL  $($tc[0]):"; Write-Host $to; exit 1 }
+}
+Write-Host '  ok    a positional target builds the file its path names; a path missing, empty or above the project is an error'
+
+# a manifest that does not parse says where
+Set-Targets 'new Target("a", "src/a.fly" "")'
+$to = Invoke-In $T build
+if ($to -notmatch 'rc=210' -or $to -notmatch "Manifest.fly:4:\d+: error: ") {
+    Write-Host '  FAIL  a manifest syntax error without its place:'; Write-Host $to; exit 1
+}
+Write-Host '  ok    a manifest syntax error names its line and column'
+
+# --entry: a second program with no namespace, next to the first (the other
+# file's main() is not part of the build)
+$E = (New-Item -ItemType Directory -Force "$C/entry/tool", "$C/entry/app", "$C/entry/out")[0].Parent.FullName
+$prog.Replace('NAME', 'the tool') | Set-Content "$E/tool/Tool.fly" -Encoding UTF8
+$prog.Replace('NAME', 'the app') | Set-Content "$E/app/main.fly" -Encoding UTF8
+$eo = Invoke-In $E --entry tool/Tool.fly --src-dir tool --src-dir app -o out/tool
+$er = if (Test-Path "$E/out/tool.exe") { (& "$E/out/tool.exe" 2>&1 | Out-String).Trim() } else { '' }
+if ($eo -notmatch 'rc=0' -or $er -ne 'the tool') { Write-Host "  FAIL  --entry next to another main() (printed '$er'):"; Write-Host $eo; exit 1 }
+Write-Host '  ok    --entry builds a second program with no namespace next to the first'
+
+# fly test leaves out a *Suite.fly that declares no suite, and says so
+$U = (New-Item -ItemType Directory -Force "$C/tests/src").Parent.FullName
+@'
+class Manifest : fly.meta.Manifest {
+    string name = "tests"
+    string version = "1.0.0"
+    Target[] targets = { new Target("tests", "src/main.fly", "") }
+}
+'@ | Set-Content "$U/Manifest.fly" -Encoding UTF8
+$prog.Replace('NAME', 'main') | Set-Content "$U/src/main.fly" -Encoding UTF8
+$prog.Replace('NAME', 'not a suite') | Set-Content "$U/src/HelperSuite.fly" -Encoding UTF8
+@'
+namespace tests
+
+import fly.assert
+
+suite RealSuite {
+
+    void oneTest() {
+        case "one": {
+            assert.assertTrue(true, 1)
+        }
+    }
+}
+'@ | Set-Content "$U/src/RealSuite.fly" -Encoding UTF8
+$uo = Invoke-In $U test
+if ($uo -notmatch 'rc=0' -or $uo -notmatch '(?m)^  skip  src/HelperSuite \(no suite\)\s*$' -or
+        $uo -notmatch '(?m)^  PASS  src/RealSuite\s*$' -or $uo.Contains('not a suite')) {
+    Write-Host '  FAIL  fly test with a *Suite.fly that declares no suite:'; Write-Host $uo; exit 1
+}
+Write-Host '  ok    fly test leaves out a *Suite.fly that declares no suite, with a line saying so'
+
+# fly fmt: what it cannot format is an error; dot-directories are not entered;
+# a parse error names the file; switch bodies are laid out; the comment after
+# the `}` of a block that spans lines stays; formatting twice changes nothing
+$F = (New-Item -ItemType Directory -Force "$C/fmt/.fly/gen").Parent.Parent.FullName
+'x' | Set-Content "$F/notes.txt" -Encoding UTF8
+$oneLine = "void g() { return }`n"
+[IO.File]::WriteAllText("$F/.fly/gen/g.fly", $oneLine)
+foreach ($fc in @(@('nothere', "fmt: no such file or directory: 'nothere'"), @('notes.txt', "fmt: not a Fly source file: 'notes.txt'"))) {
+    $fo = Invoke-In $F fmt $fc[0]
+    if ($fo -notmatch 'rc=2' -or -not $fo.Contains($fc[1])) { Write-Host "  FAIL  fly fmt $($fc[0]):"; Write-Host $fo; exit 1 }
+}
+[IO.File]::WriteAllText("$F/bad.fly", "void main( {`n}`n")
+$fo = Invoke-In $F fmt bad.fly
+if ($fo -notmatch 'rc=2' -or $fo -notmatch '(?m)^bad\.fly:1:\d+: error: ') { Write-Host '  FAIL  a parse error of fly fmt:'; Write-Host $fo; exit 1 }
+Remove-Item "$F/bad.fly"
+$before = @'
+void f(const int x) {
+    if x > 0 {
+        x = 1
+    }  // stays here
+    if x > 1 { x = 2 }  // moves up
+    switch x { case 1: x = 3 case 2, 3: x = 4  break default: x = 5 }
+    switch x {
+        case 1: {
+            x = 6
+        }
+        default: x = 7  x = 8
+    }
+}
+'@
+$after = @'
+void f(const int x) {
+    if x > 0 {
+        x = 1
+    }  // stays here
+    if x > 1 { // moves up
+        x = 2
+    }
+    switch x {
+        case 1:
+            x = 3
+        case 2, 3:
+            x = 4
+            break
+        default:
+            x = 5
+    }
+    switch x {
+        case 1: {
+            x = 6
+        }
+        default:
+            x = 7
+            x = 8
+    }
+}
+'@
+[IO.File]::WriteAllText("$F/f.fly", $before.Replace("`r`n", "`n") + "`n")
+$fo = Invoke-In $F fmt .
+$got = [IO.File]::ReadAllText("$F/f.fly")
+if ($fo -notmatch 'rc=0' -or $got -ne ($after.Replace("`r`n", "`n") + "`n")) {
+    Write-Host '  FAIL  fly fmt laid f.fly out as:'; Write-Host $got; Write-Host $fo; exit 1
+}
+if ([IO.File]::ReadAllText("$F/.fly/gen/g.fly") -ne $oneLine) { Write-Host '  FAIL  fly fmt entered .fly/'; exit 1 }
+$fo = Invoke-In $F fmt --check .
+if ($fo -notmatch 'rc=0') { Write-Host '  FAIL  fly fmt is not stable on its own output:'; Write-Host $fo; exit 1 }
+Write-Host '  ok    fly fmt: errors for what it cannot format, no dot-directories, switch layout, comments in place, stable'
 
 Write-Host 'test_fly_build: all checks passed'
 exit 0

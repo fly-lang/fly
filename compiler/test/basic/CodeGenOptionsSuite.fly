@@ -5,7 +5,7 @@ import fly.assert
 import fly.str
 
 // CodeGenOptionsSuite — default option values, the no-builtin function list, and
-// the full directly-declared field surface ported from the C++ CodeGenOptions.h.
+// the setters/getters of its string, scalar and ";"-delimited list fields.
 suite CodeGenOptionsSuite {
 
     void defaultsTest() {
@@ -23,6 +23,7 @@ suite CodeGenOptionsSuite {
             assert.assertStr(o.getFP32DenormalMode(), "ieee", 14)
             assert.assertStr(o.getThreadModel(), "", 15)
             assert.assertStr(o.getMainFileName(), "", 16)
+            delete o
         }
     }
 
@@ -37,6 +38,7 @@ suite CodeGenOptionsSuite {
             assert.assertFalse(o.isNoBuiltinFunc("printf"), 10)
             // whole-segment match only: "mem" must not match "memset"/"memcpy"
             assert.assertFalse(o.isNoBuiltinFunc("mem"), 11)
+            delete o
         }
     }
 
@@ -65,6 +67,7 @@ suite CodeGenOptionsSuite {
             assert.assertStr(o.getFloatABI(), "hard", 27)
             assert.assertStr(o.getOptRecordFormat(), "yaml", 28)
             assert.assertStr(o.getOptimizationRemarkPattern(), "inline", 29)
+            delete o
         }
     }
 
@@ -82,6 +85,7 @@ suite CodeGenOptionsSuite {
             assert.assertTrue(str.contains(o.getPassPlugins(), ";/tmp/p.so;"), 43)
             o.addLinkerOption("-lfoo")
             assert.assertTrue(str.contains(o.getLinkerOptions(), ";-lfoo;"), 44)
+            delete o
         }
     }
 }

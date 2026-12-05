@@ -1,0 +1,1 @@
+a 'bool' cannot be an operand of fail

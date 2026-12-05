@@ -1,0 +1,21 @@
+// A field with an initializer and then the destructor, the natural order of the
+// members: the initializer ends where the destructor begins (fly-lang/fly#343).
+class Counter {
+    static int closed = 0
+}
+
+class Res {
+    int v = 1
+
+    delete() {
+        Counter.closed = Counter.closed + this.v
+    }
+}
+
+void main() {
+    Res r = new Res()
+    delete r
+    if Counter.closed != 1 {
+        fail 1, "the destructor did not run"
+    }
+}

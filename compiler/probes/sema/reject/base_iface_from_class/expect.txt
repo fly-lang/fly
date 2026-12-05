@@ -1,0 +1,1 @@
+an interface extends only interfaces, not the class 'Box'

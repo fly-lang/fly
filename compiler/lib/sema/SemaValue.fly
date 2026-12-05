@@ -11,14 +11,12 @@ import fly.compiler.ast.ASTStringValue
 import fly.compiler.ast.ASTArrayValue
 import fly.compiler.ast.ASTStructValue
 import fly.compiler.ast.ASTNullValue
-import fly.compiler.ast.ASTUnsetValue
 import fly.data.List
 
 // ─────────────────────────────────────────────────────────────────────────────
-// SemaValue — resolved literal values, 1:1 with C++ SemaValue and subclasses.
-// Adaptation: numeric payloads (APInt/APFloat in C++) are kept as the literal
-// text `string`, mirroring the already-string ASTNumberValue; parse to int/double
-// only where constant arithmetic needs it. Complex value internals are minimal
+// SemaValue — resolved literal values: the base and one subclass per literal kind.
+// Numeric payloads are kept as the literal text `string`, as ASTNumberValue
+// already holds them; parse to int/double only where constant arithmetic needs it. Complex value internals are minimal
 // for now (deferred until a consumer needs them).
 // ─────────────────────────────────────────────────────────────────────────────
 
@@ -149,6 +147,11 @@ public class SemaArrayValue : SemaValue {
     public void accept(const SemaVisitor v) {
         v.visit(this)
     }
+
+    // free — the objects this one owns go with it.
+    public void free() {
+        delete this.values
+    }
 }
 
 // SemaStructValue — resolved `{name = expr, ...}` struct literal (B029):
@@ -178,19 +181,16 @@ public class SemaStructValue : SemaValue {
     public void accept(const SemaVisitor v) {
         v.visit(this)
     }
+
+    // free — the objects this one owns go with it.
+    public void free() {
+        delete this.names
+        delete this.exprs
+    }
 }
 
 public class SemaNullValue : SemaValue {
     public SemaNullValue(const ASTNullValue ast, const SemaType type) {
-        super(ast, type)
-    }
-    public void accept(const SemaVisitor v) {
-        v.visit(this)
-    }
-}
-
-public class SemaUnsetValue : SemaValue {
-    public SemaUnsetValue(const ASTUnsetValue ast, const SemaType type) {
         super(ast, type)
     }
     public void accept(const SemaVisitor v) {

@@ -1,0 +1,9 @@
+// Two interfaces, each extending the other.
+interface I : J {
+}
+
+interface J : I {
+}
+
+void main() {
+}

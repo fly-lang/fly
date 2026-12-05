@@ -79,6 +79,7 @@ suite ExecCompoundAssignSuite {
             box.v += 5
             box.v *= 2
             assert.assertEqI(box.read(), 30, 401)
+            delete box
         }
         case "compound result feeds later expressions": {
             int a = 3

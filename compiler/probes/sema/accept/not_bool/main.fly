@@ -1,0 +1,15 @@
+// `!b` on a bool as the condition of an `if` and of a `while`
+// (fly-lang/fly#201: once the backend got a non-i1 branch condition).
+void main() {
+    bool b = false
+    int n = 0
+    if !b {
+        n = 1
+    }
+    while !b {
+        b = true
+    }
+    if n != 1 || b == false {
+        fail 1, "! on a bool"
+    }
+}

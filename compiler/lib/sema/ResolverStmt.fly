@@ -24,27 +24,36 @@ public class ResolverStmt {
         // Does control certainly leave the function inside this block? One exiting
         // statement is enough — whatever follows it is unreachable.
         bool anyExit = false
-        bool afterReturn = false
+        bool afterJump = false
+        bool jumps = false
         int i = 0
         while i < content.size() {
             ASTStmt s = content.get(i)
-            // A statement that follows a `return` in the same block can never
-            // run. It used to be lowered anyway, into a basic block with no
-            // terminator, and the build died in the LLVM verifier with no source
-            // location. Reported once per block, at the first dead statement.
-            // Only `return` is treated this way: a `fail` is routinely followed
-            // by the `return` that satisfies the every-path rule.
-            if afterReturn {
+            // A statement that follows a jump in the same block can never run: a
+            // `return`, a `break`, a `continue`, or a nested `{ }` block that
+            // jumps (fly-lang/fly#337). It used to be lowered anyway, into a
+            // basic block with no terminator, and the build died in the LLVM
+            // verifier with no source location. Reported once per block, at the
+            // first dead statement. A `fail` is not a jump here: it is routinely
+            // followed by the `return` that satisfies the every-path rule.
+            if afterJump {
                 r.diag(s.getLoc(), DiagID.err_sema_unreachable_code)
-                afterReturn = false
+                afterJump = false
             }
-            if s.getStmtKind() == ASTStmtKind.STMT_RETURN {
-                afterReturn = true
+            ASTStmtKind sk = s.getStmtKind()
+            if sk == ASTStmtKind.STMT_RETURN || sk == ASTStmtKind.STMT_BREAK || sk == ASTStmtKind.STMT_CONTINUE {
+                afterJump = true
+                jumps = true
             }
             r.setStmtExits(false)
             s.accept(r)
             if r.getStmtExits() {
                 anyExit = true
+            }
+            // a nested block left its own verdict on the way out
+            if sk == ASTStmtKind.STMT_BLOCK && r.getBlockJumps() {
+                afterJump = true
+                jumps = true
             }
             // A bare nested `{ }` block (scoping block, braced switch-case body)
             // resolves into r.lastBlock but attaches itself NOWHERE — every other
@@ -63,27 +72,19 @@ public class ResolverStmt {
         ResolverStmt.warnUnused(r)
         r.exitScope()
         r.setStmtExits(anyExit)
+        r.setBlockJumps(jumps)
     }
 
     // warnUnused — at the end of a block, the locals it declared that no name ever
     // referred to: a leftover, or a typo that made another name the one in use. Not
-    // reported: a name starting with `_` (unused on purpose), and a `new unique` owner
-    // or a `new shared` holder, whose scope alone gives it a job (it releases the
-    // object when the block ends).
+    // reported: a name starting with `_` (unused on purpose).
     public static void warnUnused(const Resolver r) {
         List<Symbol> syms = r.getCurrentScope().getAllSymbols()
         int i = 0
         while i < syms.size() {
             Symbol s = syms.get(i)
             if s.getKind() == SymbolKind.LOCAL_VAR && s.isUsed() == false && s.getDeclLoc() != null {
-                bool quiet = str.startsWith(s.getName(), "_")
-                SemaExpr e = s.getExprRef()
-                if e != null {
-                    if e.isUniqueOwner() || e.isSharedHolder() {
-                        quiet = true
-                    }
-                }
-                if quiet == false {
+                if str.startsWith(s.getName(), "_") == false {
                     r.diagStr(s.getDeclLoc(), DiagID.warn_sema_unused_variable, s.getName())
                 }
             }
@@ -126,29 +127,33 @@ public class ResolverStmt {
         ASTExpr ie = node.getExpr()
         if ie != null {
             r.setExpectedType(slv.getType())    // so `T[] a = {...}` types the literal
-            r.setUniqueSite(ie)                 // the one place `new unique` may appear
             ie.accept(r)
-            r.setUniqueSite(null)
             r.setExpectedType(null)
             init = r.getCurrentExpr()
-            // the initializer must be assignable to the declared type (the
-            // reference runs CheckAssignment here; parity for the kind level)
+            // the initializer must be assignable to the declared type: its
+            // kind (checkAssignTypes) and its numeric range (checkNarrowing)
             if init != null {
                 checkAssignTypes(r, ie.getLoc(), slv.getType(), init.getType())
                 checkNarrowing(r, ie.getLoc(), slv.getType(), init)
             }
         }
         // `T[] k` with NEITHER a size NOR an initializer has no length to give it,
-        // so it can only ever be an empty array nobody can fill — the reference has
-        // always rejected it and B048 rule 2 makes that the agreed semantics. The
-        // self-host used to accept it silently and hand back {null, 0}.
+        // so it can only ever be an empty array nobody can fill: it is rejected
+        // (B048 rule 2). It used to be accepted silently and hand back {null, 0}.
+        //
+        // A type parameter that stands for an array (`T res` in List<int[]>) is
+        // not that mistake: the generic code holds an element, the empty array
+        // until one is stored in it.
         if init == null {
             SemaType dt = slv.getType()
+            ASTType ldt = lv.getType()
             if dt != null {
                 SemaArrayType dat = dt.asArray()
                 if dat != null {
                     if dat.getSizeExpr() == null {
-                        r.diag(node.getLoc(), DiagID.err_sema_array_no_size_or_init)
+                        if ldt != null && ldt.asArrayType() != null {
+                            r.diag(node.getLoc(), DiagID.err_sema_array_no_size_or_init)
+                        }
                     } else {
                         // A SIZED array of objects is born full: codegen puts one
                         // `new C()` in every index, so the element must be
@@ -185,29 +190,8 @@ public class ResolverStmt {
         SemaBlockStmt blk = r.getCurrentSemaBlock()
         blk.addContent(ds)
 
-        // Alloc tracking (Stage 7): a `C x = new C(...)` binds an owned heap class
-        // handle — register it for free at this scope's exit. (Conservative: only
-        // direct new-into-local; escape analysis / smart-pointer ownership is the
-        // soundness follow-up.)
-        if init != null {
-            ResolverStmt.trackUnique(r, node, slv, init, ds)
-            SemaCall ic = init.asCall()
-            if ic != null {
-                if ic.isNew() {
-                    SemaType vt = slv.getType()
-                    if vt != null {
-                        SemaClassType vc = vt.asClass()
-                        if vc != null {
-                            // STRUCTs are stack objects (alloca): freeing them at
-                            // scope exit would call free() on a stack pointer
-                            if vc.getClassKind() != SemaClassKind.STRUCT {
-                                blk.addAlloc(slv)
-                            }
-                        }
-                    }
-                }
-            }
-        }
+        // An object made with `new` belongs to the program until an explicit
+        // `delete`: leaving the scope releases nothing of it (fly-lang/fly#321).
 
         // A string LOCAL owns a heap buffer under clone-on-store (its decl clones a
         // borrowed RHS / moves an owned temp / defaults to {null,0}) → register it for
@@ -235,6 +219,15 @@ public class ResolverStmt {
             if svt.isArray() {
                 blk.addAlloc(slv)
             }
+            // A STRUCT local owns the strings and arrays of its members, which
+            // every copy into it duplicates (fly-lang/fly#324): registered like a
+            // string; the cleanup skips a struct with no such member.
+            SemaClassType sct = svt.asClass()
+            if sct != null {
+                if sct.getClassKind() == SemaClassKind.STRUCT {
+                    blk.addAlloc(slv)
+                }
+            }
         }
     }
 
@@ -259,7 +252,6 @@ public class ResolverStmt {
         SemaBlockStmt blk = r.getCurrentSemaBlock()
         List<SemaParam> retParams = ResolverStmt.returnParamsOf(r)
         List<ASTExpr> values = node.getExprs()
-        List<SemaExpr> moves = new List<SemaExpr>()     // unique owners this return hands out
 
         if values.size() == 0 {
             // A bare `return` is an early exit, valid only where no value is due.
@@ -284,15 +276,7 @@ public class ResolverStmt {
                 } else {
                     ASTExpr lhs = ASTBuilder.CreateIdentifier(node.getLoc(), slot.getName(), null)
                     ASTExpr assign = ASTBuilder.CreateBinary(node.getLoc(), ASTBinaryKind.OP_BINARY_ASSIGN, lhs, value)
-                    r.setReturnAssign(true)
                     assign.accept(r)
-                    r.setReturnAssign(false)
-                    List<SemaExpr> rm = r.getReturnMoves()
-                    int mi = 0
-                    while mi < rm.size() {
-                        moves.add(rm.get(mi))
-                        mi = mi + 1
-                    }
                     SemaExprStmt es = SemaBuilder.CreateExprStmt(node, r.getCurrentExpr())
                     blk.addContent(es)
                 }
@@ -301,13 +285,9 @@ public class ResolverStmt {
         }
 
         SemaReturnStmt rs = SemaBuilder.CreateReturnStmt(node, null)
-        int mj = 0
-        while mj < moves.size() {
-            rs.addMove(moves.get(mj))
-            mj = mj + 1
-        }
         blk.addContent(rs)
         r.setStmtExits(true)
+        delete retParams
     }
 
     // returnParamsOf — the hidden slots appended to the current function's
@@ -424,6 +404,10 @@ public class ResolverStmt {
         se.accept(r)
         SemaExpr sExpr = r.getCurrentExpr()
         SemaSwitchStmt ssw = SemaBuilder.CreateSwitchStmt(node, sExpr)
+        bool subjectOk = ResolverStmt.checkSwitchSubject(r, se, sExpr)
+        SemaConstFold fold = new SemaConstFold()
+        List<SemaConstValue> seen = new List<SemaConstValue>()
+        List<ASTExpr> seenAt = new List<ASTExpr>()
         // A switch exits when it has a default and no case can fall out of it: a
         // case ending in `break` continues after the switch, so it does not.
         bool allExit = true
@@ -437,6 +421,9 @@ public class ResolverStmt {
             ASTExpr ce = c.getExpr()
             ce.accept(r)
             SemaExpr cExpr = r.getCurrentExpr()
+            if subjectOk {
+                ResolverStmt.checkCaseLabel(r, fold, ce, cExpr, sExpr.getType(), seen, seenAt)
+            }
             ASTBlockStmt cs = c.getStmt()
             // No case falls into the next (from 0.15). A value of `case 3, 4:` other
             // than the last shares the next body: a null block, which codegen
@@ -470,6 +457,9 @@ public class ResolverStmt {
             ssw.setDefault(dBlk)
         }
 
+        delete seen
+        delete seenAt
+        delete fold
         ResolverStmt.warnNonExhaustive(r, node, sExpr)
         r.exitSwitch()
         SemaBlockStmt blk = r.getCurrentSemaBlock()
@@ -478,6 +468,136 @@ public class ResolverStmt {
         }
         r.setSawBreak(prevBreak)
         r.setStmtExits(allExit)
+    }
+
+    // checkSwitchSubject — a switch selects on an integer, a `bool` or an enum
+    // value: one LLVM switch compares integers (fly-lang/fly#336). A `string`,
+    // a floating value, a `pointer` or an object is an error at the subject.
+    // False also for a subject that did not resolve (already diagnosed): its
+    // labels are then not checked.
+    public static bool checkSwitchSubject(const Resolver r, const ASTExpr se, const SemaExpr sExpr) {
+        if sExpr == null {
+            return false
+        }
+        SemaType st = sExpr.getType()
+        if st == null {
+            return false
+        }
+        if st.isError() {
+            return false
+        }
+        if st.isBool() || st.isEnum() {
+            return true
+        }
+        if st.isInteger() && str.equals(st.getName(), "pointer") == false {
+            return true
+        }
+        r.diagStr(se.getLoc(), DiagID.err_sema_switch_type, st.getName())
+        return false
+    }
+
+    // checkCaseLabel — one label of a switch over `st`: a constant (SemaConstFold:
+    // a literal, an enum value, a `static const` field, an expression over them)
+    // of the subject's type that fits it, and not a value an earlier label of the
+    // same switch already has (fly-lang/fly#336). Up to 0.15.2 none was checked: a
+    // repeated or variable label, or a string subject, stopped in the LLVM
+    // verifier, and a label outside the type was cut to it (`case 300:` taken by a
+    // byte 44). `seen` and `seenAt` hold the values and labels so far.
+    public static void checkCaseLabel(const Resolver r, const SemaConstFold fold, const ASTExpr ce,
+                                      const SemaExpr cExpr, const SemaType st, const List<SemaConstValue> seen,
+                                      const List<ASTExpr> seenAt) {
+        if cExpr == null {
+            return
+        }
+        SemaType ct = cExpr.getType()
+        if ct == null {
+            return
+        }
+        if ct.isError() {
+            return
+        }
+        bool typeOk = false
+        if st.isEnum() {
+            typeOk = ct.isEnum() && ct.isEquals(st)
+        } elsif st.isBool() {
+            typeOk = ct.isBool()
+        } else {
+            typeOk = ct.isInteger() && str.equals(ct.getName(), "pointer") == false
+        }
+        if typeOk == false {
+            r.diagStr2(ce.getLoc(), DiagID.err_sema_case_type, ct.getName(), st.getName())
+            return
+        }
+        SemaConstValue v = fold.fold(cExpr)
+        if v == null {
+            // an overflow among constants was reported where it happens
+            if fold.isOverflowed() == false {
+                r.diag(ce.getLoc(), DiagID.err_sema_case_not_constant)
+            }
+            return
+        }
+        bool isBool = v.getKind() == SemaConstKind.CONST_BOOL
+        if st.isBool() != isBool {
+            return
+        }
+        if isBool == false && st.isInteger() && ResolverStmt.caseFits(fold, ce, v, st) == false {
+            r.diagStr2(ce.getLoc(), DiagID.err_sema_case_range, ResolverStmt.caseText(v, st), st.getName())
+            return
+        }
+        int i = 0
+        while i < seen.size() {
+            SemaConstValue p = seen.get(i)
+            if p.getInt() == v.getInt() && p.getBool() == v.getBool() {
+                r.diagStr(ce.getLoc(), DiagID.err_sema_case_duplicate, ResolverStmt.caseText(v, st))
+                ASTExpr first = seenAt.get(i)
+                r.diag(first.getLoc(), DiagID.note_sema_previous_case)
+                return
+            }
+            i = i + 1
+        }
+        seen.add(v)
+        seenAt.add(ce)
+    }
+
+    // caseFits — does integer label `v` (written `ce`) lie in the range of the
+    // subject's type `st`? A ulong literal above the long range keeps its bit
+    // pattern, a negative long: written as a literal (a `-` is an operator over
+    // the literal, never part of it), it fits a 64-bit unsigned subject.
+    public static bool caseFits(const SemaConstFold fold, const ASTExpr ce, const SemaConstValue v,
+                                const SemaType st) {
+        if fold.fits(v.getInt(), st) {
+            return true
+        }
+        return st.getRank() == 64 && ce.getExprKind() == ASTExprKind.EXPR_VALUE
+    }
+
+    // caseText — a label's value as the messages show it: the enum constant's
+    // name, `true`/`false`, or the integer.
+    public static string caseText(const SemaConstValue v, const SemaType st) {
+        if v.getKind() == SemaConstKind.CONST_BOOL {
+            if v.getBool() {
+                return "true"
+            }
+            return "false"
+        }
+        SemaEnumType et = st.asEnum()
+        if et != null {
+            List<ASTNode> nodes = et.getAST().getNodes()
+            long index = 0
+            int j = 0
+            while j < nodes.size() {
+                ASTNode n = nodes.get(j)
+                ASTEnumEntry e = n.asEnumEntry()
+                if e != null {
+                    if index == v.getInt() {
+                        return e.getName()
+                    }
+                    index = index + 1
+                }
+                j = j + 1
+            }
+        }
+        return str.convertL(v.getInt())
     }
 
     // warnNonExhaustive — a switch over an enum, with no default, that leaves some
@@ -538,6 +658,7 @@ public class ResolverStmt {
         if count > 0 {
             r.diagStr2(node.getLoc(), DiagID.warn_sema_non_exhaustive_switch, et.getName(), missing)
         }
+        delete covered
     }    // loop — init / condition / body / post, all sharing one loop scope.
     public static void loopStmt(const Resolver r, const ASTLoopStmt node) {
         SemaLoopStmt slp = SemaBuilder.CreateLoopStmt(node, false)
@@ -678,7 +799,7 @@ public class ResolverStmt {
 
         string xsName = r.nextForInName()
         string ivName = r.nextForInName()
-        List<ASTModifier> noMods = new List<ASTModifier>()
+        List<ASTModifier> noMods = new List<ASTModifier>()   // xsAst's: each node owns its own list
 
         SemaLoopStmt slp = SemaBuilder.CreateLoopStmt(node, false)
         r.enterLoop()
@@ -694,7 +815,8 @@ public class ResolverStmt {
         slp.addInit(xsDecl)
 
         // 3) init: pointer __forin_b  (no initializer → zero-initialized)
-        ASTLocalVar ivAst = ASTBuilder.CreateLocalVar(loc, ASTBuilder.CreatePtrSizeType(loc), ivName, noMods)
+        ASTLocalVar ivAst = ASTBuilder.CreateLocalVar(loc, ASTBuilder.CreatePtrSizeType(loc), ivName,
+                new List<ASTModifier>())
         SemaLocalVar ivVar = SemaBuilder.CreateLocalVar(ivAst, SemaBuiltin.getPtrSizeType())
         Symbol ivSym = new Symbol(ivName, SymbolKind.LOCAL_VAR, ivVar)
         ivSym.setExprRef(ivVar)
@@ -713,7 +835,8 @@ public class ResolverStmt {
 
         // 5) item: ElemT <item> = __forin_a.get(__forin_b) — registered BEFORE the
         //    body resolves so the body's references find it in scope
-        ASTLocalVar itAst = ASTBuilder.CreateLocalVar(loc, ASTBuilder.CreatePtrSizeType(loc), itemName, noMods)
+        ASTLocalVar itAst = ASTBuilder.CreateLocalVar(loc, ASTBuilder.CreatePtrSizeType(loc), itemName,
+                new List<ASTModifier>())
         SemaLocalVar itVar = SemaBuilder.CreateLocalVar(itAst, elemT)
         Symbol itSym = new Symbol(itemName, SymbolKind.LOCAL_VAR, itVar)
         itSym.setExprRef(itVar)
@@ -754,6 +877,9 @@ public class ResolverStmt {
         if blk != null {
             blk.addContent(slp)
         }
+        delete postList
+        delete getArgs
+        delete noArgs
     }
 
     // loopInArray — `for item in arr` over a native `T[]`. The item local is
@@ -821,6 +947,10 @@ public class ResolverStmt {
             third.accept(r)
             sf.setThird(r.getCurrentExpr())
         }
+        ResolverStmt.checkFailOperands(r, node, sf)
+        ResolverStmt.checkFailThis(r, fn, first, sf.getFirst())
+        ResolverStmt.checkFailThis(r, fn, second, sf.getSecond())
+        ResolverStmt.checkFailThis(r, fn, third, sf.getThird())
         ResolverStmt.escapeFailOperand(sf.getFirst())
         ResolverStmt.escapeFailOperand(sf.getSecond())
         ResolverStmt.escapeFailOperand(sf.getThird())
@@ -831,6 +961,104 @@ public class ResolverStmt {
         // `fail` writes the error struct and returns — not stack unwinding, but
         // from this function's point of view control is gone.
         r.setStmtExits(true)
+    }
+
+    // checkFailOperands — `fail` takes an integer code, a string message and an
+    // object, at most one of each, in any order (fly-lang/fly#338). The code is an
+    // `int`: what does not convert to one implicitly needs a cast (`fail
+    // 3000000000` wrapped to a negative code, and the process exited 0). A float,
+    // a bool, an enum (its first constant is 0, "no failure"), a struct and an
+    // array are not operands; neither are two codes, messages or objects, of
+    // which only the last was kept (an object leaked).
+    public static void checkFailOperands(const Resolver r, const ASTFailStmt node, const SemaFailStmt sf) {
+        List<ASTExpr> asts = new List<ASTExpr>()
+        List<SemaExpr> ops = new List<SemaExpr>()
+        asts.add(node.getFirstExpr())
+        ops.add(sf.getFirst())
+        asts.add(node.getSecondExpr())
+        ops.add(sf.getSecond())
+        asts.add(node.getThirdExpr())
+        ops.add(sf.getThird())
+        bool code = false
+        bool msg = false
+        bool obj = false
+        int i = 0
+        while i < 3 {
+            ASTExpr a = asts.get(i)
+            SemaExpr e = ops.get(i)
+            SemaType t = null
+            if e != null {
+                t = e.getType()
+            }
+            if a != null && t != null && t.getKind() != SemaKind.TYPE_PARAM {
+                SourceLocation loc = a.getLoc()
+                SemaClassType c = t.asClass()
+                if t.isInteger() {
+                    if code {
+                        r.diagStr(loc, DiagID.err_sema_fail_twice, "integer code")
+                    }
+                    code = true
+                    ResolverStmt.checkFailCode(r, loc, e, t)
+                } elsif t.isString() {
+                    if msg {
+                        r.diagStr(loc, DiagID.err_sema_fail_twice, "string message")
+                    }
+                    msg = true
+                } elsif c != null && c.getClassKind() != SemaClassKind.STRUCT {
+                    if obj {
+                        r.diagStr(loc, DiagID.err_sema_fail_twice, "object")
+                    }
+                    obj = true
+                } else {
+                    r.diagStr(loc, DiagID.err_sema_fail_operand, t.getName())
+                }
+            }
+            i = i + 1
+        }
+        delete ops
+        delete asts
+    }
+
+    // checkFailCode — the integer code of a `fail` must fit an `int` as an `int`
+    // declaration would take it: a literal that fits, a narrower integer, or a
+    // cast. `pointer` never does.
+    public static void checkFailCode(const Resolver r, const SourceLocation loc, const SemaExpr e, const SemaType t) {
+        SemaType it = SemaBuiltin.getIntType()       // pooled: not deleted here
+        bool fits = true
+        if str.equals(t.getName(), "pointer") {
+            fits = false
+        } elsif isSignedInt(t) == false && t.getRank() >= it.getRank() {
+            fits = false                       // uint, ulong
+        } elsif t.getRank() > it.getRank() {
+            fits = false                       // long
+        }
+        if fits == false && e == r.getLitExpr() {
+            fits = intLiteralFits(r.getLitRaw(), r.isLitNeg(), it.getRank())
+        }
+        if fits == false {
+            r.diagStr(loc, DiagID.err_sema_fail_code_range, t.getName())
+        }
+    }
+
+    // checkFailThis — `fail …, this` in a constructor: a constructor that fails
+    // releases the object it was building (fly-lang/fly#254), so `this` cannot
+    // travel out in the error, whose `handle` would delete it a second time.
+    public static void checkFailThis(const Resolver r, const SemaFunctionBase fn, const ASTExpr ast, const SemaExpr e) {
+        if e == null {
+            return
+        }
+        if e.getKind() != SemaKind.INSTANCE_VAR {
+            return
+        }
+        SemaClassMethod cm = fn.asClassMethod()
+        if cm == null {
+            return
+        }
+        if cm.isConstructor() {
+            r.diag(ast.getLoc(), DiagID.err_sema_fail_this_in_ctor)
+            // reported here: not again as a `this` used as a value
+            r.takeThisReceiver(ast)
+        }
     }
 
     // escapeFailOperand — an object handle named in a `fail` travels out in the
@@ -872,11 +1100,14 @@ public class ResolverStmt {
             blk.addContent(sh)
         }
         r.exitHandle()
+        // A handle never exits on every path by itself: a failure in its body skips
+        // the rest of it, `return` included, and goes on after the handle.
+        r.setStmtExits(false)
     }
 
     // test — inline `test { body }`: STRIPPED entirely when not compiling in test
     // mode (zero IR); otherwise the body resolves in its own scope/block into a
-    // SemaTestStmt (reference Resolver::visit(ASTTestStmt)).
+    // SemaTestStmt.
     public static void testStmt(const Resolver r, const ASTTestStmt node) {
         if r.isTestMode() == false {
             return
@@ -895,7 +1126,7 @@ public class ResolverStmt {
     }
 
     // case — standalone `case "label": { body }`: only valid inside a suite
-    // method whose name ends with "Test" (reference Resolver::visit(ASTCaseStmt)).
+    // method whose name ends with "Test"; anywhere else it is a syntax error.
     // The label was recorded by the parser on the AST node; the body resolves in
     // its own scope/block into a SemaCaseStmt.
     public static void caseStmt(const Resolver r, const ASTCaseStmt node) {
@@ -941,7 +1172,13 @@ public class ResolverStmt {
         if re == null {
             return
         }
+        ResolverExpr.noteParamWrite(r, e)
         string why = deleteTargetProblem(re)
+        // a const field named bare (`delete f` in a method) carries no flag of its
+        // own: writesConst judges it like the assignment does
+        if str.isEmpty(why) && ResolverExpr.writesConst(r, e, re) {
+            why = "the variable is declared 'const'"
+        }
         if str.isEmpty(why) == false {
             r.diagStr(node.getLoc(), DiagID.err_sema_delete_target, why)
             return
@@ -953,117 +1190,6 @@ public class ResolverStmt {
                 blk.addContent(sd)
             }
         }
-    }
-
-    // trackUnique — ownership for a declaration `C y = init`:
-    //   init is `new unique C(...)`  → y owns the object: deleted at scope end;
-    //   init is a unique owner x     → the object MOVES to y, which owns it, and x
-    //                                  is left null (codegen, via moveFrom);
-    //   init is `new shared`, a holder or a weak ref → y is a holder (a weak one is PROMOTED);
-    //   init is `weak h`              → y is a weak reference; `new weak` is an error.
-    public static void trackUnique(const Resolver r, const ASTStmt node, const SemaLocalVar slv,
-            const SemaExpr init, const SemaDeclStmt ds) {
-        SemaCall ic = init.asCall()
-        if ic != null {
-            ASTCallKind k = ic.getAST().getCallKind()
-            if k == ASTCallKind.CALL_NEW_UNIQUE {
-                SemaClassType uc = ic.getType().asClass()
-                if uc != null && uc.getClassKind() == SemaClassKind.STRUCT {
-                    r.diagStr(node.getLoc(), DiagID.err_sema_unique_move,
-                            "a struct is a value on the stack: create it with a plain 'new'")
-                    return
-                }
-                slv.setUniqueOwner(true)
-            } elsif k == ASTCallKind.CALL_NEW_SHARED {
-                SemaClassType sc = ic.getType().asClass()
-                if sc != null && sc.getClassKind() == SemaClassKind.STRUCT {
-                    r.diagStr(node.getLoc(), DiagID.err_sema_shared_ref,
-                            "a struct is a value on the stack: create it with a plain 'new'")
-                    return
-                }
-                slv.setSharedHolder(true)
-            } elsif k == ASTCallKind.CALL_NEW_WEAK {
-                r.diagStr(node.getLoc(), DiagID.err_sema_weak_ref,
-                        "a weak reference does not create an object, it observes a shared one: write 'weak h'")
-            } elsif ResolverStmt.callReturnsShared(ic) {
-                // `C y = make()` where make returns a holder: y holds that reference.
-                slv.setSharedHolder(true)
-                SemaBlockStmt sblk = r.getCurrentSemaBlock()
-                if sblk != null {
-                    sblk.addAlloc(slv)
-                }
-            } elsif ResolverStmt.callReturnsOwned(ic) {
-                // `C y = make()` where make returns an owner: y owns the result.
-                slv.setUniqueOwner(true)
-                SemaBlockStmt oblk = r.getCurrentSemaBlock()
-                if oblk != null {
-                    oblk.addAlloc(slv)
-                }
-            }
-            return
-        }
-        if init.isUniqueOwner() && init.getKind() == SemaKind.LOCAL_VAR {
-            slv.setUniqueOwner(true)
-            ds.setMoveFrom(init)
-            SemaBlockStmt blk = r.getCurrentSemaBlock()
-            if blk != null {
-                blk.addAlloc(slv)
-            }
-        }
-        // `C w = weak h`: w is a weak reference (released at scope end).
-        if init.isWeakMake() {
-            slv.setWeakRef(true)
-            SemaBlockStmt wblk = r.getCurrentSemaBlock()
-            if wblk != null {
-                wblk.addAlloc(slv)
-            }
-            return
-        }
-        // `C p = w` with w weak: a PROMOTION — p is a holder of the object if it
-        // still lives (codegen counts it), null otherwise.
-        if init.isWeakRef() {
-            slv.setSharedHolder(true)
-            SemaBlockStmt pblk = r.getCurrentSemaBlock()
-            if pblk != null {
-                pblk.addAlloc(slv)
-            }
-            return
-        }
-        // `C y = x` with x a shared holder (a local or a holding field): y holds a
-        // COUNTED copy (codegen retains); x keeps its own reference.
-        if init.isSharedHolder() {
-            slv.setSharedHolder(true)
-            SemaBlockStmt hblk = r.getCurrentSemaBlock()
-            if hblk != null {
-                hblk.addAlloc(slv)
-            }
-        }
-    }
-
-    // callReturnsOwned — is `c` a call (not a `new`) to a function that hands back
-    // an owner through `return`?
-    // callReturnsShared — is `c` a call (not a `new`) to a function that hands back
-    // a shared holder through `return`?
-    public static bool callReturnsShared(const SemaCall c) {
-        if c.isNew() {
-            return false
-        }
-        SemaFunctionBase fn = c.getFunction()
-        if fn == null {
-            return false
-        }
-        return fn.returnsShared()
-    }
-
-    public static bool callReturnsOwned(const SemaCall c) {
-        if c.isNew() {
-            return false
-        }
-        SemaFunctionBase fn = c.getFunction()
-        if fn == null {
-            return false
-        }
-        return fn.returnsOwned()
     }
 
     // deleteTargetProblem — why `re` cannot be deleted, or "" when it can.

@@ -1,0 +1,20 @@
+// A struct is a value: assigning one copies it, and a brace literal builds one
+// (fly-lang/fly#201).
+struct Pt {
+    int x
+    int y
+}
+
+void main() {
+    Pt a = new Pt()
+    a.x = 1
+    Pt b = a
+    b.x = 9
+    if a.x != 1 || b.x != 9 {
+        fail 1, "a struct assignment copies"
+    }
+    Pt p = {x = 3, y = 4}
+    if p.x != 3 || p.y != 4 {
+        fail 2, "struct literal"
+    }
+}

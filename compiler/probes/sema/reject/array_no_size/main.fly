@@ -1,0 +1,5 @@
+// An array declaration needs a size or an initializer: `int[] k` alone is an
+// error, `int[3] k` and `int[] k = {1, 2}` are not (fly-lang/fly#201).
+void main() {
+    int[] k
+}

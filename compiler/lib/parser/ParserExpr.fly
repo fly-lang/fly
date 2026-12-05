@@ -7,9 +7,8 @@ import fly.data.*
 import fly.str
 
 // ─────────────────────────────────────────────────────────────────────────────
-// ParserExpr — expression parsing, split out of Parser to mirror the C++
-// fly/compiler/Parser/ParserExpr.cpp. Uses STATIC methods that thread the Parser
-// `p` (like the C++ ParserClass/Enum/Function which take a Parser*), so there is
+// ParserExpr — expression parsing, split out of Parser. Uses STATIC methods that
+// thread the Parser `p` (like ParserClass/ParserEnum/ParserFunction), so there is
 // no stored Parser field and thus no Parser<->ParserExpr instance cycle (that
 // cycle crashes the current fly codegen — see task #11). Precedence climbing:
 // assignment → ternary → binary → unary → postfix → primary.
@@ -24,13 +23,26 @@ public class ParserExpr {
         return ParserExpr.parseAssign(p)
     }
 
+    // parseAssign — an expression, a level of nesting deeper than where it stands
+    // (fly-lang/fly#341: Parser.enterNest).
     public static ASTExpr parseAssign(const Parser p) {
+        if p.enterNest() == false {
+            return ASTBuilder.CreateNullValue(p.curLoc())
+        }
+        p.beginExpr()
+        ASTExpr e = ParserExpr.parseAssignIn(p)
+        p.endExpr()
+        p.leaveNest()
+        return e
+    }
+
+    public static ASTExpr parseAssignIn(const Parser p) {
         ASTExpr left = ParserExpr.parseTernary(p)
         if p.curIsPunct("=") {
             SourceLocation oploc = p.curLoc()
             p.bump()
+            p.countOp(oploc)
             ASTExpr right = ParserExpr.parseAssign(p)
-            p.noteOwnerField(left, right)
             return ASTBuilder.CreateBinary(oploc, ASTBinaryKind.OP_BINARY_ASSIGN, left, right)
         }
         // compound assignment `a += b` … `a >>= b` (B015, doc 8.4): right-
@@ -65,6 +77,7 @@ public class ParserExpr {
             if isCompound {
                 SourceLocation oploc = p.curLoc()
                 p.bump()
+                p.countOp(oploc)
                 ASTExpr right = ParserExpr.parseAssign(p)
                 return ASTBuilder.CreateBinary(oploc, ck, left, right)
             }
@@ -78,6 +91,7 @@ public class ParserExpr {
         if p.curIsPunct("?") {
             SourceLocation tloc = p.curLoc()
             p.bump()
+            p.countOp(tloc)
             ASTExpr t = ParserExpr.parse(p)
             SourceLocation floc = p.curLoc()
             if p.curIsPunct(":") {
@@ -85,7 +99,11 @@ public class ParserExpr {
             } else {
                 p.reportErr(DiagID.err_parser_ternary_expr)
             }
+            if p.enterNest() == false {
+                return ASTBuilder.CreateNullValue(p.curLoc())
+            }
             ASTExpr f = ParserExpr.parseTernary(p)
+            p.leaveNest()
             return ASTBuilder.CreateTernary(cond, tloc, t, floc, f)
         }
         return cond
@@ -107,6 +125,10 @@ public class ParserExpr {
             if prec >= minPrec && prec > 0 {
                 SourceLocation oploc = p.curLoc()
                 p.bump()
+                p.countOp(oploc)
+                if p.hadErr() {
+                    go = false
+                }
                 ASTExpr right = ParserExpr.parseBin(p, prec + 1)
                 string rightOp = p.getLastBinOp()
                 ParserExpr.checkMix(p, oploc, op, leftOp)
@@ -147,32 +169,30 @@ public class ParserExpr {
     }
 
     public static ASTExpr parseUnary(const Parser p) {
-        // `weak h` — CONTEXTUAL like the `new` qualifiers: `weak` is an operator only
-        // when a name follows, so it stays a valid name everywhere else.
+        // `weak h` was a weak reference (fly-lang/fly#321 removed it): an error
+        // that names the replacement. Only when a name follows, as it was, so
+        // `weak` stays a valid name everywhere else.
         if p.curIsIdent() && p.nxtIsIdent() && str.equals(p.curText(), "weak") {
-            SourceLocation wloc = p.curLoc()
+            p.noteRemoved(p.curLoc(), "weak")
             p.bump()
-            ASTExpr target = ParserExpr.parseUnary(p)
-            ASTExpr w = ASTBuilder.CreateUnary(wloc, ASTUnaryKind.OP_UNARY_WEAK, target)
-            p.setLastWeak(w)
-            return w
+            return ParserExpr.parseOperand(p)
         }
         if p.curIsPunct("!") {
             SourceLocation loc = p.curLoc()
             p.bump()
-            ASTExpr operand = ParserExpr.parseUnary(p)
+            ASTExpr operand = ParserExpr.parseOperand(p)
             return ASTBuilder.CreateUnary(loc, ASTUnaryKind.OP_UNARY_NOT_LOG, operand)
         }
         if p.curIsPunct("++") {
             SourceLocation loc = p.curLoc()
             p.bump()
-            ASTExpr operand = ParserExpr.parseUnary(p)
+            ASTExpr operand = ParserExpr.parseOperand(p)
             return ASTBuilder.CreateUnary(loc, ASTUnaryKind.OP_UNARY_PRE_INCR, operand)
         }
         if p.curIsPunct("--") {
             SourceLocation loc = p.curLoc()
             p.bump()
-            ASTExpr operand = ParserExpr.parseUnary(p)
+            ASTExpr operand = ParserExpr.parseOperand(p)
             return ASTBuilder.CreateUnary(loc, ASTUnaryKind.OP_UNARY_PRE_DECR, operand)
         }
         // unary minus (B007, doc Appendix B): `-x` in operand position only —
@@ -181,10 +201,21 @@ public class ParserExpr {
         if p.curIsPunct("-") {
             SourceLocation loc = p.curLoc()
             p.bump()
-            ASTExpr operand = ParserExpr.parseUnary(p)
+            ASTExpr operand = ParserExpr.parseOperand(p)
             return ASTBuilder.CreateUnary(loc, ASTUnaryKind.OP_UNARY_NEG, operand)
         }
         return ParserExpr.parsePostfix(p)
+    }
+
+    // parseOperand — the operand of a prefix operator or a cast, a level of nesting
+    // deeper (fly-lang/fly#341).
+    public static ASTExpr parseOperand(const Parser p) {
+        if p.enterNest() == false {
+            return ASTBuilder.CreateNullValue(p.curLoc())
+        }
+        ASTExpr e = ParserExpr.parseUnary(p)
+        p.leaveNest()
+        return e
     }
 
     public static ASTExpr parsePostfix(const Parser p) {
@@ -192,6 +223,10 @@ public class ParserExpr {
         bool go = true
         while go {
             if p.curIsPunct(".") {
+                p.countOp(p.curLoc())
+                if p.hadErr() {
+                    go = false
+                }
                 p.bump()
                 SourceLocation loc = p.curLoc()
                 string nm = ""
@@ -212,10 +247,12 @@ public class ParserExpr {
             } elsif p.curIsPunct("[") {
                 // Array subscript `base[index]`. It belongs INSIDE the suffix loop,
                 // not after it, so it chains in both directions: `m[i][j]` reads a
-                // nested array and `k[i].f` reaches a field of an element. (The
-                // reference parser cannot chain the second form — here it comes for
-                // free from the loop.)
+                // nested array and `k[i].f` reaches a field of an element.
                 SourceLocation sloc = p.curLoc()
+                p.countOp(sloc)
+                if p.hadErr() {
+                    go = false
+                }
                 p.bump()
                 ASTExpr idx = ParserExpr.parse(p)
                 p.expectPunct("]")
@@ -268,12 +305,88 @@ public class ParserExpr {
         return call
     }
 
+    // checkNumber — a number literal is decimal digits, an optional fraction ('.' and
+    // digits) and an optional exponent ('e' or 'E', a sign, digits), and its value fits:
+    // an integer at most the largest ulong, a floating-point one finite as a double
+    // (fly-lang/fly#332). The lexer takes the letters and dots that follow the digits
+    // into the token, and nothing read the text again: `0x10` compiled as 10, `12abc`
+    // as 12, `2.5.3` as 0.0, a too-long integer wrapped and `1e400` was inf.
+    public static void checkNumber(const Parser p, const SourceLocation loc, const string text) {
+        int n = str.len(text)
+        int i = ParserExpr.skipDigits(text, 0, n)
+        int digitsEnd = i
+        bool isFloat = false
+        if i < n && ParserExpr.byteOf(text, i) == 46 {
+            isFloat = true
+            i = ParserExpr.skipDigits(text, i + 1, n)
+        }
+        if i < n {
+            int e = ParserExpr.byteOf(text, i)
+            if e == 101 || e == 69 {
+                isFloat = true
+                i = i + 1
+                if i < n {
+                    int sg = ParserExpr.byteOf(text, i)
+                    if sg == 43 || sg == 45 {
+                        i = i + 1
+                    }
+                }
+                int expStart = i
+                i = ParserExpr.skipDigits(text, i, n)
+                if i == expStart {
+                    i = -1
+                }
+            }
+        }
+        if i != n {
+            p.noteNumber(loc, text, "")
+            return
+        }
+        if isFloat {
+            int err = 0
+            double _v = str.toDouble(text, err)
+            if err != 0 {
+                p.noteNumber(loc, text, "double")
+            }
+            return
+        }
+        // an integer: its digits without the leading zeros, against the largest ulong
+        int first = 0
+        while first < digitsEnd - 1 && ParserExpr.byteOf(text, first) == 48 {
+            first = first + 1
+        }
+        int len = digitsEnd - first
+        bool tooBig = len > 20
+        if len == 20 {
+            tooBig = str.compare(str.substring(text, first, digitsEnd), "18446744073709551615") > 0
+        }
+        if tooBig {
+            p.noteNumber(loc, text, "ulong")
+        }
+    }
+
+    // skipDigits — the index of the first byte of `text` from `i` (of `n`) that is
+    // not a decimal digit.
+    public static int skipDigits(const string text, const int i, const int n) {
+        int k = i
+        while k < n && ParserExpr.byteOf(text, k) >= 48 && ParserExpr.byteOf(text, k) <= 57 {
+            k = k + 1
+        }
+        return k
+    }
+
+    // byteOf — byte `i` of `text`, 0..255.
+    public static int byteOf(const string text, const int i) {
+        return str.byteAt(text, i) & 255
+    }
+
     // parseLiteral — a value literal (number/string/bool/null), or null if the current
     // token is not a literal. Split out of parsePrimary to keep each method small (a
     // monolithic many-branch method trips a codegen "Broken function").
     public static ASTExpr parseLiteral(const Parser p) {
         SourceLocation loc = p.curLoc()
         if p.curIsNumber() {
+            ParserExpr.checkNumber(p, loc, p.curText())
             ASTNumberValue n = ASTBuilder.CreateNumberValue(loc, p.curText())
             p.bump()
             return n
@@ -323,7 +436,7 @@ public class ParserExpr {
             if p.curIsBuiltinType() && p.nxtIsPunct(")") && p.curIsKw("error") == false {
                 ASTType castTy = p.parseBuiltinType()
                 p.expectPunct(")")
-                ASTExpr operand = ParserExpr.parseUnary(p)
+                ASTExpr operand = ParserExpr.parseOperand(p)
                 return ASTBuilder.CreateCast(operand, castTy)
             }
             ASTExpr e = ParserExpr.parse(p)
@@ -351,7 +464,7 @@ public class ParserExpr {
 
     // parseArrayLiteral — `{ expr (, expr)* }` → ASTArrayValue. A trailing comma and
     // the empty `{}` are accepted. `{ ident = expr, ... }` is a STRUCT literal
-    // (B029, mirroring the reference's ParseValues): ident + `=` can't begin an
+    // (B029): ident + `=` can't begin an
     // array element (assignment isn't a value), so the shape is unambiguous.
     public static ASTExpr parseArrayLiteral(const Parser p) {
         SourceLocation loc = p.curLoc()
@@ -377,7 +490,9 @@ public class ParserExpr {
             }
         }
         p.expectPunct("}")
-        return ASTBuilder.CreateArrayValue(loc, elems)
+        ASTExpr result = ASTBuilder.CreateArrayValue(loc, elems)
+        delete elems
+        return result
     }
 
     // parseStructLiteral — `name = expr (, name = expr)*` up to `}` (the opening
@@ -387,6 +502,7 @@ public class ParserExpr {
         bool go = p.curIsPunct("}") == false && p.hadErr() == false
         while go {
             string nm = ""
+            SourceLocation nmLoc = p.curLoc()
             if p.curIsIdent() {
                 nm = p.curText()
                 p.bump()
@@ -397,7 +513,7 @@ public class ParserExpr {
             if go {
                 p.expectPunct("=")
                 ASTExpr v = ParserExpr.parse(p)
-                st.addField(nm, v)
+                st.addField(nm, v, nmLoc)
                 if p.curIsPunct(",") {
                     p.bump()
                     if p.curIsPunct("}") {
@@ -418,21 +534,14 @@ public class ParserExpr {
     public static ASTExpr parseNew(const Parser p) {
         SourceLocation loc = p.curLoc()
         p.expectKw("new")
-        // `new unique C()`, `new shared C()`, `new weak C()`: the ownership
-        // qualifiers are CONTEXTUAL — a qualifier only right after `new` and only
-        // when a class name follows (`new unique()` still constructs a class named
-        // `unique`), so they stay usable as ordinary names everywhere else.
-        ASTCallKind newKind = ASTCallKind.CALL_NEW
+        // `new unique C()`, `new shared C()` and `new weak C()` were removed
+        // (fly-lang/fly#321): an error that names the replacement. A qualifier
+        // only right after `new` and only when a class name follows, as it was
+        // (`new unique()` constructs a class named `unique`).
         if p.curIsIdent() && p.nxtIsIdent() {
             string q = p.curText()
-            if str.equals(q, "unique") {
-                newKind = ASTCallKind.CALL_NEW_UNIQUE
-                p.bump()
-            } elsif str.equals(q, "shared") {
-                newKind = ASTCallKind.CALL_NEW_SHARED
-                p.bump()
-            } elsif str.equals(q, "weak") {
-                newKind = ASTCallKind.CALL_NEW_WEAK
+            if str.equals(q, "unique") || str.equals(q, "shared") || str.equals(q, "weak") {
+                p.noteRemoved(loc, str.concat("new ", q))
                 p.bump()
             }
         }
@@ -442,9 +551,19 @@ public class ParserExpr {
         // where the name actually is, four columns further.
         SourceLocation nloc = p.curLoc()
         string nm = ""
+        // `new left.P()`, `new probe.left.P()`: the segments before the class
+        // name are kept apart, the name stays the last one (fly-lang/fly#268)
+        List<ASTName> qual = new List<ASTName>()
         if p.curIsNamePart() {
             nm = p.curText()
             p.bump()
+            while p.curIsPunct(".") && p.nxtIsIdent() {
+                qual.add(new ASTName(nloc, nm))
+                p.bump()
+                nloc = p.curLoc()
+                nm = p.curText()
+                p.bump()
+            }
         } else {
             p.reportErr(DiagID.err_parser_new_instance)
         }
@@ -464,13 +583,20 @@ public class ParserExpr {
             }
             p.closeTypeArgs()
         }
-        ASTCall call = ParserExpr.parseCallTail(p, loc, nm, newKind, null)
+        ASTCall call = ParserExpr.parseCallTail(p, loc, nm, ASTCallKind.CALL_NEW, null)
         call.setNameLoc(nloc)
         int i = 0
         while i < targs.size() {
             call.addTypeArg(targs.get(i))
             i = i + 1
         }
+        int qi = 0
+        while qi < qual.size() {
+            call.addQualifier(qual.get(qi))
+            qi = qi + 1
+        }
+        delete targs
+        delete qual
         return call
     }
 }

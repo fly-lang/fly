@@ -1,17 +1,20 @@
 namespace fly.compiler.codegen
 
 import fly.compiler.sema.*
+import fly.compiler.codegen.CodeGenOwn
 import fly.compiler.codegen.CodeGenExpr
 import fly.compiler.codegen.CodeGenModule
 import fly.compiler.codegen.CodeGenLLVM
 import fly.compiler.codegen.CodeGenClass
 import fly.compiler.codegen.CodeGenError
+import fly.compiler.codegen.CodeGenStmt
 import llvm.api.*
 import fly.data.List
+import fly.str
 
 // ─────────────────────────────────────────────────────────────────────────────
-// CodeGenArray — lowering for native arrays. Representation (mirrors the C++
-// reference): `%array = { ptr data, i64 len }`, a fat pointer — field 0 is the
+// CodeGenArray — lowering for native arrays. Representation:
+// `%array = { ptr data, i64 len }`, a fat pointer — field 0 is the
 // heap data buffer (null when empty), field 1 the element count. Static
 // companions keep each CodeGenExpr.visit() a one-liner (large visit bodies trip
 // the self-host "Broken function" codegen bug).
@@ -24,8 +27,8 @@ public class CodeGenArray {
     // arrayValue — an array literal `{e0, e1, ...}` as a %array struct VALUE:
     //   empty  → { null, 0 }        (no allocation)
     //   n > 0  → malloc(n*sizeof(elem)); store each element; { data, n }
-    // BOTH fields are written (unlike the reference, which omits len for literals —
-    // that would make literal-array for-in read a garbage length).
+    // BOTH fields are written: a literal without its len would make a for-in over
+    // it read a garbage length.
     public static void arrayValue(const CodeGenExpr cge, const SemaArrayValue node) {
         LLVM llvm = cge.getLLVM()
         pointer b = cge.getBuilder()
@@ -58,7 +61,7 @@ public class CodeGenArray {
             int i = 0
             while i < n {
                 SemaExpr el = vals.get(i)
-                pointer ev = cge.gen(el)
+                pointer ev = CodeGenArray.elementArrayValue(cge, el, cge.gen(el))
                 ev = cge.coerce(ev, el.getType(), at.getElementType())
                 pointer idxC
                 llvm.constInt(i64t, (long)i, false, idxC)
@@ -66,8 +69,19 @@ public class CodeGenArray {
                 idxs.add(idxC)
                 pointer elemPtr
                 cg.buildGEP2N(b, elemLL, dataPtr, idxs, "arrelem", elemPtr)
-                llvm.buildStore(b, ev, elemPtr)
+                // each element owns its value, as an assigned one does
+                // (fly-lang/fly#324): `{"a", name}` copies both strings
+                SemaType elT = at.getElementType()
+                ev = CodeGenOwn.ownValue(cge, ev, el, elT)
+                CodeGenArray.storeElement(cge, elemPtr, ev, elT)
+                SemaClassType elS = CodeGenOwn.structOf(elT)
+                if elS != null {
+                    if CodeGenOwn.ownedStructTemp(el) == false {
+                        CodeGenOwn.deepen(cge, elS, elemPtr)
+                    }
+                }
                 i = i + 1
+                delete idxs
             }
             llvm.constInt(i64t, (long)n, false, lenV)
         }
@@ -81,13 +95,44 @@ public class CodeGenArray {
         node.setLlvmValue(sv)
     }
 
+    // storeElement — write a value into the element slot at `elemPtr`.
+    //
+    // A STRUCT lives on the stack (a class instance lives on the heap), so an
+    // array cannot keep its address: the element sits INLINE in the buffer. A
+    // struct value is the address of its storage, so its fields are copied into
+    // the slot, as an assignment of a struct copies them. A plain store would write that address over the first
+    // field and leave the rest as it was (fly-lang/fly#272). Every other element
+    // is one value and is stored as it comes.
+    public static void storeElement(const CodeGenExpr cge, const pointer elemPtr, const pointer val,
+            const SemaType elemT) {
+        LLVM llvm = cge.getLLVM()
+        pointer b = cge.getBuilder()
+        pointer sty = 0
+        if elemT != null {
+            SemaClassType ec = elemT.asClass()
+            if ec != null {
+                if ec.getClassKind() == SemaClassKind.STRUCT {
+                    sty = ec.getLlvmStructType()
+                }
+            }
+        }
+        if sty == 0 {
+            llvm.buildStore(b, val, elemPtr)
+            return
+        }
+        // memmove: `xs[i] = xs[i]` copies an element onto itself.
+        pointer szV
+        llvm.sizeOf(sty, szV)
+        pointer mcv
+        llvm.buildMemMove(b, elemPtr, val, szV, mcv)
+    }
+
     // storeDefault — an array local with no initializer.
     //
     // `T[N]` means N ZERO-INITIALISED elements (B048 rule 1): malloc N*sizeof(T),
     // memset it and store {data, N}, so a for-in runs N times. This used to emit
-    // {null, 0} for every shape, which made `int[3] k` an EMPTY array — the
-    // reference iterated it 3 times and the self-host 0, a silent divergence in
-    // perfectly ordinary code.
+    // {null, 0} for every shape, which made `int[3] k` an EMPTY array: a for-in
+    // over it ran 0 times instead of 3, silently, in perfectly ordinary code.
     // `T[0]` keeps the {null, 0} form: zero elements needs no buffer, and it is the
     // natural limit case (B048 rule 3).
     // `T[]` with no initializer is rejected in Sema (B048 rule 2); the {null, 0}
@@ -95,19 +140,14 @@ public class CodeGenArray {
     public static void storeDefault(const CodeGenExpr cge, const pointer alloca, const SemaArrayType at) {
         LLVM llvm = cge.getLLVM()
         pointer b = cge.getBuilder()
-        CodeGenModule cgm = cge.getCgm()
-        pointer ctx = cgm.getCtx()
-        pointer arrTy = cge.lowerType(at)
-        pointer i64t
-        llvm.int64TypeInContext(ctx, i64t)
-
-        pointer zero
-        llvm.constNull(arrTy, zero)
 
         SemaExpr se = at.getSizeExpr()
         if se == null {
             // `T[]` with no initializer — rejected in Sema; {null, 0} keeps codegen
             // total if one ever gets here.
+            pointer arrTy = cge.lowerType(at)
+            pointer zero
+            llvm.constNull(arrTy, zero)
             llvm.buildStore(b, zero, alloca)
             return
         }
@@ -116,23 +156,84 @@ public class CodeGenArray {
         // codebase documents that adding one MIS-DISPATCHES under the bootstrap
         // (the vtable-shift gotcha next to isVarExpr, probed 2026-07-04). Allocating
         // zero bytes is observably the same empty array — len is 0, so a for-in runs
-        // zero times — it just differs from the reference in IR shape, not meaning.
+        // zero times — only the IR shape differs from the {null, 0} form, not the meaning.
 
-        // The length literal resolves as `int` (i32) but the fat pointer's len field
-        // and the byte-count arithmetic are both i64 — widen before either is used,
-        // or the multiply and the insertvalue get mismatched operand types.
-        pointer lenV = cge.gen(se)
-        lenV = cge.coerce(lenV, se.getType(), SemaBuiltin.getLongType())
+        // `T[N][M] x` has one size per dimension, outermost first (fly-lang/fly#271).
+        // Every size is evaluated ONCE, before anything is allocated: a size that is
+        // a call runs one time, not once per row, and one that fails has nothing to
+        // release. The walk stops at the first dimension without a size (`T[2][]`:
+        // two rows, each an empty array).
+        //
+        // A length resolves as `int` (i32) but the fat pointer's len field and the
+        // byte-count arithmetic are both i64 — widen before either is used, or the
+        // multiply and the insertvalue get mismatched operand types.
+        // The slot is empty ({null, 0}) while the sizes are evaluated: a size that
+        // fails (a negative one, a call that fails) leaves the scope through its
+        // cleanup, which releases the array in the slot (fly-lang/fly#320).
+        pointer emptyArr
+        llvm.constNull(cge.lowerType(at), emptyArr)
+        llvm.buildStore(b, emptyArr, alloca)
+        List<pointer> lens = new List<pointer>()
+        SemaArrayType cur = at
+        while cur != null {
+            SemaExpr ce = cur.getSizeExpr()
+            if ce == null {
+                cur = null
+            } else {
+                pointer lv = cge.gen(ce)
+                lv = cge.coerce(lv, ce.getType(), SemaBuiltin.getLongType())
+                CodeGenArray.sizeCheck(cge, lv)
+                lens.add(lv)
+                SemaType et = cur.getElementType()
+                cur = null
+                if et != null {
+                    cur = et.asArray()
+                }
+            }
+        }
+        CodeGenArray.buildSized(cge, alloca, at, lens, 0)
+        delete lens
+    }
+
+    // buildSized — allocate and fill the array of dimension `level` of a sized
+    // declaration into `slot`: the local's alloca for level 0, a row's place
+    // inside the outer buffer below it. lens holds the length of every sized
+    // dimension, outermost first.
+    public static void buildSized(const CodeGenExpr cge, const pointer slot, const SemaArrayType at,
+            const List<pointer> lens, const int level) {
+        LLVM llvm = cge.getLLVM()
+        pointer b = cge.getBuilder()
+        CodeGenModule cgm = cge.getCgm()
+        pointer arrTy = cge.lowerType(at)
+        pointer zero
+        llvm.constNull(arrTy, zero)
+
+        pointer lenV = lens.get(level)
         pointer elemLL = CodeGenArray.elementLlvmType(cge, at.getElementType())
         pointer elemSz
         llvm.sizeOf(elemLL, elemSz)
+        // A length whose byte count does not fit the address space stops the
+        // program as out of memory (fly-lang/fly#320): computed anyway, the count
+        // wrapped to a small buffer that every index up to the length then
+        // reached past. The size is never negative here (sizeCheck), so one
+        // unsigned compare against a folded constant does it.
+        pointer i64t
+        llvm.int64TypeInContext(cgm.getCtx(), i64t)
+        pointer maxBytes
+        llvm.constInt(i64t, 9223372036854775799, false, maxBytes)      // 2^63 - 1 - the 8-byte header
+        pointer maxLen
+        llvm.buildUDiv(b, maxBytes, elemSz, "arr.maxlen", maxLen)
+        pointer tooBig
+        llvm.buildICmp(b, 34, lenV, maxLen, "arr.toobig", tooBig)      // 34 = LLVMIntUGT
+        cge.trapIf(tooBig, "out of memory", "arr.oom")
         pointer total
         llvm.buildMul(b, lenV, elemSz, "arrbytes", total)
         // emitRCBufferAlloc zeroes the WHOLE block, header included, so the explicit
         // memset that used to stand here is now redundant — the elements are still
         // observable before anything stores to them (a for-in reads all N straight
-        // away), the zeroing has simply moved into the allocator.
-        pointer dataPtr = cgm.emitRCBufferAlloc(total)
+        // away), the zeroing has simply moved into the allocator. A block the
+        // system cannot give stops the program as out of memory.
+        pointer dataPtr = cgm.emitRCBufferAllocChecked(total, cge)
 
         // An array of CLASSES is born FULL: one `new C()` per index, built with the
         // no-argument constructor. The buffer alone would be a row of nulls and the
@@ -142,14 +243,37 @@ public class CodeGenArray {
         // array drops the pointer buffer and never touches them (docs §6.6 — an
         // object is freed by whoever is responsible for it). The preallocation is a
         // convenience of construction, not a transfer of responsibility.
+        //
+        // An array of STRUCTS gets, per element, what `P p` gets: the zero value,
+        // then the struct's field initializers (fly-lang/fly#255).
+        //
+        // An array of sized ARRAYS builds each row the same way, one level down:
+        // the zeroed buffer alone would be a column of empty arrays, and every
+        // subscript into a row would be out of range.
+        //
+        // Until the elements are all built the slot holds {null, 0}: a failure
+        // in the fill releases the buffer itself (emitFailedFill), and a scope
+        // cleanup that loads the slot on the way out must find nothing to release.
         SemaType elemT = at.getElementType()
         SemaClassType elemCls = null
+        SemaArrayType rowT = null
         if elemT != null {
             elemCls = elemT.asClass()
+            rowT = elemT.asArray()
         }
         if elemCls != null {
-            if elemCls.getClassKind() != SemaClassKind.STRUCT {
-                CodeGenArray.fillWithInstances(cge, dataPtr, lenV, elemCls)
+            bool fill = true
+            if elemCls.getClassKind() == SemaClassKind.STRUCT {
+                fill = CodeGenClass.needsFieldInit(elemCls)
+            }
+            if fill {
+                llvm.buildStore(b, zero, slot)
+                CodeGenArray.fillElements(cge, dataPtr, lenV, elemLL, elemCls)
+            }
+        } elsif rowT != null {
+            if level + 1 < (int)lens.size() {
+                llvm.buildStore(b, zero, slot)
+                CodeGenArray.fillRows(cge, dataPtr, lenV, rowT, lens, level + 1)
             }
         }
 
@@ -157,7 +281,149 @@ public class CodeGenArray {
         llvm.buildInsertValue(b, zero, dataPtr, 0, "arr.d", s1)
         pointer sv
         llvm.buildInsertValue(b, s1, lenV, 1, "arr.l", sv)
-        llvm.buildStore(b, sv, alloca)
+        llvm.buildStore(b, sv, slot)
+    }
+
+    // sizeCode — the failure code of a sized array declared with a negative
+    // size (fly-lang/fly#320), after the index's 2989, the shift's 2990 and the
+    // conversion's 2991. Like them it propagates, sets main's exit status and
+    // can be caught with `handle`.
+    public static int sizeCode() {
+        return 2992
+    }
+
+    // sizeCheck — `T[n] x` fails when `n` is negative: the sizes are all
+    // evaluated before anything is allocated, so there is nothing to release.
+    // Before this the negative count became a huge allocation that failed, and
+    // the program stopped on a null buffer (or, at -1, made an array of
+    // length -1).
+    public static void sizeCheck(const CodeGenExpr cge, const pointer lenV) {
+        LLVM llvm = cge.getLLVM()
+        pointer b = cge.getBuilder()
+        pointer i64t
+        llvm.int64TypeInContext(cge.getCgm().getCtx(), i64t)
+        pointer zero64
+        llvm.constInt(i64t, 0, true, zero64)
+        pointer neg
+        llvm.buildICmp(b, 40, lenV, zero64, "arr.negsize", neg)        // 40 = LLVMIntSLT
+        if llvm.isFalseConstant(neg) {
+            return
+        }
+        pointer failBB = cge.newBlock("arr.size.fail")
+        pointer okBB = cge.newBlock("arr.size.ok")
+        pointer cbr
+        llvm.buildCondBr(b, neg, failBB, okBB, cbr)
+        cge.setTerminated(true)
+        cge.position(failBB)
+        string where = cge.stmtWhere()
+        string msg = "negative array size"
+        if str.isEmpty(where) == false {
+            msg = str.concat(msg, str.concat(" at ", where))
+        }
+        CodeGenError.failWithCode(cge, CodeGenArray.sizeCode(), msg)
+        cge.position(okBB)
+    }
+
+    // rowsCanFail — can building a row of type `rowT` fail? Only when the
+    // elements at the bottom are built by code: a class (its constructor) or a
+    // struct with field initializers. Rows of numbers need no failure exit.
+    public static bool rowsCanFail(const SemaArrayType rowT) {
+        SemaType leaf = rowT.getElementType()
+        bool down = true
+        while down {
+            SemaArrayType inner = null
+            if leaf != null {
+                inner = leaf.asArray()
+            }
+            if inner == null {
+                down = false
+            } else {
+                leaf = inner.getElementType()
+            }
+        }
+        if leaf == null {
+            return false
+        }
+        SemaClassType cls = leaf.asClass()
+        if cls == null {
+            return false
+        }
+        if cls.getClassKind() == SemaClassKind.STRUCT {
+            return CodeGenClass.needsFieldInit(cls)
+        }
+        return true
+    }
+
+    // fillRows — build every row of a fresh buffer of arrays: row i is the sized
+    // array of dimension `level`, built in its place inside the buffer
+    // (buildSized). The loop and its failure exit are those of fillElements: a
+    // failure while building row i lands in `arow.fail` after that row has
+    // released itself, the rows before it are released last first with their
+    // elements, then the buffer goes and the failure goes on.
+    public static void fillRows(const CodeGenExpr cge, const pointer dataPtr, const pointer lenV,
+            const SemaArrayType rowT, const List<pointer> lens, const int level) {
+        LLVM llvm = cge.getLLVM()
+        pointer b = cge.getBuilder()
+        CodeGenModule cgm = cge.getCgm()
+        CodeGenLLVM cg = cgm.getCg()
+        pointer i64t
+        llvm.int64TypeInContext(cgm.getCtx(), i64t)
+        pointer arrTy = cgm.getArrayTy()
+
+        pointer idxA
+        llvm.buildAlloca(b, i64t, "arow.idx", idxA)
+        pointer zero64
+        llvm.constInt(i64t, 0, false, zero64)
+        llvm.buildStore(b, zero64, idxA)
+
+        pointer condBB = cge.newBlock("arow.cond")
+        pointer bodyBB = cge.newBlock("arow.body")
+        pointer endBB = cge.newBlock("arow.end")
+        cge.br(condBB)
+
+        cge.position(condBB)
+        pointer iCur
+        llvm.buildLoad2(b, i64t, idxA, "arow.i", iCur)
+        pointer cmp
+        llvm.buildICmp(b, 40, iCur, lenV, "arow.cmp", cmp)   // 40 = LLVMIntSLT
+        pointer cbr
+        llvm.buildCondBr(b, cmp, bodyBB, endBB, cbr)
+        cge.setTerminated(true)
+
+        // arow.fail leaves no scope: the exit it then takes frees what that exit leaves
+        pointer savedSafe = cge.getHandleSafe()
+        pointer savedDepth = cge.getHandleDepth()
+        pointer failBB = 0
+        if cge.getErrPtr() != 0 {
+            if CodeGenArray.rowsCanFail(rowT) {
+                failBB = cge.newBlock("arow.fail")
+                cge.setHandleSafe(failBB)
+                cge.setHandleDepth(cge.getFrameDepth())
+            }
+        }
+
+        cge.position(bodyBB)
+        pointer iBody
+        llvm.buildLoad2(b, i64t, idxA, "arow.ib", iBody)
+        List<pointer> gi = new List<pointer>()
+        gi.add(iBody)
+        pointer slot
+        cg.buildGEP2N(b, arrTy, dataPtr, gi, "arow.slot", slot)
+        CodeGenArray.buildSized(cge, slot, rowT, lens, level)
+        pointer one
+        llvm.constInt(i64t, 1, false, one)
+        pointer iNext
+        llvm.buildAdd(b, iBody, one, "arow.in", iNext)
+        llvm.buildStore(b, iNext, idxA)
+        cge.br(condBB)
+
+        cge.setHandleSafe(savedSafe)
+        cge.setHandleDepth(savedDepth)
+        if failBB != 0 {
+            CodeGenArray.emitFailedFill(cge, dataPtr, idxA, rowT, failBB)
+        }
+        cge.position(endBB)
+        delete gi
     }
 
     // slotOf — the ADDRESS of the %array fat pointer behind an array-typed
@@ -223,12 +489,19 @@ public class CodeGenArray {
         return CodeGenClass.fieldLlvmType(cge.getCgm(), elemType)
     }
 
-    // fillWithInstances — store one freshly built `new C()` in every slot of a
-    // class-element buffer. A counted loop rather than N unrolled copies: the
-    // length can be a runtime value, and even a constant one should not inline the
-    // whole construction sequence per index.
-    public static void fillWithInstances(const CodeGenExpr cge, const pointer dataPtr, const pointer lenV,
-            const SemaClassType cls) {
+    // fillElements — build every element of a fresh buffer: a CLASS element is a
+    // `new C()` stored in its slot, a STRUCT element (inline in the buffer, already
+    // zero) runs the struct's field initializers in place. A counted loop rather
+    // than N unrolled copies: the length can be a runtime value, and even a
+    // constant one should not inline the whole construction sequence per index.
+    //
+    // A failure while building element i jumps to `anew.fail` (emitFailedFill):
+    // element i has already released itself for a class (emitDefaultInstance),
+    // the elements before it are released last-first, then the buffer goes and
+    // the failure goes on (fly-lang/fly#257).
+    public static void fillElements(const CodeGenExpr cge, const pointer dataPtr, const pointer lenV,
+            const pointer elemLL, const SemaClassType cls) {
+        bool isStruct = cls.getClassKind() == SemaClassKind.STRUCT
         LLVM llvm = cge.getLLVM()
         pointer b = cge.getBuilder()
         CodeGenModule cgm = cge.getCgm()
@@ -236,7 +509,6 @@ public class CodeGenArray {
         pointer ctx = cgm.getCtx()
         pointer i64t
         llvm.int64TypeInContext(ctx, i64t)
-        pointer ptrTy = cge.ptrType()
 
         pointer idxA
         llvm.buildAlloca(b, i64t, "anew.idx", idxA)
@@ -258,16 +530,30 @@ public class CodeGenArray {
         llvm.buildCondBr(b, cmp, bodyBB, endBB, cbr)
         cge.setTerminated(true)
 
+        // anew.fail leaves no scope: the exit it then takes frees what that exit leaves
+        pointer savedSafe = cge.getHandleSafe()
+        pointer savedDepth = cge.getHandleDepth()
+        pointer failBB = 0
+        if cge.getErrPtr() != 0 {
+            failBB = cge.newBlock("anew.fail")
+            cge.setHandleSafe(failBB)
+            cge.setHandleDepth(cge.getFrameDepth())
+        }
+
         cge.position(bodyBB)
         pointer iBody
         llvm.buildLoad2(b, i64t, idxA, "anew.ib", iBody)
-        pointer obj = CodeGenClass.emitDefaultInstance(cge, cls)
-        if obj != 0 {
-            List<pointer> gi = new List<pointer>()
-            gi.add(iBody)
-            pointer slot
-            cg.buildGEP2N(b, ptrTy, dataPtr, gi, "anew.slot", slot)
-            llvm.buildStore(b, obj, slot)
+        List<pointer> gi = new List<pointer>()
+        gi.add(iBody)
+        pointer slot
+        cg.buildGEP2N(b, elemLL, dataPtr, gi, "anew.slot", slot)
+        if isStruct {
+            CodeGenClass.callFieldInit(cge, cls, slot)
+        } else {
+            pointer obj = CodeGenClass.emitDefaultInstance(cge, cls)
+            if obj != 0 {
+                llvm.buildStore(b, obj, slot)
+            }
         }
         pointer one
         llvm.constInt(i64t, 1, false, one)
@@ -276,7 +562,167 @@ public class CodeGenArray {
         llvm.buildStore(b, iNext, idxA)
         cge.br(condBB)
 
+        cge.setHandleSafe(savedSafe)
+        cge.setHandleDepth(savedDepth)
+        if failBB != 0 {
+            CodeGenArray.emitFailedFill(cge, dataPtr, idxA, cls, failBB)
+        }
         cge.position(endBB)
+        delete gi
+    }
+
+    // emitFailedFill — the body of `anew.fail` / `arow.fail`, where a failure
+    // building element i of a fresh buffer lands (fillElements, fillRows).
+    // Elements i down to 0 are released, the last built first (emitDestroyBuilt),
+    // then the buffer goes and the failure takes the exit the check would have
+    // taken. The releases run with an error slot of their own, so the pending
+    // failure neither stops nor is overwritten by them: what they fail with is
+    // attached to it (fly-lang/fly#260).
+    public static void emitFailedFill(const CodeGenExpr cge, const pointer dataPtr, const pointer idxA,
+            const SemaType elemT, const pointer failBB) {
+        LLVM llvm = cge.getLLVM()
+        pointer b = cge.getBuilder()
+        CodeGenModule cgm = cge.getCgm()
+        pointer i64t
+        llvm.int64TypeInContext(cgm.getCtx(), i64t)
+        pointer contBB
+        llvm.getInsertBlock(b, contBB)
+        bool wasTerminated = cge.isTerminated()
+
+        cge.position(failBB)
+        pointer errPtr = cge.getErrPtr()
+        pointer errTy = cgm.getErrorTy()
+        pointer relErr
+        llvm.buildAlloca(b, errTy, "aferr", relErr)
+        pointer zeroErr
+        llvm.constNull(errTy, zeroErr)
+        llvm.buildStore(b, zeroErr, relErr)
+        cge.setErrPtr(relErr)
+
+        pointer iFail
+        llvm.buildLoad2(b, i64t, idxA, "afail.i", iFail)
+        CodeGenArray.emitDestroyBuilt(cge, dataPtr, iFail, elemT)
+
+        cge.setErrPtr(errPtr)
+        cgm.errMerge(errPtr, relErr)
+        cgm.freeHandle(CodeGenArray.headerOf(cge, dataPtr, "afail.hdr"))
+        CodeGenError.takeFailExit(cge)
+
+        cge.position(contBB)
+        cge.setTerminated(wasTerminated)
+    }
+
+    // emitDestroyBuilt — release the elements `start` down to 0 of a buffer whose
+    // declaration failed, the last built first, as `delete` releases them: a
+    // class element's free() runs (the slot of the element that failed is still
+    // null — it released itself as a failed `new` does), a row releases its own
+    // elements and then its buffer (emitDestroyRow). Elements of any other type,
+    // structs included, hold nothing to release, and no loop is emitted for them.
+    public static void emitDestroyBuilt(const CodeGenExpr cge, const pointer dataPtr, const pointer start,
+            const SemaType elemT) {
+        if elemT == null {
+            return
+        }
+        SemaClassType cls = elemT.asClass()
+        SemaArrayType rowT = elemT.asArray()
+        if cls == null && rowT == null {
+            return
+        }
+        if rowT == null && cls.getClassKind() == SemaClassKind.STRUCT {
+            return
+        }
+        LLVM llvm = cge.getLLVM()
+        pointer b = cge.getBuilder()
+        CodeGenModule cgm = cge.getCgm()
+        CodeGenLLVM cg = cgm.getCg()
+        pointer i64t
+        llvm.int64TypeInContext(cgm.getCtx(), i64t)
+        pointer elemLL = CodeGenArray.elementLlvmType(cge, elemT)
+
+        pointer jA
+        llvm.buildAlloca(b, i64t, "afail.idx", jA)
+        llvm.buildStore(b, start, jA)
+        pointer condBB = cge.newBlock("afail.cond")
+        pointer bodyBB = cge.newBlock("afail.body")
+        pointer doneBB = cge.newBlock("afail.done")
+        cge.br(condBB)
+
+        cge.position(condBB)
+        pointer jCur
+        llvm.buildLoad2(b, i64t, jA, "afail.j", jCur)
+        pointer zero64
+        llvm.constInt(i64t, 0, false, zero64)
+        pointer cmp
+        llvm.buildICmp(b, 39, jCur, zero64, "afail.cmp", cmp)   // 39 = LLVMIntSGE
+        pointer cbr
+        llvm.buildCondBr(b, cmp, bodyBB, doneBB, cbr)
+        cge.setTerminated(true)
+
+        cge.position(bodyBB)
+        pointer jBody
+        llvm.buildLoad2(b, i64t, jA, "afail.jb", jBody)
+        List<pointer> gi = new List<pointer>()
+        gi.add(jBody)
+        pointer slot
+        cg.buildGEP2N(b, elemLL, dataPtr, gi, "afail.slot", slot)
+        if rowT != null {
+            CodeGenArray.emitDestroyRow(cge, slot, rowT)
+        } else {
+            CodeGenStmt.emitDeleteSlot(cge, cls, slot)
+        }
+        pointer one
+        llvm.constInt(i64t, 1, false, one)
+        pointer jNext
+        llvm.buildSub(b, jBody, one, "afail.jn", jNext)
+        llvm.buildStore(b, jNext, jA)
+        cge.br(condBB)
+
+        cge.position(doneBB)
+        delete gi
+    }
+
+    // emitDestroyRow — release a row of a declaration that failed: every element
+    // it holds (emitDestroyBuilt), then its buffer. Nothing else can hold the
+    // row yet, so the buffer is freed, not just let go. A row that never got its
+    // buffer — the one whose own fill failed has already released itself — holds
+    // {null, 0} and is skipped.
+    public static void emitDestroyRow(const CodeGenExpr cge, const pointer slot, const SemaArrayType rowT) {
+        LLVM llvm = cge.getLLVM()
+        pointer b = cge.getBuilder()
+        CodeGenModule cgm = cge.getCgm()
+        pointer i64t
+        llvm.int64TypeInContext(cgm.getCtx(), i64t)
+        pointer ptrTy = cge.ptrType()
+        pointer arrTy = cgm.getArrayTy()
+
+        pointer f0
+        llvm.buildStructGEP2(b, arrTy, slot, 0, "arow.data.p", f0)
+        pointer dataPtr
+        llvm.buildLoad2(b, ptrTy, f0, "arow.data", dataPtr)
+        pointer nullp
+        llvm.constNull(ptrTy, nullp)
+        pointer isNull
+        llvm.buildICmp(b, 32, dataPtr, nullp, "arow.null", isNull)   // 32 = LLVMIntEQ
+        pointer liveBB = cge.newBlock("arow.live")
+        pointer doneBB = cge.newBlock("arow.done")
+        pointer cbr
+        llvm.buildCondBr(b, isNull, doneBB, liveBB, cbr)
+        cge.setTerminated(true)
+
+        cge.position(liveBB)
+        pointer f1
+        llvm.buildStructGEP2(b, arrTy, slot, 1, "arow.len.p", f1)
+        pointer lenV
+        llvm.buildLoad2(b, i64t, f1, "arow.len", lenV)
+        pointer one
+        llvm.constInt(i64t, 1, false, one)
+        pointer last
+        llvm.buildSub(b, lenV, one, "arow.last", last)
+        CodeGenArray.emitDestroyBuilt(cge, dataPtr, last, rowT.getElementType())
+        cgm.freeHandle(CodeGenArray.headerOf(cge, dataPtr, "arow.hdr"))
+        cge.br(doneBB)
+
+        cge.position(doneBB)
     }
 
     // emitRetain — take one more reference to a buffer, given its DATA pointer.
@@ -336,6 +782,7 @@ public class CodeGenArray {
         gi.add(neg8)
         pointer hdr
         cg.buildGEP2N(cge.getBuilder(), i8t, dataPtr, gi, name, hdr)
+        delete gi
         return hdr
     }
 
@@ -397,12 +844,8 @@ public class CodeGenArray {
 
         cge.position(freeBB)
         SemaType elemT = at.getElementType()
-        SemaArrayType innerT = null
-        if elemT != null {
-            innerT = elemT.asArray()
-        }
-        if innerT != null {
-            CodeGenArray.releaseElements(cge, slot, dataPtr, innerT)
+        if CodeGenOwn.owns(elemT) {
+            CodeGenArray.releaseElements(cge, slot, dataPtr, elemT)
         }
         cgm.freeHandle(hdr)
         cge.br(doneBB)
@@ -410,12 +853,13 @@ public class CodeGenArray {
         cge.position(doneBB)
     }
 
-    // releaseElements — release every element of a NESTED array before its own
-    // buffer goes back. Each element is an inline %array, so its address is the
-    // slot emitRelease already knows how to take, and the recursion needs no
+    // releaseElements — release the value every element owns before the buffer
+    // goes back (CodeGenOwn.releaseAt): a nested array's reference, a string's
+    // buffer (fly-lang/fly#324), a struct's members. Each element is inline, so
+    // its address is the slot releaseAt takes, and the recursion needs no
     // special case.
     public static void releaseElements(const CodeGenExpr cge, const pointer slot, const pointer dataPtr,
-            const SemaArrayType innerT) {
+            const SemaType elemT) {
         LLVM llvm = cge.getLLVM()
         pointer b = cge.getBuilder()
         CodeGenModule cgm = cge.getCgm()
@@ -456,8 +900,8 @@ public class CodeGenArray {
         List<pointer> gi = new List<pointer>()
         gi.add(iBody)
         pointer elemSlot
-        cg.buildGEP2N(b, arrTy, dataPtr, gi, "arel.elem", elemSlot)
-        CodeGenArray.emitRelease(cge, elemSlot, innerT)
+        cg.buildGEP2N(b, CodeGenArray.elementLlvmType(cge, elemT), dataPtr, gi, "arel.elem", elemSlot)
+        CodeGenOwn.releaseAt(cge, elemSlot, elemT)
         pointer one
         llvm.constInt(i64t, 1, false, one)
         pointer iNext
@@ -466,6 +910,30 @@ public class CodeGenArray {
         cge.br(condBB)
 
         cge.position(endBB)
+        delete gi
+    }
+
+    // elementArrayValue — the %array VALUE of `e` gen'd as `v`. An element that
+    // is itself an array is represented by its ADDRESS (arrayAccess); where its
+    // value is stored (a declaration, an assignment, a literal), it is loaded
+    // first. Every other value as it is.
+    public static pointer elementArrayValue(const CodeGenExpr cge, const SemaExpr e, const pointer v) {
+        if e == null {
+            return v
+        }
+        if e.getKind() != SemaKind.ARRAY_ACCESS {
+            return v
+        }
+        SemaType t = e.getType()
+        if t == null {
+            return v
+        }
+        if t.isArray() == false {
+            return v
+        }
+        pointer lv
+        cge.getLLVM().buildLoad2(cge.getBuilder(), cge.getCgm().getArrayTy(), v, "arr.elv", lv)
+        return lv
     }
 
     // retainValueIfLValue — take a reference when an array value comes from an
@@ -483,7 +951,7 @@ public class CodeGenArray {
     //   an ARGUMENT — a borrow, released by nobody;
     //   the FOR-IN ITEM — a view, which never enters the alloc list at all.
     //
-    // MEMBER is included, unlike the reference: `int[] j = obj.rows` without a
+    // MEMBER is included: `int[] j = obj.rows` without a
     // retain gives `j` a scope-exit release on a buffer `obj` still points at. A
     // retain too many leaks; a retain too few corrupts.
     public static void retainValueIfLValue(const CodeGenExpr cge, const pointer arrVal, const SemaExpr rhs) {
@@ -492,7 +960,7 @@ public class CodeGenArray {
         }
         bool isLv = rhs.isVarExpr()
         if isLv == false {
-            if rhs.getKind() == SemaKind.MEMBER {
+            if rhs.getKind() == SemaKind.MEMBER || rhs.getKind() == SemaKind.ARRAY_ACCESS {
                 isLv = true
             }
         }
@@ -507,9 +975,19 @@ public class CodeGenArray {
 
     // oobCode — the dedicated failure code for an out-of-range subscript, 0x0BAD.
     // It behaves like any other `fail`: it propagates, sets main's exit status,
-    // and can be caught with `handle`.
+    // and can be caught with `handle`. Its message says where:
+    // "index out of range at <file>:<line>:<col>" (oobMessage).
     public static int oobCode() {
         return 2989
+    }
+
+    // oobMessage — the message of an out-of-range subscript at `where` (the
+    // statement's "<file>:<line>:<col>", or "" when it has no location).
+    public static string oobMessage(const string where) {
+        if str.isEmpty(where) {
+            return "index out of range"
+        }
+        return str.concat("index out of range at ", where)
     }
 
     // elementPtr — the ADDRESS of `base[index]`, bounds-checked.
@@ -564,13 +1042,14 @@ public class CodeGenArray {
         cge.setTerminated(true)
 
         cge.position(failBB)
-        CodeGenError.failWithCode(cge, CodeGenArray.oobCode())
+        CodeGenError.failWithCode(cge, CodeGenArray.oobCode(), CodeGenArray.oobMessage(cge.stmtWhere()))
 
         cge.position(okBB)
         List<pointer> gidx = new List<pointer>()
         gidx.add(idxV)
         pointer elemPtr
         cg.buildGEP2N(b, elemLL, dataPtr, gidx, "arr.elem", elemPtr)
+        delete gidx
         return elemPtr
     }
 
@@ -685,9 +1164,27 @@ public class CodeGenArray {
         gidx.add(iBody)
         pointer elemPtr
         cg.buildGEP2N(b, elemLL, dataPtr, gidx, "forin.elemp", elemPtr)
-        pointer elemVal
-        llvm.buildLoad2(b, elemLL, elemPtr, "forin.ev", elemVal)
-        llvm.buildStore(b, elemVal, itemAddr)
+        // A STRUCT item is a copy of the element, as `Cell c = xs[i]` is: the item
+        // slot holds the address of a struct, so the element's fields go to a
+        // clone and the slot takes the clone's address. Loading the element by
+        // value would store a whole struct over that one address.
+        SemaType itemT = at.getElementType()
+        bool structItem = false
+        if itemT != null {
+            SemaClassType ic = itemT.asClass()
+            if ic != null {
+                if ic.getClassKind() == SemaClassKind.STRUCT {
+                    structItem = true
+                }
+            }
+        }
+        if structItem {
+            llvm.buildStore(b, CodeGenIntrinsics.cloneIfStruct(cge, elemPtr, itemT), itemAddr)
+        } else {
+            pointer elemVal
+            llvm.buildLoad2(b, elemLL, elemPtr, "forin.ev", elemVal)
+            llvm.buildStore(b, elemVal, itemAddr)
+        }
         node.getBody().accept(cge)
         cge.br(incBB)
         cge.position(incBB)
@@ -707,5 +1204,6 @@ public class CodeGenArray {
         cge.setBreakDepth(savedBreakDepth)
         cge.setContinueDepth(savedContDepth)
         cge.position(endBB)
+        delete gidx
     }
 }

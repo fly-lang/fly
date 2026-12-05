@@ -1,0 +1,21 @@
+namespace probe.prog
+
+// The program side: one import per library, each library in its own -L
+// directory. Both headers must resolve and both archives must be linked.
+import probe.x
+import probe.y
+
+void main() {
+    probe.x.P p = probe.x.make()
+    probe.y.Q q = probe.y.make()
+    int vx = probe.x.value(p)
+    int vy = probe.y.value(q)
+    delete p
+    delete q
+    if vx != 11 {
+        fail 1, "value(x.P), the first -L directory"
+    }
+    if vy != 22 {
+        fail 2, "value(y.Q), the second -L directory"
+    }
+}

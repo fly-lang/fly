@@ -1,0 +1,2 @@
+main.fly:6:17: error: expected a value, variable, or sub-expression
+!unclosed

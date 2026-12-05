@@ -4,13 +4,12 @@ import fly.compiler.basic.*
 import fly.str
 
 // ─────────────────────────────────────────────────────────────────────────────
-// FrontendOptions — a 1:1 port of the directly-declared members of the reference
-// fly/include/Frontend/FrontendOptions.h: the input files, output file + library
-// kind, the search/output directories, the create-* flags, the backend action and
-// the show-* flags. The reference stores InputFiles/LibDirs/SrcDirs as
-// SmallVector<std::string>; the bootstrap keeps each list in a single ";"-delimited
-// string (fly.data.List stores `long`, so List<string> is avoided) and iterates it
-// with the shared segCount/segAt/segAppend helpers (ToolChain.fly).
+// FrontendOptions — the options of one compilation: the input files, output file +
+// library kind, the search/output directories, the create-* flags, the backend
+// action, the show-* flags and the diagnostics log / warning switches. Each list
+// (input files, library dirs, source dirs, …) is kept in a single ";"-delimited
+// string and iterated with the shared segCount/segAt/segAppend helpers
+// (basic/StrList.fly).
 // ─────────────────────────────────────────────────────────────────────────────
 
 public class FrontendOptions {
@@ -26,7 +25,10 @@ public class FrontendOptions {
     bool createShared    // CreateSharedLib (--shared)
     bool createHeader    // CreateHeader (--header)
     bool verbose         // Verbose (-v)
-    bool testMode        // (self-host) --test: resolve test {} blocks
+    bool testMode        // --test: resolve test {} blocks
+    bool suiteEntry      // --entry in test mode: one suite file built on its own (fly test)
+    bool programEntry    // --entry outside test mode: the named file is the only main() of the build
+    string defaultNsDirs // ";dir1;dir2;" - where the default namespace is taken from (none = every source dir)
     int backendAction    // BackendAction: 0=LLVM IR 1=object 2=assembly 3=link(exe)
     bool showVersion     // ShowVersion (--version)
     bool showHelp        // ShowHelp (--help)
@@ -34,8 +36,8 @@ public class FrontendOptions {
     bool showTimers      // ShowTimers (--ftime-report)
     string statsFile     // StatsFile (--stats-file)
     string logFile       // (--log-file) — diagnostics log destination, "" = off.
-                         // The reference keeps these on DiagnosticOptions; the
-                         // self-host builds DiagnosticOptions inside Frontend, so
+                         // The log settings travel here, not on DiagnosticOptions:
+                         // DiagnosticOptions is built inside Frontend, so
                          // FrontendOptions is the carrier.
     string logFormat     // (--log-format) "txt" | "json", default txt
     bool noWarnings      // -w: no warning is reported
@@ -56,6 +58,9 @@ public class FrontendOptions {
         this.createHeader = false
         this.verbose = false
         this.testMode = false
+        this.suiteEntry = false
+        this.programEntry = false
+        this.defaultNsDirs = ";"
         this.backendAction = 3
         this.showVersion = false
         this.showHelp = false
@@ -72,8 +77,7 @@ public class FrontendOptions {
     public string getOutputFile() {
         return this.outputFile
     }
-    // setOutputFile — set the output path; isLib marks it as a library archive
-    // (mirrors the C++ setOutputFile(StringRef, bool isLib)).
+    // setOutputFile — set the output path; isLib marks it as a library archive.
     public void setOutputFile(const string f, const bool isLib) {
         this.outputFile = f
         this.outputLib = isLib
@@ -133,6 +137,36 @@ public class FrontendOptions {
     }
     public void setTestMode(const bool b) {
         this.testMode = b
+    }
+    public bool getSuiteEntry() {
+        return this.suiteEntry
+    }
+    public void setSuiteEntry(const bool b) {
+        this.suiteEntry = b
+    }
+    public bool getProgramEntry() {
+        return this.programEntry
+    }
+    public void setProgramEntry(const bool b) {
+        this.programEntry = b
+    }
+
+    // ── the directories of the default namespace ──
+    // The files with no namespace are one namespace, found under the source
+    // directories. A build names as source directories exactly the directories
+    // of one program; an analysis that names a whole project to resolve its
+    // imports (fly-lsp) says here which of its directories hold the program the
+    // open file belongs to, so that the programs of the other directories -
+    // each with its `main` - stay out (fly-lang/fly#282). None named: every
+    // source directory, as a build.
+    public void addDefaultNsDir(const string d) {
+        this.defaultNsDirs = segAppend(this.defaultNsDirs, d)
+    }
+    public int defaultNsDirCount() {
+        return segCount(this.defaultNsDirs)
+    }
+    public string defaultNsDirAt(const int idx) {
+        return segAt(this.defaultNsDirs, idx)
     }
     public int getBackendAction() {
         return this.backendAction

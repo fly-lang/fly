@@ -1,0 +1,30 @@
+namespace probe.prog
+
+// A suite is not subject to visibility (fly-lang/fly#291), through a header
+// too: the members are in it, with their modifiers, and the suite reads them.
+import probe.shapes
+
+suite BoxSuite {
+
+    void memberTest() {
+        case "private and protected members of a library class": {
+            shapes.Box b = new shapes.Box(8)
+            int secret = b.secret
+            int mid = b.mid
+            int half = b.half()
+            delete b
+            if secret != 8 {
+                fail 1, "a private field"
+            }
+            if mid != 9 {
+                fail 2, "a protected field"
+            }
+            if half != 4 {
+                fail 3, "a protected method"
+            }
+            if shapes.Box.made != 1 {
+                fail 4, "a private static field"
+            }
+        }
+    }
+}

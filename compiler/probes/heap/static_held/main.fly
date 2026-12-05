@@ -1,0 +1,52 @@
+// What a static field holds lives to the end of the program by design
+// (fly-lang/fly#256): the object a static field refers to, and what that object
+// owns or holds, is not in the report of the objects not deleted, whether an
+// initializer or the code stored it. The release at the end of main still
+// reaches it: free() runs, the owner before what it owns. An object nothing
+// holds is reported as before.
+namespace probe.heap
+
+import fly.os.io
+
+public class Part {
+
+    string tag
+
+    public Part(const string tag) {
+        this.tag = tag
+    }
+
+    public void free() {
+        io.printLn(this.tag)
+    }
+}
+
+public class Whole {
+
+    Part mine
+    string tag
+
+    public Whole(const string tag) {
+        this.tag = tag
+        this.mine = new Part("its part")
+    }
+
+    public void free() {
+        io.printLn(this.tag)
+        delete this.mine
+    }
+}
+
+public class Reg {
+
+    public static Whole made = new Whole("made by an initializer")
+    public static Part set
+}
+
+void main() {
+    Reg.set = new Part("stored by the code")
+    Part lost = new Part("held by nothing")
+    io.printLn(lost.tag)
+    io.printLn(Reg.made.tag)
+    io.printLn("main done")
+}

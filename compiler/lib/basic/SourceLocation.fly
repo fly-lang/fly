@@ -3,46 +3,31 @@ import fly.compiler.basic.*
 import fly.str
 
 // ─────────────────────────────────────────────────────────────────────────────
-// SourceLocation — source position utilities, ported from
-// fly/include/Basic/SourceLocation.h.
+// SourceLocation — the source position types: FileID, SourceLocation,
+// SourceRange, CharSourceRange and PresumedLoc.
 //
-// This is a FAITHFUL structural port of the C++ classes, adapted to the things
-// the self-host toolchain does not have:
+// Conventions of this file:
 //
-//   • No operator overloading      → ==, !=, <, … become free functions
-//                                     (slEquals, slNe, slLt, fileIDEquals, …).
-//   • No static member functions   → C++ statics become free factory functions
-//                                     (slGetFileLoc, fileIDGetSentinel, …).
-//   • No overloaded constructors   → a class has ONE constructor; the other C++
-//                                     constructors become factory functions
-//                                     (srcRangeFromLoc, csrGetTokenRange, …).
-//   • No inheritance / no `friend` → fields are reached through methods.
-//   • No uint→int conversion (and no cast syntax) in the language yet, and the
-//     whole self-host is int-based (offsets, Token.start/end, str.substring,
-//     assertEqI) → the opaque encoding and line/col are `int`, not `unsigned`.
-//     The signedness only matters for the macro bit, which a single-buffer
-//     self-host never sets, so this is observationally identical here.
+//   • Comparisons (==, !=, <, …) are free functions
+//     (slEquals, slNe, slLt, fileIDEquals, …).
+//   • Each class has ONE constructor; the other ways to build a value are free
+//     factory functions (slGetFileLoc, fileIDGetSentinel, srcRangeFromLoc,
+//     csrGetTokenRange, …).
+//   • Fields are reached through methods.
+//   • The opaque encoding and line/col are `int`: the compiler is int-based
+//     (offsets, Token.start/end, str.substring). The sign only matters for the
+//     macro bit, which a compiler that reads plain buffers never sets.
 //
-// Deliberately NOT ported (depend on machinery the single-buffer self-host
-// compiler does not have, see the notes at the bottom of this file):
-//   • print / dump / printToString on every class  — need a SourceManager.
-//   • FullSourceLoc                                 — is entirely SourceManager
-//                                                     driven AND uses inheritance.
-//   • getPtrEncoding / getFromPtrEncoding           — raw void* pointer glue.
-//   • llvm::DenseMapInfo / PointerLikeTypeTraits    — LLVM container traits.
-//
-// NOTE: the self-host compiler currently tracks positions with the lightweight
-// `Loc {offset,line,col}` in ast/ASTNode.fly (line/col computed eagerly by the
-// Lexer). This module is the faithful SourceLocation model; migrating the live
-// compiler onto the opaque SourceLocation below additionally requires a
-// SourceManager port (offset → line/col), which does not exist yet.
+// A SourceLocation is an opaque offset: SourceManager (SourceManager.fly)
+// decodes it to line/column. The Lexer/Parser tag each location they produce
+// with the SourceManager of its buffer (see SourceLocation.sm).
 // ─────────────────────────────────────────────────────────────────────────────
 
 // ── FileID ───────────────────────────────────────────────────────────────────
 //
 // An opaque identifier referring to a source file. 0 is "invalid", >0 is this
-// module, <0 is loaded from another module. (Single-buffer self-host only ever
-// uses one real FileID, but the type is ported for completeness.)
+// module, <0 is loaded from another module. (A SourceManager serves one buffer:
+// SourceManager.getPresumedLoc always reports the main-file id, 1.)
 public class FileID {
     int id
 
@@ -65,7 +50,7 @@ public class FileID {
     }
 }
 
-// Factories (C++ static FileID::get / getSentinel and DenseMap empty key).
+// Factories: a FileID from its opaque value, the invalid id (0), the sentinel (-1).
 public FileID fileIDGet(const int v) {
     return new FileID(v)
 }
@@ -76,7 +61,7 @@ public FileID fileIDGetSentinel() {
     return new FileID(0 - 1)
 }
 
-// Relational helpers (C++ operator== … operator>= on FileID).
+// Relational helpers on FileID, comparing the opaque values.
 public bool fileIDEquals(const FileID a, const FileID b) {
     return a.getOpaqueValue() == b.getOpaqueValue()
 }
@@ -100,8 +85,8 @@ public bool fileIDGe(const FileID a, const FileID b) {
 //
 // Encodes a location as an opaque offset into the manager's global input view.
 // The top bit (MacroIDBit) flags a macro-expansion location; the rest is the
-// offset. `int` encoding (see header note on the uint→int language limitation).
-public class SourceLocation {
+// offset. `int` encoding (see the header note).
+public class SourceLocation : Pooled {
     int id
     // The buffer this offset points into. An offset alone is ambiguous as soon
     // as one compilation holds more than one file: Sema resolves every module
@@ -112,6 +97,7 @@ public class SourceLocation {
     SourceManager sm
 
     public SourceLocation(const int id) {
+        super()
         this.id = id
         this.sm = null
     }
@@ -135,13 +121,13 @@ public class SourceLocation {
     }
 
     // Offset into the manager's global input view (low 31 bits).
-    // (C++ masks with ~MacroIDBit; the self-host parser has no unary ~, so the
-    // complement 0x7FFFFFFF is written out as the offset mask.)
+    // (The mask is the complement of the macro bit; the parser has no unary ~,
+    // so 0x7FFFFFFF is written out by offsetMask().)
     public int getOffset() {
         return this.id & offsetMask()
     }
 
-    // C++ getRawEncoding — the opaque 32-bit encoding.
+    // getRawEncoding — the opaque 32-bit encoding.
     public int getRawEncoding() {
         return this.id
     }
@@ -173,8 +159,8 @@ public int offsetMask() {
     return 2147483647
 }
 
-// Factories (C++ static SourceLocation::getFileLoc / getMacroLoc /
-// getFromRawEncoding; the asserts in the originals are dropped).
+// Factories: a file location, a macro location (macro bit set), a location from
+// its raw encoding and the invalid location (0). The arguments are not checked.
 public SourceLocation slGetFileLoc(const int offset) {
     return new SourceLocation(offset)
 }
@@ -194,7 +180,7 @@ public SourceLocation slInvalid() {
     return new SourceLocation(0)
 }
 
-// Relational helpers (C++ free operator== … operator>=, comparing raw encoding).
+// Relational helpers, comparing the raw encoding.
 // Ordering is meaningful only for locations in the same FileID.
 public bool slEquals(const SourceLocation a, const SourceLocation b) {
     return a.getRawEncoding() == b.getRawEncoding()
@@ -226,8 +212,8 @@ public class SourceRange {
     SourceLocation b
     SourceLocation e
 
-    // C++ has three constructors; Fly allows one. begin+end is the general form,
-    // the others are the factory functions below.
+    // The one constructor: begin+end is the general form; the empty range and
+    // the range of a single location are the factory functions below.
     public SourceRange(const SourceLocation begin, const SourceLocation end) {
         this.b = begin
         this.e = end
@@ -260,7 +246,7 @@ public class SourceRange {
     }
 }
 
-// Factories: C++ SourceRange() and SourceRange(loc); plus equality operators.
+// Factories: the empty range, the range of one location, begin/end; plus equality helpers.
 public SourceRange srcRangeEmpty() {
     return new SourceRange(slInvalid(), slInvalid())
 }
@@ -327,7 +313,7 @@ public class CharSourceRange {
     }
 }
 
-// Factories (C++ static getTokenRange / getCharRange, range and begin/end forms).
+// Factories: a token range / a char range, from a SourceRange or from begin/end.
 public CharSourceRange csrGetTokenRange(const SourceRange r) {
     return new CharSourceRange(r, true)
 }
@@ -344,8 +330,8 @@ public CharSourceRange csrGetCharRangeBE(const SourceLocation b, const SourceLoc
 // ── PresumedLoc ──────────────────────────────────────────────────────────────
 //
 // An unpacked "presumed" location for display: filename + line + column, plus
-// the FileID and #include location. (C++ uses Filename==nullptr for "invalid";
-// here an empty filename "" is the invalid sentinel.) Line/col are 1-based.
+// the FileID and #include location. An empty filename "" is the invalid
+// sentinel. Line/col are 1-based.
 public class PresumedLoc {
     string filename
     FileID id
@@ -359,6 +345,13 @@ public class PresumedLoc {
         this.line = ln
         this.col = co
         this.includeLoc = il
+    }
+
+    // free — the FileID is the PresumedLoc's own (fly-lang/fly#238).
+    public void free() {
+        if this.id != null {
+            delete this.id
+        }
     }
 
     public bool isInvalid() {
@@ -385,7 +378,7 @@ public class PresumedLoc {
     }
 }
 
-// Factory for the default/invalid PresumedLoc (C++ PresumedLoc()).
+// Factory for the default/invalid PresumedLoc.
 public PresumedLoc presumedLocInvalid() {
     return new PresumedLoc("", fileIDInvalid(), 0, 0, slInvalid())
 }

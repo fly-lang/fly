@@ -1,0 +1,13 @@
+namespace x.z
+
+public class P {
+    public int tag = 33
+
+    public int get() {
+        return this.tag
+    }
+}
+
+public P make() {
+    return new P()
+}

@@ -1,0 +1,6 @@
+// fly-lang/fly#50: `void` is not the type of a parameter.
+void f(void a) {
+}
+
+void main() {
+}

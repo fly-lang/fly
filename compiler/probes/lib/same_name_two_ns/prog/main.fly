@@ -1,0 +1,67 @@
+namespace probe.prog
+
+// The program side: every call goes through the library's header. Each overload
+// must answer with its own value.
+import probe.left
+import probe.right
+import probe.api
+
+void main() {
+    probe.left.P x = probe.left.make()
+    probe.right.P y = probe.right.make()
+    int hx = probe.api.h(x)
+    int hy = probe.api.h(y)
+    delete x
+    delete y
+    if hx != 11 {
+        fail 1, "h(left.P)"
+    }
+    if hy != 22 {
+        fail 2, "h(right.P)"
+    }
+
+    if probe.api.e(probe.left.Kind.A) != 31 {
+        fail 3, "e(left.Kind)"
+    }
+    if probe.api.e(probe.right.Kind.A) != 32 {
+        fail 4, "e(right.Kind)"
+    }
+
+    probe.api.Box<probe.left.P> bl = new probe.api.Box<probe.left.P>()
+    probe.api.Box<probe.right.P> br = new probe.api.Box<probe.right.P>()
+    probe.api.Box<int> bi = new probe.api.Box<int>()
+    probe.api.Box<string> bs = new probe.api.Box<string>()
+    int kl = probe.api.k(bl)
+    int kr = probe.api.k(br)
+    int ki = probe.api.k(bi)
+    int ks = probe.api.k(bs)
+    delete bl
+    delete br
+    delete bi
+    delete bs
+    if kl != 41 {
+        fail 5, "k(Box<left.P>)"
+    }
+    if kr != 42 {
+        fail 6, "k(Box<right.P>)"
+    }
+    if ki != 43 {
+        fail 7, "k(Box<int>)"
+    }
+    if ks != 44 {
+        fail 8, "k(Box<string>)"
+    }
+
+    probe.api.A a = new probe.api.A()
+    probe.api.A_i ai = new probe.api.A_i()
+    int fa = probe.api.f(a, 3)
+    int fi = probe.api.f(ai)
+    delete a
+    delete ai
+    if fa != 51 {
+        fail 9, "f(A, int)"
+    }
+    if fi != 52 {
+        fail 10, "f(A_i)"
+    }
+}

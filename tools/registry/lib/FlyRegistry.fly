@@ -13,8 +13,8 @@ import fly.registry.RegistryHandler
 import fly.registry.RegResponse
 
 // ─────────────────────────────────────────────────────────────────────────────
-// fly-registry — minimal REST package registry for Fly. Port of
-// tools/registry/FlyRegistry.cpp.
+// fly-registry — minimal REST package registry for Fly: the command line, the
+// listener and the accept loop around RegistryHandler.fly.
 //
 //   GET  /v1/{name}                    → JSON array of available versions
 //   GET  /v1/{name}/{version}          → package metadata (Manifest.fly)
@@ -24,10 +24,10 @@ import fly.registry.RegResponse
 //
 //   fly-registry [--storage DIR] [--port PORT] [--host HOST] [--token TOK]
 //
-// The reference hand-rolls socket setup and a request parser; here both come
-// from std: fly.net for the listener and fly.net.http for parsing (method,
-// path, headers, Content-Length framing). Single-threaded and one request per
-// connection, like the reference — a package registry serving a build is not a
+// Socket setup and request parsing both come from std: fly.net for the
+// listener and fly.net.http for parsing (method, path, headers,
+// Content-Length framing). Single-threaded and one request per
+// connection — a package registry serving a build is not a
 // throughput problem, and threads would need a runtime primitive that does not
 // exist yet.
 //
@@ -178,12 +178,14 @@ void main() {
         }
         if addr == 0 {
             io.printErrLn(str.concat("error: cannot resolve host: ", host))
+            delete handler
             return
         }
     }
     long server = net.listenOn(addr, port, 16)
     if server < 0 {
         io.printErrLn("error: bind/listen failed")
+        delete handler
         return
     }
     // Port 0 asks the OS to choose; report it so a caller (a test) can find us.
@@ -211,6 +213,7 @@ void main() {
                 string body = http.body(raw)
                 RegResponse resp = handler.route(method, path, query, authHdr, body)
                 net.sendStr(client, resp.toHttp())
+                delete resp
             }
             net.shutdownWrite(client)
             net.close(client)
@@ -220,4 +223,5 @@ void main() {
         }
     }
     net.close(server)
+    delete handler
 }

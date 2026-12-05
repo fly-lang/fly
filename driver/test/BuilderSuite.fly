@@ -1,0 +1,846 @@
+namespace fly.driver.test.builder
+
+import fly.compiler.manifest.*
+import fly.driver.*
+import fly.driver
+import fly.compiler.basic.*
+import fly.compiler.sema.FileTags
+import fly.os.fs
+import fly.os.env
+import fly.os.path
+import fly.str
+import fly.assert
+import fly.data.List
+
+// ─────────────────────────────────────────────────────────────────────────────
+// BuilderSuite — exercises the `fly build` flow DIRECTLY (loadManifest → Builder →
+// buildAll → invokeFly → compile a real target), the same path cmdBuild takes,
+// but WITHOUT going through Driver.run. `fly build` crashes with a stack overflow
+// (heap corruption) only when this path is reached via Driver.run's arg loop
+// (which corrupts the heap first); called directly it must work. So this suite is
+// both real coverage of the Builder AND a diagnostic isolating the crash to
+// Driver.run (if BuilderSuite passes while `fly build` crashes, the fault is in
+// Driver.run, not the reader/Builder).
+//
+// Free helpers, not `this.` methods (suite `this` is invalid).
+// ─────────────────────────────────────────────────────────────────────────────
+
+// builderTmp — the OS temp dir (TMPDIR/TEMP, /tmp fallback) for scratch trees.
+string builderTmp() {
+    string tmp = env.get("TMPDIR")
+    if str.isEmpty(tmp) {
+        tmp = env.get("TEMP")
+    }
+    if str.isEmpty(tmp) {
+        tmp = "/tmp"
+    }
+    return tmp
+}
+
+string qb(const string v) {
+    return str.concat("\"", str.concat(v, "\""))
+}
+
+// hostPath — `p` as this host spells it: its `\` stays on Windows, where it
+// separates; elsewhere it is a character of a name, so the same path is
+// written with `/` (fly-lang/fly#302).
+private string hostPath(const string p) {
+    if str.equals(env.osname(), "windows") {
+        return p
+    }
+    return str.replace(p, "\\", "/")
+}
+
+suite BuilderSuite {
+
+    void outDirTest() {
+        case "outDir is .fly/<profile> and .fly/test, the state below it": {
+            Manifest m = new Manifest()
+            Builder b = new Builder(m, "debug", false)
+            assert.assertStr(b.outDir(), path.absolute(".fly/debug"), 1)
+            assert.assertStr(b.fpDir(), path.absolute(".fly/debug/.state"), 2)
+            Builder bt = new Builder(m, "debug", true)
+            assert.assertStr(bt.outDir(), path.absolute(".fly/test"), 3)
+            Builder bo = new Builder(m, "debug", false)
+            bo.setOutRoot("out")
+            assert.assertStr(bo.outDir(), path.absolute("out"), 680)
+            assert.assertStr(bo.fpDir(), path.absolute("out/.state"), 681)
+            delete bo
+            delete bt
+            delete b
+            delete m
+        }
+        case "buildTarget on a missing key returns false": {
+            Manifest m = new Manifest()
+            Builder b = new Builder(m, "debug", false)
+            assert.assertFalse(b.buildTarget("no_such_target"), 4)
+            delete b
+            delete m
+        }
+        case "built-in release profile gives -O3 without debug symbols": {
+            // Regression: with no [profiles] in the manifest, `--release` used to
+            // fall back to the debug defaults (-O0 --debug-symbols).
+            Manifest m = new Manifest()
+            Builder br = new Builder(m, "release", false)
+            assert.assertStr(br.profileFlags(), "-O3", 7)
+            Builder bd = new Builder(m, "debug", false)
+            assert.assertStr(bd.profileFlags(), "-O0 --debug-symbols", 8)
+            delete bd
+            delete br
+            delete m
+        }
+        case "a manifest-declared profile overrides the built-in": {
+            Manifest m = new Manifest()
+            BuildProfile p = new BuildProfile()
+            p.setOptLevel(2)
+            m.addProfile("release", p)
+            Builder b = new Builder(m, "release", false)
+            assert.assertStr(b.profileFlags(), "-O2 --debug-symbols", 9)
+            delete b
+            delete m
+        }
+        case "lib passes use --lib-dyn / --lib (never the removed --shared)": {
+            // Regression: buildTarget once passed `--shared`, which the driver
+            // dropped — under the unknown-option hard error every dynamic lib
+            // build would fail. The flag contract is pinned here.
+            Manifest m = new Manifest()
+            Builder b = new Builder(m, "debug", false)
+            assert.assertStr(b.libShapeFlag(true), "--lib-dyn", 5)
+            assert.assertStr(b.libShapeFlag(false), "--lib", 6)
+            delete b
+            delete m
+        }
+    }
+
+    void buildFlowTest() {
+        case "loadManifest + buildAll compiles a target (bypasses Driver.run)": {
+            string repo = env.cwdGet()
+            // Builder.resolveFly reads FLYLANG_BIN (the dir holding fly[.exe]); point
+            // it at the shipped compiler so invokeFly execs the real fly, not this test.
+            // CI runs these suites at every stage: prefer stage2, then stage1 (STAGE=1
+            // runs BEFORE stage2.ps1), then the stage0 seed (STAGE=0 runs BEFORE
+            // stage1.ps1, when only the downloaded bootstrap exists).
+            string bin = str.concat(repo, "/.fly/bootstrap/stage2/bin")
+            bool have = fs.exists(str.concat(bin, "/fly"))
+            if have == false {
+                have = fs.exists(str.concat(bin, "/fly.exe"))
+            }
+            if have == false {
+                bin = str.concat(repo, "/.fly/bootstrap/stage1/bin")
+                have = fs.exists(str.concat(bin, "/fly"))
+                if have == false {
+                    have = fs.exists(str.concat(bin, "/fly.exe"))
+                }
+            }
+            if have == false {
+                bin = str.concat(repo, "/.fly/bootstrap/stage0/bin")
+            }
+            env.set("FLYLANG_BIN", bin)
+
+            // The scratch project lives OUTSIDE the repo (OS temp dir): a leftover
+            // in the repo root would be picked up by the directory CLI's discovery
+            // (the compiler target's srcDirs) and abort the stage-1 build with
+            // "multiple main()".
+            string tmp = env.get("TMPDIR")
+            if str.isEmpty(tmp) {
+                tmp = env.get("TEMP")
+            }
+            if str.isEmpty(tmp) {
+                tmp = "/tmp"
+            }
+            string proj = path.join(tmp, "bld_suite_proj")
+            fs.dirDeleteAll(proj)     // stale leftover from a previous failed run
+            fs.dirCreateAll(str.concat(proj, "/src"), 493)
+
+            // Manifest.fly with one bin target -> a trivial (import-free) source, so
+            // it links against the auto-discovered runtime with no extra -L.
+            string man = "namespace pkg.manifest"
+            man = str.concat(man, "\n")
+            man = str.concat(man, "import fly.meta.*")
+            man = str.concat(man, "\n")
+            man = str.concat(man, "class Manifest : fly.meta.Manifest {")
+            man = str.concat(man, "\n")
+            man = str.concat(man, str.concat("  string name = ", qb("hello")))
+            man = str.concat(man, "\n")
+            man = str.concat(man, str.concat("  string version = ", qb("0.1.0")))
+            man = str.concat(man, "\n")
+            string tgt = str.concat("  Target[] targets = { new Target(", qb("hello"))
+            tgt = str.concat(tgt, str.concat(", ", qb("src/main.fly")))
+            tgt = str.concat(tgt, str.concat(", ", qb("")))
+            tgt = str.concat(tgt, ") }")
+            man = str.concat(man, tgt)
+            man = str.concat(man, "\n")
+            man = str.concat(man, "}")
+            fs.writeStr(str.concat(proj, "/Manifest.fly"), man, 420)
+
+            string src = str.concat("namespace app", "\n")
+            src = str.concat(src, "void main() { }")
+            fs.writeStr(str.concat(proj, "/src/main.fly"), src, 420)
+
+            // Enter the project so loadManifest reads ./Manifest.fly (CWD-relative).
+            env.cwdSet(proj)
+
+            int e = 0
+            Manifest m = driver.loadManifest(e)
+            int targets = m.targetCount()
+            string name = m.getName()
+
+            Builder b = new Builder(m, "debug", false)
+            bool ok = b.buildAll()                     // execs fly to compile src/main.fly
+            // the emitted binary (Windows appends .exe; POSIX doesn't)
+            bool built = fs.exists(".fly/debug/hello.exe")
+            if built == false {
+                built = fs.exists(".fly/debug/hello")
+            }
+
+            // restore + clean up BEFORE asserting: a failing assert aborts the
+            // case, and the scratch project must never survive a failed run
+            env.cwdSet(repo)
+            fs.dirDeleteAll(proj)
+            env.del("FLYLANG_BIN")
+
+            assert.assertEqI(e, 0, 11)                 // reader parsed the manifest (no crash)
+            assert.assertEqI(targets, 1, 12)           // the targets array was read
+            assert.assertStr(name, "hello", 13)
+            assert.assertTrue(ok, 14)
+            assert.assertTrue(built, 15)
+            delete m
+            delete b
+        }
+    }
+
+    void incrementalTest() {
+        case "fingerprint cache: skip when fresh, rebuild on edit, --force": {
+            string repo = env.cwdGet()
+            string bin = str.concat(repo, "/.fly/bootstrap/stage2/bin")
+            bool have = fs.exists(str.concat(bin, "/fly"))
+            if have == false {
+                have = fs.exists(str.concat(bin, "/fly.exe"))
+            }
+            if have == false {
+                bin = str.concat(repo, "/.fly/bootstrap/stage1/bin")
+                have = fs.exists(str.concat(bin, "/fly"))
+                if have == false {
+                    have = fs.exists(str.concat(bin, "/fly.exe"))
+                }
+            }
+            if have == false {
+                bin = str.concat(repo, "/.fly/bootstrap/stage0/bin")
+            }
+            env.set("FLYLANG_BIN", bin)
+
+            string tmp = env.get("TMPDIR")
+            if str.isEmpty(tmp) {
+                tmp = env.get("TEMP")
+            }
+            if str.isEmpty(tmp) {
+                tmp = "/tmp"
+            }
+            string proj = path.join(tmp, "bld_suite_incr")
+            fs.dirDeleteAll(proj)
+            fs.dirCreateAll(str.concat(proj, "/src"), 493)
+
+            string man = "namespace pkg.manifest"
+            man = str.concat(man, "\n")
+            man = str.concat(man, "import fly.meta.*")
+            man = str.concat(man, "\n")
+            man = str.concat(man, "class Manifest : fly.meta.Manifest {")
+            man = str.concat(man, "\n")
+            man = str.concat(man, str.concat("  string name = ", qb("hello")))
+            man = str.concat(man, "\n")
+            man = str.concat(man, str.concat("  string version = ", qb("0.1.0")))
+            man = str.concat(man, "\n")
+            string tgt = str.concat("  Target[] targets = { new Target(", qb("hello"))
+            tgt = str.concat(tgt, str.concat(", ", qb("src/main.fly")))
+            tgt = str.concat(tgt, str.concat(", ", qb("")))
+            tgt = str.concat(tgt, ") }")
+            man = str.concat(man, tgt)
+            man = str.concat(man, "\n")
+            man = str.concat(man, "}")
+            fs.writeStr(str.concat(proj, "/Manifest.fly"), man, 420)
+
+            string src = str.concat("namespace app", "\n")
+            src = str.concat(src, "void main() { }")
+            fs.writeStr(str.concat(proj, "/src/main.fly"), src, 420)
+
+            env.cwdSet(proj)
+
+            int e = 0
+            Manifest m = driver.loadManifest(e)
+            Builder b = new Builder(m, "debug", false)
+            Target t = m.targetAt(0)
+
+            bool ok1 = b.buildAll()                    // cold: compiles + saves fp
+            bool fpThere = fs.exists(".fly/debug/.state/hello.fp")
+            // freshness via the direct API (no mtime flakiness)
+            string comp1 = b.computeFpFor(t)
+            bool fresh1 = b.isUpToDate(b.fpPath("hello"), comp1) && b.artifactsExist(t)
+            bool ok2 = b.buildTarget("hello")          // warm: takes the skip path
+
+            // edit the source → fingerprint must flip → rebuild → fresh again
+            string src2 = str.concat("namespace app", "\n")
+            src2 = str.concat(src2, "void main() { int x = 1 }")
+            fs.writeStr("src/main.fly", src2, 420)
+            string comp2 = b.computeFpFor(t)
+            bool fresh2 = b.isUpToDate(b.fpPath("hello"), comp2)
+            bool ok3 = b.buildAll()
+            string comp3 = b.computeFpFor(t)
+            bool fresh3 = b.isUpToDate(b.fpPath("hello"), comp3)
+
+            b.setForce(true)
+            bool ok4 = b.buildTarget("hello")          // force: recompiles anyway
+
+            env.cwdSet(repo)
+            fs.dirDeleteAll(proj)
+            env.del("FLYLANG_BIN")
+
+            assert.assertEqI(e, 0, 21)
+            assert.assertTrue(ok1, 22)
+            assert.assertTrue(fpThere, 23)
+            assert.assertTrue(fresh1, 24)              // cold build left a matching fp
+            assert.assertTrue(ok2, 25)                 // warm build succeeds via skip
+            assert.assertFalse(fresh2, 26)             // edit invalidated the fp
+            assert.assertTrue(ok3, 27)                 // rebuild after edit
+            assert.assertTrue(fresh3, 28)              // fresh again after rebuild
+            assert.assertTrue(ok4, 29)                 // --force still succeeds
+            delete m
+            delete b
+        }
+    }
+
+    // ── named-form targets (0.15.2) ──────────────────────────────────────────
+    void namedTargetTest() {
+        case "an executable's package module carries name, version, description": {
+            Manifest m = new Manifest()
+            m.setName("demo")
+            m.setVersion("2.3.4")
+            m.setDescription("a demo")
+            Builder b = new Builder(m, "debug", false)
+            string t = b.packageModule()
+            assert.assertTrue(str.startsWith(t, "namespace fly.meta.package"), 501)
+            assert.assertTrue(str.contains(t, "public string name() {"), 502)
+            assert.assertTrue(str.contains(t, str.concat("return ", str.concat("\"", str.concat("2.3.4", "\"")))), 503)
+            assert.assertTrue(str.contains(t, "public string description() {"), 504)
+            delete b
+            delete m
+        }
+        case "a quote or backslash in a manifest value is escaped": {
+            Manifest m = new Manifest()
+            string q = "\""
+            m.setName("x")
+            m.setVersion("1.0.0")
+            m.setDescription(str.concat("say ", str.concat(q, str.concat("hi", q))))
+            Builder b = new Builder(m, "debug", false)
+            string bs = "\\"
+            assert.assertTrue(str.contains(b.packageModule(), str.concat(bs, q)), 505)
+            delete b
+            delete m
+        }
+        case "os filter, @out, artifact names and source roots": {
+            Manifest m = new Manifest()
+            Builder b = new Builder(m, "debug", false)
+            Target other = new Target("t", "t", "", "")
+            if str.equals(b.hostOs(), "windows") {
+                other.setOs("linux")
+            } else {
+                other.setOs("windows")
+            }
+            assert.assertTrue(b.skipsHost(other), 511)
+            Target here = new Target("h", "h", "", "")
+            here.setOs(b.hostOs())
+            assert.assertFalse(b.skipsHost(here), 512)
+            Target any = new Target("a", "a", "", "")
+            assert.assertFalse(b.skipsHost(any), 513)
+            assert.assertStr(b.expandOut("-L@out"), str.concat("-L", b.outDir()), 514)
+
+            Target lib = new Target("std", "std", "", "static")
+            lib.setArtifact("fly_std_lib")
+            assert.assertTrue(b.isNamed(lib), 515)
+            assert.assertTrue(str.endsWith(b.namedArtifact(lib), str.concat("fly_std_lib", b.archiveExt())), 516)
+
+            Target bin = new Target("tool", "tool", "", "")
+            bin.getSrcDirs().add("tools/x")
+            bin.getSrcDirs().add("compiler/lib")
+            List<string> roots = b.targetRoots(bin)
+            assert.assertEqI((int)roots.size(), 3, 517)             // two srcDirs + the package module
+            assert.assertTrue(str.endsWith(roots.get(0), "x"), 518)
+            assert.assertStr(roots.get(2), b.genDir(bin), 519)
+            List<string> lroots = b.targetRoots(lib)               // a library: no package module
+            assert.assertEqI((int)lroots.size(), 1, 520)
+            delete bin
+            delete lib
+            delete here
+            delete other
+            delete lroots
+            delete roots
+            delete any
+            delete b
+            delete m
+        }
+        case "a positional target: its path is the entry, inside the project": {
+            Manifest m = new Manifest()
+            Builder b = new Builder(m, "debug", false)
+            Target app = new Target("app", "app", "src/a.fly", "")
+            assert.assertStr(b.entryOf(app), "src/a.fly", 521)
+            Target lib = new Target("lib", "lib", "src/l.fly", "static")
+            assert.assertStr(b.entryOf(lib), "", 522)                // a library has no entry
+            Target named = new Target("tool", "tool", "", "")
+            named.getSrcDirs().add("tools/x")
+            assert.assertStr(b.entryOf(named), "", 523)
+            named.setEntry("tools/x/Tool.fly")
+            assert.assertStr(b.entryOf(named), "tools/x/Tool.fly", 524)
+            assert.assertTrue(b.insideProject("src/a.fly"), 525)
+            assert.assertTrue(b.insideProject("src/../b.fly"), 526)
+            assert.assertFalse(b.insideProject("../a.fly"), 527)
+            assert.assertFalse(b.insideProject("src/../../a.fly"), 528)
+            assert.assertTrue(b.insideProject(path.join(path.absolute("."), "x.fly")), 529)
+            Target empty = new Target("e", "e", "", "")
+            assert.assertStr(b.pathError(empty), "target 'e': no path (the source file to build)", 530)
+            Target above = new Target("u", "u", "../a.fly", "")
+            assert.assertStr(b.pathError(above), "target 'u': path '../a.fly' is outside the project", 534)
+            Target gone = new Target("g", "g", "no/such/file.fly", "")
+            assert.assertStr(b.pathError(gone), "target 'g': path 'no/such/file.fly' does not exist", 535)
+            delete gone
+            delete above
+            delete empty
+            delete named
+            delete lib
+            delete app
+            delete b
+            delete m
+        }
+        case "the fingerprint lists files sorted, whatever the directory order": {
+            string root = path.join(builderTmp(), "fly_fp_sort")
+            if fs.exists(root) {
+                fs.dirDeleteAll(root)
+            }
+            fs.dirCreateAll(path.join(root, "sub"), 493)
+            fs.writeStr(path.join(root, "b.fly"), "x", 420)
+            fs.writeStr(path.join(root, "a.fly"), "y", 420)
+            fs.writeStr(path.join(path.join(root, "sub"), "c.fly"), "z", 420)
+            Fingerprint f = new Fingerprint()
+            string txt = f.compute(root, "h\n")
+            fs.dirDeleteAll(root)
+            int ia = str.indexOf(txt, "a.fly")
+            int ib = str.indexOf(txt, "b.fly")
+            int ic = str.indexOf(txt, "sub/c.fly")
+            assert.assertTrue(ia > 0, 531)
+            assert.assertTrue(ia < ib, 532)
+            assert.assertTrue(ib < ic, 533)
+            delete f
+        }
+    }
+
+    // ── dir, copy, rpaths (0.16) ─────────────────────────────────────────────
+    void layoutTest() {
+        case "dir puts the artifact in a subdirectory of the output": {
+            Manifest m = new Manifest()
+            Builder b = new Builder(m, "debug", false)
+            Target lib = new Target("std", "std", "", "static")
+            lib.setArtifact("fly_std_lib")
+            assert.assertStr(b.targetOut(lib), b.outDir(), 541)
+            lib.setDir("lib")
+            assert.assertStr(b.targetOut(lib), path.join(b.outDir(), "lib"), 542)
+            string want = path.join(path.join(b.outDir(), "lib"), str.concat("fly_std_lib", b.archiveExt()))
+            assert.assertStr(b.namedArtifact(lib), want, 543)
+            delete lib
+            delete b
+            delete m
+        }
+        case "a target of copies alone compiles nothing": {
+            Manifest m = new Manifest()
+            Builder b = new Builder(m, "debug", false)
+            Target c = new Target("bundle", "bundle", "", "")
+            c.getCopy().add(".fly/bootstrap/llvm/bin/ld.lld")
+            assert.assertTrue(b.copyOnly(c), 544)
+            Target withSrc = new Target("tool", "tool", "", "")
+            withSrc.getSrcDirs().add("tools/x")
+            withSrc.getCopy().add("README.md")
+            assert.assertFalse(b.copyOnly(withSrc), 545)
+            Target app = new Target("app", "app", "src/main.fly", "")
+            assert.assertFalse(b.copyOnly(app), 546)
+            delete withSrc
+            delete c
+            delete app
+            delete b
+            delete m
+        }
+        case "copyFiles: a file, a tree, a pattern; a missing file fails": {
+            string root = path.join(builderTmp(), "fly_builder_copy")
+            if fs.exists(root) {
+                fs.dirDeleteAll(root)
+            }
+            string src = path.join(root, "src")
+            fs.dirCreateAll(path.join(path.join(src, "tree"), "sub"), 493)
+            fs.writeStr(path.join(src, "a.txt"), "a", 420)
+            fs.writeStr(path.join(path.join(path.join(src, "tree"), "sub"), "b.txt"), "b", 420)
+            fs.writeStr(path.join(src, "libx.so.1"), "1", 420)
+            fs.writeStr(path.join(src, "libx.so.2"), "2", 420)
+            fs.writeStr(path.join(src, "other.so.3"), "3", 420)
+            // the Builder's output is cwd-relative (.fly/<profile>): run in the scratch
+            string home = env.cwdGet()
+            env.cwdSet(root)
+            Manifest m = new Manifest()
+            Builder b = new Builder(m, "debug", false)
+            Target t = new Target("bundle", "bundle", "", "")
+            t.setDir("lib")
+            t.getCopy().add(path.join(src, "a.txt"))
+            t.getCopy().add(path.join(src, "tree"))
+            t.getCopy().add(path.join(src, "libx*"))
+            t.getCopy().add(path.join(src, "nothing*"))      // a pattern may match nothing
+            bool ok = b.copyFiles(t)
+            string od = b.targetOut(t)
+            bool a = fs.exists(path.join(od, "a.txt"))
+            string bText = fs.readStr(path.join(path.join(path.join(od, "tree"), "sub"), "b.txt"))
+            bool x1 = fs.exists(path.join(od, "libx.so.1"))
+            bool x2 = fs.exists(path.join(od, "libx.so.2"))
+            bool other = fs.exists(path.join(od, "other.so.3"))
+            Target bad = new Target("bad", "bad", "", "")
+            bad.getCopy().add(path.join(src, "missing.txt"))
+            bool badOk = b.copyFiles(bad)
+            env.cwdSet(home)
+            fs.dirDeleteAll(root)
+            assert.assertTrue(ok, 551)
+            assert.assertTrue(a, 552)
+            assert.assertStr(bText, "b", 553)
+            assert.assertTrue(x1, 554)
+            assert.assertTrue(x2, 555)
+            assert.assertFalse(other, 556)
+            assert.assertFalse(badOk, 557)
+            delete bad
+            delete t
+            delete b
+            delete m
+        }
+        case "the fingerprint sees dir and rpaths": {
+            Manifest m = new Manifest()
+            Builder b = new Builder(m, "debug", false)
+            Target t = new Target("fly", "fly", "", "")
+            t.setDir("bin")
+            t.getRpaths().add("$ORIGIN/../lib")
+            string l = b.targetLine(t)
+            assert.assertTrue(str.contains(l, "dir=bin"), 558)
+            assert.assertTrue(str.contains(l, "rpaths=$ORIGIN/../lib"), 559)
+            delete t
+            delete b
+            delete m
+        }
+        case "a prefix map of several pairs, placeholders expanded": {
+            Manifest m = new Manifest()
+            Builder b = new Builder(m, "debug", false)
+            b.setOutRoot("fly_out_probe")
+            List<string> pairs = b.prefixMapPairs("@root=.;@out=out")
+            assert.assertEqI((int)pairs.size(), 2, 561)
+            assert.assertStr(pairs.get(0), str.concat(env.cwdGet(), "=."), 562)
+            assert.assertStr(pairs.get(1), str.concat(b.outDir(), "=out"), 563)
+            List<string> none = b.prefixMapPairs("")
+            assert.assertEqI((int)none.size(), 0, 564)
+            assert.assertStr(b.outDir(), path.absolute("fly_out_probe"), 565)
+            delete none
+            delete pairs
+            delete none
+            delete pairs
+            delete b
+            delete m
+        }
+    }
+
+    // The source walk lists each directory by name (fly-lang/fly#273): the
+    // suites of `fly test` and `fly --suite` run in the same order on every
+    // machine, whatever order the files were created in.
+    // The dependencies of a project (fly-lang/fly#301).
+    void dependencyTest() {
+        case "the libraries of the dependencies are part of every fingerprint": {
+            Manifest m = new Manifest()
+            Builder b = new Builder(m, "debug", false)
+            assert.assertTrue(str.contains(b.fpHeader("bin", "app"), "deps -\n"), 620)
+            List<string> dirs = new List<string>()
+            dirs.add("/x/deps/json")
+            b.setDeps(dirs, "abc123")
+            assert.assertTrue(str.contains(b.fpHeader("bin", "app"), "deps abc123\n"), 621)
+            delete dirs
+            delete b
+            delete m
+        }
+        case "a package gives its library targets, and where they land": {
+            Manifest m = new Manifest()
+            m.addTarget(new Target("tool", "tool", "src/tool.fly", ""))
+            Target lib = new Target("json", "json", "", "static")
+            lib.setDir("lib")
+            m.addTarget(lib)
+            Target other = new Target("more", "more", "", "static")
+            other.setDir("lib")
+            m.addTarget(other)
+            Builder b = new Builder(m, "debug", false)
+            List<string> out = b.libOutDirs()
+            assert.assertEqI((int)out.size(), 1, 622)
+            assert.assertStr(out.get(0), path.join(b.outDir(), "lib"), 623)
+            delete out
+            delete b
+            delete m
+        }
+        case "a project with no dependency has nothing to prepare": {
+            Manifest m = new Manifest()
+            DepBuilder db = new DepBuilder(m, "debug", false)
+            assert.assertFalse(db.hasWork(), 624)
+            assert.assertEqI(db.prepare(), 0, 625)
+            GitDep dev = new GitDep()
+            dev.setPath("../x")
+            m.addDevDep("x", dev)
+            assert.assertFalse(db.hasWork(), 626)
+            DepBuilder dt = new DepBuilder(m, "debug", true)
+            assert.assertTrue(dt.hasWork(), 627)
+            delete dt
+            delete db
+            delete m
+        }
+    }
+
+    void walkOrderTest() {
+        case "collectFlySources returns each directory sorted by name": {
+            string tmp = env.get("TMPDIR")
+            if str.isEmpty(tmp) {
+                tmp = env.get("TEMP")
+            }
+            if str.isEmpty(tmp) {
+                tmp = "/tmp"
+            }
+            string proj = path.join(tmp, "bld_suite_walk")
+            fs.dirDeleteAll(proj)     // stale leftover from a previous failed run
+            fs.dirCreateAll(path.join(proj, "zeta"), 493)
+            fs.dirCreateAll(path.join(proj, "alpha"), 493)
+            fs.writeStr(path.join(proj, "zeta/OnlySuite.fly"), "", 420)
+            fs.writeStr(path.join(proj, "CSuite.fly"), "", 420)
+            fs.writeStr(path.join(proj, "BSuite.fly"), "", 420)
+            fs.writeStr(path.join(proj, "notes.txt"), "", 420)
+            fs.writeStr(path.join(proj, "ASuite.fly"), "", 420)
+            fs.writeStr(path.join(proj, "alpha/LastSuite.fly"), "", 420)
+            fs.writeStr(path.join(proj, "alpha/FirstSuite.fly"), "", 420)
+            Driver walker = new Driver()
+            string all = walker.collectFlySources(proj)
+            fs.dirDeleteAll(proj)     // before the asserts: a failure must not leave it behind
+            assert.assertEqI(segCount(all), 6, 566)
+            assert.assertTrue(str.endsWith(segAt(all, 0), "ASuite.fly"), 567)
+            assert.assertTrue(str.endsWith(segAt(all, 1), "BSuite.fly"), 568)
+            assert.assertTrue(str.endsWith(segAt(all, 2), "CSuite.fly"), 569)
+            assert.assertTrue(str.endsWith(segAt(all, 3), "FirstSuite.fly"), 570)
+            assert.assertTrue(str.endsWith(segAt(all, 4), "LastSuite.fly"), 571)
+            assert.assertTrue(str.endsWith(segAt(all, 5), "OnlySuite.fly"), 572)
+            delete walker
+        }
+    }
+
+    // `fly test` names a suite by its path below the project (fly-lang/fly#279):
+    // two suite files of one name in two directories each keep an executable and
+    // a fingerprint, so a second `fly test` finds both up to date.
+    void suiteKeyTest() {
+        case "a suite's key is its path below the project, without .fly": {
+            Manifest m = new Manifest()
+            Builder b = new Builder(m, "debug", true)
+            assert.assertStr(b.suiteKey("./x/FooSuite.fly"), "x/FooSuite", 573)
+            assert.assertStr(b.suiteKey(hostPath(".\\x\\y\\FooSuite.fly")), "x/y/FooSuite", 574)
+            assert.assertStr(b.suiteKey("FooSuite.fly"), "FooSuite", 575)
+            assert.assertStr(b.suiteKey("x/FooSuite.fly"), "x/FooSuite", 576)
+            assert.assertStr(b.fpPath("x/FooSuite"), path.join(b.fpDir(), "x/FooSuite.fp"), 577)
+            delete b
+            delete m
+        }
+        case "two suites of one file name in two directories: both built, both up to date": {
+            string repo = env.cwdGet()
+            string bin = str.concat(repo, "/.fly/bootstrap/stage2/bin")
+            bool have = fs.exists(str.concat(bin, "/fly"))
+            if have == false {
+                have = fs.exists(str.concat(bin, "/fly.exe"))
+            }
+            if have == false {
+                bin = str.concat(repo, "/.fly/bootstrap/stage1/bin")
+            }
+            env.set("FLYLANG_BIN", bin)
+
+            string proj = path.join(builderTmp(), "bld_suite_twins")
+            fs.dirDeleteAll(proj)     // stale leftover from a previous failed run
+            fs.dirCreateAll(path.join(proj, "x"), 493)
+            fs.dirCreateAll(path.join(proj, "y"), 493)
+            string man = "import fly.meta.*\n\nclass Manifest : fly.meta.Manifest {\n"
+            man = str.concat(man, "    string name = \"twins\"\n    string version = \"0.1.0\"\n}\n")
+            fs.writeStr(path.join(proj, "Manifest.fly"), man, 420)
+            string head = "suite FooSuite {\n\n    void whoTest() {\n        case \"runs in "
+            string tail = "\": {\n        }\n    }\n}\n"
+            fs.writeStr(path.join(proj, "x/FooSuite.fly"), str.concat(head, str.concat("x", tail)), 420)
+            fs.writeStr(path.join(proj, "y/FooSuite.fly"), str.concat(head, str.concat("y", tail)), 420)
+
+            env.cwdSet(proj)
+            int rc1 = driver.cmdTest("", false)        // cold: builds and runs the two suites
+            bool exeX = fs.exists(".fly/test/x/FooSuite") || fs.exists(".fly/test/x/FooSuite.exe")
+            bool exeY = fs.exists(".fly/test/y/FooSuite") || fs.exists(".fly/test/y/FooSuite.exe")
+            bool exeFlat = fs.exists(".fly/test/FooSuite") || fs.exists(".fly/test/FooSuite.exe")
+            bool fpX = fs.exists(".fly/test/.state/x/FooSuite.fp")
+            bool fpY = fs.exists(".fly/test/.state/y/FooSuite.fp")
+            // what cmdTest asks before compiling a suite again
+            int e = 0
+            Manifest m = driver.loadManifest(e)
+            Builder b = new Builder(m, "debug", true)
+            string compX = b.suiteFp("x/FooSuite")
+            string compY = b.suiteFp("y/FooSuite")
+            bool freshX = b.isUpToDate(b.fpPath("x/FooSuite"), compX)
+            bool freshY = b.isUpToDate(b.fpPath("y/FooSuite"), compY)
+            int rc2 = driver.cmdTest("", false)        // warm: nothing to compile, the suites run
+
+            // restore + clean up BEFORE asserting
+            env.cwdSet(repo)
+            fs.dirDeleteAll(proj)
+            env.del("FLYLANG_BIN")
+
+            assert.assertEqI(rc1, 0, 578)
+            assert.assertTrue(exeX, 579)
+            assert.assertTrue(exeY, 580)
+            assert.assertFalse(exeFlat, 581)           // no shared <out-dir>/FooSuite
+            assert.assertTrue(fpX, 582)
+            assert.assertTrue(fpY, 583)
+            assert.assertTrue(freshX, 584)             // y's build did not replace x's fingerprint
+            assert.assertTrue(freshY, 585)
+            assert.assertEqI(rc2, 0, 586)
+            delete m
+            delete b
+        }
+    }
+
+    // ── a suite of `fly test` is a build of its own (fly-lang/fly#286) ───────
+    // A suite next to the manifest and two suites of one name in two
+    // directories below. Each executable holds its suite alone (`ran.log`
+    // gets one mark per suite per run); the top suite imports a namespace
+    // from another directory of the project; and no file with no namespace
+    // comes in by itself (`p/one.fly` and `q/one.fly` define the same
+    // function). It used to compile every suite file below a suite's
+    // directory into that suite's executable: the top suite did not compile
+    // (two `FooSuite`), and could not reach `src/`.
+    void suiteAloneTest() {
+        case "a suite next to the manifest and two same-named suites below: all pass, each alone": {
+            string repo = env.cwdGet()
+            string bin = str.concat(repo, "/.fly/bootstrap/stage2/bin")
+            bool have = fs.exists(str.concat(bin, "/fly"))
+            if have == false {
+                have = fs.exists(str.concat(bin, "/fly.exe"))
+            }
+            if have == false {
+                bin = str.concat(repo, "/.fly/bootstrap/stage1/bin")
+            }
+            env.set("FLYLANG_BIN", bin)
+
+            string proj = path.join(builderTmp(), "bld_suite_alone")
+            fs.dirDeleteAll(proj)     // stale leftover from a previous failed run
+            fs.dirCreateAll(path.join(proj, "x"), 493)
+            fs.dirCreateAll(path.join(proj, "y"), 493)
+            fs.dirCreateAll(path.join(proj, "src"), 493)
+            fs.dirCreateAll(path.join(proj, "p"), 493)
+            fs.dirCreateAll(path.join(proj, "q"), 493)
+            string man = "import fly.meta.*\n\nclass Manifest : fly.meta.Manifest {\n"
+            man = str.concat(man, "    string name = \"alone\"\n    string version = \"0.1.0\"\n}\n")
+            fs.writeStr(path.join(proj, "Manifest.fly"), man, 420)
+            fs.writeStr(path.join(proj, "src/lib.fly"),
+                    "namespace app\n\npublic int twice(const int x) {\n    return x * 2\n}\n", 420)
+            fs.writeStr(path.join(proj, "p/one.fly"), "int same() {\n    return 1\n}\n", 420)
+            fs.writeStr(path.join(proj, "q/one.fly"), "int same() {\n    return 2\n}\n", 420)
+            // the mark a suite leaves when it runs
+            string mark = "            string was = \"\"\n            if fs.exists(\"ran.log\") {\n"
+            mark = str.concat(mark, "                was = fs.readStr(\"ran.log\")\n            }\n")
+            mark = str.concat(mark, "            fs.writeStr(\"ran.log\", str.concat(was, \"@;\"), 420)\n")
+            string head = "import fly.os.fs\nimport fly.str\n\nsuite FooSuite {\n\n    void whoTest() {\n"
+            head = str.concat(head, "        case \"runs\": {\n")
+            string tail = "        }\n    }\n}\n"
+            fs.writeStr(path.join(proj, "x/FooSuite.fly"),
+                    str.concat(head, str.concat(str.replace(mark, "@", "x"), tail)), 420)
+            fs.writeStr(path.join(proj, "y/FooSuite.fly"),
+                    str.concat(head, str.concat(str.replace(mark, "@", "y"), tail)), 420)
+            string top = "import app\nimport fly.os.fs\nimport fly.str\nimport fly.assert\n\nsuite TopSuite {\n\n"
+            top = str.concat(top, "    void whoTest() {\n        case \"reaches the project\": {\n")
+            top = str.concat(top, "            assert.assertEqI(app.twice(2), 4, 1)\n")
+            fs.writeStr(path.join(proj, "TopSuite.fly"),
+                    str.concat(top, str.concat(str.replace(mark, "@", "top"), tail)), 420)
+
+            env.cwdSet(proj)
+            int rc1 = driver.cmdTest("", false)        // cold: builds and runs the three suites
+            string ran1 = ""
+            if fs.exists("ran.log") {
+                ran1 = fs.readStr("ran.log")
+            }
+            bool exeTop = fs.exists(".fly/test/TopSuite") || fs.exists(".fly/test/TopSuite.exe")
+            bool exeX = fs.exists(".fly/test/x/FooSuite") || fs.exists(".fly/test/x/FooSuite.exe")
+            bool exeY = fs.exists(".fly/test/y/FooSuite") || fs.exists(".fly/test/y/FooSuite.exe")
+            // what cmdTest asks before compiling a suite again
+            int e = 0
+            Manifest m = driver.loadManifest(e)
+            Builder b = new Builder(m, "debug", true)
+            bool freshTop = b.isUpToDate(b.fpPath("TopSuite"), b.suiteFp("TopSuite"))
+            bool freshX = b.isUpToDate(b.fpPath("x/FooSuite"), b.suiteFp("x/FooSuite"))
+            bool freshY = b.isUpToDate(b.fpPath("y/FooSuite"), b.suiteFp("y/FooSuite"))
+            int rc2 = driver.cmdTest("", false)        // warm: nothing to compile, the suites run
+            string ran2 = ""
+            if fs.exists("ran.log") {
+                ran2 = fs.readStr("ran.log")
+            }
+
+            // restore + clean up BEFORE asserting
+            env.cwdSet(repo)
+            fs.dirDeleteAll(proj)
+            env.del("FLYLANG_BIN")
+
+            assert.assertEqI(rc1, 0, 600)
+            assert.assertStr(ran1, "top;x;y;", 601)     // each suite once, in its own executable
+            assert.assertTrue(exeTop, 602)
+            assert.assertTrue(exeX, 603)
+            assert.assertTrue(exeY, 604)
+            assert.assertTrue(freshTop, 605)
+            assert.assertTrue(freshX, 606)
+            assert.assertTrue(freshY, 607)
+            assert.assertEqI(rc2, 0, 608)
+            assert.assertStr(ran2, "top;x;y;top;x;y;", 609)
+            delete m
+            delete b
+        }
+    }
+
+    // ── dynamic libraries of a -L dir (fly-lang/fly#289) ─────────────────────
+    void dynLibScanTest() {
+        case "-L links the dynamic libraries of the directory, an archive first": {
+            string root = path.join(builderTmp(), "fly_dyn_scan")
+            if fs.exists(root) {
+                fs.dirDeleteAll(root)
+            }
+            fs.dirCreateAll(root, 493)
+            fs.writeStr(path.join(root, "one.so"), "1", 420)
+            fs.writeStr(path.join(root, "two.so"), "2", 420)
+            fs.writeStr(path.join(root, "two.a"), "3", 420)          // the archive of `two` wins
+            fs.writeStr(path.join(root, "self.so"), "4", 420)        // the library being written
+            fs.writeStr(path.join(root, "libLLVM.so"), "5", 420)     // the toolchain's own
+            fs.writeStr(path.join(root, "other.dll"), "6", 420)      // another system's
+            fs.writeStr(path.join(root, "one.so.1"), "7", 420)       // not the extension
+            Driver d = new Driver()
+            string archives = d.scanLibDirsArchives(str.concat(";", str.concat(root, ";")))
+            string self = FileTags.pathKey(path.join(root, "self.so"))
+            string dirs = str.concat(";", str.concat(root, str.concat(";", str.concat(root, ";"))))
+            string dyn = d.scanLibDirsDynLibs(dirs, ".so", archives, self)
+            string all = d.scanLibDirsDynLibs(dirs, ".so", ";", "")
+            fs.dirDeleteAll(root)
+            assert.assertEqI(segCount(archives), 1, 590)
+            assert.assertEqI(segCount(dyn), 1, 591)                  // the directory twice: once
+            assert.assertStr(path.basename(segAt(dyn, 0)), "one.so", 592)
+            // no archive, nothing being written: the three libraries, by name
+            assert.assertEqI(segCount(all), 3, 593)
+            assert.assertStr(path.basename(segAt(all, 0)), "one.so", 594)
+            assert.assertStr(path.basename(segAt(all, 1)), "self.so", 595)
+            assert.assertStr(path.basename(segAt(all, 2)), "two.so", 596)
+            delete d
+        }
+        case "a dynamic library target is named with the system's extension": {
+            Manifest m = new Manifest()
+            Builder b = new Builder(m, "debug", false)
+            Target lib = new Target("dyn", "dyn", "", "dynamic")
+            lib.setArtifact("dyn")
+            assert.assertTrue(str.endsWith(b.namedArtifact(lib), str.concat("dyn", b.dynLibExt())), 597)
+            delete lib
+            delete b
+            delete m
+        }
+    }
+}

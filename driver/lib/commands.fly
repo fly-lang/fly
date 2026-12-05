@@ -1,0 +1,806 @@
+namespace fly.driver
+
+import fly.compiler.manifest.*
+import fly.data.List
+import fly.str
+import fly.os.fs
+import fly.os.io
+import fly.os.path
+import fly.compiler.basic.*
+import fly.os.proc
+import fly.compiler.parser.scanTopLevelDecls
+
+// ─────────────────────────────────────────────────────────────────────────────
+// commands — the implementations of the project subcommands: init, version,
+// build, run, test, clean, and the dependency ones lock, add, remove, why (over
+// GitFetcher, RegistryFetcher, Lockfile and the resolver). The remaining
+// subcommands (update/deploy/…) are not implemented: cmdNotPorted prints a
+// notice for them.
+// ─────────────────────────────────────────────────────────────────────────────
+
+// manifestPath — the project manifest in the current directory: `Manifest.fly`
+// (canonical) or its lowercase alias `manifest.fly`. Empty string if neither
+// exists. Every package command reads the manifest through this so both spellings
+// are accepted uniformly.
+public string manifestPath() {
+    if fs.exists("Manifest.fly") {
+        return "Manifest.fly"
+    }
+    if fs.exists("manifest.fly") {
+        return "manifest.fly"
+    }
+    return ""
+}
+
+// loadManifest — read ./Manifest.fly (or ./manifest.fly), a class extending
+// fly.meta.Manifest, with the compiler's own parser. errOut: 0 ok, 2 = missing,
+// else the reader code (210 parse error / 211 no fly.meta.Manifest class / 212
+// the manifest does not respect the schema: each issue is printed here, as
+// `Manifest.fly:<line>:<col>: error: <what>`).
+public Manifest loadManifest(int errOut) {
+    string path = manifestPath()
+    if str.isEmpty(path) {
+        errOut = 2
+        return new Manifest()
+    }
+    string src = fs.readStr(path)
+    int e = 0
+    FlyManifestReader r = new FlyManifestReader()
+    Manifest m = r.read(src, e)
+    int i = 0
+    while i < r.issueCount() {
+        ManifestIssue mi = r.issueAt(i)
+        string at = str.concat(path, str.concat(":", str.convert(mi.getLine())))
+        at = str.concat(at, str.concat(":", str.convert(mi.getCol())))
+        io.printErrLn(str.concat(at, str.concat(": error: ", mi.getMessage())))
+        i = i + 1
+    }
+    errOut = e
+    delete r
+    return m
+}
+
+// ManifestHolder — deletes the manifest it holds when it goes: a command keeps
+// the manifest of loadManifest in a holder it deletes on every exit
+// (fly-lang/fly#238).
+class ManifestHolder {
+    Manifest m
+
+    public ManifestHolder(const Manifest m) {
+        this.m = m
+    }
+
+    public Manifest get() {
+        return this.m
+    }
+
+    public void free() {
+        if this.m != null {
+            delete this.m
+        }
+    }
+}
+
+// manifestError — the line a command ends on when loadManifest failed with `e`.
+public void manifestError(const int e) {
+    if e == 212 {
+        io.printErrLn("error: Manifest.fly is not valid")
+        return
+    }
+    string where = "no valid Manifest.fly / manifest.fly in the current directory"
+    io.printErrLn(str.concat("error: ", str.concat(where, " (a class extending fly.meta.Manifest)")))
+}
+
+// buildDeps — build the dependencies of the project and give their libraries
+// to `b`, the builder of its targets (fly-lang/fly#301). They go under the
+// build's own output, <output>/deps/<name>; `withDev` adds the
+// dev-dependencies (`fly test`). False with the error printed.
+public bool buildDeps(const Manifest m, const Builder b, const string prof, const bool withDev, const bool force) {
+    // the versions, locks and fetch results built on the way go with this call
+    Pool scope = new Pool()
+    scope.activate()
+    DepBuilder db = new DepBuilder(m, prof, withDev)
+    db.setForce(force)
+    db.setOutBase(path.join(b.outDir(), "deps"))
+    if db.prepare() != 0 {
+        delete db
+        delete scope
+        return false
+    }
+    b.setDeps(db.getLibDirs(), db.getStamp())
+    delete db
+    delete scope
+    return true
+}
+
+public int cmdVersion() {
+    // Same single source of truth as `fly --version` (the root Manifest.fly, via the
+    // fly.meta.package module `fly build` generates).
+    io.printLn(str.concat("fly ", flyVersion()))
+    return 0
+}
+
+// cmdInit — scaffold Manifest.fly + src/main.fly in the given dir (cwd if name empty).
+public int cmdInit(const string nameArg, const string versionArg) {
+    string name = nameArg
+    if str.isEmpty(name) {
+        name = "my-project"
+    }
+    string ver = versionArg
+    if str.isEmpty(ver) {
+        ver = "0.1.0"
+    }
+
+    if str.isEmpty(manifestPath()) == false {
+        io.printErrLn(str.concat("error: ", str.concat(manifestPath(), " already exists")))
+        return 3
+    }
+    // Nothing is written over: a project's own main.fly used to be replaced by
+    // the template (fly-lang/fly#347).
+    string mainFile = "src/main.fly"
+    if fs.exists(mainFile) {
+        io.printErrLn(str.concat("error: ", str.concat(mainFile, " already exists")))
+        return 3
+    }
+
+    // Manifest.fly — a class extending fly.meta.Manifest. Placeholders: %N% = name,
+    // %V% = version, %F% = the current compiler version (the toolchain the project
+    // is scaffolded for). The placeholders are delimited so they don't collide with
+    // field names like `flyVersion`.
+    string manTpl = "namespace pkg.manifest
+import fly.meta.*
+
+class Manifest : fly.meta.Manifest {
+    string name = \"%N%\"
+    string version = \"%V%\"
+    string flyVersion = \"%F%\"
+    Target[] targets = { new Target(\"%N%\", \"src/main.fly\", \"\") }
+}
+"
+    string t1 = str.replace(manTpl, "%N%", name)
+    string t2 = str.replace(t1, "%V%", ver)
+    string man = str.replace(t2, "%F%", flyVersion())
+
+    // The manifest must load before anything is written: a name or a version
+    // it refuses (`--name "Bad Name"`, `--version "1 0"`) used to leave a
+    // project no command could read (fly-lang/fly#347). The reader is the one
+    // every command uses, so init accepts exactly what they accept.
+    if initManifestOk(man, name, ver) == false {
+        return 3
+    }
+    fs.dirCreateAll("src", 493)
+
+    // src/main.fly — a valid Fly hello-world (void main + fly.os.io).
+    string prog = "namespace app\n\nimport fly.os.io\n\nvoid main() {\n    fly.os.io.printLn(\"Hello, world!\")\n}\n"
+    fs.writeStr(mainFile, prog, 420)
+    fs.writeStr("Manifest.fly", man, 420)
+
+    io.printLn(str.concat("Created Manifest.fly + src/main.fly for ", name))
+    return 0
+}
+
+// initManifestOk — the manifest text `fly init` would write loads: false with
+// every issue printed.
+public bool initManifestOk(const string man, const string name, const string ver) {
+    int e = 0
+    FlyManifestReader r = new FlyManifestReader()
+    Manifest m = r.read(man, e)
+    bool ok = e == 0
+    if ok == false {
+        int i = 0
+        while i < r.issueCount() {
+            io.printErrLn(str.concat("error: ", r.issueAt(i).getMessage()))
+            i = i + 1
+        }
+        string what = str.concat("error: no project created for --name '", name)
+        io.printErrLn(str.concat(what, str.concat("' --version '", str.concat(ver, "'"))))
+    }
+    if m != null {
+        delete m
+    }
+    delete r
+    return ok
+}
+
+// cmdBuild — read the manifest, build all targets (or one with `targetKey`).
+// `force` bypasses the incremental fingerprint cache (see Builder); `outDir`
+// (--out-dir) replaces .fly/<profile> as the output directory; `keepObjects`
+// (--keep-objects) keeps every executable's object next to it.
+public int cmdBuild(const string profile, const string targetKey, const bool force, const string outDir,
+        const bool keepObjects) {
+    int e = 0
+    ManifestHolder mh = new ManifestHolder(loadManifest(e))
+    Manifest m = mh.get()
+    if e != 0 {
+        manifestError(e)
+        delete mh
+        return e
+    }
+    string prof = profile
+    if str.isEmpty(prof) {
+        prof = "debug"
+    }
+    Builder b = new Builder(m, prof, false)
+    b.setForce(force)
+    b.setOutRoot(outDir)
+    b.setKeepObjects(keepObjects)
+    if buildDeps(m, b, prof, false, force) == false {
+        delete b
+        delete mh
+        return 1
+    }
+    bool ok = false
+    if str.isEmpty(targetKey) {
+        ok = b.buildAll()
+    } else {
+        ok = b.buildTarget(targetKey)
+    }
+    if ok {
+        delete b
+        delete mh
+        return 0
+    } else {
+        delete b
+        delete mh
+        return 1
+    }
+}
+
+// cmdRun — build a bin target then execute it (the build step honours the
+// fingerprint cache; the run always executes).
+public int cmdRun(const string profile, const string binKey, const bool force) {
+    int e = 0
+    ManifestHolder mh = new ManifestHolder(loadManifest(e))
+    Manifest m = mh.get()
+    if e != 0 {
+        manifestError(e)
+        delete mh
+        return e
+    }
+    string prof = profile
+    if str.isEmpty(prof) {
+        prof = "debug"
+    }
+    string key = binKey
+    if str.isEmpty(key) && m.targetCount() > 0 {
+        key = m.targetAt(0).getKey()
+    }
+    Builder b = new Builder(m, prof, false)
+    b.setForce(force)
+    if buildDeps(m, b, prof, false, force) == false {
+        delete b
+        delete mh
+        return 1
+    }
+    int result = b.runTarget(key)
+    delete b
+    delete mh
+    return result
+}
+
+// cmdTest — compile each *Suite.fly found under the project with --test and run it.
+// The COMPILE step honours the fingerprint cache (a fresh suite exe is re-used);
+// the suite always RUNS.
+//
+// Each suite is a build of its own (Builder.invokeSuite): its file is the only
+// entry, what it imports is looked for in the whole project, and no other
+// suite's file is read — so a suite builds and runs the same whatever suites
+// lie next to it or below it (fly-lang/fly#286). Its fingerprint covers every
+// source of the project (Builder.suiteFp), since an import may reach any of
+// them: a changed source compiles every suite again — conservative but correct.
+//
+// A suite is named by its path below the project (Builder.suiteKey): the output
+// directory mirrors the tree, `x/FooSuite.fly` → <out-dir>/x/FooSuite[.exe] and
+// <out-dir>/.state/x/FooSuite.fp, and the result lines print `x/FooSuite`. Two
+// suite files of one name in two directories used to share one executable and
+// one fingerprint file (fly-lang/fly#279).
+public int cmdTest(const string profile, const bool force) {
+    int e = 0
+    ManifestHolder mh = new ManifestHolder(loadManifest(e))
+    Manifest m = mh.get()
+    if e != 0 {
+        manifestError(e)
+        delete mh
+        return e
+    }
+    string prof = profile
+    if str.isEmpty(prof) {
+        prof = "debug"
+    }
+    Builder b = new Builder(m, prof, true)
+    b.setForce(force)
+    if buildDeps(m, b, prof, true, force) == false {
+        delete b
+        delete mh
+        return 1
+    }
+
+    // Resolve suite files with a NATIVE directory walk. This used to shell out to
+    // `find . -name '*Suite.fly' | sort`, which needed /bin/sh plus find and sort
+    // — three external dependencies, none of them present on Windows, so
+    // `fly test` found nothing there.
+    //
+    // The walk is Driver.collectFlySources, reused rather than reimplemented: it
+    // is ITERATIVE on purpose (a string-returning recursion self-aliases, and a
+    // List<string> accumulator drops entries past its growth boundary), and it
+    // already skips dot-dirs (.fly/ among them). Entries come back one directory at a
+    // time, each sorted by name (fs.dirRead), so the suites run in the same
+    // order on every machine (fly-lang/fly#273).
+    Driver walker = new Driver()
+    string all = walker.collectFlySources(".")
+    if walker.walkFailed() {
+        delete walker
+        delete b
+        delete mh
+        return 1
+    }
+    string nl = "\n"
+    string list = ""
+    int wi = 0
+    int wn = segCount(all)
+    while wi < wn {
+        string cand = segAt(all, wi)
+        if str.endsWith(cand, "Suite.fly") {
+            string acc = str.concat(list, str.concat(cand, nl))
+            list = acc
+        }
+        wi = wi + 1
+    }
+    if str.isEmpty(str.trim(list)) {
+        io.printLn("no test suites found (*Suite.fly)")
+        delete walker
+        delete b
+        delete mh
+        return 0
+    }
+    int failures = 0
+    int start = 0
+    int n = str.len(list)
+    int i = 0
+    while i <= n {
+        bool atEnd = i == n
+        bool atNl = false
+        if atEnd == false {
+            byte bb = str.byteAt(list, i)
+            if bb == 10 {
+                atNl = true
+            }
+        }
+        if atEnd || atNl {
+            string sf = str.trim(str.substring(list, start, i))
+            // a file named like a suite that declares none is not one: left out,
+            // with a line saying so. It used to be built as the program it is
+            // and run, its exit code reported as the suite's (fly-lang/fly#347).
+            if str.isEmpty(sf) == false && declaresNoSuite(sf) {
+                io.printLn(str.concat("  skip  ", str.concat(b.suiteKey(sf), " (no suite)")))
+                sf = ""
+            }
+            if str.isEmpty(sf) == false {
+                string stem = b.suiteKey(sf)
+                string outp = str.concat(b.outDir(), str.concat("/", stem))
+                // fingerprint gate: skip only the COMPILE of a fresh suite exe —
+                // the suite always RUNS. NOTE: suite case labels only parse in
+                // `*Test`-named suite methods; a bad suite is a COMPILE FAIL here.
+                string sfAbs = path.absolute(sf)
+                string computed = b.suiteFp(stem)
+                string fpFile = b.fpPath(stem)
+                bool exeThere = fs.exists(outp)
+                if exeThere == false {
+                    exeThere = fs.exists(str.concat(outp, ".exe"))
+                }
+                bool fresh = false
+                if force == false {
+                    fresh = b.isUpToDate(fpFile, computed) && exeThere
+                }
+                bool compiled = true
+                if fresh {
+                    io.printLn(str.concat("  up-to-date ", stem))
+                } else {
+                    fs.dirCreateAll(path.dirname(outp), 493)
+                    compiled = b.invokeSuite(sfAbs, outp)
+                    if compiled {
+                        b.saveFp(fpFile, computed)
+                    }
+                }
+                if compiled {
+                    // Direct spawn: `sh -c` is dead on Windows and buys nothing.
+                    int rc = proc.run(outp)
+                    if rc == 0 {
+                        io.printLn(str.concat("  PASS  ", stem))
+                    } else {
+                        io.printLn(str.concat("  FAIL  ", stem))
+                        failures = failures + 1
+                    }
+                } else {
+                    io.printLn(str.concat("  COMPILE FAIL  ", stem))
+                    failures = failures + 1
+                }
+            }
+            start = i + 1
+        }
+        i = i + 1
+    }
+    if failures == 0 {
+        delete walker
+        delete b
+        delete mh
+        return 0
+    } else {
+        delete walker
+        delete b
+        delete mh
+        return 1
+    }
+}
+
+// declaresNoSuite — the source file reads, and declares no `suite` at top level
+// (the scan discovery uses: comments and literals skipped). A file that cannot
+// be read is left to the compile, which reports it.
+public bool declaresNoSuite(const string file) {
+    string src = fs.readStr(file)
+    if str.isEmpty(src) && fs.size(file) != 0 {
+        return false
+    }
+    string decls = scanTopLevelDecls(src)
+    return segCount(decls) <= 1
+}
+
+// cmdClean — remove what the builds of the project wrote: all of .fly/, or
+// .fly/<profile> (fly-lang/fly#285). Lock.fly stays: it is committed.
+public int cmdClean(const string profile) {
+    if str.isEmpty(profile) {
+        fs.dirDeleteAll(".fly")
+    } else {
+        fs.dirDeleteAll(path.join(".fly", profile))
+    }
+    io.printLn("cleaned build artifacts")
+    return 0
+}
+
+// ── dependency resolution + locking ──────────────────────────────────────────
+
+// RealFetcher — the resolver's fetch callback, backed by the git + registry
+// fetchers. Records each fetched package's FetchResult (rev/checksum) so do_lock
+// can build the lockfile, and any fetch error. Subclass of ManifestFetcher.
+public class RealFetcher : ManifestFetcher {
+    Manifest root
+    Cache cache
+    GitFetcher git
+    RegistryFetcher reg
+    List<string> resNames
+    List<FetchResult> resList
+    List<string> resSources          // "path+<dir>" | "registry+<url>" | "git+<url>", as Lock.fly holds it
+    List<string> errors
+    List<Manifest> fetched           // the manifests fetch handed out, deleted by free()
+
+    public RealFetcher(const Manifest r) {
+        this.root = r
+        this.cache = new Cache()
+        this.git = new GitFetcher(this.cache)
+        this.reg = new RegistryFetcher(this.cache)
+        this.fetched = new List<Manifest>()
+        this.resNames = new List<string>()
+        this.resList = new List<FetchResult>()
+        this.resSources = new List<string>()
+        this.errors = new List<string>()
+    }
+
+    // free — the manifests of the fetched packages (fly-lang/fly#238).
+    public void free() {
+        int i = 0
+        while i < this.fetched.size() {
+            Manifest m = this.fetched.get(i)
+            delete m
+            i = i + 1
+        }
+        delete this.cache
+        delete this.git
+        delete this.reg
+        delete this.resNames
+        delete this.resList
+        delete this.resSources
+        delete this.errors
+        delete this.fetched
+    }
+
+    public int errorCount() {
+        return (int)this.errors.size()
+    }
+    public string errorAt(const int i) {
+        return this.errors.get(i)
+    }
+
+    public FetchResult resultFor(const string name) {
+        int i = 0
+        while i < this.resNames.size() {
+            if str.equals(this.resNames.get(i), name) {
+                return this.resList.get(i)
+            }
+            i = i + 1
+        }
+        return null
+    }
+
+    // sourceFor — where a fetched package came from, as Lock.fly records it.
+    public string sourceFor(const string name) {
+        int i = 0
+        while i < this.resNames.size() {
+            if str.equals(this.resNames.get(i), name) {
+                return this.resSources.get(i)
+            }
+            i = i + 1
+        }
+        return ""
+    }
+
+    public Manifest fetch(const string name, const GitDep dep) {
+        FetchResult fr = null
+        string source = str.concat("git+", dep.getGitUrl())
+        if dep.isPathDep() {
+            // a path dependency is read where it is (fly-lang/fly#301: it used to
+            // be cloned as a git repository with no address)
+            string dir = dep.getPath()
+            if fs.exists(path.join(dir, "Manifest.fly")) == false {
+                string what = str.concat("dependency '", str.concat(name, "': no Manifest.fly in '"))
+                this.errors.add(str.concat(what, str.concat(dir, "'")))
+                return null
+            }
+            fr = new FetchResult()
+            fr.setLocalPath(dir)
+            fr.setChecksum(fly.driver.sha256File(path.join(dir, "Manifest.fly")))
+            fr.setOk(true)
+            source = str.concat("path+", dir)
+        } elsif dep.isRegistryDep() {
+            // The registry the dependency names, else the default of the
+            // project being built; its address is among that project's
+            // `registries` (fly-lang/fly#300).
+            string reg = dep.getRegistryName()
+            if str.isEmpty(reg) {
+                reg = this.root.getDefaultRegistry()
+            }
+            string url = this.root.getRepo(reg)
+            if str.isEmpty(url) {
+                string what = str.concat("dependency '", str.concat(name, "': registry '"))
+                this.errors.add(str.concat(what, str.concat(reg, "' is not one of the project's 'registries'")))
+                return null
+            }
+            fr = this.reg.fetch(name, dep, url)
+            source = str.concat("registry+", url)
+        } else {
+            fr = this.git.fetch(name, dep)
+        }
+        if fr.getOk() == false {
+            this.errors.add(fr.getErrMsg())
+            return null
+        }
+        this.resNames.add(name)
+        this.resList.add(fr)
+        this.resSources.add(source)
+        int e = 0
+        Manifest m = this.git.readManifest(name, fr.getLocalPath(), e)
+        if e != 0 {
+            if e == 212 {
+                string bad = str.concat("the Manifest.fly of fetched package '", str.concat(name, "' is not valid: "))
+                this.errors.add(str.concat(bad, this.git.getManifestIssue()))
+            } elsif e == 1 {
+                this.errors.add(str.concat("no Manifest.fly in fetched package '", str.concat(name, "'")))
+            } else {
+                string what = "' does not parse, or holds no class extending fly.meta.Manifest"
+                this.errors.add(str.concat("the Manifest.fly of fetched package '", str.concat(name, what)))
+            }
+            if m != null {
+                delete m
+            }
+            return null
+        }
+        this.fetched.add(m)
+        if dep.isPathDep() {
+            fr.setVersion(m.getVersion())
+        }
+        // a path dependency of this package is relative to this package
+        int pi = 0
+        while pi < m.depCount() {
+            GitDep pd = m.depAt(pi).getDep()
+            if pd.isPathDep() && path.isAbsolute(pd.getPath()) == false {
+                pd.setPath(path.join(fr.getLocalPath(), pd.getPath()))
+            }
+            pi = pi + 1
+        }
+        return m
+    }
+}
+
+// doLock — resolve the manifest's deps, write Lock.fly. Returns 0 on success.
+public int doLock(const Manifest root, const string tomlPath) {
+    // the versions, constraints and resolved packages built on the way go with
+    // this call (fly-lang/fly#238)
+    Pool scope = new Pool()
+    scope.activate()
+    RealFetcher fetcher = new RealFetcher(root)
+    // dev-dependencies are locked too: `fly test` builds with them
+    MVSResolver resolver = new MVSResolver(true)
+    List<ResolvedPackage> resolved = resolver.resolve(root, fetcher)
+
+    if resolver.errorsEmpty() == false || fetcher.errorCount() > 0 {
+        int i = 0
+        while i < resolver.errorCount() {
+            ResolveError re = resolver.errorAt(i)
+            io.printErrLn(str.concat("error: version conflict for ", re.getPackage()))
+            i = i + 1
+        }
+        int j = 0
+        while j < fetcher.errorCount() {
+            io.printErrLn(str.concat("error: ", fetcher.errorAt(j)))
+            j = j + 1
+        }
+        delete resolved
+        delete resolver
+        delete fetcher
+        delete scope
+        return 1
+    }
+
+    Lockfile lf = new Lockfile()      // in the scope's pool
+    lf.setFlyVersion(flyVersion())
+    lf.setTomlChecksum(fly.driver.sha256File(tomlPath))
+    int k = 0
+    while k < resolved.size() {
+        ResolvedPackage rp = resolved.get(k)
+        LockedPackage p = new LockedPackage()
+        p.setName(rp.getName())
+        // The version of a package from a registry is the one the registry
+        // gave for its requirement (the resolver orders git tags, and knows
+        // none here): it used to be locked as 0.0.0 (fly-lang/fly#300).
+        string lockedVersion = rp.getVersion()
+        FetchResult got = fetcher.resultFor(rp.getName())
+        if str.isEmpty(rp.getGitUrl()) && got != null {
+            lockedVersion = got.getVersion()
+        }
+        p.setVersion(lockedVersion)
+        // where it came from: a path, a registry (its address) or a git repository
+        string source = fetcher.sourceFor(rp.getName())
+        if str.isEmpty(source) {
+            source = str.concat("git+", rp.getGitUrl())
+        }
+        p.setSource(source)
+        if rp.getRefKind() == 0 {
+            p.setTag(rp.getRefValue())
+        }
+        FetchResult fr = fetcher.resultFor(rp.getName())
+        if fr != null {
+            p.setRev(fr.getRev())
+            p.setChecksum(fr.getChecksum())
+        }
+        lf.addPackage(p)
+        k = k + 1
+    }
+    lf.write("Lock.fly")
+    io.printLn("  wrote Lock.fly")
+    delete resolved
+    delete resolver
+    delete fetcher
+    delete scope
+    return 0
+}
+
+// cmdLock — resolve + write Lock.fly.
+public int cmdLock() {
+    int e = 0
+    ManifestHolder mh = new ManifestHolder(loadManifest(e))
+    Manifest m = mh.get()
+    if e != 0 {
+        manifestError(e)
+        delete mh
+        return e
+    }
+    int result = doLock(m, manifestPath())
+    delete mh
+    return result
+}
+
+// cmdAdd — add a dependency to Manifest.fly then re-lock.
+public int cmdAdd(const string name, const string gitUrl, const string tag, const string branch, const string rev,
+        const bool dev) {
+    int e = 0
+    ManifestHolder mh = new ManifestHolder(loadManifest(e))
+    Manifest m = mh.get()
+    if e != 0 {
+        manifestError(e)
+        delete mh
+        return e
+    }
+
+    int refs = 0
+    if str.isEmpty(tag) == false {
+        refs = refs + 1
+    }
+    if str.isEmpty(branch) == false {
+        refs = refs + 1
+    }
+    if str.isEmpty(rev) == false {
+        refs = refs + 1
+    }
+    if refs != 1 {
+        io.printErrLn("error: specify exactly one of --tag, --branch, or --rev")
+        delete mh
+        return 3
+    }
+    GitDep d = new GitDep()
+    d.setGitUrl(gitUrl)
+    if str.isEmpty(tag) == false {
+        d.setRef(0, tag)
+    } elsif str.isEmpty(branch) == false {
+        d.setRef(1, branch)
+    } else {
+        d.setRef(2, rev)
+    }
+
+    if dev {
+        m.addDevDep(name, d)
+    } else {
+        m.addDep(name, d)
+    }
+    m.save()
+    io.printLn(str.concat("added ", str.concat(name, " to Manifest.fly")))
+    int result = doLock(m, manifestPath())
+    delete mh
+    return result
+}
+
+// cmdRemove — drop a dependency from Manifest.fly then re-lock.
+public int cmdRemove(const string name) {
+    int e = 0
+    ManifestHolder mh = new ManifestHolder(loadManifest(e))
+    Manifest m = mh.get()
+    if e != 0 {
+        manifestError(e)
+        delete mh
+        return e
+    }
+    if m.removeDep(name) == false {
+        io.printErrLn(str.concat("error: '", str.concat(name, "' is not a dependency")))
+        delete mh
+        return 1
+    }
+    m.save()
+    io.printLn(str.concat("removed ", str.concat(name, " from Manifest.fly")))
+    int result = doLock(m, manifestPath())
+    delete mh
+    return result
+}
+
+// cmdWhy — report a package's presence in the resolved graph (simplified: the
+// DependencyGraph 'why' chains are a follow-up).
+public int cmdWhy(const string name) {
+    Pool scope = new Pool()      // the lock read below goes with this call
+    scope.activate()
+    int e = 0
+    ManifestHolder _mh = new ManifestHolder(loadManifest(e))
+    if e != 0 {
+        manifestError(e)
+        delete _mh
+        delete scope
+        return e
+    }
+    int le = 0
+    Lockfile lf = readLock("Lock.fly", le)
+    LockedPackage p = lf.find(name)
+    if p == null {
+        io.printLn(str.concat(name, " is not a locked dependency of this project."))
+        delete _mh
+        delete scope
+        return 1
+    }
+    io.printLn(str.concat(name,
+            str.concat(" ", str.concat(p.getVersion(), str.concat(" (", str.concat(p.getSource(), ")"))))))
+    delete _mh
+    delete scope
+    return 0
+}
+
+// cmdNotPorted — placeholder for the commands not implemented (update/upgrade/
+// deploy/vendor/search/publish/workspace/doctor).
+public int cmdNotPorted(const string name) {
+    io.printErrLn(str.concat(name, ": not yet ported to fly"))
+    return 2
+}

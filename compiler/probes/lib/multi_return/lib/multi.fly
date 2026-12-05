@@ -1,0 +1,41 @@
+namespace probe.multi
+
+// The library side of the probe (see compiler/test/probes/LibProbeSuite.fly):
+// methods with several return types (fly-lang/fly#349). The program sees the
+// header alone, so the header must declare every return type for its calls to
+// pass the out slots the archive's methods write.
+public struct Q {
+    string s
+}
+
+public interface Pair {
+    int, int split(const int v)
+}
+
+public class Base : Pair {
+
+    public Base() {
+    }
+
+    public int, int split(const int v) {
+        return v / 10, v % 10
+    }
+
+    public Q, Q swap(const Q a, const Q b) {
+        return b, a
+    }
+
+    public static int, string twice(const int k) {
+        return k * 2, "twice"
+    }
+}
+
+public class Derived : Base {
+
+    public Derived() {
+    }
+
+    public int, int split(const int v) {
+        return v / 100, v % 100
+    }
+}

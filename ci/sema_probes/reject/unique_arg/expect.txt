@@ -1,1 +1,0 @@
-it must initialize a variable declaration

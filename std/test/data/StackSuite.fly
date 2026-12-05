@@ -4,7 +4,7 @@ import fly.data.Stack
 
 // ─────────────────────────────────────────────────────────────────────────────
 // StackSuite — exhaustive coverage of fly.data.Stack<T> (std/lib/data/stack.fly),
-// a LIFO over a contiguous buffer (the Fly analog of C++ std::stack<T>). Branches:
+// a LIFO over a growable contiguous buffer. Branches:
 //
 //   push()    stride-init, first-alloc (items == 0 → mem_alloc), grow
 //             (mem_realloc doubling), no-grow fast path
@@ -28,6 +28,7 @@ suite StackSuite {
             assert.assertEqI((int)s.size(), 0, 101)
             assert.assertTrue(s.isEmpty(), 102)
             s.free()
+            delete s
         }
         case "pop / peek on empty yield default T": {
             // items == 0: both guards must return before touching the buffer.
@@ -36,11 +37,13 @@ suite StackSuite {
             assert.assertEqL(s.peek(), 0, 104)
             assert.assertEqI((int)s.size(), 0, 105)
             s.free()
+            delete s
         }
         case "free on a never-used stack": {
             Stack<long> s = new Stack<long>()
             s.free()
             assert.assertEqI((int)s.size(), 0, 106)
+            delete s
         }
         case "drained stack behaves like a fresh one": {
             Stack<long> s = new Stack<long>()
@@ -50,6 +53,7 @@ suite StackSuite {
             assert.assertEqL(s.pop(), 0, 109)
             assert.assertEqL(s.peek(), 0, 110)
             s.free()
+            delete s
         }
     }
 
@@ -65,6 +69,7 @@ suite StackSuite {
             assert.assertEqL(s.peek(), 3, 203)      // peek is idempotent
             assert.assertEqI((int)s.size(), 3, 204)
             s.free()
+            delete s
         }
         case "pop returns in reverse push order": {
             Stack<long> s = new Stack<long>()
@@ -77,6 +82,7 @@ suite StackSuite {
             assert.assertEqL(s.pop(), 1, 208)
             assert.assertTrue(s.isEmpty(), 209)
             s.free()
+            delete s
         }
         case "interleaved push and pop": {
             Stack<long> s = new Stack<long>()
@@ -89,6 +95,7 @@ suite StackSuite {
             assert.assertEqL(s.pop(), 10, 213)
             assert.assertEqI((int)s.size(), 0, 214)
             s.free()
+            delete s
         }
         case "reuse after full drain": {
             Stack<long> s = new Stack<long>()
@@ -98,6 +105,7 @@ suite StackSuite {
             assert.assertEqI((int)s.size(), 1, 215)
             assert.assertEqL(s.peek(), 2, 216)
             s.free()
+            delete s
         }
     }
 
@@ -114,6 +122,7 @@ suite StackSuite {
             assert.assertEqI((int)s.size(), 40, 301)
             assert.assertEqL(s.peek(), 39, 302)
             s.free()
+            delete s
         }
         case "every grown element pops back in order": {
             Stack<int> s = new Stack<int>()
@@ -133,6 +142,7 @@ suite StackSuite {
             assert.assertEqI(bad, 0 - 1, 303)
             assert.assertTrue(s.isEmpty(), 304)
             s.free()
+            delete s
         }
         case "grow, drain, grow again": {
             Stack<int> s = new Stack<int>()
@@ -153,6 +163,7 @@ suite StackSuite {
             assert.assertEqI((int)s.size(), 20, 306)
             assert.assertEqI(s.peek(), 38, 307)
             s.free()
+            delete s
         }
     }
 
@@ -167,6 +178,7 @@ suite StackSuite {
             assert.assertStr(s.peek(), "baz", 402)
             assert.assertStr(built, "foobar", 403)
             s.free()
+            delete s
         }
         case "pop transfers ownership to the caller": {
             Stack<string> s = new Stack<string>()
@@ -176,6 +188,7 @@ suite StackSuite {
             assert.assertStr(top, "second", 404)
             s.free()                                  // must not invalidate `top`
             assert.assertStr(top, "second", 405)
+            delete s
         }
         case "peek yields a fresh clone": {
             Stack<string> s = new Stack<string>()
@@ -187,12 +200,14 @@ suite StackSuite {
             assert.assertEqI((int)s.size(), 1, 408)
             s.free()
             assert.assertStr(a, "only", 409)
+            delete s
         }
         case "empty pop/peek yield the empty string": {
             Stack<string> s = new Stack<string>()
             assert.assertEmpty(s.pop(), 410)
             assert.assertEmpty(s.peek(), 411)
             s.free()
+            delete s
         }
         case "string stack grows and frees the remainder": {
             Stack<string> s = new Stack<string>()
@@ -205,6 +220,7 @@ suite StackSuite {
             assert.assertStr(s.pop(), "s19", 413)
             assert.assertStr(s.peek(), "s18", 414)
             s.free()                                  // frees the 19 still live
+            delete s
         }
     }
 
@@ -218,6 +234,7 @@ suite StackSuite {
             assert.assertTrue(s.pop(), 502)
             assert.assertFalse(s.pop(), 503)          // default T
             s.free()
+            delete s
         }
         case "Stack<double>": {
             Stack<double> s = new Stack<double>()
@@ -227,6 +244,7 @@ suite StackSuite {
             assert.assertApprox(s.pop(), 2.5, 505)
             assert.assertApprox(s.pop(), 0.0, 506)    // default T
             s.free()
+            delete s
         }
         case "Stack<pointer>": {
             Stack<pointer> s = new Stack<pointer>()
@@ -235,6 +253,7 @@ suite StackSuite {
             assert.assertEqP(s.pop(), 4096, 508)
             assert.assertNull(s.pop(), 509)           // default T
             s.free()
+            delete s
         }
     }
 }

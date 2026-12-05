@@ -6,7 +6,7 @@ import fly.compiler.sema.SemaStmt
 import fly.compiler.sema.SemaExpr
 import fly.compiler.ast.ASTStmt
 
-// SemaFailStmt — a resolved fail [code][, msg][, obj]. 1:1.
+// SemaFailStmt — a resolved fail [code][, msg][, obj]: up to three operands, in order.
 public class SemaFailStmt : SemaStmt {
 
     SemaExpr first

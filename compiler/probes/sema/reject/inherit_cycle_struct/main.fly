@@ -1,0 +1,6 @@
+// A struct that is its own base.
+struct T : T {
+}
+
+void main() {
+}

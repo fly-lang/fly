@@ -43,6 +43,22 @@ int execGenIdentity<T>(const T x) {
     return x
 }
 
+// T bound through T[] (fly-lang/fly#339)
+T execGenLast<T>(const T[] xs) {
+    T r
+    for x in xs {
+        r = x
+    }
+    return r
+}
+
+T execGenPick<T>(const T a, const T b, const bool second = true) {
+    if second {
+        return b
+    }
+    return a
+}
+
 suite ExecGenericsSuite {
 
     void instantiationTest() {
@@ -50,16 +66,19 @@ suite ExecGenericsSuite {
             ExecBox<int> b = new ExecBox<int>(41)
             b.set(b.get() + 1)
             assert.assertEqI(b.get(), 42, 101)
+            delete b
         }
         case "string box round-trips": {
             ExecBox<string> b = new ExecBox<string>("hi")
             assert.assertStr(b.get(), "hi", 111)
             b.set("there")
             assert.assertStr(b.get(), "there", 112)
+            delete b
         }
         case "long box keeps 64-bit values": {
             ExecBox<long> b = new ExecBox<long>(4294967296)
             assert.assertEqL(b.get(), 4294967296, 121)
+            delete b
         }
         case "two instantiations do not interfere": {
             ExecBox<int> a = new ExecBox<int>(1)
@@ -67,6 +86,8 @@ suite ExecGenericsSuite {
             a.set(2)
             assert.assertEqI(a.get(), 2, 131)
             assert.assertStr(s.get(), "x", 132)
+            delete s
+            delete a
         }
     }
 
@@ -75,6 +96,18 @@ suite ExecGenericsSuite {
             int r = execGenIdentity(41) + 1
             assert.assertEqI(r, 42, 201)
         }
+        case "generic function infers through an array parameter": {
+            int[] xs = {3, 4, 5}
+            string[] ss = {"a", "b"}
+            assert.assertEqI(execGenLast(xs), 5, 211)
+            assert.assertStr(execGenLast(ss), "b", 212)
+        }
+        case "generic call widens a later argument and fills a default": {
+            long big = 4294967296
+            assert.assertEqL(execGenPick(big, 7), 7, 221)
+            assert.assertEqL(execGenPick(big, 7, false), 4294967296, 222)
+            assert.assertStr(execGenPick("x", "y"), "y", 223)
+        }
     }
 
     void boundsTest() {
@@ -82,6 +115,8 @@ suite ExecGenericsSuite {
             ExecBeast a = new ExecBeast()
             ExecPen<ExecBeast> p = new ExecPen<ExecBeast>(a)
             assert.assertEqI(p.count(), 4, 301)
+            delete a
+            delete p
         }
     }
 
@@ -91,6 +126,8 @@ suite ExecGenericsSuite {
             ExecBox<ExecBeast> b = new ExecBox<ExecBeast>(a)
             ExecBeast back = b.get()
             assert.assertEqI(back.legs(), 4, 401)
+            delete a
+            delete b
         }
     }
 }

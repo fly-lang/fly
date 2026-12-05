@@ -1,7 +1,0 @@
-public struct Point {
-    int x
-}
-
-void main() {
-    Point p = new shared Point()
-}

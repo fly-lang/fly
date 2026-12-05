@@ -1,0 +1,26 @@
+import fly.os.env
+
+// `%` on floating point is the remainder of the division, with the sign of the
+// dividend (fly-lang/fly#337: it was built as an integer remainder and the
+// build died in the LLVM verifier). Exits with the number of the check that
+// failed.
+
+void check(const bool ok, const int code) {
+    if ok == false {
+        env.exit(code)
+    }
+}
+
+void main() {
+    double a = 7.5
+    double b = 2.0
+    check(a % b == 1.5, 1)
+    check(7.5 % 2.0 == 1.5, 2)
+    double d = -7.5
+    d %= 2.0
+    check(d == -1.5, 3)
+    float f = 5.5
+    float two = 2.0
+    float g = f % two
+    check(g == 1.5, 4)
+}

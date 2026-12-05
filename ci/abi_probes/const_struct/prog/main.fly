@@ -2,8 +2,8 @@
 // seed-built archive under ../lib. A mismatch in the calling convention shows
 // as a garbage value, so each check `fail`s with its own code and main() exits
 // with it — the script prints the code and the message.
-import abi.probe
-import abi.probe.*
+import probe
+import probe.*
 
 void main() {
     Rec r = probe.make(7, 500, "tag")

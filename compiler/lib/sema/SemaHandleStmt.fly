@@ -7,7 +7,7 @@ import fly.compiler.sema.SemaError
 import fly.compiler.sema.SemaBlockStmt
 import fly.compiler.ast.ASTStmt
 
-// SemaHandleStmt — a resolved handle { } guard with its error binding. 1:1.
+// SemaHandleStmt — a resolved handle { } guard with its error binding.
 public class SemaHandleStmt : SemaStmt {
 
     SemaError errorHandler

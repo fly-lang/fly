@@ -1,0 +1,13 @@
+// `!=` on two structs is refused like `==` (fly-lang/fly#338).
+struct P {
+    int x
+}
+
+bool differ(const P p, const P q) {
+    return p != q
+}
+
+void main() {
+    P p = new P()
+    bool d = differ(p, p)
+}

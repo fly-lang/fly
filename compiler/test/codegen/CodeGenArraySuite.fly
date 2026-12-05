@@ -2,8 +2,8 @@ namespace fly.compiler.codegen.test.array
 
 import fly.test.util.*
 import fly.str
-import fly.mem
 import fly.assert
+import fly.compiler.codegen.CodeGenArray
 
 // Array codegen — the `%array = { ptr, i64 }` fat pointer. A literal mallocs the
 // data buffer, stores each element by GEP, and assembles the {data,len} struct
@@ -11,18 +11,6 @@ import fly.assert
 // lowers to an index loop over the data buffer. Driven through cgIR (which runs
 // Parser → Sema → CodeGen and returns the emitted LLVM IR text); never drive
 // codegen from a suite method directly (SIGSEGV) — cgIR is a free function.
-
-// cgaDq — a real double-quote character. The self-host lexer keeps `\"` raw, so a
-// Fly source that must CONTAIN a string literal is assembled at runtime. Same
-// trick as ParserArraySuite.dq().
-string cgaDq() {
-    pointer buf = mem.alloc(1)
-    byte q = 34
-    fly.llvm.strPoke(buf, 0, q)
-    string s = ""
-    fly.llvm.strMake(buf, 1, s)
-    return s
-}
 
 suite CodeGenArraySuite {
 
@@ -116,6 +104,14 @@ suite CodeGenArraySuite {
             string ir = cgIR("void f() { int[] k = {5}  int x = k[9] }")
             assert.assertTrue(str.contains(ir, "2989"), 60)
         }
+        // ... and says what happened (0.16): "error 2989: index out of range at
+        // <file>:<line>:<col>" when uncaught (compiler/probes/traps/index_oob runs it).
+        case "the failure carries its message": {
+            string ir = cgIR("void f() { int[] k = {5}  int x = k[9] }")
+            assert.assertTrue(str.contains(ir, "index out of range"), 99)
+            assert.assertStr(CodeGenArray.oobMessage(""), "index out of range", 100)
+            assert.assertStr(CodeGenArray.oobMessage("a.fly:1:2"), "index out of range at a.fly:1:2", 101)
+        }
     }
 
     // A STRUCT element sits INLINE in the buffer, like a struct field in an
@@ -124,12 +120,12 @@ suite CodeGenArraySuite {
     // nothing while `%Holder = { ptr, %Pt }` laid the same struct inline.
     void structElementTest() {
         // The discriminating fact is the STRIDE of the element GEP: `getelementptr
-        // %.Pt` walks the buffer by the struct, whereas pointer storage would walk
+        // %..f_t.Pt` walks the buffer by the struct, whereas pointer storage would walk
         // it by `ptr`. (The type is named `<namespace>.<Class>`, and cgIR's module
         // has no namespace — hence the leading dot.)
         case "a struct array strides by the struct, not by a pointer": {
             string ir = cgIR("struct Pt { int x  int y } void f() { Pt[2] ps  Pt a = ps[0] }")
-            assert.assertTrue(str.contains(ir, "getelementptr %.Pt"), 71)
+            assert.assertTrue(str.contains(ir, "getelementptr %..f_t.Pt"), 71)
         }
         case "writing through a struct element verifies": {
             // (kept next to the read case: both go through elementLlvmType)
@@ -205,7 +201,7 @@ suite CodeGenArraySuite {
         case "a class array preallocates its elements": {
             string ir = cgIR("class C { int v  public C() { this.v = 1 } } void f() { C[3] cs }")
             assert.assertTrue(str.contains(ir, "anew.cond"), 94)
-            assert.assertTrue(str.contains(ir, "anew.obj"), 95)
+            assert.assertTrue(str.contains(ir, "@obj_alloc"), 95)
             assert.assertTrue(str.contains(ir, "anew.slot"), 96)
         }
     }
@@ -217,10 +213,7 @@ suite CodeGenArraySuite {
     // case exists so a future "optimisation" cannot quietly remove it.
     void borrowedElementTest() {
         case "reading a string element clones it": {
-            // The source is assembled at runtime: the lexer keeps `\"` RAW, so a
-            // quote inside a Fly string literal has to be built (same reason
-            // ParserArraySuite has its dq() helper).
-            string Q = cgaDq()
+            string Q = "\""
             string lit = str.concat(Q, str.concat("ab", Q))
             string src = str.concat("void f() { string[] xs = {", lit)
             src = str.concat(src, "}  string s = xs[0] }")
@@ -230,7 +223,7 @@ suite CodeGenArraySuite {
         // Writing one does NOT clone: the array must not own the element's buffer,
         // or nothing would ever free it.
         case "writing a string element goes through the element address": {
-            string Q = cgaDq()
+            string Q = "\""
             string lit = str.concat(Q, str.concat("ab", Q))
             string lit2 = str.concat(Q, str.concat("cd", Q))
             string src = str.concat("void f() { string[] xs = {", lit)

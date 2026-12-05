@@ -1,0 +1,10 @@
+// Prefix minus on a literal and on a variable (fly-lang/fly#201: once rejected
+// by every compiler, so the library wrote `0 - x`).
+void main() {
+    int a = -5
+    int b = 0 - a
+    int c = -b
+    if b != 5 || c != -5 {
+        fail 1, "unary minus"
+    }
+}

@@ -11,7 +11,8 @@ import fly.compiler.ast.ASTCall
 import fly.compiler.ast.ASTCallKind
 import fly.data.List
 
-// SemaCall — a resolved function/method/constructor call. 1:1 with C++ SemaCall.
+// SemaCall — a resolved function/method/constructor call: the callee, the
+// resolved arguments, the error handler and the synthetic out slots.
 // Function/out-var are wired by the builder/resolver after construction.
 public class SemaCall : SemaExpr {
 
@@ -79,15 +80,17 @@ public class SemaCall : SemaExpr {
         this.args.add(arg)
     }
 
-    // isNew — a constructor/new call (any of the new variants).
+    // isNew — a constructor call: `new C(...)`.
     public bool isNew() {
-        ASTCallKind k = this.callAst.getCallKind()
-        return k == ASTCallKind.CALL_NEW
-           || k == ASTCallKind.CALL_NEW_UNIQUE
-           || k == ASTCallKind.CALL_NEW_SHARED
-           || k == ASTCallKind.CALL_NEW_WEAK
+        return this.callAst.getCallKind() == ASTCallKind.CALL_NEW
     }
     public void accept(const SemaVisitor v) {
         v.visit(this)
+    }
+
+    // free — the objects this one owns go with it.
+    public void free() {
+        delete this.args
+        delete this.outVars
     }
 }

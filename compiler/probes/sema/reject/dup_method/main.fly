@@ -1,0 +1,15 @@
+// fly-lang/fly#340: a method declared twice.
+class Box {
+
+    public Box() {
+    }
+
+    void k() {
+    }
+
+    void k() {
+    }
+}
+
+void main() {
+}

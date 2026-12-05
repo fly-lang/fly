@@ -1,0 +1,13 @@
+// `&&` and `||` short-circuit: the right side would fail, and must not run
+// (fly-lang/fly#201).
+bool side(const int c) {
+    fail c
+}
+
+void main() {
+    bool r = false && side(7)
+    bool s = true || side(9)
+    if r || s == false {
+        fail 1, "short-circuit"
+    }
+}

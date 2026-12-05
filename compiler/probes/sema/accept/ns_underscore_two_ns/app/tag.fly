@@ -1,0 +1,5 @@
+namespace app._f_p
+
+public int helper() {
+    return 2
+}

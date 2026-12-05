@@ -1,0 +1,6 @@
+// fly-lang/fly#332: Fly has no hexadecimal or binary literals; 0x10 compiled as 10
+// and 0b101 as 101.
+void main() {
+    int a = 0x10
+    int b = 0b101
+}

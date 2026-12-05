@@ -1,0 +1,19 @@
+// fly-lang/fly#340: an interface method implemented with another return type.
+public interface Named {
+    string name()
+}
+
+class Tag : Named {
+
+    public Tag() {
+    }
+
+    public int name() {
+        return 1
+    }
+}
+
+void main() {
+    Named n = new Tag()
+    delete n
+}

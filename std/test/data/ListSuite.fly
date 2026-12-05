@@ -4,7 +4,7 @@ import fly.data.List
 
 // ─────────────────────────────────────────────────────────────────────────────
 // ListSuite — exhaustive coverage of fly.data.List<T> (std/lib/data/list.fly),
-// the Fly analog of C++ std::vector<T>. Every branch of every method is hit:
+// a growable contiguous sequence. Every branch of every method is hit:
 //
 //   add()     stride-init, first-alloc (items == 0 → mem_alloc), grow
 //             (mem_realloc), no-grow fast path
@@ -41,12 +41,14 @@ suite ListSuite {
             List<long> l = new List<long>()
             assert.assertEqI((int)l.size(), 0, 101)
             l.free()
+            delete l
         }
         case "free on a never-used list is a no-op": {
             // items == 0 → free() must not call mem_free on a null buffer.
             List<long> l = new List<long>()
             l.free()
             assert.assertEqI((int)l.size(), 0, 102)
+            delete l
         }
         case "get in range": {
             List<long> l = new List<long>()
@@ -58,6 +60,7 @@ suite ListSuite {
             assert.assertEqL(l.get(1), 20, 105)
             assert.assertEqL(l.get(2), 30, 106)
             l.free()
+            delete l
         }
         case "get out of bounds yields default T": {
             List<long> l = new List<long>()
@@ -67,6 +70,7 @@ suite ListSuite {
             int neg = 0 - 1                            // widens to pointer max
             assert.assertEqL(l.get(neg), 0, 109)
             l.free()
+            delete l
         }
         case "get out of bounds on an empty list": {
             // len == 0 and items == 0: the `idx < len` guard must reject before
@@ -74,6 +78,7 @@ suite ListSuite {
             List<long> l = new List<long>()
             assert.assertEqL(l.get(0), 0, 110)
             l.free()
+            delete l
         }
     }
 
@@ -89,6 +94,7 @@ suite ListSuite {
             assert.assertEqL(l.get(1), 21, 202)
             assert.assertEqI((int)l.size(), 2, 203)
             l.free()
+            delete l
         }
         case "set out of range is a no-op": {
             List<long> l = new List<long>()
@@ -98,6 +104,7 @@ suite ListSuite {
             assert.assertEqI((int)l.size(), 1, 204)
             assert.assertEqL(l.get(0), 10, 205)
             l.free()
+            delete l
         }
         case "remove first shifts the tail": {
             List<long> l = new List<long>()
@@ -109,6 +116,7 @@ suite ListSuite {
             assert.assertEqL(l.get(0), 20, 207)
             assert.assertEqL(l.get(1), 30, 208)
             l.free()
+            delete l
         }
         case "remove middle shifts the tail": {
             List<long> l = new List<long>()
@@ -120,6 +128,7 @@ suite ListSuite {
             assert.assertEqL(l.get(0), 10, 210)
             assert.assertEqL(l.get(1), 30, 211)
             l.free()
+            delete l
         }
         case "remove last skips the memmove": {
             // rest == 0 → the shift block is not entered.
@@ -131,6 +140,7 @@ suite ListSuite {
             assert.assertEqL(l.get(0), 10, 213)
             assert.assertEqL(l.get(1), 0, 214)
             l.free()
+            delete l
         }
         case "remove out of range is a no-op": {
             List<long> l = new List<long>()
@@ -140,6 +150,7 @@ suite ListSuite {
             assert.assertEqI((int)l.size(), 1, 215)
             assert.assertEqL(l.get(0), 10, 216)
             l.free()
+            delete l
         }
         case "remove down to empty, then reuse": {
             List<long> l = new List<long>()
@@ -152,6 +163,7 @@ suite ListSuite {
             assert.assertEqI((int)l.size(), 1, 218)
             assert.assertEqL(l.get(0), 42, 219)
             l.free()
+            delete l
         }
     }
 
@@ -172,6 +184,7 @@ suite ListSuite {
             assert.assertEqL(l.get(8), 24, 304)        // first past it
             assert.assertEqL(l.get(39), 117, 305)
             l.free()
+            delete l
         }
         case "every grown element is intact": {
             List<int> l = new List<int>()
@@ -191,6 +204,7 @@ suite ListSuite {
             }
             assert.assertEqI(bad, 0 - 1, 307)
             l.free()
+            delete l
         }
         case "remove after growth keeps order": {
             List<int> l = new List<int>()
@@ -204,6 +218,7 @@ suite ListSuite {
             assert.assertEqI(l.get(0), 1, 309)
             assert.assertEqI(l.get(18), 19, 310)
             l.free()
+            delete l
         }
     }
 
@@ -221,6 +236,7 @@ suite ListSuite {
             assert.assertEqI((int)l.size(), 1, 403)
             assert.assertEqL(l.get(0), 9, 404)
             l.free()
+            delete l
         }
         case "clear on an empty list": {
             List<long> l = new List<long>()
@@ -229,6 +245,7 @@ suite ListSuite {
             l.clear()
             assert.assertEqI((int)l.size(), 0, 406)
             l.free()
+            delete l
         }
         case "clear frees string elements": {
             List<string> ls = new List<string>()
@@ -239,6 +256,7 @@ suite ListSuite {
             ls.add("gamma")
             assert.assertStr(ls.get(0), "gamma", 408)
             ls.free()
+            delete ls
         }
     }
 
@@ -254,6 +272,7 @@ suite ListSuite {
             assert.assertStr(ls.get(1), "baz", 503)
             assert.assertStr(built, "foobar", 504)     // source untouched
             ls.free()
+            delete ls
         }
         case "get returns a fresh clone each time": {
             List<string> ls = new List<string>()
@@ -265,6 +284,7 @@ suite ListSuite {
             ls.free()                                  // a and b must stay valid
             assert.assertStr(a, "shared", 507)
             assert.assertStr(b, "shared", 508)
+            delete ls
         }
         case "set frees the old element": {
             List<string> ls = new List<string>()
@@ -273,6 +293,7 @@ suite ListSuite {
             assert.assertStr(ls.get(0), "new", 509)
             assert.assertStrNe(ls.get(0), "old", 510)
             ls.free()
+            delete ls
         }
         case "remove frees the element and shifts": {
             List<string> ls = new List<string>()
@@ -287,6 +308,7 @@ suite ListSuite {
             assert.assertEqI((int)ls.size(), 1, 514)
             assert.assertStr(ls.get(0), "two", 515)
             ls.free()
+            delete ls
         }
         case "out-of-range get yields the empty string": {
             List<string> ls = new List<string>()
@@ -294,6 +316,7 @@ suite ListSuite {
             assert.assertEmpty(ls.get(1), 516)
             assert.assertEmpty(ls.get(77), 517)
             ls.free()
+            delete ls
         }
         case "string list grows across reallocs": {
             List<string> ls = new List<string>()
@@ -306,6 +329,7 @@ suite ListSuite {
             assert.assertStr(ls.get(0), "item0", 519)
             assert.assertStr(ls.get(19), "item19", 520)
             ls.free()
+            delete ls
         }
     }
 
@@ -318,6 +342,7 @@ suite ListSuite {
             src = 8                                    // copy, not a reference
             assert.assertEqI(li.get(0), 7, 601)
             li.free()
+            delete li
         }
         case "List<bool>": {
             List<bool> lb = new List<bool>()
@@ -327,6 +352,7 @@ suite ListSuite {
             assert.assertFalse(lb.get(1), 603)
             assert.assertFalse(lb.get(2), 604)         // default T is false
             lb.free()
+            delete lb
         }
         case "List<double>": {
             List<double> ld = new List<double>()
@@ -336,6 +362,7 @@ suite ListSuite {
             assert.assertApprox(ld.get(1), 0.0 - 2.25, 606)
             assert.assertApprox(ld.get(2), 0.0, 607)   // default T is 0.0
             ld.free()
+            delete ld
         }
         case "class handles are borrowed, not cloned": {
             List<Cell> lc = new List<Cell>()
@@ -347,6 +374,8 @@ suite ListSuite {
             assert.assertEqI((int)lc.size(), 1, 609)
             lc.free()
             assert.assertEqI(c.v, 99, 610)             // pointee outlives the list
+            delete c
+            delete lc
         }
     }
 
@@ -365,6 +394,7 @@ suite ListSuite {
             assert.assertEqI((int)l.size(), 1, 702)
             assert.assertStr(l.get(0), "c", 703)
             l.free()
+            delete l
         }
     }
 }

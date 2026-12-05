@@ -1,0 +1,12 @@
+// A suite reaches a private function of another file (fly-lang/fly#291), but
+// a name does not say which file: `pick`, private to two files of `lib` with
+// the same parameters, is an error inside the suite too.
+import lib
+
+suite PickSuite {
+
+    void pickTest() {
+        int x = lib.pick()
+        x = x + 1
+    }
+}

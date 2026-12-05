@@ -1,0 +1,17 @@
+// fly-lang/fly#340: two methods that differ only in the return type.
+class Box {
+
+    public Box() {
+    }
+
+    int k(const int a) {
+        return a
+    }
+
+    string k(const int b) {
+        return "b"
+    }
+}
+
+void main() {
+}

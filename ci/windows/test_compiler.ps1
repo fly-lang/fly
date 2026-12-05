@@ -1,5 +1,6 @@
 # -----------------------------------------------------------------------------
-# test_compiler.ps1 - run every compiler/test/**/*Suite.fly (Windows).
+# test_compiler.ps1 - run every compiler/test/**/*Suite.fly and
+# driver/test/**/*Suite.fly (Windows).
 # PowerShell port of test_compiler.sh.
 #
 # Single-file build: each suite is the entry; source discovery is implicit (a fly
@@ -10,10 +11,9 @@
 # lands in the captured log; `--out-dir` sends the executable and its
 # intermediate objects into $OUT.
 #
-# Scope: compiler/test - which now INCLUDES the driver + package-manager suites
-# under compiler/test/driver (the driver is compiled INTO the compiler
-# monolithically, so there is no separate test_driver step). std and runtime
-# suites run in their own scripts (test_std.ps1 / test_runtime.ps1).
+# Scope: compiler/test and driver/test (the driver and the package manager,
+# a package beside the compiler, fly-lang/fly#306), one build per tree. std
+# and runtime suites run in their own scripts (test_std.ps1 / test_runtime.ps1).
 # -----------------------------------------------------------------------------
 
 # Optional SELECTOR (first argument, or $env:FLY_TEST_SUITE): a suite name, a
@@ -29,19 +29,17 @@ $PSNativeCommandUseErrorActionPreference = $false
 
 # Scripts live in ci\windows\; operate from the project root (two levels up).
 Set-Location (Resolve-Path (Join-Path $PSScriptRoot '..\..'))
-# the package module (build\gen\package.fly) the compiler sources need, from Manifest.fly
-& "$PSScriptRoot\gen_package.ps1" | Out-Null
 
 # The CodeGen/Target suites link the LLVM C API, so their test executables import
 # LLVM-C.dll. They run from $OUT, not next to the DLL, so put the LLVM bin dir on
 # PATH for the run step — else they abort at startup with STATUS_DLL_NOT_FOUND
-# (0xC0000135). build/llvm/bin is populated by stage0.
-$llvmBin = Join-Path (Get-Location) 'build\llvm\bin'
+# (0xC0000135). .fly/bootstrap/llvm/bin is populated by stage0.
+$llvmBin = Join-Path (Get-Location) '.fly\bootstrap\llvm\bin'
 if (Test-Path (Join-Path $llvmBin 'LLVM-C.dll')) { $env:PATH = "$llvmBin;$env:PATH" }
 
-# Scratch for per-suite test binaries/logs; under build/ but separate from
+# Scratch for per-suite test binaries/logs; under .fly/bootstrap/ but separate from
 # the stage dirs so it doesn't sit next to the release artifact.
-$OUT = "build/test"
+$OUT = ".fly/bootstrap/test"
 $STD = "std/lib"
 New-Item -ItemType Directory -Force $OUT | Out-Null
 
@@ -54,7 +52,7 @@ New-Item -ItemType Directory -Force "$($PWD.Drive.Root)tmp\cg" | Out-Null
 # that ships; its --test system was ported from the reference). Resolved to an
 # absolute path for the argv[0]-based stdlib lookup.
 # -- Stage plumbing: WHICH compiler runs the tests. ----------------------------
-# STAGE=N runs the suites with build\stageN's own compiler — each stage tests the
+# STAGE=N runs the suites with .fly\bootstrap\stageN's own compiler — each stage tests the
 # compiler it just produced, so every step of the bootstrap is covered:
 #   STAGE=0  GONE. The seed had a CLI test runner (--test/--suite) that the
 #            reference dropped in 0.13.15, so no stage runs the suites with it;
@@ -68,21 +66,28 @@ New-Item -ItemType Directory -Force "$($PWD.Drive.Root)tmp\cg" | Out-Null
 # results while the stage2 binary is still miscompiled. $env:FLY overrides all.
 $STAGE = if ($env:STAGE) { $env:STAGE } else { '2' }
 $STAGE_PREV = "stage$STAGE"
-$STAGE_FLY  = "build/$STAGE_PREV/bin/fly.exe"
+$STAGE_FLY  = ".fly/bootstrap/$STAGE_PREV/bin/fly.exe"
 $FLY = if ($env:FLY) { $env:FLY } else { $STAGE_FLY }
+# The `fly.meta.package` module the compiler sources import (Version.fly), as
+# `fly build` wrote it for the stage's own compiler from Manifest.fly.
+$PKG = ".fly/bootstrap/$STAGE_PREV/.state/gen/fly"
+if (-not (Test-Path "$PKG/package.fly" -PathType Leaf)) {
+    Write-Host "error: $PKG\package.fly missing - run ci\windows\$STAGE_PREV.ps1 first."
+    exit 1
+}
 
 # Both stages link the SAME fork LLVM, so a difference between the runs is never
 # the LLVM underneath. stage0.ps1 exports LIB through $GITHUB_ENV in CI; a local
 # shell that did not dot-source it still needs the dir on LIB, or lld-link fails
 # with "could not open 'LLVM-20.lib'".
-$llvmLib = Join-Path (Get-Location) 'build\llvm\lib'
+$llvmLib = Join-Path (Get-Location) '.fly\bootstrap\llvm\lib'
 if (Test-Path $llvmLib) {
     if ($env:LIB -notlike "*$llvmLib*") { $env:LIB = "$llvmLib;$env:LIB" }
 }
 # Also put the LLVM bin dir on PATH: the self-host fly.exe loads LLVM-C.dll (and
 # its siblings) at RUNTIME from there, and the fork ld.lld lives there too. Without
 # it a fresh shell gets 0xC0000135 (DLL not found) or "linker not found".
-$llvmBin = Join-Path (Get-Location) 'build\llvm\bin'
+$llvmBin = Join-Path (Get-Location) '.fly\bootstrap\llvm\bin'
 if (Test-Path $llvmBin) {
     if ($env:PATH -notlike "*$llvmBin*") { $env:PATH = "$llvmBin;$env:PATH" }
 }
@@ -101,7 +106,7 @@ if (-not (Test-Path $FLY -PathType Leaf)) {
 }
 $FLY = (Resolve-Path $FLY).Path
 
-$suites = Get-ChildItem -Recurse -Filter *Suite.fly compiler/test | Sort-Object FullName
+$suites = Get-ChildItem -Recurse -Filter *Suite.fly compiler/test, driver/test | Sort-Object FullName
 
 # ── Selector ──────────────────────────────────────────────────────────────────
 # $SEL narrows the run: bare suite name, ns.SuiteName, or a namespace (its
@@ -123,7 +128,7 @@ function Test-SuiteSelMatch([string]$file, [string]$name, [string]$sel) {
 
 $selected = @($suites | Where-Object { Test-SuiteSelMatch $_.FullName $_.BaseName $SEL })
 if ($selected.Count -eq 0) {
-    Write-Host "error: no suite or namespace matches '$SEL' under compiler/test"
+    Write-Host "error: no suite or namespace matches '$SEL' under compiler/test or driver/test"
     exit 1
 }
 
@@ -137,14 +142,31 @@ if ($selected.Count -eq 0) {
 # has no test runner since 0.13.15, so no stage runs the suites with it.
 $perSuite = ($env:FLY_TEST_PER_SUITE -eq '1')
 
+# The source roots, one build each: a build discovers its suites under its
+# FIRST --src-dir only, and the driver's suites also read the compiler's
+# sources (fly-lang/fly#306). A root with no selected suite is skipped.
+$ROOTS = [ordered]@{
+    'compiler' = @('--src-dir', 'compiler/test', '--src-dir', 'compiler/lib')
+    'driver'   = @('--src-dir', 'driver/test', '--src-dir', 'driver/lib', '--src-dir', 'compiler/lib')
+}
+
 if (-not $perSuite) {
-    $log = "$OUT/_oneshot.log"
-    if ($SEL) {
-        & $FLY --suite=$SEL --src-dir compiler --src-dir build/gen -o test_all --out-dir $OUT -L $STD *> $log
-    } else {
-        & $FLY --suite --src-dir compiler --src-dir build/gen -o test_all --out-dir $OUT -L $STD *> $log
+    $logs = @()
+    $code = 0
+    foreach ($root in $ROOTS.Keys) {
+        $inRoot = @($selected | Where-Object { $_.FullName -like "*[\/]$root[\/]test[\/]*" })
+        if ($inRoot.Count -eq 0) { continue }
+        $log = "$OUT/_oneshot_$root.log"
+        $logs += $log
+        $srcArgs = $ROOTS[$root]
+        if ($SEL) {
+            & $FLY --suite=$SEL @srcArgs --src-dir $PKG -o "test_$root" --out-dir $OUT -L $STD *> $log
+        } else {
+            & $FLY --suite @srcArgs --src-dir $PKG -o "test_$root" --out-dir $OUT -L $STD *> $log
+        }
+        if ($LASTEXITCODE -ne 0) { $code = $LASTEXITCODE }
     }
-    $code = $LASTEXITCODE
+    $log = $logs
 
     # Per-suite results from the runner's own report lines, DEDUPED by name with
     # the worst failure count kept (a self-spawning suite — see OsProcSuite —
@@ -169,7 +191,7 @@ if (-not $perSuite) {
 
     if ($reported.Count -eq 0) {
         # No report at all = the compile broke: show the diagnostics.
-        Write-Host "  COMPILE FAIL  (exit $code) - $log"
+        Write-Host "  COMPILE FAIL  (exit $code) - $($log -join ', ')"
         $hits = Select-String -Path $log -Pattern 'error:|broken|abort' | Select-Object -First 6
         if ($hits) { $hits | ForEach-Object { "      $($_.Line)" } }
         else { Get-Content -Tail 6 $log | ForEach-Object { "      $_" } }
@@ -204,10 +226,12 @@ foreach ($suite in $selected) {
 
     # One-shot per suite: --suite=Name compiles AND runs; fly's exit code is the
     # run's code (or the compile failure). DIRECTORY CLI (every stage): the suite
-    # is discovered by name from the compiler/ tree (suite names repeat across
-    # trees — ManifestSuite also exists in std/test — and compiler/ as the root
-    # keeps the driver/compiler imports resolving from source).
-    & $FLY --suite=$name --src-dir compiler --src-dir build/gen -o "test_$name" --out-dir $OUT -L $STD *> $log
+    # is discovered by name from its own tree, compiler/ or driver/ (suite names
+    # repeat across trees — ManifestSuite also exists in std/test); a driver
+    # suite also reads the compiler's sources.
+    $root = if ($suite.FullName -like '*[\/]driver[\/]test[\/]*') { 'driver' } else { 'compiler' }
+    $srcArgs = $ROOTS[$root]
+    & $FLY --suite=$name @srcArgs --src-dir $PKG -o "test_$name" --out-dir $OUT -L $STD *> $log
     if ($LASTEXITCODE -eq 0) {
         Write-Host "  PASS          $name"
         $pass++

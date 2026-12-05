@@ -1,0 +1,70 @@
+import fly.os.env
+
+// A number, a pointer included, converts to bool: 0 is false, anything else is
+// true (fly-lang/fly#199). Every conversion below must give its expected value,
+// or the program exits with the number of the line that failed.
+
+class Flags {
+    bool on
+}
+
+bool isSet(const int n) {
+    return n
+}
+
+bool echo(const bool b) {
+    return b
+}
+
+long pick(const long n) {
+    return 1
+}
+
+long pick(const bool b) {
+    return 2
+}
+
+void check(const bool got, const bool want, const int line) {
+    if got != want {
+        env.exit(line)
+    }
+}
+
+void main() {
+    bool four = 4
+    check(four, true, 35)
+    bool zero = 0
+    check(zero, false, 37)
+    check(isSet(256), true, 38)
+    check(isSet(0), false, 39)
+    check(echo(2), true, 40)
+    Flags f = new Flags()
+    f.on = 2
+    check(f.on, true, 43)
+    delete f
+    double half = 0.5
+    double nz = -0.0
+    check(half, true, 47)
+    check(nz, false, 48)
+    pointer p = 0
+    check(p, false, 50)
+    check((bool)8, true, 51)
+    check(!8, false, 52)
+    check(!0, true, 53)
+    int n = 6
+    bool t = true
+    check(t && n, true, 56)
+    int k = 0
+    if n {
+        k = 1
+    }
+    check(k == 1, true, 61)
+    while n {
+        n = n - 1
+    }
+    check(n == 0, true, 65)
+    int x = 16
+    int y = x ? 1 : 2
+    check(y == 1, true, 68)
+    check(pick(3) == 1, true, 69)
+}

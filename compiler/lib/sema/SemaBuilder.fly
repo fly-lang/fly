@@ -7,12 +7,11 @@ import fly.data.Map
 import fly.str
 
 // ─────────────────────────────────────────────────────────────────────────────
-// SemaBuilder — static factory for every Sema node, 1:1 with C++ SemaBuilder.
-// Modifier-derived flags come from SemaBuilderModifiers; builtin types from
-// SemaBuiltin. Adaptations: numeric literals keep their text and are typed by a
-// simplified rule (float if it contains '.', else int — full APInt bit-width
-// inference is deferred); generic specialization factories are stubbed until
-// Stage 8.
+// SemaBuilder — static factory for every Sema node, generic specializations
+// included. Modifier-derived flags come from SemaBuilderModifiers; builtin types
+// from SemaBuiltin. Numeric literals keep their text and are typed by a simple
+// rule (CreateNumberValue): double with a '.' or a decimal exponent, else int,
+// widened when the value does not fit an int.
 // ─────────────────────────────────────────────────────────────────────────────
 
 public class SemaBuilder {
@@ -82,6 +81,7 @@ public class SemaBuilder {
         SemaClassType spec = new SemaClassType(ast, mod, specScope)
         spec.setMangledName(key)
         spec.setGenericTemplate(template)
+        spec.setTypeArgs(typeArgs)
         spec.setVisibility(template.getVisibility())
         spec.setAbstract(template.isAbstract())
         spec.setFinal(template.isFinal())
@@ -94,8 +94,8 @@ public class SemaBuilder {
     }
 
     // CreateFunctionSpecialization — get-or-create the monomorphized SemaFunction
-    // for a generic template + concrete type args (audit V4; mirrors the
-    // reference). The spec scope rebinds each T → its concrete type and shares
+    // for a generic template + concrete type args (audit V4).
+    // The spec scope rebinds each T → its concrete type and shares
     // the template's ASTFunction; memoized on the template by mangle key. The
     // spec is NEVER fromHeader — its body is monomorphized locally even when the
     // template came from a .fly.h.
@@ -147,9 +147,9 @@ public class SemaBuilder {
         return attr
     }
 
-    // classNsFlat — the class's module namespace flattened with '_' (fly.os.io →
-    // "fly_os_io"), mirroring Resolver.currentNsFlat. Methods must carry it for
-    // mangling: header-class methods/ctors otherwise mangle with an empty
+    // classNsFlat — the namespace of the class's module as the symbols spell it
+    // (moduleNsFlat: `fly.os.io`), "" when it declares none. Methods must carry
+    // it for mangling: header-class methods/ctors otherwise mangle with an empty
     // namespace and never match the archive symbols (audit V4 fase 2).
     public static string classNsFlat(const SemaClassType cls) {
         SemaModule m = cls.getModule()
@@ -160,12 +160,166 @@ public class SemaBuilder {
         if am == null {
             return ""
         }
+        string r = SemaBuilder.moduleNsFlat(am)
+        return r
+    }
+
+    // symbolNs — the namespace part of the symbols generated for what module `m`
+    // declares: its `namespace` as written, the segments joined with '.'
+    // (moduleNsFlat), or, for a file with no `namespace`, the tag of the file
+    // (fileTag: `ASuite.fly` → `..f_ASuite`, a header `x.fly.h` the same as its
+    // `x.fly`). Those files are one namespace for the resolver, the default one
+    // (fly-lang/fly#278), but it has no name to put in a symbol, and each file
+    // may declare its own `private` class or function: with an empty namespace
+    // two files declaring the same one shared one vtable, one release helper,
+    // one initializer (fly-lang/fly#262). Only symbol names: diagnostics, the
+    // trace and the end-of-main report keep showing the bare name.
+    //
+    // The spelling tells two namespaces apart whatever they are called
+    // (fly-lang/fly#283): a '.' cannot be part of a segment, and a file tag
+    // starts after an empty segment (`..`), which no namespace has. Up to 0.15
+    // the segments were joined with '_', a character they may contain:
+    // `a.b_c` and `a_b.c` were both `a_b_c`, and `app._f_p` was the tag of
+    // `p.fly` in namespace app.
+    public static string symbolNs(const SemaModule m) {
+        if m == null {
+            return ""
+        }
+        ASTModule am = m.getAST()
+        if am == null {
+            return ""
+        }
+        if am.getNameSpace() != null {
+            string flat = SemaBuilder.moduleNsFlat(am)
+            return flat
+        }
+        string tag = SemaBuilder.fileTag(am)
+        return tag
+    }
+
+    // privateNs — the namespace part of the symbols of a top-level `private`
+    // function or type of module `m` (fly-lang/fly#265): symbolNs plus the file,
+    // `app` + `..f_b` for `b.fly` of namespace app. Two files of a namespace may
+    // each declare a private `helper` or a private `class P`; with the
+    // namespace alone they would share one symbol. A file with no `namespace`
+    // already has its file in symbolNs.
+    public static string privateNs(const SemaModule m) {
+        string ns = SemaBuilder.symbolNs(m)
+        if m == null {
+            return ns
+        }
+        ASTModule am = m.getAST()
+        if am == null {
+            return ns
+        }
+        if am.getNameSpace() == null {
+            return ns
+        }
+        string r = str.concat(ns, SemaBuilder.fileTag(am))
+        return r
+    }
+
+    // fileBaseName — a path without its directories: `src/app/b.fly` → `b.fly`.
+    public static string fileBaseName(const string path) {
+        int start = 0
+        int k = 0
+        int n = str.len(path)
+        while k < n {
+            byte c = str.byteAt(path, k)
+            if c == 47 || c == 92 {         // '/' or '\'
+                start = k + 1
+            }
+            k = k + 1
+        }
+        string base = str.substring(path, start, n)
+        return base
+    }
+
+    // sourceStem — the base name of a module's file without `.fly`, and for a
+    // header without `.fly.h` and without the namespace it may carry in its name
+    // (`a.p.fly.h`, fly-lang/fly#266): the stem of the source file a header
+    // describes.
+    public static string sourceStem(const ASTModule am) {
+        string base = SemaBuilder.fileBaseName(am.getName())
+        if str.endsWith(base, ".fly.h") {
+            string b1 = str.substring(base, 0, str.len(base) - 6)
+            base = b1
+            ASTNameSpace hns = am.getNameSpace()
+            if hns != null {
+                string dotted = ""
+                List<ASTName> hn = hns.getNames()
+                int j = 0
+                while j < hn.size() {
+                    string part = str.concat(dotted, str.concat(hn.get(j).getName(), "."))
+                    dotted = part
+                    j = j + 1
+                }
+                if str.startsWith(base, dotted) && str.len(base) > str.len(dotted) {
+                    string b3 = str.substring(base, str.len(dotted), str.len(base))
+                    base = b3
+                }
+            }
+        } elsif str.endsWith(base, ".fly") {
+            string b2 = str.substring(base, 0, str.len(base) - 4)
+            base = b2
+        }
+        return base
+    }
+
+    // sourceFileName — the source file of a module, as a diagnostic names it:
+    // `b.fly`, for the header `b.fly.h` of a library too. A program that goes
+    // through `-L` is told what the source build tells it (fly-lang/fly#295).
+    public static string sourceFileName(const ASTModule am) {
+        string base = SemaBuilder.fileBaseName(am.getName())
+        if str.endsWith(base, ".fly.h") {
+            string src = str.concat(SemaBuilder.sourceStem(am), ".fly")
+            return src
+        }
+        return base
+    }
+
+    // fileTag — `..f_` + the base name of a module's file, without `.fly` or
+    // `.fly.h`, in a symbol-safe spelling: a header gets the tag of the source it
+    // describes. The two dots are an empty namespace segment: what follows them
+    // is a file, never a namespace (fly-lang/fly#283). A header that carries its
+    // namespace in its name (`a.p.fly.h`, written when two files of a build are
+    // both called `p.fly`, fly-lang/fly#266) drops it again. (A source file
+    // literally named `<its namespace>.x.fly` is the one case the two would
+    // disagree.) Source files of one namespace that would share this tag carry
+    // the path that tells them apart instead (FileTags.assign, fly-lang/fly#280).
+    public static string fileTag(const ASTModule am) {
+        string own = am.getFileTag()
+        if str.isEmpty(own) == false {
+            return own
+        }
+        string base = SemaBuilder.sourceStem(am)
+        // a symbol-safe spelling: letters, digits and '_' kept, anything else '_'
+        string r = "..f_"
+        int i = 0
+        int bl = str.len(base)
+        while i < bl {
+            byte b = str.byteAt(base, i)
+            bool keep = (b >= 48 && b <= 57) || (b >= 65 && b <= 90) || (b >= 97 && b <= 122) || b == 95
+            string piece = "_"
+            if keep {
+                piece = str.substring(base, i, i + 1)
+            }
+            string t = str.concat(r, piece)
+            r = t
+            i = i + 1
+        }
+        return r
+    }
+
+    // moduleNsFlat — a module's declared namespace as one string, the segments
+    // joined with '.' as they are written (`fly.os.io`), "" when none. The one
+    // place that spells a namespace for the symbols and for what Sema keys by
+    // namespace (fly-lang/fly#283).
+    public static string moduleNsFlat(const ASTModule am) {
         ASTNameSpace ns = am.getNameSpace()
         if ns == null {
             return ""
         }
-        // join ALL the path segments with '_' (SemaNameSpace.getName() is only
-        // the LAST segment — "io", not "fly_os_io")
         List<ASTName> names = ns.getNames()
         string r = ""
         int i = 0
@@ -173,12 +327,68 @@ public class SemaBuilder {
             if i == 0 {
                 r = names.get(i).getName()
             } else {
-                string t = str.concat(r, "_")
+                string t = str.concat(r, ".")
                 r = str.concat(t, names.get(i).getName())
             }
             i = i + 1
         }
         return r
+    }
+
+    // classSymbolNs — symbolNs of the module that declares `cls`, with the file
+    // when the class is private to it (privateNs).
+    public static string classSymbolNs(const SemaClassType cls) {
+        if cls.getVisibility() == SemaVisibilityKind.PRIVATE {
+            string p = SemaBuilder.privateNs(cls.getModule())
+            return p
+        }
+        string r = SemaBuilder.symbolNs(cls.getModule())
+        return r
+    }
+
+    // enumSymbolNs — the same for an enum.
+    public static string enumSymbolNs(const SemaEnumType en) {
+        if en.getVisibility() == SemaVisibilityKind.PRIVATE {
+            string p = SemaBuilder.privateNs(en.getModule())
+            return p
+        }
+        string r = SemaBuilder.symbolNs(en.getModule())
+        return r
+    }
+
+    // typeSymbolName — a type as the symbols spell it where they name one: in
+    // the parameter codes of a function (CodeGenModule.mangleType) and in the
+    // arguments of a specialization (buildMangleKey). A class is
+    // `<namespace>.<Name>`, the name its vtable and its helpers carry
+    // (classSymbolNs: the namespace with its dots, the file for a `private`
+    // class or a file with no `namespace`), a specialization with its arguments
+    // (`probe.Box<int>`); an enum the same; an array its element and `[]`;
+    // every other type its name. Two types that are not equal
+    // (SemaType.isEquals) never have one spelling (fly-lang/fly#288).
+    public static string typeSymbolName(const SemaType t) {
+        if t == null {
+            return ""
+        }
+        SemaArrayType at = t.asArray()
+        if at != null {
+            string el = SemaBuilder.typeSymbolName(at.getElementType())
+            return str.concat(el, "[]")
+        }
+        SemaClassType c = t.asClass()
+        if c != null {
+            string cn = c.getMangledName()
+            if str.isEmpty(cn) {
+                cn = c.getName()
+            }
+            string cq = str.concat(SemaBuilder.classSymbolNs(c), ".")
+            return str.concat(cq, cn)
+        }
+        SemaEnumType en = t.asEnum()
+        if en != null {
+            string eq = str.concat(SemaBuilder.enumSymbolNs(en), ".")
+            return str.concat(eq, en.getName())
+        }
+        return t.getName()
     }
 
     public static SemaClassMethod CreateDefaultConstructor(const SemaClassType cls, const SymbolTable scope) {
@@ -215,13 +425,13 @@ public class SemaBuilder {
     }
 
     public static SemaEnumEntry CreateEnumEntry(const SemaEnumType en, const ASTEnumEntry ast) {
-        // the entry's type is the ENUM itself (as in the reference): overloads
+        // the entry's type is the ENUM itself: overloads
         // with enum params must match, and `entry.value/.name` accessor
         // resolution keys off pt.asEnum(). Enums still lower to i32 in codegen.
         SemaEnumEntry entry = new SemaEnumEntry(ast, en)
         Map<string, SemaEnumEntry> es = en.getEntries()
         int sz = (int)es.size()
-        entry.setIndex(sz + 1)
+        entry.setIndex(sz)
         en.addEntry(entry)
         return entry
     }
@@ -270,19 +480,7 @@ public class SemaBuilder {
         if ref != null {
             t = ref.getType()
         }
-        SemaMember m = new SemaMember(ast, ref, parent, t)
-        // `obj.f` of an owning field is itself an owner place: an assignment to it
-        // deletes what it held, and a read only borrows (see ResolverExpr).
-        if ref != null && ref.isUniqueOwner() {
-            m.setUniqueOwner(true)
-        }
-        if ref != null && ref.isSharedHolder() {
-            m.setSharedHolder(true)
-        }
-        if ref != null && ref.isWeakRef() {
-            m.setWeakRef(true)
-        }
-        return m
+        return new SemaMember(ast, ref, parent, t)
     }
 
     // CreateArrayAccess — `base[index]`, typed as the array's ELEMENT type so the
@@ -344,6 +542,18 @@ public class SemaBuilder {
         // node type, so sema just has to pick the right one.
         if falseExpr != null {
             t = selectWiderNumeric(t, falseExpr.getType())
+            // two classes, one derived from the other: the base holds both
+            // (`c ? aDog : anAnimal` is an Animal, fly-lang/fly#338)
+            SemaType ft = falseExpr.getType()
+            if t != null && ft != null {
+                SemaClassType tc = t.asClass()
+                SemaClassType fc = ft.asClass()
+                if tc != null && fc != null {
+                    if tc.isDerivedOrEquals(fc) {
+                        t = ft
+                    }
+                }
+            }
         }
         return new SemaTernary(ast, cond, trueExpr, falseExpr, t)
     }
@@ -351,7 +561,8 @@ public class SemaBuilder {
     // selectWiderNumeric — the branch type a mixed-width conditional carries:
     // float family beats integer, otherwise the greater numeric width wins
     // (rank rounded up to its even partner, as CodeGenExpr.numWidth does —
-    // parity only encodes signedness). Non-numeric or one-sided → keep `a`.
+    // parity only encodes signedness; at one width the unsigned one). Non-numeric
+    // or one-sided → keep `a`.
     public static SemaType selectWiderNumeric(const SemaType a, const SemaType b) {
         if a == null {
             return b
@@ -383,6 +594,12 @@ public class SemaBuilder {
             bw = bw + 1
         }
         if bw > aw {
+            return b
+        }
+        // one width, one signed and one unsigned: the unsigned one, as `u + 1`
+        // is; the sign check allows the pair only with a non-negative literal on
+        // the signed side (`c ? 1 : aUint` is a uint, fly-lang/fly#338)
+        if bw == aw && a.isInteger() && b.isInteger() && a.getRank() % 2 == 1 && b.getRank() % 2 == 0 {
             return b
         }
         return a
@@ -486,9 +703,6 @@ public class SemaBuilder {
         return new SemaNullValue(ast, null)
     }
 
-    public static SemaValue CreateUnsetValue(const ASTUnsetValue ast) {
-        return new SemaUnsetValue(ast, null)
-    }
 
     // ─── Statement factory methods ──────────────────────────────────────────
     public static SemaBlockStmt CreateBlockStmt(const ASTStmt ast) {
@@ -533,54 +747,29 @@ public class SemaBuilder {
     }
 }
 
-// buildMangleKey — a unique key "<base>_<argname><argname>…" for a generic
-// specialization, e.g. Wrapper<int> → "Wrapper_int". Type names are unique enough
-// to disambiguate specializations within a template's cache.
-// buildMangleKey — the memoization key AND mangled symbol stem of a generic
-// specialization. The key must encode the type-args' IDENTITY, not just their
-// simple names (B036): two same-NAME classes from different modules (legal —
-// e.g. a `struct Point` and a `class Point` in two default-namespace test
-// files) used to collapse onto ONE spec ("Wrapper_Point"), binding the second
-// instantiation to the first one's layout → garbage reads. Nested generic args
-// ("Wrapper_Wrapper") collapsed the same way. Class-kind args therefore
-// contribute their own mangled name (nested specs, recursion-safe) or their
-// simple name + a module discriminator (a byte-sum of the defining module's
-// path — stable within and across stages, cheap, and collision-safe enough for
-// same-name types, which are already rare).
+// buildMangleKey — the memoization key of a generic specialization and its name
+// in every symbol: the specialization as it is written, `Box<int>`,
+// `Pair<int,probe.left.P>`, each argument spelled by typeSymbolName (a class or
+// an enum with the namespace of its symbols, a nested specialization with its
+// own arguments). '<', '>' and ',' cannot be part of an identifier, so no class
+// can be written with the name of a specialization, and the name depends on the
+// identity of the arguments alone. Up to 0.15 it was `Box_int`, the name a class
+// written `Box_int` has too (the two shared one initializer and one release
+// helper), and a class argument was its short name plus a number computed from
+// the path its file was given to the compiler with (fly-lang/fly#288).
 public string buildMangleKey(const string base, const List<SemaType> typeArgs) {
-    string key = str.concat(base, "_")
+    string key = str.concat(base, "<")
     int i = 0
     while i < typeArgs.size() {
-        SemaType t = typeArgs.get(i)
-        string tn = t.getName()
-        SemaClassType tc = t.asClass()
-        if tc != null {
-            string mm = tc.getMangledName()
-            if str.isEmpty(mm) == false {
-                tn = mm
-            } else {
-                SemaModule tm = tc.getModule()
-                if tm != null {
-                    string mname = tm.getName()
-                    int h = 0
-                    int mn = str.len(mname)
-                    int bi = 0
-                    while bi < mn {
-                        byte bb = str.byteAt(mname, bi)
-                        int bv = (int)bb & 255
-                        // modulo keeps h*31+255 < 2^31 (int math, no overflow)
-                        h = (h * 31 + bv) % 1000003
-                        bi = bi + 1
-                    }
-                    string t1 = str.concat(tn, "$m")
-                    string t2 = str.concat(t1, str.convert(h))
-                    tn = t2
-                }
-            }
+        if i > 0 {
+            string k1 = str.concat(key, ",")
+            key = k1
         }
+        string tn = SemaBuilder.typeSymbolName(typeArgs.get(i))
         string k2 = str.concat(key, tn)
         key = k2
         i = i + 1
     }
-    return key
+    string k3 = str.concat(key, ">")
+    return k3
 }

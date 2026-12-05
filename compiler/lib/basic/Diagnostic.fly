@@ -4,15 +4,13 @@ import fly.data.List
 import fly.str
 
 // ─────────────────────────────────────────────────────────────────────────────
-// Diagnostic — the diagnostics engine, ported from include/Basic/Diagnostic.h +
-// Diagnostic.cpp. Adapted to Fly: dropped the LLVM-only machinery (RefCountedBase,
-// llvm::Error payload, SFINAE responses); kept the functional surface — a
-// DiagnosticConsumer sink, a fluent DiagnosticBuilder (with %0 formatting and
-// FixItHints), and the DiagnosticsEngine that maps id→level, renders
-// "line:col: level: message", and tracks error/warning counts.
+// Diagnostic — the diagnostics engine: a DiagnosticConsumer sink, a fluent
+// DiagnosticBuilder (with %0 formatting and FixItHints), and the
+// DiagnosticsEngine that maps id→level, renders "line:col: level: message", and
+// tracks error/warning counts.
 //
-// The C++ '<<' builder operator (emit-on-destruction) becomes an explicit
-// builder.emit(); callers write: engine.report(loc, id).addStr(x).emit().
+// Nothing is emitted until the builder's explicit emit(); callers write:
+// engine.report(loc, id).addStr(x).emit().
 // ─────────────────────────────────────────────────────────────────────────────
 
 // formatMessage — substitute %0..%9 placeholders in a description with args[i].
@@ -64,7 +62,6 @@ public FixItHint fixItRemove(const SourceRange range) {
 // the level + location (+ decoded line/col/filename) + the formatted message AND
 // the "line:col: level: message" rendered short form, plus the SourceManager so a
 // rich consumer (TextDiagnosticPrinter) can fetch the source line for a caret.
-// (1:1 with the C++ Diagnostic info passed to DiagnosticConsumer::HandleDiagnostic.)
 public class Diagnostic {
     DiagLevel level
     SourceLocation loc
@@ -115,8 +112,8 @@ public class Diagnostic {
 
 // DiagnosticConsumer — sink for fully-formed diagnostics. The base is a no-op;
 // concrete consumers override handleDiagnostic (vtable dispatch). Receives a rich
-// Diagnostic (the C++ HandleDiagnostic(Level, Diagnostic&) shape) so consumers can
-// render carets; the rendered short form is on Diagnostic.getRendered().
+// Diagnostic so consumers can render carets; the rendered short form is on
+// Diagnostic.getRendered().
 public class DiagnosticConsumer {
     public DiagnosticConsumer() { }
     public void handleDiagnostic(const Diagnostic diag) { }
@@ -193,6 +190,16 @@ public class StoringDiagnosticConsumer : DiagnosticConsumer {
     public int warningCount() {
         return this.warnings
     }
+
+    // free — the objects this one owns go with it.
+    public void free() {
+        delete this.messages
+        delete this.levels
+        delete this.files
+        delete this.lines
+        delete this.cols
+        delete this.texts
+    }
 }
 
 // DiagnosticBuilder — accumulates a diagnostic's arguments and fix-its, then emits
@@ -241,6 +248,12 @@ public class DiagnosticBuilder {
     public void emit() {
         this.engine.emitDiagnostic(this)
     }
+
+    // free — the objects this one owns go with it.
+    public void free() {
+        delete this.args
+        delete this.fixits
+    }
 }
 
 // DiagnosticsEngine — central diagnostics state: maps id→level (applying options),
@@ -263,8 +276,10 @@ public class DiagnosticsEngine {
     }
 
     // report — begin a diagnostic at loc with id; caller adds args then calls emit().
+    // The builder is the caller's: it goes when the caller's variable does.
     public DiagnosticBuilder report(const SourceLocation loc, const DiagID id) {
-        return new DiagnosticBuilder(this, loc, id)
+        DiagnosticBuilder b = new DiagnosticBuilder(this, loc, id)
+        return b
     }
 
     public void emitDiagnostic(const DiagnosticBuilder b) {
@@ -310,6 +325,8 @@ public class DiagnosticsEngine {
         string full = str.concat(prefix, str.concat(levelName(level), str.concat(": ", msg)))
         PresumedLoc pl = esm.getPresumedLoc(loc)
         string fname = pl.getFilename()
+        delete pl
+        // the consumers copy what they keep: the diagnostic goes once they saw it
         Diagnostic diag = new Diagnostic(level, loc, line, col, fname, msg, full, esm)
         this.consumer.handleDiagnostic(diag)
         if level == DiagLevel.Error || level == DiagLevel.Fatal {
@@ -318,6 +335,7 @@ public class DiagnosticsEngine {
         } elsif level == DiagLevel.Warning {
             this.warningCount = this.warningCount + 1
         }
+        delete diag
     }
 
     // inHeader — does `loc` lie in a .fly.h header?

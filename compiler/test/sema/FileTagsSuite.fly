@@ -1,0 +1,171 @@
+namespace fly.compiler.sema.test.filetags
+
+import fly.os.env
+import fly.compiler.sema.*
+import fly.compiler.basic.Pool
+import fly.compiler.ast.*
+import fly.compiler.parser.*
+import fly.data.*
+import fly.assert
+import fly.str
+
+// The file tag in the symbols of a top-level `private` (and of everything a
+// file with no namespace declares) names ONE file (fly-lang/fly#280): the base
+// name while it is enough, the path that tells the files apart when two source
+// files of a namespace share it. The end-to-end proof is the accept probes
+// compiler/probes/sema/accept/private_same_file_name[_default]; here the tags
+// themselves are pinned, since a symbol name is part of what a build emits.
+
+// parsed — a module of one function, named as the file `file`; `ns` is its
+// `namespace` line, or empty.
+private ASTModule parsed(const string ns, const string file) {
+    Parser p = new Parser(str.concat(ns, "\n\npublic int one() {\n    return 1\n}\n"))
+    ASTModule m = p.parseModule(file)
+    p.takeTree(m)
+    delete p
+    return m
+}
+
+// dropModules — delete the modules `parsed` gave, with the pools of their files.
+private void dropModules(const List<ASTModule> mods) {
+    int i = (int)mods.size() - 1
+    while i >= 0 {
+        Pool p = mods.get(i).getPool()
+        delete p
+        i = i - 1
+    }
+}
+
+// hostPath — `p` as this host spells it: its `\` stays on Windows, where it
+// separates; elsewhere it is a character of a name, so the same path is
+// written with `/` (fly-lang/fly#302).
+private string hostPath(const string p) {
+    if str.equals(env.osname(), "windows") {
+        return p
+    }
+    return str.replace(p, "\\", "/")
+}
+
+suite FileTagsSuite {
+
+    void assignTest() {
+        case "a base name of its own stays the tag": {
+            List<ASTModule> mods = new List<ASTModule>()
+            mods.add(parsed("namespace app", "src/a/p.fly"))
+            mods.add(parsed("namespace app", "src/b/q.fly"))
+            FileTags.assign(mods)
+            assert.assertStr(SemaBuilder.fileTag(mods.get(0)), "..f_p", 1)
+            assert.assertStr(SemaBuilder.fileTag(mods.get(1)), "..f_q", 2)
+            assert.assertStr(SemaBuilder.privateNs(null), "", 3)
+            dropModules(mods)
+            delete mods
+        }
+        case "one base name in two directories of a namespace: the path": {
+            List<ASTModule> mods = new List<ASTModule>()
+            mods.add(parsed("namespace app", "src/a/p.fly"))
+            mods.add(parsed("namespace app", "src/b/p.fly"))
+            mods.add(parsed("namespace app", "src/main.fly"))
+            FileTags.assign(mods)
+            assert.assertStr(SemaBuilder.fileTag(mods.get(0)), "..d_a_2fp", 10)
+            assert.assertStr(SemaBuilder.fileTag(mods.get(1)), "..d_b_2fp", 11)
+            assert.assertStr(SemaBuilder.fileTag(mods.get(2)), "..f_main", 12)
+            dropModules(mods)
+            delete mods
+        }
+        case "the same in the default namespace": {
+            List<ASTModule> mods = new List<ASTModule>()
+            mods.add(parsed("", "src/a/p.fly"))
+            mods.add(parsed("", "src/b/p.fly"))
+            FileTags.assign(mods)
+            assert.assertStr(SemaBuilder.fileTag(mods.get(0)), "..d_a_2fp", 20)
+            assert.assertStr(SemaBuilder.fileTag(mods.get(1)), "..d_b_2fp", 21)
+            dropModules(mods)
+            delete mods
+        }
+        case "one base name in two namespaces is no clash": {
+            List<ASTModule> mods = new List<ASTModule>()
+            mods.add(parsed("namespace a", "src/a/p.fly"))
+            mods.add(parsed("namespace b", "src/b/p.fly"))
+            FileTags.assign(mods)
+            assert.assertStr(SemaBuilder.fileTag(mods.get(0)), "..f_p", 30)
+            assert.assertStr(SemaBuilder.fileTag(mods.get(1)), "..f_p", 31)
+            dropModules(mods)
+            delete mods
+        }
+        case "the tag does not depend on where the sources are": {
+            List<ASTModule> here = new List<ASTModule>()
+            here.add(parsed("namespace app", "a/p.fly"))
+            here.add(parsed("namespace app", hostPath(".\\b\\p.fly")))
+            FileTags.assign(here)
+            List<ASTModule> there = new List<ASTModule>()
+            there.add(parsed("namespace app", "/home/x/proj/src/a/p.fly"))
+            there.add(parsed("namespace app", "/home/x/proj/src/b/p.fly"))
+            FileTags.assign(there)
+            assert.assertStr(SemaBuilder.fileTag(here.get(0)), "..d_a_2fp", 40)
+            assert.assertStr(SemaBuilder.fileTag(here.get(1)), "..d_b_2fp", 41)
+            assert.assertStr(SemaBuilder.fileTag(there.get(0)), "..d_a_2fp", 42)
+            assert.assertStr(SemaBuilder.fileTag(there.get(1)), "..d_b_2fp", 43)
+            dropModules(there)
+            dropModules(here)
+            delete there
+            delete here
+        }
+        case "only the directories that differ enter the tag": {
+            List<ASTModule> mods = new List<ASTModule>()
+            mods.add(parsed("namespace app", "src/x/ab/p.fly"))
+            mods.add(parsed("namespace app", "src/x/ac/p.fly"))
+            mods.add(parsed("namespace app", "src/x/ac/deep/p.fly"))
+            FileTags.assign(mods)
+            assert.assertStr(SemaBuilder.fileTag(mods.get(0)), "..d_ab_2fp", 50)
+            assert.assertStr(SemaBuilder.fileTag(mods.get(1)), "..d_ac_2fp", 51)
+            assert.assertStr(SemaBuilder.fileTag(mods.get(2)), "..d_ac_2fdeep_2fp", 52)
+            dropModules(mods)
+            delete mods
+        }
+        case "two names that spell one base-name tag are told apart": {
+            List<ASTModule> mods = new List<ASTModule>()
+            mods.add(parsed("namespace app", "src/a-b.fly"))
+            mods.add(parsed("namespace app", "src/a_b.fly"))
+            FileTags.assign(mods)
+            assert.assertStr(SemaBuilder.fileTag(mods.get(0)), "..d_a_2db", 60)
+            assert.assertStr(SemaBuilder.fileTag(mods.get(1)), "..d_a_5fb", 61)
+            dropModules(mods)
+            delete mods
+        }
+        case "a header keeps the base name of the source it describes": {
+            List<ASTModule> mods = new List<ASTModule>()
+            ASTModule h = parsed("namespace app", "lib/p.fly.h")
+            h.setHeader(true)
+            mods.add(h)
+            mods.add(parsed("namespace app", "src/p.fly"))
+            FileTags.assign(mods)
+            assert.assertStr(SemaBuilder.fileTag(mods.get(0)), "..f_p", 70)
+            assert.assertStr(SemaBuilder.fileTag(mods.get(1)), "..f_p", 71)
+            dropModules(mods)
+            delete mods
+        }
+        case "a second assign starts over": {
+            List<ASTModule> mods = new List<ASTModule>()
+            ASTModule a = parsed("namespace app", "src/a/p.fly")
+            mods.add(a)
+            mods.add(parsed("namespace app", "src/b/p.fly"))
+            FileTags.assign(mods)
+            assert.assertStr(SemaBuilder.fileTag(a), "..d_a_2fp", 80)
+            List<ASTModule> alone = new List<ASTModule>()
+            alone.add(a)
+            FileTags.assign(alone)
+            assert.assertStr(SemaBuilder.fileTag(a), "..f_p", 81)
+            dropModules(mods)
+            delete alone
+            delete mods
+        }
+    }
+
+    void encodeTest() {
+        case "letters and digits as they are, the rest as hex": {
+            assert.assertStr(FileTags.encode("a/p"), "a_2fp", 90)
+            assert.assertStr(FileTags.encode("A9_z"), "A9_5fz", 91)
+            assert.assertStr(FileTags.encode(""), "", 92)
+        }
+    }
+}

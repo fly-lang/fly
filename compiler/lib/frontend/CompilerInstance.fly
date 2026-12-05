@@ -5,14 +5,12 @@ import fly.compiler.basic.*
 import fly.compiler.target.*
 
 // ─────────────────────────────────────────────────────────────────────────────
-// CompilerInstance — the central holder of compiler state, 1:1 with
-// fly/Frontend/CompilerInstance.{h,cpp}: Diags + FileManager + SourceManager +
-// FrontendOptions + CodeGenOptions + TargetOptions.
+// CompilerInstance — the central holder of compiler state: Diags + FileManager +
+// SourceManager + FrontendOptions + CodeGenOptions + TargetOptions.
 //
-// Adapted: the C++ createSourceManager() builds an empty SourceManager that
-// InputFiles populate via createFileID; the self-host SourceManager is buffer-
-// based (constructed with {filename, text}), so createSourceManager takes the
-// main input's name + text (set by the Frontend once the entry file is read).
+// The SourceManager is buffer-based (constructed with {filename, text}), so
+// createSourceManager takes the main input's name + text (set by the Frontend
+// once the entry file is read); until then getSourceManager() is null.
 // ─────────────────────────────────────────────────────────────────────────────
 
 public class CompilerInstance {
@@ -34,11 +32,14 @@ public class CompilerInstance {
     }
 
     public void createFileManager() {
+        delete this.fileMgr
         this.fileMgr = new FileManager()
     }
 
     // createSourceManager — build the SourceManager for the entry file's buffer.
     public void createSourceManager(const string fileName, const string buffer) {
+        // built by the driver, where no pool is active (basic/Pool.fly): owned here
+        delete this.sourceMgr
         this.sourceMgr = new SourceManager(fileName, buffer)
     }
 
@@ -59,5 +60,11 @@ public class CompilerInstance {
     }
     public TargetOptions getTargetOptions() {
         return this.targetOpts
+    }
+
+    // free — the objects this one owns go with it.
+    public void free() {
+        delete this.fileMgr
+        delete this.sourceMgr
     }
 }

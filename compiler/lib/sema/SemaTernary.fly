@@ -6,8 +6,8 @@ import fly.compiler.sema.SemaExpr
 import fly.compiler.sema.SemaType
 import fly.compiler.ast.ASTTernary
 
-// SemaTernary — resolved conditional expression. 1:1 with C++ SemaTernary; the
-// result type (SelectType of the branches) is computed by the resolver.
+// SemaTernary — resolved conditional expression: condition and the two branches.
+// The result type is computed by the resolver from the branches and passed in.
 public class SemaTernary : SemaExpr {
 
     ASTTernary ternaryAst

@@ -1,0 +1,2085 @@
+namespace fly.driver
+
+import fly.driver.*
+import fly.compiler.frontend.*
+import fly.compiler.basic.*
+import fly.compiler.parser.*
+import fly.compiler.target.*
+import fly.compiler.sema.FileTags
+import fly.os.env
+import fly.os.proc
+import fly.os.fs
+import fly.os.io
+import fly.os.path
+import fly.mem
+import fly.str
+
+// ─────────────────────────────────────────────────────────────────────────────
+// main — the self-host `fly` entry point. The binary IS the driver: it reads the
+// command line and hands off to Driver.run (which dispatches compile vs package
+// mode). Lives here, with the driver, in driver/lib: compiler/lib is the
+// front end alone, a library with no entry and no version of its own that the
+// tools link (the root Manifest's `compiler` target, fly-lang/fly#296). main is
+// `void` (its exit code would come from an unhandled `fail`, which also prints
+// it), so the status goes through fly.os.env.exit(code). The driver
+// runs in runDriver, so it is released before exit: the end-of-main teardown
+// (fly-lang/fly#235), which exit() runs too, then finds nothing of it left. The
+// compiler deletes what it allocates (fly-lang/fly#238): its trees, Sema and
+// symbols go with their pools (compiler/lib/basic/Pool.fly), so the report at the
+// end of main lists nothing.
+// ─────────────────────────────────────────────────────────────────────────────
+void main() {
+    int code = runDriver()
+    env.exit(code)
+}
+
+int runDriver() {
+    fly.os.env.StringArray args = env.argsGet()
+    Driver d = new Driver()
+    int result = d.run(args)
+    delete d
+    return result
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Driver — CLI front of the self-host compiler: option parsing and the
+// orchestration of a compile. Reads
+// the command line, loads the input `.fly`, and runs the Frontend, returning a
+// process exit code. The DEFAULT action links an executable (Frontend emits a
+// temp object → ToolChain drives ld.lld).
+//
+// Options follow a THREE-AXIS model — see the block in run():
+//   FORMAT  --emit-ll | --emit-bc | --emit-as/-S | (default: object)
+//   STAGE   --no-output | -c | (default: link)
+//   SHAPE   --lib/--lib-static | --lib-dyn/--lib-dynamic
+//
+//   fly [--src-dir <dir>] [-o out] [--emit-ll|--emit-as] [-c|--no-output] [options]
+//
+// DIRECTORY MODE: there are NO positional source
+// files — the inputs are discovered from the source root. See discoverInputs.
+// ─────────────────────────────────────────────────────────────────────────────
+
+// discoverySkipsDir — directories the source walks NEVER descend into (B009):
+// the ones whose name starts with a dot - .fly (everything Fly writes for a
+// project, and the bootstrap of Fly in .fly/bootstrap), .git, .vscode, a
+// build's .state below any --out-dir. One rule since fly-lang/fly#303: a
+// directory named `build` was skipped too, only because the bootstrap wrote
+// copies of the sources there. The driver discovery walk calls it; the
+// frontend dependency walk (Frontend.fly) and the fingerprint walk apply it.
+public bool discoverySkipsDir(const string entry) {
+    if str.isEmpty(entry) {
+        return false
+    }
+    byte b0 = str.byteAt(entry, 0)
+    return b0 == 46 // '.'
+}
+
+// declLastDot — index of the last '.' in `s`, -1 when none.
+public int declLastDot(const string s) {
+    int n = str.len(s)
+    int i = 0
+    int last = 0 - 1
+    while i < n {
+        byte b = str.byteAt(s, i)
+        if b == 46 {
+            last = i
+        }
+        i = i + 1
+    }
+    return last
+}
+
+// declSuiteSelMatches — CLI-side mirror of SemaClassType.matchesSuiteSel over a
+// scanned suite entry (bare `Name` or qualified `ns.Name` from
+// scanTopLevelDecls): `sel` selects the entry by full qualified name, by bare
+// suite name, by its namespace, or by an ANCESTOR namespace (prefix) — so
+// `--suite=fly.driver.test` picks every suite under that namespace tree.
+public bool declSuiteSelMatches(const string entry, const string sel) {
+    if str.equals(entry, sel) {
+        return true
+    }
+    int ld = declLastDot(entry)
+    if ld < 0 { // bare entry: exact match only
+        return false
+    }
+    string bare = str.substring(entry, ld + 1, str.len(entry))
+    if str.equals(bare, sel) {
+        return true
+    }
+    string ns = str.substring(entry, 0, ld)
+    if str.equals(ns, sel) {
+        return true
+    }
+    string pfx = str.concat(sel, ".")
+    if str.startsWith(ns, pfx) {
+        return true
+    }
+    return false
+}
+
+public class Driver {
+
+    // Output stem chosen by input discovery (the suite name, or the source-root
+    // directory name). Empty → the output is named after the entry file.
+    string discStem
+    // Walk accumulators (fields, not locals: the BFS loop hands its helper ONLY
+    // scalar arguments — every string argument at a call site inside a loop
+    // costs a dynamic call-site alloca under the pinned seed's codegen, and a
+    // repo-sized walk overflows the stack; see collectFlySources).
+    string discFiles
+    string discPending
+    // The walk met a directory or an entry it could not read (reported by
+    // scanOneDirAt): its result is not the whole tree (fly-lang/fly#284).
+    bool discFailed
+    // --keep-object: a linked build leaves its object (<output>.o) next to the
+    // output instead of deleting it (the stage 3 fixpoint compares objects).
+    bool keepObject
+    // The arguments of a subcommand, read by parsePackageArgs: the value options
+    // given (names and values, two ";"-lists in step), the flags given, the
+    // positional arguments.
+    string pkgNames
+    string pkgValues
+    string pkgFlags
+    string pkgPos
+
+    public Driver() {
+        this.discStem = ""
+        this.discFiles = ";"
+        this.discPending = ";"
+        this.discFailed = false
+        this.keepObject = false
+        this.pkgNames = ";"
+        this.pkgValues = ";"
+        this.pkgFlags = ";"
+        this.pkgPos = ";"
+    }
+
+    // walkFailed — did the last collectFlySources leave something unread?
+    public bool walkFailed() {
+        return this.discFailed
+    }
+
+    public int run(const fly.os.env.StringArray args) {
+        string input = ""
+        string outPath = ""
+        string outDir = ""
+        string targetTriple = ""
+        string targetCpu = ""
+        string runtimeLibDir = ""       // --runtime-lib-dir: holds fly_std_lib.a / fly_runtime_lib.a
+        string stdLibDir = ""           // auto-discovered <install>/lib: stdlib .fly source
+        string toolchainLibDirs = ";"   // -L, repeatable (";a;b;"): package dirs, in the order given
+        string mingwSysrootDir = ""     // --mingw-sysroot: mingw/UCRT sysroot (Windows link)
+        string llvmLibDir = ""          // --llvm-lib-dir: dir holding LLVM-20.lib (Windows LLVM-C link)
+        string linkLibs = ";"           // ";-lfoo;" native [link] deps
+        string rpaths = ";"             // ";dir;" --rpath run-time search paths
+        string libInputs = ";"          // ";lib1.a;lib2.a;" — package archives from the -L dir
+        string srcInputs = ";"          // ";a.fly;b.fly;" — the DISCOVERED .fly inputs
+        // ── Option model: three INDEPENDENT axes ──────────────────────────────────────
+        //   FORMAT  --emit-ll | --emit-bc | --emit-as/-S | (default: object)
+        //   STAGE   --no-output (emit nothing) | -c (emit, don't link) | (default: link)
+        //   SHAPE   --lib/--lib-static | --lib-dyn/--lib-dynamic — what the LINK produces
+        // No axis silently rewrites another: an incompatible request is DIAGNOSED
+        // below, never resolved by precedence. `--lib` used to force the format, so
+        // `fly --emit-ll --lib x.fly` handed back an object to someone who asked for
+        // IR, without a word. `-c` likewise used to mean "emit an object" (a FORMAT)
+        // rather than "stop before linking" (a STAGE).
+        int emitFormat = 1              // 0=.ll 1=.o 2=.s
+        string formatFlag = ""          // the format option given ("" = none): a second one is an error
+        bool compileOnly = false        // -c: emit the artifact, stop before linking
+        bool isStatic = false
+        bool isShared = false           // --lib-dyn: dynamic library (also sets PIC)
+        bool isPie = true               // PIE is the default (fly-lang/fly#320); -pie stays accepted
+        bool noOutput = false
+        bool verbose = false
+        bool testMode = false
+        // --suite [Name] builds the suite exe AND runs it, fly exiting with the
+        // run's code; --test [Method] filters to one test-method. Both take an
+        // OPTIONAL value via the `=` form (`--suite=Name`, `--test=Method`) —
+        // clean for a hand-parser: a value is never a separate argument.
+        bool suiteRun = false
+        string suiteName = ""
+        string testFilter = ""
+        // the state of the remaining options
+        string codeModel = ""           // --mcmodel
+        string threadModel = ""         // --mthread-model
+        string statsFile = ""           // --stats-file
+        string logFile = ""             // --log-file (diagnostics log; "" = off)
+        string logFormat = "txt"        // --log-format txt|json
+        string srcDirs = ";"            // --src-dir, repeatable (";a;b;"): see the option handler
+        string entryFile = ""           // --entry (names main()'s file instead of discovering it)
+        // sdNew/llNew are FUNCTION-scope on purpose: a string declared inside a
+        // loop-repeated block leaves a STALE pointer in its slot after the block's
+        // scope-exit free; a later return unwinding that same block then frees it
+        // AGAIN (double free — reference codegen bug, probed 2026-07-05).
+        string sdNew = ""
+        string llNew = ""
+        string ldNew = ""
+        int jobs = 0                    // --jobs / -j
+        int optLevel = 0                // -O<n>
+        bool debugSymbols = false       // --debug-symbols / --debug
+        string debugPrefixMap = ";"     // --debug-prefix-map=OLD=NEW pairs, ";OLD=NEW;"
+        bool traceCalls = false         // --trace-calls: fly.log enter/exit instrumentation
+        bool enableTls = false          // --tls: link the real TLS backend + -lssl
+        bool createLibrary = false      // --lib
+        bool createHeader = false       // --header / --lib
+        bool showStats = false          // --print-stats
+        bool showTimers = false         // --ftime-report
+        bool noWarn = false             // -w / --no-warning
+        bool warnErrors = false         // --warnings-as-errors
+        string offWarnings = ";"        // --no-warn=<name>, ";a;b;"
+
+        int n = (int)args.count
+        int i = 1                       // skip argv[0] (program name)
+        while i < n {
+            string a = this.normalizeArg(this.argAt(args, i))
+            if str.equals(a, "-o") {
+                i = i + 1
+                if i < n {
+                    outPath = this.argAt(args, i)
+                } else {
+                    return this.missingValue(a)
+                }
+            } elsif str.equals(a, "--out-dir") {
+                i = i + 1
+                if i < n {
+                    outDir = this.argAt(args, i)
+                } else {
+                    return this.missingValue(a)
+                }
+            } elsif str.equals(a, "--target") {
+                i = i + 1
+                if i < n {
+                    targetTriple = this.argAt(args, i)
+                } else {
+                    return this.missingValue(a)
+                }
+            } elsif str.startsWith(a, "--target=") {
+                // `=`-form: the Builder (invokeFly) emits --target=<triple> as a
+                // single argv token — accept it like --suite=/--test= below.
+                targetTriple = this.eqValue(a)
+                if str.isEmpty(targetTriple) {
+                    return this.missingValue("--target")
+                }
+            } elsif str.equals(a, "--target-cpu") {
+                i = i + 1
+                if i < n {
+                    targetCpu = this.argAt(args, i)
+                } else {
+                    return this.missingValue(a)
+                }
+            } elsif str.equals(a, "-c") {
+                // STAGE, not format: emit the artifact and stop before the link.
+                compileOnly = true
+            } elsif str.equals(a, "-S") || str.equals(a, "--emit-as") || str.equals(a, "--emit-ll")
+                    || str.equals(a, "--emit-bc") {
+                // One FORMAT per build: a second, different one is an error (the
+                // last one used to win without a word).
+                string fmtName = a
+                if str.equals(a, "-S") {
+                    fmtName = "--emit-as"
+                }
+                if str.isEmpty(formatFlag) == false && str.equals(formatFlag, fmtName) == false {
+                    io.printErrLn(str.concat(str.concat(str.concat("error: cannot specify both ", formatFlag), " and "),
+                            fmtName))
+                    return 1
+                }
+                formatFlag = fmtName
+                emitFormat = this.formatOf(fmtName)
+            } elsif str.equals(a, "--mcmodel") {
+                i = i + 1
+                if i < n {
+                    codeModel = this.argAt(args, i)
+                } else {
+                    return this.missingValue(a)
+                }
+            } elsif str.equals(a, "--mthread-model") {
+                i = i + 1
+                if i < n {
+                    threadModel = this.argAt(args, i)
+                } else {
+                    return this.missingValue(a)
+                }
+            } elsif str.equals(a, "--jobs") || str.equals(a, "-j") {
+                i = i + 1
+                if i >= n {
+                    return this.missingValue(a)
+                }
+                jobs = this.parseUInt(this.argAt(args, i), 0 - 1)
+                if jobs < 0 {
+                    return this.invalidValue(a, this.argAt(args, i), "a number")
+                }
+            } elsif str.equals(a, "--stats-file") {
+                i = i + 1
+                if i < n {
+                    statsFile = this.argAt(args, i)
+                } else {
+                    return this.missingValue(a)
+                }
+            } elsif str.equals(a, "--log-file") {
+                i = i + 1
+                if i < n {
+                    logFile = this.argAt(args, i)
+                } else {
+                    return this.missingValue(a)
+                }
+            } elsif str.equals(a, "--log-format") {
+                i = i + 1
+                if i >= n {
+                    return this.missingValue(a)
+                }
+                logFormat = this.argAt(args, i)
+                // only txt and json are log formats
+                if this.validLogFormat(logFormat) == false {
+                    io.printErrLn(str.concat(str.concat("error: invalid --log-format '", logFormat),
+                            "' (expected txt or json)"))
+                    return 1
+                }
+            } elsif str.equals(a, "--src-dir") {
+                i = i + 1
+                if i >= n {
+                    return this.missingValue(a)
+                }
+                // --src-dir may be given MORE THAN ONCE. The roots play two
+                // distinct roles and only the first plays both:
+                //   segment 0  → the entry-DISCOVERY root (see the discovery
+                //                site below), unless --entry names the entry
+                //                outright;
+                //   all segments → the import-RESOLUTION roots, every one of
+                //                which is handed to FrontendOptions.addSrcDir.
+                // A single --src-dir therefore behaves exactly as before.
+                // distinct temp: `x = concat(x, …)` self-aliases (documented
+                // string gotcha)
+                if path.isDir(this.argAt(args, i)) == false {
+                    return this.noSuchDir(a, this.argAt(args, i))
+                }
+                sdNew = str.concat(srcDirs, str.concat(this.argAt(args, i), ";"))
+                srcDirs = sdNew
+            } elsif str.equals(a, "--entry") {
+                i = i + 1
+                if i >= n {
+                    return this.missingValue(a)
+                }
+                // --entry names the single source file holding main(), instead
+                // of discovering it under the source root. That is what lets a
+                // second executable be built from a tree that already contains
+                // one main(): discovery never runs, so the "multiple main()
+                // functions" error cannot fire, while the --src-dir roots still
+                // resolve every import. In test mode it names ONE suite file,
+                // built on its own (fly-lang/fly#286): see Frontend.resolveSourceDeps.
+                entryFile = this.argAt(args, i)
+            } elsif str.equals(a, "--working-dir") {
+                i = i + 1                 // value consumed and ignored: see the warning
+                if i >= n {
+                    return this.missingValue(a)
+                }
+                io.printErrLn("warning: --working-dir is accepted but not implemented; paths resolve against the current directory")
+            } elsif str.equals(a, "--debug") {
+                verbose = true
+                debugSymbols = true
+            } elsif str.equals(a, "--debug-symbols") {
+                debugSymbols = true
+            } elsif str.startsWith(a, "--debug-prefix-map=") {
+                // clang's -ffile-prefix-map: rewrite a directory prefix in the
+                // DWARF file names and in the positions of run-time trap
+                // messages, so where the sources (or the compiler) sit does not
+                // leak into the object. OLD=NEW, split at the first '='.
+                string dpmPair = this.eqValue(a)
+                if str.indexOf(dpmPair, "=") <= 0 {
+                    io.printErrLn(str.concat("error: --debug-prefix-map expects OLD=NEW, got: ", dpmPair))
+                    return 1
+                }
+                string dpmNew = str.concat(debugPrefixMap, str.concat(dpmPair, ";"))
+                debugPrefixMap = dpmNew
+            } elsif str.equals(a, "--trace-calls") {
+                traceCalls = true
+            } elsif str.equals(a, "--tls") {
+                // Link the real TLS backend (fly_tls_lib + -lssl -lcrypto) instead
+                // of the no-op stub. Opt-in on purpose: `-lssl` needs the
+                // development symlink, so linking it unconditionally would break
+                // every program on a machine carrying only the runtime package.
+                // fly.net.tls.tlsAvailable() reports which one was linked.
+                enableTls = true
+            } elsif str.equals(a, "--header") {
+                createHeader = true
+            } elsif str.equals(a, "--lib") || str.equals(a, "--lib-static") {
+                // SHAPE only — it no longer touches the format axis.
+                createLibrary = true
+                createHeader = true
+            } elsif str.equals(a, "--print-stats") {
+                showStats = true
+            } elsif str.equals(a, "--ftime-report") {
+                showTimers = true
+            } elsif str.startsWith(a, "-O") {
+                // -O<n> (attached) or "-O <n>" (separate).
+                // Only 0..3: anything else is an error (it used to be clamped
+                // to 3, or read as 0, or to overflow the parser).
+                string lvl = str.substring(a, 2, str.len(a))
+                if str.isEmpty(lvl) {
+                    i = i + 1
+                    if i >= n {
+                        return this.missingValue(a)
+                    }
+                    lvl = this.argAt(args, i)
+                }
+                optLevel = this.optLevelOf(lvl)
+                if optLevel < 0 {
+                    return this.invalidValue("-O", lvl, "0, 1, 2 or 3")
+                }
+            } elsif str.equals(a, "--runtime-lib-dir") {
+                i = i + 1
+                if i < n {
+                    runtimeLibDir = this.argAt(args, i)
+                } else {
+                    return this.missingValue(a)
+                }
+            } elsif str.equals(a, "--mingw-sysroot") {
+                i = i + 1
+                if i < n {
+                    mingwSysrootDir = this.argAt(args, i)
+                } else {
+                    return this.missingValue(a)
+                }
+            } elsif str.equals(a, "--llvm-lib-dir") {
+                i = i + 1
+                if i < n {
+                    llvmLibDir = this.argAt(args, i)
+                } else {
+                    return this.missingValue(a)
+                }
+            } elsif str.equals(a, "-L") {
+                i = i + 1
+                if i < n && path.isDir(this.argAt(args, i)) == false {
+                    return this.noSuchDir(a, this.argAt(args, i))
+                }
+                if i < n {
+                    // -L may be given MORE THAN ONCE: every directory resolves
+                    // imports and has its archives linked (fly-lang/fly#287 — the
+                    // value used to be one string, so the last -L won). Distinct
+                    // temp: same self-alias gotcha as --src-dir above.
+                    ldNew = segAppend(toolchainLibDirs, this.argAt(args, i))
+                    toolchainLibDirs = ldNew
+                } else {
+                    return this.missingValue(a)
+                }
+            } elsif str.equals(a, "--link-lib") {
+                i = i + 1
+                if i < n {
+                    // distinct temp — same self-alias gotcha as --src-dir above
+                    llNew = str.concat(linkLibs, str.concat(str.concat("-l", this.argAt(args, i)), ";"))
+                    linkLibs = llNew
+                } else {
+                    return this.missingValue(a)
+                }
+            } elsif str.startsWith(a, "--link-lib=") {
+                // `=`-form emitted by the Builder — same handling as the two-arg
+                // spelling above (distinct temp: self-alias gotcha).
+                if str.isEmpty(this.eqValue(a)) {
+                    return this.missingValue("--link-lib")
+                }
+                llNew = str.concat(linkLibs, str.concat(str.concat("-l", this.eqValue(a)), ";"))
+                linkLibs = llNew
+            } elsif str.equals(a, "--rpath") {
+                i = i + 1
+                if i < n {
+                    string rpNew = str.concat(rpaths, str.concat(this.argAt(args, i), ";"))
+                    rpaths = rpNew
+                } else {
+                    return this.missingValue(a)
+                }
+            } elsif str.startsWith(a, "--rpath=") {
+                if str.isEmpty(this.eqValue(a)) {
+                    return this.missingValue("--rpath")
+                }
+                string rpEq = str.concat(rpaths, str.concat(this.eqValue(a), ";"))
+                rpaths = rpEq
+            } elsif str.equals(a, "--lib-dyn") || str.equals(a, "--lib-dynamic") {
+                // `--shared` was an old spelling and is GONE: it now falls
+                // through to the unknown-option branch rather than quietly building
+                // a dynamic library.
+                isShared = true
+                createHeader = true
+            } elsif str.equals(a, "-static") || str.equals(a, "--static") {
+                // normalizeArg turns `-static` into `--static`; both spellings stay valid
+                isStatic = true
+            } elsif str.equals(a, "-pie") || str.equals(a, "--pie") {
+                isPie = true
+            } elsif str.equals(a, "--keep-object") {
+                this.keepObject = true
+            } elsif str.equals(a, "--no-output") {
+                noOutput = true
+            } elsif str.equals(a, "--test") {
+                testMode = true
+            } elsif str.startsWith(a, "--test=") {
+                testMode = true
+                testFilter = this.eqValue(a)
+                if str.isEmpty(testFilter) {
+                    return this.missingValue("--test=")
+                }
+            } elsif str.equals(a, "--suite") {
+                testMode = true
+                suiteRun = true
+            } elsif str.startsWith(a, "--suite=") {
+                testMode = true
+                suiteRun = true
+                suiteName = this.eqValue(a)
+                if str.isEmpty(suiteName) {
+                    return this.missingValue("--suite=")
+                }
+            } elsif str.equals(a, "-v") || str.equals(a, "--verbose") {
+                verbose = true
+            } elsif str.equals(a, "-w") || str.equals(a, "--no-warning") {
+                // every warning: the compiler's and the driver's own "this option
+                // has no effect" notes below
+                noWarn = true
+            } elsif str.equals(a, "--warnings-as-errors") {
+                warnErrors = true
+            } elsif str.startsWith(a, "--no-warn=") {
+                string offName = this.eqValue(a)
+                if isWarningName(offName) == false {
+                    io.printErrLn(str.concat("error: --no-warn: unknown warning: ", offName))
+                    return 1
+                }
+                offWarnings = str.concat(offWarnings, str.concat(offName, ";"))
+            } elsif str.equals(a, "--help") || str.equals(a, "-help") {
+                if n != 2 {
+                    return this.aloneError(a)
+                }
+                this.printUsage()
+                return 0
+            } elsif str.equals(a, "--version") || str.equals(a, "-version") {
+                if n != 2 {
+                    return this.aloneError(a)
+                }
+                this.printVersion()
+                return 0
+            } elsif str.startsWith(a, "-") {
+                // An unknown option is a hard ERROR, not a warning — a typo
+                // must not be silently ignored.
+                io.printErrLn(str.concat("error: unknown option: ", a))
+                io.printErrLn("Use 'fly --help' for a complete list of options.")
+                return 1
+            } else {
+                // `fly version` is an alias of `fly --version` (same output).
+                if str.equals(a, "version") {
+                    if n != 2 {
+                        return this.aloneError(a)
+                    }
+                    this.printVersion()
+                    return 0
+                }
+                // Package mode: if the first positional is a subcommand, hand the
+                // FULL argv to runPackage and stop compile parsing.
+                bool firstIsPkg = str.equals(a, "init")
+                if str.equals(a, "build") {
+                    firstIsPkg = true
+                }
+                if str.equals(a, "run") {
+                    firstIsPkg = true
+                }
+                if str.equals(a, "test") {
+                    firstIsPkg = true
+                }
+                if str.equals(a, "clean") {
+                    firstIsPkg = true
+                }
+                if str.equals(a, "lock") {
+                    firstIsPkg = true
+                }
+                if str.equals(a, "add") {
+                    firstIsPkg = true
+                }
+                if str.equals(a, "remove") {
+                    firstIsPkg = true
+                }
+                if str.equals(a, "why") {
+                    firstIsPkg = true
+                }
+                if str.equals(a, "fmt") {
+                    firstIsPkg = true
+                }
+                if firstIsPkg {
+                    // A subcommand is the first argument: an option before it
+                    // (`fly -v build`) used to be taken as the command.
+                    if i != 1 {
+                        io.printErrLn(str.concat(str.concat(str.concat(str.concat("error: '", a),
+                                "' is a subcommand: it comes first (fly "), a), " [options])"))
+                        return 1
+                    }
+                    return this.runPackage(args)
+                }
+                // No positional inputs exist: fly compiles a source DIRECTORY
+                // (--src-dir, default: current directory), never named files.
+                io.printErrLn(str.concat(str.concat("error: unexpected argument '", a), "': fly compiles a source directory, use --src-dir <dir> (default: current directory)"))
+                return 1
+            }
+            i = i + 1
+        }
+
+        // ── Axis conflicts: diagnosed, never resolved by precedence ───────────
+        // The rules live in axisError()/linkStepFor() so DriverCliSuite can test
+        // them directly, as functions of the parsed flags, without an argv.
+        bool hasOutPath = str.isEmpty(outPath) == false
+        int axisErr = this.axisError(createLibrary, isShared, emitFormat, compileOnly, noOutput, hasOutPath)
+        if axisErr != 0 {
+            io.printErrLn(this.axisErrorText(axisErr))
+            return 1
+        }
+        bool hasEntry = str.isEmpty(entryFile) == false
+        int entryErr = this.entryError(hasEntry, createLibrary, isShared, testMode)
+        if entryErr != 0 {
+            io.printErrLn(this.axisErrorText(entryErr))
+            return 1
+        }
+        bool linkStep = this.linkStepFor(compileOnly, noOutput, emitFormat)
+        int suiteErr = this.suiteError(suiteRun, linkStep, createLibrary || isShared)
+        if suiteErr != 0 {
+            io.printErrLn(this.axisErrorText(suiteErr))
+            return 1
+        }
+
+        // ── Input discovery (directory mode) ──────────────────────────────────
+        // The inputs are discovered from the source root (--src-dir, default cwd):
+        //   --lib/--lib-dyn        → every source (the directory IS the library)
+        //   test mode + link       → the files declaring suites (--suite=Name
+        //                            selects one; none declared → fall back to main)
+        //   otherwise              → the single file declaring main() (its import
+        //                            closure pulls the rest); >1 mains = error;
+        //                            0 mains on a NON-linking build = whole dir.
+        // discoverInputs applies these rules.
+        // --entry short-circuits all of it: the caller names the entry file, so
+        // discovery never runs and the "multiple main() functions" error cannot
+        // fire. That is what allows a SECOND executable to be built from a tree
+        // that already contains one main() — the import closure of the named
+        // file still pulls everything it needs from the --src-dir roots.
+        string discovered = ""
+        if str.isEmpty(entryFile) == false {
+            if fs.exists(entryFile) == false {
+                io.printErrLn(str.concat(str.concat("error: --entry file '", entryFile), "' does not exist"))
+                return 1
+            }
+            // stem, not basename: the fallback artifact name for
+            // tools/lsp/FlyLsp.fly must be "FlyLsp", not "FlyLsp.fly".
+            this.discStem = path.stem(path.basename(entryFile))
+            discovered = str.concat(";", str.concat(entryFile, ";"))
+        } else {
+            string discRoot = "."
+            if segCount(srcDirs) > 0 {
+                discRoot = segAt(srcDirs, 0)
+            }
+            discovered = this.discoverInputs(discRoot, createLibrary || isShared, testMode, linkStep, suiteName)
+        }
+        if str.isEmpty(discovered) {
+            return 1
+        }
+        srcInputs = discovered
+        input = segAt(discovered, 0)
+
+        // Auto-discover the stdlib/runtime dir relative to the running compiler
+        // binary (<install>/bin/fly → <install>/lib), for both the std sources
+        // (stdLibDir) and the archives (runtimeLibDir). Resolves the
+        // real executable path (not argv[0]) via fly.os.env.exePath(), so a
+        // bare-name PATH invocation still works. An explicit --runtime-lib-dir
+        // takes precedence for the archives.
+        if str.isEmpty(runtimeLibDir) || str.isEmpty(stdLibDir) {
+            string exe = env.exePath()
+            if str.isEmpty(exe) == false {
+                string binDir = path.dirname(exe)
+                string instDir = path.dirname(binDir)
+                string cand = path.join(instDir, "lib")
+                if path.isDir(cand) {
+                    if str.isEmpty(runtimeLibDir) {
+                        runtimeLibDir = cand
+                    }
+                    if str.isEmpty(stdLibDir) {
+                        stdLibDir = cand
+                    }
+                }
+            }
+        }
+
+        string src = fs.readStr(input)
+        // nothing read from a file that is not empty: it could not be read (an
+        // empty file is a module without declarations, like one of blank lines)
+        if str.isEmpty(src) && fs.size(input) != 0 {
+            io.printErrLn(str.concat("error: cannot read input file: ", input))
+            return 1
+        }
+
+        string basePath = outPath
+        // The artifact extension follows the FORMAT, except when the build links —
+        // an executable carries no extension here (the ToolChain adds .exe/.dll).
+        string artExt = this.emitExt(emitFormat)
+        if linkStep {
+            artExt = ""
+        }
+        if str.isEmpty(basePath) {
+            // Discovery may have chosen a better stem than the entry file's
+            // (the suite name, or the source-root directory for --lib).
+            if str.isEmpty(this.discStem) == false {
+                basePath = str.concat(this.discStem, artExt)
+            } else {
+                basePath = this.entryOut(input, artExt, outDir)
+            }
+        }
+        string finalPath = this.applyOutDir(outDir, basePath)
+
+        // Default target = the HOST (compile for where fly runs). Windows targets
+        // the gnu/UCRT env (the self-contained mingw toolchain fly ships), NOT the
+        // host's -msvc triple; every other host defaults to Linux. Cross-compile
+        // with an explicit --target.
+        // macOS: Apple Silicon or Intel per the host, with the minimum OS version
+        // in the triple (13.0, the same floor the release is built for) so every
+        // object agrees with the link's -platform_version.
+        string effTriple = targetTriple
+        if str.isEmpty(effTriple) {
+            string hostOs = env.osname()
+            if str.equals(hostOs, "windows") {
+                effTriple = "x86_64-w64-windows-gnu"
+            } elsif str.equals(hostOs, "macos") {
+                if str.equals(env.arch(), "x86_64") {
+                    effTriple = "x86_64-apple-macosx13.0.0"
+                } else {
+                    effTriple = "arm64-apple-macosx13.0.0"
+                }
+            } else {
+                effTriple = "x86_64-unknown-linux-gnu"
+            }
+        }
+        // --mcmodel: a name LLVM knows, and a model the target's backend builds
+        // (LLVM stops the process on one it does not support).
+        string cmErr = codeModelError(codeModel, effTriple)
+        if str.isEmpty(cmErr) == false {
+            io.printErrLn(str.concat("error: ", cmErr))
+            return 1
+        }
+
+        // Build the CompilerInstance: bundle the Frontend/CodeGen/Target options +
+        // the source buffer, then run the Frontend. Every parsed option is copied
+        // into the options object that owns it.
+        CodeGenOptions cgo = new CodeGenOptions()
+        cgo.setRuntimeLibDir(runtimeLibDir)
+        int nld = segCount(toolchainLibDirs)
+        int ldi = 0
+        while ldi < nld {
+            cgo.addToolchainLibDir(segAt(toolchainLibDirs, ldi))
+            ldi = ldi + 1
+        }
+        cgo.setMingwSysrootDir(mingwSysrootDir)
+        cgo.setLlvmLibDir(llvmLibDir)
+        cgo.setTestMode(testMode)
+        cgo.setSuiteName(suiteName)
+        cgo.setTestFilter(testFilter)
+        cgo.setStatic(isStatic)
+        cgo.setShared(isShared)
+        cgo.setPie(isPie)
+        cgo.setDebugSymbols(debugSymbols)
+        cgo.setDebugPrefixMap(debugPrefixMap)
+        cgo.setTraceCalls(traceCalls)
+        cgo.setEnableTls(enableTls)
+        cgo.setOptLevel(optLevel)
+        cgo.setJobs(jobs)
+        if str.isEmpty(codeModel) == false {
+            cgo.setCodeModel(codeModel)
+        }
+        // An option that is accepted but does nothing must SAY so: a flag that is
+        // silently ignored is indistinguishable from one that worked, which is
+        // exactly what "an unknown option is an error" exists to prevent. Each of
+        // these is a real gap in the self-host back end; -w silences the notes.
+        if noWarn == false {
+            if showTimers {
+                io.printErrLn("warning: --ftime-report has no effect yet: phase timers are not implemented (use --print-stats)")
+            }
+            if str.isEmpty(threadModel) == false {
+                io.printErrLn("warning: --mthread-model is validated but has no effect yet: the back end does not apply it")
+            }
+        }
+        // Thread model: default posix; an invalid value warns AND falls back to
+        // posix (it used to be applied anyway, with an unprefixed message). NOTE: the
+        // value is validated and stored on CodeGenOptions but the LLVM-C backend never
+        // reads it — --mthread-model is inert beyond this validation today.
+        string effThread = threadModel
+        if str.isEmpty(effThread) {
+            effThread = "posix"
+        }
+        if str.equals(effThread, "posix") == false && str.equals(effThread, "single") == false {
+            io.printErrLn(str.concat(str.concat("warning: invalid thread model '", effThread),
+                    "', falling back to posix"))
+            effThread = "posix"
+        }
+        cgo.setThreadModel(effThread)
+        if isShared {
+            cgo.setRelocationModel("pic")
+        }
+        int nl = segCount(linkLibs)
+        int li = 0
+        while li < nl {
+            cgo.addLinkerOption(segAt(linkLibs, li))
+            li = li + 1
+        }
+        int nr = segCount(rpaths)
+        int ri = 0
+        while ri < nr {
+            cgo.addRpath(segAt(rpaths, ri))
+            ri = ri + 1
+        }
+
+        TargetOptions topts = new TargetOptions(effTriple)
+        if str.isEmpty(targetCpu) == false {
+            topts.setCPU(targetCpu)
+        }
+        if str.isEmpty(codeModel) == false {
+            topts.setCodeModel(codeModel)
+        }
+
+        FrontendOptions fo = new FrontendOptions(finalPath)
+        fo.setVerbose(verbose)
+        fo.setTestMode(testMode)
+        // --entry in test mode: one suite file, built on its own
+        fo.setSuiteEntry(testMode && hasEntry)
+        // --entry outside test mode: the named file holds the program's only main()
+        fo.setProgramEntry(hasEntry && testMode == false)
+        fo.setCreateShared(isShared)
+        fo.setCreateLibrary(createLibrary)
+        fo.setCreateHeader(createHeader)
+        fo.setShowStats(showStats)
+        fo.setShowTimers(showTimers)
+        fo.setStatsFile(statsFile)
+        fo.setLogFile(logFile)
+        fo.setLogFormat(logFormat)
+        fo.setNoWarnings(noWarn)
+        fo.setWarningsAsErrors(warnErrors)
+        fo.setDisabledWarnings(offWarnings)
+        // Create --out-dir when it is missing: otherwise aiming --out-dir at a
+        // directory that does not exist yet fails late and opaquely with "object
+        // emission failed" — the WRITE being the problem, not the compile.
+        // dirCreateAll is a no-op when the directory already exists.
+        if str.isEmpty(outDir) == false {
+            fs.dirCreateAll(outDir, 493)
+        }
+        fo.setOutDir(outDir)
+        // BackendAction 3 is the LINK spelling: the Frontend emits a temp object to
+        // the path execute() is given and the driver links it. Otherwise the format
+        // axis selects the artifact written straight to the output file.
+        if linkStep {
+            fo.setBackendAction(3)
+        } else {
+            fo.setBackendAction(emitFormat)
+        }
+        // Register every .fly source input; the Frontend parses each into its own module
+        // and merges them (multi-file --lib) — the single-file path uses inputAt(0).
+        int ni = segCount(srcInputs)
+        int nii = 0
+        while nii < ni {
+            fo.addInputFile(segAt(srcInputs, nii))
+            nii = nii + 1
+        }
+        ldi = 0
+        while ldi < nld {
+            fo.addLibDir(segAt(toolchainLibDirs, ldi))
+            ldi = ldi + 1
+        }
+        if str.isEmpty(stdLibDir) == false {
+            fo.setStdLibDir(stdLibDir)
+        }
+        int sd = segCount(srcDirs)
+        int sdi = 0
+        while sdi < sd {
+            fo.addSrcDir(segAt(srcDirs, sdi))
+            sdi = sdi + 1
+        }
+        // No --src-dir: the current directory, said outright. A Frontend with no
+        // source directory at all compiles a buffer that belongs to no tree, and
+        // does not look for the other files of the default namespace
+        // (fly-lang/fly#278).
+        if sd == 0 {
+            fo.addSrcDir(".")
+        }
+
+        CompilerInstance ci = new CompilerInstance(null, fo, cgo, topts)
+        ci.createFileManager()
+        // The SourceManager name is what every diagnostic reports as its file, so
+        // it must be the SOURCE PATH, not the module stem: stripping `.fly` here
+        // made errors point at a file that does not exist (`…/broken` instead of
+        // `…/broken.fly`), which no editor could resolve. The multi-input path
+        // already parses each module under its full path (Frontend.executeImpl).
+        ci.createSourceManager(input, src)
+        Frontend fe = new Frontend(ci)
+
+        // Library mode (--lib): compile every input into ONE merged object (written to
+        // the -o path) AND emit a `.fly.h` per public module. The archive itself
+        // (fly_*.a) is built by the ci script's `ar` over that object — the compiler
+        // produces object + headers, and archives nothing itself.
+        // Frontend.execute merges fo.inputFiles and, when
+        // fo.getCreateHeader() is set, generates the headers after resolution.
+        if createLibrary {
+            fo.setBackendAction(1)                      // a library is built from an object, not linked
+            int result = fe.execute("", false)
+            delete fe
+            delete ci
+            delete fo
+            delete topts
+            delete cgo
+            return result
+        }
+        // Header-only mode (--header, without --lib/--lib-dyn): the `.fly.h` headers
+        // are the sole artifact — no object. HeaderGen runs before codegen in
+        // Frontend.execute, so `noOutput = true` lets the headers be written while the
+        // object emission is skipped. --lib-dyn also sets createHeader but must NOT
+        // stop here: it falls through to the link step below, which emits the object
+        // and links the dynamic library (its headers come from the same
+        // fo.getCreateHeader() inside execute). This branch used to swallow --lib-dyn
+        // and return after the headers, so no .so/.dll was ever produced.
+        if createHeader && (isShared == false) {
+            int result = fe.execute("", true)
+            delete fe
+            delete ci
+            delete fo
+            delete topts
+            delete cgo
+            return result
+        }
+
+        // Link mode (default): the Frontend emits a temp object, then the ToolChain
+        // links it into an executable (or a .so/.dll for --lib-dyn): see
+        // linkExecutable (ToolChain.BuildOutput).
+        if linkStep {
+            // External package archives to link: every .a/.lib at the top level of
+            // each -L dir, in the order the dirs were given (positional archive
+            // inputs are gone with the directory CLI).
+            libInputs = this.scanLibDirsArchives(toolchainLibDirs)
+            string tempObj = str.concat(finalPath, ".o")
+            int rc = fe.execute(tempObj, false)
+            if rc != 0 {
+                // don't leave a partially-written temp object behind on failure
+                if fs.exists(tempObj) {
+                    fs.del(tempObj)
+                }
+                delete fe
+                delete ci
+                delete fo
+                delete topts
+                delete cgo
+                return rc
+            }
+            int lrc = this.linkExecutable(ci, fe.getOutputFile(), libInputs)
+            // --suite: after a clean link, RUN the suite binary and adopt its exit
+            // code as fly's own. This is
+            // what lets a test script be just `fly Suite.fly --suite`.
+            if suiteRun {
+                if lrc == 0 {
+                    delete fe
+                    delete ci
+                    delete fo
+                    delete topts
+                    delete cgo
+                    return this.runSuiteBinary(finalPath)
+                }
+            }
+            delete fe
+            delete ci
+            delete fo
+            delete topts
+            delete cgo
+            return lrc
+        }
+
+        // Emit-only modes (.ll / .o / .s, or --no-output).
+        int result = fe.execute("", noOutput)
+        delete fe
+        delete ci
+        delete fo
+        delete topts
+        delete cgo
+        return result
+    }
+
+    // ── Input discovery (directory mode) ──────────────────────────────────────
+    // discoverInputs — choose the inputs under `root`: see the call site in
+    // run() for the selection rules. Returns the ";"-list of inputs, or "" after
+    // reporting an error. Sets this.discStem when discovery knows a better output
+    // stem than the entry file's (suite name / source-root name).
+    public string discoverInputs(const string root, const bool wantLib, const bool wantTest, const bool wantLink,
+            const string suiteSel) {
+        this.discStem = ""
+        string sorted = this.collectFlySources(root)
+        if this.discFailed {
+            return ""
+        }
+        if segCount(sorted) <= 0 {
+            io.printErrLn(str.concat(str.concat("error: no .fly source files found in source directory '", root), "'"))
+            return ""
+        }
+
+        // Library build: the whole directory IS the library.
+        if wantLib {
+            this.discStem = this.rootStem(root)
+            return sorted
+        }
+
+        // Scan the top-level declarations of every source.
+        string mains = ";"          // files declaring a top-level main()
+        string suiteFiles = ";"     // files declaring at least one suite
+        string chosen = ";"         // files declaring the suite named `suiteSel`
+        string allSuites = ";"      // every declared suite name
+        int n = segCount(sorted)
+        int i = 0
+        while i < n {
+            string f = segAt(sorted, i)
+            string fsrc = fs.readStr(f)
+            if str.isEmpty(fsrc) == false {
+                string decls = scanTopLevelDecls(fsrc)
+                if str.equals(segAt(decls, 0), "1") {
+                    mains = segAppend(mains, f)
+                }
+                int ds = segCount(decls)
+                if ds > 1 {
+                    suiteFiles = segAppend(suiteFiles, f)
+                    bool fileChosen = false
+                    int k = 1
+                    while k < ds {
+                        string sn = segAt(decls, k)
+                        allSuites = segAppend(allSuites, sn)
+                        if str.isEmpty(suiteSel) == false {
+                            // namespace-aware selection (bare name, ns.Name,
+                            // or namespace prefix — declSuiteSelMatches)
+                            if declSuiteSelMatches(sn, suiteSel) {
+                                if fileChosen == false {
+                                    chosen = segAppend(chosen, f)
+                                    fileChosen = true
+                                }
+                            }
+                        }
+                        k = k + 1
+                    }
+                }
+            }
+            i = i + 1
+        }
+
+        // Test mode on a linking build: the suites are the entry points.
+        if wantTest && wantLink {
+            if str.isEmpty(suiteSel) == false {
+                if segCount(chosen) <= 0 {
+                    io.printErrLn(str.concat(str.concat(str.concat("error: no suite or namespace matches '", suiteSel),
+                            "' in source directory '"), str.concat(root, "'")))
+                    return ""
+                }
+                this.discStem = suiteSel
+                return chosen
+            }
+            if segCount(suiteFiles) > 0 {
+                if segCount(allSuites) == 1 {
+                    this.discStem = segAt(allSuites, 0)
+                } else {
+                    this.discStem = this.rootStem(root)
+                }
+                return suiteFiles
+            }
+            // No suite anywhere: fall through to main() (main + --test test exe).
+        }
+
+        // One top-level main() selects the entry (its import closure pulls the
+        // rest) — for the non-linking stages too, so `-c --src-dir <proj>`
+        // compiles the PROGRAM, not every stray test source in the tree.
+        int mc = segCount(mains)
+        if mc > 1 {
+            string list = this.segJoin(mains)
+            io.printErrLn(str.concat(str.concat(str.concat("error: multiple main() functions found in source directory '", root), "': "), list))
+            return ""
+        }
+        if mc == 1 {
+            return mains
+        }
+        // No main: a non-linking build compiles the whole directory; a linking
+        // build has nothing to link.
+        if wantLink == false {
+            this.discStem = this.rootStem(root)
+            return sorted
+        }
+        io.printErrLn(str.concat(str.concat("error: no main() function found in source directory '", root), "'"))
+        return ""
+    }
+
+    // collectFlySources — walk `root` and return every `*.fly` under it (never
+    // `*.fly.h`) as a ";"-list, in the filesystem's per-directory order (breadth
+    // first). ITERATIVE on purpose, with a ";"-list worklist of pending dirs and
+    // only segAppend/segAt string ops:
+    //   - a string-returning RECURSION hands back the caller's own buffer when a
+    //     subtree adds nothing, and `acc = f(acc)` then self-aliases (the
+    //     documented `x = concat(x, …)` gotcha, generalized);
+    //   - a List<string> accumulator drops entries past its growth boundary
+    //     (fly.data.List stores long — see the StrList.fly note).
+    // The per-entry work lives in scanOneDirAt, called with a SCALAR index only:
+    // every string argument at a call site inside this loop would cost a dynamic
+    // call-site alloca under the pinned seed's codegen, and a repo-sized walk
+    // (.fly/bootstrap/ has tens of thousands of entries) overflows the stack. The helper's
+    // frame — which does carry those temps, bounded per directory — dies at
+    // every return.
+    public string collectFlySources(const string root) {
+        this.discFailed = false
+        this.discFiles = ";"
+        this.discPending = segAppend(";", root)
+        int qi = 0
+        while qi < segCount(this.discPending) {
+            this.scanOneDirAt(qi)
+            qi = qi + 1
+        }
+        return this.discFiles
+    }
+
+    // scanOneDirAt — scan the qi-th pending directory: enqueue its subdirectories
+    // on discPending, append its *.fly files to discFiles. Same DirEntry-stride
+    // read pattern as Frontend.scanSrcDir.
+    public void scanOneDirAt(const int qi) {
+        string dir = segAt(this.discPending, qi)
+        if path.isDir(dir) == false {
+            return
+        }
+        fly.os.fs.DirEntries de = fs.dirRead(dir)
+        pointer items = de.items
+        if items == 0 {
+            io.printErrLn(str.concat(str.concat("error: cannot read directory '", dir), "'"))
+            this.discFailed = true
+            return
+        }
+        long lenL = (long)de.len
+        int n = 0
+        fly.llvm.longToInt(lenL, n)
+        int i = 0
+        while i < n {
+            int off = i * 56
+            pointer namePtr = mem.readPtr(items, off)
+            int nameLen = mem.readInt(items, off + 8)
+            string entry = str.fromBytes(namePtr, nameLen)
+            string full = path.join(dir, entry)
+            // mode 0: the listing names the entry and its lstat failed (a path
+            // past the system's limits, a permission). Not under a name the
+            // walk never enters.
+            if mem.readInt(items, off + 40) == 0 {
+                if discoverySkipsDir(entry) == false {
+                    io.printErrLn(str.concat(str.concat("error: cannot read '", full), "'"))
+                    this.discFailed = true
+                }
+            } elsif path.isDir(full) {
+                // B009: hidden dirs (.git, .fly, .claude, …) and .fly/bootstrap/ are
+                // never project sources — a stray .fly inside them used to
+                // break root discovery with "multiple main()".
+                if discoverySkipsDir(entry) == false {
+                    this.discPending = segAppend(this.discPending, full)
+                }
+            } elsif str.endsWith(entry, ".fly") {
+                this.discFiles = segAppend(this.discFiles, full)
+            }
+            i = i + 1
+        }
+    }
+
+    // isFlyInternalArchive — an archive ToolChain adds ITSELF and that must not be
+    // picked up by the -L scan below.
+    //
+    // fly_std_lib and fly_runtime_lib were being added TWICE (harmlessly, since a
+    // duplicate archive just re-resolves nothing). The TLS pair is not harmless:
+    // fly_tls_lib is supposed to be linked ONLY under --tls, and auto-collecting it
+    // made the flag meaningless — a plain `hello world` then pulled the OpenSSL
+    // backend in and failed to link on any machine without the libssl development
+    // symlink, which is exactly the regression the --tls gate exists to prevent.
+    public bool isFlyInternalArchive(const string entry) {
+        if str.startsWith(entry, "fly_std_lib.") {
+            return true
+        }
+        if str.startsWith(entry, "fly_runtime_lib.") {
+            return true
+        }
+        if str.startsWith(entry, "fly_tls_lib.") {
+            return true
+        }
+        if str.startsWith(entry, "fly_tls_stub.") {
+            return true
+        }
+        return false
+    }
+
+    // scanLibDirArchives — every .a/.lib at the TOP level of the -L dir, as link
+    // inputs (";"-list), EXCEPT the fly-internal ones (see isFlyInternalArchive).
+    // A -L dir is a fly package dir by contract; with no positional inputs this is
+    // how a package's archive reaches the linker.
+    public string scanLibDirArchives(const string dir) {
+        string acc = ";"
+        if str.isEmpty(dir) {
+            return acc
+        }
+        if path.isDir(dir) == false {
+            return acc
+        }
+        fly.os.fs.DirEntries de = fs.dirRead(dir)
+        pointer items = de.items
+        if items == 0 {
+            return acc
+        }
+        long lenL = (long)de.len
+        int n = 0
+        fly.llvm.longToInt(lenL, n)
+        int i = 0
+        while i < n {
+            int off = i * 56
+            pointer namePtr = mem.readPtr(items, off)
+            int nameLen = mem.readInt(items, off + 8)
+            string entry = str.fromBytes(namePtr, nameLen)
+            bool isArchive = str.endsWith(entry, ".a") || str.endsWith(entry, ".lib")
+            if isArchive && this.isFlyInternalArchive(entry) == false {
+                string full = path.join(dir, entry)
+                string a2 = segAppend(acc, full)
+                acc = a2
+            }
+            i = i + 1
+        }
+        return acc
+    }
+
+    // scanLibDirsArchives — scanLibDirArchives over every -L dir (";"-list), the
+    // dirs in the order given. Two -L naming one directory link it once.
+    public string scanLibDirsArchives(const string dirs) {
+        string acc = ";"
+        int n = segCount(dirs)
+        int i = 0
+        while i < n {
+            string one = this.scanLibDirArchives(segAt(dirs, i))
+            int m = segCount(one)
+            int k = 0
+            while k < m {
+                string f = segAt(one, k)
+                if str.contains(acc, str.concat(";", str.concat(f, ";"))) == false {
+                    string a2 = segAppend(acc, f)
+                    acc = a2
+                }
+                k = k + 1
+            }
+            i = i + 1
+        }
+        return acc
+    }
+
+    // isToolchainDynLib — a dynamic library the toolchain ships in its own lib
+    // dir (LLVM, lldb). That directory is a -L dir of every build of the tree,
+    // and a program asks for LLVM by name (`-lLLVM-20`), never by being handed
+    // whatever lies there. Also the shared runtime the ToolChain links next to
+    // a build and links itself (fly-lang/fly#290).
+    public bool isToolchainDynLib(const string entry) {
+        if str.startsWith(entry, "libLLVM") || str.startsWith(entry, "liblldb") {
+            return true
+        }
+        // the shared runtime (fly-lang/fly#290): linked by the ToolChain itself
+        if str.startsWith(entry, "fly_runtime.") || str.startsWith(entry, "libfly_runtime.") {
+            return true
+        }
+        return str.startsWith(entry, "LLVM-C.")
+    }
+
+    // scanLibDirDynLibs — every dynamic library (`ext`: .dll, .so or .dylib) at
+    // the top level of the -L dir, as link inputs (";"-list). Left out: the
+    // toolchain's own, the file being written (`self`, a path key — a library
+    // built into the directory it reads does not link its previous build), and
+    // a library the directory also holds as an archive of the same name: the
+    // archive is linked (it is in `archives`) and the program stays in one piece.
+    public string scanLibDirDynLibs(const string dir, const string ext, const string archives, const string self) {
+        string acc = ";"
+        if str.isEmpty(dir) || path.isDir(dir) == false {
+            return acc
+        }
+        fly.os.fs.DirEntries de = fs.dirRead(dir)
+        pointer items = de.items
+        if items == 0 {
+            return acc
+        }
+        long lenL = (long)de.len
+        int n = 0
+        fly.llvm.longToInt(lenL, n)
+        int i = 0
+        while i < n {
+            int off = i * 56
+            pointer namePtr = mem.readPtr(items, off)
+            int nameLen = mem.readInt(items, off + 8)
+            string entry = str.fromBytes(namePtr, nameLen)
+            if str.endsWith(entry, ext) && this.isToolchainDynLib(entry) == false {
+                string full = path.join(dir, entry)
+                string bare = str.substring(full, 0, str.len(full) - str.len(ext))
+                bool asArchive = str.contains(archives, str.concat(";", str.concat(bare, ".a;")))
+                if str.contains(archives, str.concat(";", str.concat(bare, ".lib;"))) {
+                    asArchive = true
+                }
+                bool isSelf = str.isEmpty(self) == false && str.equals(FileTags.pathKey(full), self)
+                if asArchive == false && isSelf == false {
+                    string a2 = segAppend(acc, full)
+                    acc = a2
+                }
+            }
+            i = i + 1
+        }
+        return acc
+    }
+
+    // scanLibDirsDynLibs — scanLibDirDynLibs over every -L dir (";"-list), the
+    // dirs in the order given. Two -L naming one directory link it once.
+    public string scanLibDirsDynLibs(const string dirs, const string ext, const string archives, const string self) {
+        string acc = ";"
+        int n = segCount(dirs)
+        int i = 0
+        while i < n {
+            string one = this.scanLibDirDynLibs(segAt(dirs, i), ext, archives, self)
+            int m = segCount(one)
+            int k = 0
+            while k < m {
+                string f = segAt(one, k)
+                if str.contains(acc, str.concat(";", str.concat(f, ";"))) == false {
+                    string a2 = segAppend(acc, f)
+                    acc = a2
+                }
+                k = k + 1
+            }
+            i = i + 1
+        }
+        return acc
+    }
+
+    // rootStem — the source-root directory name for auto-named outputs. The
+    // directory is named as the one it IS, not as it was written: `.`, `./` and
+    // `../proj` give the name `proj` gives (fly-lang/fly#281 — `.` used to give
+    // "", and the output then took the path of the first input). "" only for a
+    // filesystem root, which falls back to entry-file naming.
+    public string rootStem(const string root) {
+        return path.basename(FileTags.pathKey(root))
+    }
+
+    // entryOut — the default output named after the entry file. With no
+    // --out-dir it is written next to the file (`src/main.fly` → `src/main`);
+    // under --out-dir it is the file's stem alone (`<out-dir>/main`): the
+    // source's directories do not exist below the output directory, and a build
+    // writes one output there (fly-lang/fly#281).
+    public string entryOut(const string input, const string ext, const string outDir) {
+        string named = this.defaultOut(input, ext)
+        if str.isEmpty(outDir) {
+            return named
+        }
+        return path.basename(named)
+    }
+
+    // segJoin — ";a;b;" → "a, b" (for error messages).
+    public string segJoin(const string xs) {
+        string res = ""
+        int n = segCount(xs)
+        int i = 0
+        while i < n {
+            if i > 0 {
+                string r2 = str.concat(res, ", ")
+                res = r2
+            }
+            string r3 = str.concat(res, segAt(xs, i))
+            res = r3
+            i = i + 1
+        }
+        return res
+    }
+
+    // runSuiteBinary — launch the just-linked suite executable and return its exit
+    // code. `base` is the -o path without the platform extension (link mode leaves
+    // it bare); Windows names the artifact `<base>.exe`, others `<base>`. The name
+    // comes from ToolChain.windowsArtifactPath — the SAME call the link step used —
+    // so the two can never disagree about the extension. (They did: the linker's old
+    // "already has an extension?" test misread the dots in a namespace-qualified
+    // suite stem like `smoke.mathsuite.MathSuite` and emitted the file bare.)
+    public int runSuiteBinary(const string base) {
+        string exe = base
+        if str.equals(env.osname(), "windows") {
+            exe = windowsArtifactPath(base, false)
+        }
+        if fs.exists(exe) == false {
+            io.printErrLn(str.concat("error: cannot run suite binary: ", exe))
+            return 1
+        }
+        // A bare name (no directory component) must be anchored to the cwd:
+        // CreateProcess skips the cwd for separator-less names when the
+        // NoDefaultCurrentDirectoryInExePath hardening is set, and would
+        // otherwise resolve via fly's own bin dir and $PATH first (hijack).
+        bool hasSep = false
+        int n = str.len(exe)
+        int i = 0
+        while i < n {
+            byte b = str.byteAt(exe, i)
+            if b == 47 || b == 92 { // '/' or '\'
+                hasSep = true
+            }
+            i = i + 1
+        }
+        if hasSep == false {
+            exe = str.concat("./", exe)
+        }
+        return proc.run(exe)
+    }
+
+    // linkExecutable — construct a ToolChain from the CompilerInstance and link
+    // `objFile` into the FrontendOptions output (ToolChain.BuildOutput).
+    // Cleans up the intermediate object.
+    public int linkExecutable(const CompilerInstance ci, const string objFile, const string libInputs) {
+        TargetOptions topts = ci.getTargetOptions()
+        Triple tr = tripleParse(topts.getTriple())
+        CodeGenOptions lcgo = ci.getCodeGenOptions()
+        // The dynamic libraries of the -L dirs (fly-lang/fly#289): a package dir
+        // may hold what --lib-dyn wrote instead of an archive. The ToolChain
+        // links them after the Fly archives.
+        string dynExt = dynLibExtFor(tr.isOSWindows(), tr.isOSDarwin())
+        string self = ""
+        if lcgo.getShared() {
+            FrontendOptions sfo = ci.getFrontendOptions()
+            self = FileTags.pathKey(dynLibArtifactPath(sfo.getOutputFile(), dynExt))
+        }
+        string dynLibs = this.scanLibDirsDynLibs(lcgo.getToolchainLibDirs(), dynExt, libInputs, self)
+        int dc = segCount(dynLibs)
+        int di = 0
+        while di < dc {
+            lcgo.addDynLib(segAt(dynLibs, di))
+            di = di + 1
+        }
+        ToolChain tc = new ToolChain(null, tr, lcgo)
+        // Link inputs = the emitted object, followed by any .a/.lib positionals the user
+        // passed (e.g. the compiler archive when building the driver). BuildOutput links
+        // every .a/.lib input it finds in this ";"-delimited list.
+        string inFiles = str.concat(";", str.concat(objFile, ";"))
+        int lc = segCount(libInputs)
+        int li = 0
+        while li < lc {
+            inFiles = segAppend(inFiles, segAt(libInputs, li))
+            li = li + 1
+        }
+        bool ok = tc.BuildOutput(inFiles, ci.getFrontendOptions())
+        if fs.exists(objFile) && this.keepObject == false {
+            fs.del(objFile)
+        }
+        delete tr
+        if ok {
+            delete tc
+            return 0
+        } else {
+            delete tc
+            return 1
+        }
+    }
+
+    // emitExt — output extension for an emit mode (0=.ll, 1=.o, 2=.s, 3=link/exe, 4=.bc).
+    public string emitExt(const int emitMode) {
+        if emitMode == 1 {
+            return ".o"
+        }
+        if emitMode == 2 {
+            return ".s"
+        }
+        if emitMode == 3 { // executable: no extension
+            return ""
+        }
+        if emitMode == 4 {
+            return ".bc"
+        }
+        return ".ll"
+    }
+
+    // normalizeArg — the `--` spelling of an option token: a single-dash LONG
+    // option (-debug, -emit-ll, -help, …) is accepted as its `--` spelling.
+    // Excluded: true shorts (len ≤ 2) and the attached-value shorts -o -O -j -L -I
+    // (-O2, -Lfoo must stay single-dash).
+    public string normalizeArg(const string a) {
+        int n = str.len(a)
+        if n <= 2 {
+            return a
+        }
+        byte b0 = str.byteAt(a, 0)
+        if b0 != 45 { // not an option token
+            return a
+        }
+        byte b1 = str.byteAt(a, 1)
+        int c1 = b1 & 255                       // byte→int sign-extends: mask
+        if c1 == 45 { // already --long
+            return a
+        }
+        if c1 == 111 { // o
+            return a
+        }
+        if c1 == 79 { // O
+            return a
+        }
+        if c1 == 106 { // j
+            return a
+        }
+        if c1 == 76 { // L
+            return a
+        }
+        if c1 == 73 { // I
+            return a
+        }
+        return str.concat("-", a)
+    }
+
+    // validLogFormat — --log-format accepts txt|json only.
+    public bool validLogFormat(const string f) {
+        return str.equals(f, "txt") || str.equals(f, "json")
+    }
+
+    // eqValue — the value after the '=' of an `--opt=value` token ("" when
+    // nothing follows the '='). Every `=`-form branch (--test=, --suite=,
+    // --target=, --link-lib=) uses it, so the option spellings can never drift
+    // from hand-counted substring offsets.
+    public string eqValue(const string a) {
+        int eq = str.indexOf(a, "=")
+        if eq < 0 {
+            return ""
+        }
+        return str.substring(a, eq + 1, str.len(a))
+    }
+
+    // missingValue — report a value-taking option used without its value.
+    public int missingValue(const string opt) {
+        io.printErrLn(str.concat(str.concat("error: option '", opt), "' requires a value"))
+        return 1
+    }
+
+    // parseUInt — parse a non-negative decimal string; non-digits, empty or a
+    // number past 9 digits (it would overflow an int) → dflt.
+    public int parseUInt(const string s, const int dflt) {
+        int len = str.len(s)
+        if len == 0 || len > 9 {
+            return dflt
+        }
+        int acc = 0
+        int i = 0
+        while i < len {
+            byte b = str.byteAt(s, i)
+            int c = b
+            if c < 48 || c > 57 {
+                return dflt
+            }
+            acc = acc * 10 + (c - 48)
+            i = i + 1
+        }
+        return acc
+    }
+
+    // optLevelOf — the level of `-O<lvl>`: 0..3, -1 for anything else.
+    public int optLevelOf(const string lvl) {
+        if str.len(lvl) != 1 {
+            return 0 - 1
+        }
+        int v = this.parseUInt(lvl, 0 - 1)
+        if v > 3 {
+            return 0 - 1
+        }
+        return v
+    }
+
+    // formatOf — the emitFormat of a format option (0=.ll 2=.s 4=.bc).
+    public int formatOf(const string opt) {
+        if str.equals(opt, "--emit-ll") {
+            return 0
+        }
+        if str.equals(opt, "--emit-bc") {
+            return 4
+        }
+        return 2
+    }
+
+    // invalidValue — report a value an option does not take; returns 1.
+    public int invalidValue(const string opt, const string value, const string expected) {
+        io.printErrLn(str.concat(str.concat(str.concat(str.concat(str.concat("error: invalid value '", value),
+                "' for "), opt), " (expected "), str.concat(expected, ")")))
+        return 1
+    }
+
+    // noSuchDir — report a directory option naming no directory; returns 1.
+    public int noSuchDir(const string opt, const string dir) {
+        io.printErrLn(str.concat(str.concat(str.concat(str.concat("error: ", opt), ": no directory '"), dir), "'"))
+        return 1
+    }
+
+    // aloneError — --help/--version (and `fly version`) take no other argument.
+    public int aloneError(const string opt) {
+        io.printErrLn(str.concat(str.concat("error: '", opt), "' takes no other argument"))
+        return 1
+    }
+
+    // ── The three-axis option rules ──────────────────────────────────────────────
+    // Kept as pure functions of the parsed flags: they are the single source of
+    // truth for run(), and DriverCliSuite exercises them without an argv.
+
+    // axisError — 0 when the combination is coherent, otherwise the conflict id:
+    //   1 --lib with --lib-dyn                 2 library with a non-object format
+    //   3 library with -c / --no-output        4 -o with --no-output
+    // Order matters: the most specific conflict is reported first.
+    public int axisError(const bool createLibrary, const bool isShared, const int emitFormat, const bool compileOnly,
+            const bool noOutput, const bool hasOutPath) {
+        bool wantsLibrary = createLibrary || isShared
+        if createLibrary && isShared {
+            return 1
+        }
+        if wantsLibrary && emitFormat != 1 {
+            return 2
+        }
+        if wantsLibrary && (compileOnly || noOutput) {
+            return 3
+        }
+        // -o names the single emitted artifact and is valid for every format; only
+        // --no-output, which emits nothing, has nothing to name.
+        if hasOutPath && noOutput {
+            return 4
+        }
+        return 0
+    }
+
+    // entryError — 0 when --entry's combination is coherent, otherwise:
+    //   5 --entry with --lib/--lib-dyn
+    // A library has no entry point at all: naming one file would be meaningless
+    // rather than merely redundant. In test mode --entry names ONE suite file,
+    // built on its own (what `fly test` runs for each suite, fly-lang/fly#286);
+    // it used to be refused (code 6). Kept separate from axisError() so that
+    // function's signature, which DriverCliSuite drives directly, stays untouched.
+    public int entryError(const bool hasEntry, const bool createLibrary, const bool isShared, const bool testMode) {
+        if hasEntry == false {
+            return 0
+        }
+        if createLibrary || isShared {
+            return 5
+        }
+        return 0
+    }
+
+    // suiteError — 0 unless --suite is given with a build that runs nothing:
+    //   7 --suite with --no-output, -c, --emit-*, --lib or --lib-dyn
+    // (6, --entry with --test, is no longer a conflict)
+    // --suite builds the suite AND runs it; such a build used to stop before
+    // the run and exit 0, so a failing suite looked green.
+    public int suiteError(const bool suiteRun, const bool linkStep, const bool wantsLibrary) {
+        if suiteRun && (linkStep == false || wantsLibrary) {
+            return 7
+        }
+        return 0
+    }
+
+    public string axisErrorText(const int code) {
+        if code == 1 {
+            return "error: cannot specify both --lib and --lib-dyn"
+        }
+        if code == 2 {
+            return "error: cannot specify --lib/--lib-dyn with --emit-ll/--emit-bc/--emit-as"
+        }
+        if code == 3 {
+            return "error: cannot specify --lib/--lib-dyn with -c or --no-output"
+        }
+        if code == 4 {
+            return "error: cannot specify -o with --no-output"
+        }
+        if code == 5 {
+            return "error: cannot specify --entry with --lib/--lib-dyn"
+        }
+        if code == 7 {
+            return str.concat("error: cannot specify --suite with --no-output, -c, --emit-ll/--emit-bc/--emit-as ",
+                    "or --lib/--lib-dyn (the suite would not run)")
+        }
+        return ""
+    }
+
+    // linkStepFor — whether the build links. Decided ONCE, not re-derived
+    // downstream from "the output file happens to be non-empty". Only object code
+    // can be linked, so any other format stops at the artifact, exactly as -c does.
+    public bool linkStepFor(const bool compileOnly, const bool noOutput, const int emitFormat) {
+        return compileOnly == false && noOutput == false && emitFormat == 1
+    }
+
+    // printUsage — the --help usage text.
+    public void printUsage() {
+        io.printErrLn("usage: fly [options]")
+        io.printErrLn("fly compiles a source DIRECTORY (--src-dir, default: current directory):")
+        io.printErrLn("  the entry is discovered there — the file declaring main(), the suites in")
+        io.printErrLn("  test mode (--suite[=Name]), or every source for --lib/--lib-dyn.")
+        io.printErrLn("options:")
+        io.printErrLn("  -o <file>       write output to <file>")
+        io.printErrLn("  --out-dir <dir> directory for generated outputs")
+        io.printErrLn("format (WHAT the backend produces; default: an object file):")
+        io.printErrLn("  --emit-ll       produce LLVM IR (.ll)")
+        io.printErrLn("  --emit-bc       produce LLVM bitcode (.bc)")
+        io.printErrLn("  --emit-as, -S   produce target assembly (.s)")
+        io.printErrLn("stage (HOW FAR to go; default: link):")
+        io.printErrLn("  -c              compile only, do not link")
+        io.printErrLn("  --no-output     parse and analyse only, produce no output")
+        io.printErrLn("shape of the linked artifact:")
+        io.printErrLn("  --lib, --lib-static      one merged object + a .fly.h per public module")
+        io.printErrLn("  --lib-dyn, --lib-dynamic dynamic library (<name>.so/.dylib/.dll) + its .fly.h, implies PIC")
+        io.printErrLn("  --header        generate a .fly.h header file (no object)")
+        io.printErrLn("  (these three axes are independent; combining them incompatibly is an error)")
+        io.printErrLn("  --runtime-lib-dir <dir>  dir holding fly_std_lib.a / fly_runtime_lib.a")
+        io.printErrLn("  --mingw-sysroot <dir>  mingw/UCRT sysroot for Windows linking (default: <exe>/mingw)")
+        io.printErrLn("  --llvm-lib-dir <dir>   dir holding LLVM-20.lib for LLVM-C programs (default: <exe>/llvm/lib)")
+        io.printErrLn("  -L <dir>             package dir: .fly.h headers resolve imports, its .a/.lib and its dynamic")
+        io.printErrLn("                       libraries are linked; an archive wins over a dynamic library of")
+        io.printErrLn("                       its name (repeatable)")
+        io.printErrLn("  --src-dir <dir>      source root: inputs and imports are discovered here (default: current dir; repeatable — the FIRST is the discovery root, all of them resolve imports)")
+        io.printErrLn("  --entry <file>       the source file declaring main(), instead of discovering it (builds a second executable from a tree that already has one);")
+        io.printErrLn("                       with --test/--suite, the one suite file to build: it reads what it imports, never another suite's file")
+        io.printErrLn("  --tls                link the real TLS backend (needs libssl); without it fly.net.tls.tlsAvailable() is false")
+        io.printErrLn("  --link-lib <name>    link native library (-lname)")
+        io.printErrLn("  --keep-object        keep the object of a linked build (<output>.o) next to it")
+        io.printErrLn("  --rpath <dir>        run-time library search path of the executable (ELF, Mach-O);")
+        io.printErrLn("                       $ORIGIN is the executable's directory (@loader_path on macOS), and is")
+        io.printErrLn("                       searched without asking when a dynamic library is linked")
+        io.printErrLn("  -static / -pie       link mode flags (ELF/Linux targets; ignored by the Windows linker);")
+        io.printErrLn("                       a program is PIE by default, -static links it at a fixed address")
+        io.printErrLn("  -O<n>                optimisation level 0..3")
+        io.printErrLn("  -j, --jobs <n>       LLVM parallelism (0 = auto)")
+        io.printErrLn("  --mcmodel <m>        code model: tiny, small, kernel, medium, large (default: the target's)")
+        io.printErrLn("  --mthread-model <m>  thread model posix|single (validated only; not applied by the backend)")
+        io.printErrLn("  --target <triple>    target triple (default: the host; Windows → x86_64-w64-windows-gnu)")
+        io.printErrLn("  --target-cpu <cpu>   target CPU, e.g. x86-64-v3 (default: generic);")
+        io.printErrLn("                       LLVM warns on a name it does not know and builds for a generic CPU")
+        io.printErrLn("  --no-output     type-check only, produce no output")
+        io.printErrLn("  --test[=Method] compile in test mode (test {} blocks + suites); with a value, run only that test-method")
+        io.printErrLn("  --suite[=Sel]   build the suite test exe AND run it (fly exits with the run's code).")
+        io.printErrLn("                  Sel: a suite name, a qualified ns.SuiteName, or a NAMESPACE —")
+        io.printErrLn("                  a namespace runs every suite declared under it (prefix match)")
+        io.printErrLn("  --debug         verbose logging (+ --debug-symbols)")
+        io.printErrLn("  --debug-symbols emit DWARF: source lines, parameters and local variables")
+        io.printErrLn("  --debug-prefix-map=OLD=NEW  write NEW for the directory prefix OLD (DWARF, trap positions)")
+        io.printErrLn("  --trace-calls   log every function entry/exit via fly.log (visible at FLY_LOG_LEVEL=trace)")
+        io.printErrLn("  --print-stats   print compilation statistics to stderr")
+        io.printErrLn("  --ftime-report  phase timers (no effect yet: a warning says so)")
+        io.printErrLn("  --stats-file <f>  write compilation statistics (JSON) to <f>")
+        io.printErrLn("  --log-file <f>  log diagnostics to <f>")
+        io.printErrLn("  --log-format <fmt>  diagnostics log format: txt (default) or json")
+        io.printErrLn("  -v, --verbose   log each compilation phase")
+        io.printErrLn("  -w, --no-warning  report no warning")
+        io.printErrLn("  --warnings-as-errors  a warning fails the build like an error")
+        io.printErrLn("  --no-warn=NAME  switch off a warning: unused-variable, unused-import, shadow,")
+        io.printErrLn("                  lossy-conversion, non-exhaustive-switch, header-private,")
+        io.printErrLn("                  missing-const")
+        io.printErrLn("  --version       print version")
+        io.printErrLn("  --help          display this help")
+    }
+
+    // printVersion — the --version text. The version number lives in ONE place:
+    // the root Manifest.fly, through the fly.meta.package module `fly build`
+    // generates (release.yml reads the version from Manifest.fly too).
+    public void printVersion() {
+        io.printLn(str.concat(str.concat("fly version ", flyVersion()), " (https://flylang.org)"))
+    }
+
+    // applyOutDir — prefix a RELATIVE output path with outDir (absolute paths and
+    // an empty outDir are returned unchanged). The dir must already exist (the
+    // self-host has no mkdir yet).
+    //
+    // "Absolute" must cover Windows too: the self-host runs on Windows, where a
+    // leading-'/'-only test wrongly treats "C:\out\x" as relative and mangles it into
+    // "<outDir>/C:\out\x" — an invalid path the object emitter then crashes writing.
+    // So recognize POSIX ("/…"), drive-absolute ("X:…") and root/UNC ("\…") forms.
+    public string applyOutDir(const string outDir, const string outPath) {
+        if str.isEmpty(outDir) {
+            return outPath
+        }
+        int L = str.len(outPath)
+        if L >= 1 {
+            byte b0 = str.byteAt(outPath, 0)
+            if b0 == 47 { // '/'  POSIX absolute
+                return outPath
+            }
+            if b0 == 92 { // '\'  Windows root / UNC
+                return outPath
+            }
+            if L >= 2 {
+                byte b1 = str.byteAt(outPath, 1)
+                if b1 == 58 { // 'X:' Windows drive-absolute
+                    return outPath
+                }
+            }
+        }
+        string slash = str.concat(outDir, "/")
+        return str.concat(slash, outPath)
+    }
+
+    // argAt — read argv[i] from the StringArray's 16-byte {ptr,len} slots.
+    public string argAt(const fly.os.env.StringArray args, const int i) {
+        pointer base = args.items
+        pointer ptr = mem.readPtr(base, i * 16)
+        int len = mem.readInt(base, i * 16 + 8)
+        // Copy the bytes into an OWNED buffer. `fromBytes`/`strMake` would only ALIAS
+        // the argv buffer (owned by the StringArray, not by this string), and the
+        // string model frees that alias at scope exit → use-after-free of the argv
+        // slot. A later read of the SAME index then returns garbage — classically a
+        // ";..."-list alloc (srcInputs/libInputs start ";") reuses the freed slot, so
+        // `clean` read after the arg loop comes back ";clea" (";"+"clea", last byte
+        // dropped) and `why` → ";wh". Owning our own copy makes every read safe.
+        pointer buf = 0
+        fly.runtime.mem_alloc((ulong)len, buf)
+        int j = 0
+        while j < len {
+            byte b = 0
+            fly.llvm.ptrByteAt(ptr, j, b)
+            fly.llvm.ptrPokeByte(buf, j, b)
+            j = j + 1
+        }
+        string s = ""
+        fly.llvm.strMake(buf, len, s)
+        return s
+    }
+
+    // ── Package mode (Manifest.fly) ───────────────────────────────────────────────
+    // runPackage is invoked from run() when argv[1] is a project subcommand; it
+    // dispatches to the cmd* functions of commands.fly (a subcommand with no
+    // implementation goes to cmdNotPorted, which prints a notice).
+
+    // packageUsage — the options a subcommand takes, printed with an error and
+    // by `fly <cmd> --help`; "" for a subcommand without a parser here.
+    public string packageUsage(const string cmd) {
+        if str.equals(cmd, "init") {
+            return "fly init [--name <name>] [--version <version>]"
+        }
+        if str.equals(cmd, "build") {
+            return str.concat("fly build [--release | --profile <name>] [--target <key>] [--force] [--out-dir <dir>]",
+                    " [--keep-objects]")
+        }
+        if str.equals(cmd, "run") {
+            return "fly run [--release | --profile <name>] [--bin <key>] [--force]"
+        }
+        if str.equals(cmd, "test") {
+            return "fly test [--release | --profile <name>] [--force]"
+        }
+        if str.equals(cmd, "clean") {
+            return "fly clean [--release | --profile <name>]"
+        }
+        if str.equals(cmd, "lock") {
+            return "fly lock"
+        }
+        if str.equals(cmd, "add") {
+            return "fly add <name> [--git <url>] [--tag <tag> | --branch <branch> | --rev <rev>] [--dev]"
+        }
+        if str.equals(cmd, "remove") {
+            return "fly remove <name>"
+        }
+        if str.equals(cmd, "why") {
+            return "fly why <name>"
+        }
+        if str.equals(cmd, "fmt") {
+            return "fly fmt [--check] [<file-or-dir>...]"
+        }
+        return ""
+    }
+
+    // packageError — print `msg` and the subcommand's usage; returns 1.
+    public int packageError(const string cmd, const string msg) {
+        io.printErrLn(str.concat("error: ", msg))
+        io.printErrLn(str.concat("usage: ", this.packageUsage(cmd)))
+        return 1
+    }
+
+    // parsePackageArgs — read argv[2..] of subcommand `cmd`: `valueOpts` and
+    // `flagOpts` are the ";"-lists of the options it takes, `maxPos` how many
+    // positional arguments (-1 = any number). Every other option, a missing
+    // value, a value option given twice and an argument too many is an error
+    // (printed; returns 1): `fly build --relase` used to build the debug
+    // profile, `fly run a b` dropped its arguments (fly-lang/fly#346). An
+    // option takes its value as the next argument or after `=`. `--help`
+    // prints the usage and returns -1. 0 = read, in the pkg* fields.
+    public int parsePackageArgs(const fly.os.env.StringArray args, const int n, const string cmd,
+            const string valueOpts, const string flagOpts, const int maxPos) {
+        this.pkgNames = ";"
+        this.pkgValues = ";"
+        this.pkgFlags = ";"
+        this.pkgPos = ";"
+        int i = 2
+        while i < n {
+            string a = this.argAt(args, i)
+            if str.equals(a, "--help") {
+                io.printLn(str.concat("usage: ", this.packageUsage(cmd)))
+                return 0 - 1
+            }
+            if str.startsWith(a, "-") && str.len(a) > 1 {
+                string name = a
+                string value = ""
+                bool hasEq = false
+                int eq = str.indexOf(a, "=")
+                if eq > 0 {
+                    name = str.substring(a, 0, eq)
+                    value = str.substring(a, eq + 1, str.len(a))
+                    hasEq = true
+                }
+                if this.segFind(valueOpts, name) >= 0 {
+                    if hasEq == false {
+                        i = i + 1
+                        if i >= n {
+                            return this.packageError(cmd, str.concat(str.concat("option '", name),
+                                    "' requires a value"))
+                        }
+                        value = this.argAt(args, i)
+                    }
+                    if str.isEmpty(value) {
+                        return this.packageError(cmd, str.concat(str.concat("option '", name), "' requires a value"))
+                    }
+                    if this.segFind(this.pkgNames, name) >= 0 {
+                        return this.packageError(cmd, str.concat(str.concat("option '", name), "' given twice"))
+                    }
+                    this.pkgNames = segAppend(this.pkgNames, name)
+                    this.pkgValues = segAppend(this.pkgValues, value)
+                } elsif hasEq == false && this.segFind(flagOpts, name) >= 0 {
+                    this.pkgFlags = segAppend(this.pkgFlags, name)
+                } else {
+                    string what = str.concat(str.concat("unknown option '", a), "' for fly ")
+                    return this.packageError(cmd, str.concat(what, cmd))
+                }
+            } else {
+                if maxPos >= 0 && segCount(this.pkgPos) >= maxPos {
+                    return this.packageError(cmd, str.concat(str.concat("unexpected argument '", a), "'"))
+                }
+                this.pkgPos = segAppend(this.pkgPos, a)
+            }
+            i = i + 1
+        }
+        if this.pkgFlag("--release") && this.segFind(this.pkgNames, "--profile") >= 0 {
+            return this.packageError(cmd, "cannot specify both --release and --profile")
+        }
+        return 0
+    }
+
+    // segFind — the index of `v` in the ";"-list `list`, -1 when absent.
+    public int segFind(const string list, const string v) {
+        int c = segCount(list)
+        int k = 0
+        while k < c {
+            if str.equals(segAt(list, k), v) {
+                return k
+            }
+            k = k + 1
+        }
+        return 0 - 1
+    }
+
+    // pkgValue — the value of option `name` parsePackageArgs read, "" if absent.
+    public string pkgValue(const string name) {
+        int k = this.segFind(this.pkgNames, name)
+        if k < 0 {
+            return ""
+        }
+        return segAt(this.pkgValues, k)
+    }
+
+    // pkgFlag — was flag `name` given?
+    public bool pkgFlag(const string name) {
+        return this.segFind(this.pkgFlags, name) >= 0
+    }
+
+    // pkgArg — positional argument `k`, "" if absent.
+    public string pkgArg(const int k) {
+        if k >= segCount(this.pkgPos) {
+            return ""
+        }
+        return segAt(this.pkgPos, k)
+    }
+
+    // pkgProfile — --release → "release", else the --profile value, else "".
+    public string pkgProfile() {
+        if this.pkgFlag("--release") {
+            return "release"
+        }
+        return this.pkgValue("--profile")
+    }
+
+    // runPackage — dispatch a project subcommand to fly.driver: its arguments
+    // are read strictly first (parsePackageArgs). A parse error exits 1;
+    // `--help` prints the usage and exits 0.
+    public int runPackage(const fly.os.env.StringArray args) {
+        int n = (int)args.count
+        if n < 2 {
+            io.printLn("usage: fly <version|init|build|run|test|clean|add|remove|lock|why|fmt> [options]")
+            return 1
+        }
+        string cmd = this.argAt(args, 1)
+        string profOpts = ";--profile;"
+        int pr = 0
+        if str.equals(cmd, "init") {
+            pr = this.parsePackageArgs(args, n, cmd, ";--name;--version;", ";", 0)
+        } elsif str.equals(cmd, "build") {
+            string buildFlags = ";--release;--force;--keep-objects;"
+            pr = this.parsePackageArgs(args, n, cmd, ";--profile;--target;--out-dir;", buildFlags, 0)
+        } elsif str.equals(cmd, "run") {
+            pr = this.parsePackageArgs(args, n, cmd, ";--profile;--bin;", ";--release;--force;", 0)
+        } elsif str.equals(cmd, "test") {
+            pr = this.parsePackageArgs(args, n, cmd, profOpts, ";--release;--force;", 0)
+        } elsif str.equals(cmd, "clean") {
+            pr = this.parsePackageArgs(args, n, cmd, profOpts, ";--release;", 0)
+        } elsif str.equals(cmd, "lock") {
+            pr = this.parsePackageArgs(args, n, cmd, ";", ";", 0)
+        } elsif str.equals(cmd, "add") {
+            pr = this.parsePackageArgs(args, n, cmd, ";--git;--tag;--branch;--rev;", ";--dev;", 1)
+        } elsif str.equals(cmd, "remove") || str.equals(cmd, "why") {
+            pr = this.parsePackageArgs(args, n, cmd, ";", ";", 1)
+        } elsif str.equals(cmd, "fmt") {
+            pr = this.parsePackageArgs(args, n, cmd, ";", ";--check;", 0 - 1)
+        } else {
+            return fly.driver.cmdNotPorted(cmd)
+        }
+        if pr < 0 {
+            return 0
+        }
+        if pr != 0 {
+            return pr
+        }
+        if str.equals(cmd, "init") {
+            return fly.driver.cmdInit(this.pkgValue("--name"), this.pkgValue("--version"))
+        }
+        if str.equals(cmd, "build") {
+            return fly.driver.cmdBuild(this.pkgProfile(), this.pkgValue("--target"), this.pkgFlag("--force"),
+                    this.pkgValue("--out-dir"), this.pkgFlag("--keep-objects"))
+        }
+        if str.equals(cmd, "run") {
+            return fly.driver.cmdRun(this.pkgProfile(), this.pkgValue("--bin"), this.pkgFlag("--force"))
+        }
+        if str.equals(cmd, "test") {
+            return fly.driver.cmdTest(this.pkgProfile(), this.pkgFlag("--force"))
+        }
+        if str.equals(cmd, "clean") {
+            return fly.driver.cmdClean(this.pkgProfile())
+        }
+        if str.equals(cmd, "lock") {
+            return fly.driver.cmdLock()
+        }
+        if str.equals(cmd, "add") {
+            return fly.driver.cmdAdd(this.pkgArg(0), this.pkgValue("--git"), this.pkgValue("--tag"),
+                    this.pkgValue("--branch"), this.pkgValue("--rev"), this.pkgFlag("--dev"))
+        }
+        if str.equals(cmd, "remove") {
+            return fly.driver.cmdRemove(this.pkgArg(0))
+        }
+        if str.equals(cmd, "why") {
+            return fly.driver.cmdWhy(this.pkgArg(0))
+        }
+        return fly.driver.cmdFmt(this.pkgPos, this.pkgFlag("--check"))
+    }
+
+    // defaultOut — `<input>.fly` → `<input>.ll` (default IR extension). Kept as a
+    // 1-arg overload for callers/tests that only want the IR path.
+    public string defaultOut(const string input) {
+        return this.defaultOut(input, ".ll")
+    }
+
+    // defaultOut — `<input>.fly` → `<input><ext>`, else append `<ext>`.
+    public string defaultOut(const string input, const string ext) {
+        if str.endsWith(input, ".fly") {
+            int L = str.len(input)
+            string base = str.substring(input, 0, L - 4)
+            return str.concat(base, ext)
+        } else {
+            return str.concat(input, ext)
+        }
+    }
+
+    // moduleName — the input path minus a trailing `.fly` extension.
+    public string moduleName(const string input) {
+        if str.endsWith(input, ".fly") {
+            int L = str.len(input)
+            return str.substring(input, 0, L - 4)
+        } else {
+            return input
+        }
+    }
+}

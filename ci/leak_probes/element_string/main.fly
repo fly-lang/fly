@@ -1,0 +1,12 @@
+// An assignment to a string element releases the value it replaces
+// (fly-lang/fly#324).
+void main() {
+    string base = "abcdefghij"
+    string[4] xs
+    int i = 0
+    while i < 2000000 {
+        xs[i % 4] = base + "k"
+        xs[(i + 1) % 4] = base
+        i = i + 1
+    }
+}

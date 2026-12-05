@@ -1,0 +1,113 @@
+struct Point {
+    int x
+}
+
+class Box {
+    public int v
+
+    // a method with a slot in the method table: its parameters must declare
+    // const as the method it overrides (fly-lang/fly#304), so it is not reported
+    public int plus(int n) {
+        return this.v + n
+    }
+
+    // a static method has no slot: reported
+    public static int twice(int n) {
+        return n * 2
+    }
+
+    // nor has a private one: reported
+    private int minus(int n) {
+        return this.v - n
+    }
+
+    public int less(const int n) {
+        return this.minus(n)
+    }
+}
+
+// never written: reported
+int add(int a, const int b) {
+    return a + b
+}
+
+// written itself, in every way a body can write it: not reported
+int assigned(int a) {
+    a = a + 1
+    return a
+}
+
+int stepped(int a) {
+    a++
+    return a
+}
+
+void fill(int out) {
+    out = 7
+}
+
+int passedOut(int a) {
+    fill(a)
+    return a
+}
+
+int, int pair() {
+    return 1, 2
+}
+
+int received(int a) {
+    int b
+    a, b = pair()
+    return a + b
+}
+
+void dropped(Box b) {
+    delete b
+}
+
+// a field or an element written through it leaves the parameter itself
+// unwritten, as const protects the variable only: reported
+void moveTo(Point p) {
+    p.x = 3
+}
+
+void zero(int[] a) {
+    a[0] = 0
+}
+
+// a name starting with `_` is unused on purpose: not reported
+int keep(int _unused, const int n) {
+    return n
+}
+
+// a generic function: not reported
+T same<T>(T v) {
+    return v
+}
+
+void main() {
+    if add(1, 2) != 3 {
+        fail 1, "add"
+    }
+    if assigned(1) + stepped(1) + passedOut(1) != 4 + 7 {
+        fail 2, "writes"
+    }
+    if received(5) != 3 {
+        fail 3, "received"
+    }
+    Box d = new Box()
+    dropped(d)
+    Point p = {x = 1}
+    moveTo(p)
+    int[] xs = {5, 6}
+    zero(xs)
+    if p.x != 3 || xs[0] != 0 {
+        fail 4, "a field or an element written through a parameter reaches the caller"
+    }
+    Box bx = new Box()
+    if bx.plus(1) + Box.twice(2) + bx.less(1) + keep(0, 1) + same(1) != 1 + 4 - 1 + 1 + 1 {
+        delete bx
+        fail 5, "calls"
+    }
+    delete bx
+}

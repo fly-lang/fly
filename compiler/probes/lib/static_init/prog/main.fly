@@ -1,0 +1,61 @@
+namespace probe.sinit.prog
+
+// The program side: it sees the two libraries through their headers alone. The
+// first use of a marked static field runs the library's initializers, once; a
+// constant one is the value the library's variable starts at; a failing one
+// fails the access here; and an initializer of the program that reads the
+// library's field has it initialized first.
+import fly.str
+import probe.sinit.store.Store
+import probe.sinit.store.Flaky
+import probe.sinit.dyn.Meter
+
+class Mine {
+
+    public static int twice = Store.stock * 2
+}
+
+void main() {
+    if Store.opened != 0 {
+        fail 1, "nothing runs before the first use"
+    }
+    if Store.LIMIT != 50 {
+        fail 2, "a constant static field of the library"
+    }
+    if Store.opened != 0 {
+        fail 3, "a constant does not start the class"
+    }
+    if Mine.twice != 80 {
+        fail 4, "the program's initializer reads the library's field"
+    }
+    if Store.opened != 1 {
+        fail 5, "the library's initializers ran once"
+    }
+    if str.equals(Store.name, "the store") == false {
+        fail 6, "a string built by the library's initializer"
+    }
+    if Store.secret() != 41 {
+        fail 7, "a private static field of the library"
+    }
+    Store.stock = 7
+    if Store.stock != 7 || Store.opened != 1 {
+        fail 8, "a write after the first use"
+    }
+    int v = 0
+    handle {
+        v = Flaky.value
+    }
+    if error == false {
+        fail 9, "a failing initializer of the library fails the access"
+    }
+    Flaky.ready = true
+    if Flaky.value != 5 {
+        fail 10, "the next access runs it again"
+    }
+    if Meter.base != 100 || Meter.started != 1 {
+        fail 11, "a static field of a dynamic library"
+    }
+    if Meter.read() != 101 {
+        fail 12, "the dynamic library reads what the program initialized"
+    }
+}

@@ -7,11 +7,10 @@ import fly.compiler.ast.*
 import fly.compiler.sema.*
 
 // ─────────────────────────────────────────────────────────────────────────────
-// LspNav — the position machinery under every navigation feature. Port of the
-// walker half of tools/lsp/LspAnalyzer.cpp, reshaped for one structural
-// difference in the self-host: THE RESOLVED TREE HAS NO PER-USE IDENTIFIER
-// NODES. Where the C++ AST carries `getSymbol()` on every identifier, here the
-// Resolver collapses an identifier use to the DECLARATION's Sema node
+// LspNav — the position machinery under every navigation feature: the AST
+// walker LspAnalyzer.fly runs for each query. Its shape follows from one
+// property of the compiler: THE RESOLVED TREE HAS NO PER-USE IDENTIFIER
+// NODES. The Resolver collapses an identifier use to the DECLARATION's Sema node
 // (sym.getExprRef()), so use-site positions survive only in the AST. Navigation
 // therefore walks the AST (which has every use site's location) and re-resolves
 // names through the same SymbolTable scopes Sema built — the same lookup the
@@ -88,6 +87,16 @@ public class LspCallInfo {
         this.args = new List<LspUse>()
         this.node = null
     }
+
+    public void free() {
+        int i = (int)this.args.size() - 1
+        while i >= 0 {
+            LspUse u = this.args.get(i)
+            delete u
+            i = i - 1
+        }
+        delete this.args
+    }
 }
 
 // Walk modes.
@@ -102,6 +111,16 @@ public int navModeCallAt() { // innermost call at/before the cursor
 }
 public int navModeCalls() { // every call site with arg positions
     return 4
+}
+
+// argExpr — the expression an argument holds, or null. ASTArg keeps an ASTNode:
+// asExpr() narrows it (an ASTNode is not an ASTExpr, fly-lang/fly#267).
+public ASTExpr argExpr(const ASTArg a) {
+    ASTNode n = a.getExpr()
+    if n == null {
+        return null
+    }
+    return n.asExpr()
 }
 
 public class LspNavVisitor : ASTVisitor {
@@ -145,6 +164,24 @@ public class LspNavVisitor : ASTVisitor {
         this.callAt = null
         this.callActiveParam = 0
         this.calls = new List<LspCallInfo>()
+    }
+
+    // free — the uses and the calls still in the lists (fly-lang/fly#238).
+    public void free() {
+        int i = (int)this.uses.size() - 1
+        while i >= 0 {
+            LspUse u = this.uses.get(i)
+            delete u
+            i = i - 1
+        }
+        i = (int)this.calls.size() - 1
+        while i >= 0 {
+            LspCallInfo c = this.calls.get(i)
+            delete c
+            i = i - 1
+        }
+        delete this.uses
+        delete this.calls
     }
 
     // hit — does (targetLine, targetCol) fall inside [col, col+len) on `line`?
@@ -191,8 +228,8 @@ public class LspNavVisitor : ASTVisitor {
                 this.foundExpr = node
             }
         }
-        // The receiver chain hangs off getParent(), exactly as the reference
-        // walks it: `a.b.c` enters at the outermost member.
+        // The receiver chain hangs off getParent(): `a.b.c` enters at the
+        // outermost member.
         ASTExpr p = node.getParent()
         if p != null {
             p.accept(this)
@@ -228,13 +265,13 @@ public class LspNavVisitor : ASTVisitor {
                     if before {
                         this.callAt = node
                         // Active parameter: arguments whose start is at or
-                        // before the cursor, minus one (reference parity).
+                        // before the cursor, minus one.
                         int active = 0
                         List<ASTArg> cargs = node.getArgs()
                         int ai = 0
                         while ai < cargs.size() {
                             ASTArg a = cargs.get(ai)
-                            ASTExpr ae = a.getExpr()
+                            ASTExpr ae = argExpr(a)
                             if ae != null {
                                 SourceLocation al = ae.getLoc()
                                 if al != null {
@@ -274,7 +311,7 @@ public class LspNavVisitor : ASTVisitor {
                     int mi = 0
                     while mi < margs.size() {
                         ASTArg ma = margs.get(mi)
-                        ASTExpr me = ma.getExpr()
+                        ASTExpr me = argExpr(ma)
                         if me != null {
                             SourceLocation al = me.getLoc()
                             if al != null {
@@ -299,7 +336,7 @@ public class LspNavVisitor : ASTVisitor {
         int i = 0
         while i < args.size() {
             ASTArg a = args.get(i)
-            ASTExpr e = a.getExpr()
+            ASTExpr e = argExpr(a)
             if e != null {
                 e.accept(this)
             }
@@ -647,7 +684,14 @@ public class LspNavVisitor : ASTVisitor {
     }
     public void visit(const ASTBreakStmt node) { }
     public void visit(const ASTContinueStmt node) { }
-    public void visit(const ASTDeleteStmt node) { }
+    // The object of a `delete` is a use like any other: `delete p` is one of
+    // the references of `p`.
+    public void visit(const ASTDeleteStmt node) {
+        ASTExpr e = node.getExpr()
+        if e != null {
+            e.accept(this)
+        }
+    }
 
     // ── declarations and leaves (walked from the analyzer, not here) ─────────
 
@@ -727,6 +771,5 @@ public class LspNavVisitor : ASTVisitor {
     public void visit(const ASTArrayValue node) { }
     public void visit(const ASTStructValue node) { }
     public void visit(const ASTNullValue node) { }
-    public void visit(const ASTUnsetValue node) { }
     public void visit(const ASTEnumEntry node) { }
 }

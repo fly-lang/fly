@@ -1,0 +1,12 @@
+// fly-lang/fly#322: destructor return.
+public class Res {
+
+    public Res() {
+    }
+
+    void delete() {
+    }
+}
+
+void main() {
+}

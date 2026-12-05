@@ -1,0 +1,22 @@
+public class Box {
+
+    int v
+
+    public Box() {
+        this.v = 1
+    }
+
+    public int size() {
+        return this.v
+    }
+}
+
+// A method called through ANOTHER reference to a deleted object stops with the
+// object's class (fly-lang/fly#314): `delete` gave the object its class's dead
+// method table. It used to follow freed memory as the method table.
+void main() {
+    Box b = new Box()
+    Box alias = b
+    delete b
+    int n = alias.size()
+}

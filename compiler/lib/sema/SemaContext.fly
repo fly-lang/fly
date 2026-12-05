@@ -1,27 +1,52 @@
 namespace fly.compiler.sema
 
+import fly.compiler.sema.FileTags
 import fly.compiler.sema.Registry
 import fly.compiler.sema.Resolver
 import fly.compiler.sema.SemaModule
 import fly.compiler.basic.DiagnosticsEngine
+import fly.compiler.basic.Pool
 import fly.compiler.ast.ASTModule
 import fly.data.List
 
 // ─────────────────────────────────────────────────────────────────────────────
-// SemaContext — the semantic-analysis entry point, 1:1 with C++ SemaContext.
+// SemaContext — the semantic-analysis entry point.
 // Owns the Registry and drives the Resolver: visit each AST module to declare its
 // symbols, then resolve the function/method bodies. Returns the resolved
 // SemaModule list (the Registry retains ownership).
+//
+// It owns the pool of the Sema run too (basic/Pool.fly, fly-lang/fly#238),
+// active from its construction to its deletion: the Sema nodes, the symbols and
+// the AST nodes the resolver and the code generator build join it, and go when
+// the context is deleted.
 // ─────────────────────────────────────────────────────────────────────────────
 
 public class SemaContext {
 
     DiagnosticsEngine diags
     Registry reg
+    Pool pool
 
     public SemaContext(const DiagnosticsEngine diags) {
+        this.pool = new Pool()
+        this.pool.activate()
         this.diags = diags
         this.reg = new Registry(diags)
+    }
+
+    // endRun — the pool stops taking members while the context is kept (a
+    // language server keeps the last analysis for navigation): what is built
+    // after it belongs elsewhere. The members stay until the context goes.
+    public void endRun() {
+        this.pool.deactivate()
+    }
+
+    // free — the pool stops taking members; deleting it (after this) deletes
+    // them.
+    public void free() {
+        this.pool.deactivate()
+        delete this.reg
+        delete this.pool
     }
 
     public Registry getReg() {
@@ -29,6 +54,8 @@ public class SemaContext {
     }
 
     public List<SemaModule> Resolve(const List<ASTModule> modules, const bool testMode) {
+        // which file each file tag in a symbol names, before anything is named
+        FileTags.assign(modules)
         Resolver r = new Resolver(this.reg, testMode)
         int i = 0
         while i < modules.size() {
@@ -37,6 +64,8 @@ public class SemaContext {
             i = i + 1
         }
         r.Resolve()
-        return this.reg.getModules()
+        List<SemaModule> result = this.reg.getModules()
+        delete r
+        return result
     }
 }

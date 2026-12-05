@@ -37,6 +37,9 @@ string cgIRTrace(const string src) {
     List<SemaModule> res = ctx.Resolve(mods, false)
     if diags.hasErrorOccurred() {
         ret = ""
+        delete ctx
+        delete mods
+        delete p
         fail 92, "cgIRTrace: source did not resolve"
     }
     CodeGenModule cgm = new CodeGenModule("t")
@@ -48,7 +51,13 @@ string cgIRTrace(const string src) {
     string vmsg = cgm.verifyMsg(ok)
     assert.assertStr(vmsg, "", 93)
     cgm.emitIR("/tmp/cg/suite.ll")
-    return fs.readStr("/tmp/cg/suite.ll")
+    string result = fs.readStr("/tmp/cg/suite.ll")
+    delete o
+    delete cgm
+    delete ctx
+    delete mods
+    delete p
+    return result
 }
 
 suite CodeGenTraceSuite {
@@ -59,8 +68,8 @@ suite CodeGenTraceSuite {
                 int square(const int n) { return n * n }
                 void main() { int x = square(3) }
             ")
-            assert.assertTrue(str.contains(ir, "call void @_F7fly_log5enter_Ss"), 101)
-            assert.assertTrue(str.contains(ir, "call void @_F7fly_log4exit_Ss"), 102)
+            assert.assertTrue(str.contains(ir, "call void @_F7fly.log5enter_Ss"), 101)
+            assert.assertTrue(str.contains(ir, "call void @_F7fly.log4exit_Ss"), 102)
             assert.assertTrue(str.contains(ir, "square"), 103)
         }
         case "an explicit return also routes through the exit hook": {
@@ -71,7 +80,7 @@ suite CodeGenTraceSuite {
                 }
                 void main() { early(1) }
             ")
-            assert.assertTrue(str.contains(ir, "call void @_F7fly_log4exit_Ss"), 104)
+            assert.assertTrue(str.contains(ir, "call void @_F7fly.log4exit_Ss"), 104)
         }
     }
 
@@ -85,7 +94,7 @@ suite CodeGenTraceSuite {
                 }
                 void main() { Box b = new Box(7)  int x = b.get() }
             ")
-            assert.assertTrue(str.contains(ir, "call void @_F7fly_log5enter_Ss"), 201)
+            assert.assertTrue(str.contains(ir, "call void @_F7fly.log5enter_Ss"), 201)
             assert.assertTrue(str.contains(ir, "Box.get"), 202)
         }
     }
@@ -96,15 +105,18 @@ suite CodeGenTraceSuite {
                 void risky(const int n) { if n > 0 { fail 7 } }
                 void main() { risky(1) }
             ")
-            assert.assertTrue(str.contains(ir, "call void @_F7fly_log8exitFail_Ss"), 301)
+            assert.assertTrue(str.contains(ir, "call void @_F7fly.log8exitFail_Ss"), 301)
         }
         case "a fail inside its own handle is not a function exit": {
             string ir = cgIRTrace("
                 void guarded() { handle { fail 5 } }
                 void main() { int x = 1 }
             ")
-            assert.assertFalse(str.contains(ir, "_F7fly_log8exitFail_Ss"), 302)
-            assert.assertTrue(str.contains(ir, "call void @_F7fly_log4exit_Ss"), 303)
+            // one exit only: the failure a handle may raise as it consumes the error (a
+            // free() of its object that fails, fly-lang/fly#260) leaves after the handle;
+            // the `fail 5` inside it is not an exit
+            assert.assertEqI(str.count(ir, "call void @_F7fly.log8exitFail_Ss"), 1, 302)
+            assert.assertTrue(str.contains(ir, "call void @_F7fly.log4exit_Ss"), 303)
         }
     }
 
@@ -114,7 +126,7 @@ suite CodeGenTraceSuite {
                 int square(const int n) { return n * n }
                 void main() { int x = square(3) }
             ")
-            assert.assertFalse(str.contains(ir, "fly_log"), 401)
+            assert.assertFalse(str.contains(ir, "fly.log"), 401)
         }
         case "the fly.* namespaces are excluded even with the flag on": {
             string ir = cgIRTrace("
@@ -122,7 +134,7 @@ suite CodeGenTraceSuite {
                 int helper(const int n) { return n + 1 }
                 void main() { int x = helper(1) }
             ")
-            assert.assertFalse(str.contains(ir, "fly_log"), 402)
+            assert.assertFalse(str.contains(ir, "fly.log"), 402)
         }
     }
 
@@ -134,9 +146,9 @@ suite CodeGenTraceSuite {
                 public void exit(const string name) { }
                 public void exitFail(const string name) { }
             ")
-            assert.assertTrue(str.contains(ir, "define void @_F7fly_log5enter_Ss"), 501)
-            assert.assertTrue(str.contains(ir, "define void @_F7fly_log4exit_Ss"), 502)
-            assert.assertTrue(str.contains(ir, "define void @_F7fly_log8exitFail_Ss"), 503)
+            assert.assertTrue(str.contains(ir, "define void @_F7fly.log5enter_Ss"), 501)
+            assert.assertTrue(str.contains(ir, "define void @_F7fly.log4exit_Ss"), 502)
+            assert.assertTrue(str.contains(ir, "define void @_F7fly.log8exitFail_Ss"), 503)
         }
     }
 }

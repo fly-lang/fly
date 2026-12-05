@@ -16,9 +16,9 @@ import fly.str
 // The hooks are ordinary fly.log std functions called by their MANGLED symbols
 // (fly_std_lib is linked into every program, so they always resolve — no import
 // needed in user code). The symbols are ABI, pinned by CodeGenTraceSuite:
-//   enter(const string)    → _F7fly_log5enter_Ss
-//   exit(const string)     → _F7fly_log4exit_Ss     (normal return)
-//   exitFail(const string) → _F7fly_log8exitFail_Ss (unhandled `fail` return)
+//   enter(const string)    → _F7fly.log5enter_Ss
+//   exit(const string)     → _F7fly.log4exit_Ss     (normal return)
+//   exitFail(const string) → _F7fly.log8exitFail_Ss (unhandled `fail` return)
 //
 // Exit coverage: the four `ret void` sites route through emitExit/emitExitFail
 // (genBody + genMethodBody fallthrough, CodeGenStmt.ret, CodeGenError's
@@ -53,14 +53,14 @@ public class CodeGenTrace {
         if str.equals(ns, "fly") {
             return false
         }
-        if str.startsWith(ns, "fly_") {
+        if str.startsWith(ns, "fly.") {
             return false
         }
         return true
     }
 
     // prettyName — `ns.name` for free functions, `ns.Class.name` for methods
-    // (the namespace comes underscore-flattened from Sema; empty for the
+    // (the namespace comes from Sema as it is written, `a.b`; empty for the
     // default namespace).
     public static string prettyName(const SemaClassType cls, const SemaFunctionBase fn) {
         string base = ""
@@ -85,7 +85,7 @@ public class CodeGenTrace {
         }
         string name = prettyName(cls, fn)
         cge.setTraceName(name)
-        emitHook(cgm, "_F7fly_log5enter_Ss", name)
+        emitHook(cgm, "_F7fly.log5enter_Ss", name)
     }
 
     // emitExit / emitExitFail — no-ops unless emitEnter armed this function.
@@ -94,7 +94,7 @@ public class CodeGenTrace {
         if str.isEmpty(name) {
             return
         }
-        emitHook(cge.getCgm(), "_F7fly_log4exit_Ss", name)
+        emitHook(cge.getCgm(), "_F7fly.log4exit_Ss", name)
     }
 
     public static void emitExitFail(const CodeGenExpr cge) {
@@ -102,7 +102,7 @@ public class CodeGenTrace {
         if str.isEmpty(name) {
             return
         }
-        emitHook(cge.getCgm(), "_F7fly_log8exitFail_Ss", name)
+        emitHook(cge.getCgm(), "_F7fly.log8exitFail_Ss", name)
     }
 
     // emitHook — `call void @sym(ptr err, ptr name)` with the Fly ABI: params by
@@ -147,5 +147,8 @@ public class CodeGenTrace {
         args.add(errSlot)
         args.add(strSlot)
         cgm.callVoidRt(sym, ptys, args)
+        delete args
+        delete ptys
+        delete fields
     }
 }

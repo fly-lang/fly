@@ -3,23 +3,30 @@ namespace fly.data
 import fly.llvm
 import fly.runtime
 
-// Tree<K,V> — ordered map backed by an unbalanced binary search tree, the Fly
-// analog of C++ std::map<K,V>. Keys are ordered with slotCmpT (signed for integers,
-// lexicographic for string). Each node is [ key | val | left(8) | right(8) ].
+// Tree<K,V> — ordered map backed by an AVL tree (fly-lang/fly#327): the heights of
+// the two subtrees of every node differ by at most one, so the tree holds n keys in
+// at most ~1.44·log2(n) levels whatever the order they come in, and put, get, has
+// and remove take O(log n). Keys are ordered with slotCmpT (signed for integers,
+// lexicographic for string).
+// A node is [ key | val | left(8) | right(8) | height(1) ]; a leaf has height 1.
 // Ownership: put clones owned key/value; remove/free release them.
 // Sizes, strides and node-field offsets are `pointer` (the Fly usize).
-// The iterative-free stack decrements only under `while top > 0` (unsigned-safe).
+// put and remove recurse once per level (at most ~90 frames for any n); get and
+// has walk down iteratively; free walks with an explicit stack and decrements it
+// only under `while top > 0` (unsigned-safe).
 public class Tree<K, V> {
     pointer root
     pointer count
     pointer kstride
     pointer vstride
+    pointer detached        // removeMin's result: the node it unlinked
 
     public Tree() {
         this.root = 0
         this.count = 0
         this.kstride = 0
         this.vstride = 0
+        this.detached = 0
     }
 
     public void put(const K key, const V val) {
@@ -31,65 +38,7 @@ public class Tree<K, V> {
             fly.llvm.slotSizeT(val, vs)
             this.vstride = vs
         }
-        pointer valOff = this.kstride
-        pointer leftOff = this.kstride + this.vstride
-        pointer rightOff = leftOff + 8
-        pointer nodeSize = rightOff + 8
-        if this.root == 0 {
-            pointer node = 0
-            fly.runtime.mem_alloc(nodeSize, node)
-            fly.llvm.slotPokeT(node, 0, key)
-            fly.llvm.slotPokeT(node, valOff, val)
-            fly.llvm.ptrPokeLong(node, leftOff, 0)
-            fly.llvm.ptrPokeLong(node, rightOff, 0)
-            this.root = node
-            this.count = this.count + 1
-            return
-        }
-        pointer cur = this.root
-        bool done = false
-        while done == false {
-            int c = 0
-            fly.llvm.slotCmpT(cur, 0, key, c)
-            if c == 0 {
-                V vprobe
-                fly.llvm.slotFreeT(cur, valOff, vprobe)
-                fly.llvm.slotPokeT(cur, valOff, val)
-                done = true
-            } elsif c > 0 {
-                pointer left = 0
-                fly.llvm.ptrReadLong(cur, leftOff, left)
-                if left == 0 {
-                    pointer node = 0
-                    fly.runtime.mem_alloc(nodeSize, node)
-                    fly.llvm.slotPokeT(node, 0, key)
-                    fly.llvm.slotPokeT(node, valOff, val)
-                    fly.llvm.ptrPokeLong(node, leftOff, 0)
-                    fly.llvm.ptrPokeLong(node, rightOff, 0)
-                    fly.llvm.ptrPokeLong(cur, leftOff, (long)node)
-                    this.count = this.count + 1
-                    done = true
-                } else {
-                    cur = left
-                }
-            } else {
-                pointer right = 0
-                fly.llvm.ptrReadLong(cur, rightOff, right)
-                if right == 0 {
-                    pointer node = 0
-                    fly.runtime.mem_alloc(nodeSize, node)
-                    fly.llvm.slotPokeT(node, 0, key)
-                    fly.llvm.slotPokeT(node, valOff, val)
-                    fly.llvm.ptrPokeLong(node, leftOff, 0)
-                    fly.llvm.ptrPokeLong(node, rightOff, 0)
-                    fly.llvm.ptrPokeLong(cur, rightOff, (long)node)
-                    this.count = this.count + 1
-                    done = true
-                } else {
-                    cur = right
-                }
-            }
-        }
+        this.root = this.insertAt(this.root, key, val)
     }
 
     public V get(const K key) {
@@ -145,108 +94,10 @@ public class Tree<K, V> {
     }
 
     public void remove(const K key) {
-        pointer valOff = this.kstride
-        pointer leftOff = this.kstride + this.vstride
-        pointer rightOff = leftOff + 8
-        pointer nodeSize = rightOff + 8
-        pointer cur = this.root
-        pointer parent = 0
-        bool isLeft = false
-        bool found = false
-        bool done = false
-        while done == false {
-            if cur == 0 {
-                done = true
-            } else {
-                int c = 0
-                fly.llvm.slotCmpT(cur, 0, key, c)
-                if c == 0 {
-                    found = true
-                    done = true
-                } elsif c > 0 {
-                    parent = cur
-                    isLeft = true
-                    fly.llvm.ptrReadLong(cur, leftOff, cur)
-                } else {
-                    parent = cur
-                    isLeft = false
-                    fly.llvm.ptrReadLong(cur, rightOff, cur)
-                }
-            }
-        }
-        if found == false {
+        if this.root == 0 {
             return
         }
-        pointer left = 0
-        fly.llvm.ptrReadLong(cur, leftOff, left)
-        pointer right = 0
-        fly.llvm.ptrReadLong(cur, rightOff, right)
-        if left == 0 {
-            K kprobe
-            V vprobe
-            fly.llvm.slotFreeT(cur, 0, kprobe)
-            fly.llvm.slotFreeT(cur, valOff, vprobe)
-            fly.runtime.mem_free(cur, nodeSize)
-            this.count = this.count - 1
-            if parent == 0 {
-                this.root = right
-            } elsif isLeft {
-                fly.llvm.ptrPokeLong(parent, leftOff, (long)right)
-            } else {
-                fly.llvm.ptrPokeLong(parent, rightOff, (long)right)
-            }
-        } elsif right == 0 {
-            K kprobe
-            V vprobe
-            fly.llvm.slotFreeT(cur, 0, kprobe)
-            fly.llvm.slotFreeT(cur, valOff, vprobe)
-            fly.runtime.mem_free(cur, nodeSize)
-            this.count = this.count - 1
-            if parent == 0 {
-                this.root = left
-            } elsif isLeft {
-                fly.llvm.ptrPokeLong(parent, leftOff, (long)left)
-            } else {
-                fly.llvm.ptrPokeLong(parent, rightOff, (long)left)
-            }
-        } else {
-            // two children: replace cur's entry with the in-order successor's, then
-            // delete the successor node. cur's own key/val are freed first; the
-            // successor's key/val are MOVED (raw bytes) into cur, so not freed.
-            pointer succParent = cur
-            pointer succ = right
-            bool sdone = false
-            while sdone == false {
-                pointer succLeft = 0
-                fly.llvm.ptrReadLong(succ, leftOff, succLeft)
-                if succLeft == 0 {
-                    sdone = true
-                } else {
-                    succParent = succ
-                    succ = succLeft
-                }
-            }
-            K kprobe
-            V vprobe
-            fly.llvm.slotFreeT(cur, 0, kprobe)
-            fly.llvm.slotFreeT(cur, valOff, vprobe)
-            pointer kbytes = this.kstride
-            pointer vbytes = this.vstride
-            pointer ksrc = succ
-            pointer vsrc = succ + valOff
-            pointer vdst = cur + valOff
-            fly.llvm.memcpy(cur, ksrc, kbytes)
-            fly.llvm.memcpy(vdst, vsrc, vbytes)
-            pointer succRight = 0
-            fly.llvm.ptrReadLong(succ, rightOff, succRight)
-            if succParent == cur {
-                fly.llvm.ptrPokeLong(succParent, rightOff, (long)succRight)
-            } else {
-                fly.llvm.ptrPokeLong(succParent, leftOff, (long)succRight)
-            }
-            fly.runtime.mem_free(succ, nodeSize)
-            this.count = this.count - 1
-        }
+        this.root = this.removeAt(this.root, key)
     }
 
     public pointer size() {
@@ -257,7 +108,7 @@ public class Tree<K, V> {
         pointer valOff = this.kstride
         pointer leftOff = this.kstride + this.vstride
         pointer rightOff = leftOff + 8
-        pointer nodeSize = rightOff + 8
+        pointer nodeSize = rightOff + 9
         if this.root != 0 {
             pointer stkCap = this.count + 1
             pointer stk = 0
@@ -294,5 +145,248 @@ public class Tree<K, V> {
         // into freed memory; now both work (every add re-allocates lazily).
         this.root = 0
         this.count = 0
+    }
+
+    // ── AVL internals (after the public methods: the v0.15.2 seed gives every
+    // method a slot in the method table) ────────────────────────────────────────
+
+    // insertAt — put into the subtree at `node`; the subtree's new root.
+    private pointer insertAt(const pointer node, const K key, const V val) {
+        pointer valOff = this.kstride
+        pointer leftOff = this.kstride + this.vstride
+        pointer rightOff = leftOff + 8
+        if node == 0 {
+            pointer nodeSize = rightOff + 9
+            pointer fresh = 0
+            fly.runtime.mem_alloc(nodeSize, fresh)
+            fly.llvm.slotPokeT(fresh, 0, key)
+            fly.llvm.slotPokeT(fresh, valOff, val)
+            fly.llvm.ptrPokeLong(fresh, leftOff, 0)
+            fly.llvm.ptrPokeLong(fresh, rightOff, 0)
+            fly.llvm.ptrPokeByte(fresh, rightOff + 8, 1)
+            this.count = this.count + 1
+            return fresh
+        }
+        int c = 0
+        fly.llvm.slotCmpT(node, 0, key, c)
+        if c == 0 {
+            V vprobe
+            fly.llvm.slotFreeT(node, valOff, vprobe)
+            fly.llvm.slotPokeT(node, valOff, val)
+            return node
+        }
+        if c > 0 {
+            pointer left = 0
+            fly.llvm.ptrReadLong(node, leftOff, left)
+            pointer nl = this.insertAt(left, key, val)
+            fly.llvm.ptrPokeLong(node, leftOff, (long)nl)
+        } else {
+            pointer right = 0
+            fly.llvm.ptrReadLong(node, rightOff, right)
+            pointer nr = this.insertAt(right, key, val)
+            fly.llvm.ptrPokeLong(node, rightOff, (long)nr)
+        }
+        return this.rebalance(node)
+    }
+
+    // removeAt — remove `key` from the subtree at `node`; the subtree's new root.
+    // A node with two children is replaced by the smallest node of its right
+    // subtree, moved as a whole (its key and value stay where they are).
+    private pointer removeAt(const pointer node, const K key) {
+        if node == 0 {
+            return 0
+        }
+        pointer valOff = this.kstride
+        pointer leftOff = this.kstride + this.vstride
+        pointer rightOff = leftOff + 8
+        pointer left = 0
+        fly.llvm.ptrReadLong(node, leftOff, left)
+        pointer right = 0
+        fly.llvm.ptrReadLong(node, rightOff, right)
+        int c = 0
+        fly.llvm.slotCmpT(node, 0, key, c)
+        if c > 0 {
+            pointer nl = this.removeAt(left, key)
+            fly.llvm.ptrPokeLong(node, leftOff, (long)nl)
+            return this.rebalance(node)
+        }
+        if c < 0 {
+            pointer nr = this.removeAt(right, key)
+            fly.llvm.ptrPokeLong(node, rightOff, (long)nr)
+            return this.rebalance(node)
+        }
+        K kprobe
+        V vprobe
+        fly.llvm.slotFreeT(node, 0, kprobe)
+        fly.llvm.slotFreeT(node, valOff, vprobe)
+        fly.runtime.mem_free(node, rightOff + 9)
+        this.count = this.count - 1
+        if right == 0 {
+            return left
+        }
+        if left == 0 {
+            return right
+        }
+        pointer rest = this.removeMin(right)
+        pointer succ = this.detached
+        fly.llvm.ptrPokeLong(succ, leftOff, (long)left)
+        fly.llvm.ptrPokeLong(succ, rightOff, (long)rest)
+        return this.rebalance(succ)
+    }
+
+    // removeMin — unlink the smallest node of the subtree at `node` (not 0) into
+    // this.detached; the subtree's new root.
+    private pointer removeMin(const pointer node) {
+        pointer leftOff = this.kstride + this.vstride
+        pointer rightOff = leftOff + 8
+        pointer left = 0
+        fly.llvm.ptrReadLong(node, leftOff, left)
+        if left == 0 {
+            this.detached = node
+            pointer right = 0
+            fly.llvm.ptrReadLong(node, rightOff, right)
+            return right
+        }
+        pointer nl = this.removeMin(left)
+        fly.llvm.ptrPokeLong(node, leftOff, (long)nl)
+        return this.rebalance(node)
+    }
+
+    // heightOf — the height of the subtree at `node` (0 for none).
+    private int heightOf(const pointer node) {
+        if node == 0 {
+            return 0
+        }
+        byte h = 0
+        fly.llvm.ptrByteAt(node, this.kstride + this.vstride + 16, h)
+        return (int)h
+    }
+
+    // rebalance — set the height of `node` from its children and, when they
+    // differ by two, rotate (once, or twice for the inner grandchild); the
+    // subtree's new root.
+    private pointer rebalance(const pointer node) {
+        pointer leftOff = this.kstride + this.vstride
+        pointer rightOff = leftOff + 8
+        pointer left = 0
+        fly.llvm.ptrReadLong(node, leftOff, left)
+        pointer right = 0
+        fly.llvm.ptrReadLong(node, rightOff, right)
+        int hl = this.heightOf(left)
+        int hr = this.heightOf(right)
+        if hl > hr + 1 {
+            pointer ll = 0
+            fly.llvm.ptrReadLong(left, leftOff, ll)
+            pointer lr = 0
+            fly.llvm.ptrReadLong(left, rightOff, lr)
+            if this.heightOf(ll) < this.heightOf(lr) {
+                pointer nl = this.rotateLeft(left)
+                fly.llvm.ptrPokeLong(node, leftOff, (long)nl)
+            }
+            return this.rotateRight(node)
+        }
+        if hr > hl + 1 {
+            pointer rl = 0
+            fly.llvm.ptrReadLong(right, leftOff, rl)
+            pointer rr = 0
+            fly.llvm.ptrReadLong(right, rightOff, rr)
+            if this.heightOf(rr) < this.heightOf(rl) {
+                pointer nr = this.rotateRight(right)
+                fly.llvm.ptrPokeLong(node, rightOff, (long)nr)
+            }
+            return this.rotateLeft(node)
+        }
+        this.setHeight(node)
+        return node
+    }
+
+    // setHeight — the height of `node` from those of its children.
+    private void setHeight(const pointer node) {
+        pointer leftOff = this.kstride + this.vstride
+        pointer rightOff = leftOff + 8
+        pointer left = 0
+        fly.llvm.ptrReadLong(node, leftOff, left)
+        pointer right = 0
+        fly.llvm.ptrReadLong(node, rightOff, right)
+        int h = this.heightOf(left)
+        int hr = this.heightOf(right)
+        if hr > h {
+            h = hr
+        }
+        fly.llvm.ptrPokeByte(node, rightOff + 8, (byte)(h + 1))
+    }
+
+    // rotateRight — the left child of `node` becomes the subtree's root.
+    private pointer rotateRight(const pointer node) {
+        pointer leftOff = this.kstride + this.vstride
+        pointer rightOff = leftOff + 8
+        pointer pivot = 0
+        fly.llvm.ptrReadLong(node, leftOff, pivot)
+        pointer inner = 0
+        fly.llvm.ptrReadLong(pivot, rightOff, inner)
+        fly.llvm.ptrPokeLong(node, leftOff, (long)inner)
+        fly.llvm.ptrPokeLong(pivot, rightOff, (long)node)
+        this.setHeight(node)
+        this.setHeight(pivot)
+        return pivot
+    }
+
+    // rotateLeft — the right child of `node` becomes the subtree's root.
+    private pointer rotateLeft(const pointer node) {
+        pointer leftOff = this.kstride + this.vstride
+        pointer rightOff = leftOff + 8
+        pointer pivot = 0
+        fly.llvm.ptrReadLong(node, rightOff, pivot)
+        pointer inner = 0
+        fly.llvm.ptrReadLong(pivot, leftOff, inner)
+        fly.llvm.ptrPokeLong(node, rightOff, (long)inner)
+        fly.llvm.ptrPokeLong(pivot, leftOff, (long)node)
+        this.setHeight(node)
+        this.setHeight(pivot)
+        return pivot
+    }
+
+    // height — the number of levels (0 when empty). For the suites: a suite may
+    // call a private method (fly-lang/fly#291).
+    private int height() {
+        return this.heightOf(this.root)
+    }
+
+    // balanced — every node's stored height is right and its two subtrees differ
+    // by at most one level, and the nodes number size(). For the suites.
+    private bool balanced() {
+        pointer nodes = 0
+        bool ok = this.checkAt(this.root, nodes)
+        return ok && nodes == this.count
+    }
+
+    // checkAt — balanced() on the subtree at `node`; adds its nodes to `nodes`.
+    private bool checkAt(const pointer node, pointer nodes) {
+        if node == 0 {
+            return true
+        }
+        pointer leftOff = this.kstride + this.vstride
+        pointer rightOff = leftOff + 8
+        pointer left = 0
+        fly.llvm.ptrReadLong(node, leftOff, left)
+        pointer right = 0
+        fly.llvm.ptrReadLong(node, rightOff, right)
+        nodes = nodes + 1
+        if this.checkAt(left, nodes) == false {
+            return false
+        }
+        if this.checkAt(right, nodes) == false {
+            return false
+        }
+        int hl = this.heightOf(left)
+        int hr = this.heightOf(right)
+        int top = hl
+        if hr > top {
+            top = hr
+        }
+        if this.heightOf(node) != top + 1 {
+            return false
+        }
+        return hl <= hr + 1 && hr <= hl + 1
     }
 }

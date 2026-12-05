@@ -1,0 +1,12 @@
+// fly-lang/fly#322: destructor protected.
+public class Res {
+
+    public Res() {
+    }
+
+    protected delete() {
+    }
+}
+
+void main() {
+}

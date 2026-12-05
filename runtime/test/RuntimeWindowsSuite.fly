@@ -2,6 +2,7 @@ namespace fly.test.runtime
 
 import fly.mem
 import fly.runtime
+import fly.llvm
 import fly.os.fs
 import fly.os.env
 import fly.os.proc
@@ -226,6 +227,52 @@ suite RuntimeWindowsSuite {
             mem.free(cp, len + 1)
             fs.del(f)
         }
+        // The ANSI calls stopped at MAX_PATH: every one of these reported a file
+        // that was there as absent (fly-lang/fly#284). Under the temp directory,
+        // not the working one: a tree this deep left behind is one many tools
+        // cannot delete.
+        case "a path longer than 260 characters is reached": {
+            string root = str.concat(env.get("TEMP"), "/rt_win_long_paths")
+            fs.dirDeleteAll(root)
+            string dir = root
+            int k = 0
+            while k < 6 {
+                string deeper = str.concat(dir, "/a_directory_with_a_name_of_forty_chars_0")
+                dir = deeper
+                k = k + 1
+            }
+            assert.assertTrue(str.len(dir) > 260, 66)
+            fs.dirCreateAll(dir, 493)
+            assert.assertTrue(fs.isDir(dir), 67)
+
+            string f = str.concat(dir, "/a.txt")
+            fs.writeStr(f, "hello fly!", 420)
+            assert.assertTrue(fs.isFile(f), 68)
+            assert.assertStr(fs.readStr(f), "hello fly!", 69)
+            if fs.size(f) != 10 {
+                assert.errExit(70)
+            }
+            fly.os.fs.Stat ls = fs.lstat(f)
+            assert.assertTrue(ls.is_file != 0, 72)
+            fs.truncate(f, 5)
+            if fs.size(f) != 5 {
+                assert.errExit(73)
+            }
+
+            string m = str.concat(dir, "/b.txt")
+            fs.move(f, m)
+            assert.assertTrue(fs.exists(m), 74)
+            assert.assertFalse(fs.exists(f), 75)
+            fly.os.fs.DirEntries de = fs.dirRead(dir)
+            if de.len != 1 {
+                assert.errExit(76)
+            }
+            fs.del(m)
+            assert.assertFalse(fs.exists(m), 77)
+
+            fs.dirDeleteAll(root)
+            assert.assertFalse(fs.exists(root), 78)
+        }
     }
 
     // ── directory listing: dir_open/read/close via fs.dirRead ─────────────────
@@ -285,5 +332,287 @@ suite RuntimeWindowsSuite {
             proc.argsFree(h)
             assert.assertEqI(rc, 0 - 1, 101)
         }
+        // The command line was assembled in 8192 bytes with no bound: a longer one
+        // wrote past the buffer (fly-lang/fly#293). The child is PowerShell because
+        // cmd.exe stops at 8191 characters of its own.
+        case "an argument of 16 KB reaches the child": {
+            string ps = str.concat(env.get("SystemRoot"), "/System32/WindowsPowerShell/v1.0/powershell.exe")
+            string big = str.repeat("a", 16384)
+            pointer h = proc.argsNew()
+            proc.argsAdd(h, "-NoProfile")
+            proc.argsAdd(h, "-Command")
+            proc.argsAdd(h, str.concat(str.concat("exit('", big), "'.Length-16377)"))
+            int rc = proc.exec(ps, h)
+            proc.argsFree(h)
+            assert.assertEqI(rc, 7, 102)
+        }
+        case "an argument of 16 KB is read back from the captured output": {
+            string ps = str.concat(env.get("SystemRoot"), "/System32/WindowsPowerShell/v1.0/powershell.exe")
+            string big = str.repeat("a", 16384)
+            string outp = "rt_win_proc_big.txt"
+            fs.del(outp)
+            pointer h = proc.argsNew()
+            proc.argsAdd(h, "-NoProfile")
+            proc.argsAdd(h, "-Command")
+            proc.argsAdd(h, str.concat(str.concat("[Console]::Out.Write('", big), "')"))
+            int rc = proc.execCapture(ps, h, outp)
+            proc.argsFree(h)
+            assert.assertEqI(rc, 0, 103)
+            assert.assertStr(fs.readStr(outp), big, 104)
+            fs.del(outp)
+        }
+        // Windows takes 32767 UTF-16 units, the NUL included: the longest line
+        // starts the child, one character more is a failed start, not a crash.
+        case "the longest command line Windows takes, and one character more": {
+            string ps = str.concat(env.get("SystemRoot"), "/System32/WindowsPowerShell/v1.0/powershell.exe")
+            // "<ps>" -NoProfile -Command exit('<pad>'.Length-<pad - 7>)
+            string open = "exit('"
+            string close = "'.Length-00000)"
+            int fixed = 2 + str.len(ps) + 1 + 10 + 1 + 8 + 1 + str.len(open) + str.len(close)
+            int pad = 32766 - fixed
+            string tail = str.concat(str.concat("'.Length-", str.convert(pad - 7)), ")")
+            assert.assertEqI(str.len(tail), str.len(close), 105)
+
+            pointer h = proc.argsNew()
+            proc.argsAdd(h, "-NoProfile")
+            proc.argsAdd(h, "-Command")
+            proc.argsAdd(h, str.concat(str.concat(open, str.repeat("a", pad)), tail))
+            int rc = proc.exec(ps, h)
+            proc.argsFree(h)
+            assert.assertEqI(rc, 7, 106)
+
+            pointer h2 = proc.argsNew()
+            proc.argsAdd(h2, "-NoProfile")
+            proc.argsAdd(h2, "-Command")
+            proc.argsAdd(h2, str.concat(str.concat(open, str.repeat("a", pad + 1)), tail))
+            int rc2 = proc.exec(ps, h2)
+            proc.argsFree(h2)
+            assert.assertEqI(rc2, 0 - 1, 107)
+        }
+        case "a command line past the limit fails to start": {
+            string ps = str.concat(env.get("SystemRoot"), "/System32/WindowsPowerShell/v1.0/powershell.exe")
+            string huge = str.repeat("a", 40000)
+            pointer h = proc.argsNew()
+            proc.argsAdd(h, "-NoProfile")
+            proc.argsAdd(h, "-Command")
+            proc.argsAdd(h, str.concat(str.concat("exit('", huge), "'.Length)"))
+            int rc = proc.exec(ps, h)
+            assert.assertEqI(rc, 0 - 1, 108)
+
+            // Captured: the same answer, and the output file is not created.
+            string outp = "rt_win_proc_huge.txt"
+            fs.del(outp)
+            int rc2 = proc.execCapture(ps, h, outp)
+            proc.argsFree(h)
+            assert.assertEqI(rc2, 0 - 1, 109)
+            assert.assertFalse(fs.exists(outp), 110)
+
+            // Far past it: the size of the line does not fit the first check.
+            pointer h3 = proc.argsNew()
+            int k = 0
+            while k < 8 {
+                proc.argsAdd(h3, huge)
+                k = k + 1
+            }
+            int rc3 = proc.exec(ps, h3)
+            proc.argsFree(h3)
+            assert.assertEqI(rc3, 0 - 1, 111)
+        }
+        // Every argument is quoted with the rules of the Microsoft C runtime, so the
+        // child reads back what was given: spaces, tabs, quotes, backslashes, UTF-8
+        // (fly-lang/fly#345). The child is a PowerShell script that writes each of
+        // its arguments between brackets, in UTF-8, to the file of its first one.
+        case "arguments with spaces, quotes, backslashes and UTF-8 reach the child as given": {
+            string ps = str.concat(env.get("SystemRoot"), "/System32/WindowsPowerShell/v1.0/powershell.exe")
+            string script = "rt_win_args.ps1"
+            fs.writeStr(script, str.concat(str.concat(
+                "$o = New-Object IO.StreamWriter($args[0], $false, (New-Object Text.UTF8Encoding($false)))\n",
+                "for ($i = 1; $i -lt $args.Count; $i++) { $o.Write('[' + $args[$i] + ']') }\n"),
+                "$o.Close()\n"), 420)
+            string outp = "rt_win_args \u{e0}\u{e9}.txt"
+            pointer h = proc.argsNew()
+            proc.argsAdd(h, "-NoProfile")
+            proc.argsAdd(h, "-ExecutionPolicy")
+            proc.argsAdd(h, "Bypass")
+            proc.argsAdd(h, "-File")
+            proc.argsAdd(h, script)
+            proc.argsAdd(h, outp)
+            string expect = ""
+            int k = 0
+            while k < 14 {
+                proc.argsAdd(h, trickyArg(k))
+                expect = str.concat(expect, str.concat(str.concat("[", trickyArg(k)), "]"))
+                k = k + 1
+            }
+            int rc = proc.exec(ps, h)
+            proc.argsFree(h)
+            assert.assertEqI(rc, 0, 112)
+            assert.assertStr(fs.readStr(outp), expect, 113)
+            fs.del(outp)
+            fs.del(script)
+        }
     }
+
+    // ── UTF-8 paths, working directory and environment (fly-lang/fly#345) ────
+    // A round trip inside the process would pass in any code page: the system's
+    // view is read from a PowerShell child, which writes it in UTF-8.
+    void utf8Test() {
+        case "a directory with a space and non-ASCII letters: create, list, enter": {
+            string dir = "rt_win_sp \u{e9}\u{65e5}\u{672c}"
+            fs.dirCreateAll(dir, 493)
+            fs.writeStr(str.concat(dir, "/f\u{f6}.txt"), "x", 420)
+            fly.os.fs.DirEntries de = fs.dirRead(dir)
+            assert.assertEqL((long)de.len, 1, 114)
+            int nameLen = mem.readInt(de.items, 8)          // the first DirEntry: name {ptr, len}
+            pointer name = mem.alloc((ulong)nameLen)
+            mem.copy(name, mem.readPtr(de.items, 0), (ulong)nameLen)
+            fs.dirEntriesFree(de)
+            assert.assertStr(str.fromBytes(name, nameLen), "f\u{f6}.txt", 115)
+            string back = env.cwdGet()
+            env.cwdSet(dir)
+            assert.assertTrue(str.endsWith(env.cwdGet(), dir), 116)
+            assert.assertStr(fs.readStr("f\u{f6}.txt"), "x", 117)
+            env.cwdSet(back)
+
+            // What the system sees: the file's name, and a variable set here.
+            env.set("FLY_RT_WIN_U", "\u{e0} \u{65e5}\u{672c}")
+            assert.assertStr(env.get("FLY_RT_WIN_U"), "\u{e0} \u{65e5}\u{672c}", 119)
+            string script = "rt_win_sys.ps1"
+            fs.writeStr(script, str.concat(str.concat(
+                "$d = 'rt_win_sp ' + [char]0xE9 + [char]0x65E5 + [char]0x672C\n",
+                "$o = New-Object IO.StreamWriter($args[0], $false, (New-Object Text.UTF8Encoding($false)))\n"),
+                "$o.Write((Get-ChildItem -LiteralPath $d -Name) + '|' + $env:FLY_RT_WIN_U)\n$o.Close()\n"), 420)
+            string ps = str.concat(env.get("SystemRoot"), "/System32/WindowsPowerShell/v1.0/powershell.exe")
+            pointer h = proc.argsNew()
+            proc.argsAdd(h, "-NoProfile")
+            proc.argsAdd(h, "-ExecutionPolicy")
+            proc.argsAdd(h, "Bypass")
+            proc.argsAdd(h, "-File")
+            proc.argsAdd(h, script)
+            proc.argsAdd(h, "rt_win_sys.txt")
+            int rc = proc.exec(ps, h)
+            proc.argsFree(h)
+            assert.assertEqI(rc, 0, 120)
+            assert.assertStr(fs.readStr("rt_win_sys.txt"), "f\u{f6}.txt|\u{e0} \u{65e5}\u{672c}", 121)
+            fs.del("rt_win_sys.txt")
+            fs.del(script)
+            env.del("FLY_RT_WIN_U")
+            assert.assertStr(env.get("FLY_RT_WIN_U"), "", 122)
+
+            fs.dirDeleteAll(dir)
+            assert.assertFalse(fs.exists(dir), 118)
+        }
+    }
+
+    // ── threads and stack (fly-lang/fly#350) ─────────────────────────────────
+    // Fly has no function values yet, so the thread runs kernel32's DeleteFileA
+    // on a file of the test, found with proc_symbol: the file going away
+    // proves the thread ran.
+    void threadTest() {
+        case "a thread runs with 64 KiB and with 8 MiB of stack reserved": {
+            assert.assertTrue(threadDeletes("rt_win_thread_a.txt", 65536), 131)
+            assert.assertTrue(threadDeletes("rt_win_thread_b.txt", 8388608), 132)
+        }
+        case "the program reserves 8 MiB of stack for its main thread": {
+            // PE: e_lfanew at 60; the optional header follows the 4-byte signature
+            // and the 20-byte file header; PE32+ magic 0x20b, SizeOfStackReserve
+            // (8 bytes) at 72 into it.
+            string exe = fs.readBytes(env.exePath())
+            long pe = leLong(exe, 60, 4)
+            assert.assertTrue(leLong(exe, (int)pe + 24, 2) == 523, 133)
+            assert.assertTrue(leLong(exe, (int)pe + 96, 8) == 8388608, 134)
+        }
+    }
+}
+
+// trickyArg — the arguments of the quoting case: each one breaks a command line
+// that is not built with the Microsoft rules.
+private string trickyArg(const int i) {
+    switch i {
+        case 0:
+            return "a b"
+        case 1:
+            return "tab\there"
+        case 2:
+            return "q\"uote"
+        case 3:
+            return "back\\slash"
+        case 4:
+            return "trail\\"
+        case 5:
+            return "trail2\\\\"
+        case 6:
+            return "\\\""
+        case 7:
+            return "x\\\\\"y"
+        case 8:
+            return "--x=\"a b\""
+        case 9:
+            return "s\u{f6}rc Jos\u{e9}"
+        case 10:
+            return "\u{65e5}\u{672c}"
+        case 11:
+            return "\""
+        case 12:
+            return "C:\\a b\\"
+        default:
+            return "plain"
+    }
+}
+
+// threadDeletes — start a thread with `stack` bytes of stack reserved that runs
+// DeleteFileA(file), then wait up to 5 s for the file to go. False when the
+// thread did not start or the file is still there.
+private bool threadDeletes(const string file, const ulong stack) {
+    fs.writeStr(file, "x", 420)
+    pointer name = cString("DeleteFileA")
+    pointer entry = 0
+    fly.runtime.proc_symbol(name, entry)
+    fly.runtime.free(name)
+    if entry == 0 {
+        return false
+    }
+    pointer path = cString(file)
+    int id = 0
+    fly.runtime.thread_spawn(entry, path, stack, id)
+    if id == 0 - 1 {
+        fly.runtime.free(path)
+        return false
+    }
+    int waited = 0
+    while fs.exists(file) && waited < 500 {
+        fly.runtime.time_sleep(0, 10000000)
+        waited = waited + 1
+    }
+    if fs.exists(file) {
+        return false
+    }
+    fly.runtime.free(path)
+    return true
+}
+
+// cString — `s` as a NUL-terminated C string the caller frees.
+private pointer cString(const string s) {
+    int n = str.len(s)
+    pointer p = 0
+    fly.runtime.malloc((ulong)(n + 1), p)
+    int i = 0
+    while i < n {
+        fly.llvm.ptrPokeByte(p, i, str.byteAt(s, i))
+        i = i + 1
+    }
+    fly.llvm.ptrPokeByte(p, n, 0)
+    return p
+}
+
+// leLong — the `size`-byte little-endian number at `at` in `s`.
+private long leLong(const string s, const int at, const int size) {
+    long v = 0
+    int i = size - 1
+    while i >= 0 {
+        int b = (int)str.byteAt(s, at + i) & 255
+        v = v * 256 + b
+        i = i - 1
+    }
+    return v
 }

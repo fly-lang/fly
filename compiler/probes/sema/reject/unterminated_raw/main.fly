@@ -1,0 +1,4 @@
+// A raw string literal left open: reported where it starts.
+void main() {
+    string s = """abc
+}

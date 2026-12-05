@@ -21,7 +21,7 @@ import fly.data.List
 import fly.data.Map
 import fly.str
 
-// SemaClassKind — class/interface/struct/suite. 1:1 with C++ SemaClassKind.
+// SemaClassKind — which construct declared the type: class/interface/struct/suite.
 public enum SemaClassKind {
     CLASS,
     INTERFACE,
@@ -29,7 +29,7 @@ public enum SemaClassKind {
     SUITE
 }
 
-// SemaClassType — a resolved class/interface/struct/suite type. 1:1 with C++.
+// SemaClassType — a resolved class/interface/struct/suite type.
 // Carries member maps (attributes/methods/constructors) for name lookup plus the
 // ordered Nodes list, base classes, the implicit `this`, and the generic
 // monomorphization machinery (type params + specialization cache). Keyword field
@@ -55,11 +55,13 @@ public class SemaClassType : SemaType {
     List<SemaClassMethod> methodList   // every method incl. ctors, in declaration order (typed; no asMethod downcast)
     Map<string, SemaClassMethod> constructors
     SemaClassMethod defaultConstructor
+    SemaClassMethod destructor    // `delete()` (fly-lang/fly#322), the first one declared; null if none
     SemaComment comment
     List<SemaTypeParam> typeParams
     Map<string, SemaClassType> specializations
     List<SemaClassType> specializationList   // ordered specializations (Map has no iteration; for codegen)
     SemaClassType genericTemplate
+    List<SemaType> typeArgs      // a specialization's type arguments (empty otherwise)
     string mangledName
     pointer llvmStructType   // CodeGen back-pointer: the LLVM struct type (null until codegen'd)
     pointer llvmVTable       // CodeGen back-pointer: the LLVM vtable global (null until codegen'd)
@@ -99,6 +101,7 @@ public class SemaClassType : SemaType {
         this.pendingBodies = new List<SemaClassMethod>()
         this.pendingDeps = new List<SemaClassType>()
         this.pendingReg = null
+        this.destructor = null
         ASTClassKind ak = classAst.getClassKind()
         SemaClassKind sk = SemaClassKind.CLASS
         if ak == ASTClassKind.INTERFACE {
@@ -275,6 +278,22 @@ public class SemaClassType : SemaType {
     public void setGenericTemplate(const SemaClassType t) {
         this.genericTemplate = t
     }
+    // getTypeArgs — the type arguments of a specialization (`string` for
+    // List<string>); null for a class that is not one.
+    public List<SemaType> getTypeArgs() {
+        return this.typeArgs
+    }
+    // setTypeArgs — copies the arguments: the list is the specialization's own
+    // (fly-lang/fly#238), the caller's goes with the caller.
+    public void setTypeArgs(const List<SemaType> args) {
+        delete this.typeArgs
+        this.typeArgs = new List<SemaType>()
+        int i = 0
+        while i < args.size() {
+            this.typeArgs.add(args.get(i))
+            i = i + 1
+        }
+    }
     public Map<string, SemaClassType> getSpecializations() {
         return this.specializations
     }
@@ -349,6 +368,7 @@ public class SemaClassType : SemaType {
             this.pendingReg.addBody(this.pendingBodies.get(i))
             i = i + 1
         }
+        delete this.pendingBodies
         this.pendingBodies = new List<SemaClassMethod>()
         int b = 0
         while b < this.baseClasses.size() {
@@ -360,12 +380,13 @@ public class SemaClassType : SemaType {
             this.pendingDeps.get(d).markUsed()
             d = d + 1
         }
+        delete this.pendingDeps
         this.pendingDeps = new List<SemaClassType>()
     }
 
     // addAttribute / addMethod — append to Nodes and index by name. Overloaded
-    // methods collapse to one map entry per name (as in C++); the ordered Nodes
-    // list keeps them all.
+    // methods collapse to one map entry per name; the ordered Nodes list and
+    // methodList keep them all.
     public void addAttribute(const SemaClassAttribute attribute) {
         this.nodes.add(attribute)
         this.attributeList.add(attribute)
@@ -382,9 +403,19 @@ public class SemaClassType : SemaType {
         string nm = method.getName()
         if method.isConstructor() {
             this.constructors.put(nm, method)
+        } elsif method.isDestructor() {
+            // never found by name: only `delete` runs it
+            if this.destructor == null {
+                this.destructor = method
+            }
         } else {
             this.methods.put(nm, method)
         }
+    }
+
+    // getDestructor — the destructor this class declares itself (not a base's).
+    public SemaClassMethod getDestructor() {
+        return this.destructor
     }
 
     public List<SemaClassMethod> getMethodList() {
@@ -485,5 +516,22 @@ public class SemaClassType : SemaType {
             i = i + 1
         }
         return r
+    }
+
+    // free — the objects this one owns go with it.
+    public void free() {
+        delete this.nodes
+        delete this.baseClasses
+        delete this.attributes
+        delete this.attributeList
+        delete this.methods
+        delete this.methodList
+        delete this.constructors
+        delete this.typeParams
+        delete this.specializations
+        delete this.specializationList
+        delete this.typeArgs
+        delete this.pendingBodies
+        delete this.pendingDeps
     }
 }

@@ -12,14 +12,13 @@ import fly.str
 // 21, line 1, column 22). Notes:
 //  - a `suite` helper method that returns a value and is called via `this.` crashes
 //    the reference compiler, so the diagnostic is built INLINE in each case.
-//  - Fly string literals keep escapes RAW (`"\n"` is backslash+n), so buffers can't
-//    embed real newlines — a single-line buffer exercises getSourceLine + caret
-//    without needing one (the renderer's own line breaks use frontend.lineFeed()).
+//  - a single-line buffer exercises getSourceLine + caret.
 
 suite DiagnosticRenderSuite {
 
     void caretTest() {
         case "TextDiagnostic renders header + source line + caret underline": {
+            Pool casePool = openPool()
             string src = "void main() { return zzz }"
             SourceManager sm = new SourceManager("t.fly", src)
             SourceLocation loc = new SourceLocation(21)
@@ -33,22 +32,30 @@ suite DiagnosticRenderSuite {
             // caret + tilde underline: 21 spaces, then ^~~ across 'zzz'
             string expected = str.concat(str.repeat(" ", 21), "^~~")
             assert.assertTrue(str.contains(full, expected), 4)
+            delete td
+            delete diag
+            delete casePool
         }
     }
 
     void noSourceManagerTest() {
         case "render falls back to the header when no SourceManager is attached": {
+            Pool casePool = openPool()
             SourceLocation loc = new SourceLocation(0)
             Diagnostic diag = new Diagnostic(DiagLevel.Warning, loc, 0, 0, "x.fly",
                                              "deprecated", "0:0: warning: deprecated", null)
             TextDiagnostic td = new TextDiagnostic()
             string full = td.render(diag)
             assert.assertStr(full, "x.fly:0:0: warning: deprecated", 10)
+            delete td
+            delete diag
+            delete casePool
         }
     }
 
     void printerTest() {
         case "TextDiagnosticPrinter counts errors via the rich Diagnostic": {
+            Pool casePool = openPool()
             string src = "void main() { return zzz }"
             SourceManager sm = new SourceManager("t.fly", src)
             SourceLocation loc = new SourceLocation(21)
@@ -58,11 +65,15 @@ suite DiagnosticRenderSuite {
             p.handleDiagnostic(diag)
             assert.assertEqI(p.errorCount(), 1, 20)
             assert.assertEqI(p.warningCount(), 0, 21)
+            delete p
+            delete diag
+            delete casePool
         }
     }
 
     void chainTest() {
         case "ChainedDiagnosticConsumer forwards to both sinks": {
+            Pool casePool = openPool()
             string src = "void main() { return zzz }"
             SourceManager sm = new SourceManager("t.fly", src)
             SourceLocation loc = new SourceLocation(21)
@@ -75,11 +86,17 @@ suite DiagnosticRenderSuite {
             assert.assertEqI(a.count(), 1, 30)
             assert.assertEqI(b.errorCount(), 1, 31)
             assert.assertEqI(b.count(), 1, 32)
+            delete chain
+            delete b
+            delete a
+            delete diag
+            delete casePool
         }
     }
 
     void logTest() {
         case "LogDiagnosticPrinter serialises to JSON and text": {
+            Pool casePool = openPool()
             string src = "void main() { return zzz }"
             SourceManager sm = new SourceManager("t.fly", src)
             SourceLocation loc = new SourceLocation(21)
@@ -89,8 +106,7 @@ suite DiagnosticRenderSuite {
             log.handleDiagnostic(diag)
             assert.assertEqI(log.count(), 1, 40)
             string json = log.toJson()
-            // needles use real `"` bytes (a bare quote can't appear in a literal)
-            string q = quoteChar()
+            string q = "\""
             string levelPair = str.concat(q, str.concat("level",
                                str.concat(q, str.concat(":",
                                str.concat(q, str.concat("error", q))))))
@@ -102,15 +118,22 @@ suite DiagnosticRenderSuite {
             assert.assertTrue(str.contains(json, "use of undeclared 'zzz'"), 44)
             string txt = log.toText()
             assert.assertTrue(str.contains(txt, "error: t.fly:1:22: use of undeclared 'zzz'"), 45)
+            delete log
+            delete diag
+            delete casePool
         }
         case "add() records a pre-rendered entry (parser-error path)": {
+            Pool casePool = openPool()
             LogDiagnosticPrinter log = new LogDiagnosticPrinter()
             log.add("error", "p.fly", "3", "7", "unexpected token")
             assert.assertEqI(log.count(), 1, 50)
             string txt = log.toText()
             assert.assertTrue(str.contains(txt, "error: p.fly:3:7: unexpected token"), 51)
+            delete log
+            delete casePool
         }
         case "toTextReport prepends inputs/output header and separator": {
+            Pool casePool = openPool()
             LogDiagnosticPrinter log = new LogDiagnosticPrinter()
             log.add("error", "a.fly", "1", "1", "boom")
             string rep = log.toTextReport("a.fly b.fly", "out.o")
@@ -118,25 +141,31 @@ suite DiagnosticRenderSuite {
             assert.assertTrue(str.contains(rep, "output: out.o"), 53)
             assert.assertTrue(str.contains(rep, "---"), 54)
             assert.assertTrue(str.contains(rep, "error: a.fly:1:1: boom"), 55)
+            delete log
+            delete casePool
         }
         case "toJsonReport wraps the diagnostics array with inputs/output": {
+            Pool casePool = openPool()
             LogDiagnosticPrinter log = new LogDiagnosticPrinter()
             log.add("error", "a.fly", "1", "1", "boom")
             string rep = log.toJsonReport("a.fly", "out.o")
-            string q = quoteChar()
+            string q = "\""
             assert.assertTrue(str.startsWith(rep, "{"), 56)
             string inputsKey = str.concat(q, str.concat("inputs", q))
             assert.assertTrue(str.contains(rep, inputsKey), 57)
             string diagKey = str.concat(q, str.concat("diagnostics", str.concat(q, ":[")))
             assert.assertTrue(str.contains(rep, diagKey), 58)
             assert.assertTrue(str.contains(rep, "boom"), 59)
+            delete log
+            delete casePool
         }
         case "toJson escapes the file field (Windows path)": {
+            Pool casePool = openPool()
             // The file field used to be emitted RAW while every other string went
             // through jsonEscape, so a Windows path turned the whole log into
             // invalid JSON ("C:\Users\..." — \U is not a JSON escape).
             LogDiagnosticPrinter log = new LogDiagnosticPrinter()
-            string bs = backslashChar()
+            string bs = "\\"
             string p = str.concat("C:", str.concat(bs, "Users"))
             log.add("error", p, "1", "1", "boom")
             string json = log.toJson()
@@ -144,15 +173,20 @@ suite DiagnosticRenderSuite {
             assert.assertTrue(str.contains(json, want), 61)
             // the unescaped form must not survive anywhere in the entry
             assert.assertFalse(str.contains(json, p), 62)
+            delete log
+            delete casePool
         }
         case "jsonEscape escapes backslashes and quotes": {
+            Pool casePool = openPool()
             // a quote becomes backslash+quote, a backslash becomes two backslashes
             LogDiagnosticPrinter log = new LogDiagnosticPrinter()
-            string q = quoteChar()
-            string bs = backslashChar()
+            string q = "\""
+            string bs = "\\"
             string esc = log.jsonEscape(str.concat(q, bs))
             string want = str.concat(bs, str.concat(q, str.concat(bs, bs)))
             assert.assertStr(esc, want, 60)
+            delete log
+            delete casePool
         }
     }
 }

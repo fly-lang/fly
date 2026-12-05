@@ -1,0 +1,14 @@
+namespace probe.right
+
+public enum Kind {
+    A,
+    B
+}
+
+public class P {
+    public int tag = 2
+}
+
+public P make() {
+    return new P()
+}

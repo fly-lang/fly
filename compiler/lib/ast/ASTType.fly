@@ -97,6 +97,14 @@ public class ASTNamedType : ASTType {
         this.typeArgs = new List<ASTType>()
     }
 
+    // free — the lists the parser handed over are this node's (fly-lang/fly#238)
+    public void free() {
+        if this.names != null {
+            delete this.names
+        }
+        delete this.typeArgs
+    }
+
     public List<ASTName> getNames() {
         return this.names
     }

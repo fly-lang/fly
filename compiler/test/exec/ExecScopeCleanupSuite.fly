@@ -105,14 +105,17 @@ void execScFail(const int n) {
     }
 }
 
-// the returned handle survives; the other owned handle is freed
+// the returned handle survives the cleanup of the locals; the other one is
+// deleted, as a plain `new` object is, by hand
 ExecScBox execScPickBox(const int v) {
     ExecScBox keep = new ExecScBox(v)
     ExecScBox other = new ExecScBox(v + 1)
     if v > 100 {
+        delete keep
         return other
     }
     int unused = other.v
+    delete other
     return keep
 }
 
@@ -204,6 +207,7 @@ suite ExecScopeCleanupSuite {
             assert.assertStr(b.label(), "box7", 441)
             string l = b.label()
             assert.assertStr(l, "box7", 442)
+            delete b
         }
     }
 
@@ -211,10 +215,12 @@ suite ExecScopeCleanupSuite {
         case "returned handle survives the cleanup": {
             ExecScBox b = execScPickBox(5)
             assert.assertEqI(b.v, 5, 501)
+            delete b
         }
         case "the other handle is the one returned": {
             ExecScBox b = execScPickBox(200)
             assert.assertEqI(b.v, 201, 502)
+            delete b
         }
     }
 }

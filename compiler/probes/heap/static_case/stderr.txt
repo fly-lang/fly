@@ -1,0 +1,4 @@
+      warning: 1 object not deleted (16 B)
+      warning: 1 object not deleted (16 B)
+warning: 2 objects not deleted (32 B)
+  Item x2, 32 B

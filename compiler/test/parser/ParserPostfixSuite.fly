@@ -12,11 +12,13 @@ suite ParserPostfixSuite {
             ASTExpr e = p.parseExpr()
             assert.assertTrue(p.isSuccess(), 1)
             assert.assertTrue(e != null, 2)
+            delete p
         }
         case "method chain": {
             Parser p = new Parser("obj.a.b().c(1)")
             ASTExpr e = p.parseExpr()
             assert.assertTrue(p.isSuccess(), 3)
+            delete p
         }
     }
     void newTest() {
@@ -25,6 +27,7 @@ suite ParserPostfixSuite {
             ASTExpr e = p.parseExpr()
             assert.assertTrue(p.isSuccess(), 4)
             assert.assertTrue(e != null, 5)
+            delete p
         }
     }
 }

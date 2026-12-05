@@ -1,0 +1,5 @@
+namespace two.b
+
+public T only<T>(T v) {
+    return v
+}

@@ -4,26 +4,30 @@ import fly.compiler.parser.*
 import fly.data.List
 import fly.assert
 
-// BaseSuite — ASTBase: the kind + loc root type ported from the C++ AST hierarchy.
-// (Standalone; ASTNode keeps its own flat fields — see ASTBase.fly header.)
+// ASTBaseSuite — ASTBase: the root type of the AST hierarchy (ASTNode, ASTArg,
+// ASTModifier and ASTName extend it), holding a node's kind and source location.
 suite ASTBaseSuite {
 
     void baseTest() {
         case "construct + accessors": {
+            Pool casePool = openPool()
             SourceLocation loc = slGetFileLoc(42)
             ASTBase b = new ASTBase(ASTKind.CLASS, loc)
             assert.assertTrue(b.getKind() == ASTKind.CLASS, 1)
             SourceLocation bl = b.getLoc()
             assert.assertEqI(bl.getOffset(), 42, 2)
             assert.assertStr(b.str(), "CLASS@42", 5)
+            delete casePool
         }
         case "setKind updates kind + str": {
+            Pool casePool = openPool()
             SourceLocation loc = slGetFileLoc(0)
             ASTBase b = new ASTBase(ASTKind.ENUM, loc)
             assert.assertStr(b.str(), "ENUM@0", 6)
             b.setKind(ASTKind.MODULE)
             assert.assertTrue(b.getKind() == ASTKind.MODULE, 7)
             assert.assertStr(b.str(), "MODULE@0", 8)
+            delete casePool
         }
     }
 }

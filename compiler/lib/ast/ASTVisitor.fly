@@ -3,10 +3,9 @@ namespace fly.compiler.ast
 import fly.compiler.ast.*
 
 // ─────────────────────────────────────────────────────────────────────────────
-// ASTVisitor — the visitor interface, a 1:1 port of fly/include/AST/ASTVisitor.h
-// (a pure-abstract class in C++). Ported as a Fly `interface`: one `visit`
-// overload per concrete AST node type. A walker implements this interface and
-// the node families dispatch to it (the C++ classes call `accept(ASTVisitor&)`).
+// ASTVisitor — the visitor interface: one `visit` overload per concrete AST node
+// type. A walker implements this interface and each node dispatches to it from
+// its `accept(ASTVisitor)` method.
 // ─────────────────────────────────────────────────────────────────────────────
 
 public interface ASTVisitor {
@@ -55,7 +54,6 @@ public interface ASTVisitor {
     public void visit(const ASTArrayValue node)
     public void visit(const ASTStructValue node)
     public void visit(const ASTNullValue node)
-    public void visit(const ASTUnsetValue node)
     public void visit(const ASTEnumEntry node)
     // Appended LAST on purpose: this interface is a vtable, and inserting a
     // method in the middle shifts every slot after it — the mis-dispatch the

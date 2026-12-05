@@ -27,6 +27,9 @@ suite DiagnosticsSuite {
             SemaContext ctx = new SemaContext(diags)
             List<SemaModule> resolved = ctx.Resolve(modules, false)
             assert.assertTrue(diags.hasErrorOccurred(), 2)
+            delete ctx
+            delete modules
+            delete p
         }
     }
 
@@ -42,6 +45,9 @@ suite DiagnosticsSuite {
             SemaContext ctx = new SemaContext(diags)
             List<SemaModule> resolved = ctx.Resolve(modules, false)
             assert.assertTrue(diags.hasErrorOccurred(), 11)
+            delete ctx
+            delete modules
+            delete p
         }
     }
 
@@ -57,6 +63,9 @@ suite DiagnosticsSuite {
             SemaContext ctx = new SemaContext(diags)
             List<SemaModule> resolved = ctx.Resolve(modules, false)
             assert.assertTrue(diags.hasErrorOccurred(), 21)
+            delete ctx
+            delete modules
+            delete p
         }
     }
 
@@ -74,6 +83,9 @@ suite DiagnosticsSuite {
             assert.assertTrue(diags.hasErrorOccurred(), 31)
             StoringDiagnosticConsumer sink = p.getSink()
             assert.assertTrue(str.contains(sink.getMessage(0), "'h'"), 32)
+            delete ctx
+            delete modules
+            delete p
         }
         case "a namespace name used as a bare value is rejected (not a silent null)": {
             Parser p = new Parser("namespace demo  void g() { }  int f() { int x = demo  return x }")
@@ -88,6 +100,9 @@ suite DiagnosticsSuite {
             assert.assertTrue(diags.hasErrorOccurred(), 34)
             StoringDiagnosticConsumer sink = p.getSink()
             assert.assertTrue(str.contains(sink.getMessage(0), "namespace"), 35)
+            delete ctx
+            delete modules
+            delete p
         }
         case "a type/class name used as a bare value is rejected": {
             Parser p = new Parser("public class C { public int x }  int f() { int y = C  return y }")
@@ -102,6 +117,9 @@ suite DiagnosticsSuite {
             assert.assertTrue(diags.hasErrorOccurred(), 37)
             StoringDiagnosticConsumer sink = p.getSink()
             assert.assertTrue(str.contains(sink.getMessage(0), "type name"), 38)
+            delete ctx
+            delete modules
+            delete p
         }
         case "a function name used as a bare value is rejected": {
             Parser p = new Parser("int g() { return 1 }  int f() { int y = g  return y }")
@@ -116,6 +134,9 @@ suite DiagnosticsSuite {
             assert.assertTrue(diags.hasErrorOccurred(), 44)
             StoringDiagnosticConsumer sink = p.getSink()
             assert.assertTrue(str.contains(sink.getMessage(0), "function"), 45)
+            delete ctx
+            delete modules
+            delete p
         }
     }
 
@@ -131,6 +152,9 @@ suite DiagnosticsSuite {
             SemaContext ctx = new SemaContext(diags)
             List<SemaModule> resolved = ctx.Resolve(modules, false)
             assert.assertTrue(diags.hasErrorOccurred(), 41)
+            delete ctx
+            delete modules
+            delete p
         }
     }
 
@@ -146,6 +170,9 @@ suite DiagnosticsSuite {
             SemaContext ctx = new SemaContext(diags)
             List<SemaModule> resolved = ctx.Resolve(modules, false)
             assert.assertTrue(diags.hasErrorOccurred() == false, 51)
+            delete ctx
+            delete modules
+            delete p
         }
     }
 
@@ -166,15 +193,17 @@ suite DiagnosticsSuite {
             SemaContext ctx = new SemaContext(diags)
             List<SemaModule> resolved = ctx.Resolve(modules, false)
             assert.assertTrue(diags.hasErrorOccurred() == false, 31)
+            delete ctx
+            delete modules
+            delete p
         }
     }
 
-    void diamondAmbiguityTest() {
-        case "ambiguous inherited default method is reported": {
+    void interfaceBodyTest() {
+        case "a method body in an interface is reported": {
             Parser p = new Parser("
                 public interface A { int foo() { return 1 } }
-                public interface B { int foo() { return 2 } }
-                public class D : A, B { }
+                public class D : A { public int foo() { return 3 } }
             ")
             ASTModule m = p.parseModule("t")
             assert.assertTrue(p.isSuccess(), 70)
@@ -185,14 +214,17 @@ suite DiagnosticsSuite {
             SemaContext ctx = new SemaContext(diags)
             List<SemaModule> resolved = ctx.Resolve(modules, false)
             assert.assertTrue(diags.hasErrorOccurred(), 71)
+            delete ctx
+            delete modules
+            delete p
         }
     }
 
-    void diamondResolvedTest() {
-        case "overriding the conflicting method resolves the diamond": {
+    void interfaceSignaturesTest() {
+        case "two interfaces declaring the same method, implemented once": {
             Parser p = new Parser("
-                public interface A { int foo() { return 1 } }
-                public interface B { int foo() { return 2 } }
+                public interface A { int foo() }
+                public interface B { int foo() }
                 public class D : A, B { public int foo() { return 3 } }
             ")
             ASTModule m = p.parseModule("t")
@@ -204,6 +236,9 @@ suite DiagnosticsSuite {
             SemaContext ctx = new SemaContext(diags)
             List<SemaModule> resolved = ctx.Resolve(modules, false)
             assert.assertTrue(diags.hasErrorOccurred() == false, 81)
+            delete ctx
+            delete modules
+            delete p
         }
     }
 }

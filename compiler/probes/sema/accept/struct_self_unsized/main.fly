@@ -1,0 +1,76 @@
+// A struct may reach itself through an array: the array is a reference, empty
+// when the struct is created, so the struct has a size. Its members are
+// released as deep as the data goes (fly-lang/fly#351).
+
+struct P {
+    P[] more
+    int v
+}
+
+// through another struct and an array of arrays
+struct Q {
+    R[][] rows
+    string name
+}
+
+struct R {
+    Q q
+    int[] codes
+}
+
+class Box {
+    P p
+}
+
+P level(const int depth) {
+    P p = new P()
+    p.v = depth
+    if depth > 0 {
+        P a = level(depth - 1)
+        P b = level(depth - 1)
+        p.more = {a, b}
+    }
+    return p
+}
+
+int count(const P p) {
+    int n = 1
+    for c in p.more {
+        n = n + count(c)
+    }
+    return n
+}
+
+void main() {
+    P p = level(4)
+    if count(p) != 31 {
+        fail 1
+    }
+    P copy = p
+    copy.more = {level(1)}
+    if count(p) != 31 {
+        fail 2
+    }
+    if count(copy) != 4 {
+        fail 3
+    }
+    Box box = new Box()
+    box.p = p
+    box.p = level(2)
+    if count(box.p) != 7 {
+        fail 4
+    }
+    delete box
+
+    R inner = new R()
+    inner.codes = {1, 2}
+    inner.q.name = "inner"
+    Q q = new Q()
+    q.name = "outer"
+    q.rows = {{inner, inner}, {inner}}
+    R outer = new R()
+    outer.q = q
+    if outer.q.rows[0][1].q.name != "inner" {
+        fail 5
+    }
+}

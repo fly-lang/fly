@@ -7,18 +7,6 @@ import fly.os.env
 import fly.os.fs
 import fly.assert
 
-// crlfStr — the two bytes 13, 10. Fly literals keep escapes RAW, so a real CRLF
-// cannot be written inline; the whole point of the 4xx band is that http.fly
-// gets this right, so the suite must build it independently.
-string crlfStr() {
-    string res
-    pointer b = mem.alloc(2)
-    mem.writeByte(b, 0, 13)
-    mem.writeByte(b, 1, 10)
-    res = str.fromBytes(b, 2)
-    return res
-}
-
 // mkHttp — expand a readable one-line template into a real HTTP message:
 // '~' becomes a CRLF and '|' becomes a double quote. So
 // "GET / HTTP/1.1~Host: x~~body" is a complete request.
@@ -26,12 +14,12 @@ string mkHttp(const string tpl) {
     pointer q = mem.alloc(1)
     mem.writeByte(q, 0, 34)
     string dq = str.fromBytes(q, 1)
-    string s = str.replace(tpl, "~", crlfStr())
+    string s = str.replace(tpl, "~", "\r\n")
     return str.replace(s, "|", dq)
 }
 
 // skipSockets — see NetSuite; gates every case that opens a socket.
-bool skipSockets() {
+private bool skipSockets() {
     return str.isEmpty(env.get("FLY_SKIP_NET_TESTS")) == false
 }
 
@@ -44,7 +32,7 @@ int byteOfStr(const string s, const int i) {
 
 // bytesOf — a 3-byte string from explicit byte values, for payloads a literal
 // cannot hold.
-string bytesOf(const int a, const int b, const int c) {
+private string bytesOf(const int a, const int b, const int c) {
     string res
     pointer p = mem.alloc(3)
     mem.writeByte(p, 0, (byte)a)
@@ -68,8 +56,8 @@ string bytesOf(const int a, const int b, const int c) {
 // source. mkHttp above builds its terminators from bytes, independently of the
 // helpers in http.fly, so the two cannot be wrong together.
 //
-// STAGE=0 cannot run the 7xx case on Windows (no -lws2_32 in the seed's C++
-// ToolChain) — run at STAGE=1 or STAGE=2.
+// STAGE=0 cannot run the 7xx case on Windows (no -lws2_32 in the ToolChain of the
+// seed pinned when this suite was written) — run at STAGE=1 or STAGE=2.
 //
 // Assert codes: 1xx request line, 2xx headers, 3xx body/length/completeness,
 // 4xx response serialization, 5xx URL splitting, 6xx response parsing,
@@ -169,6 +157,9 @@ suite HttpSuite {
             assert.assertEqI(http.contentLength(mkHttp("GET / HTTP/1.1~Host: x~~")), 0 - 1, 306)
             assert.assertEqI(http.contentLength(mkHttp("POST / HTTP/1.1~Content-Length: abc~~")), 0 - 1, 307)
             assert.assertEqI(http.contentLength(mkHttp("POST / HTTP/1.1~Content-Length: 0~~")), 0, 308)
+            // Beyond an int: -1, never an overflow (fly-lang/fly#335).
+            assert.assertEqI(http.contentLength(mkHttp("POST / HTTP/1.1~Content-Length: 99999999999~~")), 0 - 1,
+                    313)
         }
         case "isComplete is the receive loop's stop condition": {
             // header block not terminated yet
@@ -289,6 +280,7 @@ suite HttpSuite {
         case "a non-numeric port is -1": {
             assert.assertEqI(http.urlPort("http://a.b:xy/"), 0 - 1, 514)
             assert.assertEqI(http.urlPort("http://a.b:/"), 0 - 1, 515)
+            assert.assertEqI(http.urlPort("http://a.b:99999999999/"), 0 - 1, 521)     // fly-lang/fly#335
         }
         case "an empty URL": {
             assert.assertEmpty(http.urlHost(""), 516)
@@ -317,6 +309,7 @@ suite HttpSuite {
         }
         case "an unparseable status line is -1": {
             assert.assertEqI(http.respStatus(""), 0 - 1, 606)
+            assert.assertEqI(http.respStatus(mkHttp("HTTP/1.1 99999999999 X~~")), 0 - 1, 609)
             assert.assertEqI(http.respStatus(mkHttp("garbage~~")), 0 - 1, 607)
             assert.assertEqI(http.respStatus(mkHttp("HTTP/1.1 abc Bad~~")), 0 - 1, 608)
         }
@@ -363,6 +356,11 @@ suite HttpSuite {
         }
         case "a malformed size line decodes to empty": {
             assert.assertEmpty(http.dechunk(mkHttp("zz~hello~0~~")), 814)
+        }
+        case "a hostile chunk size decodes to empty (fly-lang/fly#335)": {
+            // The bounds check added the size to the offset and overflowed.
+            assert.assertEmpty(http.dechunk(mkHttp("7fffffff~hello~0~~")), 824)
+            assert.assertEmpty(http.dechunk(mkHttp("fffffffff~hello~0~~")), 825)
         }
         case "isComplete UNDERSTANDS chunking": {
             // This is the bug the chunked support fixed: with no Content-Length,

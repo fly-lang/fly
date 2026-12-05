@@ -14,6 +14,7 @@ suite SemaRegistrySuite {
 
     void builtinTest() {
         case "builtin types registered + lookup": {
+            Pool casePool = openPool()
             Registry reg = new Registry(null)
             Symbol it = reg.LookupBuiltinType("int")
             assert.assertTrue(it != null, 1)
@@ -23,18 +24,23 @@ suite SemaRegistrySuite {
             assert.assertTrue(st != null, 4)
             Symbol no = reg.LookupBuiltinType("nope")
             assert.assertTrue(no == null, 5)
+            delete reg
+            delete casePool
         }
         case "SemaBuiltin getters carry names + ranks": {
+            Pool casePool = openPool()
             SemaIntType i = SemaBuiltin.getIntType()
             assert.assertStr(i.getName(), "int", 6)
             assert.assertEqI(i.getRank(), 31, 7)
             SemaType s = SemaBuiltin.getStringType()
             assert.assertTrue(s.isString(), 8)
+            delete casePool
         }
     }
 
     void namespaceTest() {
         case "default + get-or-create + caching": {
+            Pool casePool = openPool()
             Registry reg = new Registry(null)
             SemaNameSpace def = reg.getDefaultNameSpace()
             assert.assertStr(def.getName(), "default", 10)
@@ -48,11 +54,15 @@ suite SemaRegistrySuite {
             assert.assertStr(ns.getName(), "ast", 11)
             SemaNameSpace ns2 = reg.getOrCreateNameSpace(path)
             assert.assertTrue(ns == ns2, 12)
+            delete path
+            delete reg
+            delete casePool
         }
     }
 
     void modulesBodiesTest() {
         case "modules + bodies accumulate": {
+            Pool casePool = openPool()
             Registry reg = new Registry(null)
             SourceLocation loc = slGetFileLoc(0)
             ASTModule am = new ASTModule(loc, "m.fly")
@@ -63,11 +73,14 @@ suite SemaRegistrySuite {
             assert.assertEqI((int)ms.size(), 1, 20)
             List<SemaFunctionBase> bs = reg.getBodies()
             assert.assertEqI((int)bs.size(), 0, 21)
+            delete reg
+            delete casePool
         }
     }
 
     void lookupFunctionTest() {
         case "exact-match function lookup by signature": {
+            Pool casePool = openPool()
             Registry reg = new Registry(null)
             SymbolTable scope = new SymbolTable(reg.getGlobalScope())
             SemaNode dummy = new SemaNode(SemaKind.FUNCTION)
@@ -95,6 +108,12 @@ suite SemaRegistrySuite {
             wrongType.add(SemaBuiltin.getStringType())
             Symbol miss2 = reg.LookupFunctionExact("add", wrongType, scope)
             assert.assertTrue(miss2 == null, 33)
+            delete wrongType
+            delete wrongArity
+            delete good
+            delete sig
+            delete reg
+            delete casePool
         }
     }
 }

@@ -1,0 +1,120 @@
+import fly.os.env
+
+// The labels a switch keeps taking (fly-lang/fly#336): constants of the type
+// of the switch value that fit it - literals at the edges of the type, enum
+// constants (qualified or bare), `static const` fields, constant expressions
+// and casts - and a switch over a bool. A wrong value exits with the number of
+// its line.
+
+enum Color {
+    RED,
+    GREEN,
+    BLUE
+}
+
+class Limits {
+    public static const int LOW = -5
+    public static const long HIGH = (long)1 << 40
+}
+
+void check(const bool ok, const int line) {
+    if ok == false {
+        env.exit(line)
+    }
+}
+
+int ofByte(const byte b) {
+    int r = 0
+    switch b {
+        case 0:
+            r = 1
+        case 255:
+            r = 2
+        case (byte)300:
+            r = 3
+        default:
+            r = 9
+    }
+    return r
+}
+
+int ofInt(const int x) {
+    int r = 0
+    switch x {
+        case -2147483647 - 1:
+            r = 1
+        case 2147483647:
+            r = 2
+        case Limits.LOW:
+            r = 3
+        case 2 * 3 + 1:
+            r = 4
+        default:
+            r = 9
+    }
+    return r
+}
+
+int ofLong(const long x) {
+    int r = 0
+    switch x {
+        case Limits.HIGH:
+            r = 1
+        case 4294967299:
+            r = 2
+        case -1:
+            r = 3
+        default:
+            r = 9
+    }
+    return r
+}
+
+int ofUlong(const ulong x) {
+    int r = 0
+    switch x {
+        case 18446744073709551615:
+            r = 1
+        case 0:
+            r = 2
+        default:
+            r = 9
+    }
+    return r
+}
+
+int ofColor(const Color c) {
+    int r = 0
+    switch c {
+        case Color.RED:
+            r = 1
+        case Color.GREEN, Color.BLUE:
+            r = 2
+    }
+    return r
+}
+
+int ofBool(const bool b) {
+    int r = 0
+    switch b {
+        case true:
+            r = 1
+        case false:
+            r = 2
+    }
+    return r
+}
+
+void main() {
+    check(ofByte(255) == 2, 109)
+    check(ofByte(44) == 3, 110)
+    check(ofInt(-2147483647 - 1) == 1, 111)
+    check(ofInt(-5) == 3, 112)
+    check(ofInt(7) == 4, 113)
+    check(ofLong((long)1 << 40) == 1, 114)
+    check(ofLong(4294967299) == 2, 115)
+    check(ofLong(3) == 9, 116)
+    check(ofUlong(18446744073709551615) == 1, 117)
+    check(ofColor(Color.BLUE) == 2, 118)
+    check(ofBool(false) == 2, 119)
+}

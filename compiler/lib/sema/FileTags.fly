@@ -1,0 +1,172 @@
+namespace fly.compiler.sema
+
+import fly.compiler.sema.SemaBuilder
+import fly.compiler.ast.ASTModule
+import fly.data.List
+import fly.os.path
+import fly.str
+
+// ─────────────────────────────────────────────────────────────────────────────
+// FileTags — which file tag the symbols of each source file of a build carry.
+//
+// A top-level `private` function or type belongs to its file, and so does
+// everything a file with no `namespace` declares: their symbols carry the file
+// next to the namespace (SemaBuilder.privateNs, symbolNs). The tag is the file's
+// base name (`..f_p` for `p.fly`), which does not identify the file: `a/p.fly`
+// and `b/p.fly` of one namespace, each with its own `private int helper()`,
+// emitted one symbol twice, and their private classes shared one type identity,
+// one release helper, one initializer (fly-lang/fly#280).
+//
+// assign() runs before the modules are resolved. The source files of one
+// namespace that would get the same tag take instead the path that tells them
+// apart: the part below the directory they have in common, without `.fly`,
+// spelled so that two paths never give one tag (`..d_a_2fp` for `a/p.fly`,
+// `..d_b_2fp` for `b/p.fly`). Every other file keeps its base name, so a tag
+// changes only for the files that share one. A header never takes part: its
+// symbols were emitted by the build of its library, under the base name.
+// ─────────────────────────────────────────────────────────────────────────────
+
+public class FileTags {
+
+    public FileTags() { }
+
+    // assign — set the file tag of every module of `mods` (ASTModule.setFileTag):
+    // empty for a file whose base name is enough, the path tag otherwise.
+    public static void assign(const List<ASTModule> mods) {
+        // what each source file would collide on: its namespace as the symbols
+        // spell it, and its base-name tag
+        List<string> groups = new List<string>()
+        List<string> keys = new List<string>()
+        int i = 0
+        while i < mods.size() {
+            ASTModule m = mods.get(i)
+            m.setFileTag("")
+            if FileTags.isSource(m) {
+                string flat = SemaBuilder.moduleNsFlat(m)
+                string g = str.concat(flat, str.concat(" ", SemaBuilder.fileTag(m)))
+                groups.add(g)
+                keys.add(FileTags.pathKey(m.getName()))
+            } else {
+                groups.add("")
+                keys.add("")
+            }
+            i = i + 1
+        }
+        i = 0
+        while i < mods.size() {
+            if str.isEmpty(groups.get(i)) == false {
+                List<int> same = new List<int>()
+                int j = 0
+                while j < mods.size() {
+                    if str.equals(groups.get(j), groups.get(i)) {
+                        same.add(j)
+                    }
+                    j = j + 1
+                }
+                // a group is tagged once, from its first file
+                if same.size() > 1 && same.get(0) == i {
+                    FileTags.tagGroup(mods, keys, same)
+                }
+                delete same
+            }
+            i = i + 1
+        }
+        delete keys
+        delete groups
+    }
+
+    // tagGroup — give the files `same` (indexes in mods) their path tags.
+    static void tagGroup(const List<ASTModule> mods, const List<string> keys, const List<int> same) {
+        int common = FileTags.commonDir(keys, same)
+        int k = 0
+        while k < same.size() {
+            int at = same.get(k)
+            string key = keys.get(at)
+            string rel = str.substring(key, common, str.len(key))
+            if str.endsWith(rel, ".fly") {
+                string cut = str.substring(rel, 0, str.len(rel) - 4)
+                rel = cut
+            }
+            ASTModule m = mods.get(at)
+            m.setFileTag(str.concat("..d_", FileTags.encode(rel)))
+            k = k + 1
+        }
+    }
+
+    // commonDir — the length of the directory part the paths `same` share: up to
+    // and including the last '/' of their common prefix (0 when they share none).
+    static int commonDir(const List<string> keys, const List<int> same) {
+        string first = keys.get(same.get(0))
+        int n = str.len(first)
+        int k = 1
+        while k < same.size() {
+            string other = keys.get(same.get(k))
+            int m = str.len(other)
+            if m < n {
+                n = m
+            }
+            int c = 0
+            while c < n && str.byteAt(first, c) == str.byteAt(other, c) {
+                c = c + 1
+            }
+            n = c
+            k = k + 1
+        }
+        int cut = 0
+        int p = 0
+        while p < n {
+            if str.byteAt(first, p) == 47 {     // '/'
+                cut = p + 1
+            }
+            p = p + 1
+        }
+        return cut
+    }
+
+    // encode — a path in a symbol-safe spelling that keeps two paths apart:
+    // letters and digits as they are, any other byte as '_' and its two hex
+    // digits (`a/p` → `a_2fp`, `a_p` → `a_5fp`).
+    public static string encode(const string rel) {
+        string hex = "0123456789abcdef"
+        string r = ""
+        int i = 0
+        int n = str.len(rel)
+        while i < n {
+            byte b = str.byteAt(rel, i)
+            bool keep = (b >= 48 && b <= 57) || (b >= 65 && b <= 90) || (b >= 97 && b <= 122)
+            if keep {
+                string t = str.concat(r, str.substring(rel, i, i + 1))
+                r = t
+            } else {
+                int v = (int)b & 255
+                int hi = v / 16
+                int lo = v % 16
+                string h = str.concat(str.substring(hex, hi, hi + 1), str.substring(hex, lo, lo + 1))
+                string t = str.concat(r, str.concat("_", h))
+                r = t
+            }
+            i = i + 1
+        }
+        return r
+    }
+
+    // isSource — a `.fly` file of this build, not the header of a library.
+    static bool isSource(const ASTModule m) {
+        if m.isHeader() {
+            return false
+        }
+        if str.endsWith(m.getName(), ".fly.h") {
+            return false
+        }
+        return true
+    }
+
+    // pathKey — what identifies a source file: its absolute, normalized path with
+    // '/' separators, so `main.fly`, `./main.fly` and the path a directory walk
+    // builds for it are one file, while two files of the same base name in two
+    // directories are two. path.absolute reads a Windows `\` as a separator
+    // and writes '/' (fly-lang/fly#302).
+    public static string pathKey(const string file) {
+        return path.absolute(file)
+    }
+}

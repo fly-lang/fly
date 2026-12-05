@@ -1,3 +1,4 @@
+import fly.compiler.basic.*
 import fly.compiler.sema.*
 import fly.assert
 
@@ -10,6 +11,7 @@ suite SemaTypeSuite {
 
     void builtinTest() {
         case "bool / void / string / error / complex predicates": {
+            Pool casePool = openPool()
             SemaBoolType b = new SemaBoolType()
             assert.assertTrue(b.isBool(), 1)
             assert.assertTrue(b.isNumber() == false, 2)
@@ -24,11 +26,13 @@ suite SemaTypeSuite {
             assert.assertTrue(e.isError(), 7)
             SemaComplexType c = new SemaComplexType()
             assert.assertTrue(c.isComplex(), 8)
+            delete casePool
         }
     }
 
     void intTest() {
         case "int kinds: rank, signedness, predicates": {
+            Pool casePool = openPool()
             SemaIntType i = new SemaIntType(SemaIntTypeKind.TYPE_INT, "int")
             assert.assertTrue(i.isInteger(), 10)
             assert.assertTrue(i.isNumber(), 11)
@@ -47,11 +51,13 @@ suite SemaTypeSuite {
             SemaIntType lo = new SemaIntType(SemaIntTypeKind.TYPE_LONG, "long")
             assert.assertEqI(lo.getRank(), 63, 19)
             assert.assertTrue(lo.isSigned(), 20)
+            delete casePool
         }
     }
 
     void floatTest() {
         case "float kinds: rank outranks ints": {
+            Pool casePool = openPool()
             SemaFloatType f = new SemaFloatType(SemaFloatTypeKind.TYPE_FLOAT, "float")
             assert.assertTrue(f.isFloat(), 30)
             assert.assertTrue(f.isNumber(), 31)
@@ -59,22 +65,26 @@ suite SemaTypeSuite {
             SemaFloatType d = new SemaFloatType(SemaFloatTypeKind.TYPE_DOUBLE, "double")
             assert.assertEqI(d.getRank(), 640, 33)
             assert.assertTrue(d.getFloatKind() == SemaFloatTypeKind.TYPE_DOUBLE, 34)
+            delete casePool
         }
     }
 
     void equalsTest() {
         case "name-based type identity": {
+            Pool casePool = openPool()
             SemaIntType i1 = new SemaIntType(SemaIntTypeKind.TYPE_INT, "int")
             SemaIntType i2 = new SemaIntType(SemaIntTypeKind.TYPE_INT, "int")
             SemaIntType lo = new SemaIntType(SemaIntTypeKind.TYPE_LONG, "long")
             assert.assertTrue(i1.isEquals(i2), 40)
             assert.assertTrue(i1.isEquals(lo) == false, 41)
             assert.assertTrue(i1.isEquals(null) == false, 42)
+            delete casePool
         }
     }
 
     void arrayAndParamTest() {
         case "array element type + type param bound": {
+            Pool casePool = openPool()
             SemaIntType elem = new SemaIntType(SemaIntTypeKind.TYPE_INT, "int")
             SemaArrayType arr = new SemaArrayType(elem, 8)
             assert.assertTrue(arr.isArray(), 50)
@@ -90,6 +100,7 @@ suite SemaTypeSuite {
             tp.setBound(elem)
             SemaType bd = tp.getBound()
             assert.assertTrue(bd.isInteger(), 57)
+            delete casePool
         }
     }
 }

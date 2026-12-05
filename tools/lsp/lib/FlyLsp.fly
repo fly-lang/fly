@@ -1,4 +1,7 @@
+namespace fly.lsp
+
 import fly.os.io
+import fly.os.env
 import fly.lsp.LspServer
 
 // fly-lsp — the Fly language server. Speaks LSP over stdio.
@@ -7,9 +10,16 @@ import fly.lsp.LspServer
 // collapses \r\n and stops at 0x1A, a text-mode fd 1 rewrites the frame
 // terminators — either alone permanently desyncs the Content-Length framing.
 // They are no-ops on POSIX.
+//
+// The exit code is the one LSP asks for: 0 after a shutdown, 1 without one.
 void main() {
     io.setBinaryMode(0)
     io.setBinaryMode(1)
     LspServer server = new LspServer()
     server.run()
+    int code = server.getExitCode()
+    delete server
+    if code != 0 {
+        env.exit(code)
+    }
 }

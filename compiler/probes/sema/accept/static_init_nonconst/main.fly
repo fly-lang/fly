@@ -1,0 +1,29 @@
+// A static field's initializer may read another static field that is not a
+// constant (fly-lang/fly#256): `b` is then initialized on the first use, after
+// the fields declared before it. An instance field's initializer may call a
+// method of its class declared after it.
+class K {
+    public static int a = 1
+    public static int b = a + 1
+    public int c = K.next()
+
+    public K() {
+    }
+
+    public static int next() {
+        b = b + 1
+        return b
+    }
+}
+
+void main() {
+    if K.b != 2 {
+        fail 1, "first value"
+    }
+    K k = new K()
+    if k.c != 3 {
+        delete k
+        fail 2, "second value"
+    }
+    delete k
+}

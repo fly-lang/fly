@@ -1,0 +1,21 @@
+class A {
+    public int run(int n) {
+        n = n + 1
+        return n
+    }
+}
+
+// const added: a call through A passes n by reference, B would read it by value
+class B : A {
+    public int run(const int n) {
+        return n + 2
+    }
+}
+
+void main() {
+    A a = new B()
+    int k = 1
+    if a.run(k) != 3 {
+        fail 1, "run"
+    }
+}

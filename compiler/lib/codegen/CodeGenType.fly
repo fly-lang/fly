@@ -88,8 +88,9 @@ public class CodeGenType {
                 }
             }
         } elsif t.isFloat() {
+            // float rank 320 is 32-bit, double 640 is 64-bit (semaFloatRank)
             int rank = t.getRank()
-            if rank <= 32 {
+            if rank <= 320 {
                 llvm.floatTypeInContext(this.ctx, r)
             } else {
                 llvm.doubleTypeInContext(this.ctx, r)

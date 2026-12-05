@@ -115,11 +115,13 @@ suite OsIoSuite {
             FileWriter fw = new FileWriter()
             fw.fd = 42
             assert.assertEqI(fw.fd, 42, 201)
+            delete fw
         }
         case "FileReader is constructible from another namespace": {
             FileReader fr = new FileReader()
             fr.fd = 7
             assert.assertEqI(fr.fd, 7, 202)
+            delete fr
         }
         case "fs.File is constructible from another namespace": {
             File f = new File()
@@ -133,6 +135,8 @@ suite OsIoSuite {
             b.fd = 2
             assert.assertEqI(a.fd, 1, 204)
             assert.assertEqI(b.fd, 2, 205)
+            delete b
+            delete a
         }
     }
 
@@ -153,6 +157,7 @@ suite OsIoSuite {
             fw.close()
             assert.assertStr(fs.readStr(p), "hello_fw", 303)
             fs.del(p)
+            delete fw
         }
         case "two direct writes append in order": {
             // Both Bufs are built UP FRONT and held live across the writes: that
@@ -173,6 +178,7 @@ suite OsIoSuite {
             fw.close()
             assert.assertStr(fs.readStr(p), "abcdefgh", 306)
             fs.del(p)
+            delete fw
         }
     }
 
@@ -188,6 +194,7 @@ suite OsIoSuite {
             assert.assertEqL((long)all.size, 8, 402)
             r.close()          // the reader keeps the file open; fs.del no-ops otherwise
             fs.del(p)
+            delete r
         }
         case "readAll on an empty file yields an empty Buf": {
             string p = "fly_io_r_empty.txt"
@@ -198,6 +205,7 @@ suite OsIoSuite {
             assert.assertEqL((long)all.size, 0, 403)
             r.close()          // the reader keeps the file open; fs.del no-ops otherwise
             fs.del(p)
+            delete r
         }
         case "fileWriter yields a Writer that writes through": {
             string p = "fly_io_w.txt"
@@ -209,6 +217,7 @@ suite OsIoSuite {
             w.close()
             assert.assertStr(fs.readStr(p), "hello_w8", 404)
             fs.del(p)
+            delete w
         }
         case "readAll drains a payload larger than one read": {
             string p = "fly_io_r_big.txt"
@@ -220,6 +229,7 @@ suite OsIoSuite {
             assert.assertEqL((long)all.size, 10000, 405)
             r.close()          // the reader keeps the file open; fs.del no-ops otherwise
             fs.del(p)
+            delete r
         }
     }
 
@@ -233,6 +243,7 @@ suite OsIoSuite {
             w.close()
             assert.assertStr(fs.readStr(p), "written via helper", 502)
             fs.del(p)
+            delete w
         }
         case "writeString of the empty string writes nothing": {
             string p = "fly_io_ws_empty.txt"
@@ -242,6 +253,7 @@ suite OsIoSuite {
             w.close()
             assert.assertEqL((long)fs.size(p), 0, 503)
             fs.del(p)
+            delete w
         }
         case "writeAll writes a whole Buf": {
             string p = "fly_io_wa.txt"
@@ -253,6 +265,7 @@ suite OsIoSuite {
             w.close()
             assert.assertStr(fs.readStr(p), "buffered payload", 505)
             fs.del(p)
+            delete w
         }
         case "repeated writeString calls append": {
             string p = "fly_io_ws_rep.txt"
@@ -266,6 +279,7 @@ suite OsIoSuite {
             w.close()
             assert.assertEqL((long)fs.size(p), 20, 506)
             fs.del(p)
+            delete w
         }
     }
 
@@ -309,6 +323,8 @@ suite OsIoSuite {
             assert.assertStr(fs.readStr(dst), "copy me across", 711)
             fs.del(src)
             fs.del(dst)
+            delete w
+            delete r
         }
         case "copy of a payload larger than one chunk": {
             // 20000 bytes > the 8 KiB chunk, so the loop runs three times and the
@@ -329,6 +345,8 @@ suite OsIoSuite {
             assert.assertTrue(str.endsWith(fs.readStr(dst), "0123456789"), 715)
             fs.del(src)
             fs.del(dst)
+            delete w
+            delete r
         }
         case "copy of an empty stream moves nothing": {
             string src = "fly_io_cp_empty.txt"
@@ -344,6 +362,8 @@ suite OsIoSuite {
             assert.assertEqL((long)fs.size(dst), 0, 703)   // nothing read, nothing written
             fs.del(src)
             fs.del(dst)
+            delete w
+            delete r
         }
         case "copyN stops at n bytes": {
             // n < the chunk size, so to_read == nread and the length bug above
@@ -361,6 +381,8 @@ suite OsIoSuite {
             assert.assertStr(fs.readStr(dst), "0123", 705)
             fs.del(src)
             fs.del(dst)
+            delete w
+            delete r
         }
         case "copyN asking for more than the source holds": {
             string src = "fly_io_cpn_src.txt"
@@ -376,6 +398,8 @@ suite OsIoSuite {
             assert.assertStr(fs.readStr(dst), "0123456789", 707)
             fs.del(src)
             fs.del(dst)
+            delete w
+            delete r
         }
         case "copyN of zero bytes": {
             string src = "fly_io_cpn_src.txt"
@@ -391,6 +415,8 @@ suite OsIoSuite {
             assert.assertEqL((long)fs.size(dst), 0, 709)
             fs.del(src)
             fs.del(dst)
+            delete w
+            delete r
         }
     }
 
@@ -416,6 +442,7 @@ suite OsIoSuite {
             assert.assertEqI(b3 & 255, 51, 803)
             r.close()
             fs.del(p)
+            delete r
         }
         case "a second readExact continues where the first stopped": {
             string p = "fly_io_rx2.txt"
@@ -431,6 +458,7 @@ suite OsIoSuite {
             assert.assertEqI(s0 & 255, 52, 806)          // '4'
             r.close()
             fs.del(p)
+            delete r
         }
         case "asking for more than there is reports the short size": {
             string p = "fly_io_rx3.txt"
@@ -441,6 +469,7 @@ suite OsIoSuite {
             assert.assertEqL((long)b.size, 3, 807)
             r.close()
             fs.del(p)
+            delete r
         }
         case "readExact at EOF and of zero bytes are both empty": {
             string p = "fly_io_rx4.txt"
@@ -455,6 +484,7 @@ suite OsIoSuite {
             assert.assertEqL((long)none.size, 0, 810)
             r.close()
             fs.del(p)
+            delete r
         }
         case "readExact spanning the whole file matches its bytes": {
             string p = "fly_io_rx5.txt"
@@ -469,6 +499,7 @@ suite OsIoSuite {
             assert.assertStr(got, payload, 812)
             r.close()
             fs.del(p)
+            delete r
         }
         case "setBinaryMode succeeds on stdin and stdout": {
             // A NO-OP on POSIX; on Windows it takes the fd out of the UCRT's
@@ -503,12 +534,15 @@ suite OsIoSuite {
             env.stringArrayFree(lines)
             Writer sink = io.fileWriter(1)
             assert.assertEqL(io.copy(fr, sink), 0, 904)
+            delete sink
+            delete fr
         }
         case "a write that fails reports failure": {
             // FileWriter.write turned a failed write into 0, which writeString
             // and writeAll read as success
             Writer w = io.fileWriter(9999)
             assert.assertFalse(io.writeString(w, "x"), 905)
+            delete w
         }
         case "bufFree empties the Buf and tolerates a second call": {
             Buf b = bufOf("abc")

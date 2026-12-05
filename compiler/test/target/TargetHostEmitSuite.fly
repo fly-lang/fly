@@ -28,9 +28,11 @@ suite TargetHostEmitSuite {
             }
 
             string tri = hostTripleStr()
-            TargetInfo ti = targetInfoCreate(new TargetOptions(tri))
+            TargetOptions tiOpts = new TargetOptions(tri)
+            TargetInfo ti = targetInfoCreate(tiOpts)
             if ti.isValid() == false {
                 assert.assertTrue(true, 2)
+                delete tiOpts
                 return
             }
 
@@ -61,6 +63,12 @@ suite TargetHostEmitSuite {
             bool ok = false
             cgm.emitObjectOrAsm(ti, "/tmp/cg/hostemit.o", 1, ok)
             assert.assertTrue(ok, 5)
+            delete ti
+            delete cgm
+            delete ctx
+            delete mods
+            delete p
+            delete tiOpts
         }
     }
 }

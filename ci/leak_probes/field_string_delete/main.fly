@@ -1,0 +1,18 @@
+// `delete` of an object releases its string field (fly-lang/fly#324): the
+// value the field took from a temporary and the one it copied from a local.
+class Box {
+    string name
+    string tag
+}
+
+void main() {
+    string base = "abcdefghij"
+    int i = 0
+    while i < 2000000 {
+        Box b = new Box()
+        b.name = base + "k"
+        b.tag = base
+        delete b
+        i = i + 1
+    }
+}

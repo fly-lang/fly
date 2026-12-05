@@ -1,0 +1,8 @@
+// A reserved word as a parameter name: that error only, without an
+// "unclosed block" after it.
+int f(const int new) {
+    return 1
+}
+
+void main() {
+}

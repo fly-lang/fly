@@ -507,26 +507,31 @@ public class LLVM {
     public void initializeAllTargetInfos() {
         CLang lib = new CLang("libLLVM-20.so")
         lib.call("LLVMInitializeX86TargetInfo", new NoArgs())
+        delete lib
     }
 
     public void initializeAllTargets() {
         CLang lib = new CLang("libLLVM-20.so")
         lib.call("LLVMInitializeX86Target", new NoArgs())
+        delete lib
     }
 
     public void initializeAllTargetMCs() {
         CLang lib = new CLang("libLLVM-20.so")
         lib.call("LLVMInitializeX86TargetMC", new NoArgs())
+        delete lib
     }
 
     public void initializeAllAsmParsers() {
         CLang lib = new CLang("libLLVM-20.so")
         lib.call("LLVMInitializeX86AsmParser", new NoArgs())
+        delete lib
     }
 
     public void initializeAllAsmPrinters() {
         CLang lib = new CLang("libLLVM-20.so")
         lib.call("LLVMInitializeX86AsmPrinter", new NoArgs())
+        delete lib
     }
 
     // ── Per-backend registration ───────────────────────────────────────────────
@@ -543,6 +548,7 @@ public class LLVM {
         lib.call("LLVMInitializeX86Target", new NoArgs())
         lib.call("LLVMInitializeX86TargetMC", new NoArgs())
         lib.call("LLVMInitializeX86AsmPrinter", new NoArgs())
+        delete lib
     }
     public void initAArch64() {
         CLang lib = new CLang("libLLVM-20.so")
@@ -550,6 +556,7 @@ public class LLVM {
         lib.call("LLVMInitializeAArch64Target", new NoArgs())
         lib.call("LLVMInitializeAArch64TargetMC", new NoArgs())
         lib.call("LLVMInitializeAArch64AsmPrinter", new NoArgs())
+        delete lib
     }
     public void initARM() {
         CLang lib = new CLang("libLLVM-20.so")
@@ -557,6 +564,7 @@ public class LLVM {
         lib.call("LLVMInitializeARMTarget", new NoArgs())
         lib.call("LLVMInitializeARMTargetMC", new NoArgs())
         lib.call("LLVMInitializeARMAsmPrinter", new NoArgs())
+        delete lib
     }
     public void initMips() {
         CLang lib = new CLang("libLLVM-20.so")
@@ -564,6 +572,7 @@ public class LLVM {
         lib.call("LLVMInitializeMipsTarget", new NoArgs())
         lib.call("LLVMInitializeMipsTargetMC", new NoArgs())
         lib.call("LLVMInitializeMipsAsmPrinter", new NoArgs())
+        delete lib
     }
     public void initPowerPC() {
         CLang lib = new CLang("libLLVM-20.so")
@@ -571,6 +580,7 @@ public class LLVM {
         lib.call("LLVMInitializePowerPCTarget", new NoArgs())
         lib.call("LLVMInitializePowerPCTargetMC", new NoArgs())
         lib.call("LLVMInitializePowerPCAsmPrinter", new NoArgs())
+        delete lib
     }
     public void initRISCV() {
         CLang lib = new CLang("libLLVM-20.so")
@@ -578,6 +588,7 @@ public class LLVM {
         lib.call("LLVMInitializeRISCVTarget", new NoArgs())
         lib.call("LLVMInitializeRISCVTargetMC", new NoArgs())
         lib.call("LLVMInitializeRISCVAsmPrinter", new NoArgs())
+        delete lib
     }
     public void initSparc() {
         CLang lib = new CLang("libLLVM-20.so")
@@ -585,6 +596,7 @@ public class LLVM {
         lib.call("LLVMInitializeSparcTarget", new NoArgs())
         lib.call("LLVMInitializeSparcTargetMC", new NoArgs())
         lib.call("LLVMInitializeSparcAsmPrinter", new NoArgs())
+        delete lib
     }
     public void initSystemZ() {
         CLang lib = new CLang("libLLVM-20.so")
@@ -592,6 +604,7 @@ public class LLVM {
         lib.call("LLVMInitializeSystemZTarget", new NoArgs())
         lib.call("LLVMInitializeSystemZTargetMC", new NoArgs())
         lib.call("LLVMInitializeSystemZAsmPrinter", new NoArgs())
+        delete lib
     }
     public void initWebAssembly() {
         CLang lib = new CLang("libLLVM-20.so")
@@ -599,6 +612,7 @@ public class LLVM {
         lib.call("LLVMInitializeWebAssemblyTarget", new NoArgs())
         lib.call("LLVMInitializeWebAssemblyTargetMC", new NoArgs())
         lib.call("LLVMInitializeWebAssemblyAsmPrinter", new NoArgs())
+        delete lib
     }
     public void initBPF() {
         CLang lib = new CLang("libLLVM-20.so")
@@ -606,6 +620,7 @@ public class LLVM {
         lib.call("LLVMInitializeBPFTarget", new NoArgs())
         lib.call("LLVMInitializeBPFTargetMC", new NoArgs())
         lib.call("LLVMInitializeBPFAsmPrinter", new NoArgs())
+        delete lib
     }
     public void initNVPTX() {
         CLang lib = new CLang("libLLVM-20.so")
@@ -613,6 +628,7 @@ public class LLVM {
         lib.call("LLVMInitializeNVPTXTarget", new NoArgs())
         lib.call("LLVMInitializeNVPTXTargetMC", new NoArgs())
         lib.call("LLVMInitializeNVPTXAsmPrinter", new NoArgs())
+        delete lib
     }
     public void initAMDGPU() {
         CLang lib = new CLang("libLLVM-20.so")
@@ -620,6 +636,7 @@ public class LLVM {
         lib.call("LLVMInitializeAMDGPUTarget", new NoArgs())
         lib.call("LLVMInitializeAMDGPUTargetMC", new NoArgs())
         lib.call("LLVMInitializeAMDGPUAsmPrinter", new NoArgs())
+        delete lib
     }
     public void initAVR() {
         CLang lib = new CLang("libLLVM-20.so")
@@ -627,6 +644,7 @@ public class LLVM {
         lib.call("LLVMInitializeAVRTarget", new NoArgs())
         lib.call("LLVMInitializeAVRTargetMC", new NoArgs())
         lib.call("LLVMInitializeAVRAsmPrinter", new NoArgs())
+        delete lib
     }
     public void initMSP430() {
         CLang lib = new CLang("libLLVM-20.so")
@@ -634,6 +652,7 @@ public class LLVM {
         lib.call("LLVMInitializeMSP430Target", new NoArgs())
         lib.call("LLVMInitializeMSP430TargetMC", new NoArgs())
         lib.call("LLVMInitializeMSP430AsmPrinter", new NoArgs())
+        delete lib
     }
     public void initHexagon() {
         CLang lib = new CLang("libLLVM-20.so")
@@ -641,6 +660,7 @@ public class LLVM {
         lib.call("LLVMInitializeHexagonTarget", new NoArgs())
         lib.call("LLVMInitializeHexagonTargetMC", new NoArgs())
         lib.call("LLVMInitializeHexagonAsmPrinter", new NoArgs())
+        delete lib
     }
     public void initLanai() {
         CLang lib = new CLang("libLLVM-20.so")
@@ -648,6 +668,7 @@ public class LLVM {
         lib.call("LLVMInitializeLanaiTarget", new NoArgs())
         lib.call("LLVMInitializeLanaiTargetMC", new NoArgs())
         lib.call("LLVMInitializeLanaiAsmPrinter", new NoArgs())
+        delete lib
     }
     public void initXCore() {
         CLang lib = new CLang("libLLVM-20.so")
@@ -655,6 +676,7 @@ public class LLVM {
         lib.call("LLVMInitializeXCoreTarget", new NoArgs())
         lib.call("LLVMInitializeXCoreTargetMC", new NoArgs())
         lib.call("LLVMInitializeXCoreAsmPrinter", new NoArgs())
+        delete lib
     }
     public void initVE() {
         CLang lib = new CLang("libLLVM-20.so")
@@ -662,11 +684,13 @@ public class LLVM {
         lib.call("LLVMInitializeVETarget", new NoArgs())
         lib.call("LLVMInitializeVETargetMC", new NoArgs())
         lib.call("LLVMInitializeVEAsmPrinter", new NoArgs())
+        delete lib
     }
 
     public void shutdown() {
         CLang lib = new CLang("libLLVM-20.so")
         lib.call("LLVMShutdown", new NoArgs())
+        delete lib
     }
 
     // ── Context ───────────────────────────────────────────────────────────────
@@ -674,6 +698,7 @@ public class LLVM {
     public void contextCreate(pointer ctx) {
         CLang lib = new CLang("libLLVM-20.so")
         lib.call("LLVMContextCreate", new NoArgs(), ctx)
+        delete lib
     }
 
     public void contextDispose(const pointer ctx) {
@@ -681,11 +706,13 @@ public class LLVM {
         a.a = ctx
         CLang lib = new CLang("libLLVM-20.so")
         lib.call("LLVMContextDispose", a)
+        delete lib
     }
 
     public void getGlobalContext(pointer ctx) {
         CLang lib = new CLang("libLLVM-20.so")
         lib.call("LLVMGetGlobalContext", new NoArgs(), ctx)
+        delete lib
     }
 
     // ── Module ────────────────────────────────────────────────────────────────
@@ -696,6 +723,7 @@ public class LLVM {
         a.a = ctx
         CLang lib = new CLang("libLLVM-20.so")
         lib.call("LLVMModuleCreateWithNameInContext", a, mod)
+        delete lib
     }
 
     public void disposeModule(const pointer mod) {
@@ -703,6 +731,7 @@ public class LLVM {
         a.a = mod
         CLang lib = new CLang("libLLVM-20.so")
         lib.call("LLVMDisposeModule", a)
+        delete lib
     }
 
     public void setDataLayout(const pointer mod, const string layout) {
@@ -711,6 +740,7 @@ public class LLVM {
         a.b = cbuf(layout)
         CLang lib = new CLang("libLLVM-20.so")
         lib.call("LLVMSetDataLayout", a)
+        delete lib
     }
 
     public void setTarget(const pointer mod, const string triple) {
@@ -719,6 +749,7 @@ public class LLVM {
         a.b = cbuf(triple)
         CLang lib = new CLang("libLLVM-20.so")
         lib.call("LLVMSetTarget", a)
+        delete lib
     }
 
     public void printModuleToFile(const pointer mod, const string filename) {
@@ -732,6 +763,7 @@ public class LLVM {
         a.c = 0
         CLang lib = new CLang("libLLVM-20.so")
         lib.call("LLVMPrintModuleToFile", a)
+        delete lib
     }
 
     // printModuleToFileChecked — like printModuleToFile, but surfaces the LLVMBool
@@ -758,6 +790,7 @@ public class LLVM {
         } else {
             ok = true
         }
+        delete lib
     }
 
     public void writeBitcodeToFile(const pointer mod, const string path) {
@@ -766,6 +799,7 @@ public class LLVM {
         a.s = path
         CLang lib = new CLang("libLLVM-20.so")
         lib.call("LLVMWriteBitcodeToFile", a)
+        delete lib
     }
 
     // writeBitcodeToFileChecked — writeBitcodeToFile + the write result:
@@ -779,6 +813,7 @@ public class LLVM {
         int rc = 0
         lib.call("LLVMWriteBitcodeToFile", a, rc)
         ok = rc == 0
+        delete lib
     }
 
     public void verifyModule(const pointer mod, bool ok) {
@@ -796,6 +831,7 @@ public class LLVM {
         } else {
             ok = false
         }
+        delete lib
     }
 
     // verifyModuleMsg — like verifyModule, but also RETURNS LLVM's failure reason
@@ -846,10 +882,13 @@ public class LLVM {
                     mem.writeByte(copy, i, b)
                     i = i + 1
                 }
-                return str.fromBytes(copy, len)
+                string result = str.fromBytes(copy, len)
+                delete lib
+                return result
             }
             this.disposeMessage(mp)
         }
+        delete lib
         return res
     }
 
@@ -860,6 +899,7 @@ public class LLVM {
         a.a = ctx
         CLang lib = new CLang("libLLVM-20.so")
         lib.call("LLVMInt1TypeInContext", a, ty)
+        delete lib
     }
 
     public void int8TypeInContext(const pointer ctx, pointer ty) {
@@ -867,6 +907,7 @@ public class LLVM {
         a.a = ctx
         CLang lib = new CLang("libLLVM-20.so")
         lib.call("LLVMInt8TypeInContext", a, ty)
+        delete lib
     }
 
     public void int16TypeInContext(const pointer ctx, pointer ty) {
@@ -874,6 +915,7 @@ public class LLVM {
         a.a = ctx
         CLang lib = new CLang("libLLVM-20.so")
         lib.call("LLVMInt16TypeInContext", a, ty)
+        delete lib
     }
 
     public void int32TypeInContext(const pointer ctx, pointer ty) {
@@ -881,6 +923,7 @@ public class LLVM {
         a.a = ctx
         CLang lib = new CLang("libLLVM-20.so")
         lib.call("LLVMInt32TypeInContext", a, ty)
+        delete lib
     }
 
     public void int64TypeInContext(const pointer ctx, pointer ty) {
@@ -888,6 +931,7 @@ public class LLVM {
         a.a = ctx
         CLang lib = new CLang("libLLVM-20.so")
         lib.call("LLVMInt64TypeInContext", a, ty)
+        delete lib
     }
 
     public void intTypeInContext(const pointer ctx, const int bits, pointer ty) {
@@ -896,6 +940,7 @@ public class LLVM {
         a.n = bits
         CLang lib = new CLang("libLLVM-20.so")
         lib.call("LLVMIntTypeInContext", a, ty)
+        delete lib
     }
 
     // ── Types — float ─────────────────────────────────────────────────────────
@@ -905,6 +950,7 @@ public class LLVM {
         a.a = ctx
         CLang lib = new CLang("libLLVM-20.so")
         lib.call("LLVMFloatTypeInContext", a, ty)
+        delete lib
     }
 
     public void doubleTypeInContext(const pointer ctx, pointer ty) {
@@ -912,6 +958,7 @@ public class LLVM {
         a.a = ctx
         CLang lib = new CLang("libLLVM-20.so")
         lib.call("LLVMDoubleTypeInContext", a, ty)
+        delete lib
     }
 
     // ── Types — other ─────────────────────────────────────────────────────────
@@ -921,6 +968,7 @@ public class LLVM {
         a.a = ctx
         CLang lib = new CLang("libLLVM-20.so")
         lib.call("LLVMVoidTypeInContext", a, ty)
+        delete lib
     }
 
     public void pointerType(const pointer elemTy, const int addrSpace, pointer ty) {
@@ -929,6 +977,7 @@ public class LLVM {
         a.n = addrSpace
         CLang lib = new CLang("libLLVM-20.so")
         lib.call("LLVMPointerType", a, ty)
+        delete lib
     }
 
     public void arrayType(const pointer elemTy, const int count, pointer ty) {
@@ -937,6 +986,7 @@ public class LLVM {
         a.n = count
         CLang lib = new CLang("libLLVM-20.so")
         lib.call("LLVMArrayType", a, ty)
+        delete lib
     }
 
     public void functionType(const pointer retTy, const pointer paramTypes, const int paramCount, const bool isVarArg,
@@ -949,6 +999,7 @@ public class LLVM {
         a.p = 0
         CLang lib = new CLang("libLLVM-20.so")
         lib.call("LLVMFunctionType", a, ty)
+        delete lib
     }
 
     public void structTypeInContext(const pointer ctx, const pointer elemTypes, const int elemCount, const bool packed,
@@ -961,6 +1012,7 @@ public class LLVM {
         a.p = 0
         CLang lib = new CLang("libLLVM-20.so")
         lib.call("LLVMStructTypeInContext", a, ty)
+        delete lib
     }
 
     public void structCreateNamed(const pointer ctx, const string name, pointer ty) {
@@ -969,6 +1021,7 @@ public class LLVM {
         a.s = name
         CLang lib = new CLang("libLLVM-20.so")
         lib.call("LLVMStructCreateNamed", a, ty)
+        delete lib
     }
 
     public void structSetBody(const pointer ty, const pointer elemTypes, const int elemCount, const bool packed) {
@@ -980,6 +1033,7 @@ public class LLVM {
         a.p = 0
         CLang lib = new CLang("libLLVM-20.so")
         lib.call("LLVMStructSetBody", a)
+        delete lib
     }
 
     // ── Functions ─────────────────────────────────────────────────────────────
@@ -991,6 +1045,7 @@ public class LLVM {
         a.b = fnTy
         CLang lib = new CLang("libLLVM-20.so")
         lib.call("LLVMAddFunction", a, fn)
+        delete lib
     }
 
     public void getNamedFunction(const pointer mod, const string name, pointer fn) {
@@ -999,6 +1054,7 @@ public class LLVM {
         a.s = name
         CLang lib = new CLang("libLLVM-20.so")
         lib.call("LLVMGetNamedFunction", a, fn)
+        delete lib
     }
 
     public void getParam(const pointer fn, const int index, pointer param) {
@@ -1007,6 +1063,7 @@ public class LLVM {
         a.n = index
         CLang lib = new CLang("libLLVM-20.so")
         lib.call("LLVMGetParam", a, param)
+        delete lib
     }
 
     public void setValueName2(const pointer val, const string name) {
@@ -1015,6 +1072,46 @@ public class LLVM {
         a.s = name
         CLang lib = new CLang("libLLVM-20.so")
         lib.call("LLVMSetValueName2", a)
+        delete lib
+    }
+
+    // getFirstFunction / getNextFunction — walk the functions of a module (0 at
+    // the end).
+    public void getFirstFunction(const pointer mod, pointer out) {
+        Ptr1Args a = new Ptr1Args()
+        a.a = mod
+        CLang lib = new CLang("libLLVM-20.so")
+        lib.call("LLVMGetFirstFunction", a, out)
+        delete lib
+    }
+
+    public void getNextFunction(const pointer fn, pointer out) {
+        Ptr1Args a = new Ptr1Args()
+        a.a = fn
+        CLang lib = new CLang("libLLVM-20.so")
+        lib.call("LLVMGetNextFunction", a, out)
+        delete lib
+    }
+
+    // isDeclaration — true for a global (a function) without a body here.
+    public void isDeclaration(const pointer val, bool out) {
+        Ptr1Args a = new Ptr1Args()
+        a.a = val
+        CLang lib = new CLang("libLLVM-20.so")
+        lib.call("LLVMIsDeclaration", a, out)
+        delete lib
+    }
+
+    // addFunctionStringAttr — the string attribute `key`="value" on function `fn`
+    // itself (LLVMAddTargetDependentFunctionAttr: both are C strings).
+    public void addFunctionStringAttr(const pointer fn, const string key, const string value) {
+        Ptr3Args a = new Ptr3Args()
+        a.a = fn
+        a.b = cbuf(key)
+        a.c = cbuf(value)
+        CLang lib = new CLang("libLLVM-20.so")
+        lib.call("LLVMAddTargetDependentFunctionAttr", a)
+        delete lib
     }
 
     public void setLinkage(const pointer val, const int linkage) {
@@ -1023,6 +1120,7 @@ public class LLVM {
         a.n = linkage
         CLang lib = new CLang("libLLVM-20.so")
         lib.call("LLVMSetLinkage", a)
+        delete lib
     }
 
     public void setVisibility(const pointer val, const int visibility) {
@@ -1031,6 +1129,7 @@ public class LLVM {
         a.n = visibility
         CLang lib = new CLang("libLLVM-20.so")
         lib.call("LLVMSetVisibility", a)
+        delete lib
     }
 
     public void typeOf(const pointer val, pointer ty) {
@@ -1038,6 +1137,7 @@ public class LLVM {
         a.a = val
         CLang lib = new CLang("libLLVM-20.so")
         lib.call("LLVMTypeOf", a, ty)
+        delete lib
     }
 
     // ── Basic blocks ──────────────────────────────────────────────────────────
@@ -1050,6 +1150,7 @@ public class LLVM {
         a.s = name
         CLang lib = new CLang("libLLVM-20.so")
         lib.call("LLVMAppendBasicBlockInContext", a, bb)
+        delete lib
     }
 
     public void getInsertBlock(const pointer builder, pointer bb) {
@@ -1057,6 +1158,7 @@ public class LLVM {
         a.a = builder
         CLang lib = new CLang("libLLVM-20.so")
         lib.call("LLVMGetInsertBlock", a, bb)
+        delete lib
     }
 
     public void getBasicBlockParent(const pointer bb, pointer fn) {
@@ -1064,6 +1166,7 @@ public class LLVM {
         a.a = bb
         CLang lib = new CLang("libLLVM-20.so")
         lib.call("LLVMGetBasicBlockParent", a, fn)
+        delete lib
     }
 
     public void getEntryBasicBlock(const pointer fn, pointer bb) {
@@ -1071,6 +1174,7 @@ public class LLVM {
         a.a = fn
         CLang lib = new CLang("libLLVM-20.so")
         lib.call("LLVMGetEntryBasicBlock", a, bb)
+        delete lib
     }
 
     public void getBasicBlockTerminator(const pointer bb, pointer term) {
@@ -1078,6 +1182,7 @@ public class LLVM {
         a.a = bb
         CLang lib = new CLang("libLLVM-20.so")
         lib.call("LLVMGetBasicBlockTerminator", a, term)
+        delete lib
     }
 
     // ── Builder ───────────────────────────────────────────────────────────────
@@ -1087,6 +1192,7 @@ public class LLVM {
         a.a = ctx
         CLang lib = new CLang("libLLVM-20.so")
         lib.call("LLVMCreateBuilderInContext", a, builder)
+        delete lib
     }
 
     public void disposeBuilder(const pointer builder) {
@@ -1094,6 +1200,7 @@ public class LLVM {
         a.a = builder
         CLang lib = new CLang("libLLVM-20.so")
         lib.call("LLVMDisposeBuilder", a)
+        delete lib
     }
 
     public void positionBuilderAtEnd(const pointer builder, const pointer bb) {
@@ -1102,6 +1209,7 @@ public class LLVM {
         a.b = bb
         CLang lib = new CLang("libLLVM-20.so")
         lib.call("LLVMPositionBuilderAtEnd", a)
+        delete lib
     }
 
     public void positionBuilderBefore(const pointer builder, const pointer instr) {
@@ -1110,6 +1218,7 @@ public class LLVM {
         a.b = instr
         CLang lib = new CLang("libLLVM-20.so")
         lib.call("LLVMPositionBuilderBefore", a)
+        delete lib
     }
 
     // ── Build — arithmetic ────────────────────────────────────────────────────
@@ -1122,6 +1231,7 @@ public class LLVM {
         a.s = name
         CLang lib = new CLang("libLLVM-20.so")
         lib.call("LLVMBuildAdd", a, v)
+        delete lib
     }
 
     public void buildSub(const pointer b, const pointer lhs, const pointer rhs, const string name, pointer v) {
@@ -1132,6 +1242,7 @@ public class LLVM {
         a.s = name
         CLang lib = new CLang("libLLVM-20.so")
         lib.call("LLVMBuildSub", a, v)
+        delete lib
     }
 
     public void buildMul(const pointer b, const pointer lhs, const pointer rhs, const string name, pointer v) {
@@ -1142,6 +1253,7 @@ public class LLVM {
         a.s = name
         CLang lib = new CLang("libLLVM-20.so")
         lib.call("LLVMBuildMul", a, v)
+        delete lib
     }
 
     public void buildSDiv(const pointer b, const pointer lhs, const pointer rhs, const string name, pointer v) {
@@ -1152,6 +1264,7 @@ public class LLVM {
         a.s = name
         CLang lib = new CLang("libLLVM-20.so")
         lib.call("LLVMBuildSDiv", a, v)
+        delete lib
     }
 
     public void buildUDiv(const pointer b, const pointer lhs, const pointer rhs, const string name, pointer v) {
@@ -1162,6 +1275,7 @@ public class LLVM {
         a.s = name
         CLang lib = new CLang("libLLVM-20.so")
         lib.call("LLVMBuildUDiv", a, v)
+        delete lib
     }
 
     public void buildSRem(const pointer b, const pointer lhs, const pointer rhs, const string name, pointer v) {
@@ -1172,6 +1286,7 @@ public class LLVM {
         a.s = name
         CLang lib = new CLang("libLLVM-20.so")
         lib.call("LLVMBuildSRem", a, v)
+        delete lib
     }
 
     public void buildURem(const pointer b, const pointer lhs, const pointer rhs, const string name, pointer v) {
@@ -1182,6 +1297,7 @@ public class LLVM {
         a.s = name
         CLang lib = new CLang("libLLVM-20.so")
         lib.call("LLVMBuildURem", a, v)
+        delete lib
     }
 
     public void buildFAdd(const pointer b, const pointer lhs, const pointer rhs, const string name, pointer v) {
@@ -1192,6 +1308,7 @@ public class LLVM {
         a.s = name
         CLang lib = new CLang("libLLVM-20.so")
         lib.call("LLVMBuildFAdd", a, v)
+        delete lib
     }
 
     public void buildFSub(const pointer b, const pointer lhs, const pointer rhs, const string name, pointer v) {
@@ -1202,6 +1319,7 @@ public class LLVM {
         a.s = name
         CLang lib = new CLang("libLLVM-20.so")
         lib.call("LLVMBuildFSub", a, v)
+        delete lib
     }
 
     public void buildFMul(const pointer b, const pointer lhs, const pointer rhs, const string name, pointer v) {
@@ -1212,6 +1330,7 @@ public class LLVM {
         a.s = name
         CLang lib = new CLang("libLLVM-20.so")
         lib.call("LLVMBuildFMul", a, v)
+        delete lib
     }
 
     public void buildFDiv(const pointer b, const pointer lhs, const pointer rhs, const string name, pointer v) {
@@ -1222,6 +1341,18 @@ public class LLVM {
         a.s = name
         CLang lib = new CLang("libLLVM-20.so")
         lib.call("LLVMBuildFDiv", a, v)
+        delete lib
+    }
+
+    public void buildFRem(const pointer b, const pointer lhs, const pointer rhs, const string name, pointer v) {
+        Ptr3StrArgs a = new Ptr3StrArgs()
+        a.a = b
+        a.b = lhs
+        a.c = rhs
+        a.s = name
+        CLang lib = new CLang("libLLVM-20.so")
+        lib.call("LLVMBuildFRem", a, v)
+        delete lib
     }
 
     public void buildNeg(const pointer b, const pointer v, const string name, pointer result) {
@@ -1231,6 +1362,7 @@ public class LLVM {
         a.s = name
         CLang lib = new CLang("libLLVM-20.so")
         lib.call("LLVMBuildNeg", a, result)
+        delete lib
     }
 
     public void buildFNeg(const pointer b, const pointer v, const string name, pointer result) {
@@ -1240,6 +1372,7 @@ public class LLVM {
         a.s = name
         CLang lib = new CLang("libLLVM-20.so")
         lib.call("LLVMBuildFNeg", a, result)
+        delete lib
     }
 
     // ── Build — bitwise ───────────────────────────────────────────────────────
@@ -1252,6 +1385,7 @@ public class LLVM {
         a.s = name
         CLang lib = new CLang("libLLVM-20.so")
         lib.call("LLVMBuildAnd", a, v)
+        delete lib
     }
 
     public void buildOr(const pointer b, const pointer lhs, const pointer rhs, const string name, pointer v) {
@@ -1262,6 +1396,7 @@ public class LLVM {
         a.s = name
         CLang lib = new CLang("libLLVM-20.so")
         lib.call("LLVMBuildOr", a, v)
+        delete lib
     }
 
     public void buildXor(const pointer b, const pointer lhs, const pointer rhs, const string name, pointer v) {
@@ -1272,6 +1407,7 @@ public class LLVM {
         a.s = name
         CLang lib = new CLang("libLLVM-20.so")
         lib.call("LLVMBuildXor", a, v)
+        delete lib
     }
 
     public void buildShl(const pointer b, const pointer lhs, const pointer rhs, const string name, pointer v) {
@@ -1282,6 +1418,7 @@ public class LLVM {
         a.s = name
         CLang lib = new CLang("libLLVM-20.so")
         lib.call("LLVMBuildShl", a, v)
+        delete lib
     }
 
     public void buildLShr(const pointer b, const pointer lhs, const pointer rhs, const string name, pointer v) {
@@ -1292,6 +1429,7 @@ public class LLVM {
         a.s = name
         CLang lib = new CLang("libLLVM-20.so")
         lib.call("LLVMBuildLShr", a, v)
+        delete lib
     }
 
     public void buildAShr(const pointer b, const pointer lhs, const pointer rhs, const string name, pointer v) {
@@ -1302,6 +1440,7 @@ public class LLVM {
         a.s = name
         CLang lib = new CLang("libLLVM-20.so")
         lib.call("LLVMBuildAShr", a, v)
+        delete lib
     }
 
     // ── Build — comparison ────────────────────────────────────────────────────
@@ -1317,6 +1456,7 @@ public class LLVM {
         a.s = name
         CLang lib = new CLang("libLLVM-20.so")
         lib.call("LLVMBuildICmp", a, v)
+        delete lib
     }
 
     // predicate: LLVMRealPredicate enum
@@ -1330,6 +1470,7 @@ public class LLVM {
         a.s = name
         CLang lib = new CLang("libLLVM-20.so")
         lib.call("LLVMBuildFCmp", a, v)
+        delete lib
     }
 
     // LLVMBuildSelect(B, If, Then, Else, Name) — ternary select instruction
@@ -1343,6 +1484,7 @@ public class LLVM {
         a.s = name
         CLang lib = new CLang("libLLVM-20.so")
         lib.call("LLVMBuildSelect", a, v)
+        delete lib
     }
 
     // ── Build — memory ────────────────────────────────────────────────────────
@@ -1356,8 +1498,7 @@ public class LLVM {
         // stage2 fly.exe overflowed the stack in scanTopLevelDecls scanning a
         // large source: ~1 MB of call-site temps in one frame). Emit every alloca
         // in the function's ENTRY block instead: a fixed frame slot, allocated
-        // once and reused per execution — mirroring the reference compiler's
-        // CreateEntryAlloca (CodeGenExpr.cpp) and its prologue AllocaLocalVars.
+        // once and reused per execution.
         // Safe to restore with positionBuilderAtEnd: this codegen only ever
         // appends at block ends (positionBuilderBefore is never used).
         pointer cur = 0
@@ -1398,6 +1539,7 @@ public class LLVM {
             this.positionBuilderAtEnd(b, cur)
             this.setCurrentDebugLocation(b, savedLoc)
         }
+        delete lib
     }
 
     public void buildLoad2(const pointer b, const pointer ty, const pointer ptr, const string name, pointer v) {
@@ -1411,6 +1553,7 @@ public class LLVM {
         a.s = name
         CLang lib = new CLang("libLLVM-20.so")
         lib.call("LLVMBuildLoad2", a, v)
+        delete lib
     }
 
     public void buildStore(const pointer b, const pointer val, const pointer ptr) {
@@ -1420,6 +1563,7 @@ public class LLVM {
         a.c = ptr
         CLang lib = new CLang("libLLVM-20.so")
         lib.call("LLVMBuildStore", a)
+        delete lib
     }
 
     public void buildGEP2(const pointer b, const pointer ty, const pointer ptr, const pointer indices,
@@ -1435,6 +1579,7 @@ public class LLVM {
         a.s = name
         CLang lib = new CLang("libLLVM-20.so")
         lib.call("LLVMBuildGEP2", a, v)
+        delete lib
     }
 
     // buildMalloc — LLVMBuildMalloc(B, Ty, Name): allocates sizeof(Ty) on the heap
@@ -1446,6 +1591,7 @@ public class LLVM {
         a.s = name
         CLang lib = new CLang("libLLVM-20.so")
         lib.call("LLVMBuildMalloc", a, v)
+        delete lib
     }
 
     // sizeOf — LLVMSizeOf(Ty): an i64 constant (ConstantExpr) of Ty's ABI size,
@@ -1455,6 +1601,7 @@ public class LLVM {
         a.a = ty
         CLang lib = new CLang("libLLVM-20.so")
         lib.call("LLVMSizeOf", a, v)
+        delete lib
     }
 
     // getModuleDataLayout — LLVMGetModuleDataLayout(M): the module's data layout
@@ -1464,6 +1611,7 @@ public class LLVM {
         a.a = mod
         CLang lib = new CLang("libLLVM-20.so")
         lib.call("LLVMGetModuleDataLayout", a, td)
+        delete lib
     }
 
     // offsetOfElement — LLVMOffsetOfElement(TD, StructTy, Idx): byte offset of field
@@ -1475,6 +1623,7 @@ public class LLVM {
         a.n = idx
         CLang lib = new CLang("libLLVM-20.so")
         lib.call("LLVMOffsetOfElement", a, v)
+        delete lib
     }
 
     // abiSizeOfType — LLVMABISizeOfType(TD, Ty): Ty's allocation size in bytes.
@@ -1484,6 +1633,7 @@ public class LLVM {
         a.b = ty
         CLang lib = new CLang("libLLVM-20.so")
         lib.call("LLVMABISizeOfType", a, v)
+        delete lib
     }
 
     // structGetTypeAtIndex — LLVMStructGetTypeAtIndex(StructTy, Idx): a field's type.
@@ -1493,6 +1643,7 @@ public class LLVM {
         a.n = idx
         CLang lib = new CLang("libLLVM-20.so")
         lib.call("LLVMStructGetTypeAtIndex", a, v)
+        delete lib
     }
 
     // buildMemSet — LLVMBuildMemSet(B, Ptr, Val, Len, Align): fill Len bytes at Ptr
@@ -1508,6 +1659,7 @@ public class LLVM {
         a.n = align
         CLang lib = new CLang("libLLVM-20.so")
         lib.call("LLVMBuildMemSet", a, v)
+        delete lib
     }
 
     public void buildStructGEP2(const pointer b, const pointer ty, const pointer ptr, const int idx, const string name,
@@ -1521,6 +1673,7 @@ public class LLVM {
         a.s = name
         CLang lib = new CLang("libLLVM-20.so")
         lib.call("LLVMBuildStructGEP2", a, v)
+        delete lib
     }
 
     public void buildInsertValue(const pointer b, const pointer agg, const pointer elt, const int idx,
@@ -1534,6 +1687,7 @@ public class LLVM {
         a.s = name
         CLang lib = new CLang("libLLVM-20.so")
         lib.call("LLVMBuildInsertValue", a, v)
+        delete lib
     }
 
     // buildMemCpy — full 6-arg LLVMBuildMemCpy(B, Dst, DstAlign, Src, SrcAlign,
@@ -1549,6 +1703,7 @@ public class LLVM {
         a.size = size
         CLang lib = new CLang("libLLVM-20.so")
         lib.call("LLVMBuildMemCpy", a, v)
+        delete lib
     }
 
     // buildMemMove — LLVMBuildMemMove(B, Dst, DstAlign, Src, SrcAlign, Size).
@@ -1565,6 +1720,7 @@ public class LLVM {
         a.size = size
         CLang lib = new CLang("libLLVM-20.so")
         lib.call("LLVMBuildMemMove", a, v)
+        delete lib
     }
 
     // ── Build — casts ─────────────────────────────────────────────────────────
@@ -1577,6 +1733,7 @@ public class LLVM {
         a.s = name
         CLang lib = new CLang("libLLVM-20.so")
         lib.call("LLVMBuildTrunc", a, v)
+        delete lib
     }
 
     public void buildZExt(const pointer b, const pointer val, const pointer destTy, const string name, pointer v) {
@@ -1587,6 +1744,7 @@ public class LLVM {
         a.s = name
         CLang lib = new CLang("libLLVM-20.so")
         lib.call("LLVMBuildZExt", a, v)
+        delete lib
     }
 
     public void buildSExt(const pointer b, const pointer val, const pointer destTy, const string name, pointer v) {
@@ -1597,6 +1755,7 @@ public class LLVM {
         a.s = name
         CLang lib = new CLang("libLLVM-20.so")
         lib.call("LLVMBuildSExt", a, v)
+        delete lib
     }
 
     public void buildFPToSI(const pointer b, const pointer val, const pointer destTy, const string name, pointer v) {
@@ -1607,6 +1766,18 @@ public class LLVM {
         a.s = name
         CLang lib = new CLang("libLLVM-20.so")
         lib.call("LLVMBuildFPToSI", a, v)
+        delete lib
+    }
+
+    public void buildFPToUI(const pointer b, const pointer val, const pointer destTy, const string name, pointer v) {
+        Ptr3StrArgs a = new Ptr3StrArgs()
+        a.a = b
+        a.b = val
+        a.c = destTy
+        a.s = name
+        CLang lib = new CLang("libLLVM-20.so")
+        lib.call("LLVMBuildFPToUI", a, v)
+        delete lib
     }
 
     public void buildSIToFP(const pointer b, const pointer val, const pointer destTy, const string name, pointer v) {
@@ -1617,6 +1788,7 @@ public class LLVM {
         a.s = name
         CLang lib = new CLang("libLLVM-20.so")
         lib.call("LLVMBuildSIToFP", a, v)
+        delete lib
     }
 
     public void buildUIToFP(const pointer b, const pointer val, const pointer destTy, const string name, pointer v) {
@@ -1627,6 +1799,7 @@ public class LLVM {
         a.s = name
         CLang lib = new CLang("libLLVM-20.so")
         lib.call("LLVMBuildUIToFP", a, v)
+        delete lib
     }
 
     public void buildFPExt(const pointer b, const pointer val, const pointer destTy, const string name, pointer v) {
@@ -1637,6 +1810,7 @@ public class LLVM {
         a.s = name
         CLang lib = new CLang("libLLVM-20.so")
         lib.call("LLVMBuildFPExt", a, v)
+        delete lib
     }
 
     public void buildFPTrunc(const pointer b, const pointer val, const pointer destTy, const string name, pointer v) {
@@ -1647,6 +1821,7 @@ public class LLVM {
         a.s = name
         CLang lib = new CLang("libLLVM-20.so")
         lib.call("LLVMBuildFPTrunc", a, v)
+        delete lib
     }
 
     public void buildBitCast(const pointer b, const pointer val, const pointer destTy, const string name, pointer v) {
@@ -1657,6 +1832,7 @@ public class LLVM {
         a.s = name
         CLang lib = new CLang("libLLVM-20.so")
         lib.call("LLVMBuildBitCast", a, v)
+        delete lib
     }
 
     // ── Atomics (orderings: 2 monotonic, 4 acquire, 5 release, 7 seq_cst) ─────
@@ -1666,6 +1842,7 @@ public class LLVM {
         a.n = ordering
         CLang lib = new CLang("libLLVM-20.so")
         lib.call("LLVMSetOrdering", a)
+        delete lib
     }
 
     public void buildAtomicCmpXchg(const pointer b, const pointer ptr, const pointer cmp, const pointer newV,
@@ -1680,6 +1857,7 @@ public class LLVM {
         a.k = 0               // not single-thread
         CLang lib = new CLang("libLLVM-20.so")
         lib.call("LLVMBuildAtomicCmpXchg", a, v)
+        delete lib
     }
 
     // op: 1 = add (LLVMAtomicRMWBinOpAdd)
@@ -1694,6 +1872,7 @@ public class LLVM {
         a.m = 0               // not single-thread
         CLang lib = new CLang("libLLVM-20.so")
         lib.call("LLVMBuildAtomicRMW", a, v)
+        delete lib
     }
 
     public void buildExtractValue(const pointer b, const pointer agg, const int index, const string name, pointer v) {
@@ -1704,6 +1883,7 @@ public class LLVM {
         a.s = name
         CLang lib = new CLang("libLLVM-20.so")
         lib.call("LLVMBuildExtractValue", a, v)
+        delete lib
     }
 
     public void buildPtrToInt(const pointer b, const pointer val, const pointer destTy, const string name, pointer v) {
@@ -1714,6 +1894,7 @@ public class LLVM {
         a.s = name
         CLang lib = new CLang("libLLVM-20.so")
         lib.call("LLVMBuildPtrToInt", a, v)
+        delete lib
     }
 
     public void buildIntToPtr(const pointer b, const pointer val, const pointer destTy, const string name, pointer v) {
@@ -1724,6 +1905,7 @@ public class LLVM {
         a.s = name
         CLang lib = new CLang("libLLVM-20.so")
         lib.call("LLVMBuildIntToPtr", a, v)
+        delete lib
     }
 
     public void buildPointerCast(const pointer b, const pointer val, const pointer destTy, const string name,
@@ -1735,6 +1917,7 @@ public class LLVM {
         a.s = name
         CLang lib = new CLang("libLLVM-20.so")
         lib.call("LLVMBuildPointerCast", a, v)
+        delete lib
     }
 
     // ── Build — control flow ──────────────────────────────────────────────────
@@ -1745,6 +1928,7 @@ public class LLVM {
         a.b = val
         CLang lib = new CLang("libLLVM-20.so")
         lib.call("LLVMBuildRet", a, v)
+        delete lib
     }
 
     public void buildRetVoid(const pointer b, pointer v) {
@@ -1752,6 +1936,7 @@ public class LLVM {
         a.a = b
         CLang lib = new CLang("libLLVM-20.so")
         lib.call("LLVMBuildRetVoid", a, v)
+        delete lib
     }
 
     public void buildBr(const pointer b, const pointer dest, pointer v) {
@@ -1760,6 +1945,7 @@ public class LLVM {
         a.b = dest
         CLang lib = new CLang("libLLVM-20.so")
         lib.call("LLVMBuildBr", a, v)
+        delete lib
     }
 
     public void buildCondBr(const pointer b, const pointer cond, const pointer thenBB, const pointer elseBB,
@@ -1771,6 +1957,7 @@ public class LLVM {
         a.d = elseBB
         CLang lib = new CLang("libLLVM-20.so")
         lib.call("LLVMBuildCondBr", a, v)
+        delete lib
     }
 
     public void buildSwitch(const pointer b, const pointer val, const pointer defaultBB, const int numCases,
@@ -1783,6 +1970,7 @@ public class LLVM {
         a.n = numCases
         CLang lib = new CLang("libLLVM-20.so")
         lib.call("LLVMBuildSwitch", a, v)
+        delete lib
     }
 
     public void addCase(const pointer switchInstr, const pointer onVal, const pointer dest) {
@@ -1792,6 +1980,7 @@ public class LLVM {
         a.c = dest
         CLang lib = new CLang("libLLVM-20.so")
         lib.call("LLVMAddCase", a)
+        delete lib
     }
 
     public void buildPhi(const pointer b, const pointer ty, const string name, pointer v) {
@@ -1802,6 +1991,7 @@ public class LLVM {
         a.s = name
         CLang lib = new CLang("libLLVM-20.so")
         lib.call("LLVMBuildPhi", a, v)
+        delete lib
     }
 
     // NOTE: addIncoming was removed — it silently dropped `count` (LLVMAddIncoming
@@ -1824,6 +2014,7 @@ public class LLVM {
         a.s = name
         CLang lib = new CLang("libLLVM-20.so")
         lib.call("LLVMBuildCall2", a, v)
+        delete lib
     }
 
     public void buildUnreachable(const pointer b, pointer v) {
@@ -1831,6 +2022,7 @@ public class LLVM {
         a.a = b
         CLang lib = new CLang("libLLVM-20.so")
         lib.call("LLVMBuildUnreachable", a, v)
+        delete lib
     }
 
     // ── Constants ─────────────────────────────────────────────────────────────
@@ -1843,6 +2035,7 @@ public class LLVM {
         a.p = 0
         CLang lib = new CLang("libLLVM-20.so")
         lib.call("LLVMConstInt", a, v)
+        delete lib
     }
 
     public void constReal(const pointer realTy, const double val, pointer v) {
@@ -1852,6 +2045,7 @@ public class LLVM {
         a.d = val
         CLang lib = new CLang("libLLVM-20.so")
         lib.call("LLVMConstReal", a, v)
+        delete lib
     }
 
     public void constRealOfString(const pointer realTy, const string text, pointer v) {
@@ -1862,6 +2056,7 @@ public class LLVM {
         a.s = text
         CLang lib = new CLang("libLLVM-20.so")
         lib.call("LLVMConstRealOfString", a, v)
+        delete lib
     }
 
     public void constNull(const pointer ty, pointer v) {
@@ -1869,6 +2064,7 @@ public class LLVM {
         a.a = ty
         CLang lib = new CLang("libLLVM-20.so")
         lib.call("LLVMConstNull", a, v)
+        delete lib
     }
 
     public void constPointerNull(const pointer ty, pointer v) {
@@ -1876,6 +2072,7 @@ public class LLVM {
         a.a = ty
         CLang lib = new CLang("libLLVM-20.so")
         lib.call("LLVMConstPointerNull", a, v)
+        delete lib
     }
 
     public void constStringInContext(const pointer ctx, const string str, const int length, const bool nullTerminated,
@@ -1894,6 +2091,7 @@ public class LLVM {
         }
         CLang lib = new CLang("libLLVM-20.so")
         lib.call("LLVMConstStringInContext", a, v)
+        delete lib
     }
 
     public void constStructInContext(const pointer ctx, const pointer vals, const int numVals, const bool packed,
@@ -1904,6 +2102,7 @@ public class LLVM {
         a.n = numVals
         CLang lib = new CLang("libLLVM-20.so")
         lib.call("LLVMConstStructInContext", a, v)
+        delete lib
     }
 
     public void constArray(const pointer elemTy, const pointer vals, const int numVals, pointer v) {
@@ -1913,6 +2112,7 @@ public class LLVM {
         a.n = numVals
         CLang lib = new CLang("libLLVM-20.so")
         lib.call("LLVMConstArray", a, v)
+        delete lib
     }
 
     // constNamedStruct — LLVMConstNamedStruct(StructTy, ConstantVals, Count): a
@@ -1925,6 +2125,7 @@ public class LLVM {
         a.n = numVals
         CLang lib = new CLang("libLLVM-20.so")
         lib.call("LLVMConstNamedStruct", a, v)
+        delete lib
     }
 
     // ── Global variables ──────────────────────────────────────────────────────
@@ -1937,6 +2138,7 @@ public class LLVM {
         a.s = name
         CLang lib = new CLang("libLLVM-20.so")
         lib.call("LLVMAddGlobal", a, v)
+        delete lib
     }
 
     public void getNamedGlobal(const pointer mod, const string name, pointer v) {
@@ -1945,6 +2147,7 @@ public class LLVM {
         a.s = name
         CLang lib = new CLang("libLLVM-20.so")
         lib.call("LLVMGetNamedGlobal", a, v)
+        delete lib
     }
 
     // ── Comdat (COFF weak-symbol dedup) ───────────────────────────────────────
@@ -1957,6 +2160,7 @@ public class LLVM {
         a.s = name
         CLang lib = new CLang("libLLVM-20.so")
         lib.call("LLVMGetOrInsertComdat", a, c)
+        delete lib
     }
 
     // setComdat — LLVMSetComdat(GlobalObject, Comdat).
@@ -1966,6 +2170,7 @@ public class LLVM {
         a.b = comdat
         CLang lib = new CLang("libLLVM-20.so")
         lib.call("LLVMSetComdat", a)
+        delete lib
     }
 
     public void setInitializer(const pointer global, const pointer val) {
@@ -1974,6 +2179,7 @@ public class LLVM {
         a.b = val
         CLang lib = new CLang("libLLVM-20.so")
         lib.call("LLVMSetInitializer", a)
+        delete lib
     }
 
     public void setGlobalConstant(const pointer global, const bool isConst) {
@@ -1986,6 +2192,7 @@ public class LLVM {
         }
         CLang lib = new CLang("libLLVM-20.so")
         lib.call("LLVMSetGlobalConstant", a)
+        delete lib
     }
 
     public void setThreadLocal(const pointer global, const bool isThreadLocal) {
@@ -1999,6 +2206,7 @@ public class LLVM {
         }
         CLang lib = new CLang("libLLVM-20.so")
         lib.call("LLVMSetThreadLocal", a)
+        delete lib
     }
 
     // constIntToPtr — LLVMConstIntToPtr(ConstantVal, ToType): a constant pointer
@@ -2009,6 +2217,21 @@ public class LLVM {
         a.b = toType
         CLang lib = new CLang("libLLVM-20.so")
         lib.call("LLVMConstIntToPtr", a, v)
+        delete lib
+    }
+
+    // constInBoundsGEP2 — LLVMConstInBoundsGEP2(Ty, ConstantVal, Indices, NumIndices):
+    // a constant address inside a global (the address point of a vtable).
+    public void constInBoundsGEP2(const pointer ty, const pointer constVal, const pointer indices,
+            const int numIndices, pointer v) {
+        Ptr3IntArgs a = new Ptr3IntArgs()
+        a.a = ty
+        a.b = constVal
+        a.c = indices
+        a.n = numIndices
+        CLang lib = new CLang("libLLVM-20.so")
+        lib.call("LLVMConstInBoundsGEP2", a, v)
+        delete lib
     }
 
     // ── Target machine ────────────────────────────────────────────────────────
@@ -2016,6 +2239,7 @@ public class LLVM {
     public void getDefaultTargetTriple(pointer triple) {
         CLang lib = new CLang("libLLVM-20.so")
         lib.call("LLVMGetDefaultTargetTriple", new NoArgs(), triple)
+        delete lib
     }
 
     // getTargetFromTriple — look up the LLVMTargetRef for `triple`. The C function
@@ -2034,6 +2258,7 @@ public class LLVM {
         lib.call("LLVMGetTargetFromTriple", a, ok)
         target = mem.readPtr(buf, 0)
         mem.free(buf, 8)
+        delete lib
     }
 
     // createTargetMachine — full 7-argument marshalling (the old stub dropped all
@@ -2050,6 +2275,7 @@ public class LLVM {
         a.codeModel = codeModel
         CLang lib = new CLang("libLLVM-20.so")
         lib.call("LLVMCreateTargetMachine", a, tm)
+        delete lib
     }
 
     public void disposeTargetMachine(const pointer tm) {
@@ -2057,6 +2283,7 @@ public class LLVM {
         a.a = tm
         CLang lib = new CLang("libLLVM-20.so")
         lib.call("LLVMDisposeTargetMachine", a)
+        delete lib
     }
 
     public void createTargetDataLayout(const pointer tm, pointer dl) {
@@ -2064,6 +2291,7 @@ public class LLVM {
         a.a = tm
         CLang lib = new CLang("libLLVM-20.so")
         lib.call("LLVMCreateTargetDataLayout", a, dl)
+        delete lib
     }
 
     public void setModuleDataLayout(const pointer mod, const pointer dl) {
@@ -2072,6 +2300,7 @@ public class LLVM {
         a.b = dl
         CLang lib = new CLang("libLLVM-20.so")
         lib.call("LLVMSetModuleDataLayout", a)
+        delete lib
     }
 
     // targetMachineEmitToFile — emit `mod` to `filename` (emitType 0=assembly,
@@ -2099,6 +2328,7 @@ public class LLVM {
             this.disposeMessage(mp)
         }
         mem.free(errBuf, 8)
+        delete lib
     }
 
     // ── Pass manager ──────────────────────────────────────────────────────────
@@ -2106,6 +2336,7 @@ public class LLVM {
     public void createPassManager(pointer pm) {
         CLang lib = new CLang("libLLVM-20.so")
         lib.call("LLVMCreatePassManager", new NoArgs(), pm)
+        delete lib
     }
 
     public void runPassManager(const pointer pm, const pointer mod, bool changed) {
@@ -2114,6 +2345,64 @@ public class LLVM {
         a.b = mod
         CLang lib = new CLang("libLLVM-20.so")
         lib.call("LLVMRunPassManager", a, changed)
+        delete lib
+    }
+
+    // runPasses — run the new pass manager's pipeline `passes` ("default<O2>") over
+    // `mod` for the target machine `tm` (fly-lang/fly#313). "" on success, else
+    // LLVM's message; the error is consumed either way.
+    public string runPasses(const pointer mod, const string passes, const pointer tm) {
+        CLang lib = new CLang("libLLVM-20.so")
+        pointer opts = 0
+        lib.call("LLVMCreatePassBuilderOptions", new NoArgs(), opts)
+        Ptr4Args a = new Ptr4Args()
+        a.a = mod
+        a.b = cbuf(passes)
+        a.c = tm
+        a.d = opts
+        pointer err = 0
+        lib.call("LLVMRunPasses", a, err)
+        Ptr1Args d = new Ptr1Args()
+        d.a = opts
+        lib.call("LLVMDisposePassBuilderOptions", d)
+        if err == 0 {
+            delete lib
+            return ""
+        }
+        // LLVMGetErrorMessage consumes the error; the message is LLVM's to free
+        Ptr1Args e = new Ptr1Args()
+        e.a = err
+        pointer mp = 0
+        lib.call("LLVMGetErrorMessage", e, mp)
+        if mp == 0 {
+            delete lib
+            return "unknown error"
+        }
+        byte zero = 0
+        int len = 0
+        byte c = mem.readByte(mp, len)
+        while c != zero {
+            len = len + 1
+            c = mem.readByte(mp, len)
+        }
+        if len == 0 {
+            delete lib
+            return "unknown error"
+        }
+        pointer copy = mem.alloc(len)
+        int i = 0
+        byte bt = 0
+        while i < len {
+            bt = mem.readByte(mp, i)
+            mem.writeByte(copy, i, bt)
+            i = i + 1
+        }
+        Ptr1Args dm = new Ptr1Args()
+        dm.a = mp
+        lib.call("LLVMDisposeErrorMessage", dm)
+        string result = str.fromBytes(copy, len)
+        delete lib
+        return result
     }
 
     public void disposePassManager(const pointer pm) {
@@ -2121,6 +2410,7 @@ public class LLVM {
         a.a = pm
         CLang lib = new CLang("libLLVM-20.so")
         lib.call("LLVMDisposePassManager", a)
+        delete lib
     }
 
     // ── Intrinsics ────────────────────────────────────────────────────────────
@@ -2130,6 +2420,7 @@ public class LLVM {
         a.s = name
         CLang lib = new CLang("libLLVM-20.so")
         lib.call("LLVMLookupIntrinsicID", a, id)
+        delete lib
     }
 
     public void getIntrinsicDeclaration(const pointer mod, const int id, const pointer paramTypes, const int paramCount,
@@ -2140,6 +2431,7 @@ public class LLVM {
         a.n = id
         CLang lib = new CLang("libLLVM-20.so")
         lib.call("LLVMGetIntrinsicDeclaration", a, fn)
+        delete lib
     }
 
     // ── Utility ───────────────────────────────────────────────────────────────
@@ -2149,6 +2441,7 @@ public class LLVM {
         a.a = msg
         CLang lib = new CLang("libLLVM-20.so")
         lib.call("LLVMDisposeMessage", a)
+        delete lib
     }
 
     public void isNull(const pointer val, bool result) {
@@ -2156,6 +2449,7 @@ public class LLVM {
         a.a = val
         CLang lib = new CLang("libLLVM-20.so")
         lib.call("LLVMIsNull", a, result)
+        delete lib
     }
 
     public void isUndef(const pointer val, bool result) {
@@ -2163,6 +2457,7 @@ public class LLVM {
         a.a = val
         CLang lib = new CLang("libLLVM-20.so")
         lib.call("LLVMIsUndef", a, result)
+        delete lib
     }
 
     // ── Debug info ────────────────────────────────────────────────────────────
@@ -2172,6 +2467,7 @@ public class LLVM {
         a.a = m
         CLang lib = new CLang("libLLVM-20.so")
         lib.call("LLVMCreateDIBuilder", a, v)
+        delete lib
     }
 
     public void diBuilderFinalize(const pointer db) {
@@ -2179,6 +2475,7 @@ public class LLVM {
         a.a = db
         CLang lib = new CLang("libLLVM-20.so")
         lib.call("LLVMDIBuilderFinalize", a)
+        delete lib
     }
 
     public void diCreateFile(const pointer db, const string name, const string dir, pointer v) {
@@ -2190,6 +2487,7 @@ public class LLVM {
         a.dirLen = str.len(dir)
         CLang lib = new CLang("libLLVM-20.so")
         lib.call("LLVMDIBuilderCreateFile", a, v)
+        delete lib
     }
 
     // diCreateCompileUnit — DWARF language C (enum value 1 = DW_LANG_C, as the
@@ -2217,6 +2515,7 @@ public class LLVM {
         a.sdkLen = 0
         CLang lib = new CLang("libLLVM-20.so")
         lib.call("LLVMDIBuilderCreateCompileUnit", a, v)
+        delete lib
     }
 
     // diCreateSubroutineType — a function type with no described parameters: the
@@ -2230,6 +2529,7 @@ public class LLVM {
         a.flags = 0
         CLang lib = new CLang("libLLVM-20.so")
         lib.call("LLVMDIBuilderCreateSubroutineType", a, v)
+        delete lib
     }
 
     public void diCreateFunction(const pointer db, const pointer scope, const string name, const string linkage,
@@ -2254,6 +2554,7 @@ public class LLVM {
         a.isOptimized = 0
         CLang lib = new CLang("libLLVM-20.so")
         lib.call("LLVMDIBuilderCreateFunction", a, v)
+        delete lib
     }
 
     public void setSubprogram(const pointer fn, const pointer sp) {
@@ -2262,6 +2563,7 @@ public class LLVM {
         a.b = sp
         CLang lib = new CLang("libLLVM-20.so")
         lib.call("LLVMSetSubprogram", a)
+        delete lib
     }
 
     public void diCreateDebugLocation(const pointer ctx, const int line, const int col, const pointer scope,
@@ -2274,6 +2576,7 @@ public class LLVM {
         a.inlinedAt = 0
         CLang lib = new CLang("libLLVM-20.so")
         lib.call("LLVMDIBuilderCreateDebugLocation", a, v)
+        delete lib
     }
 
     // setCurrentDebugLocation — `loc` 0 clears it (instructions get no !dbg).
@@ -2283,6 +2586,7 @@ public class LLVM {
         a.b = loc
         CLang lib = new CLang("libLLVM-20.so")
         lib.call("LLVMSetCurrentDebugLocation2", a)
+        delete lib
     }
 
     public void getCurrentDebugLocation(const pointer b, pointer v) {
@@ -2290,6 +2594,7 @@ public class LLVM {
         a.a = b
         CLang lib = new CLang("libLLVM-20.so")
         lib.call("LLVMGetCurrentDebugLocation2", a, v)
+        delete lib
     }
 
     public void valueAsMetadata(const pointer val, pointer v) {
@@ -2297,6 +2602,7 @@ public class LLVM {
         a.a = val
         CLang lib = new CLang("libLLVM-20.so")
         lib.call("LLVMValueAsMetadata", a, v)
+        delete lib
     }
 
     public void diCreateBasicType(const pointer db, const string name, const long sizeInBits, const int encoding,
@@ -2310,6 +2616,7 @@ public class LLVM {
         a.flags = 0
         CLang lib = new CLang("libLLVM-20.so")
         lib.call("LLVMDIBuilderCreateBasicType", a, v)
+        delete lib
     }
 
     public void diCreatePointerType(const pointer db, const pointer pointee, const string name, pointer v) {
@@ -2323,6 +2630,7 @@ public class LLVM {
         a.nameLen = str.len(name)
         CLang lib = new CLang("libLLVM-20.so")
         lib.call("LLVMDIBuilderCreatePointerType", a, v)
+        delete lib
     }
 
     // diCreateStructType — `elements` is a C array of `count` member types.
@@ -2347,6 +2655,7 @@ public class LLVM {
         a.uniqueIdLen = 0
         CLang lib = new CLang("libLLVM-20.so")
         lib.call("LLVMDIBuilderCreateStructType", a, v)
+        delete lib
     }
 
     public void diCreateMemberType(const pointer db, const pointer scope, const string name, const pointer file,
@@ -2365,6 +2674,7 @@ public class LLVM {
         a.ty = ty
         CLang lib = new CLang("libLLVM-20.so")
         lib.call("LLVMDIBuilderCreateMemberType", a, v)
+        delete lib
     }
 
     // diCreateForwardDecl — a struct known only by name (tag 19 = DW_TAG_structure_type).
@@ -2385,6 +2695,7 @@ public class LLVM {
         a.uniqueIdLen = 0
         CLang lib = new CLang("libLLVM-20.so")
         lib.call("LLVMDIBuilderCreateForwardDecl", a, v)
+        delete lib
     }
 
     public void diCreateAutoVariable(const pointer db, const pointer scope, const string name, const pointer file,
@@ -2402,6 +2713,7 @@ public class LLVM {
         a.alignInBits = 0
         CLang lib = new CLang("libLLVM-20.so")
         lib.call("LLVMDIBuilderCreateAutoVariable", a, v)
+        delete lib
     }
 
     public void diCreateParameterVariable(const pointer db, const pointer scope, const string name, const int argNo,
@@ -2419,6 +2731,7 @@ public class LLVM {
         a.flags = 0
         CLang lib = new CLang("libLLVM-20.so")
         lib.call("LLVMDIBuilderCreateParameterVariable", a, v)
+        delete lib
     }
 
     // isArgument — is `val` a function argument (LLVMIsAArgument)?
@@ -2428,6 +2741,7 @@ public class LLVM {
         pointer r
         CLang lib = new CLang("libLLVM-20.so")
         lib.call("LLVMIsAArgument", a, r)
+        delete lib
         return r != 0
     }
 
@@ -2442,6 +2756,7 @@ public class LLVM {
         pointer z
         CLang lib = new CLang("libLLVM-20.so")
         lib.call("LLVMConstIntGetZExtValue", a, z)
+        delete lib
         return z == 0
     }
 
@@ -2452,6 +2767,7 @@ public class LLVM {
         pointer ci
         CLang lib = new CLang("libLLVM-20.so")
         lib.call("LLVMIsAConstantInt", a, ci)
+        delete lib
         return ci != 0
     }
 
@@ -2463,7 +2779,30 @@ public class LLVM {
         CLang lib = new CLang("libLLVM-20.so")
         lib.call("LLVMGetIntTypeWidth", a, w)
         int r = (int)w
+        delete lib
         return r
+    }
+
+    // typeKind — the LLVMTypeKind of `ty` (8 integer, 12 pointer).
+    public int typeKind(const pointer ty) {
+        Ptr1Args a = new Ptr1Args()
+        a.a = ty
+        pointer k
+        CLang lib = new CLang("libLLVM-20.so")
+        lib.call("LLVMGetTypeKind", a, k)
+        int r = (int)k
+        delete lib
+        return r
+    }
+
+    // setAlignment — the alignment in bytes of a load or store (LLVMSetAlignment).
+    public void setAlignment(const pointer val, const int bytes) {
+        PtrIntArgs a = new PtrIntArgs()
+        a.a = val
+        a.n = bytes
+        CLang lib = new CLang("libLLVM-20.so")
+        lib.call("LLVMSetAlignment", a)
+        delete lib
     }
 
     // diCreateDerefExpression — DW_OP_deref (0x06): the storage holds the
@@ -2478,6 +2817,7 @@ public class LLVM {
         a.count = 1
         CLang lib = new CLang("libLLVM-20.so")
         lib.call("LLVMDIBuilderCreateExpression", a, v)
+        delete lib
     }
 
     // diCreateEmptyExpression — the variable lives AT the storage address.
@@ -2488,6 +2828,7 @@ public class LLVM {
         a.count = 0
         CLang lib = new CLang("libLLVM-20.so")
         lib.call("LLVMDIBuilderCreateExpression", a, v)
+        delete lib
     }
 
     public void diInsertDeclareAtEnd(const pointer db, const pointer storage, const pointer varInfo, const pointer expr,
@@ -2502,6 +2843,7 @@ public class LLVM {
         pointer rec
         CLang lib = new CLang("libLLVM-20.so")
         lib.call("LLVMDIBuilderInsertDeclareRecordAtEnd", a, rec)
+        delete lib
     }
 
     // addModuleFlag — behavior 1 = Warning (what clang uses for the debug flags).
@@ -2514,5 +2856,6 @@ public class LLVM {
         a.val = val
         CLang lib = new CLang("libLLVM-20.so")
         lib.call("LLVMAddModuleFlag", a)
+        delete lib
     }
 }

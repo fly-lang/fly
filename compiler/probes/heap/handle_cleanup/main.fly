@@ -1,0 +1,97 @@
+// A failure that leaves a `handle` block releases the strings and arrays of the
+// scopes it leaves (fly-lang/fly#258), never an object: the objects are the
+// program's (fly-lang/fly#321). Code that must release them declares them before
+// the handle and deletes them after it, and a function that must release its
+// locals on a failure catches it with `handle`, deletes, and fails again. That
+// holds for a failing call, a `fail`, a failing `new` and an index out of range.
+// free() prints, so the output shows what ran; nothing is left for the
+// end-of-main report.
+import fly.os.io
+import fly.str
+
+public class Res {
+
+    string name
+
+    public Res(const string name) {
+        this.name = name
+    }
+
+    public void free() {
+        io.printLn(str.concat("free ", this.name))
+    }
+}
+
+public class Bad {
+
+    public Bad() {
+        fail 4, "bad"
+    }
+}
+
+int boom() {
+    fail 7, "boom"
+}
+
+Res boomRes() {
+    fail 8, "boom res"
+}
+
+// leaveByReturn — releases its local, then the failure goes on to the caller
+void leaveByReturn() {
+    Res r = new Res("local, failure by return")
+    handle {
+        int v = boom()
+        io.printLn(str.convert(v))
+    }
+    bool failed = error
+    delete r
+    if failed {
+        fail 7, "boom"
+    }
+}
+
+void main() {
+    Res r = new Res("object, failing call")
+    handle {
+        int v = boom()
+        io.printLn(str.convert(v))
+    }
+    delete r
+    Res s = new Res("object, fail")
+    Res q = null
+    handle {
+        if true {
+            q = new Res("nested object, fail")
+            fail 3
+        }
+    }
+    delete q
+    delete s
+    Res t = new Res("object, failing initializer")
+    handle {
+        Res u = boomRes()
+        io.printLn(u.name)
+    }
+    delete t
+    Res w = new Res("object, failing new")
+    handle {
+        Bad b = new Bad()
+        delete b
+    }
+    delete w
+    int[] xs = {1, 2}
+    int k = 2
+    Res x = new Res("object, index out of range")
+    handle {
+        io.printLn(str.convert(xs[k]))
+    }
+    delete x
+    handle {
+        leaveByReturn()
+    }
+    bool caught = error
+    if caught {
+        io.printLn("end")
+    }
+}

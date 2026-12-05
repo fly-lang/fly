@@ -1,0 +1,281 @@
+namespace fly.driver.test
+
+import fly.driver.*
+
+import fly.compiler.basic.*
+import fly.compiler.target.*
+import fly.assert
+import fly.str
+
+// ─────────────────────────────────────────────────────────────────────────────
+// ToolChainSuite — the ToolChain decision logic (no real linking): the
+// arch→ld-emulation table, the PIE truth table, ARM endianness, OS lib dir, the
+// compiler-rt suffix, and the ";"-delimited list helpers. Constructing a
+// ToolChain needs no DiagnosticsEngine for these (null is fine — only the link
+// error paths reference it).
+// ─────────────────────────────────────────────────────────────────────────────
+
+// TestChain — a ToolChain with the Triple and the options it was built with,
+// which a ToolChain does not own: deleting the TestChain deletes the three.
+class TestChain {
+    public ToolChain tc
+    Triple t
+    CodeGenOptions o
+
+    public TestChain(const string triple) {
+        this.t = tripleParse(triple)
+        this.o = new CodeGenOptions()
+        this.tc = new ToolChain(null, this.t, this.o)
+    }
+
+    public void free() {
+        delete this.tc
+        delete this.o
+        delete this.t
+    }
+}
+
+suite ToolChainSuite {
+
+    void ldmTest() {
+        case "getLDMOption maps arch → ld emulation": {
+            TestChain x64Chain = new TestChain("x86_64-unknown-linux-gnu")
+            ToolChain x64 = x64Chain.tc
+            assert.assertStr(x64.getLDMOption(), "elf_x86_64", 1)
+            TestChain a64Chain = new TestChain("aarch64-unknown-linux-gnu")
+            ToolChain a64 = a64Chain.tc
+            assert.assertStr(a64.getLDMOption(), "aarch64linux", 2)
+            TestChain rvChain = new TestChain("riscv64-unknown-linux-gnu")
+            ToolChain rv = rvChain.tc
+            assert.assertStr(rv.getLDMOption(), "elf64lriscv", 3)
+            TestChain armChain = new TestChain("arm-unknown-linux-gnueabi")
+            ToolChain arm = armChain.tc
+            assert.assertStr(arm.getLDMOption(), "armelf_linux_eabi", 4)
+            TestChain armebChain = new TestChain("armeb-unknown-linux-gnueabi")
+            ToolChain armeb = armebChain.tc
+            assert.assertStr(armeb.getLDMOption(), "armelfb_linux_eabi", 5)
+            TestChain szChain = new TestChain("s390x-unknown-linux-gnu")
+            ToolChain sz = szChain.tc
+            assert.assertStr(sz.getLDMOption(), "elf64_s390", 6)
+            TestChain x86Chain = new TestChain("i686-unknown-linux-gnu")
+            ToolChain x86 = x86Chain.tc
+            assert.assertStr(x86.getLDMOption(), "elf_i386", 7)
+            delete x86Chain
+            delete szChain
+            delete armebChain
+            delete armChain
+            delete rvChain
+            delete a64Chain
+            delete x64Chain
+        }
+    }
+
+    void miscTest() {
+        case "isArmBigEndian / getOSLibDir / compiler-rt suffix": {
+            TestChain armebChain = new TestChain("armeb-unknown-linux-gnueabi")
+            ToolChain armeb = armebChain.tc
+            assert.assertTrue(armeb.isArmBigEndian(), 10)
+            TestChain x64Chain = new TestChain("x86_64-unknown-linux-gnu")
+            ToolChain x64 = x64Chain.tc
+            assert.assertFalse(x64.isArmBigEndian(), 11)
+            assert.assertStr(x64.getOSLibDir(), "lib64", 12)
+            TestChain x86Chain = new TestChain("i686-unknown-linux-gnu")
+            ToolChain x86 = x86Chain.tc
+            assert.assertStr(x86.getOSLibDir(), "lib32", 13)
+            TestChain rv32Chain = new TestChain("riscv32-unknown-linux-gnu")
+            ToolChain rv32 = rv32Chain.tc
+            assert.assertStr(rv32.getOSLibDir(), "lib32", 14)
+            assert.assertStr(archToCompilerRTSuffix(Arch.X86_64), "x86_64", 15)
+            assert.assertStr(archToCompilerRTSuffix(Arch.AARCH64), "aarch64", 16)
+            delete rv32Chain
+            delete x86Chain
+            delete x64Chain
+            delete armebChain
+        }
+    }
+
+    void pieTest() {
+        case "getPIE truth table (PIE unless Shared/Static)": {
+            CodeGenOptions o1 = new CodeGenOptions()
+            Triple tr1 = tripleParse("x86_64-unknown-linux-gnu")
+            ToolChain a = new ToolChain(null, tr1, o1)
+            assert.assertTrue(a.getPIE(), 20)                  // default: PIE (fly-lang/fly#320)
+            o1.setPie(false)
+            assert.assertFalse(a.getPIE(), 21)                 // PIE turned off
+            o1.setPie(true)
+            o1.setStatic(true)
+            assert.assertFalse(a.getPIE(), 22)                 // static cancels PIE
+            CodeGenOptions o2 = new CodeGenOptions()
+            o2.setPie(true)
+            o2.setShared(true)
+            Triple tr2 = tripleParse("x86_64-unknown-linux-gnu")
+            ToolChain b = new ToolChain(null, tr2, o2)
+            assert.assertFalse(b.getPIE(), 23)                 // shared cancels PIE
+            delete tr2
+            delete tr1
+            delete b
+            delete o2
+            delete a
+            delete o1
+        }
+    }
+
+    void segTest() {
+        case "segCount / segAt iterate a ';'-delimited list": {
+            string lst = ";crt1.o;libfly_runtime.a;"
+            assert.assertEqI(segCount(lst), 2, 30)
+            assert.assertStr(segAt(lst, 0), "crt1.o", 31)
+            assert.assertStr(segAt(lst, 1), "libfly_runtime.a", 32)
+        }
+    }
+
+    void archiveGuardTest() {
+        case "B13: missing fly archives are reported before linking": {
+            CodeGenOptions o = new CodeGenOptions()
+            o.setRuntimeLibDir("/nonexistent-fly-libdir")
+            Triple tr3 = tripleParse("x86_64-unknown-linux-gnu")
+            ToolChain tc = new ToolChain(null, tr3, o)
+            assert.assertFalse(tc.requireFlyArchives(), 40)
+            assert.assertStr(tc.GetStdLibPath(), "", 41)
+            assert.assertStr(tc.GetRuntimeLibPath(), "", 42)
+            delete tr3
+            delete tc
+            delete o
+        }
+    }
+
+    void pathSepTest() {
+        case "envPathSeparator: ';' on windows, ':' elsewhere": {
+            assert.assertStr(envPathSeparator("windows"), ";", 70)
+            assert.assertStr(envPathSeparator("linux"), ":", 71)
+            assert.assertStr(envPathSeparator("macos"), ":", 72)
+        }
+    }
+
+    void llvmProbeTest() {
+        case "llvmLibDirCandidates probes exe, parent and grandparent (reference order)": {
+            TestChain tcChain = new TestChain("x86_64-unknown-linux-gnu")
+            ToolChain tc = tcChain.tc
+            string lst = tc.llvmLibDirCandidates("/opt/fly/bin")
+            assert.assertStr(lst, "/opt/fly/bin/llvm/lib;/opt/fly/llvm/lib;/opt/llvm/lib", 60)
+            delete tcChain
+        }
+        case "builtinsCandidates: the bundle's lib/clang first, then .fly/bootstrap/llvm": {
+            TestChain tcChain = new TestChain("x86_64-unknown-linux-gnu")
+            ToolChain tc = tcChain.tc
+            string lst = tc.builtinsCandidates("/opt/fly/bin", "20", "x86_64-unknown-linux-gnu")
+            string want = "/opt/fly/lib/clang/20/lib/x86_64-unknown-linux-gnu/libclang_rt.builtins.a;/opt/llvm/lib/clang/20/lib/x86_64-unknown-linux-gnu/libclang_rt.builtins.a"
+            assert.assertStr(lst, want, 61)
+            delete tcChain
+        }
+    }
+
+    void artifactExtTest() {
+        case "windowsArtifactPath appends .exe/.dll unless already present": {
+            assert.assertStr(windowsArtifactPath("app", false), "app.exe", 80)
+            assert.assertStr(windowsArtifactPath("app.exe", false), "app.exe", 81)
+            assert.assertStr(windowsArtifactPath("App.EXE", false), "App.EXE", 82)
+            assert.assertStr(windowsArtifactPath("mylib", true), "mylib.dll", 83)
+            assert.assertStr(windowsArtifactPath("mylib.dll", true), "mylib.dll", 84)
+        }
+        case "a dotted stem still gets the extension (bare suite binary regression)": {
+            // A --suite artifact is named after the FULLY-QUALIFIED suite, so the
+            // stem CONTAINS dots without carrying an extension. The old rule
+            // (path.ext non-empty → leave alone) read ".MathSuite" as an extension
+            // and linked the file bare, while Driver.runSuiteBinary looked for
+            // `<stem>.exe` → "error: cannot run suite binary".
+            assert.assertStr(windowsArtifactPath("smoke.mathsuite.MathSuite", false),
+                             "smoke.mathsuite.MathSuite.exe", 85)
+            assert.assertStr(windowsArtifactPath("out/fly.driver.test.ToolChainSuite", false),
+                             "out/fly.driver.test.ToolChainSuite.exe", 86)
+            // a dotted stem for --lib-dyn takes .dll by the same rule
+            assert.assertStr(windowsArtifactPath("fly.net.tls", true), "fly.net.tls.dll", 87)
+        }
+    }
+
+    void windowsRoutingTest() {
+        case "B12: isOSWindows separates msvc from gnu environments": {
+            Triple msvc = tripleParse("x86_64-pc-windows-msvc")
+            assert.assertTrue(msvc.isOSWindows(), 50)
+            assert.assertTrue(msvc.isWindowsMSVC(), 51)
+            Triple mingw = tripleParse("x86_64-w64-windows-gnu")
+            assert.assertTrue(mingw.isOSWindows(), 52)
+            assert.assertFalse(mingw.isWindowsMSVC(), 53)
+            Triple lin = tripleParse("x86_64-unknown-linux-gnu")
+            assert.assertFalse(lin.isOSWindows(), 54)
+            delete lin
+            delete mingw
+            delete msvc
+        }
+    }
+
+    void rpathTest() {
+        case "--rpath: $ORIGIN stays on ELF, becomes @loader_path on Mach-O": {
+            TestChain tcChain = new TestChain("x86_64-unknown-linux-gnu")
+            ToolChain tc = tcChain.tc
+            assert.assertStr(tc.rpathFor("$ORIGIN/../lib", false), "$ORIGIN/../lib", 90)
+            assert.assertStr(tc.rpathFor("$ORIGIN/../lib", true), "@loader_path/../lib", 91)
+            assert.assertStr(tc.rpathFor("/opt/llvm/lib", true), "/opt/llvm/lib", 92)
+            delete tcChain
+        }
+        case "the options keep every --rpath, in order": {
+            CodeGenOptions o = new CodeGenOptions()
+            o.addRpath("$ORIGIN/../lib")
+            o.addRpath("/opt/x")
+            string rp = o.getRpaths()
+            assert.assertEqI(segCount(rp), 2, 93)
+            assert.assertStr(segAt(rp, 1), "/opt/x", 94)
+            delete o
+        }
+        case "the options keep every -L, in order": {
+            CodeGenOptions o = new CodeGenOptions()
+            assert.assertEqI(segCount(o.getToolchainLibDirs()), 0, 95)
+            o.addToolchainLibDir("libx")
+            o.addToolchainLibDir("liby")
+            string ld = o.getToolchainLibDirs()
+            assert.assertEqI(segCount(ld), 2, 96)
+            assert.assertStr(segAt(ld, 0), "libx", 97)
+            assert.assertStr(segAt(ld, 1), "liby", 98)
+            delete o
+        }
+    }
+
+    // ── dynamic libraries (fly-lang/fly#289) ─────────────────────────────────
+    void dynLibTest() {
+        case "--lib-dyn names its output with the system's extension": {
+            assert.assertStr(dynLibExtFor(true, false), ".dll", 99)
+            assert.assertStr(dynLibExtFor(false, true), ".dylib", 100)
+            assert.assertStr(dynLibExtFor(false, false), ".so", 101)
+            // ELF and Mach-O used to write the file bare
+            assert.assertStr(dynLibArtifactPath("out/dyn", ".so"), "out/dyn.so", 102)
+            assert.assertStr(dynLibArtifactPath("out/libdyn.so", ".so"), "out/libdyn.so", 103)
+            assert.assertStr(dynLibArtifactPath("fly.net.tls", ".dylib"), "fly.net.tls.dylib", 104)
+            // one system's extension is not another's
+            assert.assertStr(dynLibArtifactPath("libdyn.so", ".dylib"), "libdyn.so.dylib", 105)
+        }
+        case "the options keep every dynamic library, in order": {
+            CodeGenOptions o = new CodeGenOptions()
+            assert.assertEqI(segCount(o.getDynLibs()), 0, 106)
+            o.addDynLib("out/a.so")
+            o.addDynLib("out/b.so")
+            assert.assertEqI(segCount(o.getDynLibs()), 2, 107)
+            assert.assertStr(segAt(o.getDynLibs(), 1), "out/b.so", 108)
+            delete o
+        }
+        case "a linked dynamic library is searched next to the program": {
+            TestChain tcChain = new TestChain("x86_64-unknown-linux-gnu")
+            ToolChain tc = tcChain.tc
+            // nothing dynamic: the --rpath list as given
+            assert.assertStr(tc.effectiveRpaths(";", ";"), ";", 109)
+            assert.assertStr(tc.effectiveRpaths(";/opt/x;", ";"), ";/opt/x;", 110)
+            // a dynamic library: $ORIGIN joins the list, after what was asked for
+            assert.assertStr(tc.effectiveRpaths(";", ";out/a.so;"), ";$ORIGIN;", 111)
+            assert.assertStr(tc.effectiveRpaths(";/opt/x;", ";out/a.so;"), ";/opt/x;$ORIGIN;", 112)
+            // already asked for: once
+            assert.assertStr(tc.effectiveRpaths(";$ORIGIN;", ";out/a.so;"), ";$ORIGIN;", 113)
+            // Mach-O spells it @loader_path
+            assert.assertStr(tc.rpathFor("$ORIGIN", true), "@loader_path", 114)
+            delete tcChain
+        }
+    }
+}

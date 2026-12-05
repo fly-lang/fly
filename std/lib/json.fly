@@ -41,7 +41,14 @@ import fly.str
 //   301 bad literal        302 unexpected byte      303 unterminated string
 //   304 bad escape         305 bad array element    306 missing object key
 //   307 missing ':'        308 bad object member    309 malformed \u
-//   310 unpaired surrogate
+//   310 unpaired surrogate   311 content after the value 312 malformed number
+//   313 unescaped control byte in a string
+//   314 arrays/objects nested deeper than the limit (512 for parse(), the
+//       maxDepth of parseDepth())
+//
+// The depth limit exists because the reader recurses once per nested array or
+// object: without it a few hundred bytes of `[` exhaust the stack and kill the
+// process (fly-lang/fly#326). 512 levels take well under 1 MB of stack.
 
 // ── StrBuf: a growable byte buffer, so nothing concatenates in a loop ─────────
 //
@@ -267,7 +274,8 @@ public double asNumber(const pointer v) {
 }
 
 // asInt — the integral part of a number's literal (a leading '-' is honoured,
-// a fraction or exponent is ignored). 0 for any other kind or unparseable text.
+// a fraction or exponent is ignored). 0 for any other kind, unparseable text or
+// an integral part outside the range of an int.
 public int asInt(const pointer v) {
     if kind(v) != 2 {
         return 0
@@ -284,23 +292,28 @@ public int asInt(const pointer v) {
         neg = true
         i = 1
     }
-    int acc = 0
+    long acc = 0
     bool go = true
     while go && i < n {
         byte b = str.byteAt(s, i)
         int c = b & 255
         if c >= 48 && c <= 57 {
             acc = acc * 10 + (c - 48)
+            if acc > 2147483648 {
+                return 0
+            }
             i = i + 1
         } else {
             go = false
         }
     }
     if neg {
-        return 0 - acc
-    } else {
-        return acc
+        return (int)(0 - acc)
     }
+    if acc > 2147483647 {
+        return 0
+    }
+    return (int)acc
 }
 
 // size — array length; 0 for anything else.
@@ -477,10 +490,12 @@ public pointer newString(const string s) {
     return v
 }
 
-// add — append `child` to an array. The array ADOPTS the child. No-op when
-// `arr` is not an array.
+// add — append `child` to an array. The array ADOPTS the child. When `arr` is
+// not an array nothing is added and the child is released (it leaked before
+// fly-lang/fly#344): add always takes the child.
 public void add(const pointer arr, const pointer child) {
     if kind(arr) != 4 {
+        freeValue(child)
         return
     }
     nodeRoom(arr, false)
@@ -491,10 +506,12 @@ public void add(const pointer arr, const pointer child) {
 }
 
 // put — set `key` on an object; the object ADOPTS the value. Replacing an
-// existing key keeps its original position and frees the old value. No-op when
-// `obj` is not an object.
+// existing key keeps its original position and frees the old value. When `obj`
+// is not an object nothing is set and the child is released: put always takes
+// the child.
 public void put(const pointer obj, const string key, const pointer child) {
     if kind(obj) != 5 {
+        freeValue(child)
         return
     }
     int idx = keyIndex(obj, key)
@@ -681,7 +698,8 @@ public string writePretty(const pointer v, const int indent) {
 
 // ── Parsing ──────────────────────────────────────────────────────────────────
 //
-// Parser state handle (16 bytes): [0..3] int pos, [4..7] int n, [8..11] int err.
+// Parser state handle (24 bytes): [0..3] int pos, [4..7] int n, [8..11] int err,
+// [12..15] int depth (arrays/objects open around the cursor), [16..19] int maxDepth.
 
 private int psErr(const pointer ps) {
     return mem.readInt(ps, 8)
@@ -895,6 +913,11 @@ private string pRawString(const string src, const pointer ps) {
             mem.writeInt(ps, 0, mem.readInt(ps, 0) + 2)
         } elsif c == 34 {
             scan = false
+        } elsif c < 32 {
+            // RFC 8259 §7: a control byte must be escaped (a raw newline
+            // was accepted before fly-lang/fly#344)
+            mem.writeInt(ps, 8, 313)
+            scan = false
         } else {
             mem.writeInt(ps, 0, mem.readInt(ps, 0) + 1)
         }
@@ -916,52 +939,53 @@ private string pRawString(const string src, const pointer ps) {
     return raw
 }
 
-// pNumber — a JSON number; the raw literal text is kept (asNumber converts it).
-private pointer pNumber(const string src, const pointer ps) {
-    int start = mem.readInt(ps, 0)
-    if psCur(src, ps) == 45 {
-        mem.writeInt(ps, 0, mem.readInt(ps, 0) + 1)
-    }
+// psDigits — advance over a run of ASCII digits; how many there were.
+private int psDigits(const string src, const pointer ps) {
+    int count = 0
     bool go = true
     while go {
         int c = psCur(src, ps)
         if c >= 48 && c <= 57 {
             mem.writeInt(ps, 0, mem.readInt(ps, 0) + 1)
+            count = count + 1
         } else {
             go = false
         }
     }
-    if psCur(src, ps) == 46 {
+    return count
+}
+
+// pNumber — a JSON number as RFC 8259 §6 writes it: `-`? then `0` or a digit
+// 1-9 and more digits, then `.` and at least one digit, then `e`/`E`, a sign
+// and at least one digit. Anything else is 312 (`-`, `--1`, `01`, `1.`, `1e`
+// used to be read). The raw literal text is kept (asNumber converts it).
+private pointer pNumber(const string src, const pointer ps) {
+    int start = mem.readInt(ps, 0)
+    pointer v = nodeNew(2)
+    if psCur(src, ps) == 45 {
         mem.writeInt(ps, 0, mem.readInt(ps, 0) + 1)
-        bool gf = true
-        while gf {
-            int c = psCur(src, ps)
-            if c >= 48 && c <= 57 {
-                mem.writeInt(ps, 0, mem.readInt(ps, 0) + 1)
-            } else {
-                gf = false
-            }
-        }
+    }
+    bool zero = psCur(src, ps) == 48
+    int intDigits = psDigits(src, ps)
+    bool ok = intDigits == 1 || (intDigits > 1 && zero == false)
+    if ok && psCur(src, ps) == 46 {
+        mem.writeInt(ps, 0, mem.readInt(ps, 0) + 1)
+        ok = psDigits(src, ps) > 0
     }
     int ec = psCur(src, ps)
-    if ec == 101 || ec == 69 {
+    if ok && (ec == 101 || ec == 69) {
         mem.writeInt(ps, 0, mem.readInt(ps, 0) + 1)
         int sc = psCur(src, ps)
         if sc == 43 || sc == 45 {
             mem.writeInt(ps, 0, mem.readInt(ps, 0) + 1)
         }
-        bool ge = true
-        while ge {
-            int c = psCur(src, ps)
-            if c >= 48 && c <= 57 {
-                mem.writeInt(ps, 0, mem.readInt(ps, 0) + 1)
-            } else {
-                ge = false
-            }
-        }
+        ok = psDigits(src, ps) > 0
+    }
+    if ok == false {
+        mem.writeInt(ps, 8, 312)
+        return v
     }
     int stop = mem.readInt(ps, 0)
-    pointer v = nodeNew(2)
     nodeSetStr(v, str.substring(src, start, stop))
     return v
 }
@@ -1050,15 +1074,31 @@ private pointer pObject(const string src, const pointer ps) {
     return o
 }
 
+// pContainer — an array or object one level deeper, or error 314 past the limit
+// (checked BEFORE recursing, so the stack never grows past maxDepth frames).
+private pointer pContainer(const string src, const pointer ps, const int c) {
+    int d = mem.readInt(ps, 12) + 1
+    if d > mem.readInt(ps, 16) {
+        mem.writeInt(ps, 8, 314)
+        return nodeNew(0)
+    }
+    mem.writeInt(ps, 12, d)
+    pointer v = 0
+    if c == 123 {
+        v = pObject(src, ps)
+    } else {
+        v = pArray(src, ps)
+    }
+    mem.writeInt(ps, 12, d - 1)
+    return v
+}
+
 // pValue — dispatch on the first non-whitespace byte.
 private pointer pValue(const string src, const pointer ps) {
     psSkipWs(src, ps)
     int c = psCur(src, ps)
-    if c == 123 {
-        return pObject(src, ps)
-    }
-    if c == 91 {
-        return pArray(src, ps)
+    if c == 123 || c == 91 {
+        return pContainer(src, ps, c)
     }
     if c == 34 {
         string s = pRawString(src, ps)
@@ -1104,16 +1144,35 @@ private pointer pValue(const string src, const pointer ps) {
     return nodeNew(0)
 }
 
-// parse — JSON text → the root value. errOut is 0 on success, else a 30x code
+// parse — JSON text → the root value. errOut is 0 on success, else a 3xx code
 // (see the table at the top of this file). The handle is never 0; on error it
-// is a partially-built tree that the caller must still freeValue().
+// is a partially-built tree that the caller must still freeValue(). Arrays and
+// objects may nest 512 levels deep; deeper is error 314.
 public pointer parse(const string src, int errOut) {
-    pointer ps = mem.alloc(16)
+    return parseDepth(src, 512, errOut)
+}
+
+// parseDepth — parse() with another nesting limit: maxDepth arrays/objects may
+// enclose one another (the root counts as 1), deeper is error 314. A maxDepth
+// below 1 accepts no array or object at all. Raise it only as far as the stack
+// of the parsing thread allows: every level costs a few hundred bytes of stack.
+public pointer parseDepth(const string src, const int maxDepth, int errOut) {
+    pointer ps = mem.alloc(24)
     mem.writeInt(ps, 0, 0)
     mem.writeInt(ps, 4, str.len(src))
     mem.writeInt(ps, 8, 0)
+    mem.writeInt(ps, 12, 0)
+    mem.writeInt(ps, 16, maxDepth)
     pointer v = pValue(src, ps)
+    if psErr(ps) == 0 {
+        // only whitespace may follow the root value ("[1] x", "1 2", "truex"
+        // were read up to the value before fly-lang/fly#344)
+        psSkipWs(src, ps)
+        if psCur(src, ps) != 256 {
+            mem.writeInt(ps, 8, 311)
+        }
+    }
     errOut = mem.readInt(ps, 8)
-    mem.free(ps, 16)
+    mem.free(ps, 24)
     return v
 }

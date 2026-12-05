@@ -12,14 +12,14 @@ import fly.str
 import fly.os.io
 
 // ─────────────────────────────────────────────────────────────────────────────
-// CodeGenBridge — compile-time interception of the fly.bridge.CLang FFI, a port
-// of fly/compiler/CodeGen/CodeGenStdLibCLang.cpp. `libc.call("strlen", args, n)`
+// CodeGenBridge — compile-time interception of the fly.bridge.CLang FFI.
+// `libc.call("strlen", args, n)`
 // never dispatches to the archive stub: the codegen reads the SYMBOL from the
 // string literal, marshals the Args-struct fields into C arguments, emits a
 // direct C call and stores the C return into the out param. The constructor
 // `new CLang("libm.so")` registers the normalized `-lm` linker flag.
 //
-// Marshalling (reference ABI):
+// Marshalling:
 //   string  → fresh malloc(len+1) NUL-terminated copy (Fly strings aren't
 //             NUL-terminated; C reads one past the end) — leaks per call, by design
 //   pointer → inttoptr to a real C pointer (0 → C NULL)
@@ -32,9 +32,9 @@ public class CodeGenBridge {
 
     public CodeGenBridge() { }
 
-    // isCLangClass — is `cls` fly.bridge.CLang? Name + FLAT full-namespace check
+    // isCLangClass — is `cls` fly.bridge.CLang? Name + full-namespace check
     // (SemaNameSpace nodes hold only the leaf segment; classNsFlat rebuilds the
-    // dotted path flattened with '_'). No downcasts, no new virtuals.
+    // dotted path). No downcasts, no new virtuals.
     public static bool isCLangClass(const SemaClassType cls) {
         if cls == null {
             return false
@@ -42,7 +42,7 @@ public class CodeGenBridge {
         if str.equals(cls.getName(), "CLang") == false {
             return false
         }
-        return str.equals(SemaBuilder.classNsFlat(cls), "fly_bridge")
+        return str.equals(SemaBuilder.classNsFlat(cls), "fly.bridge")
     }
 
     // isBridgeCall — `<CLang instance>.call(…)`: intercept instead of dispatching
@@ -93,7 +93,7 @@ public class CodeGenBridge {
         cgm.addLinkerOption(CodeGenBridge.normalizeLibFlag(lib))
     }
 
-    // normalizeLibFlag — library string → linker flag (reference rules):
+    // normalizeLibFlag — library string → linker flag:
     // absolute path as-is; `.a` archive → -l:<name>; else strip the extension
     // and the `lib` prefix → -l<name> ("libm.so.6" → "-lm").
     public static string normalizeLibFlag(const string lib) {
@@ -194,6 +194,7 @@ public class CodeGenBridge {
                 llvm.buildStore(b, zeroB, nulP)
                 cargs.add(buf)
                 cargTys.add(ptrTy)
+                delete ni
             } elsif ft.isInteger() {
                 if str.equals(ft.getName(), "pointer") {
                     // raw C address carried as an integer → real pointer arg
@@ -227,7 +228,7 @@ public class CodeGenBridge {
                 llvm.int32TypeInContext(cgm.getCtx(), retTy)
                 isBool = true
             } elsif ot.isFloat() {
-                if ot.getRank() >= 64 {
+                if ot.getRank() > 320 { // double (640); float is 320
                     llvm.doubleTypeInContext(cgm.getCtx(), retTy)
                 } else {
                     llvm.floatTypeInContext(cgm.getCtx(), retTy)
@@ -261,6 +262,9 @@ public class CodeGenBridge {
 
         if isVoid {
             node.setLlvmValue(0)
+            delete cargTys
+            delete cargs
+            delete attrs
             return
         }
 
@@ -283,5 +287,8 @@ public class CodeGenBridge {
         pointer addr = cge.genAddr(outE)
         llvm.buildStore(b, sv, addr)
         node.setLlvmValue(cres)
+        delete cargTys
+        delete cargs
+        delete attrs
     }
 }

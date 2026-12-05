@@ -1,0 +1,11 @@
+// A handle block binds the implicit `error`; it cannot be tied to a named
+// variable with `error err handle { }` (fly-lang/fly#201).
+void failer() {
+    fail 5
+}
+
+void main() {
+    error err handle {
+        failer()
+    }
+}

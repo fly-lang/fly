@@ -4,16 +4,15 @@ import fly.str
 
 // ─────────────────────────────────────────────────────────────────────────────
 // TokenKinds — the lexical token kind set, names, spellings and keyword/punctuator
-// recognition, ported 1:1 from include/Basic/TokenKinds.def.
+// recognition.
 //
 // The enum carries BOTH:
-//   • the legacy COARSE kinds (EOF/IDENT/KEYWORD/NUMBER/STRING/CHAR/PUNCT/UNKNOWN)
-//     still emitted by the current pragmatic Lexer, and
+//   • the COARSE kinds (EOF/IDENT/KEYWORD/NUMBER/STRING/CHAR/PUNCT/UNKNOWN) the
+//     Lexer emits, and
 //   • the FINE-GRAINED kinds (eof, identifier, numeric_constant, the punctuators,
-//     and one kw_* per reserved word) the 1:1 Parser port uses for is(tok::…) checks.
-// The 1:1 lexer/parser (Stage 3) will emit/consume the fine kinds and the coarse
-// values will be retired then. getKeywordKind / getPunctKind let a pragmatic
-// scanner tag the precise kind from a spelling.
+//     and one kw_* per reserved word) the Parser tests (Parser.curKind).
+// getKeywordKind / getPunctKind tag the precise kind from a spelling: that is how
+// the Parser turns a coarse token into its fine kind.
 // ─────────────────────────────────────────────────────────────────────────────
 
 public enum TokenKind {
@@ -27,7 +26,7 @@ public enum TokenKind {
     PUNCT,
     UNKNOWN,
 
-    // ── fine-grained kinds (TokenKinds.def) ──────────────────────────────────
+    // ── fine-grained kinds ───────────────────────────────────────────────────
     unknown,
     eof,
     comment,
@@ -132,7 +131,6 @@ public enum TokenKind {
     kw_true,
     kw_uint,
     kw_ulong,
-    kw_unset,
     kw_ushort,
     kw_pointer,
     kw_void,
@@ -295,9 +293,6 @@ public TokenKind getKeywordKind(const string w) {
     }
     if w == "ulong" {
         return TokenKind.kw_ulong
-    }
-    if w == "unset" {
-        return TokenKind.kw_unset
     }
     if w == "ushort" {
         return TokenKind.kw_ushort

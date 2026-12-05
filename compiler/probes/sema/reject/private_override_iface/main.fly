@@ -1,0 +1,18 @@
+interface Sized {
+    int size()
+}
+class Box : Sized {
+    public Box() {
+    }
+    private int size() {
+        return 3
+    }
+}
+void main() {
+    Sized s = new Box()
+    int r = s.size()
+    delete s
+    if r != 3 {
+        fail 1, "size"
+    }
+}

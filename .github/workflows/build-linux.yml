@@ -37,7 +37,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      # Cache the fork LLVM tree (build/llvm, ~950 MB): stage0.sh fetches it
+      # Cache the fork LLVM tree (.fly/bootstrap/llvm, ~950 MB): stage0.sh fetches it
       # (libLLVM.so with libxml2 OFF so the bundled release loads on any host,
       # ld.lld, and the compiler-rt builtins linked into every fly-produced
       # executable — no apt LLVM anywhere). Keep the key in sync with
@@ -49,21 +49,21 @@ jobs:
       - name: Cache fork LLVM (libxml2-off dylib)
         uses: actions/cache@v4
         with:
-          path: build/llvm
+          path: .fly/bootstrap/llvm
           key: fly-llvm-20.1.8-linux-x86_64-dylib-v5
 
       # ── Rust-style staged bootstrap (see ci/linux/stage1.sh) ─────────────────
       # stage0  ci/linux/stage0.sh: the downloaded bootstrap compiler ($FLY_VERSION) +
-      #         its precompiled lib → build/stage0, and the fork LLVM →
-      #         build/llvm (libLLVM + ld.lld + compiler-rt + the lldb debugger
+      #         its precompiled lib → .fly/bootstrap/stage0, and the fork LLVM →
+      #         .fly/bootstrap/llvm (libLLVM + ld.lld + compiler-rt + the lldb debugger
       #         set; NO system packages).
       # stage1  ci/linux/stage1.sh: stage0 builds runtime, std, compiler and
       #         driver FROM IN-TREE SOURCES and links the first self-host fly,
-      #         all into build/stage1 (build-only). The compiler is built
+      #         all into .fly/bootstrap/stage1 (build-only). The compiler is built
       #         against the in-tree std headers so its symbol references match
       #         the std the final binary links.
-      # stage2  ci/linux/stage2.sh: build/stage1/bin/fly rebuilds the runtime
-      #         and the driver into the SHIPPED build/stage2 (the self-hosting
+      # stage2  ci/linux/stage2.sh: .fly/bootstrap/stage1/bin/fly rebuilds the runtime
+      #         and the driver into the SHIPPED .fly/bootstrap/stage2 (the self-hosting
       #         fixpoint check). The std ships from stage1 (reference class
       #         ABI) and the compiler lib stays stage0-built, like Rust's
       #         beta-built rustc.
@@ -107,7 +107,7 @@ jobs:
         run: ./ci/linux/stage2.sh
 
       # ── Tests, after stage 2: EVERYTHING compiles and runs with
-      #    build/stage2/bin/fly — the artifact that ships is exercised
+      #    .fly/bootstrap/stage2/bin/fly — the artifact that ships is exercised
       #    end-to-end (the --test system is ported to the self-host; all
       #    suites are green under it). The FLY defaults live in the test
       #    scripts themselves (override with FLY=… to test another build). ─────
@@ -136,11 +136,11 @@ jobs:
           STAGE: "2"
         run: ./ci/linux/test_std.sh
 
-      # Compiler unit suites - now INCLUDES the driver + package-manager suites
-      # under compiler/test/driver (CLI parsing, Manifest/lockfile, semver/MVS
-      # resolver, registry, ToolChain, cache/checksum/json): the driver is
-      # compiled INTO the compiler monolithically, so there is no separate
-      # test_driver step anymore.
+      # Compiler unit suites, and the driver + package-manager suites of
+      # driver/test (CLI parsing, Manifest/lockfile, semver/MVS resolver,
+      # registry, ToolChain, cache/checksum/json) in the same build: the driver
+      # is a package beside the compiler (fly-lang/fly#306) and its suites
+      # compile the compiler's sources too.
       - name: Test self-host compiler
         env:
           STAGE: "2"
@@ -172,7 +172,7 @@ jobs:
         run: ./ci/linux/stage3.sh
 
       # Every build: what ships is REPRODUCIBLE. Stage 2 is rebuilt from scratch
-      # with the same stage-1 compiler and every file of build/stage2/{bin,lib} must
+      # with the same stage-1 compiler and every file of .fly/bootstrap/stage2/{bin,lib} must
       # come out byte-identical (stage 3 only compares the compiler object). Costs
       # one more build of runtime, std, compiler and tools. BLOCKING.
       - name: Reproducible build check
@@ -189,11 +189,17 @@ jobs:
 
       - uses: actions/upload-artifact@v4
         with:
+          # the outputs live below .fly/, a hidden directory, which upload-artifact
+          # leaves out unless told (fly-lang/fly#303)
+          include-hidden-files: true
           name: ${{ steps.artifact.outputs.artifact_name }}
-          # Both dirs: the artifact root is their common ancestor (build/stage2),
+          # Both dirs: the artifact root is their common ancestor (.fly/bootstrap/stage2),
           # so it preserves the bin/ + lib/ layout the release archive needs.
+          # lib/compiler (the compiler as a library, for the tools) is left out:
+          # a release does not ship it.
           path: |
-            build/stage2/bin
-            build/stage2/lib
+            .fly/bootstrap/stage2/bin
+            .fly/bootstrap/stage2/lib
+            !.fly/bootstrap/stage2/lib/compiler
           if-no-files-found: error
           overwrite: true

@@ -1,0 +1,1 @@
+the seed 0.15.2 ignores a block comment left open after the last declaration (fly-lang/fly#343)

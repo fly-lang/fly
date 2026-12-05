@@ -8,7 +8,7 @@ import fly.assert
 
 // skipSockets — see NetSuite; gates every case that opens a socket so a
 // sandboxed CI reports green-but-skipped instead of a wall of red.
-bool skipSockets() {
+private bool skipSockets() {
     return str.isEmpty(env.get("FLY_SKIP_NET_TESTS")) == false
 }
 

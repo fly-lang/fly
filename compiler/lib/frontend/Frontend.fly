@@ -16,9 +16,8 @@ import fly.llvm
 import fly.str
 
 // ─────────────────────────────────────────────────────────────────────────────
-// Frontend — drives a compilation through the self-host pipeline reading all of
-// its state from a CompilerInstance, a 1:1 port of fly/compiler/Frontend/
-// Frontend.cpp::Execute() onto the CI model (superseding driver/Frontend.fly):
+// Frontend — drives a compilation through the pipeline, reading all of its state
+// from a CompilerInstance:
 //   parse → resolve → codegen → emit, then expose the emitted artifact via
 //   getOutputFile() so the Driver can hand it to the ToolChain.
 //
@@ -33,9 +32,9 @@ public class Frontend {
     CompilerInstance ci
     string outputFile     // the emitted artifact (object for link mode, else .ll/.o/.s)
     LogDiagnosticPrinter logger   // --log-file collector; null when logging is off
-    // --print-stats / --stats-file counters. The reference prints the FileManager
-    // cache counters; the self-host reads files directly, so the honest numbers
-    // live here: what was parsed, pulled, loaded and walked.
+    // --print-stats / --stats-file counters. Files are read directly (there is no
+    // file cache to count), so the numbers are what this class did: what was
+    // parsed, pulled, loaded and walked.
     int statInputFiles    // entry sources parsed
     int statDepModules    // project modules pulled via imports
     int statHeaderModules // .fly.h header modules loaded
@@ -46,9 +45,25 @@ public class Frontend {
     // Optional cross-compile parse cache (setModuleCache). null = parse every
     // time, which is what a one-shot CLI compile wants.
     ASTModuleCache modCache
+    bool suiteEntry       // the build of one suite file on its own (FrontendOptions.getSuiteEntry)
+    bool programEntry     // --entry names the program's main() (FrontendOptions.getProgramEntry)
+    List<string> defaultNsKeys   // the directories of the default namespace, as fileKeys (empty = all)
+    bool walkFailed       // a directory or an entry of a walk could not be read (reportUnreadable)
+    List<Pool> pools      // the pools of the files this compile parsed and no cache keeps
+    TextDiagnosticPrinter printer    // the Sema diagnostics on stderr
+    TargetInfo target                // the target of this compile (targetInfoCreate), deleted by free()
+    ChainedDiagnosticConsumer chain  // --log-file: the printer and the log, both told every diagnostic
 
     public Frontend(const CompilerInstance ci) {
         this.ci = ci
+        this.suiteEntry = false
+        this.programEntry = false
+        this.defaultNsKeys = new List<string>()
+        this.walkFailed = false
+        this.pools = new List<Pool>()
+        this.printer = null
+        this.target = null
+        this.chain = null
         this.outputFile = ""
         this.logger = null
         this.statInputFiles = 0
@@ -140,9 +155,11 @@ public class Frontend {
     public int execute(const string objPath, const bool noOutput) {
         FrontendOptions wfo = this.ci.getFrontendOptions()
         if str.isEmpty(wfo.getLogFile()) == false {
+            delete this.logger
             this.logger = new LogDiagnosticPrinter()
         }
         int rc = this.executeImpl(objPath, noOutput)
+        this.releasePools()
         this.flushLog(wfo)
         if wfo.getShowStats() {
             this.printStats()
@@ -153,8 +170,45 @@ public class Frontend {
         return rc
     }
 
-    // printStats — the --print-stats block, on stderr (reference PrintStats shape,
-    // with the numbers the self-host can honestly produce — see the field note).
+    public void free() {
+        // what a caller of the steps (a language server) left: no cache took it
+        this.releasePools()
+        if this.target != null {
+            delete this.target
+        }
+        if this.entryDefs != null {
+            delete this.entryDefs
+        }
+        delete this.logger
+        delete this.defaultNsKeys
+        delete this.pools
+        delete this.printer
+        delete this.chain
+    }
+
+    // keepPool — the pool of a module this compile parsed (basic/Pool.fly): it goes
+    // when the compile ends, unless a module cache took the module.
+    public void keepPool(const ASTModule m) {
+        Pool p = m.getPool()
+        if p != null {
+            this.pools.add(p)
+        }
+    }
+
+    // releasePools — the compile is over: drop the modules it parsed, with every
+    // node, token and location of theirs (fly-lang/fly#238).
+    public void releasePools() {
+        int i = (int)this.pools.size() - 1
+        while i >= 0 {
+            Pool p = this.pools.get(i)
+            delete p
+            i = i - 1
+        }
+        this.pools.clear()
+    }
+
+    // printStats — the --print-stats block, on stderr: a title line, then the
+    // counters (see the field note).
     public void printStats() {
         io.printErrLn("*** Compilation Stats:")
         io.printErrLn(str.concat(str.convert(this.statInputFiles),
@@ -167,7 +221,7 @@ public class Frontend {
 
     // statsJson — the --stats-file payload (fixed keys, numeric values).
     public string statsJson() {
-        string q = quoteChar()
+        string q = "\""
         string p1 = str.concat(q,
                 str.concat("input-files", str.concat(q, str.concat(":", str.convert(this.statInputFiles)))))
         string p2 = str.concat(q,
@@ -182,7 +236,7 @@ public class Frontend {
     }
 
     // writeStatsFile — write statsJson() to the --stats-file path; failure warns
-    // and is non-fatal (reference warn_fe_unable_to_open_stats_file).
+    // and is non-fatal.
     public void writeStatsFile(const string path) {
         fs.writeStr(path, this.statsJson(), 420)
         if fs.exists(path) == false {
@@ -198,7 +252,11 @@ public class Frontend {
         string src = sm.getBufferData()
 
         // 0) select target — fail fast on an unsupported arch.
-        TargetInfo ti = targetInfoCreate(topts)
+        if this.target != null {
+            delete this.target
+        }
+        this.target = targetInfoCreate(topts)
+        TargetInfo ti = this.target
         if ti.isValid() == false {
             io.printErrLn(str.concat("error: unsupported target: ", topts.getTriple()))
             return 1
@@ -213,30 +271,43 @@ public class Frontend {
         if inCount <= 0 {
             Parser p = new Parser(src)
             ASTModule m = p.parseModule(name)
+            p.takeTree(m)
+            this.keepPool(m)
             if p.isSuccess() == false {
                 this.printDiags(p.getSink())
+                delete p
+                delete entryMods
                 return 1
             }
             entryMods.add(m)
             this.statInputFiles = this.statInputFiles + 1
+            delete p
         } else {
             int ei = 0
             while ei < inCount {
                 string ipath = fo.inputAt(ei)
                 string isrc = fs.readStr(ipath)
-                if str.isEmpty(isrc) {
+                // nothing read from a file that is not empty: it could not be
+                // read (an empty file is an empty module, like one of blank lines)
+                if str.isEmpty(isrc) && fs.size(ipath) != 0 {
                     io.printErrLn(str.concat("error: cannot read input file: ", ipath))
+                    delete entryMods
                     return 1
                 }
                 Parser pk = new Parser(isrc)
                 ASTModule mk = pk.parseModule(ipath)
+                pk.takeTree(mk)
+                this.keepPool(mk)
                 if pk.isSuccess() == false {
                     this.printDiags(pk.getSink())
+                    delete pk
+                    delete entryMods
                     return 1
                 }
                 entryMods.add(mk)
                 this.statInputFiles = this.statInputFiles + 1
                 ei = ei + 1
+                delete pk
             }
         }
 
@@ -247,12 +318,15 @@ public class Frontend {
         opts.setIgnoreWarnings(fo.getNoWarnings())
         opts.setWarningsAsErrors(fo.getWarningsAsErrors())
         opts.setDisabledWarnings(fo.getDisabledWarnings())
-        TextDiagnosticPrinter printer = new TextDiagnosticPrinter()
+        delete this.printer
+        this.printer = new TextDiagnosticPrinter()
         // --log-file: chain the stderr printer with the log collector so every
-        // Sema diagnostic reaches both (reference ChainedDiagnosticConsumer).
-        DiagnosticConsumer consumer = printer
+        // Sema diagnostic reaches both.
+        DiagnosticConsumer consumer = this.printer
         if this.logger != null {
-            consumer = new ChainedDiagnosticConsumer(printer, this.logger)
+            delete this.chain
+            this.chain = new ChainedDiagnosticConsumer(this.printer, this.logger)
+            consumer = this.chain
         }
         DiagnosticsEngine diags = new DiagnosticsEngine(opts, consumer, sm)
         // Preload stdlib/package headers (.fly.h) so `import fly.os.io` etc. resolve
@@ -284,18 +358,29 @@ public class Frontend {
             mods.add(entryMods.get(emi))
             emi = emi + 1
         }
-        // 2b) Import-based source discovery (port of Frontend.cpp::ResolveSourceDeps).
+        // 2b) Import-based source discovery (resolveSourceDeps).
         // A fly project is compiled from its root: the CURRENT directory by default,
         // overridden by a single --src-dir. Runs BEFORE Sema so pulled modules resolve
         // together with the entry. The directory walk inside is lazy — programs whose
         // imports are all served by lib headers (std-only) never scan.
         bool depsOk = this.resolveSourceDeps(fo, mods)
         if depsOk == false {
+            delete mods
+            delete entryNs
+            delete diags
+            delete opts
+            delete entryMods
             return 1
         }
         SemaContext ctx = new SemaContext(diags)
         List<SemaModule> _resModules = ctx.Resolve(mods, fo.getTestMode())
         if diags.hasErrorOccurred() {
+            delete ctx
+            delete mods
+            delete entryNs
+            delete diags
+            delete opts
+            delete entryMods
             return 1
         }
         Registry reg = ctx.getReg()
@@ -313,20 +398,43 @@ public class Frontend {
                 if this.checkTestFilter(reg, cgo0.getSuiteName(), tf0) == false {
                     io.printErrLn(str.concat(str.concat("error: --test filter '", tf0),
                             "' matches no test method in the selected suites"))
+                    delete ctx
+                    delete mods
+                    delete entryNs
+                    delete diags
+                    delete opts
+                    delete entryMods
                     return 1
                 }
             }
         }
 
         // 2c) headers (--lib / --header): emit a `.fly.h` per ENTRY module now that
-        // resolution has run (return/field/param types are known). Ports the reference
-        // Frontend GenerateHeader; the archive is built by the ci script over the object.
+        // resolution has run (return/field/param types are known). HeaderGen writes
+        // them; the archive is built by the ci script over the object.
         if fo.getCreateHeader() {
+            List<string> hpaths = new List<string>()
+            if this.headerPaths(entryMods, fo.getOutDir(), hpaths) == false {
+                delete hpaths
+                delete ctx
+                delete mods
+                delete entryNs
+                delete diags
+                delete opts
+                delete entryMods
+                return 1
+            }
+            // the non-public types the headers name, over the whole library: a
+            // header declares the ones its file holds (fly-lang/fly#295)
+            List<string> needed = new List<string>()
+            HeaderGen.neededTypes(entryMods, needed)
             int hgi = 0
             while hgi < entryMods.size() {
-                HeaderGen.generate(entryMods.get(hgi), fo.getOutDir(), diags)
+                HeaderGen.generateAt(entryMods.get(hgi), hpaths.get(hgi), diags, needed)
                 hgi = hgi + 1
             }
+            delete needed
+            delete hpaths
         }
 
         // 3) codegen + verify
@@ -344,6 +452,13 @@ public class Frontend {
             // under the bootstrap — the trace() arg pattern is safe)
             bool ok2 = false
             io.printErrLn(cgm.verifyMsg(ok2))
+            delete cgm
+            delete ctx
+            delete mods
+            delete entryNs
+            delete diags
+            delete opts
+            delete entryMods
             return 1
         }
 
@@ -351,7 +466,27 @@ public class Frontend {
         // as the output artifact; otherwise emit directly to FrontendOptions.output.
         if noOutput {
             this.outputFile = ""
+            delete cgm
+            delete ctx
+            delete mods
+            delete entryNs
+            delete diags
+            delete opts
+            delete entryMods
             return 0
+        }
+        // optimize (-O1..-O3) once, before the module is written in any form
+        string optErr = cgm.optimize(ti)
+        if str.isEmpty(optErr) == false {
+            io.printErrLn(str.concat("error: optimization failed: ", optErr))
+            delete cgm
+            delete ctx
+            delete mods
+            delete entryNs
+            delete diags
+            delete opts
+            delete entryMods
+            return 1
         }
         int action = fo.getBackendAction()
         if action == 3 {
@@ -359,7 +494,14 @@ public class Frontend {
             bool eok = false
             cgm.emitObjectOrAsm(ti, objPath, 1, eok)     // 1 = object
             if eok == false {
-                io.printErrLn("error: object emission failed")
+                io.printErrLn(str.concat(str.concat("error: object emission failed: cannot write '", objPath), "'"))
+                delete cgm
+                delete ctx
+                delete mods
+                delete entryNs
+                delete diags
+                delete opts
+                delete entryMods
                 return 1
             }
             this.outputFile = objPath
@@ -372,13 +514,27 @@ public class Frontend {
                 bool iok = cgm.emitIRChecked(outPath)
                 if iok == false {
                     io.printErrLn(str.concat("error: cannot write LLVM IR to ", outPath))
+                    delete cgm
+                    delete ctx
+                    delete mods
+                    delete entryNs
+                    delete diags
+                    delete opts
+                    delete entryMods
                     return 1
                 }
             } elsif action == 4 {
-                // real LLVM bitcode (--emit-bc), reference Backend_EmitBC
+                // real LLVM bitcode (--emit-bc)
                 bool bok = cgm.emitBitcodeChecked(outPath)
                 if bok == false {
                     io.printErrLn(str.concat("error: cannot write LLVM bitcode to ", outPath))
+                    delete cgm
+                    delete ctx
+                    delete mods
+                    delete entryNs
+                    delete diags
+                    delete opts
+                    delete entryMods
                     return 1
                 }
             } else {
@@ -389,18 +545,33 @@ public class Frontend {
                 bool eok = false
                 cgm.emitObjectOrAsm(ti, outPath, fileType, eok)
                 if eok == false {
-                    io.printErrLn("error: object/assembly emission failed")
+                    io.printErrLn(str.concat(str.concat("error: object/assembly emission failed: cannot write '", outPath),
+                            "'"))
+                    delete cgm
+                    delete ctx
+                    delete mods
+                    delete entryNs
+                    delete diags
+                    delete opts
+                    delete entryMods
                     return 1
                 }
             }
             this.outputFile = outPath
         }
+        delete cgm
+        delete ctx
+        delete mods
+        delete entryNs
+        delete diags
+        delete opts
+        delete entryMods
         return 0
     }
 
     // loadLibHeaders — parse every `.fly.h` under the stdlib dir (auto-discovered
     // <exe>/../lib) and each -L dir into a header ASTModule, appended to `mods` ahead
-    // of the entry module. Mirrors fly/compiler/Frontend/Frontend.cpp::LoadLibHeaders.
+    // of the entry module.
     // Header modules carry the declarations that let a user program's `import fly.*`
     // resolve; their symbols are tagged fromHeader (by the Resolver) and linked from
     // fly_std_lib.a rather than defined. No-op when no lib dirs are configured.
@@ -450,15 +621,32 @@ public class Frontend {
         List<ASTModule> one = new List<ASTModule>()
         one.add(hm)
         List<string> decl = this.topLevelNames(one)
+        bool found = false
         int i = 0
-        while i < decl.size() {
-            if this.listHas(names, decl.get(i)) {
-                return true
-            }
+        while found == false && i < decl.size() {
+            found = this.listHas(names, decl.get(i))
             i = i + 1
         }
-        return false
-    }    // loadHeadersFromDir — walk one directory, parse each `*.fly.h` as a header module.
+        delete decl
+        delete one
+        return found
+    }
+
+    // reportUnreadable — a walk met a directory it cannot list, or an entry a
+    // listing names and the system cannot reach (a path past its limits, a
+    // permission): the build stops with the path instead of going on without
+    // those files (fly-lang/fly#284). The walk goes on, so every such path is
+    // reported; its caller fails on walkFailed.
+    public void reportUnreadable(const string p, const bool isDir) {
+        string what = "error: cannot read '"
+        if isDir {
+            what = "error: cannot read directory '"
+        }
+        io.printErrLn(str.concat(str.concat(what, p), "'"))
+        this.walkFailed = true
+    }
+
+    // loadHeadersFromDir — walk one directory, parse each `*.fly.h` as a header module.
     // A header whose namespace is in `skipNs` (provided by an entry source in --lib mode)
     // is dropped, so the source definition isn't shadowed by a colliding declaration.
     public void loadHeadersFromDir(const string dir, List<ASTModule> mods, const List<string> skipNs) {
@@ -469,6 +657,7 @@ public class Frontend {
         fly.os.fs.DirEntries de = fs.dirRead(dir)
         pointer items = de.items
         if items == 0 {
+            this.reportUnreadable(dir, true)
             return
         }
 
@@ -493,6 +682,11 @@ public class Frontend {
             // artifact: parsing it would declare its namespace a second time, and
             // SymbolTable.insert is silent and first-wins.
             bool isLibModule = str.endsWith(name, ".fly.h")
+            // mode 0: the listing names the header and its lstat failed
+            if isLibModule && mem.readInt(items, off + 40) == 0 {
+                this.reportUnreadable(path.join(dir, name), false)
+                isLibModule = false
+            }
             if isLibModule {
                 string full = path.join(dir, name)
                 // A cache hit was parsed successfully when it was stored, so
@@ -512,12 +706,16 @@ public class Frontend {
                         // silently did nothing, and header diagnostics reported
                         // a name instead of a file.
                         ASTModule parsed = hp.parseModule(full)
+                        hp.takeTree(parsed)
+                        if hp.isSuccess() && this.modCache != null {
+                            this.modCache.store(full, parsed)
+                        } else {
+                            this.keepPool(parsed)
+                        }
                         if hp.isSuccess() {
                             hm = parsed
-                            if this.modCache != null {
-                                this.modCache.store(full, hm)
-                            }
                         }
+                        delete hp
                     }
                 }
                 if hm != null {
@@ -546,35 +744,62 @@ public class Frontend {
             }
             i = i + 1
         }
+        // every name went to a string (str.fromBytes takes its buffer): the
+        // entry array is what is left of the listing
+        mem.free(items, 0)
     }
 
-    // ── resolveSourceDeps — port of fly/compiler/Frontend/Frontend.cpp::
-    // ResolveSourceDeps. BFS-walks the parsed modules' imports and parses each
+    // ── resolveSourceDeps — import-based source discovery.
+    // BFS-walks the parsed modules' imports and parses each
     // matching project source into `mods` (which grows, so pulled modules' own
     // imports are visited in turn). The namespace → file map comes from a RECURSIVE
     // walk of the project root (cwd by default, --src-dir overrides) run LAZILY:
     // only when an import is not already served by a header module (.fly.h from the
     // stdlib/-L dirs) — header namespaces link from archives, and std-only programs
     // never pay for the walk.
+    //
+    // A suite built on its own (`--entry <suite file>` in test mode, what
+    // `fly test` runs for each suite; fly-lang/fly#286) reads what it imports and
+    // nothing else: with no `namespace` it is outside the default namespace, so
+    // the files with no namespace are not brought in, and a file declaring a
+    // suite is never pulled (declaresSuite) - every suite is a build of its own.
+    //
+    // A program built from a named entry (`--entry <file>` outside test mode)
+    // has that file's main() and no other: a file that declares a top-level
+    // main() of its own is never pulled (declaresMain). The second program of a
+    // tree, with no `namespace` like the first, used to meet the first one's
+    // main() in the default namespace (fly-lang/fly#347).
     public bool resolveSourceDeps(const FrontendOptions fo, List<ASTModule> mods) {
+        this.suiteEntry = fo.getSuiteEntry()
+        this.programEntry = fo.getProgramEntry()
+        delete this.defaultNsKeys
+        this.defaultNsKeys = new List<string>()
+        int dk = 0
+        while dk < fo.defaultNsDirCount() {
+            this.defaultNsKeys.add(str.concat(this.fileKey(fo.defaultNsDirAt(dk)), "/"))
+            dk = dk + 1
+        }
+        // a header directory that could not be read (loadLibHeaders)
+        if this.walkFailed {
+            return false
+        }
         // namespace → file map as parallel lists (source trees are small enough
         // that a linear scan beats hauling in a Map here)
         List<string> mapNs = new List<string>()
         List<string> mapPath = new List<string>()
-        // basenames of modules already parsed (entry + headers + pulled): never twice
+        // files already parsed (entry + pulled), by path (fileKey): never twice.
+        // By path, not by base name: `a/p.fly` and `b/p.fly` are two files
+        // (fly-lang/fly#266).
         List<string> known = new List<string>()
         // namespaces provided by header modules: never pulled from source
         List<string> headerNs = new List<string>()
         int mi = 0
         while mi < mods.size() {
             ASTModule mm = mods.get(mi)
-            // Only PROJECT modules claim a basename. A toolchain module does not:
-            // its namespace already bars a source pull (headerNs, just below), while
-            // its basename belongs to the lib dir, not to this project. Counting it
-            // meant a lib shipping `list.fly` silently swallowed a project file of
-            // the same name — no diagnostic, just a namespace that would not resolve.
+            // Only PROJECT modules are listed. A toolchain module is not: its
+            // namespace already bars a source pull (headerNs, just below).
             if mm.isHeader() == false {
-                known.add(path.basename(mm.getName()))
+                known.add(this.fileKey(mm.getName()))
             }
             if mm.isHeader() {
                 ASTNameSpace hns = mm.getNameSpace()
@@ -591,6 +816,54 @@ public class Frontend {
         int bi = 0
         while bi < mods.size() {
             ASTModule cur = mods.get(bi)
+            // A namespace is one scope spread over files (fly-lang/fly#246): the
+            // other files of a module's OWN namespace are pulled like an implicit
+            // import of exactly that namespace (no parent, no descendants), so
+            // their classes, functions and enums resolve without an `import`.
+            // Not for a header (its namespace links from its archive). The files
+            // with no `namespace` are one namespace too, the default one, mapped
+            // under the empty name (fly-lang/fly#278).
+            ASTNameSpace curNs = cur.getNameSpace()
+            // That one only when the build has a source directory: a buffer
+            // compiled on its own (no --src-dir handed over by the driver) belongs
+            // to no tree.
+            bool pullOwn = cur.isHeader() == false
+            if curNs == null && fo.srcDirCount() == 0 {
+                pullOwn = false
+            }
+            if curNs == null && this.suiteEntry {
+                pullOwn = false
+            }
+            if pullOwn {
+                string own = ""
+                if curNs != null {
+                    own = this.joinNames(curNs.getNames())
+                }
+                if this.listHas(headerNs, own) == false && this.listHas(doneNs, own) == false {
+                    if scanned == false {
+                        scanned = true
+                        this.scanSrcDirs(fo, mapNs, mapPath, known)
+                        if this.walkFailed {
+                            delete doneNs
+                            delete headerNs
+                            delete known
+                            delete mapPath
+                            delete mapNs
+                            return false
+                        }
+                    }
+                    doneNs.add(own)
+                    bool ownOk = this.pullNamespace(own, mapNs, mapPath, known, mods)
+                    if ownOk == false {
+                        delete doneNs
+                        delete headerNs
+                        delete known
+                        delete mapPath
+                        delete mapNs
+                        return false
+                    }
+                }
+            }
             List<ASTImport> imps = cur.getImports()
             int ii = 0
             while ii < imps.size() {
@@ -599,13 +872,17 @@ public class Frontend {
 
                 // Header-served import (matched as-is, or — for plain
                 // `Namespace.Symbol` imports — via a parent namespace): the symbols
-                // link from archives, nothing to pull.
+                // link from archives, nothing to pull. Via a parent only when that
+                // header declares the symbol: `import fly.meta.package` names the
+                // project's own namespace under the std's `fly.meta`, and it must
+                // be pulled from source.
                 bool headerServed = this.listHas(headerNs, ns)
                 if headerServed == false && imp.isWildcard() == false {
                     string hcand = this.dropLastSegment(ns)
                     while str.isEmpty(hcand) == false {
                         if this.listHas(headerNs, hcand) {
-                            headerServed = true
+                            string sym = str.substring(ns, str.len(hcand) + 1, str.len(ns))
+                            headerServed = this.headerDeclares(mods, hcand, sym)
                             break
                         }
                         string hcand2 = this.dropLastSegment(hcand)
@@ -617,23 +894,19 @@ public class Frontend {
                     // First import that needs project sources: build the map now.
                     if scanned == false {
                         scanned = true
-                        int sd = fo.srcDirCount()
-                        if sd == 0 {
-                            this.scanSrcDir(".", mapNs, mapPath, known)
-                        } else {
-                            int di = 0
-                            while di < sd {
-                                string d = fo.srcDirAt(di)
-                                if str.isEmpty(d) == false {
-                                    this.scanSrcDir(d, mapNs, mapPath, known)
-                                }
-                                di = di + 1
-                            }
+                        this.scanSrcDirs(fo, mapNs, mapPath, known)
+                        if this.walkFailed {
+                            delete doneNs
+                            delete headerNs
+                            delete known
+                            delete mapPath
+                            delete mapNs
+                            return false
                         }
                     }
                     // A plain/alias import is `Namespace.Symbol`: its last component
                     // is the symbol, not a namespace segment. Fall back to the
-                    // closest parent that IS a mapped namespace (cpp: drop-last loop)
+                    // closest parent that IS a mapped namespace (the drop-last loop)
                     // — but only when neither the namespace itself NOR any of its
                     // DESCENDANTS is mapped (an `import my` finding my.utils below
                     // must not be rewritten away).
@@ -656,13 +929,17 @@ public class Frontend {
                         doneNs.add(ns)
                         bool pok = this.pullNamespace(ns, mapNs, mapPath, known, mods)
                         if pok == false {
+                            delete doneNs
+                            delete headerNs
+                            delete known
+                            delete mapPath
+                            delete mapNs
                             return false
                         }
                     }
                     // ONLY when no file declares the exact namespace, pull its
                     // DESCENDANTS (`import my` / `import my.*` must discover
-                    // my.utils from source — port of the reference descendant
-                    // pull). When the exact namespace IS declared, its files
+                    // my.utils from source). When the exact namespace IS declared, its files
                     // alone are the import's meaning: pulling descendants too
                     // would drag sibling trees in (e.g. the compiler's own
                     // `fly.compiler.codegen.*` TEST suites into a compiler
@@ -678,6 +955,11 @@ public class Frontend {
                                         doneNs.add(cns)
                                         bool pok2 = this.pullNamespace(cns, mapNs, mapPath, known, mods)
                                         if pok2 == false {
+                                            delete doneNs
+                                            delete headerNs
+                                            delete known
+                                            delete mapPath
+                                            delete mapNs
                                             return false
                                         }
                                     }
@@ -691,7 +973,31 @@ public class Frontend {
             }
             bi = bi + 1
         }
+        delete doneNs
+        delete headerNs
+        delete known
+        delete mapPath
+        delete mapNs
         return true
+    }
+
+    // scanSrcDirs — map the project's sources by namespace: the current directory,
+    // or every --src-dir.
+    public void scanSrcDirs(const FrontendOptions fo, List<string> mapNs, List<string> mapPath,
+            const List<string> known) {
+        int sd = fo.srcDirCount()
+        if sd == 0 {
+            this.scanSrcDir(".", mapNs, mapPath, known)
+            return
+        }
+        int di = 0
+        while di < sd {
+            string d = fo.srcDirAt(di)
+            if str.isEmpty(d) == false {
+                this.scanSrcDir(d, mapNs, mapPath, known)
+            }
+            di = di + 1
+        }
     }
 
     // pullNamespace — parse every mapped source file of `ns` and append it to mods.
@@ -701,9 +1007,9 @@ public class Frontend {
         while k < mapNs.size() {
             if str.equals(mapNs.get(k), ns) {
                 string p = mapPath.get(k)
-                string base = path.basename(p)
-                if this.listHas(known, base) == false {
-                    known.add(base)
+                string key = this.fileKey(p)
+                if this.listHas(known, key) == false {
+                    known.add(key)
                     this.trace(str.concat("resolved import → ", p))
                     // Cache first: a hit skips BOTH the read and the parse,
                     // which together are where a language-server compile spends
@@ -714,18 +1020,39 @@ public class Frontend {
                     }
                     if dm == null {
                         string src = fs.readStr(p)
-                        Parser dp = new Parser(src)
-                        dm = dp.parseModule(p)
-                        if dp.isSuccess() == false {
-                            this.printDiags(dp.getSink())
+                        // nothing read from a file that is not empty: it could not be read
+                        if str.isEmpty(src) && fs.size(p) > 0 {
+                            io.printErrLn(str.concat("error: cannot read input file: ", p))
                             return false
                         }
-                        if this.modCache != null {
+                        Parser dp = new Parser(src)
+                        dm = dp.parseModule(p)
+                        dp.takeTree(dm)
+                        if dp.isSuccess() && this.modCache != null {
                             this.modCache.store(p, dm)
+                        } else {
+                            this.keepPool(dm)
                         }
+                        if dp.isSuccess() == false {
+                            this.printDiags(dp.getSink())
+                            delete dp
+                            return false
+                        }
+                        delete dp
                     }
-                    mods.add(dm)
-                    this.statDepModules = this.statDepModules + 1
+                    // a suite built on its own never reads another suite's file,
+                    // a program built from its entry never another program's
+                    bool take = true
+                    if this.suiteEntry {
+                        take = this.declaresSuite(dm) == false
+                    }
+                    if this.programEntry && this.declaresMain(dm) {
+                        take = false
+                    }
+                    if take {
+                        mods.add(dm)
+                        this.statDepModules = this.statDepModules + 1
+                    }
                 }
             }
             k = k + 1
@@ -733,9 +1060,43 @@ public class Frontend {
         return true
     }
 
+    // declaresMain — does the module declare a top-level main()?
+    public bool declaresMain(const ASTModule m) {
+        List<ASTNode> nodes = m.getNodes()
+        int i = 0
+        while i < nodes.size() {
+            ASTNode nd = nodes.get(i)
+            ASTFunction f = nd.asFunction()
+            if f != null {
+                if str.equals(f.getName(), "main") {
+                    return true
+                }
+            }
+            i = i + 1
+        }
+        return false
+    }
+
+    // declaresSuite — does the module declare a `suite` at top level?
+    public bool declaresSuite(const ASTModule m) {
+        List<ASTNode> nodes = m.getNodes()
+        int i = 0
+        while i < nodes.size() {
+            ASTNode nd = nodes.get(i)
+            ASTClass c = nd.asClass()
+            if c != null {
+                if c.getClassKind() == ASTClassKind.SUITE {
+                    return true
+                }
+            }
+            i = i + 1
+        }
+        return false
+    }
+
     // scanSrcDir — recursive walk: map every `*.fly` (never `*.fly.h`) under dir by
-    // its declared namespace. Files whose basename is already a parsed module (the
-    // entry itself, typically) are skipped. Same DirEntry-stride read pattern as
+    // its declared namespace. A file that is already a parsed module (the entry
+    // itself, typically) is skipped. Same DirEntry-stride read pattern as
     // loadHeadersFromDir.
     public void scanSrcDir(const string dir, List<string> mapNs, List<string> mapPath, const List<string> known) {
         if path.isDir(dir) == false {
@@ -745,6 +1106,7 @@ public class Frontend {
         fly.os.fs.DirEntries de = fs.dirRead(dir)
         pointer items = de.items
         if items == 0 {
+            this.reportUnreadable(dir, true)
             return
         }
         long lenL = (long)de.len
@@ -757,23 +1119,35 @@ public class Frontend {
             int nameLen = mem.readInt(items, off + 8)
             string entry = str.fromBytes(namePtr, nameLen)
             string full = path.join(dir, entry)
-            if path.isDir(full) {
-                // B009: hidden dot-dirs and build/ are never sources (mirror
-                // of the driver discovery walk — fly.driver.discoverySkipsDir).
-                bool skipDir = false
-                byte b0 = str.byteAt(entry, 0)
-                if b0 == 46 {
-                    skipDir = true
-                } elsif str.equals(entry, "build") {
-                    skipDir = true
+            // mode 0: the listing names the entry and its lstat failed. Not under
+            // a name the walk never enters (a dot-name).
+            if mem.readInt(items, off + 40) == 0 {
+                if str.byteAt(entry, 0) != 46 {
+                    this.reportUnreadable(full, false)
                 }
-                if skipDir == false {
+            } elsif path.isDir(full) {
+                // B009: a directory whose name starts with a dot is never a source
+                // directory (.fly, .git, ...; mirror of the driver discovery walk,
+                // fly.driver.discoverySkipsDir - fly-lang/fly#303)
+                byte b0 = str.byteAt(entry, 0)
+                if b0 != 46 {
                     this.scanSrcDir(full, mapNs, mapPath, known)
                 }
             } elsif str.endsWith(entry, ".fly") {
-                if this.listHas(known, entry) == false {
+                if this.listHas(known, this.fileKey(full)) == false {
+                    // a file with no namespace is mapped under the empty name:
+                    // the default namespace (fly-lang/fly#278)
+                    // — except a project's manifest: Manifest.fly with no
+                    // namespace describes the build, it is not one of its sources
                     string ns = this.extractNs(full)
-                    if str.isEmpty(ns) == false {
+                    bool isManifest = str.equals(entry, "Manifest.fly") || str.equals(entry, "manifest.fly")
+                    bool take = str.isEmpty(ns) == false || isManifest == false
+                    // the default namespace is taken from its own directories
+                    // when the options name them (FrontendOptions.addDefaultNsDir)
+                    if take && str.isEmpty(ns) {
+                        take = this.inDefaultNsDirs(full)
+                    }
+                    if take {
                         mapNs.add(ns)
                         mapPath.add(full)
                     }
@@ -781,11 +1155,31 @@ public class Frontend {
             }
             i = i + 1
         }
+        // every name went to a string (str.fromBytes takes its buffer): the
+        // entry array is what is left of the listing
+        mem.free(items, 0)
+    }
+
+    // inDefaultNsDirs — is `file` under a directory of the default namespace?
+    // True when the options name none: every source directory is one.
+    public bool inDefaultNsDirs(const string file) {
+        if this.defaultNsKeys.size() == 0 {
+            return true
+        }
+        string key = this.fileKey(file)
+        int i = 0
+        while i < this.defaultNsKeys.size() {
+            if str.startsWith(key, this.defaultNsKeys.get(i)) {
+                return true
+            }
+            i = i + 1
+        }
+        return false
     }
 
     // extractNs — "namespace foo.bar" from the first non-comment, non-blank line
-    // (mirror of Frontend.cpp::extractFileNamespace). Empty when the file has no
-    // namespace declaration: such files are never import-resolvable.
+    // (a textual scan, no parse). Empty when the file has no
+    // namespace declaration: the file is in the default namespace, which no import names.
     public string extractNs(const string path) {
         string src = fs.readStr(path)
         int n = str.len(src)
@@ -850,6 +1244,52 @@ public class Frontend {
         return str.substring(ns, 0, dot)
     }
 
+    // headerDeclares — does a header module of namespace `ns` declare `name` at
+    // top level (a class, struct, interface, enum, function or variable)?
+    public bool headerDeclares(const List<ASTModule> mods, const string ns, const string name) {
+        int i = 0
+        while i < mods.size() {
+            ASTModule m = mods.get(i)
+            ASTNameSpace mns = m.getNameSpace()
+            if m.isHeader() && mns != null {
+                if str.equals(this.joinNames(mns.getNames()), ns) {
+                    List<ASTNode> nodes = m.getNodes()
+                    int j = 0
+                    while j < nodes.size() {
+                        if str.equals(this.topLevelName(nodes.get(j)), name) {
+                            return true
+                        }
+                        j = j + 1
+                    }
+                }
+            }
+            i = i + 1
+        }
+        return false
+    }
+
+    // topLevelName — the name a top-level declaration introduces; "" for any
+    // other node.
+    public string topLevelName(const ASTNode nd) {
+        ASTClass c = nd.asClass()
+        if c != null {
+            return c.getName()
+        }
+        ASTFunction f = nd.asFunction()
+        if f != null {
+            return f.getName()
+        }
+        ASTEnum e = nd.asEnum()
+        if e != null {
+            return e.getName()
+        }
+        ASTVar v = nd.asVar()
+        if v != null {
+            return v.getName()
+        }
+        return ""
+    }
+
     // hasDescendant — true when any list entry starts with `ns` + ".".
     public bool hasDescendant(const List<string> xs, const string ns) {
         string pfx = str.concat(ns, ".")
@@ -861,6 +1301,66 @@ public class Frontend {
             i = i + 1
         }
         return false
+    }
+
+    // headerPaths — where the `.fly.h` of each module of `mods` goes, in order.
+    // Headers land flat in outDir under the file's base name, so two files with
+    // one base name in two directories would write one header twice, the first
+    // lost without a word (fly-lang/fly#266): the modules that share a base name
+    // put their namespace in the file name (`a.p.fly.h`, `b.p.fly.h`); every other
+    // header keeps `<name>.fly.h`. Two that still meet (one namespace, or none)
+    // are an error: false, after the message.
+    public bool headerPaths(const List<ASTModule> mods, const string outDir, List<string> res) {
+        List<string> plain = new List<string>()
+        int i = 0
+        while i < mods.size() {
+            string stem = HeaderGen.stripFlySuffix(mods.get(i).getName())
+            plain.add(HeaderGen.headerPath(stem, outDir))
+            i = i + 1
+        }
+        i = 0
+        while i < mods.size() {
+            bool shared = false
+            int j = 0
+            while j < mods.size() {
+                if j != i && str.equals(plain.get(j), plain.get(i)) {
+                    shared = true
+                }
+                j = j + 1
+            }
+            if shared {
+                res.add(HeaderGen.qualifiedHeaderPath(mods.get(i), outDir))
+            } else {
+                res.add(plain.get(i))
+            }
+            i = i + 1
+        }
+        i = 0
+        while i < res.size() {
+            int k = i + 1
+            while k < res.size() {
+                if str.equals(res.get(k), res.get(i)) {
+                    string msg = str.concat("error: ", mods.get(i).getName())
+                    string msg2 = str.concat(msg, str.concat(" and ", mods.get(k).getName()))
+                    string msg3 = str.concat(msg2, str.concat(" would both write ", res.get(i)))
+                    io.printErrLn(str.concat(msg3, ": give them different namespaces or file names"))
+                    delete plain
+                    return false
+                }
+                k = k + 1
+            }
+            i = i + 1
+        }
+        delete plain
+        return true
+    }
+
+    // fileKey — what identifies a source file in the discovery tables: its
+    // absolute, normalized path with '/' separators, so `main.fly`, `./main.fly`
+    // and the path a directory walk builds for it are one file, while two files
+    // of the same base name in two directories are two.
+    public string fileKey(const string file) {
+        return FileTags.pathKey(file)
     }
 
     // listHas — linear membership test over a List<string>.
@@ -929,8 +1429,8 @@ public class Frontend {
 
     // flushLog — write the collected diagnostics to --log-file in the requested
     // format. Nothing is written when logging is off or no diagnostic was seen
-    // (reference EndSourceFile early-out); an unwritable path warns and the
-    // compilation result stands (reference warn_fe_cc_log_diagnostics_failure).
+    // (a clean compilation leaves no log file); an unwritable path warns and the
+    // compilation result stands.
     public void flushLog(const FrontendOptions fo) {
         if this.logger == null {
             return

@@ -1,0 +1,54 @@
+namespace app
+
+// Two files of one namespace, each with its own private function, class, enum
+// and generic function of the same names (fly-lang/fly#265): each file uses its
+// own, and the generated symbols keep them apart.
+
+private int h() {
+    return 1
+}
+
+private class P {
+
+    public int v
+
+    public P() {
+        this.v = 10
+    }
+
+    public int get() {
+        return this.v
+    }
+}
+
+private enum E {
+    A,
+    B
+}
+
+private T twice<T>(T v) {
+    return v
+}
+
+int nameLenMain() {
+    E e = E.B
+    return e.value
+}
+
+void main() {
+    P p = new P()
+    int a = h() + p.get() + twice(100) + app.h()
+    delete p
+    if a != 112 {
+        fail 1, "main.fly did not use its own private h, P, twice"
+    }
+    if fromOther() != 231 {
+        fail 2, "other.fly did not use its own private h, P, twice"
+    }
+    if nameLenMain() != 1 {
+        fail 3, "main.fly did not use its own private enum"
+    }
+    if lastOfOther() != 2 {
+        fail 4, "other.fly did not use its own private enum"
+    }
+}

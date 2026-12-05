@@ -13,11 +13,13 @@ suite ParserStmtSuite {
             assert.assertTrue(p.isSuccess(), 1)
             List<ASTNode> nodes = m.getNodes()
             assert.assertEqI((int)nodes.size(), 1, 2)
+            delete p
         }
         case "nested block + exprstmt": {
             Parser p = new Parser("void g() { { x = 1 }  doIt(2) }")
             ASTModule m = p.parseModule("d")
             assert.assertTrue(p.isSuccess(), 3)
+            delete p
         }
     }
 }

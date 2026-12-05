@@ -6,13 +6,12 @@ import fly.compiler.sema.SemaVar
 import fly.compiler.sema.SemaClassType
 import fly.data.Map
 
-// SemaClassInstance — the implicit `this` object inside a class method. 1:1 with
-// C++ SemaClassInstance. Its type IS the owning class (a SemaClassType), and it
-// has no AST var, so getName() is overridden to return "this".
+// SemaClassInstance — the implicit `this` object inside a class method. Its type
+// IS the owning class (a SemaClassType), and it has no AST var, so getName() is
+// overridden to return "this".
 //
-// NOTE: the base-subobject navigation fallback in getBaseInstance (the C++
-// "search nested bases" branch) needs map iteration, which fly.data.Map does not
-// expose; only the direct typeId lookup is ported until CodeGen needs more.
+// NOTE: getBaseInstance finds a base sub-object by a direct typeId lookup only;
+// it does not search the bases of the bases.
 public class SemaClassInstance : SemaVar {
 
     SemaClassType instClass
@@ -54,5 +53,10 @@ public class SemaClassInstance : SemaVar {
     }
     public void accept(const SemaVisitor v) {
         v.visit(this)
+    }
+
+    // free — the objects this one owns go with it.
+    public void free() {
+        delete this.baseInstances
     }
 }

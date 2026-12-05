@@ -1,0 +1,4 @@
+﻿// A file that opens with a UTF-8 byte order mark (as some Windows editors write
+// it): the mark is not part of the source.
+void main() {
+}

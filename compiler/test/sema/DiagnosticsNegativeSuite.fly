@@ -72,8 +72,7 @@ suite DiagnosticsNegativeSuite {
     // appears only in the RETURN type therefore has nothing to bind, and the
     // arg-less shape is the trap: the overload lookup matched the TEMPLATE
     // itself, so an unsubstituted TypeParam reached codegen and killed the
-    // compiler inside LLVM-C. The reference rejects it; this pins the same
-    // answer here.
+    // compiler inside LLVM-C. The resolver now reports the call; this pins it.
     void genericCallInferenceTest() {
         case "a type parameter only in the return type is reported, not crashed": {
             bool err = resolveSrc("T make<T>() { T t  return t }  void f() { int z = make() }", 36)
@@ -119,9 +118,9 @@ suite DiagnosticsNegativeSuite {
         }
     }
 
-    // A cast is not a reinterpret: the reference has always rejected the
-    // incompatible combinations in sema (err_sema_invalid_cast); the self-host
-    // used to wave them through and let the LLVM verifier fail the whole module
+    // A cast is not a reinterpret: sema rejects the incompatible combinations
+    // (err_sema_invalid_cast). The compiler used to wave them through and let
+    // the LLVM verifier fail the whole module
     // with "SExt only operates on integer" — a backend message carrying no
     // source location at all. `(pointer)classRef` is the shape that exposed it.
     // NOTE: class-to-class casts are NOT covered here. `(Base)d` never reaches

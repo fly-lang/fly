@@ -1,0 +1,1 @@
+class 'A' inherits from itself: A -> A

@@ -1,0 +1,18 @@
+namespace calc
+
+private int step() {
+    return 4
+}
+
+private class Acc {
+
+    private int sum
+
+    public Acc() {
+        this.sum = 0
+    }
+
+    private void add(int n) {
+        this.sum = this.sum + n
+    }
+}

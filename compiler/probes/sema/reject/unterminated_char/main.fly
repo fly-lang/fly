@@ -1,0 +1,4 @@
+// A character literal left open: reported where it starts.
+void main() {
+    byte c = 'a
+}

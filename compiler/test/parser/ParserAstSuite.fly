@@ -26,6 +26,7 @@ suite ParserAstSuite {
             assert.assertTrue(n1.getKind() == ASTKind.CLASS, 4)
             assert.assertTrue(n2.getKind() == ASTKind.ENUM, 5)
             assert.assertTrue(n3.getKind() == ASTKind.FUNCTION, 6)
+            delete p
         }
     }
 
@@ -39,6 +40,7 @@ suite ParserAstSuite {
             assert.assertEqI((int)nodes.size(), 1, 11)
             ASTNode fn = nodes.get(0)
             assert.assertTrue(fn.getKind() == ASTKind.FUNCTION, 12)
+            delete p
         }
     }
 
@@ -50,6 +52,7 @@ suite ParserAstSuite {
             List<ASTNode> nodes = mod.getNodes()
             ASTNode cls = nodes.get(0)
             assert.assertTrue(cls.getKind() == ASTKind.CLASS, 21)
+            delete p
         }
     }
 }

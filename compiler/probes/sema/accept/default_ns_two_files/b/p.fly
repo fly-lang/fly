@@ -1,0 +1,7 @@
+public int two() {
+    return 2
+}
+
+public class Box {
+    public int v = 7
+}

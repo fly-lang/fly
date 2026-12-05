@@ -1,0 +1,10 @@
+namespace app
+
+int size(const P p) {
+    return p.v
+}
+
+void main() {
+    int x = 1
+    x = x + 1
+}

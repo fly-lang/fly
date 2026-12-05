@@ -9,7 +9,7 @@
 #     flavour from argv[0]) - stage0.ps1 extracts BOTH from the release artifact,
 #     no local rename/copy.
 #   * the mingw import libs + CRT startup objects + compiler-rt builtins come
-#     from mstorsjo/llvm-mingw, staged under build\mingw (fetched by stage0.ps1,
+#     from mstorsjo/llvm-mingw, staged under .fly\bootstrap\mingw (fetched by stage0.ps1,
 #     cached like the LLVM fetch). These are the CRT-neutral, redistributable
 #     equivalents of the MSVC CRT + Windows SDK import libs.
 # -----------------------------------------------------------------------------
@@ -35,19 +35,18 @@ $script:MINGW_VERSION = if ($env:MINGW_VERSION) { $env:MINGW_VERSION } else { '2
 
 # Resolve paths against the project root (this script lives in ci\windows\).
 $script:GNU_repoRoot = (Resolve-Path (Join-Path $PSScriptRoot '..\..')).Path
-$script:GNU_buildDir = Join-Path $script:GNU_repoRoot 'build'
+$script:GNU_buildDir = Join-Path $script:GNU_repoRoot '.fly/bootstrap'
 $script:GNU_llvmBin  = Join-Path $script:GNU_buildDir 'llvm\bin'
 # Sysroot layout (populated by Install-MingwSysroot):
-#   build\mingw\lib      - mingw import libs + crt2/crtbegin/crtend objects
-#   build\mingw\builtins - libclang_rt.builtins-x86_64.a (compiler-rt)
+#   .fly\bootstrap\mingw\lib      - mingw import libs + crt2/crtbegin/crtend objects
+#   .fly\bootstrap\mingw\builtins - libclang_rt.builtins-x86_64.a (compiler-rt)
 $script:GNU_sysroot     = Join-Path $script:GNU_buildDir 'mingw'
 $script:GNU_sysrootLib  = Join-Path $script:GNU_sysroot 'lib'
 $script:GNU_builtinsDir = Join-Path $script:GNU_sysroot 'builtins'
-$script:GNU_lldLink     = Join-Path $script:GNU_llvmBin 'lld-link.exe'
 $script:GNU_ldLld       = Join-Path $script:GNU_llvmBin 'ld.lld.exe'
 $script:GNU_builtinsLib = Join-Path $script:GNU_builtinsDir 'libclang_rt.builtins-x86_64.a'
 
-# Ensure build\llvm\bin\ld.lld.exe exists. It is extracted verbatim from the
+# Ensure .fly\bootstrap\llvm\bin\ld.lld.exe exists. It is extracted verbatim from the
 # fork LLVM release artifact by stage0.ps1 (original install name, no copy).
 function Assert-LdLld {
     if (-not (Test-Path $script:GNU_ldLld)) {
@@ -58,22 +57,4 @@ function Assert-LdLld {
 # True when the sysroot is already staged (used to skip the fetch, CI-cache style).
 function Test-MingwSysroot {
     return (Test-Path (Join-Path $script:GNU_sysrootLib 'crt2.o')) -and (Test-Path $script:GNU_builtinsLib)
-}
-
-# The mingw link inputs, in the order lld expects: startup objects, the program
-# and libraries go in between (added by the caller), then the terminators. This
-# returns @{ Pre = @(...); Post = @(...); LibDirs = @(...) } so callers can splice
-# their own objects/libs in the middle. Mirrors the proven scratchpad link line.
-function Get-MingwLinkParts {
-    $L = $script:GNU_sysrootLib
-    return @{
-        LibDirs = @("-L$L", "-L$script:GNU_builtinsDir")
-        Pre     = @((Join-Path $L 'crt2.o'), (Join-Path $L 'crtbegin.o'))
-        # -lmingw32 brackets the builtins archive; the Win32 import libs follow.
-        Post    = @(
-            '-lmingw32', $script:GNU_builtinsLib, '-lmoldname', '-lmingwex', '-lmsvcrt',
-            '-ladvapi32', '-lshell32', '-luser32', '-lkernel32', '-lntdll', '-lws2_32', '-lwinhttp', '-lsynchronization', '-lmingw32',
-            (Join-Path $L 'crtend.o')
-        )
-    }
 }

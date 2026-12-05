@@ -1,0 +1,25 @@
+// A constant of another enum is not a label of a switch over this one.
+enum Color {
+    RED,
+    GREEN
+}
+
+enum Size {
+    SMALL,
+    LARGE
+}
+
+int pick(const Color c) {
+    int r = 0
+    switch c {
+        case Size.LARGE:
+            r = 1
+        default:
+            r = 9
+    }
+    return r
+}
+
+void main() {
+    int r = pick(Color.GREEN)
+}

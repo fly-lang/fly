@@ -1,0 +1,13 @@
+class C {
+    public C() { }
+
+    public void m(const C other) {
+        this = other
+    }
+}
+
+void main() {
+    C c = new C()
+    c.m(c)
+    delete c
+}

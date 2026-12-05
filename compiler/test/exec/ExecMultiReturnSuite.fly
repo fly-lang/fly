@@ -8,7 +8,11 @@ import fly.assert
 // compilers while the docs never show a form (BUGS.md B027): the values past
 // the first are currently write-only.
 //
-// Assert codes: 1xx binding, 2xx expression contexts, 3xx chaining.
+// Methods may declare several return types too (fly-lang/fly#349): called on
+// the class, through a base class and through an interface (virtual dispatch),
+// statically and through `super`.
+//
+// Assert codes: 1xx binding, 2xx expression contexts, 3xx chaining, 4xx methods.
 // ─────────────────────────────────────────────────────────────────────────────
 
 int,int execMrDivmod(const int a, const int b) {
@@ -18,6 +22,53 @@ int,int execMrDivmod(const int a, const int b) {
 int,int execMrChained(const int a) {
     int q = execMrDivmod(a, 3)
     return q, q + 1
+}
+
+private struct ExecMrQ {
+    string s
+}
+
+private interface ExecMrPair {
+    int, int split(const int v)
+}
+
+private class ExecMrBase : ExecMrPair {
+
+    public ExecMrBase() {
+    }
+
+    public int, int split(const int v) {
+        return v / 10, v % 10
+    }
+
+    public ExecMrQ, ExecMrQ swap(const ExecMrQ a, const ExecMrQ b) {
+        return b, a
+    }
+
+    public string, int, bool three() {
+        return "base", 3, true
+    }
+
+    public static int, string twice(const int k) {
+        return k * 2, "twice"
+    }
+}
+
+private class ExecMrDerived : ExecMrBase {
+
+    public ExecMrDerived() {
+    }
+
+    public int, int split(const int v) {
+        return v / 100, v % 100
+    }
+
+    public int, int both(const int v) {
+        int q = 0
+        int r = 0
+        q, r = super.split(v)
+        return q, r
+    }
 }
 
 suite ExecMultiReturnSuite {
@@ -43,6 +94,79 @@ suite ExecMultiReturnSuite {
         case "a multi-return callee calling another": {
             int r = execMrChained(9)
             assert.assertEqI(r, 3, 301)
+        }
+    }
+
+    void methodTest() {
+        case "a method returns two values": {
+            ExecMrBase b = new ExecMrBase()
+            int q = 0
+            int r = 0
+            q, r = b.split(47)
+            delete b
+            assert.assertEqI(q, 4, 401)
+            assert.assertEqI(r, 7, 402)
+        }
+        case "a method returns three values of different types": {
+            ExecMrBase b = new ExecMrBase()
+            string s = ""
+            int n = 0
+            bool ok = false
+            s, n, ok = b.three()
+            delete b
+            assert.assertTrue(s == "base", 403)
+            assert.assertEqI(n, 3, 404)
+            assert.assertTrue(ok, 405)
+        }
+        case "a method returns two structs": {
+            ExecMrBase b = new ExecMrBase()
+            ExecMrQ u = {s = "u"}
+            ExecMrQ v = {s = "v"}
+            u, v = b.swap(u, v)
+            delete b
+            assert.assertTrue(u.s == "v", 406)
+            assert.assertTrue(v.s == "u", 407)
+        }
+        case "a static method returns two values": {
+            int n = 0
+            string s = ""
+            n, s = ExecMrBase.twice(21)
+            assert.assertEqI(n, 42, 408)
+            assert.assertTrue(s == "twice", 409)
+        }
+        case "the override runs through a base class": {
+            ExecMrBase d = new ExecMrDerived()
+            int q = 0
+            int r = 0
+            q, r = d.split(1234)
+            delete d
+            assert.assertEqI(q, 12, 410)
+            assert.assertEqI(r, 34, 411)
+        }
+        case "the override runs through an interface": {
+            ExecMrDerived d = new ExecMrDerived()
+            ExecMrPair p = d
+            int q = 0
+            int r = 0
+            q, r = p.split(567)
+            delete d
+            assert.assertEqI(q, 5, 412)
+            assert.assertEqI(r, 67, 413)
+        }
+        case "super reaches the base method": {
+            ExecMrDerived d = new ExecMrDerived()
+            int q = 0
+            int r = 0
+            q, r = d.both(89)
+            delete d
+            assert.assertEqI(q, 8, 414)
+            assert.assertEqI(r, 9, 415)
+        }
+        case "a plain assignment binds the first value": {
+            ExecMrBase b = new ExecMrBase()
+            int q = b.split(93)
+            delete b
+            assert.assertEqI(q, 9, 416)
         }
     }
 }

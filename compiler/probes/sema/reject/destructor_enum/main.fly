@@ -1,0 +1,10 @@
+// fly-lang/fly#322: destructor enum.
+public enum Color {
+    RED
+
+    delete() {
+    }
+}
+
+void main() {
+}

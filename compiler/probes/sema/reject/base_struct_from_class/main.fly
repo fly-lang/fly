@@ -1,0 +1,13 @@
+// fly-lang/fly#340: a struct that extends a class.
+class Box {
+
+    public Box() {
+    }
+}
+
+struct Point : Box {
+    int x
+}
+
+void main() {
+}

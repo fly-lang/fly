@@ -1,0 +1,18 @@
+// A failure in a callee reaches main, which ends with its code: here from a
+// call followed by `return` inside an `if` (fly-lang/fly#201: that shape once
+// crashed the compiler's backend).
+void boom(const int c) {
+    fail c
+}
+
+void step(const int a) {
+    if a == 1 {
+        boom(5)
+        return
+    }
+    boom(9)
+}
+
+void main() {
+    step(1)
+}

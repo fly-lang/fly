@@ -1,0 +1,5 @@
+namespace util.extra
+
+public int one() {
+    return 1
+}

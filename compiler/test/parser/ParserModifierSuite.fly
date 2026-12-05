@@ -11,16 +11,19 @@ suite ParserModifierSuite {
             Parser p = new Parser("public static int f() { return 1 }")
             ASTModule m = p.parseModule("t")
             assert.assertTrue(p.isSuccess(), 1)
+            delete p
         }
         case "private/protected members": {
             Parser p = new Parser("class C { private int a  protected string s  public C() { } }")
             ASTModule m = p.parseModule("t")
             assert.assertTrue(p.isSuccess(), 2)
+            delete p
         }
         case "final abstract class": {
             Parser p = new Parser("public abstract class Base { public int x }")
             ASTModule m = p.parseModule("t")
             assert.assertTrue(p.isSuccess(), 3)
+            delete p
         }
     }
 }

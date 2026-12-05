@@ -1,0 +1,21 @@
+import fly.os.io
+
+int count(const int k) {
+    return k - 5
+}
+
+void build(const int n) {
+    int[n] a
+    a[0] = 1
+}
+
+void main() {
+    handle {
+        build(count(2))
+    }
+    if error {
+        io.printLn("negative size handled")
+        return
+    }
+    fail 1, "no failure for a negative size"
+}

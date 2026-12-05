@@ -5,22 +5,20 @@ import fly.str
 // ─────────────────────────────────────────────────────────────────────────────
 // Triple — a target triple value object, a minimal re-implementation of the
 // slice of llvm::Triple the compiler actually uses (arch / 64-bit / endianness /
-// OS). LLVM's own Triple is C++-only and cannot be reached from the self-host,
-// so the canonical "arch-vendor-os-environment" string is parsed here directly.
+// OS). LLVM's own Triple is C++-only and cannot be reached from Fly code, so
+// the canonical "arch-vendor-os-environment" string is parsed here directly.
 //
-// Faithful port adaptations (see compiler/basic/SourceLocation.fly for the full
-// list of self-host limitations):
-//   • No static member functions → llvm::Triple::normalize / the constructor's
-//     parsing become the free factory `tripleParse(string)`.
-//   • No enum-method overloading  → arch is a plain `Arch` enum; queries are
-//     ordinary methods.
+// Shape:
+//   • The parsing (llvm::Triple's constructor + normalize) is the free factory
+//     `tripleParse(string)`.
+//   • The arch is a plain `Arch` enum; queries are ordinary methods.
 //
-// Only x86_64 is recognised (the bootstrap target). Every other arch parses to
-// Arch.UNKNOWN, which TargetInfo turns into a diagnostic.
+// An arch token archFromName does not know parses to Arch.UNKNOWN, which
+// targetInfoCreate turns into an invalid TargetInfo for the Frontend to report.
 // ─────────────────────────────────────────────────────────────────────────────
 
 // Arch — the architecture component of a triple. One value per LLVM arch token
-// the self-host recognises (the canonical token; aliases map in archFromName).
+// the compiler recognises (the canonical token; aliases map in archFromName).
 public enum Arch {
     UNKNOWN,
     X86, X86_64,
@@ -88,7 +86,7 @@ public class Triple {
         return this.arch != Arch.UNKNOWN
     }
 
-    // ── Query helpers consumed by the ToolChain port (1:1 with llvm::Triple) ──
+    // ── Query helpers consumed by driver/ToolChain.fly (as llvm::Triple's) ──
     // The OS component may carry a version (`arm64-apple-macosx13.0.0`,
     // `arm64-apple-darwin24.1.0` — what LLVM reports as the host on a Mac), so
     // Darwin is matched by prefix, as llvm::Triple does.

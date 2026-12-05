@@ -17,11 +17,11 @@ import fly.assert
 // returns, 4xx multiple interfaces, 5xx inherited implementations.
 // ─────────────────────────────────────────────────────────────────────────────
 
-interface Shape { int sides() }
+private interface Shape { int sides() }
 
 interface Named { int tag() }
 
-class Node {
+private class Node {
     int id
     public Node(const int i) {
         this.id = i
@@ -31,7 +31,7 @@ class Node {
     }
 }
 
-class Box : Node, Shape {
+private class Box : Node, Shape {
     public Box(const int i) {
         super(i)
     }
@@ -50,7 +50,7 @@ class Tri : Node, Shape {
 }
 
 // Implements two interfaces at once.
-class Tagged : Node, Shape, Named {
+private class Tagged : Node, Shape, Named {
     public Tagged(const int i) {
         super(i)
     }
@@ -106,12 +106,16 @@ suite InterfaceSuite {
             Tri t = new Tri(20)
             assert.assertEqI(b.sides(), 4, 101)
             assert.assertEqI(t.sides(), 3, 102)
+            delete t
+            delete b
         }
         case "the base class method reached via super": {
             Box b = new Box(10)
             assert.assertEqI(b.getId(), 10, 103)
             Tri t = new Tri(20)
             assert.assertEqI(t.getId(), 20, 104)
+            delete t
+            delete b
         }
     }
 
@@ -124,12 +128,16 @@ suite InterfaceSuite {
             Shape st = t
             assert.assertEqI(sb.sides(), 4, 201)
             assert.assertEqI(st.sides(), 3, 202)
+            delete t
+            delete b
         }
         case "reassigning the interface variable switches implementations": {
             Shape s = new Box(1)
             assert.assertEqI(s.sides(), 4, 203)
+            delete s
             s = new Tri(2)
             assert.assertEqI(s.sides(), 3, 204)
+            delete s
         }
         case "repeated dispatch is stable": {
             Shape s = new Tri(1)
@@ -142,6 +150,7 @@ suite InterfaceSuite {
                 i = i + 1
             }
             assert.assertEqI(bad, 0 - 1, 205)
+            delete s
         }
     }
 
@@ -152,27 +161,38 @@ suite InterfaceSuite {
             Tri t = new Tri(20)
             assert.assertEqI(viaConst(b), 4, 301)
             assert.assertEqI(viaConst(t), 3, 302)
+            delete t
+            delete b
         }
         case "a non-const interface parameter": {
             Box b = new Box(10)
             Tri t = new Tri(20)
             assert.assertEqI(viaParam(b), 4, 303)
             assert.assertEqI(viaParam(t), 3, 304)
+            delete t
+            delete b
         }
         case "an interface-typed local passed on as a parameter": {
             Shape s = new Tri(1)
             assert.assertEqI(viaConst(s), 3, 305)
             assert.assertEqI(viaParam(s), 3, 306)
+            delete s
         }
         case "an interface returned from a function": {
             Shape a = makeShape(true)
             assert.assertEqI(a.sides(), 4, 307)
             Shape b = makeShape(false)
             assert.assertEqI(b.sides(), 3, 308)
+            delete b
+            delete a
         }
         case "a returned interface passed straight into a parameter": {
-            assert.assertEqI(viaConst(makeShape(true)), 4, 309)
-            assert.assertEqI(viaConst(makeShape(false)), 3, 310)
+            Shape a = makeShape(true)
+            assert.assertEqI(viaConst(a), 4, 309)
+            Shape b = makeShape(false)
+            assert.assertEqI(viaConst(b), 3, 310)
+            delete b
+            delete a
         }
     }
 
@@ -183,6 +203,7 @@ suite InterfaceSuite {
             assert.assertEqI(t.sides(), 6, 401)
             assert.assertEqI(t.tag(), 99, 402)
             assert.assertEqI(t.getId(), 5, 403)         // and the base class method
+            delete t
         }
         case "the same instance seen through each interface": {
             Tagged t = new Tagged(5)
@@ -190,11 +211,13 @@ suite InterfaceSuite {
             Named n = t
             assert.assertEqI(s.sides(), 6, 404)
             assert.assertEqI(n.tag(), 99, 405)
+            delete t
         }
         case "through parameters of each interface type": {
             Tagged t = new Tagged(5)
             assert.assertEqI(viaConst(t), 6, 406)
             assert.assertEqI(tagOf(t), 99, 407)
+            delete t
         }
     }
 
@@ -204,12 +227,14 @@ suite InterfaceSuite {
             Derived d = new Derived(7)
             assert.assertEqI(d.sides(), 4, 501)
             assert.assertEqI(d.getId(), 7, 502)
+            delete d
         }
         case "the inherited implementation dispatches through the interface": {
             Derived d = new Derived(7)
             Shape s = d
             assert.assertEqI(s.sides(), 4, 503)
             assert.assertEqI(viaConst(d), 4, 504)
+            delete d
         }
         case "a derived class can override the inherited implementation": {
             Overriding o = new Overriding(8)
@@ -217,10 +242,12 @@ suite InterfaceSuite {
             Shape s = o
             assert.assertEqI(s.sides(), 8, 506)         // most-derived wins
             assert.assertEqI(viaConst(o), 8, 507)
+            delete o
         }
         case "the base is unaffected by the derived override": {
             Box b = new Box(1)
             assert.assertEqI(b.sides(), 4, 508)
+            delete b
         }
     }
 }

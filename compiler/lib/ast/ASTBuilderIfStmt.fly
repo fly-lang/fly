@@ -3,8 +3,8 @@ namespace fly.compiler.ast
 import fly.compiler.basic.*
 import fly.compiler.ast.*
 
-// ASTBuilderIfStmt — 1:1 port of fly/.../ASTBuilderIfStmt.cpp. Fluent builder for
-// an if / elsif* / else chain.
+// ASTBuilderIfStmt — fluent builder for an if / elsif* / else chain: If() creates
+// the statement and appends it to the parent block, ElseIf()/Else() extend it.
 public class ASTBuilderIfStmt {
 
     ASTBlockStmt parent

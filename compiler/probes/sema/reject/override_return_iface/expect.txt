@@ -1,0 +1,1 @@
+'name' returns another type than the method it overrides in 'Named'

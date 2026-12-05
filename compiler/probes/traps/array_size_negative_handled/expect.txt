@@ -1,0 +1,2 @@
+0
+=negative size handled

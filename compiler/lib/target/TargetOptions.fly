@@ -2,10 +2,8 @@ namespace fly.compiler.target
 import fly.compiler.target.*
 
 // ─────────────────────────────────────────────────────────────────────────────
-// TargetOptions — the user-facing configuration that selects a target, a reduced
-// port of fly/include/Basic/TargetOptions.h. The C++ version also carries the
-// feature map, EABI version, SDK version, linker version, etc.; the self-host
-// only needs the triple, CPU, the (comma-joined) feature string, and code model.
+// TargetOptions — the user-facing configuration that selects a target: the
+// triple, the CPU, the (comma-joined) feature string and the code model.
 // ─────────────────────────────────────────────────────────────────────────────
 
 public class TargetOptions {

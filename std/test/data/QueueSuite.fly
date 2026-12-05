@@ -4,7 +4,7 @@ import fly.data.Queue
 
 // ─────────────────────────────────────────────────────────────────────────────
 // QueueSuite — exhaustive coverage of fly.data.Queue<T> (std/lib/data/queue.fly),
-// FIFO over a power-of-two circular buffer (the Fly analog of C++ std::queue<T>).
+// a FIFO over a power-of-two circular buffer.
 // The interesting branches are all about the ring:
 //
 //   enqueue()  stride-init, first-alloc (items == 0), the grow path — which must
@@ -32,6 +32,7 @@ suite QueueSuite {
             assert.assertEqI((int)q.size(), 0, 101)
             assert.assertTrue(q.isEmpty(), 102)
             q.free()
+            delete q
         }
         case "dequeue / peek on empty yield default T": {
             Queue<long> q = new Queue<long>()
@@ -39,11 +40,13 @@ suite QueueSuite {
             assert.assertEqL(q.peek(), 0, 104)
             assert.assertEqI((int)q.size(), 0, 105)
             q.free()
+            delete q
         }
         case "free on a never-used queue": {
             Queue<long> q = new Queue<long>()
             q.free()
             assert.assertEqI((int)q.size(), 0, 106)
+            delete q
         }
         case "drained queue behaves like a fresh one": {
             Queue<long> q = new Queue<long>()
@@ -53,6 +56,7 @@ suite QueueSuite {
             assert.assertEqL(q.dequeue(), 0, 109)
             assert.assertEqL(q.peek(), 0, 110)
             q.free()
+            delete q
         }
     }
 
@@ -67,6 +71,7 @@ suite QueueSuite {
             assert.assertEqL(q.peek(), 100, 203)
             assert.assertEqI((int)q.size(), 2, 204)
             q.free()
+            delete q
         }
         case "dequeue returns in enqueue order": {
             Queue<long> q = new Queue<long>()
@@ -79,6 +84,7 @@ suite QueueSuite {
             assert.assertEqL(q.dequeue(), 300, 208)
             assert.assertTrue(q.isEmpty(), 209)
             q.free()
+            delete q
         }
         case "interleaved enqueue and dequeue": {
             Queue<long> q = new Queue<long>()
@@ -91,6 +97,7 @@ suite QueueSuite {
             assert.assertEqL(q.dequeue(), 3, 213)
             assert.assertEqI((int)q.size(), 0, 214)
             q.free()
+            delete q
         }
     }
 
@@ -119,6 +126,7 @@ suite QueueSuite {
             assert.assertEqI((int)q.size(), 6, 302)
             assert.assertEqI(q.peek(), 30, 303)
             q.free()                                  // live range straddles the wrap
+            delete q
         }
         case "free with a wrapped live range": {
             Queue<int> q = new Queue<int>()
@@ -138,6 +146,7 @@ suite QueueSuite {
             assert.assertEqI((int)q.size(), 5, 304)
             assert.assertEqI(q.peek(), 6, 305)
             q.free()
+            delete q
         }
     }
 
@@ -179,6 +188,7 @@ suite QueueSuite {
             assert.assertEqI(bad, 0 - 1, 406)
             assert.assertTrue(q.isEmpty(), 407)
             q.free()
+            delete q
         }
         case "grow from a non-wrapped ring": {
             // head stays 0: cap 8 → 16 → 32 → 64 with a straight copy.
@@ -200,6 +210,7 @@ suite QueueSuite {
             }
             assert.assertEqI(bad, 0 - 1, 410)
             q.free()
+            delete q
         }
         case "repeated grow with repeated wraps": {
             Queue<int> q = new Queue<int>()
@@ -214,6 +225,7 @@ suite QueueSuite {
             assert.assertEqI((int)q.size(), 66, 411)
             assert.assertEqI(q.peek(), 34, 412)
             q.free()
+            delete q
         }
     }
 
@@ -228,6 +240,7 @@ suite QueueSuite {
             assert.assertStr(q.peek(), "foobar", 502)
             assert.assertStr(built, "foobar", 503)
             q.free()
+            delete q
         }
         case "dequeue transfers ownership to the caller": {
             Queue<string> q = new Queue<string>()
@@ -237,12 +250,14 @@ suite QueueSuite {
             assert.assertStr(head, "first", 504)
             q.free()
             assert.assertStr(head, "first", 505)
+            delete q
         }
         case "empty dequeue/peek yield the empty string": {
             Queue<string> q = new Queue<string>()
             assert.assertEmpty(q.dequeue(), 506)
             assert.assertEmpty(q.peek(), 507)
             q.free()
+            delete q
         }
         case "string queue grows over a wrapped ring": {
             Queue<string> q = new Queue<string>()
@@ -265,6 +280,7 @@ suite QueueSuite {
             assert.assertStr(q.dequeue(), "a5", 509)
             assert.assertStr(q.peek(), "a6", 510)
             q.free()
+            delete q
         }
     }
 
@@ -278,6 +294,7 @@ suite QueueSuite {
             assert.assertFalse(q.dequeue(), 602)
             assert.assertFalse(q.dequeue(), 603)      // default T
             q.free()
+            delete q
         }
         case "Queue<double>": {
             Queue<double> q = new Queue<double>()
@@ -287,6 +304,7 @@ suite QueueSuite {
             assert.assertApprox(q.dequeue(), 0.0 - 0.5, 605)
             assert.assertApprox(q.dequeue(), 0.0, 606)
             q.free()
+            delete q
         }
         case "Queue<pointer>": {
             Queue<pointer> q = new Queue<pointer>()
@@ -295,6 +313,7 @@ suite QueueSuite {
             assert.assertEqP(q.dequeue(), 8192, 608)
             assert.assertNull(q.dequeue(), 609)
             q.free()
+            delete q
         }
     }
 }

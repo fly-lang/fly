@@ -1,0 +1,4 @@
+// More than three expressions after `fail`: that error only.
+void main() {
+    fail 1, "a", 2, "b"
+}

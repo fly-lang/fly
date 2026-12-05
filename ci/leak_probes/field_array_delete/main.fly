@@ -1,0 +1,18 @@
+// `delete` of an object drops its array fields' references, and a reassigned
+// array field drops the one it held (fly-lang/fly#324).
+class Holder {
+    int[] xs
+    string[] names
+}
+
+void main() {
+    int i = 0
+    while i < 1000000 {
+        Holder h = new Holder()
+        h.xs = {1, 2, 3, 4, 5, 6, 7, 8}
+        h.xs = {9, 10, 11, 12}
+        h.names = {"alpha", "beta"}
+        delete h
+        i = i + 1
+    }
+}

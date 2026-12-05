@@ -4,7 +4,11 @@ import fly.compiler.sema.*
 import fly.compiler.ast.*
 import fly.compiler.codegen.CodeGenExpr
 import fly.compiler.codegen.CodeGenIntrinsics
-import fly.compiler.codegen.CodeGenStmt
+import fly.compiler.codegen.CodeGenError
+import fly.compiler.codegen.CodeGenOwn
+import fly.compiler.codegen.CodeGenArray
+import fly.compiler.codegen.CodeGenClass
+import fly.compiler.codegen.CodeGenModule
 import llvm.api.*
 import fly.data.List
 import fly.str
@@ -25,56 +29,24 @@ public class CodeGenExprOps {
     public static void assign(const CodeGenExpr cge, const SemaBinary node) {
         SemaExpr left = node.getLeft()
         SemaExpr right = node.getRight()
-        pointer rhs = cge.gen(right)
+        pointer rhs = CodeGenArray.elementArrayValue(cge, right, cge.gen(right))
         rhs = cge.coerce(rhs, right.getType(), left.getType())
-        // A `new unique` OWNER destination: the value is computed first, then the
-        // object the owner held is deleted (free(), release), then the new one is
-        // stored; a move from another owner leaves that owner null. The resolver
-        // accepted only what an owner may delete later (see ownedSource).
-        // A `new shared` HOLDER destination: count the incoming reference when it
-        // is a copy of another holder (a fresh `new shared` or a held result already
-        // carries its count), THEN release the old one, then store — counting first
-        // keeps `h = h2` correct when both name the same object.
-        if left.isSharedHolder() {
-            SemaType hty = left.getType()
-            if right.isSharedHolder() || right.isWeakRef() {
-                CodeGenStmt.emitRetain(cge, rhs)
+        // A STRUCT destination (a local, a parameter, a field, an element) gets a
+        // copy of its own, member by member, in the storage it already has; what
+        // it held is released first (fly-lang/fly#324).
+        if CodeGenOwn.structOf(left.getType()) != null {
+            if CodeGenExprOps.assignStruct(cge, left, right, rhs) {
+                node.setLlvmValue(rhs)
+                return
             }
-            pointer haddr = cge.genAddr(left)
-            CodeGenStmt.emitReleaseSlot(cge, hty.asClass(), haddr)
-            cge.getLLVM().buildStore(cge.getBuilder(), rhs, haddr)
-            node.setLlvmValue(rhs)
-            return
         }
-        // A WEAK destination: the old weak reference goes, then the new one (already
-        // counted by `weak h`, or null) is stored.
-        if left.isWeakRef() {
-            pointer waddr = cge.genAddr(left)
-            CodeGenStmt.emitWeakReleaseSlot(cge, waddr)
-            cge.getLLVM().buildStore(cge.getBuilder(), rhs, waddr)
-            node.setLlvmValue(rhs)
-            return
-        }
-        if left.isUniqueOwner() {
-            SemaType oty = left.getType()
-            pointer oaddr = cge.genAddr(left)
-            CodeGenStmt.emitDeleteSlot(cge, oty.asClass(), oaddr)
-            cge.getLLVM().buildStore(cge.getBuilder(), rhs, oaddr)
-            if right.isUniqueOwner() {
-                CodeGenStmt.emitNullStore(cge, cge.genAddr(right))
-            }
-            node.setLlvmValue(rhs)
-            return
-        }
-        // An ARRAY ELEMENT destination is settled HERE, ahead of clone-on-store.
-        // An element is a BORROW: the array owns its buffer and nothing else, and
-        // its release never walks the elements. Cloning a string into a slot would
-        // therefore hand the array a buffer nobody ever frees — so the value is
-        // stored as it comes. genAddr runs the bounds check and yields the element
-        // address, so a write is range-checked exactly like a read.
+        // An ARRAY ELEMENT owns its value like a local (fly-lang/fly#324): a
+        // string cloned, an array retained, and what the element held released.
+        // genAddr runs the bounds check and yields the element address, so a
+        // write is range-checked exactly like a read.
         if left.getKind() == SemaKind.ARRAY_ACCESS {
             pointer eaddr = cge.genAddr(left)
-            cge.getLLVM().buildStore(cge.getBuilder(), rhs, eaddr)
+            CodeGenExprOps.storeOwned(cge, eaddr, rhs, right, left.getType())
             node.setLlvmValue(rhs)
             return
         }
@@ -83,18 +55,18 @@ public class CodeGenExprOps {
         // would drive `k = k` (and `k = f(k)`) through zero and free a buffer about
         // to be stored straight back.
         //
-        // The release is restricted to a LOCAL_VAR destination, for the same reason
-        // the string free-old is: a PARAMETER's slot is the CALLER's storage. For a
-        // synthetic `out` the caller allocas it without initialising it, so reading
-        // a "previous" buffer there would decrement whatever garbage was on the
-        // stack; for an ordinary array parameter the buffer is borrowed and belongs
-        // to the caller.
+        // The release is for a slot that owns its value (CodeGenOwn.ownedSlot: a
+        // local, a field, an element), as the string free-old is: a PARAMETER's
+        // slot is the CALLER's storage. For a synthetic `out` the caller allocas
+        // it without initialising it, so reading a "previous" buffer there would
+        // decrement whatever garbage was on the stack; for an ordinary array
+        // parameter the buffer is borrowed and belongs to the caller.
         SemaType alt = left.getType()
         if alt != null {
             if alt.isArray() {
                 pointer aaddr = cge.genAddr(left)
                 CodeGenArray.retainValueIfLValue(cge, rhs, right)
-                if left.getKind() == SemaKind.LOCAL_VAR {
+                if CodeGenOwn.ownedSlot(left) {
                     CodeGenArray.emitRelease(cge, aaddr, alt.asArray())
                 }
                 cge.getLLVM().buildStore(cge.getBuilder(), rhs, aaddr)
@@ -133,16 +105,16 @@ public class CodeGenExprOps {
         rhs = CodeGenIntrinsics.cloneIfStruct(cge, rhs, left.getType())
         pointer addr = cge.genAddr(left)
         LLVM llvm = cge.getLLVM()
-        // free-old-on-reassign: a string LOCAL owns its current buffer (clone-on-store
-        // gives it a unique owner), so free that buffer before overwriting — otherwise
-        // each reassignment leaks the previous value. Restricted to LOCAL_VAR: a
-        // parameter's initial buffer is BORROWED from the caller (freeing it would
-        // double-free), and field/element buffers belong to their container's lifetime.
-        // free(null) covers the {null,0} default before the first real assignment.
+        // free-old-on-reassign: a string local or field owns its current buffer
+        // (clone-on-store gives it a unique owner), so free that buffer before
+        // overwriting — otherwise each reassignment leaks the previous value. Not a
+        // parameter: its initial buffer is BORROWED from the caller (freeing it would
+        // double-free); not a static field (CodeGenOwn.ownedSlot). free(null) covers
+        // the {null,0} default before the first real assignment.
         SemaType lt = left.getType()
         if lt != null {
             if lt.isString() {
-                if left.getKind() == SemaKind.LOCAL_VAR {
+                if CodeGenOwn.ownedSlot(left) {
                     pointer oldv
                     llvm.buildLoad2(cge.getBuilder(), cge.getCgm().getStringTy(), addr, "oldstr", oldv)
                     pointer oldp
@@ -153,6 +125,169 @@ public class CodeGenExprOps {
         }
         llvm.buildStore(cge.getBuilder(), rhs, addr)
         node.setLlvmValue(rhs)
+    }
+
+    // assignStruct — `left = right` for a STRUCT `left` (fly-lang/fly#324): the
+    // value is made the destination's own first (a member-by-member copy into a
+    // temporary, or the temporary a call returned, taken as it is), then what the
+    // destination held is released, then the bytes go into its storage. In that
+    // order `p = p` and `xs[i] = xs[i]` copy before they release.
+    //
+    // The storage is the one the destination already has. A local or a parameter
+    // is a cell holding the address of its storage (its own, the caller's for a
+    // parameter or an NRVO local, whose return storage the caller zeroed); a
+    // field or an element holds the struct inline. A static field's first value
+    // may be a constant, so it is not released. False (nothing emitted) when the
+    // struct has no layout, for the caller's fallback.
+    public static bool assignStruct(const CodeGenExpr cge, const SemaExpr left, const SemaExpr right,
+            const pointer rhs) {
+        SemaClassType sc = CodeGenOwn.structOf(left.getType())
+        if sc == null || rhs == 0 {
+            return false
+        }
+        CodeGenModule cgm = cge.getCgm()
+        if sc.getLlvmStructType() == 0 {
+            CodeGenClass.declareStruct(cgm, sc)
+        }
+        pointer sty = sc.getLlvmStructType()
+        if sty == 0 {
+            return false
+        }
+        LLVM llvm = cge.getLLVM()
+        pointer b = cge.getBuilder()
+        bool owning = CodeGenOwn.fieldsOwn(sc)
+        pointer src = rhs
+        if owning {
+            if CodeGenOwn.ownedStructTemp(right) == false {
+                pointer tmp
+                llvm.buildAlloca(b, sty, "own.tmp", tmp)
+                CodeGenOwn.copyStruct(cge, sc, tmp, rhs, false)
+                src = tmp
+            }
+        }
+        SemaKind k = left.getKind()
+        pointer dst = cge.genAddr(left)
+        if dst == 0 {
+            return false
+        }
+        if k == SemaKind.LOCAL_VAR || k == SemaKind.PARAM_VAR {
+            pointer cell = dst
+            llvm.buildLoad2(b, cge.ptrType(), cell, "own.dst", dst)
+        }
+        if owning {
+            if left.isStaticStorage() == false {
+                CodeGenOwn.releaseFields(cge, sc, dst)
+            }
+        }
+        CodeGenOwn.copyStruct(cge, sc, dst, src, true)
+        return true
+    }
+
+    // recvTemp — the slot passed for argument `idx` of the call `node` (`count`
+    // explicit arguments) when it is a receiver of a multi-assignment (one of the
+    // last ones the parser appended for `p, q = f(…)`), else 0. The callee writes
+    // its results into fresh zeroed slots, never into the receivers: an argument
+    // may name a receiver too (`p, q = swap(p, q)`: a const struct argument is the
+    // caller's storage), and writing the first result changed it before the second
+    // was read (fly-lang/fly#330). moveToReceivers hands the results over after
+    // the call. A struct slot is a cell holding the address of zeroed storage, as
+    // the out slot of a call (CodeGenCall).
+    public static pointer recvTemp(const CodeGenExpr cge, const SemaCall node, const int idx, const int count) {
+        ASTCall ast = node.getAST()
+        if ast == null {
+            return 0
+        }
+        int mrc = ast.getMultiRecvCount()
+        if mrc <= 0 || idx < count - mrc {
+            return 0
+        }
+        List<SemaExpr> args = node.getArgs()
+        SemaExpr a = args.get(idx)
+        SemaType t = a.getType()
+        if t == null {
+            return 0
+        }
+        LLVM llvm = cge.getLLVM()
+        pointer b = cge.getBuilder()
+        pointer ty = cge.lowerType(t)
+        pointer cell
+        llvm.buildAlloca(b, ty, "recv", cell)
+        pointer zero
+        llvm.constNull(ty, zero)
+        llvm.buildStore(b, zero, cell)
+        SemaClassType sc = CodeGenOwn.structOf(t)
+        if sc != null {
+            pointer sty = CodeGenIntrinsics.structTy(cge, sc)
+            pointer storage
+            llvm.buildAlloca(b, sty, "recvobj", storage)
+            pointer zeroObj
+            llvm.constNull(sty, zeroObj)
+            llvm.buildStore(b, zeroObj, storage)
+            llvm.buildStore(b, storage, cell)
+        }
+        return cell
+    }
+
+    // moveToReceivers — after a multi-assignment call succeeded, move each result
+    // from its slot (recvTemp) into its receiver: what the receiver held is
+    // released as an assignment releases it, then the value is taken as it is
+    // (the slot is not used again).
+    public static void moveToReceivers(const CodeGenExpr cge, const List<pointer> cells,
+            const List<SemaExpr> recvs) {
+        LLVM llvm = cge.getLLVM()
+        pointer b = cge.getBuilder()
+        int i = 0
+        while i < cells.size() {
+            pointer cell = cells.get(i)
+            SemaExpr r = recvs.get(i)
+            SemaType t = r.getType()
+            pointer addr = cge.genAddr(r)
+            SemaClassType sc = CodeGenOwn.structOf(t)
+            if sc != null {
+                pointer src
+                llvm.buildLoad2(b, cge.ptrType(), cell, "recv.src", src)
+                pointer dst = addr
+                SemaKind k = r.getKind()
+                if k == SemaKind.LOCAL_VAR || k == SemaKind.PARAM_VAR {
+                    llvm.buildLoad2(b, cge.ptrType(), addr, "recv.dst", dst)
+                }
+                if CodeGenOwn.fieldsOwn(sc) && r.isStaticStorage() == false {
+                    CodeGenOwn.releaseFields(cge, sc, dst)
+                }
+                CodeGenOwn.copyStruct(cge, sc, dst, src, true)
+            } else {
+                pointer v
+                llvm.buildLoad2(b, cge.lowerType(t), cell, "recv.v", v)
+                if t.isString() || t.isArray() {
+                    if CodeGenOwn.ownedSlot(r) {
+                        CodeGenOwn.releaseAt(cge, addr, t)
+                    }
+                }
+                llvm.buildStore(b, v, addr)
+            }
+            i = i + 1
+        }
+    }
+
+    // storeOwned — store `val` (the value of `right`) into the slot at `addr` that
+    // owns its value (an element): a string cloned unless it is a temporary
+    // nobody else holds, an array retained when it comes from a variable, then
+    // what the slot held released, then the store (fly-lang/fly#324).
+    public static void storeOwned(const CodeGenExpr cge, const pointer addr, const pointer val,
+            const SemaExpr right, const SemaType t) {
+        pointer v = val
+        if t != null {
+            if t.isString() {
+                if right.isOwnedStrTemp() == false {
+                    v = CodeGenIntrinsics.cloneIfString(cge, val, t)
+                }
+                CodeGenOwn.releaseAt(cge, addr, t)
+            } elsif t.isArray() {
+                CodeGenArray.retainValueIfLValue(cge, val, right)
+                CodeGenOwn.releaseAt(cge, addr, t)
+            }
+        }
+        CodeGenArray.storeElement(cge, addr, v, t)
     }
 
     // assignStructOut — assigning a STRUCT to a PARAMETER copies the aggregate into
@@ -317,14 +452,13 @@ public class CodeGenExprOps {
     // operands are coerced to the node's promoted type first (the resolver only
     // sets the RESULT type; without the casts `long + intLiteral` emits a mixed
     // i64/i32 instruction and module verification fails). div/rem/shr follow the
-    // operand signedness like the reference (udiv/urem/lshr for unsigned).
+    // operand signedness (udiv/urem/lshr for unsigned).
     public static void arith(const CodeGenExpr cge, const SemaBinary node, const ASTBinaryKind k) {
         SemaExpr left = node.getLeft()
         SemaExpr right = node.getRight()
         // string + string → CONCAT (a fresh malloc'd buffer), not an integer `add`.
         // The `+` operator IS Fly string concatenation (fly.str.concat is `out = a + b`);
-        // without this the arith path emits `add %string` → invalid IR. Mirrors the
-        // reference GenBinaryArith → GenStringConcat dispatch.
+        // without this the arith path emits `add %string` → invalid IR.
         if k == ASTBinaryKind.OP_BINARY_ARITH_ADD {
             SemaType lts = left.getType()
             SemaType rts = right.getType()
@@ -350,6 +484,7 @@ public class CodeGenExprOps {
         r = cge.coerce(r, right.getType(), t)
         bool uns = cge.isUnsignedInt(t)
         r = CodeGenExprOps.divCheck(cge, k, l, r, isF, uns)
+        CodeGenExprOps.shiftCheck(cge, k, r, t)
         bool checked = CodeGenExprOps.isCheckedInt(t) && CodeGenExprOps.isCheckedInt(left.getType()) &&
                 CodeGenExprOps.isCheckedInt(right.getType())
         pointer v = CodeGenExprOps.arithValues(cge, k, l, r, isF, uns, checked)
@@ -428,6 +563,9 @@ public class CodeGenExprOps {
         llvm.buildExtractValue(b, pair, 1, "ovfbit", o)
         string what = str.concat("integer overflow in '", str.concat(sym, "'"))
         cge.trapIf(o, what, "ovf")
+        delete args
+        delete ptys
+        delete elems
         return v
     }
     // divCheck — before an integer `/` or `%`, in every build: a zero divisor stops
@@ -488,6 +626,132 @@ public class CodeGenExprOps {
         return r
     }
 
+    // shiftCode / convCode — the failure codes of a shift count and of a conversion
+    // from a floating-point value out of range (fly-lang/fly#315), next to the
+    // index's 2989 (0x0BAD): 2990 (0x0BAE) and 2991 (0x0BAF). They behave like any
+    // other `fail`: they propagate, set main's exit status and can be caught with
+    // `handle`.
+    public static int shiftCode() {
+        return 2990
+    }
+    public static int convCode() {
+        return 2991
+    }
+
+    // rangeMessage — "<what> out of range at <file>:<line>:<col>" for the
+    // statement being generated.
+    public static string rangeMessage(const CodeGenExpr cge, const string what) {
+        string where = cge.stmtWhere()
+        string m = str.concat(what, " out of range")
+        if str.isEmpty(where) {
+            return m
+        }
+        return str.concat(m, str.concat(" at ", where))
+    }
+
+    // failIf — fail with `code` and `what` when `cond` holds, as an index out
+    // of range does (CodeGenArray.elementPtr): a cold branch to the failure.
+    public static void failIf(const CodeGenExpr cge, const pointer cond, const int code, const string what,
+            const string tag) {
+        LLVM llvm = cge.getLLVM()
+        pointer failBB = cge.newBlock(str.concat(tag, ".fail"))
+        pointer okBB = cge.newBlock(str.concat(tag, ".ok"))
+        pointer cbr
+        llvm.buildCondBr(cge.getBuilder(), cond, failBB, okBB, cbr)
+        cge.setTerminated(true)
+        cge.position(failBB)
+        CodeGenError.failWithCode(cge, code, CodeGenExprOps.rangeMessage(cge, what))
+        cge.position(okBB)
+    }
+
+    // shiftCheck — `a << n` and `a >> n` fail when the count `n` is negative or
+    // not less than the width of the type (fly-lang/fly#315): LLVM makes such a
+    // shift `poison`, which gave a different result at each optimization level.
+    // One unsigned compare covers both ends: a negative count reads as a huge one.
+    public static void shiftCheck(const CodeGenExpr cge, const ASTBinaryKind k, const pointer r, const SemaType t) {
+        if k != ASTBinaryKind.OP_BINARY_ARITH_SHIFT_L && k != ASTBinaryKind.OP_BINARY_ARITH_SHIFT_R {
+            return
+        }
+        if t == null {
+            return
+        }
+        if t.isInteger() == false {
+            return
+        }
+        LLVM llvm = cge.getLLVM()
+        pointer ty
+        llvm.typeOf(r, ty)
+        pointer width
+        llvm.constInt(ty, cge.numWidth(t), false, width)
+        pointer bad
+        llvm.buildICmp(cge.getBuilder(), 35, r, width, "shift.range", bad)   // 35 = LLVMIntUGE
+        CodeGenExprOps.failIf(cge, bad, CodeGenExprOps.shiftCode(), "shift count", "shift")
+    }
+
+    // fpToInt — the conversion of a floating-point `val` (type `from`) to the
+    // integer type `to`, failing when the value has no integer of that type to
+    // truncate to: out of range, or NaN (fly-lang/fly#315). LLVM makes such a
+    // conversion `poison`. The bounds are powers of two, exact in every
+    // floating-point type; the ordered compares are false for NaN. A signed target
+    // takes everything above MIN - 1 when that bound is exact in the source type
+    // (so -2147483648.5 still truncates to MIN), else everything from MIN, where
+    // nothing lies in between. An unsigned target converts with fptoui.
+    public static pointer fpToInt(const CodeGenExpr cge, const pointer val, const SemaType from, const SemaType to,
+            const pointer destTy) {
+        LLVM llvm = cge.getLLVM()
+        pointer b = cge.getBuilder()
+        pointer fty
+        llvm.typeOf(val, fty)
+        int w = cge.numWidth(to)
+        bool uns = cge.isUnsignedInt(to)
+        int bits = w
+        if uns == false {
+            bits = w - 1
+        }
+        double top = 1.0
+        int i = 0
+        while i < bits {
+            top = top * 2.0
+            i = i + 1
+        }
+        int mant = 53
+        if str.equals(from.getName(), "float") {
+            mant = 24
+        }
+        pointer hiV
+        llvm.constReal(fty, top, hiV)
+        pointer belowHi
+        llvm.buildFCmp(b, 4, val, hiV, "conv.hi", belowHi)          // 4 = LLVMRealOLT
+        pointer loV
+        pointer aboveLo
+        if uns {
+            llvm.constReal(fty, -1.0, loV)
+            llvm.buildFCmp(b, 2, val, loV, "conv.lo", aboveLo)      // 2 = LLVMRealOGT
+        } elsif w <= mant {
+            llvm.constReal(fty, 0.0 - top - 1.0, loV)
+            llvm.buildFCmp(b, 2, val, loV, "conv.lo", aboveLo)      // OGT
+        } else {
+            llvm.constReal(fty, 0.0 - top, loV)
+            llvm.buildFCmp(b, 3, val, loV, "conv.lo", aboveLo)      // 3 = LLVMRealOGE
+        }
+        pointer inRange
+        llvm.buildAnd(b, belowHi, aboveLo, "conv.in", inRange)
+        pointer i1t
+        llvm.typeOf(inRange, i1t)
+        pointer one
+        llvm.constInt(i1t, 1, false, one)
+        pointer bad
+        llvm.buildXor(b, inRange, one, "conv.out", bad)
+        CodeGenExprOps.failIf(cge, bad, CodeGenExprOps.convCode(), "conversion", "conv")
+        pointer v
+        if uns {
+            llvm.buildFPToUI(cge.getBuilder(), val, destTy, "fptoui", v)
+        } else {
+            llvm.buildFPToSI(cge.getBuilder(), val, destTy, "fptosi", v)
+        }
+        return v
+    }
+
     // arithValues — emit one arithmetic/bitwise/shift op over two ALREADY
     // coerced values (shared by arith() and compoundAssign()). `checked`: an integer type
     // whose `+ - *` stop on overflow (isCheckedInt).
@@ -529,7 +793,11 @@ public class CodeGenExprOps {
                 llvm.buildSDiv(b, l, r, "div", v)
             }
         } elsif k == ASTBinaryKind.OP_BINARY_ARITH_MOD {
-            if uns {
+            // a float remainder has the sign of the dividend, like fmod
+            // (fly-lang/fly#337: srem on doubles died in the LLVM verifier)
+            if isF {
+                llvm.buildFRem(b, l, r, "rem", v)
+            } elsif uns {
                 llvm.buildURem(b, l, r, "rem", v)
             } else {
                 llvm.buildSRem(b, l, r, "rem", v)
@@ -553,7 +821,7 @@ public class CodeGenExprOps {
     }
 
     // toArithKind — the arithmetic kind a compound assignment lowers through
-    // (`a += b` → OP_BINARY_ARITH_ADD), mirroring the reference toCompoundArith.
+    // (`a += b` → OP_BINARY_ARITH_ADD).
     public static ASTBinaryKind toArithKind(const ASTBinaryKind ck) {
         if ck == ASTBinaryKind.OP_BINARY_ASSIGN_ADD {
             return ASTBinaryKind.OP_BINARY_ARITH_ADD
@@ -596,6 +864,10 @@ public class CodeGenExprOps {
         pointer b = cge.getBuilder()
         SemaType lt = left.getType()
         SemaType rt = right.getType()
+        if lt != null && rt != null && lt.isString() && rt.isString() {
+            CodeGenExprOps.appendString(cge, node)
+            return
+        }
         SemaType at = lt
         if lt != null {
             if rt != null {
@@ -622,6 +894,7 @@ public class CodeGenExprOps {
         bool uns = cge.isUnsignedInt(at)
         ASTBinaryKind ak = CodeGenExprOps.toArithKind(ck)
         r = CodeGenExprOps.divCheck(cge, ak, l, r, isF, uns)
+        CodeGenExprOps.shiftCheck(cge, ak, r, at)
         bool checked = CodeGenExprOps.isCheckedInt(at) && CodeGenExprOps.isCheckedInt(lt) &&
                 CodeGenExprOps.isCheckedInt(rt)
         pointer v = CodeGenExprOps.arithValues(cge, ak, l, r, isF, uns, checked)
@@ -653,7 +926,7 @@ public class CodeGenExprOps {
     // true; `||`: left false). Both operands may have side effects, so eager
     // evaluation is wrong (it made `a && f()` always call f()). Lowered as branches
     // merging through an i1 slot — buildPhi has no addIncoming binding here (see
-    // ternary/stringEq). Mirrors the reference GenBinary LOGIC_AND/OR.
+    // ternary/stringEq).
     public static void logic(const CodeGenExpr cge, const SemaBinary node, const ASTBinaryKind k) {
         SemaExpr left = node.getLeft()
         SemaExpr right = node.getRight()
@@ -695,18 +968,53 @@ public class CodeGenExprOps {
     }
 
     // stringConcat — `a + b` on two %string values → a fresh malloc'd buffer holding
-    // the concatenation, wrapped in a new %string {ptr, i32 size}. Ports the reference
-    // GenStringConcat: extract (ptr,size) from each, total = s1+s2, malloc(total),
+    // the concatenation, wrapped in a new %string {ptr, i32 size}.
+    // Steps: extract (ptr,size) from each, total = s1+s2, malloc(total),
     // memcpy both halves, build the result struct. The buffer is owned (freed on scope
     // exit / overwrite by the string-ownership logic, like any fresh string).
     public static void stringConcat(const CodeGenExpr cge, const SemaBinary node) {
+        pointer v1 = cge.gen(node.getLeft())
+        pointer v2 = cge.gen(node.getRight())
+        pointer sval = CodeGenExprOps.concatValues(cge, v1, v2, node.getLeft(), node.getRight())
+        node.setLlvmValue(sval)
+        // Mark this result as a fresh OWNED heap buffer so an enclosing concat can
+        // free it once it has copied the bytes out (see freeOwnedConcatTemp).
+        node.setOwnedStrTemp(true)
+    }
+
+    // appendString — `s += t` (fly-lang/fly#338): `s = s + t` with `s` evaluated
+    // once. The concatenation is built first, then what the slot held is released
+    // (an owned slot, as a plain assignment releases it), then the new value is
+    // stored: `s += s` reads the old bytes before they are freed.
+    public static void appendString(const CodeGenExpr cge, const SemaBinary node) {
+        SemaExpr left = node.getLeft()
+        SemaExpr right = node.getRight()
+        LLVM llvm = cge.getLLVM()
+        CodeGenModule cgm = cge.getCgm()
+        pointer addr = cge.genAddr(left)
+        pointer cur
+        llvm.buildLoad2(cge.getBuilder(), cgm.getStringTy(), addr, "appold", cur)
+        pointer v2 = cge.gen(right)
+        // the left operand is the slot's own value: never freed as a temporary
+        pointer sval = CodeGenExprOps.concatValues(cge, cur, v2, null, right)
+        if CodeGenOwn.ownedSlot(left) {
+            pointer oldp
+            llvm.buildExtractValue(cge.getBuilder(), cur, 0, "appoldp", oldp)
+            cgm.freeHandle(oldp)
+        }
+        llvm.buildStore(cge.getBuilder(), sval, addr)
+        node.setLlvmValue(sval)
+    }
+
+    // concatValues — the %string holding the bytes of `v1` then `v2`, in a fresh
+    // malloc'd buffer. `le` / `re` are the operand expressions whose owned
+    // temporaries are freed once copied (null: nothing to free).
+    public static pointer concatValues(const CodeGenExpr cge, const pointer v1, const pointer v2, const SemaExpr le,
+            const SemaExpr re) {
         LLVM llvm = cge.getLLVM()
         pointer b = cge.getBuilder()
         CodeGenModule cgm = cge.getCgm()
         pointer ctx = cgm.getCtx()
-
-        pointer v1 = cge.gen(node.getLeft())
-        pointer v2 = cge.gen(node.getRight())
         pointer p1
         llvm.buildExtractValue(b, v1, 0, "s1p", p1)
         pointer sz1
@@ -736,7 +1044,7 @@ public class CodeGenExprOps {
         // free it (end of the full-expression) instead of leaking it. See
         // freeOwnedConcatTemp: only a string-typed BINARY qualifies (fresh malloc,
         // never aliased); vars/literals/getters are borrowed and left untouched.
-        CodeGenExprOps.freeOwnedConcatTemp(cgm, node.getLeft(), p1)
+        CodeGenExprOps.freeOwnedConcatTemp(cgm, le, p1)
         // buf2 = buf + sz1  (i8 GEP)
         pointer i8t
         llvm.int8TypeInContext(ctx, i8t)
@@ -748,7 +1056,7 @@ public class CodeGenExprOps {
         pointer mc2
         llvm.buildMemCpy(b, buf2, p2, sz2Ext, mc2)
         // Same for the right operand's temporary (e.g. a + (b + c)).
-        CodeGenExprOps.freeOwnedConcatTemp(cgm, node.getRight(), p2)
+        CodeGenExprOps.freeOwnedConcatTemp(cgm, re, p2)
 
         // result %string { buf, total }
         pointer strTy = cgm.getStringTy()
@@ -762,10 +1070,8 @@ public class CodeGenExprOps {
         llvm.buildStore(b, total, f1)
         pointer sval
         llvm.buildLoad2(b, strTy, slot, "sccv", sval)
-        node.setLlvmValue(sval)
-        // Mark this result as a fresh OWNED heap buffer so an enclosing concat can
-        // free it once it has copied the bytes out (see freeOwnedConcatTemp).
-        node.setOwnedStrTemp(true)
+        delete gidx
+        return sval
     }
 
     // freeOwnedConcatTemp — free a concat operand's buffer once its bytes have been
@@ -798,7 +1104,7 @@ public class CodeGenExprOps {
     // keeps a string clones it. Remember its value while the args are gen'd, and
     // free the buffer once the call returns. A non-const parameter is excluded:
     // the callee may reassign it, which frees the buffer on its side.
-    public static void noteArgTemp(List<pointer> temps, const SemaExpr a, const pointer av) {
+    public static void noteArgTemp(const List<pointer> temps, const SemaExpr a, const pointer av) {
         if a.isOwnedStrTemp() == false {
             return
         }
@@ -834,7 +1140,7 @@ public class CodeGenExprOps {
     // comparison type is the rank-promotion of the two operand types (the node's
     // own type stays the left operand's — see ResolverExpr); both operands are
     // coerced to it, and the integer predicate follows its signedness (unsigned
-    // for byte/ushort/uint/ulong/pointer, like the reference).
+    // for byte/ushort/uint/ulong/pointer).
     public static void compare(const CodeGenExpr cge, const SemaBinary node, const ASTBinaryKind k) {
         SemaExpr left = node.getLeft()
         SemaExpr right = node.getRight()
@@ -845,15 +1151,18 @@ public class CodeGenExprOps {
         SemaType lt = left.getType()
         SemaType rt = right.getType()
 
-        // String ==/!= : icmp on the %string aggregate is invalid IR. Compare the
-        // sizes, and only when they match memcmp the bytes; merge through a bool slot
-        // (buildPhi has no addIncoming binding — see ternary). Mirrors the reference
-        // GenBinaryCompare string path.
+        // Strings: icmp on the %string aggregate is invalid IR. `==` `!=` compare
+        // the sizes, and only when they match memcmp the bytes; `<` `<=` `>` `>=`
+        // order them byte by byte (stringOrder).
         if lt != null {
             if rt != null {
                 if lt.isString() {
                     if rt.isString() {
-                        CodeGenExprOps.stringEq(cge, node, k, l, r)
+                        if k == ASTBinaryKind.OP_BINARY_COMPARE_EQ || k == ASTBinaryKind.OP_BINARY_COMPARE_NE {
+                            CodeGenExprOps.stringEq(cge, node, k, l, r)
+                        } else {
+                            CodeGenExprOps.stringOrder(cge, node, k, l, r)
+                        }
                         return
                     }
                 }
@@ -962,6 +1271,53 @@ public class CodeGenExprOps {
         node.setLlvmValue(eq)
     }
 
+    // stringOrder — lower a string `<` `<=` `>` `>=` (fly-lang/fly#331) in the order
+    // of str.compare: byte by byte, unsigned, a prefix first. memcmp the bytes the
+    // two strings have in common; when they differ, the sign of memcmp decides,
+    // otherwise the sizes do. No branch: two selects.
+    public static void stringOrder(const CodeGenExpr cge, const SemaBinary node, const ASTBinaryKind k,
+            const pointer l, const pointer r) {
+        LLVM llvm = cge.getLLVM()
+        CodeGenModule cgm = cge.getCgm()
+        pointer b = cge.getBuilder()
+        pointer i64t
+        llvm.int64TypeInContext(cgm.getCtx(), i64t)
+
+        // the common size: the smaller of the two size fields (%string index 1)
+        pointer size1
+        llvm.buildExtractValue(b, l, 1, "s1size", size1)
+        pointer size2
+        llvm.buildExtractValue(b, r, 1, "s2size", size2)
+        pointer shorter
+        llvm.buildICmp(b, icmpPred(ASTBinaryKind.OP_BINARY_COMPARE_LT, true), size1, size2, "sshorter", shorter)
+        pointer common
+        llvm.buildSelect(b, shorter, size1, size2, "scommon", common)
+        pointer commonW
+        llvm.buildZExt(b, common, i64t, "scommonw", commonW)
+
+        // memcmp the common bytes (index 0 = ptr)
+        pointer p1
+        llvm.buildExtractValue(b, l, 0, "s1ptr", p1)
+        pointer p2
+        llvm.buildExtractValue(b, r, 0, "s2ptr", p2)
+        pointer mres = cgm.emitMemcmp(p1, p2, commonW)
+        pointer i32t
+        llvm.typeOf(mres, i32t)
+        pointer zero
+        llvm.constNull(i32t, zero)
+
+        // the bytes decide when they differ, the sizes when they do not
+        pointer same
+        llvm.buildICmp(b, icmpPred(ASTBinaryKind.OP_BINARY_COMPARE_EQ, false), mres, zero, "ssame", same)
+        pointer bySize
+        llvm.buildICmp(b, icmpPred(k, true), size1, size2, "sbysize", bySize)
+        pointer byBytes
+        llvm.buildICmp(b, icmpPred(k, false), mres, zero, "sbybytes", byBytes)
+        pointer v
+        llvm.buildSelect(b, same, bySize, byBytes, "sorder", v)
+        node.setLlvmValue(v)
+    }
+
     // unary — logical not + pre/post increment/decrement.
     public static void unary(const CodeGenExpr cge, const SemaUnary node) {
         ASTUnary ua = node.getAST()
@@ -970,17 +1326,9 @@ public class CodeGenExprOps {
         LLVM llvm = cge.getLLVM()
         pointer b = cge.getBuilder()
 
-        // `weak h`: the object of h (h a holder, or a weak reference — then the
-        // object only if it still lives), counted as one more weak reference.
-        if k == ASTUnaryKind.OP_UNARY_WEAK {
-            pointer wobj = cge.gen(e)
-            CodeGenStmt.emitWeakRetain(cge, wobj)
-            node.setLlvmValue(wobj)
-            return
-        }
-
         if k == ASTUnaryKind.OP_UNARY_NOT_LOG {
-            pointer val = cge.gen(e)
+            // `!n` on a number is `n == 0` (fly-lang/fly#199)
+            pointer val = cge.toBool(cge.gen(e), e.getType())
             pointer ty = cge.lowerType(node.getType())
             pointer one
             llvm.constInt(ty, 1, false, one)
@@ -1058,6 +1406,14 @@ public class CodeGenExprOps {
         pointer b = cge.getBuilder()
         pointer toTy = cge.lowerType(to)
 
+        // `(bool)n` is `n != 0` (fly-lang/fly#199)
+        if to != null {
+            if to.isBool() {
+                node.setLlvmValue(cge.toBool(val, from))
+                return
+            }
+        }
+
         pointer v = val
         bool fromF = false
         bool toF = false
@@ -1070,13 +1426,13 @@ public class CodeGenExprOps {
 
         if fromF {
             if toF {
-                if to.getRank() >= from.getRank() {
+                if to.getRank() > from.getRank() {
                     llvm.buildFPExt(b, val, toTy, "fpext", v)
-                } else {
+                } elsif to.getRank() < from.getRank() {
                     llvm.buildFPTrunc(b, val, toTy, "fptrunc", v)
                 }
             } else {
-                llvm.buildFPToSI(b, val, toTy, "fptosi", v)
+                v = CodeGenExprOps.fpToInt(cge, val, from, to, toTy)
             }
         } else {
             if toF {
@@ -1125,7 +1481,7 @@ public class CodeGenExprOps {
         pointer slot
         llvm.buildAlloca(b, ty, "tern.slot", slot)
 
-        pointer cv = cge.gen(node.getCond())
+        pointer cv = cge.genCond(node.getCond())
         pointer thenBB = cge.newBlock("tern.then")
         pointer elseBB = cge.newBlock("tern.else")
         pointer mergeBB = cge.newBlock("tern.end")
@@ -1187,13 +1543,14 @@ public int icmpPred(const ASTBinaryKind k, const bool uns) {
     return 41   // SLE
 }
 
-// LLVM RealPredicate codes (ordered comparisons).
+// LLVM RealPredicate codes: ordered comparisons, except `!=`, which is unordered
+// (UNE) so it is always the negation of `==`: NaN != NaN is true.
 public int fcmpPred(const ASTBinaryKind k) {
     if k == ASTBinaryKind.OP_BINARY_COMPARE_EQ {
         return 1
     }
     if k == ASTBinaryKind.OP_BINARY_COMPARE_NE {
-        return 6
+        return 14
     }
     if k == ASTBinaryKind.OP_BINARY_COMPARE_GT {
         return 2

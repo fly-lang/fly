@@ -57,8 +57,8 @@ string blob(const int n) {
 // Payloads stay small enough (<= 4 KiB against a >= 64 KiB socket buffer) that a
 // single-threaded ping-pong cannot deadlock.
 //
-// STAGE=0 CANNOT run this suite on Windows: the pinned 0.13.x seed's C++
-// ToolChain links user programs and knows nothing about -lws2_32. That is
+// STAGE=0 CANNOT run this suite on Windows: the ToolChain of the seed pinned when
+// this suite was written links user programs and knows nothing about -lws2_32. That is
 // expected, not a defect — run it at STAGE=1 or STAGE=2.
 //
 // Assert codes: 1xx addressing, 2xx resolution, 3xx socket lifecycle,
@@ -702,6 +702,41 @@ suite NetSuite {
             }
             assert.assertEqI(net.peerAddr(0 - 1), 0, 721)
             assert.assertEqI(net.peerPort(0 - 1), 0 - 1, 722)
+        }
+        case "lookups in flight keep their own answers": {
+            // Each lookup gets a list of its own from getaddrinfo: a second
+            // lookup, or a failing one, leaves the first list as it was (the old
+            // gethostbyname shared one static buffer between all callers).
+            if skipSockets() {
+                assert.assertTrue(true, 723)
+            } else {
+                pointer h1 = net.resolveAll("localhost")
+                assert.assertNotNull(h1, 723)
+                int first = net.addrAt(h1, 0)
+                pointer h2 = net.resolveAll("localhost")
+                assert.assertNotNull(h2, 724)
+                assert.assertTrue(h1 != h2, 725)
+                assert.assertEqI(net.resolve("fly-no-such-host-xyzabc.invalid"), 0, 726)
+                assert.assertEqI(net.addrAt(h1, 0), first, 727)
+                assert.assertEqI((net.addrAt(h2, 0) >> 24) & 255, 127, 728)
+                net.addrFree(h2)
+                net.addrFree(h1)
+            }
+        }
+        case "reverse lookups keep their own answers": {
+            // The loopback address has a name everywhere (localhost from the hosts
+            // file, or the machine's own name on Windows). Each lookup gets its name
+            // in a buffer of its own from getnameinfo: a later lookup, or a failing
+            // one, leaves an earlier answer as it was.
+            if skipSockets() {
+                assert.assertTrue(true, 729)
+            } else {
+                string first = net.reverseDns(net.loopback())
+                assert.assertNotEmpty(first, 729)
+                assert.assertEmpty(net.reverseDns(net.ipv4(192, 0, 2, 1)), 730)
+                string second = net.reverseDns(net.loopback())
+                assert.assertStr(second, first, 731)
+            }
         }
     }
 

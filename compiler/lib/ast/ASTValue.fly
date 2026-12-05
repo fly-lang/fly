@@ -14,8 +14,7 @@ public enum ASTValueKind {
     VAL_STRUCT,
     VAL_NULL,
     VAL_DEFAULT,
-    VAL_ENUM,
-    VAL_UNSET
+    VAL_ENUM
 }
 
 public class ASTValue : ASTExpr {
@@ -50,9 +49,6 @@ public class ASTValue : ASTExpr {
     }
     public bool isDefault() {
         return this.valueKind == ASTValueKind.VAL_DEFAULT
-    }
-    public bool isUnset() {
-        return this.valueKind == ASTValueKind.VAL_UNSET
     }
 }
 
@@ -131,8 +127,14 @@ public class ASTArrayValue : ASTValue {
     public List<ASTExpr> getValues() {
         return this.values
     }
+    // setValues — copies the elements: the list is the literal's own.
     public void setValues(const List<ASTExpr> v) {
-        this.values = v
+        this.values.clear()
+        int i = 0
+        while i < v.size() {
+            this.values.add(v.get(i))
+            i = i + 1
+        }
     }
     public ASTArrayValue asArrayValue() {
         return this
@@ -140,6 +142,11 @@ public class ASTArrayValue : ASTValue {
 
     public void accept(const ASTVisitor v) {
         v.visit(this)
+    }
+
+    // free — the objects this one owns go with it.
+    public void free() {
+        delete this.values
     }
 }
 
@@ -150,11 +157,13 @@ public class ASTStructValue : ASTValue {
 
     List<string> names
     List<ASTExpr> exprs
+    List<SourceLocation> nameLocs    // where each field's name is written
 
     public ASTStructValue(const SourceLocation loc) {
         super(ASTValueKind.VAL_STRUCT, loc)
         this.names = new List<string>()
         this.exprs = new List<ASTExpr>()
+        this.nameLocs = new List<SourceLocation>()
     }
 
     public List<string> getNames() {
@@ -166,13 +175,24 @@ public class ASTStructValue : ASTValue {
     public ASTStructValue asStructValue() {
         return this
     }
-    public void addField(const string name, const ASTExpr e) {
+    public List<SourceLocation> getNameLocs() {
+        return this.nameLocs
+    }
+    public void addField(const string name, const ASTExpr e, const SourceLocation nameLoc) {
         this.names.add(name)
         this.exprs.add(e)
+        this.nameLocs.add(nameLoc)
     }
 
     public void accept(const ASTVisitor v) {
         v.visit(this)
+    }
+
+    // free — the objects this one owns go with it.
+    public void free() {
+        delete this.names
+        delete this.exprs
+        delete this.nameLocs
     }
 }
 
@@ -180,17 +200,6 @@ public class ASTNullValue : ASTValue {
 
     public ASTNullValue(const SourceLocation loc) {
         super(ASTValueKind.VAL_NULL, loc)
-    }
-
-    public void accept(const ASTVisitor v) {
-        v.visit(this)
-    }
-}
-
-public class ASTUnsetValue : ASTValue {
-
-    public ASTUnsetValue(const SourceLocation loc) {
-        super(ASTValueKind.VAL_UNSET, loc)
     }
 
     public void accept(const ASTVisitor v) {

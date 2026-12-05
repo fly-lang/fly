@@ -13,16 +13,19 @@ suite ParserFuncSuite {
             assert.assertTrue(p.isSuccess(), 1)
             List<ASTNode> nodes = m.getNodes()
             assert.assertEqI((int)nodes.size(), 1, 2)
+            delete p
         }
         case "void no params": {
             Parser p = new Parser("void run() { }")
             ASTModule m = p.parseModule("t")
             assert.assertTrue(p.isSuccess(), 3)
+            delete p
         }
         case "default param value": {
             Parser p = new Parser("int f(const int n = 3) { return n }")
             ASTModule m = p.parseModule("t")
             assert.assertTrue(p.isSuccess(), 4)
+            delete p
         }
     }
 }

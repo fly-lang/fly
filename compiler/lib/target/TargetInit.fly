@@ -4,10 +4,10 @@ import llvm.api.*
 
 // ─────────────────────────────────────────────────────────────────────────────
 // TargetInit — register the LLVM backend for a given arch before target lookup /
-// machine creation. Mirrors the per-arch dispatch of the reference compiler's
-// driver (which initialises only the backend it needs). Arches whose backend is
-// not built into libLLVM-20.so (ARC, Le64, SPIR, TCE) are no-ops: lookup then
-// returns null and the caller reports "unsupported", never crashes.
+// machine creation. A per-arch dispatch: only the backend the arch needs is
+// initialised. Arches whose backend is not built into libLLVM-20.so (ARC, Le64,
+// SPIR, TCE) are no-ops: lookup then returns null and the caller reports
+// "unsupported", never crashes.
 // ─────────────────────────────────────────────────────────────────────────────
 
 public void initTargetForArch(const LLVM llvm, const Arch a) {
@@ -63,13 +63,16 @@ public int targetMachineCheck(const string triple, const Arch a) {
     bool ok = false
     llvm.getTargetFromTriple(triple, target, ok)
     if target == 0 {
+        delete llvm
         return 0
     }
     pointer tm = 0
     // LLVMCodeGenLevelDefault=2, LLVMRelocPIC=2, LLVMCodeModelDefault=0.
     llvm.createTargetMachine(target, triple, "", "", 2, 2, 0, tm)
     if tm == 0 {
+        delete llvm
         return 2
     }
+    delete llvm
     return 1
 }

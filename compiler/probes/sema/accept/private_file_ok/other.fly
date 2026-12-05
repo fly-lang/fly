@@ -1,0 +1,42 @@
+namespace app
+
+private int h() {
+    return 2
+}
+
+private class P {
+
+    public long w
+    public int v
+
+    public P() {
+        this.v = 20
+        this.w = 7
+    }
+
+    public int get() {
+        return this.v + (int)this.w
+    }
+}
+
+private enum E {
+    X,
+    Y,
+    Z
+}
+
+private T twice<T>(T v) {
+    return v + v
+}
+
+int lastOfOther() {
+    E e = E.Z
+    return e.value
+}
+
+int fromOther() {
+    app.P p = new app.P()
+    int r = h() + p.get() + twice(100) + app.h()
+    delete p
+    return r
+}

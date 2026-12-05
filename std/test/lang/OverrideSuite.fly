@@ -19,7 +19,7 @@ import fly.assert
 // 4xx parameters and returns, 5xx self-calls.
 // ─────────────────────────────────────────────────────────────────────────────
 
-class Shape {
+private class Shape {
     public Shape() {}
     public int sides() {
         return 0
@@ -91,6 +91,9 @@ suite OverrideSuite {
             assert.assertEqI(sq.sides(), 4, 101)
             assert.assertEqI(tr.sides(), 3, 102)
             assert.assertEqI(sh.sides(), 0, 103)
+            delete sh
+            delete tr
+            delete sq
         }
         case "a non-overridden method is shared by every level": {
             // Hoisted: the reference cannot chain a call onto a `new` expression
@@ -102,6 +105,9 @@ suite OverrideSuite {
             assert.assertEqI(shBase.family(), 1, 104)
             assert.assertEqI(shSquare.family(), 1, 105)
             assert.assertEqI(shLeaf.family(), 1, 106)
+            delete shLeaf
+            delete shSquare
+            delete shBase
         }
     }
 
@@ -114,14 +120,19 @@ suite OverrideSuite {
             Shape b = tr
             assert.assertEqI(a.sides(), 4, 201)
             assert.assertEqI(b.sides(), 3, 202)
+            delete tr
+            delete sq
         }
         case "reassigning the base reference switches implementations": {
             Shape s = new Square()
             assert.assertEqI(s.sides(), 4, 203)
+            delete s
             s = new Triangle()
             assert.assertEqI(s.sides(), 3, 204)
+            delete s
             s = new Shape()
             assert.assertEqI(s.sides(), 0, 205)
+            delete s
         }
         case "the base instance is unaffected by any override": {
             Shape sh = new Shape()
@@ -129,6 +140,8 @@ suite OverrideSuite {
             assert.assertEqI(sh.sides(), 0, 206)
             assert.assertEqI(sq.sides(), 4, 207)
             assert.assertEqI(sh.sides(), 0, 208)
+            delete sq
+            delete sh
         }
         case "repeated dispatch is stable": {
             Shape s = new Triangle()
@@ -141,6 +154,7 @@ suite OverrideSuite {
                 i = i + 1
             }
             assert.assertEqI(bad, 0 - 1, 209)
+            delete s
         }
     }
 
@@ -153,6 +167,7 @@ suite OverrideSuite {
             assert.assertEqI(s.sides(), 5, 302)
             Middle m = l
             assert.assertEqI(m.sides(), 5, 303)
+            delete l
         }
         case "a leaf that overrides again wins over the middle": {
             Deep d = new Deep()
@@ -161,33 +176,52 @@ suite OverrideSuite {
             assert.assertEqI(s.sides(), 7, 305)
             Middle m = d
             assert.assertEqI(m.sides(), 7, 306)
+            delete d
         }
         case "the middle class keeps its own implementation": {
             Middle m = new Middle()
             assert.assertEqI(m.sides(), 5, 307)
             Shape s = m
             assert.assertEqI(s.sides(), 5, 308)
+            delete m
         }
     }
 
     // ── through parameters and return values ─────────────────────────────────
     void indirectTest() {
         case "dispatch through a base-typed parameter": {
-            assert.assertEqI(sidesOf(new Square()), 4, 401)
-            assert.assertEqI(sidesOf(new Triangle()), 3, 402)
-            assert.assertEqI(sidesOf(new Shape()), 0, 403)
-            assert.assertEqI(sidesOf(new Leaf()), 5, 404)
-            assert.assertEqI(sidesOf(new Deep()), 7, 405)
+            Square sq = new Square()
+            assert.assertEqI(sidesOf(sq), 4, 401)
+            Triangle tr = new Triangle()
+            assert.assertEqI(sidesOf(tr), 3, 402)
+            Shape sh = new Shape()
+            assert.assertEqI(sidesOf(sh), 0, 403)
+            Leaf lf = new Leaf()
+            assert.assertEqI(sidesOf(lf), 5, 404)
+            Deep dp = new Deep()
+            assert.assertEqI(sidesOf(dp), 7, 405)
+            delete dp
+            delete lf
+            delete sh
+            delete tr
+            delete sq
         }
         case "dispatch through a returned base reference": {
-            assert.assertEqI(pick(0).sides(), 4, 406)
-            assert.assertEqI(pick(1).sides(), 3, 407)
-            assert.assertEqI(pick(2).sides(), 0, 408)
+            Shape a = pick(0)
+            assert.assertEqI(a.sides(), 4, 406)
+            Shape b = pick(1)
+            assert.assertEqI(b.sides(), 3, 407)
+            Shape c = pick(2)
+            assert.assertEqI(c.sides(), 0, 408)
+            delete c
+            delete b
+            delete a
         }
         case "a returned reference stored, then dispatched": {
             Shape s = pick(0)
             assert.assertEqI(s.sides(), 4, 409)
             assert.assertEqI(sidesOf(s), 4, 410)
+            delete s
         }
     }
 
@@ -203,12 +237,17 @@ suite OverrideSuite {
             assert.assertEqI(scShape.corners(), 0, 501)
             assert.assertEqI(scSquare.corners(), 4, 502)
             assert.assertEqI(scTriangle.corners(), 3, 503)
+            delete scTriangle
+            delete scSquare
+            delete scShape
         }
         case "the self-call resolves through a base reference too": {
             Shape s = new Square()
             assert.assertEqI(s.corners(), 4, 504)
+            delete s
             s = new Triangle()
             assert.assertEqI(s.corners(), 3, 505)
+            delete s
         }
         case "the self-call works down a two-level chain": {
             // Hoisted: postfix-on-new is self-host-only (B014).
@@ -216,6 +255,8 @@ suite OverrideSuite {
             Deep scDeep = new Deep()
             assert.assertEqI(scLeaf.corners(), 5, 506)
             assert.assertEqI(scDeep.corners(), 7, 507)
+            delete scDeep
+            delete scLeaf
         }
     }
 }

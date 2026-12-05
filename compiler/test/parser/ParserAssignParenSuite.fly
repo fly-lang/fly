@@ -12,6 +12,7 @@ suite ParserAssignParenSuite {
             ASTExpr e = p.parseExpr()
             assert.assertTrue(p.isSuccess(), 1)
             assert.assertTrue(e != null, 2)
+            delete p
         }
     }
     void parenTest() {
@@ -19,11 +20,13 @@ suite ParserAssignParenSuite {
             Parser p = new Parser("(1 + 2) * 3")
             ASTExpr e = p.parseExpr()
             assert.assertTrue(p.isSuccess(), 3)
+            delete p
         }
         case "unbalanced paren fails": {
             Parser p = new Parser("(1 + 2")
             ASTExpr e = p.parseExpr()
             assert.assertTrue(p.isSuccess() == false, 4)
+            delete p
         }
     }
 }

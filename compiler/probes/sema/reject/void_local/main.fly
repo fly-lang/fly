@@ -1,0 +1,4 @@
+// fly-lang/fly#50: `void` is not the type of a variable.
+void main() {
+    void x
+}

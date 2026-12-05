@@ -20,25 +20,22 @@ public class ResolverDecl {
         SemaModule mod = r.getCurrentModule()
         SymbolTable fnScope = r.getCurrentScope()
         SemaFunction fn = SemaBuilder.CreateFunction(mod, fnScope, node)
+        checkProtectedPlacement(r, node.getModifiers(), "a function")
         fn.setFromHeader(r.isCurrentModuleHeader())
         fn.setNamespaceName(r.currentNsFlat())   // for mangling → matches fly_std_lib.a
         r.exitScope()
 
         // Generic TEMPLATE: record its type params (declaration order — needed
-        // for inference) and register it typed for call-site monomorphization.
+        // for inference). A call finds it through its symbol, like any function.
         List<ASTType> gtp = node.getTypeParams()
-        if gtp.size() > 0 {
-            int gi = 0
-            while gi < gtp.size() {
-                ASTType gt = gtp.get(gi)
-                ASTTypeParam gp = gt.asTypeParam()
-                if gp != null {
-                    fn.addTypeParam(new SemaTypeParam(gp.getName()))
-                }
-                gi = gi + 1
+        int gi = 0
+        while gi < gtp.size() {
+            ASTType gt = gtp.get(gi)
+            ASTTypeParam gp = gt.asTypeParam()
+            if gp != null {
+                fn.addTypeParam(new SemaTypeParam(gp.getName()))
             }
-            Registry regg = r.getReg()
-            regg.addGenericFn(fn)
+            gi = gi + 1
         }
 
         // Register the function SYMBOL now (name only). Its param/return TYPES are
@@ -50,7 +47,8 @@ public class ResolverDecl {
         Symbol sym = new Symbol(node.getName(), SymbolKind.FUNCTION, fn)
         fn.setDeclSymbol(sym)
         r.addSymbol(sym)
-        r.registerInNamespace(sym)        // publish for same-namespace sibling files
+        // for the sibling files of the namespace, unless it is private to this file
+        r.publish(sym, fn.getVisibility() == SemaVisibilityKind.PRIVATE)
 
         // queue the body for resolution in phase 2
         Registry reg = r.getReg()
@@ -61,10 +59,38 @@ public class ResolverDecl {
     // 'out' param, then publish the param types on its symbol for overload lookup.
     // Runs in the signature phase (after every module is visited + imports resolved),
     // so qualified cross-namespace signature types resolve regardless of visit order.
+    // enterOwnerModule — make the module that declares `fb` the current one:
+    // currentModule otherwise still points at the LAST visited module (a
+    // discovery-pulled one), so expandNsPath would read the wrong module's
+    // imports, and an import prefix in a body (`assert.f(…)`) or in a signature
+    // (`left.P p`, fly-lang/fly#268) would not resolve. Methods reach it via
+    // their class.
+    public static void enterOwnerModule(const Resolver r, const SemaFunctionBase fb) {
+        SemaClassMethod m = fb.asClassMethod()
+        if m != null {
+            SemaClassType mc = m.getClass()
+            if mc != null {
+                SemaModule cm = mc.getModule()
+                if cm != null {
+                    r.setCurrentModule(cm)
+                }
+            }
+            return
+        }
+        SemaFunction ff = fb.asFunction()
+        if ff != null {
+            SemaModule fm = ff.getModule()
+            if fm != null {
+                r.setCurrentModule(fm)
+            }
+        }
+    }
+
     public static void resolveSignature(const Resolver r, const SemaFunctionBase fb) {
         r.resetCurrents()
         r.setCurrentFunctionBase(fb)
         r.setCurrentScope(fb.getSymbols())
+        ResolverDecl.enterOwnerModule(r, fb)
         ASTFunction node = fb.getAST()
 
         // Generic FUNCTION type params (`T identity<T>(T v)`): register each as a
@@ -103,6 +129,16 @@ public class ResolverDecl {
         // explicit params
         List<ASTParam> params = node.getParams()
         int i = 0
+        // `main` takes none: the wrapper that calls it passes only the error
+        // pointer, and the build died in the LLVM verifier on the argument count
+        // (fly-lang/fly#337). Diagnose, and resolve none of them, so that a
+        // caller that keeps going after an error (cgIR in the test suites) sees
+        // the signature the wrapper expects.
+        if str.equals(node.getName(), "main") && params.size() > 0 {
+            ASTParam p0 = params.get(0)
+            r.diag(p0.getLoc(), DiagID.err_sema_main_params)
+            i = (int)params.size()
+        }
         while i < params.size() {
             ASTParam p = params.get(i)
             p.accept(r)
@@ -115,7 +151,10 @@ public class ResolverDecl {
         // signature is just (errPtr, params…).
         ASTType rt = node.getReturnType()
         if rt != null {
+            // the one place a `void` is written (fly-lang/fly#50)
+            r.setVoidReturn(rt)
             rt.accept(r)
+            r.setVoidReturn(null)
             SemaType rtt = r.getCurrentType()
             fb.setReturnType(rtt)
             bool isVoidRet = false
@@ -155,7 +194,7 @@ public class ResolverDecl {
         } else {
             // Multi-return: one synthetic `__ret_i` param per declared return type (the
             // function stays void at the ABI level; `return a, b` assigns them in order,
-            // storing through each out pointer). Mirrors the reference.
+            // storing through each out pointer).
             List<ASTType> rts = node.getReturnTypes()
             // Same rule for the multi-return form — doubly wrong here, since
             // emitMainWrapper only ever looks at getReturnType(): the __out_i slots
@@ -280,37 +319,34 @@ public class ResolverDecl {
     public static void resolveBody(const Resolver r, const SemaFunctionBase fb) {
         r.setCurrentFunctionBase(fb)
         r.setCurrentScope(fb.getSymbols())
-        // Restore the body's OWNER module: currentModule otherwise still points at
-        // the LAST visited module (a discovery-pulled one), so expandNsPath would
-        // read the wrong module's imports and `assert.f(…)`-style alias prefixes
-        // in the entry would not resolve. Methods reach it via their class.
+        ResolverDecl.enterOwnerModule(r, fb)
         SemaClassMethod m = fb.asClassMethod()
         if m != null {
             r.setCurrentClass(m.getClass())
-            SemaClassType mc = m.getClass()
-            if mc != null {
-                SemaModule cm = mc.getModule()
-                if cm != null {
-                    r.setCurrentModule(cm)
-                }
-            }
         } else {
             r.setCurrentClass(null)
-            SemaFunction ff = fb.asFunction()
-            if ff != null {
-                SemaModule fm = ff.getModule()
-                if fm != null {
-                    r.setCurrentModule(fm)
-                }
-            }
         }
         ASTFunction af = fb.getAST()
         ASTBlockStmt body = af.getBody()
         if body != null {
             r.setNrvoName(ResolverDecl.findNrvoName(fb))
+            // a constructor's `this` may only be a receiver (fly-lang/fly#260)
+            bool savedWatch = r.getThisWatch()
+            bool isCtor = false
+            if m != null {
+                isCtor = m.isConstructor()
+            }
+            r.setThisWatch(isCtor)
             body.accept(r)
+            if isCtor {
+                r.reportThisValues()
+            }
+            r.setThisWatch(savedWatch)
             r.setNrvoName("")
             fb.setBody(r.getLastBlock())
+            if body.getContent().size() > 0 {
+                ResolverDecl.warnMissingConst(r, fb)
+            }
 
             // Every declared return value must be produced on every path. The walk
             // itself answered that: ResolverStmt marks each statement it resolves
@@ -327,16 +363,86 @@ public class ResolverDecl {
         }
     }
 
+    // warnMissingConst — the parameters a body never writes (fly-lang/fly#259): a
+    // non-const parameter is an output, whose caller's variable the callee may
+    // write, so one never written belongs as `const`. Written means the parameter
+    // itself, as `const` protects it: a field or an element written through it
+    // (`p.x = 1`, `p[i] = 1`) leaves it unwritten. Not reported: a name starting
+    // with `_`; a template or a specialization of a generic function or class; a
+    // function of fly.runtime or fly.llvm, where const decides the C signature; a
+    // method with a slot in the method table, whose parameters must declare const as
+    // the method it overrides and every override does (fly-lang/fly#304).
+    public static void warnMissingConst(const Resolver r, const SemaFunctionBase fb) {
+        if fb.isFromHeader() {
+            return
+        }
+        SemaModule mod = r.getCurrentModule()
+        if mod != null {
+            SemaNameSpace ns = mod.getNameSpace()
+            if ns != null {
+                string nsName = ns.getName()
+                if str.equals(nsName, "fly.runtime") || str.equals(nsName, "fly.llvm") {
+                    return
+                }
+            }
+        }
+        SemaFunction ff = fb.asFunction()
+        if ff != null {
+            if ff.getTypeParams().size() > 0 || ff.getGenericTemplate() != null {
+                return
+            }
+        }
+        SemaClassMethod m = fb.asClassMethod()
+        if m != null {
+            SemaClassType mc = m.getClass()
+            if mc != null {
+                if mc.getTypeParams().size() > 0 || mc.getGenericTemplate() != null {
+                    return
+                }
+            }
+            bool slot = m.isStatic() == false && m.isConstructor() == false
+            if slot && m.getVisibility() == SemaVisibilityKind.PRIVATE {
+                slot = false
+            }
+            if slot && m.isFinal() {
+                slot = false
+            }
+            if slot {
+                return
+            }
+        }
+        List<Symbol> syms = fb.getSymbols().getAllSymbols()
+        int i = 0
+        while i < syms.size() {
+            Symbol s = syms.get(i)
+            if s.getKind() == SymbolKind.PARAM && s.getDeclLoc() != null && s.isWritten() == false {
+                SemaExpr pe = s.getExprRef()
+                bool quiet = str.startsWith(s.getName(), "_")
+                if pe != null {
+                    if pe.isConstVar() {
+                        quiet = true
+                    }
+                }
+                if quiet == false {
+                    r.diagStr(s.getDeclLoc(), DiagID.warn_sema_param_missing_const, s.getName())
+                }
+            }
+            i = i + 1
+        }
+    }
+
     // param — visit(ASTParam): resolve the type, build the SemaParam, register it.
     public static void param(const Resolver r, const ASTParam node) {
         ASTType at = node.getType()
         at.accept(r)
         SemaType t = r.getCurrentType()
         SemaParam sp = SemaBuilder.CreateParam(node, t)
+        checkProtectedPlacement(r, node.getModifiers(), "a parameter")
         r.setCurrentParam(sp)
         r.setCurrentVar(sp)
         Symbol sym = new Symbol(node.getName(), SymbolKind.PARAM, sp)
         sym.setExprRef(sp)
+        sym.setDeclLoc(node.getNameLoc())
         r.addSymbol(sym)
     }
 
@@ -347,6 +453,7 @@ public class ResolverDecl {
         at.accept(r)
         SemaType t = r.getCurrentType()
         SemaLocalVar lv = SemaBuilder.CreateLocalVar(node, t)
+        checkProtectedPlacement(r, node.getModifiers(), "a local variable")
         r.setCurrentLocalVar(lv)
         r.setCurrentVar(lv)
     }

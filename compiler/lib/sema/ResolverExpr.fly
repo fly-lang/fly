@@ -37,6 +37,9 @@ public class ResolverExpr {
                         r.diagStr(node.getLoc(), DiagID.err_sema_error_var_read, node.getName())
                     }
                 }
+                if e.getKind() == SemaKind.INSTANCE_VAR {
+                    r.noteThis(node)
+                }
             } else {
                 // The name resolved to a symbol that yields no value — a namespace
                 // (`int x = fly`), a type/class/enum name (`int y = C`), or a function
@@ -55,53 +58,16 @@ public class ResolverExpr {
                 }
             }
         } else {
-            r.diagStr(node.getLoc(), DiagID.err_sema_unresolved_identifier, node.getName())
+            // `E.A`, `P.count`: a type private to another file says so
+            bool told = false
+            if node.getParent() == null {
+                told = r.reportPrivate(node.getLoc(), node.getName(), true, null)
+            }
+            if told == false {
+                r.diagStr(node.getLoc(), DiagID.err_sema_unresolved_identifier, node.getName())
+            }
         }
         r.setCurrentExpr(e)
-    }
-
-    // ownedSource — may an owner take this value? A `new unique` object, another
-    // owner (moved), the result of a call that returns an owner, or null (which
-    // just deletes what the owner held).
-    // sharedSource — may a shared holder take this value? A `new shared` object,
-    // another holder (counted copy), the result of a call that returns a
-    // holder, or null (which just releases what the holder had).
-    public static bool sharedSource(const SemaExpr e) {
-        if e.isSharedHolder() {
-            return true          // a counted copy, from a local or a holding field
-        }
-        if e.isWeakRef() {
-            return true          // a promotion: counted when the object still lives, else null
-        }
-        if e.getKind() == SemaKind.VALUE && e.getType() == null {
-            return true
-        }
-        SemaCall c = e.asCall()
-        if c == null {
-            return false
-        }
-        if c.getAST().getCallKind() == ASTCallKind.CALL_NEW_SHARED {
-            return true
-        }
-        return ResolverStmt.callReturnsShared(c)
-    }
-
-    public static bool ownedSource(const SemaExpr e) {
-        if e.isUniqueOwner() {
-            // only a LOCAL owner moves; an owning field lends, it never gives up
-            return e.getKind() == SemaKind.LOCAL_VAR
-        }
-        if e.getKind() == SemaKind.VALUE && e.getType() == null {
-            return true
-        }
-        SemaCall c = e.asCall()
-        if c == null {
-            return false
-        }
-        if c.getAST().getCallKind() == ASTCallKind.CALL_NEW_UNIQUE {
-            return true
-        }
-        return ResolverStmt.callReturnsOwned(c)
     }
 
     public static void binary(const Resolver r, const ASTBinary node) {
@@ -112,25 +78,16 @@ public class ResolverExpr {
         bool lLit = left != null && left == r.getLitExpr()
         bool lNeg = r.isLitNeg()
         ASTExpr rt = node.getRightExpr()
-        // `owner = new unique C()`: an owner may take a fresh object, so the
-        // right side is a place where `new unique` is allowed.
-        bool ownerTarget = false
-        if left != null {
-            bool owningLeft = left.isUniqueOwner() || left.isSharedHolder() || left.isWeakRef()
-            ownerTarget = node.getBinaryKind() == ASTBinaryKind.OP_BINARY_ASSIGN && owningLeft
-        }
-        ASTExpr savedSite = r.getUniqueSite()
-        if ownerTarget {
-            r.setUniqueSite(rt)
-        }
         rt.accept(r)
-        r.setUniqueSite(savedSite)
         SemaExpr right = r.getCurrentExpr()
         bool rLit = right != null && right == r.getLitExpr()
         bool rNeg = r.isLitNeg()
         SemaBinary b = SemaBuilder.CreateBinary(node, left, right)
         if node.isCompare() && left != null && right != null {
-            checkSignCompare(r, node.getOpLocation(), left.getType(), right.getType(), lLit, lNeg, rLit, rNeg)
+            checkSignCompare(r, node.getOpLocation(), DiagID.err_sema_sign_compare, left.getType(), right.getType(),
+                    lLit, lNeg, rLit, rNeg)
+            checkArrayCompare(r, node.getOpLocation(), left.getType(), right.getType())
+            checkStructCompare(r, node.getOpLocation(), left.getType(), right.getType())
         }
         // Numeric promotion: an arithmetic op over two numbers yields the wider type
         // (Stage 7). Comparisons/logic (bool) and assignments (assignee type) keep the
@@ -145,6 +102,13 @@ public class ResolverExpr {
                             if lt.isNumber() {
                                 if rtp.isNumber() {
                                     b.setType(promoteNumberTypes(lt, rtp))
+                                    // a signed and an unsigned of the same width have no
+                                    // common type: `u + i` trapped at run time (#338).
+                                    // A shift count is not mixed into the value.
+                                    if isShift(node.getBinaryKind()) == false {
+                                        checkSignCompare(r, node.getOpLocation(), DiagID.err_sema_sign_mix, lt, rtp,
+                                                lLit, lNeg, rLit, rNeg)
+                                    }
                                 }
                             }
                             // A string combines only with a string (`a + b` is
@@ -204,51 +168,6 @@ public class ResolverExpr {
                         }
                     }
                 }
-                // `new unique` ownership. An owner takes only what it may delete: a
-                // fresh `new unique` object, another owner (a move, which leaves the
-                // source null), an owned call result, or null; its old object is
-                // deleted first (codegen). An owner moves only into another owner, a
-                // new declaration or a return: anything else would leave two names
-                // for one owned object.
-                if left != null && right != null {
-                    bool rLocal = right.getKind() == SemaKind.LOCAL_VAR
-                    if r.isReturnAssign() {
-                        // a returned owner OR holder hands its reference to the caller:
-                        // the local is left null, so its scope end neither deletes nor
-                        // releases it
-                        bool handsOut = right.isUniqueOwner() || right.isSharedHolder()
-                        if handsOut && rLocal {
-                            r.getReturnMoves().add(right)
-                        }
-                    } elsif left.isWeakRef() {
-                        // a weak variable takes only a new weak reference (`w = weak h`)
-                        // or null; anything else would be released without being counted
-                        bool wNull = right.getKind() == SemaKind.VALUE && right.getType() == null
-                        if right.isWeakMake() == false && wNull == false {
-                            r.diagStr(node.getOpLocation(), DiagID.err_sema_weak_ref,
-                                    "a weak variable takes only 'weak h' or null")
-                        }
-                    } elsif left.isSharedHolder() {
-                        if ResolverExpr.sharedSource(right) == false {
-                            r.diagStr(node.getOpLocation(), DiagID.err_sema_shared_ref,
-                                    "a holder takes only a 'new shared' object, a holder, a held result or null")
-                        }
-                    } elsif right.isSharedHolder() && rLocal {
-                        r.diagStr(node.getOpLocation(), DiagID.err_sema_shared_ref,
-                                "a holder is copied only into another holder, a new declaration (C y = x) or a return")
-                    } elsif left.isUniqueOwner() {
-                        if left == right {
-                            r.diagStr(node.getOpLocation(), DiagID.err_sema_unique_move,
-                                    "an owner cannot be assigned to itself")
-                        } elsif ResolverExpr.ownedSource(right) == false {
-                            r.diagStr(node.getOpLocation(), DiagID.err_sema_unique_move,
-                                    "an owner takes only a 'new unique' object, another owner, an owned result or null")
-                        }
-                    } elsif right.isUniqueOwner() && right.getKind() == SemaKind.LOCAL_VAR {
-                        r.diagStr(node.getOpLocation(), DiagID.err_sema_unique_move,
-                                "the owner moves only into another owner, a new declaration (C y = x) or a return")
-                    }
-                }
                 // Assignment compatibility: the assignee's type must accept the RHS
                 if left != null {
                     if right != null {
@@ -259,10 +178,15 @@ public class ResolverExpr {
                             checkNarrowing(r, node.getOpLocation(), left.getType(), right)
                         }
                     }
-                    // A `const` local or parameter is read-only. Only the variable
-                    // ITSELF is protected: `p.x = 1` through a const `p` writes a
-                    // field of the object, which const does not cover.
-                    if left.isConstVar() {
+                    ResolverExpr.noteParamWrite(r, l)
+                    string na = notAssignable(left)
+                    // A `const` local, parameter or field is read-only (a field
+                    // outside the one write constFieldLocked allows). Only the
+                    // variable ITSELF is protected: `p.x = 1` through a const `p`
+                    // writes a field of the object, which const does not cover.
+                    if str.isEmpty(na) == false {
+                        r.diagStr(node.getOpLocation(), DiagID.err_sema_not_assignable, na)
+                    } elsif writesConst(r, l, left) {
                         string cn = "?"
                         ASTIdentifier cid = l.asIdentifier()
                         if cid != null {
@@ -275,21 +199,21 @@ public class ResolverExpr {
                         r.diagStr(node.getOpLocation(), DiagID.err_sema_const_assign, cn)
                     }
                 }
-                // string `+=` (or any compound on strings) is UNDEFINED by the
-                // docs — reject rather than emit an integer op over %string.
-                if node.isCompoundAssign() {
-                    if left != null {
-                        SemaType clt = left.getType()
-                        if clt != null {
-                            if clt.isString() {
-                                r.diagStr(node.getOpLocation(), DiagID.err_sema_not_supported,
-                                        "compound assignments on strings")
-                            }
+                // `s += t` appends (CodeGenExprOps.compoundAssign), as `s = s + t`;
+                // no other compound operator applies to a string.
+                if node.isCompoundAssign() && left != null && right != null {
+                    SemaType clt = left.getType()
+                    SemaType crt = right.getType()
+                    if clt != null && crt != null && clt.isString() {
+                        if bk != ASTBinaryKind.OP_BINARY_ASSIGN_ADD {
+                            r.diagStr2(node.getOpLocation(), DiagID.err_sema_types_operation, clt.getName(),
+                                    crt.getName())
                         }
                     }
                 }
             }
         }
+        checkConstArith(r, node, b, left, right)
         r.setCurrentExpr(b)
     }
 
@@ -299,24 +223,11 @@ public class ResolverExpr {
         SemaExpr inner = r.getCurrentExpr()
         SemaUnary u = SemaBuilder.CreateUnary(node, inner)
         ASTUnaryKind uk = node.getOpKind()
-        // `weak h`: one weak reference to the object of h, which must be a shared
-        // holder (or another weak reference). Like `new unique`, it only appears
-        // where a variable takes it — a weak reference left in mid-air would be
-        // counted and never released.
-        if uk == ASTUnaryKind.OP_UNARY_WEAK {
-            u.setWeakMake(true)
-            if inner != null {
-                if inner.isSharedHolder() == false && inner.isWeakRef() == false {
-                    r.diagStr(node.getLoc(), DiagID.err_sema_weak_ref,
-                            "it observes a 'new shared' object: write 'weak h' with h a shared holder")
-                }
-            }
-            if r.getUniqueSite() != node {
-                r.diagStr(node.getLoc(), DiagID.err_sema_weak_ref,
-                        "it must initialize a variable declaration or be assigned to a weak variable")
-            }
-            r.setCurrentExpr(u)
-            return
+        // `!x` is a truth value whatever x is: `!n` on a number is `n == 0`
+        // (fly-lang/fly#199). It used to keep the operand's type, so `!n` on an
+        // int was an int and codegen built an xor of i1 with i32 (fly-lang/fly#337).
+        if uk == ASTUnaryKind.OP_UNARY_NOT_LOG && inner != null {
+            u.setType(SemaBuiltin.getBoolType())
         }
         if inner != null {
             // `-5` is still a constant for the narrowing check: re-record the
@@ -328,6 +239,9 @@ public class ResolverExpr {
                     }
                 }
             }
+            if uk == ASTUnaryKind.OP_UNARY_NEG {
+                checkConstNeg(r, node, u, inner)
+            }
             // ++ / -- write their operand: not on a const variable.
             bool writes = uk == ASTUnaryKind.OP_UNARY_PRE_INCR || uk == ASTUnaryKind.OP_UNARY_POST_INCR
             if uk == ASTUnaryKind.OP_UNARY_PRE_DECR {
@@ -337,7 +251,11 @@ public class ResolverExpr {
                 writes = true
             }
             if writes {
-                if inner.isConstVar() {
+                ResolverExpr.noteParamWrite(r, e)
+                string na = notAssignable(inner)
+                if str.isEmpty(na) == false {
+                    r.diagStr(node.getLoc(), DiagID.err_sema_not_assignable, na)
+                } elsif writesConst(r, e, inner) {
                     string un = "?"
                     ASTIdentifier uid = e.asIdentifier()
                     if uid != null {
@@ -419,11 +337,17 @@ public class ResolverExpr {
         ASTExpr te = node.getTrueExpr()
         te.accept(r)
         SemaExpr trueE = r.getCurrentExpr()
+        bool tLit = trueE != null && trueE == r.getLitExpr()
+        bool tNeg = r.isLitNeg()
         ASTExpr fe = node.getFalseExpr()
         fe.accept(r)
         SemaExpr falseE = r.getCurrentExpr()
-        // numeric promotion of the two branches is deferred to Stage 7.
+        bool fLit = falseE != null && falseE == r.getLitExpr()
+        bool fNeg = r.isLitNeg()
         SemaTernary t = SemaBuilder.CreateTernary(node, cond, trueE, falseE)
+        if trueE != null && falseE != null {
+            checkTernaryTypes(r, node.getLoc(), trueE.getType(), falseE.getType(), tLit, tNeg, fLit, fNeg)
+        }
         r.setCurrentExpr(t)
     }
 
@@ -474,6 +398,11 @@ public class ResolverExpr {
                                 r.setCurrentExpr(null)
                                 return
                             }
+                            if checkMemberAccess(r, node.getLoc(), node.getName(), sattr.getVisibility(),
+                                    sattr.getClass()) == false {
+                                r.setCurrentExpr(null)
+                                return
+                            }
                             Registry sreg = r.getReg()
                             Symbol tsym = sreg.LookupName("this", r.getCurrentScope())
                             SemaExpr thisE = null
@@ -481,6 +410,11 @@ public class ResolverExpr {
                                 thisE = tsym.getExprRef()
                             }
                             SemaMember smem = SemaBuilder.CreateMemberVar(node, sattr, thisE)
+                            // `super.v` names a field of a base, never this class's
+                            // own: a const one is read-only even in a constructor
+                            if constFieldLocked(r, sattr, false) {
+                                smem.setConstVar(true)
+                            }
                             r.setCurrentExpr(smem)
                             return
                         }
@@ -491,55 +425,44 @@ public class ResolverExpr {
             }
         }
 
-        // Enum entry access `EnumName.ENTRY`: the parent is a bare identifier naming
-        // an enum TYPE (not a value), so resolve it as a named type first — this also
-        // avoids the spurious "unresolved identifier" diagnostic that resolving the
-        // type name as a value expression would emit.
+        // Enum entry access `EnumName.ENTRY` and static field access
+        // `ClassName.field`: the parent names a TYPE (not a value), so resolve it
+        // as a type first — this also avoids the spurious "unresolved identifier"
+        // diagnostic that resolving the type name as a value expression would
+        // emit. The type is a bare name in scope, or a name with its namespace,
+        // in full or through an import: `probe.left.Mode.ON`, `left.Mode.ON`,
+        // `left.P.count` (fly-lang/fly#270).
+        Symbol tsym = null
         ASTIdentifier pid = parent.asIdentifier()
-        if pid != null {
+        if pid != null && parent.getParent() == null {
             Registry ereg = r.getReg()
-            Symbol tsym = ereg.LookupNamedType(pid.getName(), r.getCurrentScope())
-            if tsym != null {
-                SemaType tt = tsym.getTypeRef()
-                if tt != null {
-                    SemaEnumType et = tt.asEnum()
-                    if et != null {
-                        SemaEnumEntry entry = et.LookupEntry(node.getName())
-                        if entry != null {
-                            r.setCurrentExpr(entry)
-                            return
-                        }
-                        r.diagStr(node.getLoc(), DiagID.err_sema_unknown_member, node.getName())
-                        r.setCurrentExpr(null)
-                        return
-                    }
-                    // STATIC field access `ClassName.field` (B030): the parent
-                    // names a class TYPE and the member is a static attribute —
-                    // build a receiver-less SemaMember carrying the attribute
-                    // (codegen reads/writes its module global). A NON-static
-                    // attribute through a type name falls through to the normal
-                    // path and its "type name, not a value" diagnostic.
-                    SemaClassType stc = tt.asClass()
-                    if stc != null {
-                        SemaClassAttribute sattr2 = stc.LookupAttribute(node.getName())
-                        if sattr2 != null {
-                            if sattr2.isStatic() {
-                                SemaClassType sowner = sattr2.getClass()
-                                if sowner != null {
-                                    sowner.markUsed()
-                                }
-                                SemaMember sm2 = SemaBuilder.CreateMemberVar(node, sattr2, null)
-                                sm2.setStaticAttr(sattr2)
-                                r.setCurrentExpr(sm2)
-                                return
-                            }
-                        }
-                    }
-                }
+            tsym = ereg.LookupNamedType(pid.getName(), r.getCurrentScope())
+            if tsym == null {
+                tsym = r.suitePrivateType(pid.getName(), null)
+            }
+        } else {
+            List<string> fpath = ResolverCall.flattenNsPath(parent)
+            r.keepStrings(fpath)
+            DiagnosticsEngine tde = r.getReg().getDiags()
+            int tErrs = 0
+            if tde != null {
+                tErrs = tde.getNumErrors()
+            }
+            tsym = ResolverType.pathType(r, parent.getLoc(), fpath)
+            if tde != null && tde.getNumErrors() > tErrs {
+                r.setCurrentExpr(null)
+                return
             }
         }
-
+        if tsym != null {
+            if ResolverExpr.typeMember(r, node, tsym.getTypeRef()) {
+                // `E.A`, `P.count`: a type without a modifier belongs to its namespace
+                r.checkTypeAccess(parent.getLoc(), tsym)
+                return
+            }
+        }
         parent.accept(r)
+        r.takeThisReceiver(parent)
         SemaExpr pe = r.getCurrentExpr()
         if pe == null {
             r.setCurrentExpr(null)
@@ -551,9 +474,9 @@ public class ResolverExpr {
             return
         }
 
-        // Enum property access: `<entry-or-enum-var>.value` (int, the 1-based
-        // index) / `.name` (string). Builds SemaEnumAccessor with exactly one of
-        // {entry, var} set — mirrors the reference's SemaEnumAccessor model.
+        // Enum property access: `<entry-or-enum-var>.value` (int, the 0-based
+        // index) / `.name` (string). Builds a SemaEnumAccessor: with the entry
+        // for a literal receiver, else with the receiver as its parent expr.
         SemaEnumType pen = pt.asEnum()
         if pen != null {
             bool accName = str.equals(node.getName(), "name")
@@ -584,6 +507,10 @@ public class ResolverExpr {
 
         SemaClassType pcls = pt.asClass()
         if pcls == null {
+            // A member of a value that is not an object (an array, a number, a
+            // string): there is none. Resolving to nothing without a diagnostic made
+            // `xs.size` read 0, or crash the compiler inside an expression.
+            r.diagStr(node.getLoc(), DiagID.err_sema_unknown_member, node.getName())
             r.setCurrentExpr(null)
             return
         }
@@ -593,22 +520,11 @@ public class ResolverExpr {
             r.setCurrentExpr(null)
             return
         }
-        // A PRIVATE field is reachable only from the class that declares it
-        // (the reference rule: CurrentClass != &Attr->getClass()). The declaring
-        // class is compared by identity first and by name second: a generic
-        // specialization resolves its methods against its OWN attribute copies,
-        // but a field inherited into one may still name the template.
-        if attr.getVisibility() == SemaVisibilityKind.PRIVATE {
-            SemaClassType owner = attr.getClass()
-            if classMayAccess(r, owner) == false {
-                string on = "?"
-                if owner != null {
-                    on = owner.getName()
-                }
-                r.diagStr2(node.getLoc(), DiagID.err_sema_symbol_not_accessible, node.getName(), on)
-                r.setCurrentExpr(null)
-                return
-            }
+        // A PRIVATE field is reachable only from the class that declares it, a
+        // PROTECTED one from that class and its subclasses (checkMemberAccess).
+        if checkMemberAccess(r, node.getLoc(), node.getName(), attr.getVisibility(), attr.getClass()) == false {
+            r.setCurrentExpr(null)
+            return
         }
         // reading a field needs the class's layout: a use (lazy generics)
         SemaClassType fowner = attr.getClass()
@@ -616,26 +532,180 @@ public class ResolverExpr {
             fowner.markUsed()
         }
         SemaMember mem = SemaBuilder.CreateMemberVar(node, attr, pe)
-        // A `const` field is written once, by a constructor of its own class;
-        // everywhere else the member expression is read-only. The flag rides on
-        // the expression (see SemaExpr.constVar), so the assignment and ++/--
-        // checks treat it exactly like a const local.
-        if attr.isConstant() {
-            bool inOwnCtor = false
-            SemaFunctionBase cfn = r.getCurrentFunction()
-            if cfn != null {
-                SemaClassMethod cm = cfn.asClassMethod()
-                if cm != null {
-                    if cm.isConstructor() {
-                        inOwnCtor = classMayAccess(r, attr.getClass())
-                    }
-                }
-            }
-            if inOwnCtor == false {
-                mem.setConstVar(true)
-            }
+        // A `const` field is read-only here unless constFieldLocked lets this
+        // constructor set it. The flag rides on the expression (see
+        // SemaExpr.constVar), so the assignment and ++/-- checks treat it exactly
+        // like a const local.
+        if constFieldLocked(r, attr, pe.getKind() == SemaKind.INSTANCE_VAR) {
+            mem.setConstVar(true)
         }
         r.setCurrentExpr(mem)
+    }
+
+    // typeMember — `node` is a member read through the TYPE `tt`: an entry of an
+    // enum, or a static attribute of a class. True when it was resolved or
+    // diagnosed here (the current expression is set). A NON-static attribute
+    // through a type name is left to the caller's normal path and its "type
+    // name, not a value" diagnostic.
+    public static bool typeMember(const Resolver r, const ASTMember node, const SemaType tt) {
+        if tt == null {
+            return false
+        }
+        SemaEnumType et = tt.asEnum()
+        if et != null {
+            SemaEnumEntry entry = et.LookupEntry(node.getName())
+            if entry != null {
+                r.setCurrentExpr(entry)
+                return true
+            }
+            r.diagStr(node.getLoc(), DiagID.err_sema_unknown_member, node.getName())
+            r.setCurrentExpr(null)
+            return true
+        }
+        // STATIC field access `ClassName.field` (B030): build a receiver-less
+        // SemaMember carrying the attribute (codegen reads/writes its module
+        // global).
+        SemaClassType stc = tt.asClass()
+        if stc == null {
+            return false
+        }
+        SemaClassAttribute sattr = stc.LookupAttribute(node.getName())
+        if sattr == null {
+            return false
+        }
+        if sattr.isStatic() == false {
+            return false
+        }
+        if checkMemberAccess(r, node.getLoc(), node.getName(), sattr.getVisibility(), sattr.getClass()) == false {
+            r.setCurrentExpr(null)
+            return true
+        }
+        SemaClassType sowner = sattr.getClass()
+        if sowner != null {
+            sowner.markUsed()
+        }
+        // its initializer first, when it still waits: a constant one is then
+        // known to the initializer that reads it here (SemaConstFold)
+        if sattr.isInitPending() {
+            ResolverClass.resolveInitIsolated(r, sattr)
+        }
+        SemaMember sm = SemaBuilder.CreateMemberVar(node, sattr, null)
+        sm.setStaticAttr(sattr)
+        // a static const is set by its initializer only
+        if sattr.isConstant() {
+            sm.setConstVar(true)
+        }
+        r.setCurrentExpr(sm)
+        return true
+    }
+    // constFieldLocked — is a write to `attr` rejected at this point? Only a
+    // `const` field is ever locked. A static const is set by its initializer
+    // alone. An instance const is set once, by a constructor of the class that
+    // declares it, on its own object (`this.v`, or the bare name: `viaThis`), and
+    // only when it has no initializer: an initialized const field is fixed like a
+    // static one. Every other write — another object, another method, a subclass
+    // constructor — is the `cannot assign` error of a const local.
+    public static bool constFieldLocked(const Resolver r, const SemaClassAttribute attr, const bool viaThis) {
+        if attr.isConstant() == false {
+            return false
+        }
+        if attr.isStatic() {
+            return true
+        }
+        if viaThis == false {
+            return true
+        }
+        ASTVar fast = attr.getAST()
+        if fast != null {
+            if fast.getExpr() != null {
+                return true
+            }
+        }
+        SemaFunctionBase cfn = r.getCurrentFunction()
+        if cfn == null {
+            return true
+        }
+        SemaClassMethod cm = cfn.asClassMethod()
+        if cm == null {
+            return true
+        }
+        if cm.isConstructor() == false {
+            return true
+        }
+        return classMayAccess(r, attr.getClass()) == false
+    }
+
+    // notAssignable — why `target` cannot be written by `=`, a compound `+=` or
+    // `++`/`--`, or "" when it can: only a variable, a field or an array element
+    // has a place to store into. Codegen used to store through the VALUE of
+    // anything else (`3++`, `f() = 2`, `E.A = E.A`) and the build died in the LLVM
+    // verifier; `this = other` and `null = null` were accepted silently
+    // (fly-lang/fly#337).
+    public static string notAssignable(const SemaExpr target) {
+        SemaKind k = target.getKind()
+        if k == SemaKind.LOCAL_VAR || k == SemaKind.PARAM_VAR || k == SemaKind.ATTRIBUTE {
+            return ""
+        }
+        if k == SemaKind.MEMBER || k == SemaKind.ARRAY_ACCESS || k == SemaKind.ERROR_VAR {
+            return ""
+        }
+        if k == SemaKind.INSTANCE_VAR {
+            return "'this'"
+        }
+        if k == SemaKind.CALL {
+            return "the result of a call"
+        }
+        if k == SemaKind.VALUE || k == SemaKind.ENUM_ENTRY || k == SemaKind.ENUM_LIST {
+            return "a constant"
+        }
+        return "the result of an expression"
+    }
+
+    // writesConst — does writing `left` (resolved from `ast`) assign a const?
+    // A const local, parameter or member expression carries the flag itself; a
+    // field named bare inside a method (`v = 1`) resolves to the attribute shared
+    // by every use, which cannot carry a per-site flag, so it is judged here.
+    // noteParamWrite — `target` is written: the left side of an assignment, the
+    // operand of ++/--, a receiver of a multi-assignment, a variable passed to a
+    // non-const parameter, the operand of delete. When it is a parameter named bare,
+    // the parameter is marked written, for the missing-const warning at the end of
+    // the body (fly-lang/fly#259). A field or an element (`p.x`, `p[i]`) does not
+    // mark `p`: const protects the variable, not what it refers to.
+    public static void noteParamWrite(const Resolver r, const ASTExpr target) {
+        ASTIdentifier id = target.asIdentifier()
+        if id == null {
+            return
+        }
+        if id.getParent() != null {
+            return
+        }
+        List<Symbol> syms = r.getCurrentScope().lookupInParents(id.getName())
+        if syms == null {
+            return
+        }
+        Symbol s = syms.get(0)
+        if s.getKind() == SymbolKind.PARAM {
+            s.setWritten(true)
+        }
+    }
+
+    public static bool writesConst(const Resolver r, const ASTExpr ast, const SemaExpr left) {
+        if left.isConstVar() {
+            return true
+        }
+        if left.getKind() != SemaKind.ATTRIBUTE {
+            return false
+        }
+        ASTIdentifier id = ast.asIdentifier()
+        SemaClassType here = r.getCurrentClass()
+        if id == null || here == null {
+            return false
+        }
+        SemaClassAttribute attr = here.LookupAttribute(id.getName())
+        if attr == null {
+            return false
+        }
+        return constFieldLocked(r, attr, true)
     }
 
     // arrayValue — resolve an array literal `{e0, e1, ...}`. The element type is
@@ -674,9 +744,11 @@ public class ResolverExpr {
         if elemT == null {
             r.diag(node.getLoc(), DiagID.err_sema_cannot_infer_array_type)
             r.setCurrentExpr(null)
+            delete vals
             return
         }
         r.setCurrentExpr(SemaBuilder.CreateArrayValue(node, elemT, vals))
+        delete vals
     }
 
     // structValue — `{name = expr, ...}` (B029): the target type comes from the
@@ -729,8 +801,8 @@ public class ResolverExpr {
     }
 }
 
-// promoteNumberTypes — rank-based widening (1:1 with C++ Resolver::PromoteNumberTypes):
-// the operand with the higher (or equal) rank wins.
+// promoteNumberTypes — rank-based widening: the operand with the higher rank
+// wins, the left one when the ranks are equal.
 public SemaType promoteNumberTypes(const SemaType left, const SemaType right) {
     if left.getRank() >= right.getRank() {
         return left
@@ -739,14 +811,15 @@ public SemaType promoteNumberTypes(const SemaType left, const SemaType right) {
     }
 }
 
-// checkAssignTypes — kind-level assignment compatibility, the reference
-// SemaValidator::CheckAssignment minus its refinements (constant narrowing,
-// array element equality, class inheritance): those need value/subtype walks
-// the self-host will grow later; the KIND mismatches (string↔number etc.) are
-// the silent-miscompile class this guards. Used by the binary-assign resolution
-// and the decl-initializer check. A null side is skipped — an unresolved expr
-// (already diagnosed), or a null/unset literal, which carries no type — as are
-// generic type variables (substituted at monomorphization).
+// checkAssignTypes — assignment compatibility: the KIND (string↔number etc.,
+// the silent-miscompile class), and for a class the hierarchy (the value's
+// class is the target or derives from it, fly-lang/fly#267) and for an enum the
+// same enum. Constant narrowing and array element equality are checked
+// elsewhere or not yet. Used by the binary-assign resolution (a `return` is one),
+// the decl-initializer, field-initializer and struct-literal checks. A null
+// side is skipped — an unresolved expr (already diagnosed), or a null/unset
+// literal, which carries no type — as are generic type variables (substituted
+// at monomorphization).
 public void checkAssignTypes(const Resolver r, const SourceLocation loc, const SemaType lhs, const SemaType rhs) {
     if lhs == null {
         return
@@ -769,18 +842,105 @@ public void checkAssignTypes(const Resolver r, const SourceLocation loc, const S
     } elsif lhs.isArray() {
         ok = rhs.isArray()
     } elsif lhs.isClass() {
-        // integer → class is legal (pointer-sized slots, reference long→class)
+        // integer → class is legal (class handles are pointer-sized slots)
         ok = rhs.isClass() || rhs.isInteger()
+        // a class value goes only where its class, or a base or an interface of
+        // it, is expected (fly-lang/fly#267): the kind alone let any
+        // class into any class variable
+        SemaClassType lc = lhs.asClass()
+        SemaClassType rc = rhs.asClass()
+        if ok && lc != null && rc != null {
+            ok = rc.isDerivedOrEquals(lc)
+        }
+    } elsif lhs.isBool() {
+        // a number, a pointer included, converts to bool: 0 is false, anything
+        // else true (fly-lang/fly#199); a string, an array or an object does not
+        ok = rhs.isBool() || rhs.isNumber()
     } elsif lhs.isEnum() {
         ok = rhs.isEnum() || rhs.isInteger()
+        if ok && rhs.isEnum() {
+            ok = lhs.isEquals(rhs)
+        }
     }
     if ok == false {
-        r.diagStr2(loc, DiagID.err_sema_type_mismatch, rhs.getName(), lhs.getName())
+        r.diagStr2(loc, DiagID.err_sema_type_mismatch, typeLabel(rhs, lhs), typeLabel(lhs, rhs))
     }
 }
 
-// checkNarrowing — the VALUE-level half of assignment compatibility, a port of
-// the rank test in the reference SemaValidator::CheckAssignment: a number may be
+// typeLabel — how a diagnostic names type `t` next to type `other`: its short
+// name, qualified with its namespace (`probe.left.P`) for a class or an enum
+// whose short name `other` shares while being another type, and followed by
+// its type arguments for a specialization (`List<SemaExpr>`).
+public string typeLabel(const SemaType t, const SemaType other) {
+    string label = t.getName()
+    if str.equals(label, other.getName()) && str.equals(t.home(), other.home()) == false {
+        label = qualifiedName(t)
+    }
+    SemaClassType c = t.asClass()
+    if c == null {
+        return label
+    }
+    List<SemaType> args = c.getTypeArgs()
+    if args == null {
+        return label
+    }
+    if args.size() == 0 {
+        return label
+    }
+    label = str.concat(label, "<")
+    int i = 0
+    while i < args.size() {
+        SemaType a = args.get(i)
+        if i > 0 {
+            label = str.concat(label, ", ")
+        }
+        if a != null {
+            label = str.concat(label, typeLabel(a, a))
+        }
+        i = i + 1
+    }
+    return str.concat(label, ">")
+}
+
+// qualifiedName — a class or an enum named with its full namespace
+// (`probe.left.P`); the short name for a file without a namespace or any
+// other type.
+public string qualifiedName(const SemaType t) {
+    string name = t.getName()
+    SemaModule m = null
+    SemaClassType c = t.asClass()
+    if c != null {
+        m = c.getModule()
+    } else {
+        SemaEnumType e = t.asEnum()
+        if e != null {
+            m = e.getModule()
+        }
+    }
+    if m == null {
+        return name
+    }
+    ASTModule am = m.getAST()
+    if am == null {
+        return name
+    }
+    ASTNameSpace ns = am.getNameSpace()
+    if ns == null {
+        return name                         // a file without a namespace
+    }
+    string label = name
+    List<ASTName> parts = ns.getNames()
+    int i = (int)parts.size() - 1
+    while i >= 0 {
+        ASTName part = parts.get(i)
+        label = str.concat(part.getName(), str.concat(".", label))
+        i = i - 1
+    }
+    return label
+}
+
+// checkNarrowing — the VALUE-level half of assignment compatibility, the rank
+// test (checkAssignTypes is the KIND-level half): a number may be
 // stored into a number type of equal or higher rank, never a lower one. Without
 // it `int n = aLong` compiled and silently kept the low 32 bits.
 //
@@ -792,7 +952,7 @@ public void checkAssignTypes(const Resolver r, const SourceLocation loc, const S
 //     typed double, and rounding a written constant is not a hidden loss.
 // Everything else that loses range needs an explicit cast, which checkCastTypes
 // accepts across the whole numeric group. A `bool` target is not a number and is
-// left to checkAssignTypes, as in the reference.
+// left to checkAssignTypes.
 public void checkNarrowing(const Resolver r, const SourceLocation loc, const SemaType lhs, const SemaExpr rhsExpr) {
     if lhs == null {
         return
@@ -933,16 +1093,15 @@ public bool intLiteralFits(const string raw, const bool neg, const int rank) {
     return mag <= smax
 }
 
-// checkCastTypes — a port of the reference SemaValidator::CheckCast: which
-// `(T)expr` conversions the language actually allows. bool / integer / float
+// checkCastTypes — which `(T)expr` conversions the language allows. bool / integer / float
 // form one mutually-castable numeric group (`pointer` is an integer KIND, so
 // pointer<->long arithmetic keeps working); string, complex and array cast only
 // to themselves; a class or an enum casts only along its own derivation chain.
 // Everything else is rejected HERE — `(pointer)aClassRef` used to sail through
 // sema and die in the backend verifier on `sext ptr to i64`, which reports no
 // source location at all.
-// The reference's lossy-narrowing WARNINGS are deliberately not ported: the
-// self-host has no warning id for them, and they are not what this guard is for.
+// A narrowing cast inside the numeric group gets no warning here: that is not
+// what this guard is for.
 // A null side is skipped — an unresolved expr (already diagnosed) or a `null` /
 // `unset` literal, which carries no type — as are generic type variables, which
 // only take their real type at monomorphization.
@@ -1004,8 +1163,8 @@ public void checkCastTypes(const Resolver r, const SourceLocation loc, const Sem
 }
 
 // checkCondition — an `if` / `elsif` / loop / ternary condition must be `bool`
-// (the reference SemaValidator::CheckCondition). The implicit `error` variable
-// already reads as bool. An `int` condition used to resolve and then fail in the
+// or a number, which is false when it is 0 (fly-lang/fly#199): a pointer is a
+// number. The implicit `error` variable already reads as bool. An `int` condition used to resolve and then fail in the
 // LLVM verifier (`br` on an i32) with no source location. A null expression or
 // type was diagnosed where it failed to resolve; a generic type variable only
 // takes its real type at monomorphization.
@@ -1017,7 +1176,7 @@ public void checkCondition(const Resolver r, const SourceLocation loc, const Sem
     if t == null {
         return
     }
-    if t.isBool() {
+    if t.isBool() || t.isNumber() {
         return
     }
     if t.isError() {
@@ -1029,10 +1188,130 @@ public void checkCondition(const Resolver r, const SourceLocation loc, const Sem
     r.diagStr(loc, DiagID.err_sema_condition_not_bool, t.getName())
 }
 
+// checkConstArith — an integer operator the program would stop on, known at
+// compile time (fly-lang/fly#200): an overflow between constants, a division
+// or remainder by the constant 0, a constant shift count out of range for the
+// type. Reported at the operator. An operand that overflowed has already been
+// reported where it is: its value is unknown and this check stops there.
+// Pointer arithmetic wraps (address arithmetic), as it does at run time.
+public void checkConstArith(const Resolver r, const ASTBinary node, const SemaBinary b, const SemaExpr left,
+        const SemaExpr right) {
+    if left == null || right == null {
+        return
+    }
+    SemaType t = b.getType()
+    if t == null {
+        return
+    }
+    if t.isInteger() == false {
+        return
+    }
+    ASTBinaryKind k = node.getBinaryKind()
+    string op = constOpSymbol(k)
+    if str.isEmpty(op) {
+        return
+    }
+    SemaConstFold f = new SemaConstFold()
+    f.setRunTimeShifts(true)
+    SemaConstValue rv = f.fold(right)
+    if rv == null {
+        delete f
+        return
+    }
+    if rv.getKind() != SemaConstKind.CONST_INT {
+        delete f
+        return
+    }
+    long count = rv.getInt()
+    if str.equals(op, "/") || str.equals(op, "%") {
+        if count == 0 {
+            r.diagStr(node.getOpLocation(), DiagID.err_sema_const_div_zero, op)
+            delete f
+            return
+        }
+    }
+    if str.equals(op, "<<") || str.equals(op, ">>") {
+        int bits = t.getRank()
+        if bits % 2 == 1 {
+            bits = bits + 1
+        }
+        if count < 0 || count >= bits {
+            r.diagStr2(node.getOpLocation(), DiagID.err_sema_const_shift, str.convertL(count), t.getName())
+        }
+        delete f
+        return
+    }
+    // a compound assignment computes from a variable: nothing more to know
+    if node.isCompoundAssign() || str.equals(t.getName(), "pointer") {
+        delete f
+        return
+    }
+    SemaConstValue lv = f.fold(left)
+    if lv == null {
+        delete f
+        return
+    }
+    SemaConstValue v = f.fold(b)
+    if v == null && f.isOverflowed() {
+        r.diagStr2(node.getOpLocation(), DiagID.err_sema_const_overflow, op, t.getName())
+    }
+    delete f
+}
+
+// checkConstNeg — `-x` over a constant whose negation does not fit its type
+// (`-(-2147483647 - 1)` in `int`), as the program would stop on it
+// (fly-lang/fly#200). A literal `-5` is its own value, never an overflow.
+public void checkConstNeg(const Resolver r, const ASTUnary node, const SemaUnary u, const SemaExpr inner) {
+    SemaType t = u.getType()
+    if t == null {
+        return
+    }
+    if t.isInteger() == false {
+        return
+    }
+    if str.equals(t.getName(), "pointer") {
+        return
+    }
+    SemaConstFold f = new SemaConstFold()
+    f.setRunTimeShifts(true)
+    if f.fold(inner) != null {
+        if f.fold(u) == null && f.isOverflowed() {
+            r.diagStr2(node.getLoc(), DiagID.err_sema_const_overflow, "-", t.getName())
+        }
+    }
+    delete f
+}
+
+// constOpSymbol — the operator `k` as the program's run-time checks name it, for
+// the integer operators checkConstArith looks at ("" for any other).
+public string constOpSymbol(const ASTBinaryKind k) {
+    if k == ASTBinaryKind.OP_BINARY_ARITH_ADD {
+        return "+"
+    }
+    if k == ASTBinaryKind.OP_BINARY_ARITH_SUB {
+        return "-"
+    }
+    if k == ASTBinaryKind.OP_BINARY_ARITH_MUL {
+        return "*"
+    }
+    if k == ASTBinaryKind.OP_BINARY_ARITH_DIV || k == ASTBinaryKind.OP_BINARY_ASSIGN_DIV {
+        return "/"
+    }
+    if k == ASTBinaryKind.OP_BINARY_ARITH_MOD || k == ASTBinaryKind.OP_BINARY_ASSIGN_MOD {
+        return "%"
+    }
+    if k == ASTBinaryKind.OP_BINARY_ARITH_SHIFT_L || k == ASTBinaryKind.OP_BINARY_ASSIGN_SHIFT_L {
+        return "<<"
+    }
+    if k == ASTBinaryKind.OP_BINARY_ARITH_SHIFT_R || k == ASTBinaryKind.OP_BINARY_ASSIGN_SHIFT_R {
+        return ">>"
+    }
+    return ""
+}
+
 // classMayAccess — may the code being resolved touch a PRIVATE member of
-// `owner`? Only from inside `owner` itself (the reference rule:
-// CurrentClass != &Attr->getClass()). Compared by identity first and by name
-// second: a generic specialization resolves its methods against its own member
+// `owner`? Only from inside `owner` itself. Compared by identity first and by isEquals
+// (name and namespace) second: a generic specialization resolves its methods against its own member
 // copies, but a member inherited into one may still name the template.
 public bool classMayAccess(const Resolver r, const SemaClassType owner) {
     SemaClassType here = r.getCurrentClass()
@@ -1045,7 +1324,115 @@ public bool classMayAccess(const Resolver r, const SemaClassType owner) {
     if here == owner {
         return true
     }
-    return str.equals(here.getName(), owner.getName())
+    return here.isEquals(owner)            // same name, same namespace (fly-lang/fly#264)
+}
+
+// classMayAccessProtected — may the code being resolved touch a PROTECTED
+// member of `owner`? From `owner` itself and from every class derived from it,
+// directly or not. The rule looks only at WHERE the code is, never at the
+// receiver: a method of a subclass reaches the member through `this`, `super`,
+// another instance of the subclass or a plain `owner` alike.
+public bool classMayAccessProtected(const Resolver r, const SemaClassType owner) {
+    if owner == null {
+        return false
+    }
+    SemaClassType here = r.getCurrentClass()
+    if here == null {
+        return false
+    }
+    return derivesFrom(here, owner, 0)
+}
+
+// derivesFrom — `cls` is `owner` or one of its descendants, compared like
+// classMayAccess (identity, then name and namespace). `depth` stops a malformed cyclic
+// hierarchy, which Sema reports elsewhere, from recursing forever.
+public bool derivesFrom(const SemaClassType cls, const SemaClassType owner, const int depth) {
+    if cls == null {
+        return false
+    }
+    if cls == owner {
+        return true
+    }
+    if cls.isEquals(owner) {
+        return true
+    }
+    if depth > 64 {
+        return false
+    }
+    List<SemaClassType> bases = cls.getBaseClasses()
+    int i = 0
+    while i < bases.size() {
+        if derivesFrom(bases.get(i), owner, depth + 1) {
+            return true
+        }
+        i = i + 1
+    }
+    return false
+}
+
+// checkMemberAccess — report a member of `owner` the code being resolved may
+// not reach: a PRIVATE one outside `owner`, a PROTECTED one outside `owner` and
+// its subclasses. Every member path calls it (instance, static and `super`
+// fields and calls, `new`), so a member is guarded however it is named.
+// Inside a suite nothing is reported: a suite may touch every member.
+// Returns false after the diagnostic.
+public bool checkMemberAccess(const Resolver r, const SourceLocation loc, const string name,
+        const SemaVisibilityKind vis, const SemaClassType owner) {
+    if r.inSuite() {
+        return true          // a suite is not subject to visibility (fly-lang/fly#291)
+    }
+    string on = "?"
+    if owner != null {
+        on = owner.getName()
+    }
+    if vis == SemaVisibilityKind.PRIVATE {
+        if classMayAccess(r, owner) == false {
+            r.diagStr2(loc, DiagID.err_sema_symbol_not_accessible, name, on)
+            return false
+        }
+    } elsif vis == SemaVisibilityKind.PROTECTED {
+        if classMayAccessProtected(r, owner) == false {
+            r.diagStr2(loc, DiagID.err_sema_symbol_protected, name, on)
+            return false
+        }
+    }
+    return true
+}
+
+// checkCallAccess — checkMemberAccess for the method a call resolved to
+// (nothing to check when it is a free function or did not resolve).
+public void checkCallAccess(const Resolver r, const ASTCall node, const Symbol sym) {
+    if sym == null {
+        return
+    }
+    SemaNode ref = sym.getRef()
+    if ref == null {
+        return
+    }
+    SemaFunctionBase fn = ref.asFunctionBase()
+    if fn == null {
+        return
+    }
+    SemaClassMethod m = fn.asClassMethod()
+    if m == null {
+        return
+    }
+    bool _ok = checkMemberAccess(r, node.getLoc(), node.getName(), m.getVisibility(), m.getClass())
+}
+
+// checkProtectedPlacement — `protected` is written only on the methods
+// (constructors included) and attributes of a class: anywhere else (a function,
+// a variable or parameter, a type, a member of an interface, struct or suite)
+// there is no subclass for it to open the member to. `what` names the place.
+public void checkProtectedPlacement(const Resolver r, const List<ASTModifier> mods, const string what) {
+    int i = 0
+    while i < mods.size() {
+        ASTModifier m = mods.get(i)
+        if m.getModifierKind() == ASTModifierKind.MOD_PROTECTED {
+            r.diagStr(m.getLoc(), DiagID.err_sema_protected_placement, what)
+        }
+        i = i + 1
+    }
 }
 
 // isSignedInt — an integer type with a sign (odd rank: short, int, long).
@@ -1075,13 +1462,29 @@ public bool isPlainUnsignedInt(const SemaType t) {
     return str.equals(t.getName(), "pointer") == false
 }
 
+// checkArrayCompare — an array is not compared with `==`, `!=`, `<` and the
+// others: there is no defined meaning (same buffer? same elements?), and codegen
+// built an integer compare over two array values, which died in the LLVM verifier
+// (fly-lang/fly#337). Compare the elements in a loop instead.
+public void checkArrayCompare(const Resolver r, const SourceLocation loc, const SemaType lt, const SemaType rt) {
+    if lt == null || rt == null {
+        return
+    }
+    if lt.isArray() || rt.isArray() {
+        r.diagStr2(loc, DiagID.err_sema_types_operation, lt.getName(), rt.getName())
+    }
+}
+
 // checkSignCompare — a comparison of a signed with an unsigned integer is done
 // in the unsigned type when that one is the wider (`-1 < 1u` is false: -1 reads
 // as 4294967295). Rejected unless the signed side is a non-negative literal, or
 // the signed type is the wider one (`aLong < aUint` compares exactly). The
 // literal operands are passed in because only the last literal is tracked.
-public void checkSignCompare(const Resolver r, const SourceLocation loc, const SemaType lt, const SemaType rt,
-        const bool lLit, const bool lNeg, const bool rLit, const bool rNeg) {
+//
+// The same rule holds for arithmetic (`id` err_sema_sign_mix, fly-lang/fly#338):
+// `aUint + anInt` has no type holding both, and trapped at run time.
+public void checkSignCompare(const Resolver r, const SourceLocation loc, const DiagID id, const SemaType lt,
+        const SemaType rt, const bool lLit, const bool lNeg, const bool rLit, const bool rNeg) {
     SemaType st = null
     SemaType ut = null
     bool sLit = false
@@ -1106,5 +1509,76 @@ public void checkSignCompare(const Resolver r, const SourceLocation loc, const S
     if sLit && sNeg == false {
         return
     }
-    r.diagStr2(loc, DiagID.err_sema_sign_compare, st.getName(), ut.getName())
+    r.diagStr2(loc, id, st.getName(), ut.getName())
+}
+
+// checkTernaryTypes — the two branches of `c ? a : b` need a common type
+// (fly-lang/fly#338): two numbers (the wider one, SemaBuilder.CreateTernary; a
+// signed and an unsigned of one width only as arithmetic allows them), two
+// strings, two arrays, one enum, a bool with a bool, two classes of which one
+// derives from the other (the base). A `null` branch has no type and goes with
+// a class; a type variable is checked at its specialization. `int x = c ? 1 :
+// "two"` used to compile and read the string as a number.
+public void checkTernaryTypes(const Resolver r, const SourceLocation loc, const SemaType a, const SemaType b,
+        const bool aLit, const bool aNeg, const bool bLit, const bool bNeg) {
+    if a == null || b == null {
+        return
+    }
+    if a.getKind() == SemaKind.TYPE_PARAM || b.getKind() == SemaKind.TYPE_PARAM {
+        return
+    }
+    bool ok = false
+    if a.isNumber() && b.isNumber() {
+        checkSignCompare(r, loc, DiagID.err_sema_sign_mix, a, b, aLit, aNeg, bLit, bNeg)
+        return
+    } elsif a.isString() && b.isString() {
+        ok = true
+    } elsif a.isBool() && b.isBool() {
+        ok = true
+    } elsif a.isArray() && b.isArray() {
+        ok = a.isEquals(b)
+    } elsif a.isEnum() && b.isEnum() {
+        ok = a.isEquals(b)
+    } elsif a.isClass() && b.isClass() {
+        SemaClassType ac = a.asClass()
+        SemaClassType bc = b.asClass()
+        if ac != null && bc != null {
+            ok = ac.isDerivedOrEquals(bc) || bc.isDerivedOrEquals(ac)
+        }
+    }
+    if ok == false {
+        r.diagStr2(loc, DiagID.err_sema_ternary_types, typeLabel(a, b), typeLabel(b, a))
+    }
+}
+
+// isShift — `<<` and `>>`: the right operand is a bit count, not a value of
+// the left one's type.
+public bool isShift(const ASTBinaryKind k) {
+    return k == ASTBinaryKind.OP_BINARY_ARITH_SHIFT_L || k == ASTBinaryKind.OP_BINARY_ARITH_SHIFT_R
+}
+
+// checkStructCompare — a struct is a value with no `==`: the address compare
+// it compiled to made two equal structs unequal (fly-lang/fly#338).
+public void checkStructCompare(const Resolver r, const SourceLocation loc, const SemaType lt, const SemaType rt) {
+    SemaType st = null
+    if isStructType(lt) {
+        st = lt
+    } elsif isStructType(rt) {
+        st = rt
+    }
+    if st != null {
+        r.diagStr(loc, DiagID.err_sema_struct_compare, st.getName())
+    }
+}
+
+// isStructType — `t` is a struct (a value), not a class, interface or suite.
+public bool isStructType(const SemaType t) {
+    if t == null {
+        return false
+    }
+    SemaClassType c = t.asClass()
+    if c == null {
+        return false
+    }
+    return c.getClassKind() == SemaClassKind.STRUCT
 }

@@ -1,0 +1,47 @@
+import fly.assert
+
+// What a static field holds is not a case's leak (fly-lang/fly#256): the case
+// whose first use runs an initializer, or that stores an object in a static
+// field, gets no warning; one that takes the object out of the field without
+// deleting it does, like the case that leaks a local.
+
+class Item {
+
+    public int v
+
+    public Item(const int v) {
+        this.v = v
+    }
+}
+
+class Shelf {
+
+    public static Item top = new Item(1)
+    public static Item side
+}
+
+suite StaticCaseSuite {
+
+    void heldTest() {
+        case "the first use builds the object": {
+            assert.assertEqI(Shelf.top.v, 1, 1)
+        }
+        case "the code stores one": {
+            Shelf.side = new Item(2)
+            assert.assertEqI(Shelf.side.v, 2, 2)
+        }
+        case "dropped from the field without a delete": {
+            Shelf.side = null
+        }
+        case "a local nobody deletes": {
+            Item lost = new Item(3)
+            assert.assertEqI(lost.v, 3, 3)
+        }
+        case "replaced and deleted": {
+            Item old = Shelf.top
+            Shelf.top = new Item(4)
+            delete old
+            assert.assertEqI(Shelf.top.v, 4, 4)
+        }
+    }
+}

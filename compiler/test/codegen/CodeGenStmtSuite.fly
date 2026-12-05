@@ -12,14 +12,11 @@ import fly.str
 import fly.test.util.*
 
 // ─────────────────────────────────────────────────────────────────────────────
-// CodeGenStmtSuite — statement / control-flow lowering. Faithful port of
-// fly/test/CodeGen/CodeGenBaseTest.cpp control-flow cases (CGIfBlock /
-// CGIfElseBlock / CGIfElsifElseBlock / CGSwitch / CGWhile) + local decl + break/
-// continue. The pipeline runs in the top-level free function `cgIR` (a suite
-// method driving codegen SIGSEGVs the reference --test backend).
-//
-// DEFERRED (reference cases not yet supported): CGForIn (for-in / iterables) —
-// needs SemaLoopInStmt codegen + arrays. CGFor (C-style for) is covered below.
+// CodeGenStmtSuite — statement / control-flow lowering: if / elsif / else,
+// local declarations, while with break/continue, the C-style for, switch, for-in
+// over an object with size()/get(), and the inline body forms. The pipeline runs
+// in the top-level free function `cgIR` (a suite method driving codegen SIGSEGVs
+// the reference --test backend).
 // ─────────────────────────────────────────────────────────────────────────────
 
 suite CodeGenStmtSuite {

@@ -1,0 +1,5 @@
+// fly-lang/fly#332: a second '.' in a number; both compiled as 0.0.
+void main() {
+    double a = 2.5.3
+    double b = 1..2
+}

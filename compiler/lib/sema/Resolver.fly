@@ -8,21 +8,19 @@ import fly.data.Map
 import fly.str
 
 // ─────────────────────────────────────────────────────────────────────────────
-// Resolver — the AST→Sema walker, an ASTVisitor (1:1 port of C++ Resolver). It
-// builds SemaModule/Function/Class/etc. from the parsed AST, threading the
-// resolution context through mutable "current" fields.
+// Resolver — the AST→Sema walker, an ASTVisitor. It builds
+// SemaModule/Function/Class/etc. from the parsed AST, threading the resolution
+// context through mutable "current" fields.
 //
-// Stage-6 scope: the monomorphic, non-generic core — modules, namespaces,
-// standalone functions (params/return/body), builtin & named types, literal
-// values, identifier/binary expressions, and block/decl/expr/return statements.
-// Classes/enums/methods, calls, member access, control-flow statements, generics
-// (Stage 8) and overload promotion (Stage 7) are stubbed and filled in next.
+// This class holds the context, the module-level visits, the resolve driver
+// (Resolve) and the diagnostics helpers; the visits of declarations, classes,
+// types, expressions, calls and statements delegate to the companions
+// ResolverDecl, ResolverClass, ResolverType, ResolverExpr, ResolverCall and
+// ResolverStmt.
 //
-// Adaptation: where C++ stashes a resolved node on the AST node's Symbol slot,
-// this port returns it via currentExpr / currentType / currentVar, consumed by
-// the caller immediately after node.accept(this). Diagnostics emission is
-// deferred (valid programs resolve; error reporting comes with the Stage-6
-// completion). The result-passing model is single-threaded, like the C++ visitor.
+// A visit hands its result back via currentExpr / currentType / currentVar,
+// consumed by the caller immediately after node.accept(this). The
+// result-passing model is single-threaded.
 // ─────────────────────────────────────────────────────────────────────────────
 
 // ResolverRun — monotonic resolve-run ids. A static attribute lowers to a
@@ -41,9 +39,6 @@ public class Resolver : ASTVisitor {
 
     SymbolTable currentScope
     SemaModule currentModule
-    ASTExpr uniqueSite      // the initializer of the declaration being resolved: where `new unique` is allowed
-    bool returnAssign       // resolving the hidden `slot = value` of a `return`
-    List<SemaExpr> returnMoves  // unique owners that `return` moves out (collected while returnAssign)
     SemaClassType currentClass
     SemaEnumType currentEnum
     SemaFunctionBase currentFunction
@@ -59,12 +54,18 @@ public class Resolver : ASTVisitor {
     // it can be left after all.
     bool stmtExits
     bool sawBreak
+    // Set by every block on its way out: some statement of its own jumps away
+    // (`return`, `break`, `continue`, or a nested block that does), so what
+    // follows the block in its parent can never run.
+    bool blockJumps
     SemaNameSpace currentNameSpace
 
     // result of the most recent expression / type / var resolution (typed per
     // result kind because Fly has no downcast to recover the concrete type)
     SemaExpr currentExpr
     SemaType currentType
+    ASTType voidReturn
+    ASTType voidReported
     SemaVar currentVar
     SemaParam currentParam
     SemaLocalVar currentLocalVar
@@ -102,14 +103,39 @@ public class Resolver : ASTVisitor {
     string litRaw
     bool litNeg
 
-    // Signatures of the free functions DEFINED so far, keyed per source file
-    // (namespace | module | name | parameter types) — see noteSignature.
-    Map<string, int> seenSigs
+    // The free functions DEFINED so far, grouped by namespace (by file in the
+    // default namespace) and name — see noteSignature.
+    Map<string, List<SemaFunctionBase>> seenSigs
+
+    // `this` in a constructor or an instance field initializer (fly-lang/fly#260)
+    // may only be a receiver: the object is not complete, and a constructor that
+    // fails releases it, so a copy of `this` stored elsewhere would dangle. While
+    // thisWatch is on, every `this` resolved as a name is noted in thisValues; a
+    // member access or method call takes back the one it uses as receiver
+    // (takeThisReceiver), and what is left is reported (reportThisValues).
+    bool thisWatch
+    List<ASTIdentifier> thisValues
+
+    // Field initializers wait until every class has its members: an initializer
+    // may call a method declared after it, in its own class or in another
+    // (fly-lang/fly#256). While `deferInits` is on (the member pass of Resolve)
+    // ResolverClass.attribute queues the field here.
+    bool deferInits
+    List<SemaClassAttribute> pendingInits
+
+    // the name paths built while resolving calls (flattenNsPath, expandNsPath),
+    // read only during the resolution: deleted with the resolver (fly-lang/fly#238)
+    List<List<string> > scratch
+    List<List<SemaFunctionBase> > sigLists   // the lists of seenSigs, deleted with the resolver
 
     public Resolver(const Registry reg, const bool testMode) {
+        this.scratch = new List<List<string> >()
+        this.sigLists = new List<List<SemaFunctionBase> >()
         this.reg = reg
         this.testMode = testMode
         this.inBodies = false
+        this.deferInits = false
+        this.pendingInits = new List<SemaClassAttribute>()
         ResolverRun.last = ResolverRun.last + 1
         this.run = ResolverRun.last
         this.currentModuleIsHeader = false
@@ -123,12 +149,91 @@ public class Resolver : ASTVisitor {
         this.nrvoName = ""
         this.stmtExits = false
         this.sawBreak = false
+        this.blockJumps = false
         this.forInCounter = 0
         this.currentExpectedType = null
         this.litExpr = null
         this.litRaw = ""
         this.litNeg = false
-        this.seenSigs = new Map<string, int>()
+        this.seenSigs = new Map<string, List<SemaFunctionBase>>()
+        this.thisWatch = false
+        this.thisValues = new List<ASTIdentifier>()
+    }
+
+    // keepStrings — a name path the resolver drops when it is deleted.
+    public void keepStrings(const List<string> l) {
+        if l != null {
+            this.scratch.add(l)
+        }
+    }
+
+    public void free() {
+        int i = (int)this.scratch.size() - 1
+        while i >= 0 {
+            List<string> l = this.scratch.get(i)
+            delete l
+            i = i - 1
+        }
+        int k = (int)this.sigLists.size() - 1
+        while k >= 0 {
+            List<SemaFunctionBase> sl = this.sigLists.get(k)
+            delete sl
+            k = k - 1
+        }
+        delete this.seenSigs
+        delete this.thisValues
+        delete this.pendingInits
+        delete this.scratch
+        delete this.sigLists
+    }
+
+    public bool isDeferringInits() {
+        return this.deferInits
+    }
+    public void addPendingInit(const SemaClassAttribute attr) {
+        this.pendingInits.add(attr)
+    }
+
+    public bool getThisWatch() {
+        return this.thisWatch
+    }
+    public void setThisWatch(const bool on) {
+        this.thisWatch = on
+    }
+
+    // noteThis — a `this` just resolved as a name, while watching.
+    public void noteThis(const ASTIdentifier id) {
+        if this.thisWatch {
+            this.thisValues.add(id)
+        }
+    }
+
+    // takeThisReceiver — `parent` was just resolved as the receiver of a member
+    // access or a method call (or as the object of a fail, reported on its own):
+    // when it is the `this` noted last, it is not a value that escapes.
+    public void takeThisReceiver(const ASTExpr parent) {
+        pointer n = this.thisValues.size()
+        if n == 0 {
+            return
+        }
+        ASTIdentifier id = parent.asIdentifier()
+        if id == null {
+            return
+        }
+        if id == this.thisValues.get(n - 1) {
+            this.thisValues.remove(n - 1)
+        }
+    }
+
+    // reportThisValues — every `this` noted and not taken back was used as a value.
+    public void reportThisValues() {
+        pointer i = 0
+        while i < this.thisValues.size() {
+            ASTIdentifier id = this.thisValues.get(i)
+            this.diag(id.getLoc(), DiagID.err_sema_this_value_in_ctor)
+            i = i + 1
+        }
+        this.thisValues.clear()
     }
 
     // nextOutName — a fresh "__out_N" name for a call's synthetic return variable.
@@ -199,9 +304,9 @@ public class Resolver : ASTVisitor {
         return this.currentModuleIsHeader
     }
 
-    // currentNsFlat — the current module's namespace flattened with '_' (fly.os.io →
-    // "fly_os_io"), for function mangling (matches the reference CodeGenHelper::FlattenNS
-    // so std symbols resolve against fly_std_lib.a). Empty for the default namespace.
+    // currentNsFlat — the current module's namespace as the symbols spell it
+    // (SemaBuilder.moduleNsFlat: `fly.os.io`), for function mangling. Empty for
+    // the default namespace.
     public string currentNsFlat() {
         SemaModule m = this.currentModule
         if m == null {
@@ -211,22 +316,7 @@ public class Resolver : ASTVisitor {
         if am == null {
             return ""
         }
-        ASTNameSpace ns = am.getNameSpace()
-        if ns == null {
-            return ""
-        }
-        List<ASTName> names = ns.getNames()
-        string r = ""
-        int i = 0
-        while i < names.size() {
-            if i == 0 {
-                r = names.get(i).getName()
-            } else {
-                string t = str.concat(r, "_")
-                r = str.concat(t, names.get(i).getName())
-            }
-            i = i + 1
-        }
+        string r = SemaBuilder.moduleNsFlat(am)
         return r
     }
     public SymbolTable getCurrentScope() {
@@ -234,24 +324,6 @@ public class Resolver : ASTVisitor {
     }
     public void setCurrentScope(const SymbolTable s) {
         this.currentScope = s
-    }
-    public bool isReturnAssign() {
-        return this.returnAssign
-    }
-    public void setReturnAssign(const bool v) {
-        this.returnAssign = v
-        if v {
-            this.returnMoves = new List<SemaExpr>()
-        }
-    }
-    public List<SemaExpr> getReturnMoves() {
-        return this.returnMoves
-    }
-    public ASTExpr getUniqueSite() {
-        return this.uniqueSite
-    }
-    public void setUniqueSite(const ASTExpr e) {
-        this.uniqueSite = e
     }
     public SemaModule getCurrentModule() {
         return this.currentModule
@@ -289,6 +361,12 @@ public class Resolver : ASTVisitor {
     public void setStmtExits(const bool v) {
         this.stmtExits = v
     }
+    public bool getBlockJumps() {
+        return this.blockJumps
+    }
+    public void setBlockJumps(const bool v) {
+        this.blockJumps = v
+    }
     public bool getSawBreak() {
         return this.sawBreak
     }
@@ -315,6 +393,23 @@ public class Resolver : ASTVisitor {
     }
     public void setCurrentType(const SemaType t) {
         this.currentType = t
+    }
+
+    // voidReturn — the return type node of the signature being resolved, the
+    // only type node that may be `void` (fly-lang/fly#50); null otherwise.
+    public void setVoidReturn(const ASTType t) {
+        this.voidReturn = t
+    }
+    public bool isVoidReturn(const ASTType t) {
+        return this.voidReturn != null && this.voidReturn == t
+    }
+    // voidReported — the last `void` node reported, so a type node resolved twice
+    // is reported once.
+    public void setVoidReported(const ASTType t) {
+        this.voidReported = t
+    }
+    public bool isVoidReported(const ASTType t) {
+        return this.voidReported != null && this.voidReported == t
     }
     public SemaVar getCurrentVar() {
         return this.currentVar
@@ -387,12 +482,13 @@ public class Resolver : ASTVisitor {
         return this.currentScope.insert(sym)
     }
 
-    // noteSignature — two functions of one file with the same name and the same
-    // parameter types are one definition written twice: no call can choose
-    // between them, and which body ran used to depend on declaration order.
-    // Scoped to a FILE on purpose: a header and the source it describes declare
-    // the same function legitimately, as do unrelated files that are compiled
-    // into one binary. Header declarations and generic templates are skipped.
+    // noteSignature — two functions of one namespace with the same name and the
+    // same parameter types are one definition written twice, in one file or in
+    // two (fly-lang/fly#239): no call can choose between them, and which body ran
+    // depended on the declaration or the link order. The files with no `namespace`
+    // are one namespace, the default one, under the same rule (fly-lang/fly#278).
+    // Header declarations (a header and the source it
+    // describes declare the same function) and generic templates are skipped.
     public void noteSignature(const SemaFunctionBase fb) {
         if fb.isFromHeader() {
             return
@@ -409,40 +505,476 @@ public class Resolver : ASTVisitor {
         if ff == null {
             return
         }
-        string key = str.concat(fb.getNamespaceName(), "|")
+        string nsName = fb.getNamespaceName()
+        string key = str.concat(nsName, "|")
+        string where = "the default namespace"
         SemaModule fm = ff.getModule()
         if fm != null {
-            key = str.concat(key, fm.getName())
+            where = this.nsWhere(fm.getNameSpace())
         }
         key = str.concat(key, "|")
         key = str.concat(key, fb.getName())
+        List<SemaFunctionBase> same = null
+        if this.seenSigs.has(key) {
+            same = this.seenSigs.get(key)
+        } else {
+            same = new List<SemaFunctionBase>()
+            this.seenSigs.put(key, same)
+            this.sigLists.add(same)
+        }
+        // Two `private` functions of two files never meet: each is visible in
+        // its own file only (fly-lang/fly#265). A private one still clashes with
+        // a function of the namespace that its file sees under the same name.
         List<SemaType> pts = fb.getParamTypes()
+        bool priv = ff.getVisibility() == SemaVisibilityKind.PRIVATE
+        SemaFunctionBase prev = null
         int i = 0
-        while i < pts.size() {
-            SemaType pt = pts.get(i)
-            key = str.concat(key, ",")
-            if pt != null {
-                key = str.concat(key, pt.getName())
+        while i < same.size() && prev == null {
+            SemaFunctionBase other = same.get(i)
+            if signaturesEqual(other.getParamTypes(), pts) {
+                bool apart = false
+                SemaFunction of = other.asFunction()
+                if priv && of != null {
+                    if of.getVisibility() == SemaVisibilityKind.PRIVATE {
+                        apart = this.sameFile(other, fb) == false
+                    }
+                }
+                if apart == false {
+                    prev = other
+                }
             }
             i = i + 1
         }
-        if this.seenSigs.has(key) {
-            this.diagStr(af.getLoc(), DiagID.err_sema_duplicate_function, fb.getName())
-        } else {
-            this.seenSigs.put(key, 1)
+        same.add(fb)
+        if prev != null {
+            if this.sameFile(prev, fb) {
+                where = "this file"
+            }
+            this.diagStr2(af.getLoc(), DiagID.err_sema_duplicate_function, fb.getName(), where)
+            ASTFunction pa = prev.getAST()
+            this.diagStr(pa.getLoc(), DiagID.note_sema_previous_definition, fb.getName())
         }
     }
 
+    // sameFile — were two functions defined in one source file?
+    public bool sameFile(const SemaFunctionBase a, const SemaFunctionBase b) {
+        SemaFunction fa = a.asFunction()
+        SemaFunction fb = b.asFunction()
+        if fa == null || fb == null {
+            return false
+        }
+        return fa.getModule() == fb.getModule()
+    }
+
+    // declareType — register a top-level type (class, struct, interface, enum) in
+    // its file and in its namespace. A second type of the same name in one
+    // namespace, in this file or in another, is an error that points at both
+    // definitions (fly-lang/fly#239); the files with no `namespace` are one
+    // namespace, the default one (fly-lang/fly#278).
+    // A header is skipped: it describes types that its source defines.
+    // A `private` type belongs to its file (fly-lang/fly#265): two files of a
+    // namespace may each declare one of the same name, but it still clashes with
+    // a type of that name the whole namespace sees.
+    public void declareType(const Symbol sym, const SourceLocation loc, const bool isPrivate) {
+        sym.setDeclLoc(loc)
+        string name = sym.getName()
+        string where = "this file"
+        Symbol prev = this.typeNamed(this.currentScope, name)
+        SemaNameSpace ns = this.currentNameSpace
+        if prev == null && ns != null {
+            prev = this.typeNamed(ns.getSymbols(), name)
+            if prev == null && isPrivate == false {
+                prev = this.privateNamed(ns, name, true, null)
+            }
+            where = this.nsWhere(ns)
+        }
+        bool _ok = this.currentScope.insert(sym)
+        this.publish(sym, isPrivate)
+        if prev == null || this.currentModuleIsHeader {
+            return
+        }
+        DiagnosticsEngine d = this.reg.getDiags()
+        if d != null {
+            if d.inHeader(prev.getDeclLoc()) {
+                return
+            }
+        }
+        this.diagStr2(loc, DiagID.err_sema_duplicate_type, name, where)
+        this.diagStr(prev.getDeclLoc(), DiagID.note_sema_previous_definition, name)
+    }
+
+    // typeNamed — the type symbol `name` defined in `table` by declareType, or null.
+    public Symbol typeNamed(const SymbolTable table, const string name) {
+        List<Symbol> syms = table.lookup(name)
+        Symbol found = null
+        if syms != null {
+            int i = 0
+            while i < syms.size() && found == null {
+                Symbol s = syms.get(i)
+                bool isType = s.getKind() == SymbolKind.CLASS || s.getKind() == SymbolKind.ENUM
+                if isType && s.getDeclLoc() != null {
+                    found = s
+                }
+                i = i + 1
+            }
+        }
+        return found
+    }
+
+    // nsWhere — a namespace as a diagnostic names it: `namespace 'lib.util'`, by
+    // its full name, or `the default namespace` for the one of the files with no
+    // `namespace` (null: a module's namespace is not set when it declares none).
+    public string nsWhere(const SemaNameSpace ns) {
+        if this.reg.isDefaultNameSpace(ns) {
+            return "the default namespace"
+        }
+        string full = ns.getName()
+        List<ASTName> names = ns.getNames()
+        if names != null {
+            full = ""
+            int i = 0
+            while i < names.size() {
+                if i > 0 {
+                    full = str.concat(full, ".")
+                }
+                ASTName n = names.get(i)
+                full = str.concat(full, n.getName())
+                i = i + 1
+            }
+        }
+        string r = str.concat("namespace '", str.concat(full, "'"))
+        return r
+    }
+
     // registerInNamespace — also publish a top-level symbol in the file's namespace
-    // table (skipping the default namespace), so sibling files in the same namespace
-    // can see it via the implicit same-namespace import. Mirrors the C++ dual
-    // registration (Resolver.cpp insert into CurrentNameSpace->getSymbols()).
+    // table, so sibling files in the same namespace can see it via the implicit
+    // same-namespace import; the default namespace like any other
+    // (fly-lang/fly#278).
     public void registerInNamespace(const Symbol sym) {
         SemaNameSpace ns = this.currentNameSpace
-        if ns != null && this.reg.isDefaultNameSpace(ns) == false {
+        if ns != null {
             SymbolTable nst = ns.getSymbols()
             bool _ok = nst.insert(sym)
         }
+    }
+
+    // publish — make a top-level symbol visible beyond the scope of its file:
+    // to the whole namespace (registerInNamespace), or, when it is `private`, to
+    // no other file (fly-lang/fly#265). A private symbol is only noted on its
+    // namespace, with its file, for the duplicate check and for the diagnostic
+    // of a use from another file.
+    public void publish(const Symbol sym, const bool isPrivate) {
+        if isPrivate == false {
+            this.registerInNamespace(sym)
+            return
+        }
+        sym.setPrivateTo(this.currentModule)
+        SemaNameSpace ns = this.currentNameSpace
+        if ns != null {
+            ns.addPrivate(sym)
+        }
+    }
+
+    // privateNamed — a `private` symbol called `name` that a file of `ns` other
+    // than `except` declares: a type when wantType, else a function. Null if none.
+    public Symbol privateNamed(const SemaNameSpace ns, const string name, const bool wantType,
+            const SemaModule except) {
+        if ns == null {
+            return null
+        }
+        List<Symbol> privs = ns.getPrivates()
+        Symbol found = null
+        int i = 0
+        while i < privs.size() && found == null {
+            Symbol s = privs.get(i)
+            if str.equals(s.getName(), name) && s.getPrivateTo() != except {
+                bool isType = s.getKind() == SymbolKind.CLASS || s.getKind() == SymbolKind.ENUM
+                if isType == wantType {
+                    found = s
+                }
+            }
+            i = i + 1
+        }
+        return found
+    }
+
+    // privateElsewhere — the `private` function or type called `name` that the
+    // code being resolved could have meant but cannot reach: one that another
+    // file of its own namespace declares, or a file of a namespace it imports.
+    // `inNs`, when not null, is the namespace the name was qualified with.
+    public Symbol privateElsewhere(const string name, const bool wantType, const SemaNameSpace inNs) {
+        SemaModule m = this.currentModule
+        if inNs != null {
+            return this.privateNamed(inNs, name, wantType, m)
+        }
+        if m == null {
+            return null
+        }
+        // a module that declares no namespace is in the default one
+        SemaNameSpace mns = m.getNameSpace()
+        if mns == null {
+            mns = this.reg.getDefaultNameSpace()
+        }
+        Symbol found = this.privateNamed(mns, name, wantType, m)
+        List<SemaImport> imps = m.getImports()
+        int i = 0
+        while i < imps.size() && found == null {
+            SemaNameSpace target = this.importNameSpace(imps.get(i))
+            found = this.privateNamed(target, name, wantType, m)
+            i = i + 1
+        }
+        return found
+    }
+
+    // importNameSpace — the namespace an import names: `import ns`, or
+    // `import ns.name`, where it is the path without its last name. Null if none.
+    public SemaNameSpace importNameSpace(const SemaImport imp) {
+        List<ASTName> names = imp.getNames()
+        SemaNameSpace target = this.reg.lookupNameSpaceByNames(names)
+        if target == null && names.size() > 1 {
+            List<ASTName> head = new List<ASTName>()
+            int k = 0
+            while k < names.size() - 1 {
+                head.add(names.get(k))
+                k = k + 1
+            }
+            target = this.reg.lookupNameSpaceByNames(head)
+            delete head
+        }
+        return target
+    }
+
+    // reportPrivate — `name` at `loc` is a private function or type of another
+    // file: say so, and say which file. False when it is not (nothing reported).
+    public bool reportPrivate(const SourceLocation loc, const string name, const bool wantType,
+            const SemaNameSpace inNs) {
+        if this.inSuite() {
+            // a suite reaches a private of another file: what is left to say is
+            // that the name is private to several of them
+            List<SemaModule> files = this.suitePrivateFiles(name, wantType, inNs)
+            if files.size() < 2 {
+                delete files
+                return false
+            }
+            SemaModule f0 = files.get(0)
+            SemaModule f1 = files.get(1)
+            string both = str.concat("'", str.concat(SemaBuilder.fileBaseName(f0.getName()), "' and to '"))
+            both = str.concat(both, str.concat(SemaBuilder.fileBaseName(f1.getName()), "'"))
+            this.diagStr2(loc, DiagID.err_sema_private_several_files, name, both)
+            delete files
+            return true
+        }
+        Symbol p = this.privateElsewhere(name, wantType, inNs)
+        if p == null {
+            return false
+        }
+        SemaModule pm = p.getPrivateTo()
+        this.diagStr2(loc, DiagID.err_sema_private_other_file, name, SemaBuilder.sourceFileName(pm.getAST()))
+        return true
+    }
+
+    // ── a suite is not subject to visibility (fly-lang/fly#291) ───────────────
+    // Inside a `suite` declaration no visibility check applies: a private or
+    // protected member (checkMemberAccess), a function or type without a
+    // modifier of another namespace (checkNsAccess) and a `private` function or
+    // type of another file are all usable. The last one is in no namespace
+    // table, so the lookups that found nothing ask for it here. A suite reaches
+    // what it could name if it were not private: the files of its own namespace
+    // and of the namespaces it imports. A suite that declares no namespace is
+    // outside the default one (fly-lang/fly#286): the files with no namespace
+    // are not its own.
+
+    // inSuite — is the code being resolved inside a `suite` declaration?
+    public bool inSuite() {
+        SemaClassType c = this.currentClass
+        if c == null {
+            return false
+        }
+        return c.getClassKind() == SemaClassKind.SUITE
+    }
+
+    // privatesNamed — add to `into` every `private` symbol called `name` (a type
+    // when wantType, else a function) that a file of `ns` other than `except`
+    // declares.
+    public void privatesNamed(const SemaNameSpace ns, const string name, const bool wantType,
+            const SemaModule except, List<Symbol> into) {
+        if ns == null {
+            return
+        }
+        List<Symbol> privs = ns.getPrivates()
+        int i = 0
+        while i < privs.size() {
+            Symbol s = privs.get(i)
+            if str.equals(s.getName(), name) && s.getPrivateTo() != except {
+                bool isType = s.getKind() == SymbolKind.CLASS || s.getKind() == SymbolKind.ENUM
+                if isType == wantType && this.hasSymbol(into, s) == false {
+                    into.add(s)
+                }
+            }
+            i = i + 1
+        }
+    }
+
+    // hasSymbol — is `s` (the same symbol, not one of the same name) in `list`?
+    public bool hasSymbol(const List<Symbol> list, const Symbol s) {
+        int i = 0
+        while i < list.size() {
+            if list.get(i) == s {
+                return true
+            }
+            i = i + 1
+        }
+        return false
+    }
+
+    // suitePrivates — inside a suite, the `private` functions or types called
+    // `name` that other files declare: the files of `inNs` when the name was
+    // qualified with it, else those of the suite's namespace and of the
+    // namespaces its file imports. Empty outside a suite.
+    public List<Symbol> suitePrivates(const string name, const bool wantType, const SemaNameSpace inNs) {
+        List<Symbol> found = new List<Symbol>()
+        SemaModule m = this.currentModule
+        if this.inSuite() == false || m == null {
+            return found
+        }
+        if inNs != null {
+            this.privatesNamed(inNs, name, wantType, m, found)
+            return found
+        }
+        this.privatesNamed(m.getNameSpace(), name, wantType, m, found)
+        List<SemaImport> imps = m.getImports()
+        int i = 0
+        while i < imps.size() {
+            this.privatesNamed(this.importNameSpace(imps.get(i)), name, wantType, m, found)
+            i = i + 1
+        }
+        return found
+    }
+
+    // suitePrivateFiles — the files those symbols belong to, each once.
+    public List<SemaModule> suitePrivateFiles(const string name, const bool wantType, const SemaNameSpace inNs) {
+        List<Symbol> syms = this.suitePrivates(name, wantType, inNs)
+        List<SemaModule> files = new List<SemaModule>()
+        int i = 0
+        while i < syms.size() {
+            Symbol s = syms.get(i)
+            SemaModule pm = s.getPrivateTo()
+            bool seen = false
+            int k = 0
+            while k < files.size() {
+                if files.get(k) == pm {
+                    seen = true
+                }
+                k = k + 1
+            }
+            if seen == false {
+                files.add(pm)
+            }
+            i = i + 1
+        }
+        delete syms
+        return files
+    }
+
+    // suitePrivateType — inside a suite, the type called `name` that is private
+    // to another file. Null when there is none, and when several files have
+    // one: the name does not say which (reportPrivate tells).
+    public Symbol suitePrivateType(const string name, const SemaNameSpace inNs) {
+        List<Symbol> syms = this.suitePrivates(name, true, inNs)
+        if syms.size() != 1 {
+            delete syms
+            return null
+        }
+        Symbol result = syms.get(0)
+        delete syms
+        return result
+    }
+
+    // ── visibility in the namespace (fly-lang/fly#277) ────────────────────────
+    // A top-level function or type declared without a modifier is visible in
+    // its namespace: only `public` opens it to the others. A namespace is its
+    // full name (`a` and `a.b` are two namespaces), and the files with no
+    // `namespace` are one, the default. The rule looks at where a NAME is
+    // written: a value of such a type that a public function hands out is used
+    // freely, and the members of a class keep their own rule (checkMemberAccess).
+    // Not inside a suite (inSuite).
+
+    // moduleNameSpace — the namespace of a file: the default one when it
+    // declares none (its SemaModule then holds null).
+    public SemaNameSpace moduleNameSpace(const SemaModule m) {
+        SemaNameSpace ns = m.getNameSpace()
+        if ns == null {
+            ns = this.reg.getDefaultNameSpace()
+        }
+        return ns
+    }
+
+    // checkNsAccess — `name`, written at `loc`, is a top-level declaration of the
+    // file `home` with the visibility `vis`: report it when it has no modifier
+    // and the code being resolved is in another namespace.
+    public void checkNsAccess(const SourceLocation loc, const string name, const SemaVisibilityKind vis,
+            const SemaModule home) {
+        if vis != SemaVisibilityKind.DEFAULT {
+            return
+        }
+        if this.inSuite() {
+            return          // a suite is not subject to visibility (fly-lang/fly#291)
+        }
+        SemaModule cur = this.currentModule
+        if home == null || cur == null {
+            return
+        }
+        if home == cur {
+            return
+        }
+        SemaNameSpace hns = this.moduleNameSpace(home)
+        if hns == this.moduleNameSpace(cur) {
+            return
+        }
+        this.diagStr2(loc, DiagID.err_sema_not_public_other_namespace, name, this.nsWhere(hns))
+    }
+
+    // checkTypeAccess — checkNsAccess for the class, struct, interface or enum
+    // that the symbol `sym` names at `loc`. Only the symbol of a declaration
+    // (or the import alias of one) is checked: the binding of a type parameter
+    // (`T` standing for a type inside a specialization) names nothing.
+    public void checkTypeAccess(const SourceLocation loc, const Symbol sym) {
+        if sym == null {
+            return
+        }
+        Symbol decl = sym
+        if sym.getAliasOf() != null {
+            decl = sym.getAliasOf()
+        }
+        if decl.getDeclLoc() == null {
+            return
+        }
+        SemaType t = decl.getTypeRef()
+        if t == null {
+            return
+        }
+        SemaClassType c = t.asClass()
+        if c != null {
+            this.checkNsAccess(loc, decl.getName(), c.getVisibility(), c.getModule())
+            return
+        }
+        SemaEnumType e = t.asEnum()
+        if e != null {
+            this.checkNsAccess(loc, decl.getName(), e.getVisibility(), e.getModule())
+        }
+    }
+
+    // checkFunctionAccess — checkNsAccess for the free function a call resolved
+    // to (a method is a member: nothing to check here).
+    public void checkFunctionAccess(const SourceLocation loc, const string name, const SemaFunctionBase fb) {
+        if fb == null {
+            return
+        }
+        SemaFunction f = fb.asFunction()
+        if f == null {
+            return
+        }
+        this.checkNsAccess(loc, name, f.getVisibility(), f.getModule())
     }
 
     // ── diagnostics ───────────────────────────────────────────────────────────
@@ -454,6 +986,7 @@ public class Resolver : ASTVisitor {
         if d != null {
             DiagnosticBuilder b = d.report(loc, id)
             b.emit()
+            delete b
         }
     }
     public void diagStr(const SourceLocation loc, const DiagID id, const string arg) {
@@ -462,6 +995,7 @@ public class Resolver : ASTVisitor {
             DiagnosticBuilder b = d.report(loc, id)
             b.addStr(arg)
             b.emit()
+            delete b
         }
     }
     public void diagStr2(const SourceLocation loc, const DiagID id, const string a0, const string a1) {
@@ -471,6 +1005,7 @@ public class Resolver : ASTVisitor {
             b.addStr(a0)
             b.addStr(a1)
             b.emit()
+            delete b
         }
     }
 
@@ -483,7 +1018,7 @@ public class Resolver : ASTVisitor {
     public void Resolve() {
         // Phase 1 — resolve every module's imports (explicit + the implicit
         // same-namespace import) now that the visit pass has fully populated every
-        // namespace table. Mirrors C++ Resolver::Resolve() Phase 1.
+        // namespace table.
         List<SemaModule> mods = this.reg.getModules()
         int mi = 0
         while mi < mods.size() {
@@ -507,12 +1042,31 @@ public class Resolver : ASTVisitor {
             fi = fi + 1
         }
 
+        this.deferInits = true
         List<SemaClassType> classes = this.reg.getClasses()
         int ci = 0
         while ci < classes.size() {
             SemaClassType cls = classes.get(ci)
             ResolverClass.resolveClassType(this, cls)
             ci = ci + 1
+        }
+        this.deferInits = false
+
+        // a struct that holds itself by value has no layout: nothing after this
+        // can walk its fields (fly-lang/fly#341)
+        if ResolverClass.checkStructCycles(this, classes) {
+            return
+        }
+
+        // the field initializers, now that every class has its members; one may
+        // have been resolved already by an initializer that names its field
+        int pi = 0
+        while pi < this.pendingInits.size() {
+            SemaClassAttribute pa = this.pendingInits.get(pi)
+            if pa.isInitPending() {
+                ResolverClass.resolveInitIsolated(this, pa)
+            }
+            pi = pi + 1
         }
 
         // A specialization first used in a body queues ITS bodies onto this same
@@ -558,6 +1112,9 @@ public class Resolver : ASTVisitor {
         if node.isVisited(this.run) == false {
             node.setVisited(this.run)
             SemaNameSpace ns = this.reg.getOrCreateNameSpace(node.getNames())
+            if ns.getNames() == null {
+                ns.setNames(node.getNames())
+            }
             this.currentModule.setNameSpace(ns)
             this.currentNameSpace = ns
         }
@@ -571,9 +1128,8 @@ public class Resolver : ASTVisitor {
     // resolveImports — populate a module's scope with the symbols it can reference
     // unqualified: each explicit wildcard import's target namespace, PLUS the file's
     // OWN namespace (the implicit same-namespace import — no `import` needed for
-    // sibling files). 1:1 with C++ Resolver::ResolveImports. Additive: insert()
-    // dedups, so the module's own symbols are skipped and nothing already resolvable
-    // regresses.
+    // sibling files). Additive: insert() dedups, so the module's own symbols are
+    // skipped and nothing already resolvable regresses.
     public void resolveImports(const SemaModule module) {
         SymbolTable modScope = module.getSymbols()
 
@@ -607,6 +1163,15 @@ public class Resolver : ASTVisitor {
                         ASTName lastN = inames.get(inames.size() - 1)
                         SymbolTable psyms = pns.getSymbols()
                         List<Symbol> found = psyms.lookupInParents(lastN.getName())
+                        // `import geom.Circle as C`: the symbol is in scope under
+                        // the alias only (it used to be injected under its own
+                        // name, the alias silently ignored).
+                        string aliasName = ""
+                        List<ASTName> aliasNames = imp.getTarget()
+                        if aliasNames != null && aliasNames.size() > 0 {
+                            ASTName a0 = aliasNames.get(aliasNames.size() - 1)
+                            aliasName = a0.getName()
+                        }
                         if found != null {
                             int fi2 = 0
                             while fi2 < found.size() {
@@ -615,22 +1180,29 @@ public class Resolver : ASTVisitor {
                                 // would put "llvm" in scope and shadow the V3
                                 // short-prefix expansion of `llvm.strSize(…)`
                                 if fs.getKind() != SymbolKind.NAMESPACE {
-                                    bool _ok3 = modScope.insert(fs)
+                                    if str.isEmpty(aliasName) {
+                                        bool _ok3 = modScope.insert(fs)
+                                    } else {
+                                        bool _ok4 = modScope.insert(Symbol.alias(aliasName, fs))
+                                    }
                                 }
                                 fi2 = fi2 + 1
                             }
                         }
                     }
+                    delete head
                 }
             }
             i = i + 1
         }
 
-        // implicit: the file's own namespace (skip the catch-all default)
+        // implicit: the file's own namespace; the default one for a file that
+        // declares none (fly-lang/fly#278)
         SemaNameSpace own = module.getNameSpace()
-        if own != null && this.reg.isDefaultNameSpace(own) == false {
-            this.injectAll(own.getSymbols(), modScope)
+        if own == null {
+            own = this.reg.getDefaultNameSpace()
         }
+        this.injectAll(own.getSymbols(), modScope)
     }
 
     // warnUnusedImports — an import whose name the file never writes: the
@@ -700,6 +1272,7 @@ public class Resolver : ASTVisitor {
             }
             i = i + 1
         }
+        delete ids
     }    // injectAll — copy every symbol of `from` into `into` (insert() dedups).
     public void injectAll(const SymbolTable from, const SymbolTable into) {
         List<Symbol> all = from.getAllSymbols()
@@ -844,8 +1417,5 @@ public class Resolver : ASTVisitor {
     }
     public void visit(const ASTNullValue node) {
         this.currentExpr = SemaBuilder.CreateNullValue(node)
-    }
-    public void visit(const ASTUnsetValue node) {
-        this.currentExpr = SemaBuilder.CreateUnsetValue(node)
     }
 }

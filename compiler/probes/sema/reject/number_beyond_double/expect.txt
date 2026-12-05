@@ -1,0 +1,2 @@
+number literal '1e400' does not fit 'double'
+number literal '2.5E+999' does not fit 'double'

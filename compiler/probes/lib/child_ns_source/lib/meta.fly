@@ -1,0 +1,12 @@
+namespace probe.meta
+
+// The library side: a namespace whose child, probe.meta.package, is not the
+// library's but the program's own source (as fly.meta in the std and the
+// fly.meta.package module `fly build` generates for an executable).
+public class Target {
+    string name
+}
+
+public int depth() {
+    return 1
+}

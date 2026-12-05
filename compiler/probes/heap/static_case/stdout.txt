@@ -1,0 +1,8 @@
+suite StaticCaseSuite
+  heldTest
+    the first use builds the object ... ok
+    the code stores one ... ok
+    dropped from the field without a delete ... ok
+    a local nobody deletes ... ok
+    replaced and deleted ... ok
+suite StaticCaseSuite: 5 cases, 5 passed, 0 failed

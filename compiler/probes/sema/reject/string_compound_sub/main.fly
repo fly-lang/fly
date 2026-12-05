@@ -1,0 +1,6 @@
+// `+=` appends to a string (fly-lang/fly#338); no other compound operator
+// applies to one.
+void main() {
+    string s = "ab"
+    s -= "b"
+}

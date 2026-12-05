@@ -1,0 +1,17 @@
+// `|` shares its precedence level with `&`, `>>` and `^` (fly-lang/fly#201):
+// each of these needs parentheses, as `a << 2 | b` does (mixed_bitwise).
+int orAnd(const int a, const int b, const int c) {
+    return a | b & c
+}
+
+int orShift(const int a, const int b) {
+    return a | b >> 2
+}
+
+int orXor(const int a, const int b, const int c) {
+    return a | b ^ c
+}
+
+void main() {
+    int r = orAnd(4, 2, 3) + orShift(1, 8) + orXor(1, 2, 3)
+}
