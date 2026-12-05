@@ -21,8 +21,10 @@
 # The TLS probe (flags --tls, fly-lang/fly#363) is only built here: OpenSSL
 # reaches its one allocation after a handshake, which the probe cannot run. The
 # link proves the backend reaches the runtime's out-of-memory stop without
-# defining a symbol the runtime defines. It is skipped where libssl has no
-# development link (libssl.so) for -lssl to find.
+# defining a symbol the runtime defines. Where libssl has no development link
+# (libssl.so, as on the CI runners and a bare Ubuntu) the run-time libraries
+# libssl.so.3 and libcrypto.so.3 are linked through a scratch directory of
+# links passed with -L; with neither, the probe is skipped.
 #
 # STAGE selects the self-host under test (default 2, the compiler that ships).
 # -----------------------------------------------------------------------------
@@ -57,8 +59,16 @@ for probe in ci/oom_probes/*/; do
     tls=0
     case " $flags " in *" --tls "*) tls=1 ;; esac
     if [ "$tls" -eq 1 ] && ! ls /usr/lib/libssl.so /usr/lib/*/libssl.so /usr/lib64/libssl.so > /dev/null 2>&1; then
-        echo "  skip  $name: no libssl.so for -lssl"
-        continue
+        ssl3="$(ls /usr/lib/libssl.so.3 /usr/lib/*/libssl.so.3 /usr/lib64/libssl.so.3 2> /dev/null | head -n 1)"
+        crypto3="$(ls /usr/lib/libcrypto.so.3 /usr/lib/*/libcrypto.so.3 /usr/lib64/libcrypto.so.3 2> /dev/null | head -n 1)"
+        if [ -z "$ssl3" ] || [ -z "$crypto3" ]; then
+            echo "  skip  $name: no libssl for -lssl"
+            continue
+        fi
+        mkdir -p "$dir/ssl"
+        ln -sf "$ssl3" "$dir/ssl/libssl.so"
+        ln -sf "$crypto3" "$dir/ssl/libcrypto.so"
+        flags="$flags -L $(cd "$dir/ssl" && pwd)"
     fi
 
     # shellcheck disable=SC2086
