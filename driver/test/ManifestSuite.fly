@@ -1444,6 +1444,10 @@ suite ManifestSuite {
             fs.writeStr(path.join(ws, "tools/one/Manifest.fly"), str.concat(head, "one\"\n}\n"), 420)
             fs.writeStr(path.join(ws, "other/Manifest.fly"), str.concat(head, "other\"\n}\n"), 420)
 
+            // the workspace as the system names it once entered: on macOS the
+            // temporary directory is below a link (/var → /private/var)
+            env.cwdSet(ws)
+            string wsReal = path.absolute(env.cwdGet())
             env.cwdSet(path.join(ws, "tools/one"))
             string encl = driver.enclosingWorkspace()
             int e1 = 0
@@ -1457,11 +1461,11 @@ suite ManifestSuite {
             Manifest other = driver.loadManifest(e2)
             env.cwdSet(repo)
 
-            assert.assertStr(encl, path.absolute(ws), 1192)
+            assert.assertStr(encl, wsReal, 1192)
             assert.assertEqI(e1, 0, 1193)
             assert.assertStr(one.getVersion(), "4.5.6", 1194)
             assert.assertStr(one.getFlyVersion(), "0.17.0", 1195)
-            assert.assertStr(out, path.absolute(path.join(ws, ".fly/debug")), 1196)
+            assert.assertStr(out, path.join(wsReal, ".fly/debug"), 1196)
             assert.assertStr(encl2, "", 1197)
             assert.assertEqI(e2, 0, 1198)
             assert.assertStr(other.getVersion(), "", 1199)
