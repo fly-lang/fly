@@ -97,6 +97,9 @@ public void objHeapThreaded() {
     if ErrChainState.lock == 0 {
         pointer lk = 0
         fly.runtime.malloc(8, lk)
+        if lk == 0 {
+            fly.runtime.mem_oom()
+        }
         fly.llvm.memset(lk, 0, 8)
         ErrChainState.lock = lk
     }
@@ -573,6 +576,9 @@ public void obj_alloc_in(const ulong size, const pointer st, pointer out) {
         }
         if ObjHeapState.state != 1 {
             fly.runtime.malloc(size, out)
+            if out == 0 {
+                fly.runtime.mem_oom()
+            }
             return
         }
     }
@@ -662,6 +668,9 @@ public void obj_alloc_in(const ulong size, const pointer st, pointer out) {
     }
     if p == 0 {
         fly.runtime.malloc(size, out)
+        if out == 0 {
+            fly.runtime.mem_oom()
+        }
         return
     }
     out = p
@@ -1147,6 +1156,9 @@ private void ohStaticRecord(const pointer s, const long a, const int kind) {
         }
         pointer nb = 0
         fly.runtime.realloc(ObjStaticState.log, (ulong)(ncap * 8), nb)
+        if nb == 0 {
+            fly.runtime.mem_oom()
+        }
         ObjStaticState.log = nb
         ObjStaticState.cap = ncap
     }
@@ -1232,6 +1244,9 @@ private void ohCStr(const pointer s) {
 private void ohDec(const long v) {
     pointer buf = 0
     fly.runtime.malloc(24, buf)
+    if buf == 0 {
+        fly.runtime.mem_oom()
+    }
     long t = v
     int i = 23
     if t == 0 {
@@ -1492,6 +1507,9 @@ private void ohReport(long out) {
     int cap = 4096
     pointer tab = 0
     fly.runtime.malloc((ulong)(cap * 24), tab)
+    if tab == 0 {
+        fly.runtime.mem_oom()
+    }
     pointer tabSize = cap * 24
     fly.llvm.memset(tab, 0, tabSize)
     long totalBytes = 0
@@ -1755,6 +1773,9 @@ private void ecAppend(const pointer slot, const int code, const pointer msg, con
         }
         pointer nb = 0
         fly.runtime.realloc(ErrChainState.buf, (ulong)(ncap * 32), nb)
+        if nb == 0 {
+            fly.runtime.mem_oom()
+        }
         ErrChainState.buf = nb
         ErrChainState.cap = ncap
     }
@@ -1787,6 +1808,9 @@ private void ecRekey(const pointer from, const pointer to) {
     // stable: keep the others in place, then append the moved ones
     pointer tmp = 0
     fly.runtime.malloc((ulong)(moved * 32), tmp)
+    if tmp == 0 {
+        fly.runtime.mem_oom()
+    }
     long w = 0
     long m = 0
     i = 0

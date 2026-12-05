@@ -3050,7 +3050,9 @@ public class CodeGenModule {
     }
 
     // emitMalloc — `call ptr @malloc(i64 size)` with a RUNTIME size value
-    // (buildMalloc is type-sized only). Declares malloc on first use.
+    // (buildMalloc is type-sized only). Declares malloc on first use. A null
+    // block stops the program as out of memory (emitOomIf, fly-lang/fly#359):
+    // what it returns is never null.
     public pointer emitMalloc(const pointer sizeV) {
         LLVM llvm = this.cg.getLLVM()
         pointer mfn
@@ -3071,7 +3073,43 @@ public class CodeGenModule {
         this.cg.buildCallN(this.builder, mty, mfn, margs, "hmal", r)
         delete margs
         delete mp
+        pointer nullP
+        llvm.constNull(pty, nullP)
+        pointer isNull
+        llvm.buildICmp(this.builder, 32, r, nullP, "hmal.null", isNull)     // 32 = LLVMIntEQ
+        this.emitOomIf(isNull)
         return r
+    }
+
+    // emitOomIf — when the i1 `cond` is true, call the runtime's mem_oom: stderr
+    // "fatal error: out of memory", exit 134 (fly-lang/fly#359). One call to a
+    // shared function, no text per site: an allocation that fails says nothing
+    // about who used the memory up. Code generation goes on in the block where
+    // `cond` is false; a `cond` folded to false emits nothing.
+    public void emitOomIf(const pointer cond) {
+        LLVM llvm = this.cg.getLLVM()
+        if llvm.isFalseConstant(cond) {
+            return
+        }
+        pointer cur
+        llvm.getInsertBlock(this.builder, cur)
+        pointer fn
+        llvm.getBasicBlockParent(cur, fn)
+        pointer oomBB
+        llvm.appendBasicBlockInContext(this.ctx, fn, "oom", oomBB)
+        pointer okBB
+        llvm.appendBasicBlockInContext(this.ctx, fn, "oom.ok", okBB)
+        pointer br
+        llvm.buildCondBr(this.builder, cond, oomBB, okBB, br)
+        llvm.positionBuilderAtEnd(this.builder, oomBB)
+        List<pointer> tys = new List<pointer>()
+        List<pointer> args = new List<pointer>()
+        this.callVoidRt("mem_oom", tys, args)
+        delete args
+        delete tys
+        pointer u
+        llvm.buildUnreachable(this.builder, u)
+        llvm.positionBuilderAtEnd(this.builder, okBB)
     }
 
     // emitRCBufferAlloc — a REFERENCE-COUNTED heap block, `[i64 refcount | data]`,
@@ -3089,16 +3127,10 @@ public class CodeGenModule {
     // straight away.
     //
     // The header is 8 bytes, not 4, so a `long` or `double` element stays aligned.
+    //
+    // A block the system cannot give stops the program as out of memory
+    // (emitMalloc, fly-lang/fly#359).
     public pointer emitRCBufferAlloc(const pointer sizeV) {
-        return this.emitRCBufferAllocChecked(sizeV, null)
-    }
-
-    // emitRCBufferAllocChecked — emitRCBufferAlloc that, given the expression
-    // generator `cge`, stops the program with "out of memory at <where>" when the
-    // system allocator returns null (fly-lang/fly#320), instead of zeroing a
-    // null block. A sized array's length comes from the program; a literal's is
-    // a small constant (no check, cge null).
-    public pointer emitRCBufferAllocChecked(const pointer sizeV, const CodeGenExpr cge) {
         LLVM llvm = this.cg.getLLVM()
         pointer i64t
         llvm.int64TypeInContext(this.ctx, i64t)
@@ -3110,13 +3142,6 @@ public class CodeGenModule {
         pointer total
         llvm.buildAdd(this.builder, sizeV, hdr, "rcbuf.total", total)
         pointer raw = this.emitMalloc(total)
-        if cge != null {
-            pointer nullP
-            llvm.constNull(this.types.ptrType(), nullP)
-            pointer isNull
-            llvm.buildICmp(this.builder, 32, raw, nullP, "rcbuf.oom", isNull)    // 32 = LLVMIntEQ
-            cge.trapIf(isNull, "out of memory", "rcbuf")
-        }
 
         pointer zb
         llvm.constInt(i8t, 0, false, zb)

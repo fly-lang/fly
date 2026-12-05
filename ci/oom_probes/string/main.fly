@@ -1,0 +1,14 @@
+// A string that doubles until the memory runs out (fly-lang/fly#359): the
+// concatenation that cannot get its buffer stops the program. Bounded at 1 GiB,
+// so a missing memory limit ends with exit 0 instead of eating the machine.
+import fly.os.io
+
+void main() {
+    string s = "0123456789abcdef"
+    int i = 0
+    while i < 26 {
+        s = s + s
+        i = i + 1
+    }
+    io.printLn("not stopped")
+}

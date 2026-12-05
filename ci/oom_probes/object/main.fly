@@ -1,0 +1,27 @@
+// Objects until the memory runs out (fly-lang/fly#359): the object heap, then the
+// system allocator it falls back on, have nothing left and `new` stops the
+// program. Bounded at about 1.5 GiB.
+import fly.os.io
+
+class Node {
+    Node next
+    long a
+    long b
+    long c
+    long d
+    long e
+    long f
+    long g
+}
+
+void main() {
+    Node head = null
+    int i = 0
+    while i < 20000000 {
+        Node n = new Node()
+        n.next = head
+        head = n
+        i = i + 1
+    }
+    io.printLn("not stopped")
+}

@@ -46,12 +46,15 @@ if ($LASTEXITCODE -ne 0) { Write-Host "error: build_stage2.ps1 failed (exit $LAS
 # test_leaks: programs that free their temporaries stay under a memory ceiling.
 # test_hardening: the headers of a built program and of the shipped tools carry
 # the system's protections - ASLR, NX, CET compatibility (fly-lang/fly#320).
+# test_oom: a program that runs out of memory (string, objects, a container, in a
+# Job object with a memory limit) stops with "fatal error: out of memory"
+# (fly-lang/fly#359).
 # What the compiler must refuse, the run-time traps, the object report and the
 # library boundary are the probe suites of compiler/test/probes (fly-lang/fly#305),
 # run by test_compiler with the compiler's suites.
 # test_fly_build: .fly\bootstrap\stage2 is a toolchain of its own (bare PATH, no option),
 # and a project built with `fly build` reads its own manifest.
-foreach ($step in 'test_lsp', 'test_registry', 'test_tools', 'test_abi', 'test_leaks', 'test_dbg', 'test_hardening', 'test_fly_build') {
+foreach ($step in 'test_lsp', 'test_registry', 'test_tools', 'test_abi', 'test_leaks', 'test_dbg', 'test_hardening', 'test_oom', 'test_fly_build') {
     & ".\ci\windows\$step.ps1"
     if ($LASTEXITCODE -ne 0) { Write-Host "error: $step.ps1 failed (exit $LASTEXITCODE)"; exit 1 }
 }

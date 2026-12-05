@@ -15,6 +15,9 @@ public void zero(const pointer dst, const pointer size) {
     fly.llvm.memset(dst, 0, size)
 }
 
+// alloc — `size` uninitialised bytes, released with free. Never null: when the
+// system has no memory left the program stops with "fatal error: out of
+// memory", exit code 134 (fly-lang/fly#359). A size of 0 gives a 1-byte block.
 public pointer alloc(const pointer size) {
     pointer res
     fly.runtime.mem_alloc(size, res)
@@ -30,7 +33,8 @@ public bool isNull(const pointer ptr) {
     return ptr == 0
 }
 
-// Resize a previous alloc; returns new address (may differ from ptr).
+// Resize a previous alloc; returns new address (may differ from ptr). Never
+// null: like alloc, a block the system cannot give stops the program.
 public pointer realloc(const pointer ptr, const pointer newSize) {
     pointer res
     fly.runtime.mem_realloc(ptr, newSize, res)

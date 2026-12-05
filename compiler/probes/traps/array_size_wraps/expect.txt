@@ -1,3 +1,2 @@
 134
-out of memory at
-main.fly:7:5
+=fatal error: out of memory

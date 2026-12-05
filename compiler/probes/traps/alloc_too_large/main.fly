@@ -1,0 +1,8 @@
+// fly.mem.alloc never returns null: a block the system cannot give (4 EiB here)
+// stops the program as out of memory (fly-lang/fly#359).
+import fly.mem
+
+void main() {
+    pointer p = mem.alloc(4611686018427387904)
+    mem.writeByte(p, 0, 1)
+}
