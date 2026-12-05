@@ -63,8 +63,8 @@ public class DepBuilder {
         this.missing = ""
     }
 
-    // free — the manifests of the dependencies are the builder's own (fly-lang/fly#238).
-    public void free() {
+    // delete() — the manifests of the dependencies are the builder's own (fly-lang/fly#238).
+    delete() {
         int i = 0
         while i < this.manifests.size() {
             Manifest m = this.manifests.get(i)
@@ -222,7 +222,7 @@ public class DepBuilder {
             this.names.add(p.getName())
             this.versions.add(p.getVersion())
             this.dirs.add(dir)
-            this.manifests.add(m)     // deleted by free()
+            this.manifests.add(m)     // deleted by the destructor
             i = i + 1
             delete r
         }

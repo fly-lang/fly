@@ -307,11 +307,11 @@ public class BufWriter : Writer {
         this.inner.close()
     }
 
-    // free — a BufWriter deleted, or released at the end of main because nobody
+    // delete() — a BufWriter deleted, or released at the end of main because nobody
     // deleted it, still holding bytes: they are written out and the writer closed,
     // as close() does. Buffered output is never dropped silently. Nothing to do
     // once closed.
-    public void free() {
+    delete() {
         if this.buf_ptr != 0 {
             this.close()
         }

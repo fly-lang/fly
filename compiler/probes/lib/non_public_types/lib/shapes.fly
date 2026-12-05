@@ -163,7 +163,7 @@ public class S : Base, Named {
         return m == Mode.OFF
     }
 
-    public void free() {
+    delete() {
         delete this.h
         delete this.hid
         delete this.side

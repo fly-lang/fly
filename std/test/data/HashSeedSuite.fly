@@ -46,7 +46,6 @@ suite HashSeedSuite {
             i = i + 1
         }
         pointer most = m.longestProbe()
-        m.free()
         delete m
         fly.runtime.hash_set_seed(old)
         return most
@@ -64,7 +63,6 @@ suite HashSeedSuite {
             i = i + 1
         }
         pointer most = m.longestProbe()
-        m.free()
         delete m
         fly.runtime.hash_set_seed(old)
         return most
@@ -82,7 +80,6 @@ suite HashSeedSuite {
             i = i + 1
         }
         pointer most = s.longestProbe()
-        s.free()
         delete s
         fly.runtime.hash_set_seed(old)
         return most

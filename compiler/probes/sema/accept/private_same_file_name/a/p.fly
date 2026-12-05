@@ -12,7 +12,7 @@ private class P {
         return this.v
     }
 
-    public void free() {
+    delete() {
         Seen.a = Seen.a + 1
     }
 }

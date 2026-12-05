@@ -118,8 +118,8 @@ public class ConstraintGroup : Pooled {
         return this.constraints.get(i)
     }
 
-    // free — the objects this one owns go with it.
-    public void free() {
+    // delete() — the objects this one owns go with it.
+    delete() {
         delete this.constraints
     }
 }
@@ -358,8 +358,8 @@ public class MVSResolver {
         return null
     }
 
-    // free — the objects this one owns go with it.
-    public void free() {
+    // delete() — the objects this one owns go with it.
+    delete() {
         delete this.errors
         delete this.groups
         delete this.visited

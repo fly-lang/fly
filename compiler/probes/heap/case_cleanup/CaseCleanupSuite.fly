@@ -21,7 +21,7 @@ class Res {
         this.tag = tag
     }
 
-    public void free() {
+    delete() {
         Tally.freed = Tally.freed + 1
         Tally.order = str.concat(Tally.order, this.tag)
     }

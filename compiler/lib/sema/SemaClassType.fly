@@ -518,8 +518,8 @@ public class SemaClassType : SemaType {
         return r
     }
 
-    // free — the objects this one owns go with it.
-    public void free() {
+    // delete() — the objects this one owns go with it.
+    delete() {
         delete this.nodes
         delete this.baseClasses
         delete this.attributes

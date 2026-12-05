@@ -54,8 +54,8 @@ public class SemaNameSpace : SemaNode {
         this.privates.add(sym)
     }
 
-    // free — the objects this one owns go with it.
-    public void free() {
+    // delete() — the objects this one owns go with it.
+    delete() {
         delete this.privates
     }
 }

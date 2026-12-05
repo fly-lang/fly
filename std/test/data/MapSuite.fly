@@ -18,7 +18,7 @@ import fly.data.Map
 //             tombstones, and the keys == 0 (never-used map) early out
 //   has()     the same three paths
 //   remove()  hit → tombstone + count--, miss, keys == 0 early out
-//   size() / free() — free() on a populated map and on a never-used one
+//   size() / clear() / delete — on a populated map and on a never-used one
 //
 // Capacity is a power of two starting at 8. The hash is keyed with a seed drawn
 // at random once per process (fly-lang/fly#327), so no set of keys is known to
@@ -27,7 +27,7 @@ import fly.data.Map
 // 3/4 that chains, tombstones on them and their reuse occur in every run.
 //
 // Assert codes: 1xx empty, 2xx basics, 3xx collisions, 4xx tombstones,
-// 5xx rehash, 6xx string keys, 7xx string values, 8xx mixed kinds, 9xx free,
+// 5xx rehash, 6xx string keys, 7xx string values, 8xx mixed kinds, 9xx clear,
 // 95x seeded hash (spread of keys spaced by a power of two, churn).
 // ─────────────────────────────────────────────────────────────────────────────
 
@@ -38,7 +38,6 @@ suite MapSuite {
         case "fresh map": {
             Map<long, long> m = new Map<long, long>()
             assert.assertEqI((int)m.size(), 0, 101)
-            m.free()
             delete m
         }
         case "get / has / remove before any put": {
@@ -48,12 +47,11 @@ suite MapSuite {
             assert.assertFalse(m.has(1), 103)
             m.remove(1)
             assert.assertEqI((int)m.size(), 0, 104)
-            m.free()
             delete m
         }
-        case "free on a never-used map": {
+        case "clear on a never-used map": {
             Map<long, long> m = new Map<long, long>()
-            m.free()
+            m.clear()
             assert.assertEqI((int)m.size(), 0, 105)
             delete m
         }
@@ -64,7 +62,6 @@ suite MapSuite {
             assert.assertEqI((int)m.size(), 0, 106)
             assert.assertFalse(m.has(1), 107)
             assert.assertEqL(m.get(1), 0, 108)
-            m.free()
             delete m
         }
     }
@@ -80,7 +77,6 @@ suite MapSuite {
             assert.assertEqL(m.get(1), 100, 202)
             assert.assertEqL(m.get(2), 200, 203)
             assert.assertEqL(m.get(3), 300, 204)
-            m.free()
             delete m
         }
         case "has distinguishes present from absent": {
@@ -88,14 +84,12 @@ suite MapSuite {
             m.put(1, 100)
             assert.assertTrue(m.has(1), 205)
             assert.assertFalse(m.has(2), 206)         // miss ends on a flag-0 slot
-            m.free()
             delete m
         }
         case "get on a missing key yields default V": {
             Map<long, long> m = new Map<long, long>()
             m.put(1, 100)
             assert.assertEqL(m.get(99), 0, 207)
-            m.free()
             delete m
         }
         case "put on an existing key updates in place": {
@@ -106,7 +100,6 @@ suite MapSuite {
             assert.assertEqI((int)m.size(), 2, 208)        // count unchanged
             assert.assertEqL(m.get(2), 999, 209)
             assert.assertEqL(m.get(1), 100, 210)
-            m.free()
             delete m
         }
         case "remove a present and a missing key": {
@@ -120,7 +113,6 @@ suite MapSuite {
             m.remove(1234)                            // never present: no-op
             assert.assertEqI((int)m.size(), 1, 213)
             assert.assertTrue(m.has(1), 214)
-            m.free()
             delete m
         }
         case "zero key and zero value are real entries": {
@@ -131,7 +123,6 @@ suite MapSuite {
             assert.assertEqL(m.get(0), 0, 217)        // indistinguishable from a miss by value...
             m.remove(0)
             assert.assertFalse(m.has(0), 218)         // ...but has() tells them apart
-            m.free()
             delete m
         }
         case "negative keys hash to a non-negative bucket": {
@@ -146,7 +137,6 @@ suite MapSuite {
             m.remove(0 - 1)
             assert.assertFalse(m.has(0 - 1), 222)
             assert.assertEqI((int)m.size(), 1, 223)
-            m.free()
             delete m
         }
     }
@@ -164,7 +154,6 @@ suite MapSuite {
             assert.assertEqL(m.get(8), 80, 302)
             assert.assertEqL(m.get(16), 160, 303)
             assert.assertEqL(m.get(24), 240, 304)
-            m.free()
             delete m
         }
         case "update the middle of a probe chain": {
@@ -177,7 +166,6 @@ suite MapSuite {
             assert.assertEqL(m.get(16), 999, 306)
             assert.assertEqL(m.get(8), 80, 307)
             assert.assertEqL(m.get(24), 240, 308)
-            m.free()
             delete m
         }
         case "remove the head of a chain keeps the tail reachable": {
@@ -192,7 +180,6 @@ suite MapSuite {
             assert.assertEqL(m.get(16), 160, 310)
             assert.assertEqL(m.get(24), 240, 311)
             assert.assertEqI((int)m.size(), 2, 312)
-            m.free()
             delete m
         }
         case "miss whose probe chain crosses a tombstone": {
@@ -202,7 +189,6 @@ suite MapSuite {
             m.remove(8)
             assert.assertFalse(m.has(32), 313)        // walks tombstone, then flag 0
             assert.assertEqL(m.get(32), 0, 314)
-            m.free()
             delete m
         }
     }
@@ -218,7 +204,6 @@ suite MapSuite {
             assert.assertEqI((int)m.size(), 1, 402)        // count back to 1, not 2
             assert.assertEqL(m.get(5), 55, 403)
             assert.assertTrue(m.has(5), 404)
-            m.free()
             delete m
         }
         case "insert reuses the FIRST tombstone on the chain": {
@@ -233,7 +218,6 @@ suite MapSuite {
             assert.assertEqL(m.get(32), 320, 406)
             assert.assertEqL(m.get(16), 160, 407)
             assert.assertFalse(m.has(8), 408)
-            m.free()
             delete m
         }
         case "repeated add/remove of the same key": {
@@ -247,7 +231,6 @@ suite MapSuite {
                 i = i + 1
             }
             assert.assertFalse(m.has(7), 411)
-            m.free()
             delete m
         }
         case "churn leaves only the live keys": {
@@ -280,7 +263,6 @@ suite MapSuite {
                 k = k + 1
             }
             assert.assertEqL(bad, 0 - 1, 413)
-            m.free()
             delete m
         }
     }
@@ -306,7 +288,6 @@ suite MapSuite {
             }
             assert.assertEqL(bad, 0 - 1, 502)
             assert.assertFalse(m.has(200), 503)
-            m.free()
             delete m
         }
         case "rehash drops tombstones and keeps live entries": {
@@ -337,7 +318,6 @@ suite MapSuite {
                 i = i + 1
             }
             assert.assertEqL(bad, 0 - 1, 505)
-            m.free()
             delete m
         }
         case "colliding keys survive a rehash": {
@@ -359,7 +339,6 @@ suite MapSuite {
                 i = i + 1
             }
             assert.assertEqL(bad, 0 - 1, 507)
-            m.free()
             delete m
         }
         case "update after rehash": {
@@ -374,7 +353,6 @@ suite MapSuite {
             assert.assertEqI((int)m.size(), 50, 508)
             assert.assertEqL(m.get(7), 777, 509)
             assert.assertEqL(m.get(49), 999, 510)
-            m.free()
             delete m
         }
         case "remove everything after a rehash": {
@@ -394,7 +372,6 @@ suite MapSuite {
             m.put(1, 1)                               // reuses a tombstone
             assert.assertEqI((int)m.size(), 1, 513)
             assert.assertEqL(m.get(1), 1, 514)
-            m.free()
             delete m
         }
     }
@@ -411,7 +388,6 @@ suite MapSuite {
             assert.assertTrue(m.has("ada"), 605)
             assert.assertFalse(m.has("nope"), 606)
             assert.assertEqI(m.get("nope"), 0, 607)
-            m.free()
             delete m
         }
         case "string key update keeps one entry": {
@@ -420,7 +396,6 @@ suite MapSuite {
             m.put("ada", 99)
             assert.assertEqI((int)m.size(), 1, 608)
             assert.assertEqI(m.get("ada"), 99, 609)
-            m.free()
             delete m
         }
         case "equal-content keys built at runtime match": {
@@ -434,7 +409,6 @@ suite MapSuite {
             assert.assertEqI((int)m.size(), 1, 612)
             assert.assertEqI(m.get(built), 8, 613)
             assert.assertStr(built, "ada", 614)       // source intact
-            m.free()
             delete m
         }
         case "string key remove and reuse": {
@@ -449,7 +423,6 @@ suite MapSuite {
             assert.assertEqI(m.get("ada"), 1, 618)
             m.remove("missing")                       // no-op
             assert.assertEqI((int)m.size(), 2, 619)
-            m.free()
             delete m
         }
         case "empty string is a usable key": {
@@ -460,7 +433,6 @@ suite MapSuite {
             assert.assertEqI((int)m.size(), 1, 622)
             m.remove("")
             assert.assertFalse(m.has(""), 623)
-            m.free()
             delete m
         }
         case "string keys survive a rehash": {
@@ -481,7 +453,6 @@ suite MapSuite {
             }
             assert.assertEqI(bad, 0 - 1, 625)
             assert.assertFalse(m.has("k60"), 626)
-            m.free()
             delete m
         }
     }
@@ -496,7 +467,6 @@ suite MapSuite {
             assert.assertStr(m.get(1), "foobar", 701)
             assert.assertStr(m.get(2), "baz", 702)
             assert.assertStr(built, "foobar", 703)
-            m.free()
             delete m
         }
         case "get returns a clone that outlives the map": {
@@ -506,7 +476,7 @@ suite MapSuite {
             string b = m.get(1)
             assert.assertStr(a, "kept", 704)
             assert.assertStr(b, "kept", 705)
-            m.free()
+            m.clear()
             assert.assertStr(a, "kept", 706)
             assert.assertStr(b, "kept", 707)
             delete m
@@ -518,14 +488,12 @@ suite MapSuite {
             assert.assertEqI((int)m.size(), 1, 708)
             assert.assertStr(m.get(1), "new", 709)
             assert.assertStrNe(m.get(1), "old", 710)
-            m.free()
             delete m
         }
         case "missing key yields the empty string": {
             Map<int, string> m = new Map<int, string>()
             m.put(1, "here")
             assert.assertEmpty(m.get(2), 711)
-            m.free()
             delete m
         }
         case "remove frees the value; string values survive a rehash": {
@@ -541,7 +509,6 @@ suite MapSuite {
             m.remove(0)
             assert.assertEmpty(m.get(0), 715)
             assert.assertEqI((int)m.size(), 59, 716)
-            m.free()                                  // frees the 59 still live
             delete m
         }
     }
@@ -559,7 +526,6 @@ suite MapSuite {
             m.remove("beta")                          // frees key AND value
             assert.assertEqI((int)m.size(), 1, 804)
             assert.assertEmpty(m.get("beta"), 805)
-            m.free()
             delete m
         }
         case "Map<int,bool>": {
@@ -573,7 +539,6 @@ suite MapSuite {
             assert.assertFalse(m.get(3), 808)         // default V
             assert.assertTrue(m.has(2), 809)
             assert.assertFalse(m.has(3), 815)
-            m.free()
             delete m
         }
         case "Map<int,double>": {
@@ -583,7 +548,6 @@ suite MapSuite {
             assert.assertApprox(m.get(1), 1.5, 810)
             assert.assertApprox(m.get(2), 0.0 - 2.5, 811)
             assert.assertApprox(m.get(3), 0.0, 812)
-            m.free()
             delete m
         }
         case "Map<int,pointer>": {
@@ -591,23 +555,21 @@ suite MapSuite {
             m.put(1, 4096)
             assert.assertEqP(m.get(1), 4096, 813)
             assert.assertNull(m.get(2), 814)
-            m.free()
             delete m
         }
     }
 
-    // ── free() leaves an empty, reusable map ─────────────────────────────────
+    // ── clear() leaves an empty, reusable map ────────────────────────────────
     void freeTest() {
-        case "free twice, then use the map again": {
+        case "clear twice, then use the map again": {
             Map<int, long> m = new Map<int, long>()
             m.put(1, 10)
             m.put(2, 20)
-            m.free()
-            m.free()
+            m.clear()
+            m.clear()
             assert.assertEqL(m.get(1), 0, 901)
             m.put(3, 30)
             assert.assertEqL(m.get(3), 30, 902)
-            m.free()
             delete m
         }
         case "a key hashing to INT_MIN (fly-lang/fly#335)": {
@@ -624,12 +586,10 @@ suite MapSuite {
             assert.assertTrue(m.has(minI), 911)
             m.remove(minI)
             assert.assertFalse(m.has(minI), 912)
-            m.free()
             delete m
             Map<long, int> ml = new Map<long, int>()
             ml.put(2147483648, 3)
             assert.assertEqI(ml.get(2147483648), 3, 913)
-            ml.free()
             delete ml
         }
     }
@@ -649,7 +609,6 @@ suite MapSuite {
             assert.assertTrue(m.longestProbe() < 64, 951)
             assert.assertEqL(m.get(1000 * 4294967296), 1000, 952)
             assert.assertTrue(m.has(4294967296), 953)
-            m.free()
             delete m
         }
         case "int keys spaced by 1024 spread over the buckets": {
@@ -663,7 +622,6 @@ suite MapSuite {
             }
             assert.assertTrue(m.longestProbe() < 64, 954)
             assert.assertEqI(m.get(999 * 1024), 999, 955)
-            m.free()
             delete m
         }
         case "string keys with a shared prefix spread": {
@@ -676,7 +634,6 @@ suite MapSuite {
             assert.assertTrue(m.longestProbe() < 64, 956)
             assert.assertEqI(m.get("a-rather-long-shared-prefix-777"), 777, 957)
             assert.assertFalse(m.has("a-rather-long-shared-prefix-1000"), 958)
-            m.free()
             delete m
         }
         case "strings differing only in length or byte order": {
@@ -696,7 +653,6 @@ suite MapSuite {
             assert.assertEqI(m.get("ba"), 5, 963)
             assert.assertEqI(m.get("abcdefgh\0"), 7, 964)
             assert.assertEqI(m.get("hgfedcba"), 8, 965)
-            m.free()
             delete m
         }
         case "churn reuses tombstones": {
@@ -727,7 +683,6 @@ suite MapSuite {
                 i = i + 1
             }
             assert.assertEqI(bad, 0, 967)
-            m.free()
             delete m
         }
     }

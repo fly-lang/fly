@@ -266,7 +266,9 @@ public class Map<K, V> {
         return this.count
     }
 
-    public void free() {
+    // clear — release every element and the storage: the container is empty, as a
+    // new one, and may be filled again.
+    public void clear() {
         if this.keys != 0 {
             K kprobe
             V vprobe
@@ -284,14 +286,18 @@ public class Map<K, V> {
             fly.runtime.mem_free(this.vals, this.cap * this.vstride)
             fly.runtime.mem_free(this.flags, this.cap)
         }
-        // Back to the empty state: the freed buffers must not stay reachable. A
-        // second free() released them again, and an add() after free() wrote
-        // into freed memory; now both work (every add re-allocates lazily).
+        // Back to the empty state: the freed buffers must not stay reachable, and
+        // an add() after clear() allocates again (lazily, as in a new container).
         this.keys = 0
         this.vals = 0
         this.flags = 0
         this.count = 0
         this.cap = 0
+    }
+
+    // delete() — the elements and the storage go with the container.
+    delete() {
+        this.clear()
     }
 
     // longestProbe — the longest distance, in buckets, from a key's home bucket to

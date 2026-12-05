@@ -7,7 +7,7 @@ public class Res {
     public Res() {
     }
 
-    public void free() {
+    delete() {
         Res.freed = Res.freed + 1
     }
 }
@@ -31,12 +31,12 @@ public class Base : Shape {
         return 1
     }
 
-    public void free() {
+    delete() {
         delete this.base
     }
 }
 
-// Derived adds two fields and a free() of its own, which releases them and then
+// Derived adds two fields and a destructor of its own, which releases them and then
 // the base's: none of them is visible through a Base or Shape reference.
 public class Derived : Base {
 
@@ -51,11 +51,10 @@ public class Derived : Base {
         this.held = new Res()
     }
 
-    public void free() {
+    delete() {
         Derived.freed = Derived.freed + 1
         delete this.own
         delete this.held
-        super.free()
     }
 }
 
@@ -64,14 +63,14 @@ void expect(const int res, const int derived, const int code, const string what)
         fail code, str.concat(what, ": the fields of the derived class were not all released")
     }
     if Derived.freed != derived {
-        fail code + 1, str.concat(what, ": the free() of the derived class did not run")
+        fail code + 1, str.concat(what, ": the destructor of the derived class did not run")
     }
 }
 
 // Destruction dispatches on the DYNAMIC class (fly-lang/fly#202): deleting a
 // derived object through its base or an interface runs the derived class's
-// free(), which releases the fields (fly-lang/fly#321). Each Derived holds three
-// Res (base, own, held) that count free(). Before, only the static type's
+// destructor, which releases the fields (fly-lang/fly#321). Each Derived holds three
+// Res (base, own, held) that count their destructor runs. Before, only the static type's
 // release ran: Res.freed 1, Derived.freed 0.
 void main() {
     Derived d = new Derived()

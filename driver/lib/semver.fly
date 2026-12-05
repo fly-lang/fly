@@ -158,8 +158,8 @@ public class SemVer : Pooled {
         return this.cmp(o) >= 1
     }
 
-    // free — the objects this one owns go with it.
-    public void free() {
+    // delete() — the objects this one owns go with it.
+    delete() {
         delete this.more
     }
 }
@@ -236,8 +236,8 @@ public class SemVerRange : Pooled {
         return ok
     }
 
-    // free — the objects this one owns go with it.
-    public void free() {
+    // delete() — the objects this one owns go with it.
+    delete() {
         delete this.atoms
     }
 }

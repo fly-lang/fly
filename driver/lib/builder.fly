@@ -189,8 +189,8 @@ public class Builder {
         return this.fallback
     }
 
-    // free — the built-in profile is the builder's own (fly-lang/fly#238).
-    public void free() {
+    // delete() — the built-in profile is the builder's own (fly-lang/fly#238).
+    delete() {
         if this.fallback != null {
             delete this.fallback
         }

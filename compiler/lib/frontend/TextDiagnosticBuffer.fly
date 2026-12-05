@@ -63,8 +63,8 @@ public class TextDiagnosticBuffer : DiagnosticConsumer {
         return this.all.get(i)
     }
 
-    // free — the objects this one owns go with it.
-    public void free() {
+    // delete() — the objects this one owns go with it.
+    delete() {
         delete this.errors
         delete this.warnings
         delete this.notes

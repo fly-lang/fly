@@ -32,7 +32,7 @@ public class Box<T> {
         return this.tag.t + this.side.q
     }
 
-    public void free() {
+    delete() {
         delete this.tag
         delete this.side
     }

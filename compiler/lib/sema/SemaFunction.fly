@@ -84,10 +84,9 @@ public class SemaFunction : SemaFunctionBase {
         this.mangledName = mangledName
     }
 
-    // free — the objects this one owns go with it.
-    public void free() {
+    // delete() — the objects this one owns go with it.
+    delete() {
         delete this.typeParams
         delete this.specializations
-        super.free()
     }
 }

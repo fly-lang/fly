@@ -148,8 +148,8 @@ public class LspTransport {
         this.outW = io.fileWriter(1)
     }
 
-    // free — the reader and the writer only: the descriptors stay open.
-    public void free() {
+    // delete() — the reader and the writer only: the descriptors stay open.
+    delete() {
         delete this.inR
         delete this.outW
     }

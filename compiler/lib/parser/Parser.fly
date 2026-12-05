@@ -1083,9 +1083,9 @@ public class Parser {
         }
     }
 
-    // free — a pool no module took (parseModule never ran), or the tree of the
+    // delete() — a pool no module took (parseModule never ran), or the tree of the
     // module parsed when no caller took it, goes with the parser.
-    public void free() {
+    delete() {
         if this.pool != null {
             delete this.pool
         }
@@ -1948,8 +1948,8 @@ public class Parser {
         c.setLabel(label)
     }
 
-    // parseDelete — `delete x`: free the object x refers to (calling its `free()`
-    // first when the class declares one) and set x to null. The target must sit on
+    // parseDelete — `delete x`: free the object x refers to (running its
+    // destructors first) and set x to null. The target must sit on
     // the keyword's line, like a `return` value; what it may be (a variable or a
     // field holding a class reference) is checked by the resolver.
     public void parseDelete(const ASTBlockStmt block) {

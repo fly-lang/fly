@@ -263,8 +263,8 @@ public class Target {
         return str.isEmpty(this.lib)
     }
 
-    // free — the objects this one owns go with it.
-    public void free() {
+    // delete() — the objects this one owns go with it.
+    delete() {
         delete this.srcDirs
         delete this.files
         delete this.libDirs
@@ -284,8 +284,8 @@ public class DepEntry {
         this.dep = d
     }
 
-    // free — the dependency is the entry's own (fly-lang/fly#238).
-    public void free() {
+    // delete() — the dependency is the entry's own (fly-lang/fly#238).
+    delete() {
         if this.dep != null {
             delete this.dep
         }
@@ -323,8 +323,8 @@ public class ProfileEntry {
         this.prof = p
     }
 
-    // free — the profile is the entry's own (fly-lang/fly#238).
-    public void free() {
+    // delete() — the profile is the entry's own (fly-lang/fly#238).
+    delete() {
         if this.prof != null {
             delete this.prof
         }
@@ -576,9 +576,9 @@ public class Manifest {
         return found
     }
 
-    // free — the targets, the dependencies, the registries and the profiles are
+    // delete() — the targets, the dependencies, the registries and the profiles are
     // the manifest's own (fly-lang/fly#238).
-    public void free() {
+    delete() {
         int i = 0
         while i < this.targets.size() {
             Target t = this.targets.get(i)

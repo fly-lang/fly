@@ -601,7 +601,7 @@ public class CodeGenExpr : SemaVisitor {
     }
 
     // emitFailCleanup — emitCleanup(n) on the way out of a failure. What a scope
-    // releases (strings and arrays) runs no free(), so nothing here can fail.
+    // releases (strings and arrays) runs no destructor, so nothing here can fail.
     public void emitFailCleanup(const pointer n) {
         if this.needsCleanup(n) == false {
             return
@@ -1216,8 +1216,8 @@ public class CodeGenExpr : SemaVisitor {
         this.position(mergeBB)
     }
 
-    // free — the objects this one owns go with it.
-    public void free() {
+    // delete() — the objects this one owns go with it.
+    delete() {
         delete this.frames
     }
 }

@@ -1286,7 +1286,7 @@ public class CodeGenClass {
         // points (the itable directory, slot 0):
         //   vt[-1]  the release entry `@__fly_destroy.<Class>` (CodeGenModule.destroyFn):
         //           `delete` calls it, so destruction runs for the DYNAMIC class —
-        //           the free() of the real object, also through a base or an
+        //           the destructors of the real object, also through a base or an
         //           interface reference (fly-lang/fly#202);
         //   vt[-2]  the type info `{ ptr name, i64 size }` (fly-lang/fly#235 reports
         //           undeleted objects by class with it);
@@ -1942,7 +1942,7 @@ public class CodeGenClass {
     // emitFailedNew — the body of `new.fail`, where every failure check of a
     // `new` jumps (genNew): the memory of the half-built `obj` goes back to the
     // object heap (a struct on the stack has none to give back), then the failure
-    // goes on where the check would have sent it. The class's free() does NOT
+    // goes on where the check would have sent it. The class's destructor does NOT
     // run: the object was never built. The values its fields own go with it (its
     // strings, arrays, struct members: fly-lang/fly#324); an object a field refers
     // to does not: a constructor that fails after it set one deletes it itself
@@ -2499,20 +2499,6 @@ public class CodeGenClass {
         cgm.emitNullTrap(str.concat(str.concat("use of a deleted '", displayName(cls)), "'"))
         cgm.helperLeave(callerBB, savedLoc)
         return fn2
-    }
-
-    // findFreeMethod — the class's `free()` with no parameters (its own or
-    // inherited), which `delete` calls before releasing the object; null if the
-    // class has none.
-    public static SemaClassMethod findFreeMethod(const SemaClassType cls) {
-        SemaClassMethod m = cls.LookupMethod("free")
-        if m == null {
-            return null
-        }
-        if m.getParams().size() != 0 {
-            return null
-        }
-        return m
     }
 
     // callNoArgMethod — `obj.m()` for a method with no parameters and no result,

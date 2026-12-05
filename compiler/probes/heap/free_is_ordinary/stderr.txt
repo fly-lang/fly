@@ -1,0 +1,2 @@
+warning: 1 object not deleted (8 B)
+  Child x1, 8 B

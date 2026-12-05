@@ -51,7 +51,7 @@ public class Frontend {
     bool walkFailed       // a directory or an entry of a walk could not be read (reportUnreadable)
     List<Pool> pools      // the pools of the files this compile parsed and no cache keeps
     TextDiagnosticPrinter printer    // the Sema diagnostics on stderr
-    TargetInfo target                // the target of this compile (targetInfoCreate), deleted by free()
+    TargetInfo target                // the target of this compile (targetInfoCreate), deleted by the destructor
     ChainedDiagnosticConsumer chain  // --log-file: the printer and the log, both told every diagnostic
 
     public Frontend(const CompilerInstance ci) {
@@ -170,7 +170,7 @@ public class Frontend {
         return rc
     }
 
-    public void free() {
+    delete() {
         // what a caller of the steps (a language server) left: no cache took it
         this.releasePools()
         if this.target != null {

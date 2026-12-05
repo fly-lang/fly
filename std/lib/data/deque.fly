@@ -161,7 +161,9 @@ public class Deque<T> {
         return this.len
     }
 
-    public void free() {
+    // clear — release every element and the storage: the container is empty, as a
+    // new one, and may be filled again.
+    public void clear() {
         T probe
         pointer i = 0
         while i < this.len {
@@ -173,13 +175,17 @@ public class Deque<T> {
         if this.items != 0 {
             fly.runtime.mem_free(this.items, this.cap * this.stride)
         }
-        // Back to the empty state: the freed buffers must not stay reachable. A
-        // second free() released them again, and an add() after free() wrote
-        // into freed memory; now both work (every add re-allocates lazily).
+        // Back to the empty state: the freed buffers must not stay reachable, and
+        // an add() after clear() allocates again (lazily, as in a new container).
         this.items = 0
         this.head = 0
         this.tail = 0
         this.len = 0
         this.cap = 0
+    }
+
+    // delete() — the elements and the storage go with the container.
+    delete() {
+        this.clear()
     }
 }

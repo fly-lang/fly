@@ -88,7 +88,7 @@ public class LspCallInfo {
         this.node = null
     }
 
-    public void free() {
+    delete() {
         int i = (int)this.args.size() - 1
         while i >= 0 {
             LspUse u = this.args.get(i)
@@ -166,8 +166,8 @@ public class LspNavVisitor : ASTVisitor {
         this.calls = new List<LspCallInfo>()
     }
 
-    // free — the uses and the calls still in the lists (fly-lang/fly#238).
-    public void free() {
+    // delete() — the uses and the calls still in the lists (fly-lang/fly#238).
+    delete() {
         int i = (int)this.uses.size() - 1
         while i >= 0 {
             LspUse u = this.uses.get(i)

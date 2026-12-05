@@ -1,10 +1,10 @@
 // A sized array whose element fails to build stops the declaration and leaves
 // nothing behind (fly-lang/fly#257): the failing element is released as a
-// failed `new` is (its memory, not free()), the elements built
-// before it are deleted last first (their free() runs), then the buffer goes.
+// failed `new` is (its memory, not the destructor), the elements built
+// before it are deleted last first (their destructors runs), then the buffer goes.
 // That holds for a failing constructor and a failing field initializer, for
 // a failure that leaves by a handle and by a return, and for struct elements
-// (fly-lang/fly#255: they run the struct's initializers). free() prints, so the output shows what ran and in
+// (fly-lang/fly#255: they run the struct's initializers). The destructor prints, so the output shows what ran and in
 // which order; nothing is left for the end-of-main report.
 import fly.os.io
 import fly.str
@@ -31,13 +31,13 @@ public class Part {
         this.name = name
     }
 
-    public void free() {
+    delete() {
         io.printLn(this.name)
     }
 }
 
 // Flaky — the constructor of the element `Count.failAt` fails, before it sets
-// its part (nothing would release it: fly-lang/fly#321); free() deletes it
+// its part (nothing would release it: fly-lang/fly#321); the destructor deletes it
 public class Flaky {
 
     public int idx
@@ -48,7 +48,7 @@ public class Flaky {
         this.part = new Part(str.concat("part ", str.convert(this.idx)))
     }
 
-    public void free() {
+    delete() {
         io.printLn(str.concat("flaky free ", str.convert(this.idx)))
         delete this.part
     }
@@ -62,7 +62,7 @@ public class Unready {
     public Unready() {
     }
 
-    public void free() {
+    delete() {
         io.printLn(str.concat("unready free ", str.convert(this.idx)))
     }
 }

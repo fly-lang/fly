@@ -35,8 +35,8 @@ public class ASTClass : ASTNode {
         this.typeParams = new List<ASTType>()
     }
 
-    // free — the lists the parser handed over are this node's (fly-lang/fly#238)
-    public void free() {
+    // delete() — the lists the parser handed over are this node's (fly-lang/fly#238)
+    delete() {
         if this.modifiers != null {
             delete this.modifiers
         }

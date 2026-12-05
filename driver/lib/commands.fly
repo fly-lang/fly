@@ -74,7 +74,7 @@ class ManifestHolder {
         return this.m
     }
 
-    public void free() {
+    delete() {
         if this.m != null {
             delete this.m
         }
@@ -471,7 +471,7 @@ public class RealFetcher : ManifestFetcher {
     List<FetchResult> resList
     List<string> resSources          // "path+<dir>" | "registry+<url>" | "git+<url>", as Lock.fly holds it
     List<string> errors
-    List<Manifest> fetched           // the manifests fetch handed out, deleted by free()
+    List<Manifest> fetched           // the manifests fetch handed out, deleted by the destructor
 
     public RealFetcher(const Manifest r) {
         this.root = r
@@ -485,8 +485,8 @@ public class RealFetcher : ManifestFetcher {
         this.errors = new List<string>()
     }
 
-    // free — the manifests of the fetched packages (fly-lang/fly#238).
-    public void free() {
+    // delete() — the manifests of the fetched packages (fly-lang/fly#238).
+    delete() {
         int i = 0
         while i < this.fetched.size() {
             Manifest m = this.fetched.get(i)

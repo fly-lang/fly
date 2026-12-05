@@ -70,9 +70,9 @@ public class FlyManifestReader {
         this.pool = null
     }
 
-    // free — the issues and the tree of the last manifest go with the reader
+    // delete() — the issues and the tree of the last manifest go with the reader
     // (fly-lang/fly#238).
-    public void free() {
+    delete() {
         this.dropLast()
         delete this.issues
         delete this.depRegistries

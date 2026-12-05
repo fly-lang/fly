@@ -28,7 +28,7 @@ class TestChain {
         this.tc = new ToolChain(null, this.t, this.o)
     }
 
-    public void free() {
+    delete() {
         delete this.tc
         delete this.o
         delete this.t

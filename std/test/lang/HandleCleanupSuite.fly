@@ -30,14 +30,14 @@ class Res {
         this.tag = tag
     }
 
-    public void free() {
+    delete() {
         Freed.count = Freed.count + 1
         Freed.order = str.concat(Freed.order, this.tag)
     }
 }
 
 // Leaner holds a plain reference to an earlier local's object and reads it in
-// its free(): that object must still be alive when the Leaner goes.
+// its destructor: that object must still be alive when the Leaner goes.
 class Leaner {
 
     Res res
@@ -46,7 +46,7 @@ class Leaner {
         this.res = r
     }
 
-    public void free() {
+    delete() {
         Freed.order = str.concat(Freed.order, str.concat("u", this.res.tag))
     }
 }
@@ -57,7 +57,7 @@ class BadRes {
         fail 41, "bad"
     }
 
-    public void free() {
+    delete() {
         Freed.count = Freed.count + 100
     }
 }

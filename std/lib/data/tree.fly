@@ -104,7 +104,9 @@ public class Tree<K, V> {
         return this.count
     }
 
-    public void free() {
+    // clear — release every element and the storage: the container is empty, as a
+    // new one, and may be filled again.
+    public void clear() {
         pointer valOff = this.kstride
         pointer leftOff = this.kstride + this.vstride
         pointer rightOff = leftOff + 8
@@ -140,11 +142,15 @@ public class Tree<K, V> {
             }
             fly.runtime.mem_free(stk, stkCap * 8)
         }
-        // Back to the empty state: the freed buffers must not stay reachable. A
-        // second free() released them again, and an add() after free() wrote
-        // into freed memory; now both work (every add re-allocates lazily).
+        // Back to the empty state: the freed buffers must not stay reachable, and
+        // an add() after clear() allocates again (lazily, as in a new container).
         this.root = 0
         this.count = 0
+    }
+
+    // delete() — the elements and the storage go with the container.
+    delete() {
+        this.clear()
     }
 
     // ── AVL internals (after the public methods: the v0.15.2 seed gives every

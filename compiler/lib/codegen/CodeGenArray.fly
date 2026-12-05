@@ -620,7 +620,7 @@ public class CodeGenArray {
 
     // emitDestroyBuilt — release the elements `start` down to 0 of a buffer whose
     // declaration failed, the last built first, as `delete` releases them: a
-    // class element's free() runs (the slot of the element that failed is still
+    // class element's destructors run (the slot of the element that failed is still
     // null — it released itself as a failed `new` does), a row releases its own
     // elements and then its buffer (emitDestroyRow). Elements of any other type,
     // structs included, hold nothing to release, and no loop is emitted for them.

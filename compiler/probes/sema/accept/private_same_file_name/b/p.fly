@@ -13,7 +13,7 @@ private class P {
         return this.v + (int)this.w
     }
 
-    public void free() {
+    delete() {
         Seen.b = Seen.b + 1
     }
 }

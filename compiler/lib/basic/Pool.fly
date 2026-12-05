@@ -115,8 +115,8 @@ public class Pool {
         this.active = false
     }
 
-    // free — delete every member, the last built first.
-    public void free() {
+    // delete() — delete every member, the last built first.
+    delete() {
         this.deactivate()
         int i = (int)this.items.size() - 1
         while i >= 0 {

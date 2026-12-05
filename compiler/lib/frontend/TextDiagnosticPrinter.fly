@@ -50,8 +50,8 @@ public class TextDiagnosticPrinter : DiagnosticConsumer {
         return this.warnings
     }
 
-    // free — the objects this one owns go with it.
-    public void free() {
+    // delete() — the objects this one owns go with it.
+    delete() {
         delete this.td
     }
 }

@@ -167,7 +167,7 @@ public class Resolver : ASTVisitor {
         }
     }
 
-    public void free() {
+    delete() {
         int i = (int)this.scratch.size() - 1
         while i >= 0 {
             List<string> l = this.scratch.get(i)

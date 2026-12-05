@@ -121,8 +121,8 @@ public class LspSignature {
         this.active = 0
     }
 
-    // free — the objects this one owns go with it.
-    public void free() {
+    // delete() — the objects this one owns go with it.
+    delete() {
         delete this.params
     }
 }
@@ -153,8 +153,8 @@ public class LspDiagnosticConsumer : DiagnosticConsumer {
         return this.diags
     }
 
-    // free — the objects this one owns go with it.
-    public void free() {
+    // delete() — the objects this one owns go with it.
+    delete() {
         delete this.diags
     }
 }
@@ -188,9 +188,9 @@ public class LspRun {
         this.ci = new CompilerInstance(this.diags, this.fo, this.cgo, this.topts)
     }
 
-    // free — the Sema context first (its nodes refer to the trees), then the
+    // delete() — the Sema context first (its nodes refer to the trees), then the
     // open file's tree, then what they were built with.
-    public void free() {
+    delete() {
         if this.ctx != null {
             delete this.ctx
         }
@@ -517,8 +517,8 @@ public class LspAnalyzer {
         this.modCache = new ASTModuleCache()
     }
 
-    // free — the last analysis before the cache: it refers to the cached trees.
-    public void free() {
+    // delete() — the last analysis before the cache: it refers to the cached trees.
+    delete() {
         this.dropNav()
         this.dropSmCache()
         delete this.smFiles

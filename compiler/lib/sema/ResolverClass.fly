@@ -111,7 +111,49 @@ public class ResolverClass {
 
         ResolverClass.checkAbstractMethods(r, cls)
         ResolverClass.checkNofailOverrides(r, cls)
+        ResolverClass.checkFreeNotDestructor(r, cls)
         r.setCurrentClass(null)
+    }
+
+    // checkFreeNotDestructor — a class that declares `free()` with no parameters
+    // and has no destructor in its hierarchy: up to 0.16 `delete` ran that free(),
+    // now it is an ordinary method that nothing calls by itself (fly-lang/fly#325).
+    // Warned, so code written for the old release hook does not leak silently.
+    public static void checkFreeNotDestructor(const Resolver r, const SemaClassType cls) {
+        if cls.getClassKind() != SemaClassKind.CLASS || cls.isFromHeader() {
+            return
+        }
+        if ResolverClass.hierarchyHasDestructor(cls) {
+            return
+        }
+        List<SemaType> none = new List<SemaType>()
+        SemaClassMethod m = ResolverClass.ownMethod(cls, "free", none)
+        delete none
+        if m == null || m.isStatic() {
+            return
+        }
+        ASTFunction fa = m.getAST()
+        if fa != null {
+            r.diagStr(fa.getNameLoc(), DiagID.warn_sema_free_not_destructor, cls.getName())
+        }
+    }
+
+    // hierarchyHasDestructor — does `cls` or one of its base classes declare a
+    // destructor?
+    public static bool hierarchyHasDestructor(const SemaClassType cls) {
+        if cls.getDestructor() != null {
+            return true
+        }
+        List<SemaClassType> bases = cls.getBaseClasses()
+        int i = 0
+        while i < bases.size() {
+            SemaClassType b = bases.get(i)
+            if b.getClassKind() == SemaClassKind.CLASS && ResolverClass.hierarchyHasDestructor(b) {
+                return true
+            }
+            i = i + 1
+        }
+        return false
     }
 
     // templateHasNoBodies — does this generic class declare methods and define none
@@ -386,7 +428,7 @@ public class ResolverClass {
     }
 
     // noteFieldSpec — a field whose type is a CLASS specialization: the owner's
-    // code (its free(), the teardown's mark of its fields) may call into it, so the field's
+    // code (its destructor, the teardown's mark of its fields) may call into it, so the field's
     // specialization is used whenever the owner is — now, or at the owner's own
     // first use when the owner is an unused specialization itself.
     public static void noteFieldSpec(const SemaClassType cls, const SemaType t) {

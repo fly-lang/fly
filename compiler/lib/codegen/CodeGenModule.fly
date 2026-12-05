@@ -759,7 +759,7 @@ public class CodeGenModule {
     // zeroErrSlot — consume a failure: free the message the slot owns (a heap copy
     // every fail makes), delete the object of a `fail ..., obj` (the error owns
     // it), the same for every failure attached to it (fly-lang/fly#260), and leave
-    // the slot { 0, null, null }. A free() that fails while those objects go is a
+    // the slot { 0, null, null }. A destructor that fails while those objects go is a
     // NEW failure, left in the slot (`handle` lets it go on after the block).
     public void zeroErrSlot(const pointer errSlot) {
         this.consumeErr(errSlot, 0)
@@ -857,7 +857,7 @@ public class CodeGenModule {
     // (err_rekey: the failures the releases below may raise start a list of their
     // own), empty the slot, then for each attached one report it, free its message
     // and delete its object; last the failure's own message and object. Objects
-    // are deleted with the slot as their error (errorObjDropFn): a free() that
+    // are deleted with the slot as their error (errorObjDropFn): a destructor that
     // fails there becomes the slot's failure, or is attached to it.
     public pointer errConsumeFn() {
         LLVM llvm = this.cg.getLLVM()
@@ -1652,7 +1652,7 @@ public class CodeGenModule {
         llvm.buildBr(this.builder, tdBB, r1)
 
         // The release of the objects never deleted, here rather than only at exit,
-        // so a free() that fails in it is reported and sets the exit code when
+        // so a destructor that fails in it is reported and sets the exit code when
         // main ended cleanly, or is reported as attached when main failed.
         llvm.positionBuilderAtEnd(this.builder, tdBB)
         List<pointer> tdArgs = new List<pointer>()
@@ -2224,13 +2224,14 @@ public class CodeGenModule {
 
     // destroyFn — `void @__fly_destroy.<ns>.<Class>(ptr err, ptr obj, i32 mode)`, the
     // release entry of the class's vtable (slot -1, see CodeGenClass.buildVTable):
-    // what an object of exactly this class does before its memory goes — the free()
-    // the class resolves (CodeGenStmt.emitDestroy), then the values its fields own
+    // what an object of exactly this class does before its memory goes — its chain
+    // of destructors (CodeGenStmt.emitDestroy), then the values its fields own
     // (CodeGenOwn.releaseFields, fly-lang/fly#324); the objects its fields refer
     // to stay (fly-lang/fly#321). It never frees `obj` itself: the caller does.
-    // `mode` is 0 (normal release); fly-lang/fly#235 adds the end-of-main teardown.
-    // Built with the vtable, so `delete` through a base or interface type reaches
-    // the free() of the dynamic class.
+    // `mode` is 0 (`delete`), 1 (the end-of-main teardown, fly-lang/fly#235: the
+    // same release) or 2 (the teardown's mark pass). Built with the vtable, so
+    // `delete` through a base or interface type reaches the destructors of the
+    // dynamic class.
     public pointer destroyFn(const SemaClassType cls) {
         string qual = this.classHelperQual(cls)
         string name = str.concat("__fly_destroy.", qual)
@@ -2276,7 +2277,7 @@ public class CodeGenModule {
         pointer rv0
         llvm.buildRetVoid(this.builder, rv0)
         llvm.positionBuilderAtEnd(this.builder, relBB)
-        CodeGenStmt.emitDestroy(dcg, cls, objP, modeP)
+        CodeGenStmt.emitDestroy(dcg, cls, objP)
         // then the values the object owns: its strings, its arrays, the members
         // of its structs — never the objects its fields refer to (fly-lang/fly#324)
         CodeGenOwn.releaseFields(dcg, cls, objP)
@@ -2348,7 +2349,7 @@ public class CodeGenModule {
     // takes it out of the live set first, so a release reaching it again skips it.
     // Fly has no function values: this loop is generated, the runtime only walks.
     //
-    // `main` runs it itself, before it returns (emitMainWrapper), so that a free()
+    // `main` runs it itself, before it returns (emitMainWrapper), so that a destructor
     // failing here can set the exit code (fly-lang/fly#260); it is also registered
     // with atexit for a program that ends through exit() (fly.os.env.exit). It
     // runs once: the second time the runtime has nothing left to hand out.
@@ -2372,7 +2373,7 @@ public class CodeGenModule {
         pointer entryBB
         llvm.appendBasicBlockInContext(this.ctx, fn, "entry", entryBB)
         llvm.positionBuilderAtEnd(this.builder, entryBB)
-        // exit(): a free() that fails is reported; the exit code is exit()'s
+        // exit(): a destructor that fails is reported; the exit code is exit()'s
         pointer errSlot = this.freshErrSlot("tderr")
         List<pointer> args = new List<pointer>()
         args.add(errSlot)
@@ -2400,7 +2401,7 @@ public class CodeGenModule {
     }
 
     // teardownRunFn — `@__fly_teardown_run(ptr err)`: the release passes above. Each
-    // release entry runs with `err` as its error: the first free() that fails
+    // release entry runs with `err` as its error: the first destructor that fails
     // becomes its failure, the later ones are attached to it (the release goes on).
     public pointer teardownRunFn() {
         LLVM llvm = this.cg.getLLVM()
@@ -2650,7 +2651,7 @@ public class CodeGenModule {
     // deleted — the error owned it and nothing can reach it any more. Only a live
     // object of the object heap with this compiler's vtable layout (obj_owned): a
     // raw pointer, a shared object or an object already deleted is left alone.
-    // Its free() runs into a slot of its own; a failure there joins `err`
+    // Its destructors run into a slot of its own; a failure there joins `err`
     // (errMerge): a new failure, or one attached to the failure in `err`
     // (fly-lang/fly#260). Named apart from the one-parameter helper of 0.15.
     public pointer errorObjDropFn() {
@@ -3594,8 +3595,8 @@ public class CodeGenModule {
         ok = emitFail == false
     }
 
-    // free — the objects this one owns go with it.
-    public void free() {
+    // delete() — the objects this one owns go with it.
+    delete() {
         delete this.cg
         delete this.types
         delete this.dropNames

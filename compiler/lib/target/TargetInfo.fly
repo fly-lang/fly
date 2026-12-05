@@ -57,7 +57,7 @@ public class TargetInfo {
         this.codeModel = 0
     }
 
-    public void free() {
+    delete() {
         if this.triple != null {
             delete this.triple
         }

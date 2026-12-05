@@ -1,6 +1,6 @@
 // The element of a sized array that fails stops the declaration, and the
 // elements built before it are deleted, the last first (fly-lang/fly#257); when
-// their free() fails too, each failure is attached to the element's, in the order
+// their destructors fails too, each failure is attached to the element's, in the order
 // it happened (fly-lang/fly#260).
 import fly.os.io
 
@@ -20,7 +20,7 @@ public class Elem {
         }
     }
 
-    public void free() {
+    delete() {
         io.printLn(this.i == 0 ? "free 0" : "free 1")
         fail 45 + this.i, "free"
     }
