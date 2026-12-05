@@ -36,6 +36,8 @@ public class Builder {
     List<string> depLibDirs // the libraries of the project's dependencies, one -L each (DepBuilder)
     string depStamp         // a hash of what those directories hold, for the fingerprints
     BuildProfile fallback   // the built-in profile activeProfile hands out, when the manifest has none
+    string wsRoot           // the workspace the package belongs to (absolute), "" when none
+    Target suiteTarget      // the target whose settings the suites of `fly test` are compiled with
 
     public Builder(const Manifest m, const string prof, const bool testMode) {
         this.fallback = null
@@ -49,6 +51,8 @@ public class Builder {
         this.keepObjects = false
         this.depLibDirs = new List<string>()
         this.depStamp = ""
+        this.wsRoot = ""
+        this.suiteTarget = null
     }
 
     // setDeps — the directories of the dependencies' libraries (headers and
@@ -121,6 +125,12 @@ public class Builder {
         this.outRoot = d
     }
 
+    // setWorkspace — the directory of the workspace the package belongs to
+    // (workspace.fly): its builds write into the workspace's output directory.
+    public void setWorkspace(const string dir) {
+        this.wsRoot = dir
+    }
+
     public void setKeepObjects(const bool k) {
         this.keepObjects = k
     }
@@ -158,18 +168,32 @@ public class Builder {
     // `.fly/` (fly-lang/fly#285): one directory to ignore, which the source walk
     // skips like every dot directory. Lock.fly alone stays next to Manifest.fly.
     // Absolute so the `cd out_dir` in invokeFly does not break relative paths.
+    //
+    // The suites of `fly test` go to .fly/test, or <out-dir>/test/<package name>
+    // under --out-dir; the libraries they link are in buildOut.
     public string outDir() {
+        if this.isTest == false {
+            return this.buildOut()
+        }
+        if str.isEmpty(this.outRoot) == false {
+            return path.join(path.join(path.absolute(this.outRoot), "test"), this.manifest.getName())
+        }
+        return path.absolute(path.join(".fly", "test"))
+    }
+
+    // buildOut — ABSOLUTE: the output directory of the package's builds, which
+    // `@out` names: --out-dir, else .fly/<profile>[/<triple>] of the package, or
+    // of its workspace (fly-lang/fly#297).
+    public string buildOut() {
         if str.isEmpty(this.outRoot) == false {
             return path.absolute(this.outRoot)
         }
-        string rel = ".fly"
-        if this.isTest {
-            rel = path.join(rel, "test")
-        } else {
-            rel = path.join(rel, this.profile)
-            if str.isEmpty(this.targetTriple) == false {
-                rel = path.join(rel, this.targetTriple)
-            }
+        string rel = path.join(".fly", this.profile)
+        if str.isEmpty(this.targetTriple) == false {
+            rel = path.join(rel, this.targetTriple)
+        }
+        if str.isEmpty(this.wsRoot) == false {
+            return path.absolute(path.join(this.wsRoot, rel))
         }
         return path.absolute(rel)
     }
@@ -252,16 +276,52 @@ public class Builder {
     // directory>` with no entry: every suite file below that directory was an
     // entry, so a suite's executable also held, and ran, its neighbours and the
     // suites of the directories below (fly-lang/fly#286). Both paths absolute.
+    //
+    // The suite is compiled like the package's program (fly-lang/fly#297): with
+    // the link libraries, -L directories, flags and rpaths of suiteTarget.
     public bool invokeSuite(const string suiteFile, const string output) {
-        // a target with nothing but its entry: runFly turns it into --entry
+        // a target with its entry and the settings of the package's program:
+        // runFly turns them into --entry, --link-lib, -L, flags and --rpath
         Target t = new Target("", "", "", "")
         t.setEntry(suiteFile)
+        if this.suiteTarget != null {
+            copyAll(this.suiteTarget.getLinkLibs(), t.getLinkLibs())
+            copyAll(this.suiteTarget.getLibDirs(), t.getLibDirs())
+            copyAll(this.suiteTarget.getFlags(), t.getFlags())
+            copyAll(this.suiteTarget.getRpaths(), t.getRpaths())
+        }
         List<string> roots = new List<string>()
         roots.add(path.absolute("."))
         bool result = this.runFly(t, roots, output, "", "--test", suiteFile)
         delete roots
         delete t
         return result
+    }
+
+    // chooseSuiteTarget — the target whose settings the suites are compiled with:
+    // the one `key` names, else the first executable target built on this system
+    // (none: the suites get no settings of a target). False, with the error
+    // printed, when `key` names no target of the manifest.
+    public bool chooseSuiteTarget(const string key) {
+        this.suiteTarget = null
+        int i = 0
+        while i < this.manifest.targetCount() {
+            Target t = this.manifest.targetAt(i)
+            if str.isEmpty(key) == false {
+                if str.equals(t.getKey(), key) {
+                    this.suiteTarget = t
+                    return true
+                }
+            } elsif this.suiteTarget == null && t.isBin() && this.copyOnly(t) == false && this.skipsHost(t) == false {
+                this.suiteTarget = t
+            }
+            i = i + 1
+        }
+        if str.isEmpty(key) {
+            return true
+        }
+        io.printErrLn(str.concat("error: no target '", str.concat(key, "' in Manifest.fly")))
+        return false
     }
 
     // suiteFp — the fingerprint of a suite of `fly test` (key = suiteKey): the
@@ -512,7 +572,7 @@ public class Builder {
     // fly build runs in), `@fly` the installation of the fly that compiles (the
     // directory above its bin/, whose lib/ it reads headers from).
     public string expandOut(const string s) {
-        string r = str.replace(s, "@out", this.outDir())
+        string r = str.replace(s, "@out", this.buildOut())
         if str.contains(r, "@root") {
             r = str.replace(r, "@root", env.cwdGet())
         }
@@ -1350,5 +1410,14 @@ public class Builder {
         // Direct spawn, not `sh -c`: the shell form is dead on Windows, and there
         // is nothing here a shell was needed for.
         return proc.run(bin)
+    }
+}
+
+// copyAll — append every string of `from` to `to`.
+void copyAll(const List<string> from, const List<string> to) {
+    int i = 0
+    while i < from.size() {
+        to.add(from.get(i))
+        i = i + 1
     }
 }

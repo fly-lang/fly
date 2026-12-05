@@ -34,10 +34,11 @@ import fly.registry
 // 8xx publish/extract, 9xx download/metadata/search.
 // ─────────────────────────────────────────────────────────────────────────────
 
-// gzipFixture — the checked-in package tarball (mypkg/Manifest.fly + a source).
+// gzipFixture — the checked-in package tarball (mypkg/Manifest.fly + a source),
+// below the package: `fly test` runs the suite from tools/registry.
 // Read as BYTES: it is gzip, and a text-mode read on Windows corrupts it.
 string gzipFixture() {
-    return fs.readBytes("std/test/fixtures/regpkg.tar.gz")
+    return fs.readBytes("test/fixtures/regpkg.tar.gz")
 }
 
 // quoted / arr1 / arr2 / arr3 — expected JSON built from RAW BYTES, not from

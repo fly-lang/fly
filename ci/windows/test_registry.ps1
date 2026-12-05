@@ -27,7 +27,7 @@ $EXE = ".fly/bootstrap/stage$STAGE/bin/fly-registry.exe"
 if (-not (Test-Path $EXE)) { Write-Host "error: '$EXE' not found - run ci/windows/stage2.ps1 first."; exit 1 }
 $EXE = (Resolve-Path $EXE).Path
 
-$FIX = 'std/test/fixtures/regpkg.tar.gz'
+$FIX = 'tools/registry/test/fixtures/regpkg.tar.gz'
 if (-not (Test-Path $FIX)) { Write-Host "error: fixture '$FIX' not found."; exit 1 }
 $tarball = [System.IO.File]::ReadAllBytes((Resolve-Path $FIX).Path)
 

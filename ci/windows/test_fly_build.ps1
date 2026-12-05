@@ -20,7 +20,8 @@
 #      and an argument too many are errors, in every subcommand too, and
 #      --target-cpu / --mcmodel reach LLVM.
 #   8. fly init, the target paths of fly build, --entry, fly test and fly fmt
-#      do what they say (fly-lang/fly#347).
+#      do what they say (fly-lang/fly#347), and a workspace (Workspace.fly)
+#      builds, tests and cleans its packages with its own (fly-lang/fly#297).
 # Run from stage2.ps1 (STAGE=2 by default). Exit 0 = all checks passed.
 # -----------------------------------------------------------------------------
 $ErrorActionPreference = 'Stop'
@@ -37,15 +38,15 @@ New-Item -ItemType Directory -Force $OUT | Out-Null
 $m = Select-String -Path 'Manifest.fly' -Pattern '^\s*string\s+version\s*=\s*"([0-9]+\.[0-9]+\.[0-9]+)"' | Select-Object -First 1
 if (-not $m) { Write-Host '  FAIL  Manifest.fly has no `string version = "x.y.z"` line'; exit 1 }
 $version = $m.Matches[0].Groups[1].Value
-# The tools are packages of their own (fly-lang/fly#296) and ship in the release
-# of Fly: their manifests carry its version, and must say the same.
+# The tools are packages of the root's workspace (Workspace.fly) and ship in the
+# release of Fly: their manifests write no version, and take the root's
+# (fly-lang/fly#297).
 foreach ($tm in 'tools/lsp/Manifest.fly', 'tools/registry/Manifest.fly') {
-    $tv = Select-String -Path $tm -Pattern '^\s*string\s+version\s*=\s*"([0-9]+\.[0-9]+\.[0-9]+)"' | Select-Object -First 1
-    if (-not $tv -or $tv.Matches[0].Groups[1].Value -ne $version) {
-        Write-Host "  FAIL  $tm does not declare the version of Manifest.fly ($version)"; exit 1
+    if (Select-String -Path $tm -Pattern '^\s*string\s+(version|flyVersion)\s*=' -Quiet) {
+        Write-Host "  FAIL  $tm writes a version: a package of the workspace takes the root's"; exit 1
     }
 }
-Write-Host "  ok    the tools' manifests declare the version of Manifest.fly ($version)"
+Write-Host "  ok    the tools' manifests write no version: they take the one of Manifest.fly ($version)"
 
 # -- the layout of the release ----------------------------------------------------
 $R = ".fly/bootstrap/stage$STAGE"
@@ -792,6 +793,121 @@ if ([IO.File]::ReadAllText("$F/.fly/gen/g.fly") -ne $oneLine) { Write-Host '  FA
 $fo = Invoke-In $F fmt --check .
 if ($fo -notmatch 'rc=0') { Write-Host '  FAIL  fly fmt is not stable on its own output:'; Write-Host $fo; exit 1 }
 Write-Host '  ok    fly fmt: errors for what it cannot format, no dot-directories, switch layout, comments in place, stable'
+
+# A workspace (fly-lang/fly#297): Workspace.fly lists the packages built with
+# the root's. One `fly build` at the root builds the root's library, then the
+# package below it from its own directory, into the same output directory: the
+# package links the library through `@out/lib` and takes its version from the
+# root manifest, writing none. `fly build` in the package alone writes there
+# too; `fly test` there compiles its suite with the target's settings, so it
+# links the library; `fly test` at the root runs the root's suites and the
+# package's, each from its own directory. `fly clean` at the root cleans both.
+$W = Join-Path (Resolve-Path $OUT).Path 'workspace'
+Remove-Item $W -Recurse -Force -ErrorAction SilentlyContinue
+foreach ($d in 'greet', 'test', 'apps/hello/src', 'apps/hello/test') {
+    New-Item -ItemType Directory -Force (Join-Path $W $d) | Out-Null
+}
+@'
+import fly.meta.*
+
+class Workspace : fly.meta.Workspace {
+    string[] packages = { "apps/hello" }
+}
+'@ | Set-Content "$W/Workspace.fly" -Encoding UTF8
+@'
+import fly.meta.*
+
+class Manifest : fly.meta.Manifest {
+    string name = "ws"
+    string version = "2.3.4"
+    Target[] targets = { { name = "greet", lib = "static", artifact = "greet", dir = "lib", srcDirs = { "greet" } } }
+}
+'@ | Set-Content "$W/Manifest.fly" -Encoding UTF8
+@'
+namespace demo.greet
+
+public string hello() {
+    return "hello from greet"
+}
+'@ | Set-Content "$W/greet/greet.fly" -Encoding UTF8
+@'
+import fly.assert
+
+suite RootSuite {
+
+    void rootTest() {
+        case "root": {
+            assert.assertTrue(true, 1)
+        }
+    }
+}
+'@ | Set-Content "$W/test/RootSuite.fly" -Encoding UTF8
+@'
+import fly.meta.*
+
+class Manifest : fly.meta.Manifest {
+    string name = "hello"
+    Target[] targets = { { name = "hello", dir = "bin", srcDirs = { "src" }, libDirs = { "@out/lib" } } }
+}
+'@ | Set-Content "$W/apps/hello/Manifest.fly" -Encoding UTF8
+@'
+import fly.os.io
+import fly.str
+import fly.meta.package
+import demo.greet
+
+void main() {
+    io.printLn(str.concat(greet.hello(), str.concat(" ", package.version())))
+}
+'@ | Set-Content "$W/apps/hello/src/main.fly" -Encoding UTF8
+@'
+import fly.assert
+import demo.greet
+
+suite HelloSuite {
+
+    void helloTest() {
+        case "the library of the root": {
+            assert.assertStr(greet.hello(), "hello from greet", 1)
+        }
+    }
+}
+'@ | Set-Content "$W/apps/hello/test/HelloSuite.fly" -Encoding UTF8
+$wo = Invoke-In $W build
+$wr = (& "$W/.fly/debug/bin/hello.exe" 2>&1 | Out-String).Trim()
+if ($wo -notmatch 'rc=0' -or $wo -notmatch '(?m)^package apps/hello\s*$' -or $wr -ne 'hello from greet 2.3.4') {
+    Write-Host "  FAIL  fly build of a workspace (the package printed '$wr'):"; Write-Host $wo; exit 1
+}
+Write-Host "  ok    fly build at a workspace's root builds its packages, which link the root's library and take its version"
+$wo = Invoke-In "$W/apps/hello" build
+if ($wo -notmatch 'rc=0' -or $wo -notmatch 'up-to-date hello' -or (Test-Path "$W/apps/hello/.fly/debug")) {
+    Write-Host '  FAIL  fly build in a package of a workspace:'; Write-Host $wo; exit 1
+}
+$wo = Invoke-In "$W/apps/hello" test
+if ($wo -notmatch 'rc=0' -or $wo -notmatch '(?m)^  PASS  test/HelloSuite\s*$') {
+    Write-Host '  FAIL  fly test in a package of a workspace:'; Write-Host $wo; exit 1
+}
+$wo = Invoke-In $W test
+if ($wo -notmatch 'rc=0' -or $wo -notmatch '(?m)^  PASS  test/RootSuite\s*$' -or
+        $wo -notmatch '(?m)^  PASS  test/HelloSuite\s*$' -or $wo.Contains('apps/hello/test/HelloSuite')) {
+    Write-Host "  FAIL  fly test at a workspace's root:"; Write-Host $wo; exit 1
+}
+$wo = Invoke-In $W clean
+if ($wo -notmatch 'rc=0' -or (Test-Path "$W/.fly") -or (Test-Path "$W/apps/hello/.fly")) {
+    Write-Host "  FAIL  fly clean at a workspace's root:"; Write-Host $wo; exit 1
+}
+Write-Host "  ok    a package of a workspace builds into the workspace's output alone; fly test and fly clean go through it"
+"class Workspace : fly.meta.Workspace {`n    string[] packages = { `"../out`" }`n}" | Set-Content "$W/Workspace.fly" -Encoding UTF8
+$wo = Invoke-In $W build
+if ($wo -match 'rc=0' -or -not $wo.Contains("Workspace.fly:2:27: error: package '../out' is not a directory below the workspace")) {
+    Write-Host '  FAIL  a package above the workspace:'; Write-Host $wo; exit 1
+}
+"class Workspace : fly.meta.Workspace {`n    string[] packages = { `"none`" }`n}" | Set-Content "$W/Workspace.fly" -Encoding UTF8
+$wo = Invoke-In $W build
+if ($wo -match 'rc=0' -or -not $wo.Contains("error: package 'none' of Workspace.fly has no Manifest.fly")) {
+    Write-Host '  FAIL  a package with no manifest:'; Write-Host $wo; exit 1
+}
+Write-Host '  ok    a workspace names directories below it, each with its Manifest.fly'
 
 Write-Host 'test_fly_build: all checks passed'
 exit 0

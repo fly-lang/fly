@@ -6,17 +6,12 @@ import fly.meta.*
 // compiles its own sources (lib/) and links the standard library the root
 // Manifest.fly built.
 //
-// Built after the root, into the same output directory, from this directory:
-//
-//     fly build --profile dist --out-dir <root>/.fly/bootstrap/stage2
-//
-// which is what ci/*/build_stage2 runs (`@out` below is that directory). The
-// suite of test/ is run by ci/*/test_tools.
-//
-// `version` is the version of Fly, the release this tool ships in: the root
-// Manifest.fly holds it, and ci/*/test_fly_build fails when the two differ.
-// Keep the line's shape (`string version = "x.y.z"`): the guard reads it with a
-// pattern.
+// A package of the root's workspace (Workspace.fly, fly-lang/fly#297): `fly
+// build` at the root builds it after the root, into the same output directory,
+// which `@out` below names; built here alone it writes there too. Its suite
+// (test/) runs with `fly test` here, compiled with this target's settings, once
+// the root is built (ci/*/test_tools). It writes no `version` or `flyVersion`:
+// those of the root manifest are its own, the release it ships in.
 //
 // No `namespace`: a manifest with none is never taken for a source of the tree
 // (the root manifest declares one, and a second file of it would be read with it).
@@ -24,10 +19,8 @@ import fly.meta.*
 
 class Manifest : fly.meta.Manifest {
     string name = "fly-registry"
-    string version = "0.16.0"
     string description = "The Fly package registry server"
     string license = "Apache-2.0"
-    string flyVersion = "0.16.0"
     string homepage = "https://flylang.org"
     string repository = "https://github.com/fly-lang/fly"
 

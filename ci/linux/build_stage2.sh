@@ -6,11 +6,12 @@
 #
 # on the root Manifest.fly: runtime, TLS archives, std, compiler, plus the LLVM
 # pieces stage 0 fetched, laid out as the release (bin/ and lib/), and the
-# compiler's front end as a library (lib/compiler, which a release leaves out).
-# Then the same command in each tool's directory - tools/lsp and
-# tools/registry, packages of their own with their Manifest.fly
-# (fly-lang/fly#296) - with the same output directory: fly-lsp and fly-registry
-# link the libraries just built and land in the same bin/.
+# compiler's front end as a library (lib/compiler, which a release leaves out),
+# then the packages of the workspace (Workspace.fly, fly-lang/fly#297) -
+# tools/lsp and tools/registry, packages of their own with their Manifest.fly
+# (fly-lang/fly#296) - from their directories, into the same output directory:
+# fly-lsp and fly-registry link the libraries just built and land in the same
+# bin/. One command builds it all.
 # `dist-debug` when FLY_DEBUG_SYMBOLS=1. The executables' objects
 # (--keep-objects) are moved to .fly/bootstrap/stage2/obj, outside what the release
 # packages: stage3.sh compares obj/fly.o with its own.
@@ -31,13 +32,6 @@ echo "stage2: fly build --profile $PROFILE --out-dir .fly/bootstrap/stage2 (the 
 start=$SECONDS
 "$FLY1" build --profile "$PROFILE" --out-dir .fly/bootstrap/stage2 --keep-objects \
     || { echo "error: stage2 fly build failed" >&2; exit 1; }
-# The tools, each from its own directory and manifest, into the same .fly/bootstrap/stage2.
-ROOT="$(pwd)"
-for tool in tools/lsp tools/registry; do
-    echo "stage2: fly build --profile $PROFILE --out-dir .fly/bootstrap/stage2 in $tool (the stage-1 fly) ..."
-    ( cd "$tool" && "$ROOT/$FLY1" build --profile "$PROFILE" --out-dir "$ROOT/.fly/bootstrap/stage2" --keep-objects ) \
-        || { echo "error: stage2 fly build failed in $tool" >&2; exit 1; }
-done
 echo "stage2: built in $((SECONDS - start))s"
 
 # The stage is only meaningful if it produced ITS OWN compiler.

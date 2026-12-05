@@ -35,11 +35,12 @@ class Manifest : fly.meta.Manifest {
     // executable).
     //
     // The tools are packages of their own (fly-lang/fly#296): tools/lsp and
-    // tools/registry, each with its Manifest.fly, built after this one with
-    // `fly build --out-dir <the same directory>` run in the tool's directory
-    // (ci/*/build_stage2). They link what this manifest built - the standard
-    // library and, for fly-lsp, the `compiler` library of lib/compiler - and
-    // land in the same bin/.
+    // tools/registry, each with its Manifest.fly, are the packages of the
+    // workspace next to this manifest (Workspace.fly, fly-lang/fly#297), which
+    // the same `fly build` builds after this one, into the same output
+    // directory. They link what this manifest built - the standard library and,
+    // for fly-lsp, the `compiler` library of lib/compiler - land in the same
+    // bin/, and take their version from this manifest.
     //
     // Stage 2 (ci/*/stage2) is `fly build --profile dist --out-dir .fly/bootstrap/stage2`
     // run by the stage-1 fly (`dist-debug` when CI embeds DWARF), and stage 3 the

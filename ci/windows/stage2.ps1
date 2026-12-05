@@ -3,8 +3,9 @@
 # the fly built by stage1 (.fly\bootstrap\stage1\bin\fly.exe) produces the SHIPPED
 # artifacts into .fly\bootstrap\stage2 - what CI uploads and the release packages.
 #
-# From 0.16 the stage is `fly build`: on the root Manifest.fly, then on the
-# manifest of each tool (tools/lsp, tools/registry: packages of their own):
+# From 0.16 the stage is `fly build`: on the root Manifest.fly, then (0.17,
+# fly-lang/fly#297) on the packages of its workspace, Workspace.fly: tools/lsp
+# and tools/registry:
 #
 #   .fly\bootstrap\stage1\bin\fly.exe build --profile dist[-debug] --out-dir .fly\bootstrap\stage2 --keep-objects
 #

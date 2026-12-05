@@ -37,12 +37,28 @@ public string manifestPath() {
 // else the reader code (210 parse error / 211 no fly.meta.Manifest class / 212
 // the manifest does not respect the schema: each issue is printed here, as
 // `Manifest.fly:<line>:<col>: error: <what>`).
+//
+// A package of a workspace that writes no `version` or `flyVersion` takes them
+// from the workspace's manifest (workspace.fly, fly-lang/fly#297); when that
+// manifest does not read, errOut is 1.
 public Manifest loadManifest(int errOut) {
     string path = manifestPath()
     if str.isEmpty(path) {
         errOut = 2
         return new Manifest()
     }
+    int e = 0
+    Manifest m = readManifestFile(path, e)
+    if e == 0 && inheritFromWorkspace(m) == false {
+        e = 1
+    }
+    errOut = e
+    return m
+}
+
+// readManifestFile — read the manifest `path` as it is written; the issues are
+// printed, errOut as for loadManifest.
+public Manifest readManifestFile(const string path, int errOut) {
     string src = fs.readStr(path)
     int e = 0
     FlyManifestReader r = new FlyManifestReader()
@@ -83,6 +99,9 @@ class ManifestHolder {
 
 // manifestError — the line a command ends on when loadManifest failed with `e`.
 public void manifestError(const int e) {
+    if e == 1 {
+        return      // the workspace's manifest: already said
+    }
     if e == 212 {
         io.printErrLn("error: Manifest.fly is not valid")
         return
@@ -206,7 +225,40 @@ public bool initManifestOk(const string man, const string name, const string ver
 // `force` bypasses the incremental fingerprint cache (see Builder); `outDir`
 // (--out-dir) replaces .fly/<profile> as the output directory; `keepObjects`
 // (--keep-objects) keeps every executable's object next to it.
+//
+// In a workspace (Workspace.fly next to the manifest, fly-lang/fly#297) the
+// directory's package is built, then each package of the workspace from its own
+// directory, in the order written, with the same options; `--target` names a
+// target of the directory's package alone.
 public int cmdBuild(const string profile, const string targetKey, const bool force, const string outDir,
+        const bool keepObjects) {
+    if str.isEmpty(workspacePath(".")) || str.isEmpty(targetKey) == false {
+        return buildPackage(profile, targetKey, force, outDir, keepObjects)
+    }
+    int e = 0
+    List<string> pkgs = workspacePackages(e)
+    if e != 0 {
+        delete pkgs
+        return e
+    }
+    int rc = 0
+    if str.isEmpty(manifestPath()) == false {
+        rc = buildPackage(profile, targetKey, force, outDir, keepObjects)
+    }
+    string out = absoluteOr(outDir)
+    int i = 0
+    while rc == 0 && i < pkgs.size() {
+        string back = enterPackage(pkgs.get(i))
+        rc = cmdBuild(profile, "", force, out, keepObjects)
+        leavePackage(back)
+        i = i + 1
+    }
+    delete pkgs
+    return rc
+}
+
+// buildPackage — `fly build` of the package in the current directory alone.
+public int buildPackage(const string profile, const string targetKey, const bool force, const string outDir,
         const bool keepObjects) {
     int e = 0
     ManifestHolder mh = new ManifestHolder(loadManifest(e))
@@ -222,6 +274,7 @@ public int cmdBuild(const string profile, const string targetKey, const bool for
     }
     Builder b = new Builder(m, prof, false)
     b.setForce(force)
+    b.setWorkspace(enclosingWorkspace())
     b.setOutRoot(outDir)
     b.setKeepObjects(keepObjects)
     if buildDeps(m, b, prof, false, force) == false {
@@ -267,6 +320,7 @@ public int cmdRun(const string profile, const string binKey, const bool force) {
     }
     Builder b = new Builder(m, prof, false)
     b.setForce(force)
+    b.setWorkspace(enclosingWorkspace())
     if buildDeps(m, b, prof, false, force) == false {
         delete b
         delete mh
@@ -294,7 +348,51 @@ public int cmdRun(const string profile, const string binKey, const bool force) {
 // <out-dir>/.state/x/FooSuite.fp, and the result lines print `x/FooSuite`. Two
 // suite files of one name in two directories used to share one executable and
 // one fingerprint file (fly-lang/fly#279).
-public int cmdTest(const string profile, const bool force) {
+//
+// A suite is compiled like the package's program (fly-lang/fly#297): with the
+// `libDirs`, `linkLibs`, `flags` and `rpaths` of its executable target - the
+// first one built on this system, or the one `--target` names - so a suite of a
+// package that links a library finds it. `@out` is the output directory of the
+// package's builds (`--out-dir`, the workspace's, or `.fly/<profile>`), which
+// `fly build` filled; the suites go to `.fly/test`, or `<out-dir>/test/<name>`.
+//
+// In a workspace the directory's suites run (those of its packages left out),
+// then each package's, from its own directory, in the order written.
+public int cmdTest(const string profile, const bool force, const string targetKey, const string outDir) {
+    if str.isEmpty(workspacePath(".")) || str.isEmpty(targetKey) == false {
+        List<string> none = new List<string>()
+        int one = testPackage(profile, force, targetKey, outDir, none)
+        delete none
+        return one
+    }
+    int e = 0
+    List<string> pkgs = workspacePackages(e)
+    if e != 0 {
+        delete pkgs
+        return e
+    }
+    int failed = 0
+    if str.isEmpty(manifestPath()) == false {
+        failed = testPackage(profile, force, targetKey, outDir, pkgs)
+    }
+    string out = absoluteOr(outDir)
+    int i = 0
+    while i < pkgs.size() {
+        string back = enterPackage(pkgs.get(i))
+        if cmdTest(profile, force, "", out) != 0 {
+            failed = 1
+        }
+        leavePackage(back)
+        i = i + 1
+    }
+    delete pkgs
+    return failed
+}
+
+// testPackage — `fly test` of the package in the current directory; the suites
+// below one of `skip` (the packages of its workspace) are left out.
+public int testPackage(const string profile, const bool force, const string targetKey, const string outDir,
+        const List<string> skip) {
     int e = 0
     ManifestHolder mh = new ManifestHolder(loadManifest(e))
     Manifest m = mh.get()
@@ -309,6 +407,13 @@ public int cmdTest(const string profile, const bool force) {
     }
     Builder b = new Builder(m, prof, true)
     b.setForce(force)
+    b.setWorkspace(enclosingWorkspace())
+    b.setOutRoot(outDir)
+    if b.chooseSuiteTarget(targetKey) == false {
+        delete b
+        delete mh
+        return 1
+    }
     if buildDeps(m, b, prof, true, force) == false {
         delete b
         delete mh
@@ -340,7 +445,7 @@ public int cmdTest(const string profile, const bool force) {
     int wn = segCount(all)
     while wi < wn {
         string cand = segAt(all, wi)
-        if str.endsWith(cand, "Suite.fly") {
+        if str.endsWith(cand, "Suite.fly") && insidePackages(cand, skip) == false {
             string acc = str.concat(list, str.concat(cand, nl))
             list = acc
         }
@@ -447,6 +552,9 @@ public bool declaresNoSuite(const string file) {
 
 // cmdClean — remove what the builds of the project wrote: all of .fly/, or
 // .fly/<profile> (fly-lang/fly#285). Lock.fly stays: it is committed.
+//
+// In a workspace each package is cleaned too (fly-lang/fly#297): what it built
+// lies in the workspace's .fly/, its suites in its own.
 public int cmdClean(const string profile) {
     if str.isEmpty(profile) {
         fs.dirDeleteAll(".fly")
@@ -454,7 +562,20 @@ public int cmdClean(const string profile) {
         fs.dirDeleteAll(path.join(".fly", profile))
     }
     io.printLn("cleaned build artifacts")
-    return 0
+    if str.isEmpty(workspacePath(".")) {
+        return 0
+    }
+    int e = 0
+    List<string> pkgs = workspacePackages(e)
+    int i = 0
+    while e == 0 && i < pkgs.size() {
+        string back = enterPackage(pkgs.get(i))
+        e = cmdClean(profile)
+        leavePackage(back)
+        i = i + 1
+    }
+    delete pkgs
+    return e
 }
 
 // ── dependency resolution + locking ──────────────────────────────────────────

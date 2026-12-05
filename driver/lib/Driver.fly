@@ -1843,7 +1843,7 @@ public class Driver {
             return "fly run [--release | --profile <name>] [--bin <key>] [--force]"
         }
         if str.equals(cmd, "test") {
-            return "fly test [--release | --profile <name>] [--force]"
+            return "fly test [--release | --profile <name>] [--target <key>] [--force] [--out-dir <dir>]"
         }
         if str.equals(cmd, "clean") {
             return "fly clean [--release | --profile <name>]"
@@ -2004,7 +2004,7 @@ public class Driver {
         } elsif str.equals(cmd, "run") {
             pr = this.parsePackageArgs(args, n, cmd, ";--profile;--bin;", ";--release;--force;", 0)
         } elsif str.equals(cmd, "test") {
-            pr = this.parsePackageArgs(args, n, cmd, profOpts, ";--release;--force;", 0)
+            pr = this.parsePackageArgs(args, n, cmd, ";--profile;--target;--out-dir;", ";--release;--force;", 0)
         } elsif str.equals(cmd, "clean") {
             pr = this.parsePackageArgs(args, n, cmd, profOpts, ";--release;", 0)
         } elsif str.equals(cmd, "lock") {
@@ -2035,7 +2035,8 @@ public class Driver {
             return fly.driver.cmdRun(this.pkgProfile(), this.pkgValue("--bin"), this.pkgFlag("--force"))
         }
         if str.equals(cmd, "test") {
-            return fly.driver.cmdTest(this.pkgProfile(), this.pkgFlag("--force"))
+            return fly.driver.cmdTest(this.pkgProfile(), this.pkgFlag("--force"), this.pkgValue("--target"),
+                    this.pkgValue("--out-dir"))
         }
         if str.equals(cmd, "clean") {
             return fly.driver.cmdClean(this.pkgProfile())

@@ -1,0 +1,202 @@
+namespace fly.driver
+
+import fly.compiler.manifest.*
+import fly.data.List
+import fly.str
+import fly.os.env
+import fly.os.fs
+import fly.os.io
+import fly.os.path
+
+// ─────────────────────────────────────────────────────────────────────────────
+// workspace — the packages built with the one next to them (fly-lang/fly#297).
+// A directory's `Workspace.fly` declares a class extending fly.meta.Workspace
+// whose `packages` are directories below it, each with its Manifest.fly:
+//
+//     class Workspace : fly.meta.Workspace {
+//         string[] packages = { "tools/lsp", "tools/registry" }
+//     }
+//
+// `fly build`, `fly test` and `fly clean` run there go through the directory's
+// own package (its Manifest.fly, when it has one), then through each package in
+// the order written. A package of a workspace:
+//   - writes into the workspace's output directory (`.fly/<profile>` of the
+//     workspace, or the --out-dir given): `@out` is the same directory for all
+//     of them, so a package links what the one before it built;
+//   - takes `version` and `flyVersion` from the workspace's Manifest.fly when
+//     its own manifest writes none;
+// and both hold when the package is built in its own directory too: its
+// workspace is the nearest directory above it whose Workspace.fly lists it.
+// ─────────────────────────────────────────────────────────────────────────────
+
+// workspacePath — `Workspace.fly` in the directory `dir`, "" when it has none.
+public string workspacePath(const string dir) {
+    string p = path.join(dir, "Workspace.fly")
+    if fs.exists(p) {
+        return p
+    }
+    return ""
+}
+
+// readWorkspaceFile — the packages the workspace file `file` lists, as written.
+// errOut: 0 ok, else the reader's code (210 parse error, 211 no class extends
+// fly.meta.Workspace, 212 not the schema); each issue is printed as
+// `<file>:<line>:<col>: error: <what>`, then a line naming the file.
+public List<string> readWorkspaceFile(const string file, int errOut) {
+    string src = fs.readStr(file)
+    int e = 0
+    FlyManifestReader r = new FlyManifestReader()
+    List<string> pkgs = r.readWorkspace(src, e)
+    int i = 0
+    while i < r.issueCount() {
+        ManifestIssue mi = r.issueAt(i)
+        string at = str.concat(file, str.concat(":", str.convert(mi.getLine())))
+        at = str.concat(at, str.concat(":", str.convert(mi.getCol())))
+        io.printErrLn(str.concat(at, str.concat(": error: ", mi.getMessage())))
+        i = i + 1
+    }
+    delete r
+    if e == 211 {
+        io.printErrLn(str.concat("error: ", str.concat(file, " declares no class extending fly.meta.Workspace")))
+    } elsif e != 0 {
+        io.printErrLn(str.concat("error: ", str.concat(file, " is not valid")))
+    }
+    errOut = e
+    return pkgs
+}
+
+// enclosingWorkspace — the absolute directory of the workspace the package in
+// the current directory belongs to: the nearest directory above it whose
+// Workspace.fly lists it. "" when there is none. A Workspace.fly above that
+// does not read is passed over: building the package does not depend on it.
+public string enclosingWorkspace() {
+    string here = path.absolute(".")
+    string dir = here
+    string up = path.dirname(dir)
+    while str.equals(up, dir) == false {
+        dir = up
+        string wf = workspacePath(dir)
+        if str.isEmpty(wf) == false && listsPackage(wf, dir, here) {
+            return dir
+        }
+        up = path.dirname(dir)
+    }
+    return ""
+}
+
+// listsPackage — the workspace file `wf` of the directory `wsDir` reads and
+// lists the directory `pkg` (absolute).
+public bool listsPackage(const string wf, const string wsDir, const string pkg) {
+    int e = 0
+    FlyManifestReader r = new FlyManifestReader()
+    List<string> pkgs = r.readWorkspace(fs.readStr(wf), e)
+    delete r
+    bool found = false
+    if e == 0 {
+        int i = 0
+        while i < pkgs.size() {
+            if str.equals(path.absolute(path.join(wsDir, pkgs.get(i))), pkg) {
+                found = true
+            }
+            i = i + 1
+        }
+    }
+    delete pkgs
+    return found
+}
+
+// inheritFromWorkspace — a package of a workspace that writes no `version` or
+// `flyVersion` takes the workspace's: those of the Manifest.fly next to its
+// Workspace.fly. False, with the error printed, when that manifest is needed
+// and does not read.
+public bool inheritFromWorkspace(const Manifest m) {
+    if str.isEmpty(m.getVersion()) == false && str.isEmpty(m.getFlyVersion()) == false {
+        return true
+    }
+    string ws = enclosingWorkspace()
+    if str.isEmpty(ws) {
+        return true
+    }
+    string mf = path.join(ws, "Manifest.fly")
+    if fs.exists(mf) == false {
+        return true
+    }
+    int e = 0
+    Manifest root = readManifestFile(mf, e)
+    bool ok = e == 0
+    if ok {
+        if str.isEmpty(m.getVersion()) {
+            m.setVersion(root.getVersion())
+        }
+        if str.isEmpty(m.getFlyVersion()) {
+            m.setFlyVersion(root.getFlyVersion())
+        }
+    } else {
+        io.printErrLn(str.concat("error: the manifest of the workspace, ", str.concat(mf, ", is not valid")))
+    }
+    delete root
+    return ok
+}
+
+// workspacePackages — the packages of the Workspace.fly in the current
+// directory, checked: each is a directory with its Manifest.fly. errOut 0 =
+// ok, else the error is printed (the reader's code, or 1).
+public List<string> workspacePackages(int errOut) {
+    int e = 0
+    List<string> pkgs = readWorkspaceFile("Workspace.fly", e)
+    if e != 0 {
+        errOut = e
+        return pkgs
+    }
+    int i = 0
+    while i < pkgs.size() {
+        string mf = path.join(pkgs.get(i), "Manifest.fly")
+        if fs.exists(mf) == false {
+            string head = str.concat("error: package '", str.concat(pkgs.get(i), "' of Workspace.fly has no "))
+            io.printErrLn(str.concat(head, "Manifest.fly"))
+            errOut = 1
+            return pkgs
+        }
+        i = i + 1
+    }
+    errOut = 0
+    return pkgs
+}
+
+// absoluteOr — `dir` made absolute, "" kept: an --out-dir handed to the
+// packages of a workspace, which run in their own directories.
+public string absoluteOr(const string dir) {
+    if str.isEmpty(dir) {
+        return ""
+    }
+    return path.absolute(dir)
+}
+
+// enterPackage — print the line that opens a package of a workspace and move
+// into its directory; the directory left, for leavePackage.
+public string enterPackage(const string dir) {
+    string back = env.cwdGet()
+    io.printLn(str.concat("package ", dir))
+    env.cwdSet(dir)
+    return back
+}
+
+public void leavePackage(const string back) {
+    env.cwdSet(back)
+}
+
+// insidePackages — the source file `f` lies below one of `pkgs`: a suite of a
+// package, which `fly test` runs from the package's directory, not the
+// workspace's.
+public bool insidePackages(const string f, const List<string> pkgs) {
+    string abs = path.absolute(f)
+    int i = 0
+    while i < pkgs.size() {
+        string pd = str.concat(path.absolute(pkgs.get(i)), "/")
+        if str.startsWith(abs, pd) {
+            return true
+        }
+        i = i + 1
+    }
+    return false
+}

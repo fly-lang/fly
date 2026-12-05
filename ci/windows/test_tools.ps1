@@ -7,19 +7,23 @@
 # wire test cannot (before-compile state, malformed input, every branch of the
 # routing table).
 #
-# Optional SELECTOR (first argument, or $env:FLY_TEST_SUITE): a suite name.
-# Empty = every tool suite.
+# Each tool is a package of the root's workspace (Workspace.fly), and its suites
+# run with `fly test` in its directory (fly-lang/fly#297):
 #
-# Each suite is built AND run in one shot by `--suite=<Name>`, from its tool's
-# own directory (a package with its Manifest.fly, fly-lang/fly#296); fly's exit
-# code is the suite's. The LSP suites reach the compiler through the analyzer:
-# they link the stage's compiler library (lib/compiler, the root Manifest's
-# `compiler` target) as fly-lsp does, name LLVM for it, and need LLVM-C.dll on
-# PATH; the registry suite is std-only.
+#   fly test --out-dir .fly\bootstrap\stage<N>
+#
+# compiled like the tool itself, with its target's settings: fly-lsp's suites
+# link the compiler library the stage built (`@out/lib/compiler`) and LLVM, as
+# fly-lsp does, and need LLVM-C.dll on PATH; the suites land in
+# .fly\bootstrap\stage<N>\test\<tool>.
+#
+# Optional SELECTOR (first argument, or $env:FLY_TEST_SUITE): a tool directory,
+# lsp or registry. Empty = both.
 # -----------------------------------------------------------------------------
 $ErrorActionPreference = 'Stop'
 $PSNativeCommandUseErrorActionPreference = $false
 Set-Location (Resolve-Path (Join-Path $PSScriptRoot '..\..'))
+$ROOT = (Get-Location).Path
 
 $SEL = if ($args.Count -gt 0 -and $args[0]) { $args[0] } elseif ($env:FLY_TEST_SUITE) { $env:FLY_TEST_SUITE } else { '' }
 
@@ -27,54 +31,39 @@ $STAGE = if ($env:STAGE) { $env:STAGE } else { '2' }
 $FLY = if ($env:FLY) { $env:FLY } else { ".fly/bootstrap/stage$STAGE/bin/fly.exe" }
 if (-not (Test-Path $FLY -PathType Leaf)) { Write-Host "error: compiler '$FLY' not found."; exit 1 }
 $FLY = (Resolve-Path $FLY).Path
-# The compiler's front end as a library, built by the stage (build_stage2).
-$CLIB = ".fly/bootstrap/stage$STAGE/lib/compiler"
-if (-not (Test-Path "$CLIB/fly_compiler_lib.lib" -PathType Leaf)) {
-    Write-Host "error: $CLIB\fly_compiler_lib.lib missing - run ci\windows\stage$STAGE.ps1 first."; exit 1
+$OUTDIR = Join-Path $ROOT ".fly\bootstrap\stage$STAGE"
+if (-not (Test-Path "$OUTDIR/lib/compiler/fly_compiler_lib.lib" -PathType Leaf)) {
+    Write-Host "error: $OUTDIR\lib\compiler\fly_compiler_lib.lib missing - run ci\windows\stage$STAGE.ps1 first."; exit 1
 }
 
-# The compiler library reaches CodeGen, so the suite executables import
-# LLVM-C.dll; they run from $OUT, not next to it.
-$llvmBin = Join-Path (Get-Location) '.fly\bootstrap\llvm\bin'
+# The compiler library reaches CodeGen, so the LSP suites import LLVM-C.dll;
+# they run from the stage's test\ directory, not next to it.
+$llvmBin = Join-Path $ROOT '.fly\bootstrap\llvm\bin'
 if (Test-Path (Join-Path $llvmBin 'LLVM-C.dll')) { $env:PATH = "$llvmBin;$env:PATH" }
 
-$OUT = '.fly/bootstrap/test'
-$STD = 'std/lib'
-New-Item -ItemType Directory -Force $OUT | Out-Null
-
-# name, tool root, links the compiler library
-$SUITES = @(
-    @{ Name = 'LspProtocolSuite';    Root = 'tools/lsp';      Compiler = $true  },
-    @{ Name = 'LspTransportSuite';   Root = 'tools/lsp';      Compiler = $true  },
-    @{ Name = 'LspAnalyzerSuite';    Root = 'tools/lsp';      Compiler = $true  },
-    @{ Name = 'RegistryHandlerSuite';Root = 'tools/registry'; Compiler = $false }
-)
+$LOGS = Join-Path $ROOT '.fly\bootstrap\test'
+New-Item -ItemType Directory -Force $LOGS | Out-Null
 
 $passed = 0
 $failed = 0
-foreach ($s in $SUITES) {
-    if ($SEL -and $s.Name -ne $SEL) { continue }
-    $log = "$OUT/tools_$($s.Name).log"
-    if ($s.Compiler) {
-        & $FLY --suite=$($s.Name) --src-dir $($s.Root) -L $CLIB --link-lib LLVM-20 `
-               -o "test_$($s.Name)" --out-dir $OUT -L $STD *> $log
-    } else {
-        & $FLY --suite=$($s.Name) --src-dir $($s.Root) `
-               -o "test_$($s.Name)" --out-dir $OUT -L $STD *> $log
-    }
-    $rc = $LASTEXITCODE
-    $line = (Get-Content $log | Where-Object { $_ -match "^suite $($s.Name):" } | Select-Object -Last 1)
+foreach ($tool in 'lsp', 'registry') {
+    if ($SEL -and $tool -ne $SEL) { continue }
+    $log = Join-Path $LOGS "tools_$tool.log"
+    Push-Location "tools/$tool"
+    try { & $FLY test --out-dir $OUTDIR *> $log; $rc = $LASTEXITCODE }
+    finally { Pop-Location }
+    Get-Content $log | Where-Object { $_ -match '^  (PASS|FAIL|COMPILE FAIL|skip) ' } |
+        ForEach-Object { Write-Host "  tools/${tool}:$_" }
     if ($rc -eq 0) {
-        Write-Host "  PASS  $($s.Name)  $line"
         $passed++
     } else {
-        Write-Host "  FAIL  $($s.Name)  $line"
+        Write-Host "  FAIL  tools/$tool (fly test exit $rc)"
         Get-Content $log | Where-Object { $_ -match 'FAIL|error:' } | Select-Object -First 10 | ForEach-Object { Write-Host "        $_" }
         $failed++
     }
 }
 
 Write-Host ''
-Write-Host "  $passed passed, $failed failed"
+Write-Host "  $passed tools passed, $failed failed"
 if ($failed -ne 0) { exit 1 }
 exit 0
