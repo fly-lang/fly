@@ -3428,14 +3428,18 @@ private void wrFail(const int code, const pointer msg) {
 // a core file or a crash dump, a debugger stopping first). Nothing on this path
 // allocates: the fault may well have happened inside the allocator.
 
-// crWrite — a string literal to stderr, with no allocation.
+// crWrite — a string literal to stderr, with no allocation. Through the CRT's
+// _write, not io_write: io_write takes WriteFile's byte count in a malloc'd
+// DWORD, and with the heap exhausted that malloc failed into mem_oom, which
+// called crWrite again until the stack ran out (fly-lang/fly#363). crHexLine and
+// crNl write the same way.
 private void crWrite(const string s) {
     pointer p = 0
     fly.llvm.strGetPtr(s, p)
     int n = 0
     fly.llvm.strSize(s, n)
-    long w = 0
-    fly.runtime.io_write(2, p, (ulong)n, w)
+    int w = 0
+    fly.runtime._write(2, p, n, w)
 }
 
 // crHexLine — "0x" + the 16 hex digits of v + a newline, built in buf (at
@@ -3458,15 +3462,15 @@ private void crHexLine(const long v, const pointer buf) {
         i = i + 1
     }
     fly.llvm.ptrPokeByte(buf, 18, 10)
-    long w = 0
-    fly.runtime.io_write(2, buf, 19, w)
+    int w = 0
+    fly.runtime._write(2, buf, 19, w)
 }
 
 // crNl — a newline to stderr, from buf.
 private void crNl(const pointer buf) {
     fly.llvm.ptrPokeByte(buf, 0, 10)
-    long w = 0
-    fly.runtime.io_write(2, buf, 1, w)
+    int w = 0
+    fly.runtime._write(2, buf, 1, w)
 }
 
 // crash_init — install `handler` (a LONG WINAPI unhandled-exception filter) and

@@ -1,0 +1,48 @@
+// The TLS backend's own allocations (fly-lang/fly#363), built with --tls. The
+// heap is filled with raw blocks until the system has none left, down to a
+// single byte, then the backend is asked for a session: on Windows its first
+// LocalAlloc (the SSPI package name) gets null and must stop the program with
+// the runtime's message. Nothing the generated code or the std allocates runs
+// in between, so no other allocation can be the one that stops it. Bounded at
+// 4 GiB, so a missing memory limit ends with exit 0 instead of eating the
+// machine. fly.runtime is callable from a namespace under fly.
+//
+// OpenSSL reaches its one allocation (CRYPTO_malloc) only after a handshake,
+// so on Linux this probe is only built with --tls: the link proves the backend
+// defines nothing the runtime defines.
+namespace fly.probe
+
+import fly.os.io
+
+void main() {
+    // the test puts the process in its memory-limited job right after the start:
+    // these raw blocks are never touched, so without the pause the heap could be
+    // full before the limit applies
+    fly.runtime.time_sleep(1, 0)
+    ulong total = 0
+    ulong size = 67108864
+    while size > 0 {
+        pointer p = 0
+        fly.runtime.malloc(size, p)
+        if p == 0 {
+            size = size / 2
+        } else {
+            total = total + size
+        }
+        if total > 4294967296 {
+            io.printLn("not stopped: no memory limit")
+            return
+        }
+    }
+    ulong small = 256
+    while small > 0 {
+        pointer q = 0
+        fly.runtime.malloc(small, q)
+        if q == 0 {
+            small = small - 1
+        }
+    }
+    pointer h = 0
+    fly.runtime.tls_connect(5, 0, 0, h)
+    io.printLn("not stopped")
+}

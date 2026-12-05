@@ -41,7 +41,8 @@ export STAGE=2
 # the system's protections - PIE, full RELRO, a non-executable stack, the stack
 # probes (fly-lang/fly#320).
 # test_oom: a program that runs out of memory (string, objects, a container,
-# under ulimit -v) stops with "fatal error: out of memory" (fly-lang/fly#359).
+# under ulimit -v) stops with "fatal error: out of memory" (fly-lang/fly#359);
+# a --tls program links (fly-lang/fly#363).
 # What the compiler must refuse, the run-time traps, the object report and the
 # library boundary are the probe suites of compiler/test/probes (fly-lang/fly#305),
 # run by test_compiler with the compiler's suites.

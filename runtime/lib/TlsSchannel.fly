@@ -79,6 +79,13 @@ namespace fly.runtime
 // --tls build does, so it never showed up in CI. The four names below are ones
 // RuntimeWindows.fly does not declare. LMEM_ZEROINIT (64) also spares us the
 // explicit zeroing.
+//
+// A block LocalAlloc cannot give stops the program like every allocation of the
+// runtime (fly-lang/fly#359): mem_oom prints "fatal error: out of memory" and
+// exits with 134. Every LocalAlloc below is checked. mem_oom is NOT declared
+// here: the call resolves through the runtime's header (lib/, where this archive
+// is built) and lowers to a plain `call @mem_oom`, the runtime's C entry, so this
+// archive defines nothing the runtime defines.
 public void LocalAlloc(const int flags, const ulong size, pointer out) {}
 public void LocalFree(const pointer ptr, pointer out) {}
 // WSABUF on x64: len u32@0, buf ptr@8 — 16 bytes. WSASend takes dwFlags BY
@@ -126,6 +133,9 @@ private void tlsToCStr(const string s, pointer out) {
     fly.llvm.strGetPtr(s, src)
     pointer buf = 0
     fly.runtime.LocalAlloc(64, (ulong)(n + 1), buf)
+    if buf == 0 {
+        fly.runtime.mem_oom()
+    }
     int i = 0
     while i < n {
         byte b = 0
@@ -200,10 +210,14 @@ public void tls_connect(const long sock, const pointer sniHost, const int verify
     pointer flagsBuf = 0
     fly.runtime.LocalAlloc(64, 4, flagsBuf)
     pointer discard = 0
-
-    bool alloced = h != 0 && cred != 0 && ctxh != 0 && sc != 0 && encBuf != 0
-    if alloced == false {
-        return
+    if h == 0 || cred == 0 || ctxh == 0 || sc == 0 || tsBuf == 0 || attrBuf == 0 || inDesc == 0 {
+        fly.runtime.mem_oom()
+    }
+    if inBufs == 0 || outDesc == 0 || outBufs == 0 || sizes == 0 || encBuf == 0 || wsaBuf == 0 {
+        fly.runtime.mem_oom()
+    }
+    if nbuf == 0 || flagsBuf == 0 {
+        fly.runtime.mem_oom()
     }
 
     fly.llvm.memset(h, 0, 96)
@@ -478,6 +492,9 @@ public void tls_connect(const long sock, const pointer sniHost, const int verify
     int decCap = cbMax + 1
     pointer decBuf = 0
     fly.runtime.LocalAlloc(64, (ulong)decCap, decBuf)
+    if ioBuf == 0 || decBuf == 0 {
+        fly.runtime.mem_oom()
+    }
 
     fly.llvm.ptrPokeLong(h, 0, sock)
     fly.llvm.ptrPokeLong(h, 8, (long)cred)
@@ -549,11 +566,8 @@ public void tls_send(const pointer ctx, const pointer buf, const int n, long out
     pointer nbuf = 0
     fly.runtime.LocalAlloc(64, 4, nbuf)
     pointer discard = 0
-    if msgDesc == 0 {
-        return
-    }
-    if bufs == 0 {
-        return
+    if msgDesc == 0 || bufs == 0 || wsaBuf == 0 || nbuf == 0 {
+        fly.runtime.mem_oom()
     }
 
     int sent = 0
@@ -700,11 +714,8 @@ public void tls_recv(const pointer ctx, const pointer buf, const int n, long out
     pointer flagsBuf = 0
     fly.runtime.LocalAlloc(64, 4, flagsBuf)
     pointer discard = 0
-    if msgDesc == 0 {
-        return
-    }
-    if bufs == 0 {
-        return
+    if msgDesc == 0 || bufs == 0 || wsaBuf == 0 || nbuf == 0 || flagsBuf == 0 {
+        fly.runtime.mem_oom()
     }
 
     long result = 0 - 1
@@ -927,11 +938,11 @@ public void tls_shutdown(const pointer ctx) {
     fly.runtime.LocalAlloc(64, 16, wsaBuf)
     pointer nbuf = 0
     fly.runtime.LocalAlloc(64, 4, nbuf)
-    if desc == 0 {
-        return
+    if desc == 0 || sb == 0 || tokenVal == 0 || outDesc == 0 || outBufs == 0 || tsBuf == 0 || attrBuf == 0 {
+        fly.runtime.mem_oom()
     }
-    if sb == 0 {
-        return
+    if wsaBuf == 0 || nbuf == 0 {
+        fly.runtime.mem_oom()
     }
 
     // SCHANNEL_SHUTDOWN = 1, handed in as a one-DWORD SECBUFFER_TOKEN.

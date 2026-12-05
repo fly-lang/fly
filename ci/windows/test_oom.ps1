@@ -4,10 +4,12 @@
 #
 # Every program under ci/oom_probes/<name>/ allocates through one path until the
 # memory runs out: a string (the generated code's malloc), objects (the object
-# heap and its system-malloc fallback), a container (the std's mem_realloc). Each
-# is compiled by the compiler under test and run in a Job object whose
-# per-process memory limit is LIMIT_MB, so the system allocator answers null long
-# before the machine runs short. A probe passes when it exits with 134 and one
+# heap and its system-malloc fallback), a container (the std's mem_realloc), the
+# TLS backend (Schannel's LocalAlloc, fly-lang/fly#363). Each is compiled by the
+# compiler under test, with the options its `flags` file lists (--tls for the
+# TLS probe), and run in a Job object whose per-process memory limit is
+# LIMIT_MB, so the system allocator answers null long before the machine runs
+# short. A probe passes when it exits with 134 and one
 # stderr line is exactly "fatal error: out of memory".
 #
 # The process is put in the job right after it starts: what it allocated before
@@ -104,7 +106,10 @@ foreach ($probe in Get-ChildItem 'ci/oom_probes' -Directory | Sort-Object Name) 
     $exe = Join-Path $dir "$name.exe"
     Remove-Item -ErrorAction SilentlyContinue $exe
 
-    & $FLY @FLY_TARGET_ARGS --src-dir $probe.FullName -o "$name.exe" --out-dir $dir *> "$dir/compile.log"
+    $flags = @()
+    $flagsFile = Join-Path $probe.FullName 'flags'
+    if (Test-Path $flagsFile) { $flags = @((Get-Content $flagsFile -Raw) -split '\s+' | Where-Object { $_ }) }
+    & $FLY @FLY_TARGET_ARGS @flags --src-dir $probe.FullName -o "$name.exe" --out-dir $dir *> "$dir/compile.log"
     if ($LASTEXITCODE -ne 0 -or -not (Test-Path $exe)) {
         Write-Host "  FAIL  $name (compile)"; Get-Content "$dir/compile.log" | Select-Object -Last 10
         $failed++; continue

@@ -60,6 +60,14 @@ public void SSL_get_verify_result(const pointer ssl, long out) {}
 // CRYPTO_malloc/CRYPTO_free take the caller's file and line for OpenSSL's own
 // leak tracking; NULL and 0 are accepted and are what the macros pass in a
 // release build.
+//
+// A block CRYPTO_malloc cannot give stops the program like every allocation of
+// the runtime (fly-lang/fly#359): mem_oom prints "fatal error: out of memory"
+// and exits with 134. mem_oom is NOT declared here: the call resolves through
+// the runtime's header (lib/, where this archive is built) and lowers to a plain
+// `call @mem_oom`, the runtime's C entry, so this archive defines nothing the
+// runtime defines. Memory OpenSSL fails to allocate for itself (SSL_CTX_new,
+// SSL_new, the handshake) stays its own failure: tls_connect returns 0.
 public void CRYPTO_malloc(const ulong size, const pointer file, const int line, pointer out) {}
 public void CRYPTO_free(const pointer ptr, const pointer file, const int line) {}
 
@@ -147,6 +155,9 @@ public void tls_connect(const long sock, const pointer sniHost, const int verify
     }
     pointer h = 0
     fly.runtime.CRYPTO_malloc(24, 0, 0, h)
+    if h == 0 {
+        fly.runtime.mem_oom()
+    }
     fly.llvm.ptrPokeLong(h, 0, (long)ssl)
     fly.llvm.ptrPokeLong(h, 8, (long)sslCtx)
     fly.llvm.ptrPokeInt(h, 16, 0)

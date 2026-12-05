@@ -6,9 +6,9 @@
 # Every program under ci/oom_probes/<name>/ allocates through one path until the
 # memory runs out: a string (the generated code's malloc), objects (the object
 # heap and its system-malloc fallback), a container (the std's mem_realloc). Each
-# is compiled by the compiler under test and run with its address space capped
-# at LIMIT_KB (ulimit -v), so the system allocator answers null long before the
-# machine runs short. A probe passes when it exits with 134 and one stderr line
+# is compiled by the compiler under test, with the options its `flags` file
+# lists, and run with its address space capped at LIMIT_KB (ulimit -v), so the
+# system allocator answers null long before the machine runs short. A probe passes when it exits with 134 and one stderr line
 # is exactly "fatal error: out of memory".
 #
 # The cap also keeps the object heap from reserving its region: the objects then
@@ -17,6 +17,12 @@
 # macOS does not enforce an address-space limit: the probes are skipped there. A
 # size the system can never give (fly.mem.alloc of 4 EiB, a sized array too
 # large) needs no limit: compiler/probes/traps checks it on every platform.
+#
+# The TLS probe (flags --tls, fly-lang/fly#363) is only built here: OpenSSL
+# reaches its one allocation after a handshake, which the probe cannot run. The
+# link proves the backend reaches the runtime's out-of-memory stop without
+# defining a symbol the runtime defines. It is skipped where libssl has no
+# development link (libssl.so) for -lssl to find.
 #
 # STAGE selects the self-host under test (default 2, the compiler that ships).
 # -----------------------------------------------------------------------------
@@ -46,9 +52,23 @@ for probe in ci/oom_probes/*/; do
     exe="$dir/$name"
     rm -f "$exe"
 
-    if ! "$FLY" --src-dir "$probe" -o "$name" --out-dir "$dir" > "$dir/compile.log" 2>&1 || [ ! -x "$exe" ]; then
+    flags=""
+    [ -f "$probe/flags" ] && flags="$(cat "$probe/flags")"
+    tls=0
+    case " $flags " in *" --tls "*) tls=1 ;; esac
+    if [ "$tls" -eq 1 ] && ! ls /usr/lib/libssl.so /usr/lib/*/libssl.so /usr/lib64/libssl.so > /dev/null 2>&1; then
+        echo "  skip  $name: no libssl.so for -lssl"
+        continue
+    fi
+
+    # shellcheck disable=SC2086
+    if ! "$FLY" $flags --src-dir "$probe" -o "$name" --out-dir "$dir" > "$dir/compile.log" 2>&1 || [ ! -x "$exe" ]; then
         echo "  FAIL  $name (compile)"; tail -n 10 "$dir/compile.log"
         failed=$((failed + 1)); continue
+    fi
+    if [ "$tls" -eq 1 ]; then
+        echo "  ok    $name built with --tls"
+        continue
     fi
 
     (ulimit -v "$LIMIT_KB" && exec "$exe") > "$dir/stdout.log" 2> "$dir/stderr.log"
