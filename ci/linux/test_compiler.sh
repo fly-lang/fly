@@ -153,6 +153,19 @@ if [ "${FLY_TEST_PER_SUITE:-}" != "1" ]; then
         rc=$?
         [ "$rc" -ne 0 ] && code=$rc
     done
+    # The run-time errors that must survive the optimizer (fly-lang/fly#309, the
+    # also-O3 trap probes before it): OptimizedTrapSuite again, on its own, at -O3.
+    case " $selected " in
+        *"/OptimizedTrapSuite.fly"*)
+            log="$OUT/_oneshot_traps_O3.log"
+            logs="$logs $log"
+            # shellcheck disable=SC2046
+            "$FLY" --suite=fly.compiler.test.traps.OptimizedTrapSuite -O3 $(src_args compiler) --src-dir "$PKG" \
+                -o test_traps_O3 --out-dir "$OUT" -L "$STD" >"$log" 2>&1
+            rc=$?
+            [ "$rc" -ne 0 ] && code=$rc
+            ;;
+    esac
     log="$(echo $logs)"
 
     pass=0

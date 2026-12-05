@@ -1946,6 +1946,62 @@ public class Parser {
         }
         ASTCaseStmt c = ASTBuilder.CreateCaseStmt(block, loc, labelExpr, body)
         c.setLabel(label)
+        // `expect` on the line the body ends on (fly-lang/fly#309); on the next
+        // line it would begin a statement of its own
+        if this.curIsIdent() && str.equals(this.curText(), "expect") && this.curLine() == this.prevTokenLine() {
+            this.parseCaseExpect(c)
+        }
+    }
+
+    // parseCaseExpect — after a case's body: `expect fail <code>`,
+    // `expect fail <code>, "<message>"` or `expect crash` (fly-lang/fly#309). The
+    // case then runs in a process of its own, which must end that way: with the
+    // exit code (and, when given, stderr holding the message), or by a crash. The
+    // code is a number from 1 up; a crash takes no message, since what it prints
+    // differs between systems.
+    public void parseCaseExpect(const ASTCaseStmt c) {
+        int line = this.curLine()
+        this.bump()                                     // expect
+        if this.curLine() != line {
+            this.reportErr(DiagID.err_parser_case_expect)
+            return
+        }
+        if this.curIsIdent() && str.equals(this.curText(), "crash") {
+            this.bump()
+            if this.curLine() == line && this.curIsPunct(",") {
+                this.reportErr(DiagID.err_parser_case_expect_crash_message)
+                return
+            }
+            c.setExpect(2, 0, "")
+            return
+        }
+        if this.curIsKw("fail") == false {
+            this.reportErr(DiagID.err_parser_case_expect)
+            return
+        }
+        this.bump()                                     // fail
+        if this.curLine() != line || this.curIsNumber() == false {
+            this.reportErr(DiagID.err_parser_case_expect_code)
+            return
+        }
+        int perr = 0
+        int code = str.toInt(this.curText(), perr)
+        if perr != 0 || code <= 0 {
+            this.reportErr(DiagID.err_parser_case_expect_code)
+            return
+        }
+        this.bump()
+        string message = ""
+        if this.curLine() == line && this.curIsPunct(",") {
+            this.bump()
+            if this.curLine() != line || this.curIsStringLit() == false {
+                this.reportErr(DiagID.err_parser_case_expect)
+                return
+            }
+            message = this.curStringValue()
+            this.bump()
+        }
+        c.setExpect(1, code, message)
     }
 
     // parseDelete — `delete x`: free the object x refers to (running its

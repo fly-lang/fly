@@ -1101,6 +1101,10 @@ public class CodeGenExpr : SemaVisitor {
     // jumps to the case end too, like a failing call (fly-lang/fly#263); before
     // 0.16.0 it returned from the method and the runner
     // reported it as a "body" failure, skipping the later cases.
+    //
+    // A case with an `expect` runs in a process of its own (fly-lang/fly#309, see
+    // expectCase); in that process, @__fly_case_only holds its number and every
+    // other case is skipped.
     public void visit(const SemaCaseStmt node) {
         string label = node.getLabel()
         pointer bb = this.newBlock(str.concat("case.", label))
@@ -1112,6 +1116,21 @@ public class CodeGenExpr : SemaVisitor {
         pointer zero
         this.llvm.constInt(i32, 0, true, zero)
         pointer pty = this.ptrType()
+
+        pointer only = this.cgm.loadSuiteCounter(this.cgm.caseOnly())
+        pointer doneBB = this.newBlock(str.concat("case.done.", label))
+        if node.getExpectKind() != 0 {
+            this.expectCase(node, only, doneBB)
+            this.position(doneBB)
+            return
+        }
+        pointer inSuite
+        this.llvm.buildICmp(this.builder, 32, only, zero, "insuite", inSuite)   // EQ
+        pointer runBB = this.newBlock(str.concat("case.run.", label))
+        pointer rbr
+        this.llvm.buildCondBr(this.builder, inSuite, runBB, doneBB, rbr)
+        this.terminated = true
+        this.position(runBB)
 
         // suite_case_begin(label) — prints "    <label> ...", no newline.
         List<pointer> lblTy = new List<pointer>()
@@ -1178,10 +1197,121 @@ public class CodeGenExpr : SemaVisitor {
         this.cgm.consumeErr(errSlot, 3)     // with what is attached to it (fly-lang/fly#260)
         this.br(contBB)
         this.position(contBB)
+        this.br(doneBB)
+        this.position(doneBB)
         delete resArgs
         delete resTy
         delete noArg
         delete noTy
+        delete beginArgs
+        delete lblTy
+    }
+
+    // expectCase — a case with an `expect` (fly-lang/fly#309). In the suite's
+    // process (`only` is 0) it prints its label and calls suite_case_child, which
+    // runs the case in a new process of the same program and reports whether that
+    // process ended as the `expect` says; a mismatch counts as a failed case. In
+    // the case's own process (`only` is its number) the body runs, and at its end
+    // suite_case_exit ends the process as a main would: with the failure that left
+    // the body, printed, or with 0. A run-time error or a crash in the body ends it
+    // before that. Any other process skips the case.
+    public void expectCase(const SemaCaseStmt node, const pointer only, const pointer doneBB) {
+        string label = node.getLabel()
+        pointer i32
+        this.llvm.int32TypeInContext(this.cgm.getCtx(), i32)
+        pointer zero
+        this.llvm.constInt(i32, 0, true, zero)
+        pointer pty = this.ptrType()
+        int id = this.cgm.nextExpectCase(this.fn)
+        pointer idV
+        this.llvm.constInt(i32, (long)id, true, idV)
+
+        pointer inSuite
+        this.llvm.buildICmp(this.builder, 32, only, zero, "insuite", inSuite)   // EQ
+        pointer parentBB = this.newBlock(str.concat("case.spawn.", label))
+        pointer otherBB = this.newBlock(str.concat("case.child.", label))
+        pointer pbr
+        this.llvm.buildCondBr(this.builder, inSuite, parentBB, otherBB, pbr)
+        this.terminated = true
+
+        // the suite's process: the label, then the case's own process
+        this.position(parentBB)
+        List<pointer> lblTy = new List<pointer>()
+        lblTy.add(pty)
+        List<pointer> beginArgs = new List<pointer>()
+        beginArgs.add(this.cgm.cstr(label))
+        this.cgm.callVoidRt("suite_case_begin", lblTy, beginArgs)
+        this.cgm.incrSuiteCounter(this.cgm.suiteCounter("__fly_suite_total"))
+        pointer kindV
+        this.llvm.constInt(i32, (long)node.getExpectKind(), true, kindV)
+        pointer codeV
+        this.llvm.constInt(i32, (long)node.getExpectCode(), true, codeV)
+        List<pointer> chTy = new List<pointer>()
+        chTy.add(i32)
+        chTy.add(i32)
+        chTy.add(i32)
+        chTy.add(pty)
+        List<pointer> chArgs = new List<pointer>()
+        chArgs.add(idV)
+        chArgs.add(kindV)
+        chArgs.add(codeV)
+        chArgs.add(this.cgm.cstr(node.getExpectMessage()))
+        pointer bad = this.cgm.callRt("suite_case_child", i32, chTy, chArgs)
+        pointer isBad
+        this.llvm.buildICmp(this.builder, 33, bad, zero, "casebad", isBad)      // NE
+        pointer badBB = this.newBlock(str.concat("case.bad.", label))
+        pointer bbr
+        this.llvm.buildCondBr(this.builder, isBad, badBB, doneBB, bbr)
+        this.terminated = true
+        this.position(badBB)
+        this.cgm.incrSuiteCounter(this.cgm.suiteCounter("__fly_suite_failed"))
+        this.br(doneBB)
+
+        // the case's own process runs the body; any other skips it
+        this.position(otherBB)
+        pointer isMe
+        this.llvm.buildICmp(this.builder, 32, only, idV, "isme", isMe)          // EQ
+        pointer runBB = this.newBlock(str.concat("case.run.", label))
+        pointer mbr
+        this.llvm.buildCondBr(this.builder, isMe, runBB, doneBB, mbr)
+        this.terminated = true
+        this.position(runBB)
+        pointer errTy = this.cgm.getErrorTy()
+        pointer errSlot = this.errPtr
+        this.cgm.zeroErrSlot(errSlot)
+        pointer endBB = this.newBlock(str.concat("case.end.", label))
+        pointer savedEnd = this.caseEndBB
+        pointer savedCaseDepth = this.caseDepth
+        this.caseEndBB = endBB
+        this.caseDepth = this.frames.size()
+        SemaBlockStmt body = node.getBody()
+        if body != null {
+            body.accept(this)
+        }
+        this.caseEndBB = savedEnd
+        this.caseDepth = savedCaseDepth
+        this.br(endBB)
+        this.position(endBB)
+        pointer endCodeP
+        this.llvm.buildStructGEP2(this.builder, errTy, errSlot, 0, "endc", endCodeP)
+        pointer endCode
+        this.llvm.buildLoad2(this.builder, i32, endCodeP, "endcode", endCode)
+        pointer endMsgP
+        this.llvm.buildStructGEP2(this.builder, errTy, errSlot, 1, "endm", endMsgP)
+        pointer endMsg
+        this.llvm.buildLoad2(this.builder, pty, endMsgP, "endmsg", endMsg)
+        List<pointer> exTy = new List<pointer>()
+        exTy.add(i32)
+        exTy.add(pty)
+        List<pointer> exArgs = new List<pointer>()
+        exArgs.add(endCode)
+        exArgs.add(endMsg)
+        this.cgm.callVoidRt("suite_case_exit", exTy, exArgs)
+        this.br(doneBB)
+        delete exArgs
+        delete exTy
+        delete chArgs
+        delete chTy
         delete beginArgs
         delete lblTy
     }

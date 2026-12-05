@@ -1,0 +1,21 @@
+suite BSuite {
+
+    void setup() {
+        Seen.b = Seen.b + 1
+    }
+
+    void firstTest() {
+        case "a case of the first method": {
+            fail 8, "first"
+        } expect fail 8, "first"
+    }
+
+    void otherTest() {
+        case "only this suite's setup ran": {
+            if Seen.a != 0 || Seen.b != 1 {
+                fail 9, "another suite's setup ran"
+            }
+            fail 7, "seven"
+        } expect fail 7, "error 7: seven"
+    }
+}

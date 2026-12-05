@@ -11,11 +11,31 @@ public class SemaCaseStmt : SemaStmt {
 
     string label
     SemaBlockStmt body
+    // `expect` (fly-lang/fly#309): 0 none, 1 `expect fail <code>[, "<message>"]`,
+    // 2 `expect crash` — the case runs in a process of its own, which must end so
+    int expectKind
+    int expectCode
+    string expectMessage
 
     public SemaCaseStmt(const ASTCaseStmt ast, const string label, const SemaBlockStmt body) {
         super(SemaKind.STMT_CASE, ast)
         this.label = label
         this.body = body
+        this.expectKind = ast.getExpectKind()
+        this.expectCode = ast.getExpectCode()
+        this.expectMessage = ast.getExpectMessage()
+    }
+
+    public int getExpectKind() {
+        return this.expectKind
+    }
+
+    public int getExpectCode() {
+        return this.expectCode
+    }
+
+    public string getExpectMessage() {
+        return this.expectMessage
     }
 
     public string getLabel() {

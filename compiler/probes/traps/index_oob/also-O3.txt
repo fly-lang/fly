@@ -1,1 +1,0 @@
-The check must survive the optimizer (fly-lang/fly#315).

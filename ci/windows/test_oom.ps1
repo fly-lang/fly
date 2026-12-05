@@ -16,7 +16,7 @@
 # counts against the limit too, and the probes are bounded (a few GB) so a
 # missing limit ends them with exit 0 - a failure - instead of a swapping machine.
 # A size the system can never give (fly.mem.alloc of 4 EiB, a sized array too
-# large) needs no limit: compiler/probes/traps checks it on every platform.
+# large) needs no limit: compiler/test/traps checks it on every platform.
 #
 # STAGE selects the self-host under test (default 2, the compiler that ships).
 # -----------------------------------------------------------------------------

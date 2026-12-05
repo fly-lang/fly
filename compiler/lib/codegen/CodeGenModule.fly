@@ -57,9 +57,21 @@ public class CodeGenModule {
     List<SemaFunctionBase> chkCallees
     List<pointer> chkBrs
     List<int> chkExits
+    // fly-lang/fly#309: the suite cases with an `expect` get the numbers 1, 2, …
+    // in the order their bodies are emitted; per test method, the first and last
+    // of its numbers, so the runner of a case's own process calls only the method
+    // (and the suite) that holds it
+    List<SemaFunctionBase> expectFns
+    List<int> expectLo
+    List<int> expectHi
+    int expectCount
     string name
 
     public CodeGenModule(const string name) {
+        this.expectFns = new List<SemaFunctionBase>()
+        this.expectLo = new List<int>()
+        this.expectHi = new List<int>()
+        this.expectCount = 0
         this.chkCallers = new List<SemaFunctionBase>()
         this.chkCallees = new List<SemaFunctionBase>()
         this.chkBrs = new List<pointer>()
@@ -724,6 +736,55 @@ public class CodeGenModule {
         return v
     }
 
+    // nextExpectCase — the number of the next case with an `expect`, found in the
+    // body of `fn` (fly-lang/fly#309); from 1.
+    public int nextExpectCase(const SemaFunctionBase fn) {
+        this.expectCount = this.expectCount + 1
+        int i = 0
+        while i < this.expectFns.size() {
+            if this.expectFns.get(i) == fn {
+                this.expectHi.set(i, this.expectCount)
+                return this.expectCount
+            }
+            i = i + 1
+        }
+        this.expectFns.add(fn)
+        this.expectLo.add(this.expectCount)
+        this.expectHi.add(this.expectCount)
+        return this.expectCount
+    }
+
+    // expectFirst / expectLast — the first and the last number of the `expect`
+    // cases of `fn`; 0 when it has none.
+    public int expectFirst(const SemaFunctionBase fn) {
+        int i = 0
+        while i < this.expectFns.size() {
+            if this.expectFns.get(i) == fn {
+                return this.expectLo.get(i)
+            }
+            i = i + 1
+        }
+        return 0
+    }
+
+    public int expectLast(const SemaFunctionBase fn) {
+        int i = 0
+        while i < this.expectFns.size() {
+            if this.expectFns.get(i) == fn {
+                return this.expectHi.get(i)
+            }
+            i = i + 1
+        }
+        return 0
+    }
+
+    // caseOnly — `@__fly_case_only`: 0 in a suite's own process; in the process
+    // of a case with an `expect`, that case's number (set by the runner's main,
+    // read by every case).
+    public pointer caseOnly() {
+        return this.suiteCounter("__fly_case_only")
+    }
+
     // callVoidRt — declare (get-or-add) and call a void C-ABI runtime function by
     // flat name (suite_begin/method/case_begin/case_result/step_fail/end). The
     // param types are given; args must match. Same flat-name convention as
@@ -1148,6 +1209,13 @@ public class CodeGenModule {
         pointer eiCall
         this.cg.buildCallN(this.builder, eiTy, eiFn, eiArgs, "", eiCall)
 
+        // fly-lang/fly#309: started by suite_case_child, this process runs one case
+        // with an `expect`, whose number suite_case_selected returns (0: none)
+        List<pointer> noTys = new List<pointer>()
+        List<pointer> noArgs = new List<pointer>()
+        pointer onlyV = this.callRt("suite_case_selected", i32, noTys, noArgs)
+        llvm.buildStore(this.builder, onlyV, this.caseOnly())
+
         // %error suite_err = { 0, null, null } — shared by setup/teardown/tests
         // (each `case` swaps in its own fresh handler; see visit(SemaCaseStmt)).
         pointer errSlot
@@ -1219,6 +1287,30 @@ public class CodeGenModule {
 
             string suiteName = sut.getName()
 
+            // In the process of one case (fly-lang/fly#309) only the suite that
+            // holds it runs: its field initializers and setup, then that method.
+            int suiteLo = 0
+            int suiteHi = 0
+            int ei = 0
+            while ei < testMs.size() {
+                int lo = this.expectFirst(testMs.get(ei))
+                if lo != 0 {
+                    if suiteLo == 0 {
+                        suiteLo = lo
+                    }
+                    suiteHi = this.expectLast(testMs.get(ei))
+                }
+                ei = ei + 1
+            }
+            pointer suiteRunBB
+            llvm.appendBasicBlockInContext(this.ctx, w, str.concat("suite.run.", suiteName), suiteRunBB)
+            pointer suiteNextBB
+            llvm.appendBasicBlockInContext(this.ctx, w, str.concat("suite.next.", suiteName), suiteNextBB)
+            pointer suiteSel = this.caseSelects(onlyV, suiteLo, suiteHi)
+            pointer ssbr
+            llvm.buildCondBr(this.builder, suiteSel, suiteRunBB, suiteNextBB, ssbr)
+            llvm.positionBuilderAtEnd(this.builder, suiteRunBB)
+
             // A REAL suite instance (B018): the runner used to pass this = null,
             // so any field access or this.helper() call in a suite AV'd — while
             // the Testing doc promises both. Mirror genNew's class path inline:
@@ -1278,11 +1370,22 @@ public class CodeGenModule {
             int ti = 0
             while ti < testMs.size() {
                 SemaClassMethod tm = testMs.get(ti)
+                pointer methodRunBB
+                llvm.appendBasicBlockInContext(this.ctx, w, str.concat("method.run.", tm.getName()), methodRunBB)
+                pointer methodNextBB
+                llvm.appendBasicBlockInContext(this.ctx, w, str.concat("method.next.", tm.getName()), methodNextBB)
+                pointer methodSel = this.caseSelects(onlyV, this.expectFirst(tm), this.expectLast(tm))
+                pointer msbr
+                llvm.buildCondBr(this.builder, methodSel, methodRunBB, methodNextBB, msbr)
+                llvm.positionBuilderAtEnd(this.builder, methodRunBB)
                 List<pointer> mArgs = new List<pointer>()
                 mArgs.add(this.cstr(tm.getName()))
                 this.callVoidRt("suite_method", nameTy, mArgs)
                 this.emitSuiteMethodCall(tm, errSlot, suiteThis)
                 this.emitCheckEscaped(w, errSlot, "body", true, failedG, totalG)
+                pointer mnbr
+                llvm.buildBr(this.builder, methodNextBB, mnbr)
+                llvm.positionBuilderAtEnd(this.builder, methodNextBB)
                 ti = ti + 1
                 delete mArgs
             }
@@ -1319,6 +1422,9 @@ public class CodeGenModule {
             pointer afOr
             llvm.buildOr(this.builder, af, sfZ, "afor", afOr)
             llvm.buildStore(this.builder, afOr, anyFailed)
+            pointer snbr
+            llvm.buildBr(this.builder, suiteNextBB, snbr)
+            llvm.positionBuilderAtEnd(this.builder, suiteNextBB)
 
             si = si + 1
             delete endArgs
@@ -1335,9 +1441,41 @@ public class CodeGenModule {
         llvm.buildLoad2(this.builder, i32, anyFailed, "affinal", afFinal)
         pointer r0
         llvm.buildRet(this.builder, afFinal, r0)
+        delete noArgs
+        delete noTys
         delete eiArgs
         delete eiParams
         delete mainParams
+    }
+
+    // caseSelects — whether the suite or method whose `expect` cases are numbered
+    // lo..hi (0, 0: none) runs in this process (fly-lang/fly#309): every one does
+    // in the suite's own process (`only` is 0), in a case's process only the one
+    // holding that case.
+    public pointer caseSelects(const pointer only, const int lo, const int hi) {
+        LLVM llvm = this.cg.getLLVM()
+        pointer i32
+        llvm.int32TypeInContext(this.ctx, i32)
+        pointer zero
+        llvm.constInt(i32, 0, true, zero)
+        pointer inSuite
+        llvm.buildICmp(this.builder, 32, only, zero, "insuite", inSuite)       // EQ
+        if lo == 0 {
+            return inSuite
+        }
+        pointer loV
+        llvm.constInt(i32, (long)lo, true, loV)
+        pointer hiV
+        llvm.constInt(i32, (long)hi, true, hiV)
+        pointer geLo
+        llvm.buildICmp(this.builder, 39, only, loV, "gelo", geLo)              // SGE
+        pointer leHi
+        llvm.buildICmp(this.builder, 41, only, hiV, "lehi", leHi)              // SLE
+        pointer within
+        llvm.buildAnd(this.builder, geLo, leHi, "within", within)
+        pointer sel
+        llvm.buildOr(this.builder, inSuite, within, "selects", sel)
+        return sel
     }
 
     // emitSuiteMethodCall — `call m(errSlot, this, null…)` (method ABI; the
@@ -3606,5 +3744,8 @@ public class CodeGenModule {
         delete this.chkCallees
         delete this.chkBrs
         delete this.chkExits
+        delete this.expectFns
+        delete this.expectLo
+        delete this.expectHi
     }
 }

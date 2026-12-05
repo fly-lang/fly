@@ -1,1 +1,0 @@
-The stop must survive the optimizer: the call's check is gone, the callee's is not (fly-lang/fly#317).

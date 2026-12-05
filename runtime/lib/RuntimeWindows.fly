@@ -1954,6 +1954,27 @@ public void proc_exec_redirect2(const pointer path, const pointer argv, const po
     winExecRedirect(path, argv, outPath, errPath, out)
 }
 
+// proc_exec_capture — proc_exec_redirect2 that tells a crash apart
+// (fly-lang/fly#309): the int at `crashed` becomes 1 when the child ended with an
+// NTSTATUS error code (0xC0000000 and up: an access violation, a stack
+// overflow…), which no Fly program exits with; the result is the exit code
+// either way. A pointer, not a second out: a call into fly.runtime returns one
+// value.
+public void proc_exec_capture(const pointer path, const pointer argv, const pointer outPath, const pointer errPath,
+        const pointer crashed, int out) {
+    winExecRedirect(path, argv, outPath, errPath, out)
+    int c = 0
+    if out < 0 - 1 && out >= 0 - 1073741824 {
+        c = 1
+    }
+    llvm.ptrPokeInt(crashed, 0, c)
+}
+
+// proc_exit_status — what a parent sees of `exit(code)`: all of it.
+public void proc_exit_status(const int code, int out) {
+    out = code
+}
+
 // winExecRedirect — both: STDOUT to outPath, STDERR to errPath, or inherited
 // when errPath is 0.
 private void winExecRedirect(const pointer path, const pointer argv, const pointer outPath, const pointer errPath,

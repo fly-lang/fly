@@ -1,2 +1,0 @@
-134
-=error 134: a failure cannot leave the nofail function 'guarded'

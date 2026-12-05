@@ -166,6 +166,15 @@ if (-not $perSuite) {
         }
         if ($LASTEXITCODE -ne 0) { $code = $LASTEXITCODE }
     }
+    # The run-time errors that must survive the optimizer (fly-lang/fly#309, the
+    # also-O3 trap probes before it): OptimizedTrapSuite again, on its own, at -O3.
+    if (@($selected | Where-Object { $_.BaseName -eq 'OptimizedTrapSuite' }).Count -gt 0) {
+        $log = "$OUT/_oneshot_traps_O3.log"
+        $logs += $log
+        & $FLY --suite=fly.compiler.test.traps.OptimizedTrapSuite -O3 @($ROOTS['compiler']) --src-dir $PKG `
+            -o test_traps_O3 --out-dir $OUT -L $STD *> $log
+        if ($LASTEXITCODE -ne 0) { $code = $LASTEXITCODE }
+    }
     $log = $logs
 
     # Per-suite results from the runner's own report lines, DEDUPED by name with

@@ -15,10 +15,11 @@ import fly.data.List
 // A probe is a whole program under compiler/probes/<family>/<name>/: it is
 // compiled by the fly under test, as a process of its own, and the program it
 // makes is run the same way. The suites check what only shows from outside: a
-// program the compiler must refuse, its diagnostics and warnings, the exit code
-// and the messages of a run-time trap, the object report after main, a library
-// and a program compiled apart. compiler/probes is reached by no build: the
-// compiler's suites are discovered under compiler/test.
+// program the compiler must refuse, its diagnostics and warnings, the object
+// report after main, a library and a program compiled apart. compiler/probes is
+// reached by no build: the compiler's suites are discovered under compiler/test.
+// The run-time errors a program stops on are suite cases with an `expect`
+// (compiler/test/traps, fly-lang/fly#309).
 //
 // The fly under test is $FLY, or the one of $STAGE (default 2) under
 // .fly/bootstrap; the suites run from the repository root, as test_compiler

@@ -18,11 +18,20 @@ public class ASTCaseStmt : ASTStmt {
     // true for every value of `case 3, 4:` but the last: it has no body of its own
     // and runs the next case's (the one value list, written as one case)
     bool shared
+    // A suite case's `expect` (fly-lang/fly#309): how the process the case runs in
+    // must end. 0 none (the case runs in the suite's process), 1 `expect fail
+    // <code>[, "<message>"]`, 2 `expect crash`.
+    int expectKind
+    int expectCode
+    string expectMessage
 
     public ASTCaseStmt(const SourceLocation loc) {
         super(loc, ASTStmtKind.STMT_CASE)
         this.label = ""
         this.shared = false
+        this.expectKind = 0
+        this.expectCode = 0
+        this.expectMessage = ""
     }
 
     public ASTExpr getExpr() {
@@ -50,6 +59,24 @@ public class ASTCaseStmt : ASTStmt {
 
     public void setShared(const bool s) {
         this.shared = s
+    }
+
+    public int getExpectKind() {
+        return this.expectKind
+    }
+
+    public int getExpectCode() {
+        return this.expectCode
+    }
+
+    public string getExpectMessage() {
+        return this.expectMessage
+    }
+
+    public void setExpect(const int kind, const int code, const string message) {
+        this.expectKind = kind
+        this.expectCode = code
+        this.expectMessage = message
     }
 
     public void accept(const ASTVisitor v) {

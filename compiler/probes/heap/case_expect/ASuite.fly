@@ -1,0 +1,42 @@
+// fly-lang/fly#309: a case with an `expect` runs in a process of its own. The
+// suite's line for it says whether that process ended as the `expect` says, and
+// a mismatch is a failed case that shows the process's stderr. The process of a
+// case runs the setup of its suite and that case alone: BSuite checks that
+// ASuite's setup did not run there and its own did.
+class Seen {
+    public static int a = 0
+    public static int b = 0
+}
+
+suite ASuite {
+
+    void setup() {
+        Seen.a = Seen.a + 1
+    }
+
+    void reportTest() {
+        case "ends normally": {
+            int n = 1
+            n = n + 1
+        } expect fail 3, "three"
+        case "another code": {
+            fail 4, "four"
+        } expect fail 3
+        case "another message": {
+            fail 3, "three"
+        } expect fail 3, "four"
+        case "a failure is not a crash": {
+            fail 5
+        } expect crash
+        case "a case in the suite's process": {
+            int n = 2
+            n = n + 1
+        }
+        case "the failure it expects": {
+            fail 6, "six"
+        } expect fail 6, "six"
+        case "a code past 255": {
+            fail 300, "big"
+        } expect fail 300, "error 300: big"
+    }
+}

@@ -1,0 +1,1 @@
+'expect fail' takes the exit code the case must end with

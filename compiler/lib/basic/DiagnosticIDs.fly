@@ -173,7 +173,10 @@ public enum DiagID {
     err_parser_expr_too_long,
     err_sema_inheritance_cycle,
     err_sema_struct_contains_itself,
-    warn_sema_free_not_destructor
+    warn_sema_free_not_destructor,
+    err_parser_case_expect,
+    err_parser_case_expect_code,
+    err_parser_case_expect_crash_message
 }
 
 // getDiagClass — the class of a diagnostic id.
@@ -655,6 +658,15 @@ public string getDescription(const DiagID id) {
     }
     if id == DiagID.err_sema_const_div_zero {
         return "division by zero in '%0': the divisor is the constant 0"
+    }
+    if id == DiagID.err_parser_case_expect {
+        return "'expect' after a case names how the case's process must end: 'expect fail <code>' or 'expect fail <code>, \"<message>\"' for a failure or a run-time error, 'expect crash' for a crash"
+    }
+    if id == DiagID.err_parser_case_expect_code {
+        return "'expect fail' takes the exit code the case must end with: a number from 1 up (a case that ends normally needs no 'expect')"
+    }
+    if id == DiagID.err_parser_case_expect_crash_message {
+        return "'expect crash' takes no message: what a crash prints differs from one system to another"
     }
     if id == DiagID.err_sema_const_shift {
         return "shift count %0 out of range for '%1': it must be at least 0 and less than the width of the type"

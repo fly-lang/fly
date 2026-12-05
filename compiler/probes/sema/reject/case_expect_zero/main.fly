@@ -1,0 +1,14 @@
+// fly-lang/fly#309: `expect fail 0` would be a case that ends normally, which
+// needs no `expect`.
+suite ExpectZeroSuite {
+
+    void oneTest() {
+        case "x": {
+            int n = 1
+            n = n + 1
+        } expect fail 0
+    }
+}
+
+void main() {
+}

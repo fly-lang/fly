@@ -16,7 +16,7 @@
 # few GB), so a missing cap ends them with exit 0 - a failure.
 # macOS does not enforce an address-space limit: the probes are skipped there. A
 # size the system can never give (fly.mem.alloc of 4 EiB, a sized array too
-# large) needs no limit: compiler/probes/traps checks it on every platform.
+# large) needs no limit: compiler/test/traps checks it on every platform.
 #
 # The TLS probe (flags --tls, fly-lang/fly#363) is only built here: OpenSSL
 # reaches its one allocation after a handshake, which the probe cannot run. The

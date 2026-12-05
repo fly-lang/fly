@@ -1,0 +1,19 @@
+suite ASuite
+  reportTest
+    ends normally ... FAIL(0): expected fail 3, the case ended with 0
+    another code ... FAIL(4): expected fail 3, the case ended with 4
+      error 4: four
+    another message ... FAIL(3): stderr does not hold "four"
+      error 3: three
+    a failure is not a crash ... FAIL(5): expected a crash, the case ended with 5
+      error 5
+    a case in the suite's process ... ok
+    the failure it expects ... ok
+    a code past 255 ... ok
+suite ASuite: 7 cases, 3 passed, 4 failed
+suite BSuite
+  firstTest
+    a case of the first method ... ok
+  otherTest
+    only this suite's setup ran ... ok
+suite BSuite: 2 cases, 2 passed, 0 failed

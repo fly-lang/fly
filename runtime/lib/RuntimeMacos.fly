@@ -856,7 +856,7 @@ private void fillSlotFromCStr(const pointer arr_base, const int idx, const point
 // The open flags are the BSD ones and DIFFER from Linux:
 // O_WRONLY|O_CREAT|O_TRUNC is 1|512|1024 = 1537 here, 1|64|512 = 577 there.
 public void proc_exec_redirect(const pointer path, const pointer argv, const pointer outPath, int out) {
-    posixExecRedirect(path, argv, outPath, 0, out)
+    posixExecRedirect(path, argv, outPath, 0, 0, out)
 }
 
 // proc_exec_redirect2 — proc_exec_redirect with the child's STDERR redirected
@@ -865,13 +865,33 @@ public void proc_exec_redirect(const pointer path, const pointer argv, const poi
 // errors go to stderr). Same results as proc_exec_redirect.
 public void proc_exec_redirect2(const pointer path, const pointer argv, const pointer outPath, const pointer errPath,
         int out) {
-    posixExecRedirect(path, argv, outPath, errPath, out)
+    posixExecRedirect(path, argv, outPath, errPath, 0, out)
+}
+
+// proc_exec_capture — proc_exec_redirect2 that tells a crash apart
+// (fly-lang/fly#309): the int at `crashed` becomes 1 when a signal ended the
+// child (the result is then 128 + the signal's number), 0 when it exited (the
+// result is its exit status). A pointer, not a second out: a call into
+// fly.runtime returns one value.
+public void proc_exec_capture(const pointer path, const pointer argv, const pointer outPath, const pointer errPath,
+        const pointer crashed, int out) {
+    posixExecRedirect(path, argv, outPath, errPath, crashed, out)
+}
+
+// proc_exit_status — what a parent sees of `exit(code)`: its low 8 bits.
+public void proc_exit_status(const int code, int out) {
+    out = code & 255
 }
 
 // posixExecRedirect — both: STDOUT to outPath, STDERR to errPath, or inherited
-// when errPath is 0.
+// when errPath is 0. When `crashed` is not 0, the int there becomes 1 when a
+// signal ended the child, 0 otherwise (a pointer: a call between fly.runtime
+// functions returns only its first out).
 private void posixExecRedirect(const pointer path, const pointer argv, const pointer outPath, const pointer errPath,
-        int out) {
+        const pointer crashed, int out) {
+    if crashed != 0 {
+        llvm.ptrPokeInt(crashed, 0, 0)
+    }
     int pid = 0
     fly.runtime.fork(pid)
     if pid < 0 {
@@ -924,6 +944,9 @@ private void posixExecRedirect(const pointer path, const pointer argv, const poi
         out = ex & 255
     } else {
         out = 128 + low
+        if crashed != 0 {
+            llvm.ptrPokeInt(crashed, 0, 1)
+        }
     }
 }
 public void proc_exec(const pointer path, const pointer argv, int out) {
