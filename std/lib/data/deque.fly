@@ -1,8 +1,5 @@
 namespace fly.data
 
-import fly.llvm
-import fly.runtime
-
 // Deque<T> — double-ended queue over a power-of-two circular buffer: push, pop and
 // peek at both ends. Ownership: pushes deep-clone owned values (string); pops
 // transfer ownership to the caller; free releases live elements.

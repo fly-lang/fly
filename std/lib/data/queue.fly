@@ -1,8 +1,5 @@
 namespace fly.data
 
-import fly.llvm
-import fly.runtime
-
 // Queue<T> — FIFO over a power-of-two circular buffer: enqueue at the tail,
 // dequeue/peek at the head. Ownership: enqueue deep-clones owned values (string);
 // dequeue transfers ownership to the caller; free releases live elements.

@@ -1,8 +1,5 @@
 namespace fly.data
 
-import fly.llvm
-import fly.runtime
-
 // Set<T> — unordered hash set with open addressing + tombstones; a key is stored
 // at most once. Keys are hashed with slotHashT (keyed with a random seed drawn
 // once per process, fly-lang/fly#327: bucket order changes between runs) and compared with

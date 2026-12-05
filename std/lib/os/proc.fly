@@ -35,28 +35,28 @@ import fly.mem
 // Copy a Fly string into a fresh null-terminated C-string buffer.
 private pointer strToCstr(const string src) {
     int size = 0
-    fly.llvm.strSize(src, size)
+    llvm.strSize(src, size)
     int cap = size + 1
     pointer buf = 0
-    fly.runtime.mem_alloc((ulong)cap, buf)
+    runtime.mem_alloc((ulong)cap, buf)
     int i = 0
     while i < size {
         byte b = 0
-        fly.llvm.strByteAt(src, i, b)
-        fly.llvm.strPoke(buf, i, b)
+        llvm.strByteAt(src, i, b)
+        llvm.strPoke(buf, i, b)
         i = i + 1
     }
-    fly.llvm.strPoke(buf, size, 0)
+    llvm.strPoke(buf, size, 0)
     return buf
 }
 
 // argsNew — allocate an empty ArgList; returns its handle.
 public pointer argsNew() {
     pointer h = 0
-    fly.runtime.mem_alloc(16, h)
+    runtime.mem_alloc(16, h)
     int cap = 4
     pointer items = 0
-    fly.runtime.mem_alloc((ulong)(cap * 8), items)
+    runtime.mem_alloc((ulong)(cap * 8), items)
     mem.writePtr(h, 0, items)
     mem.writeInt(h, 8, 0)
     mem.writeInt(h, 12, cap)
@@ -74,7 +74,7 @@ public void argsAdd(const pointer h, const string a) {
     if count == cap {
         int newCap = cap * 2
         pointer bigger = 0
-        fly.runtime.mem_realloc(items, (ulong)(newCap * 8), bigger)
+        runtime.mem_realloc(items, (ulong)(newCap * 8), bigger)
         items = bigger
         mem.writePtr(h, 0, items)
         mem.writeInt(h, 12, newCap)
@@ -98,7 +98,7 @@ public int exec(const string path, const pointer h) {
     // argv = [ path, args..., NULL ] → (count + 2) pointer slots.
     int slots = count + 2
     pointer argv = 0
-    fly.runtime.mem_alloc((ulong)(slots * 8), argv)
+    runtime.mem_alloc((ulong)(slots * 8), argv)
 
     pointer cpath = strToCstr(path)
     mem.writePtr(argv, 0, cpath)
@@ -112,12 +112,12 @@ public int exec(const string path, const pointer h) {
     mem.writePtr(argv, (count + 1) * 8, 0)
 
     int code = 0
-    fly.runtime.proc_exec(cpath, argv, code)
+    runtime.proc_exec(cpath, argv, code)
 
     // Free the path C-string + the argv array. The ArgList's own C-strings stay
     // owned by the ArgList (released by argsFree); we only borrowed their pointers.
-    fly.runtime.mem_free(cpath, 0)
-    fly.runtime.mem_free(argv, (ulong)(slots * 8))
+    runtime.mem_free(cpath, 0)
+    runtime.mem_free(argv, (ulong)(slots * 8))
 
     return code
 }
@@ -152,7 +152,7 @@ public int execCapture(const string path, const pointer h, const string outPath)
     // argv = [ path, args..., NULL ] → (count + 2) pointer slots.
     int slots = count + 2
     pointer argv = 0
-    fly.runtime.mem_alloc((ulong)(slots * 8), argv)
+    runtime.mem_alloc((ulong)(slots * 8), argv)
 
     pointer cpath = strToCstr(path)
     mem.writePtr(argv, 0, cpath)
@@ -167,11 +167,11 @@ public int execCapture(const string path, const pointer h, const string outPath)
 
     pointer cout = strToCstr(outPath)
     int code = 0
-    fly.runtime.proc_exec_redirect(cpath, argv, cout, code)
+    runtime.proc_exec_redirect(cpath, argv, cout, code)
 
-    fly.runtime.mem_free(cpath, 0)
-    fly.runtime.mem_free(cout, 0)
-    fly.runtime.mem_free(argv, (ulong)(slots * 8))
+    runtime.mem_free(cpath, 0)
+    runtime.mem_free(cout, 0)
+    runtime.mem_free(argv, (ulong)(slots * 8))
 
     return code
 }
@@ -193,7 +193,7 @@ public int execCaptureAll(const string path, const pointer h, const string outPa
     // argv = [ path, args..., NULL ] → (count + 2) pointer slots.
     int slots = count + 2
     pointer argv = 0
-    fly.runtime.mem_alloc((ulong)(slots * 8), argv)
+    runtime.mem_alloc((ulong)(slots * 8), argv)
 
     pointer cpath = strToCstr(path)
     mem.writePtr(argv, 0, cpath)
@@ -209,12 +209,12 @@ public int execCaptureAll(const string path, const pointer h, const string outPa
     pointer cout = strToCstr(outPath)
     pointer cerr = strToCstr(errPath)
     int code = 0
-    fly.runtime.proc_exec_redirect2(cpath, argv, cout, cerr, code)
+    runtime.proc_exec_redirect2(cpath, argv, cout, cerr, code)
 
-    fly.runtime.mem_free(cpath, 0)
-    fly.runtime.mem_free(cout, 0)
-    fly.runtime.mem_free(cerr, 0)
-    fly.runtime.mem_free(argv, (ulong)(slots * 8))
+    runtime.mem_free(cpath, 0)
+    runtime.mem_free(cout, 0)
+    runtime.mem_free(cerr, 0)
+    runtime.mem_free(argv, (ulong)(slots * 8))
 
     return code
 }
@@ -230,10 +230,10 @@ public void argsFree(const pointer h) {
     while i < count {
         pointer cs = mem.readPtr(items, i * 8)
         if cs != 0 {
-            fly.runtime.mem_free(cs, 0)
+            runtime.mem_free(cs, 0)
         }
         i = i + 1
     }
-    fly.runtime.mem_free(items, 0)
-    fly.runtime.mem_free(h, 16)
+    runtime.mem_free(items, 0)
+    runtime.mem_free(h, 16)
 }

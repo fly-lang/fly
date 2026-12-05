@@ -1,8 +1,5 @@
 namespace fly.data
 
-import fly.llvm
-import fly.runtime
-
 // Stack<T> — LIFO over a growable contiguous buffer: push, pop and peek at the top.
 // Ownership: push deep-clones owned values (string); pop transfers ownership to the
 // caller (returns a fresh value and releases the slot); free releases live elements.

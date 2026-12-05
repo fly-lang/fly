@@ -1,0 +1,5 @@
+import fly.runtime
+
+void main() {
+    runtime.proc_exit(3)
+}

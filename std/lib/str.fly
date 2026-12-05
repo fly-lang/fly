@@ -8,7 +8,7 @@ import fly.data.List
 
 public int len(const string src) {
     int res
-    fly.llvm.strSize(src, res)
+    llvm.strSize(src, res)
     return res
 }
 
@@ -17,12 +17,12 @@ public int len(const string src) {
 // outside 0 <= i < len fails with 2989, like an array index.
 public byte byteAt(const string s, const int i) {
     int n = 0
-    fly.llvm.strSize(s, n)
+    llvm.strSize(s, n)
     if i < 0 || i >= n {
         fail 2989, "string index out of range"
     }
     byte b = 0
-    fly.llvm.strByteAt(s, i, b)
+    llvm.strByteAt(s, i, b)
     return b
 }
 
@@ -31,13 +31,13 @@ public byte byteAt(const string s, const int i) {
 // caller's slot (NRVO), so handing it back costs nothing.
 public string fromBytes(const pointer ptr, const int size) {
     string s = ""
-    fly.llvm.strMake(ptr, size, s)
+    llvm.strMake(ptr, size, s)
     return s
 }
 
 public bool isEmpty(const string src) {
     int s = 0
-    fly.llvm.strSize(src, s)
+    llvm.strSize(src, s)
     return s == 0
 }
 
@@ -48,8 +48,8 @@ public bool equals(const string a, const string b) {
 public bool equalsIgnoreCase(const string a, const string b) {
     int sa = 0
     int sb = 0
-    fly.llvm.strSize(a, sa)
-    fly.llvm.strSize(b, sb)
+    llvm.strSize(a, sa)
+    llvm.strSize(b, sb)
     if sa != sb {
         return false
     }
@@ -58,8 +58,8 @@ public bool equalsIgnoreCase(const string a, const string b) {
     while i < sa {
         byte ba = 0
         byte bb = 0
-        fly.llvm.strByteAt(a, i, ba)
-        fly.llvm.strByteAt(b, i, bb)
+        llvm.strByteAt(a, i, ba)
+        llvm.strByteAt(b, i, bb)
         int ica = ba
         int icb = bb
         if ica >= 65 && ica <= 90 {
@@ -80,8 +80,8 @@ public bool equalsIgnoreCase(const string a, const string b) {
 public bool startsWith(const string src, const string prefix) {
     int ss = 0
     int ps = 0
-    fly.llvm.strSize(src, ss)
-    fly.llvm.strSize(prefix, ps)
+    llvm.strSize(src, ss)
+    llvm.strSize(prefix, ps)
     if ps > ss {
         return false
     }
@@ -90,8 +90,8 @@ public bool startsWith(const string src, const string prefix) {
     while i < ps {
         byte bs = 0
         byte bp = 0
-        fly.llvm.strByteAt(src, i, bs)
-        fly.llvm.strByteAt(prefix, i, bp)
+        llvm.strByteAt(src, i, bs)
+        llvm.strByteAt(prefix, i, bp)
         if bs != bp {
             eq = false
             i = ps
@@ -104,8 +104,8 @@ public bool startsWith(const string src, const string prefix) {
 public bool endsWith(const string src, const string suffix) {
     int ss = 0
     int sfs = 0
-    fly.llvm.strSize(src, ss)
-    fly.llvm.strSize(suffix, sfs)
+    llvm.strSize(src, ss)
+    llvm.strSize(suffix, sfs)
     if sfs > ss {
         return false
     }
@@ -115,8 +115,8 @@ public bool endsWith(const string src, const string suffix) {
     while i < sfs {
         byte bs = 0
         byte bsf = 0
-        fly.llvm.strByteAt(src, offset + i, bs)
-        fly.llvm.strByteAt(suffix, i, bsf)
+        llvm.strByteAt(src, offset + i, bs)
+        llvm.strByteAt(suffix, i, bsf)
         if bs != bsf {
             eq = false
             i = sfs
@@ -129,8 +129,8 @@ public bool endsWith(const string src, const string suffix) {
 public int indexOf(const string src, const string sub) {
     int ss = 0
     int ns = 0
-    fly.llvm.strSize(src, ss)
-    fly.llvm.strSize(sub, ns)
+    llvm.strSize(src, ss)
+    llvm.strSize(sub, ns)
     if ns == 0 {
         return 0
     }
@@ -146,8 +146,8 @@ public int indexOf(const string src, const string sub) {
         while j < ns {
             byte bh = 0
             byte bn = 0
-            fly.llvm.strByteAt(src, i + j, bh)
-            fly.llvm.strByteAt(sub, j, bn)
+            llvm.strByteAt(src, i + j, bh)
+            llvm.strByteAt(sub, j, bn)
             if bh != bn {
                 match = false
                 j = ns
@@ -166,8 +166,8 @@ public int indexOf(const string src, const string sub) {
 public int lastIndexOf(const string src, const string sub) {
     int ss = 0
     int ns = 0
-    fly.llvm.strSize(src, ss)
-    fly.llvm.strSize(sub, ns)
+    llvm.strSize(src, ss)
+    llvm.strSize(sub, ns)
     if ns == 0 {
         // the empty string is found at the end, as indexOf finds it at 0
         // (it was -1 before fly-lang/fly#344)
@@ -185,8 +185,8 @@ public int lastIndexOf(const string src, const string sub) {
         while j < ns {
             byte bh = 0
             byte bn = 0
-            fly.llvm.strByteAt(src, i + j, bh)
-            fly.llvm.strByteAt(sub, j, bn)
+            llvm.strByteAt(src, i + j, bh)
+            llvm.strByteAt(sub, j, bn)
             if bh != bn {
                 match = false
                 j = ns
@@ -204,8 +204,8 @@ public int lastIndexOf(const string src, const string sub) {
 public bool contains(const string src, const string sub) {
     int ss = 0
     int ns = 0
-    fly.llvm.strSize(src, ss)
-    fly.llvm.strSize(sub, ns)
+    llvm.strSize(src, ss)
+    llvm.strSize(sub, ns)
     if ns == 0 {
         return true
     }
@@ -221,8 +221,8 @@ public bool contains(const string src, const string sub) {
         while j < ns {
             byte bh = 0
             byte bn = 0
-            fly.llvm.strByteAt(src, i + j, bh)
-            fly.llvm.strByteAt(sub, j, bn)
+            llvm.strByteAt(src, i + j, bh)
+            llvm.strByteAt(sub, j, bn)
             if bh != bn {
                 match = false
                 j = ns
@@ -241,8 +241,8 @@ public bool contains(const string src, const string sub) {
 public int count(const string src, const string sub) {
     int ss = 0
     int ns = 0
-    fly.llvm.strSize(src, ss)
-    fly.llvm.strSize(sub, ns)
+    llvm.strSize(src, ss)
+    llvm.strSize(sub, ns)
     if ns == 0 || ns > ss {
         return 0
     }
@@ -254,8 +254,8 @@ public int count(const string src, const string sub) {
         while j < ns {
             byte bh = 0
             byte bn = 0
-            fly.llvm.strByteAt(src, i + j, bh)
-            fly.llvm.strByteAt(sub, j, bn)
+            llvm.strByteAt(src, i + j, bh)
+            llvm.strByteAt(sub, j, bn)
             if bh != bn {
                 match = false
                 j = ns
@@ -277,42 +277,42 @@ public int count(const string src, const string sub) {
 public string toUpper(const string src) {
     string res = ""
     int size = 0
-    fly.llvm.strSize(src, size)
+    llvm.strSize(src, size)
     pointer buf = 0
-    fly.runtime.mem_alloc((ulong)size, buf)
+    runtime.mem_alloc((ulong)size, buf)
     int i = 0
     while i < size {
         byte b = 0
-        fly.llvm.strByteAt(src, i, b)
+        llvm.strByteAt(src, i, b)
         int ib = b
         if ib >= 97 && ib <= 122 {
             ib = ib - 32
         }
-        fly.llvm.strPoke(buf, i, (byte)ib)
+        llvm.strPoke(buf, i, (byte)ib)
         i = i + 1
     }
-    fly.llvm.strMake(buf, size, res)
+    llvm.strMake(buf, size, res)
     return res
 }
 
 public string toLower(const string src) {
     string res = ""
     int size = 0
-    fly.llvm.strSize(src, size)
+    llvm.strSize(src, size)
     pointer buf = 0
-    fly.runtime.mem_alloc((ulong)size, buf)
+    runtime.mem_alloc((ulong)size, buf)
     int i = 0
     while i < size {
         byte b = 0
-        fly.llvm.strByteAt(src, i, b)
+        llvm.strByteAt(src, i, b)
         int ib = b
         if ib >= 65 && ib <= 90 {
             ib = ib + 32
         }
-        fly.llvm.strPoke(buf, i, (byte)ib)
+        llvm.strPoke(buf, i, (byte)ib)
         i = i + 1
     }
-    fly.llvm.strMake(buf, size, res)
+    llvm.strMake(buf, size, res)
     return res
 }
 
@@ -325,102 +325,102 @@ private bool isTrimmed(const byte b) {
 public string trim(const string src) {
     string res = ""
     int size = 0
-    fly.llvm.strSize(src, size)
+    llvm.strSize(src, size)
     int lo = 0
     int hi = size
     byte b = 0
     // guard the first read like trimLeft/trimRight: an EMPTY heap string may
     // have no readable byte 0, and an unguarded strByteAt segfaults on it
     if lo < hi {
-        fly.llvm.strByteAt(src, lo, b)
+        llvm.strByteAt(src, lo, b)
     }
     while lo < hi && isTrimmed(b) {
         lo = lo + 1
         if lo < hi {
-            fly.llvm.strByteAt(src, lo, b)
+            llvm.strByteAt(src, lo, b)
         }
     }
     if hi > lo {
-        fly.llvm.strByteAt(src, hi - 1, b)
+        llvm.strByteAt(src, hi - 1, b)
         while hi > lo && isTrimmed(b) {
             hi = hi - 1
             if hi > lo {
-                fly.llvm.strByteAt(src, hi - 1, b)
+                llvm.strByteAt(src, hi - 1, b)
             }
         }
     }
     int len = hi - lo
     pointer buf = 0
-    fly.runtime.mem_alloc((ulong)len, buf)
+    runtime.mem_alloc((ulong)len, buf)
     int i = 0
     while i < len {
-        fly.llvm.strByteAt(src, lo + i, b)
-        fly.llvm.strPoke(buf, i, b)
+        llvm.strByteAt(src, lo + i, b)
+        llvm.strPoke(buf, i, b)
         i = i + 1
     }
-    fly.llvm.strMake(buf, len, res)
+    llvm.strMake(buf, len, res)
     return res
 }
 
 public string trimLeft(const string src) {
     string res = ""
     int size = 0
-    fly.llvm.strSize(src, size)
+    llvm.strSize(src, size)
     int lo = 0
     byte b = 0
     if lo < size {
-        fly.llvm.strByteAt(src, lo, b)
+        llvm.strByteAt(src, lo, b)
     }
     while lo < size && isTrimmed(b) {
         lo = lo + 1
         if lo < size {
-            fly.llvm.strByteAt(src, lo, b)
+            llvm.strByteAt(src, lo, b)
         }
     }
     int len = size - lo
     pointer buf = 0
-    fly.runtime.mem_alloc((ulong)len, buf)
+    runtime.mem_alloc((ulong)len, buf)
     int i = 0
     while i < len {
-        fly.llvm.strByteAt(src, lo + i, b)
-        fly.llvm.strPoke(buf, i, b)
+        llvm.strByteAt(src, lo + i, b)
+        llvm.strPoke(buf, i, b)
         i = i + 1
     }
-    fly.llvm.strMake(buf, len, res)
+    llvm.strMake(buf, len, res)
     return res
 }
 
 public string trimRight(const string src) {
     string res = ""
     int size = 0
-    fly.llvm.strSize(src, size)
+    llvm.strSize(src, size)
     int hi = size
     byte b = 0
     if hi > 0 {
-        fly.llvm.strByteAt(src, hi - 1, b)
+        llvm.strByteAt(src, hi - 1, b)
         while hi > 0 && isTrimmed(b) {
             hi = hi - 1
             if hi > 0 {
-                fly.llvm.strByteAt(src, hi - 1, b)
+                llvm.strByteAt(src, hi - 1, b)
             }
         }
     }
     pointer buf = 0
-    fly.runtime.mem_alloc((ulong)hi, buf)
+    runtime.mem_alloc((ulong)hi, buf)
     int i = 0
     while i < hi {
-        fly.llvm.strByteAt(src, i, b)
-        fly.llvm.strPoke(buf, i, b)
+        llvm.strByteAt(src, i, b)
+        llvm.strPoke(buf, i, b)
         i = i + 1
     }
-    fly.llvm.strMake(buf, hi, res)
+    llvm.strMake(buf, hi, res)
     return res
 }
 
 public string substring(const string src, const int start, const int end) {
     string res = ""
     int size = 0
-    fly.llvm.strSize(src, size)
+    llvm.strSize(src, size)
     int s = start
     int e = end
     if s < 0 {
@@ -434,15 +434,15 @@ public string substring(const string src, const int start, const int end) {
     }
     int len = e - s
     pointer buf = 0
-    fly.runtime.mem_alloc((ulong)len, buf)
+    runtime.mem_alloc((ulong)len, buf)
     byte b = 0
     int i = 0
     while i < len {
-        fly.llvm.strByteAt(src, s + i, b)
-        fly.llvm.strPoke(buf, i, b)
+        llvm.strByteAt(src, s + i, b)
+        llvm.strPoke(buf, i, b)
         i = i + 1
     }
-    fly.llvm.strMake(buf, len, res)
+    llvm.strMake(buf, len, res)
     return res
 }
 
@@ -453,11 +453,11 @@ public string concat(const string a, const string b) {
 public string repeat(const string src, const int count) {
     string res = ""
     int size = 0
-    fly.llvm.strSize(src, size)
+    llvm.strSize(src, size)
     if count <= 0 || size == 0 {
         pointer empty = 0
-        fly.runtime.mem_alloc(1, empty)
-        fly.llvm.strMake(empty, 0, res)
+        runtime.mem_alloc(1, empty)
+        llvm.strMake(empty, 0, res)
         return res
     }
     // A string's size is an int: a product past that is not representable, and
@@ -469,19 +469,19 @@ public string repeat(const string src, const int count) {
     }
     int newSize = (int)total
     pointer buf = 0
-    fly.runtime.mem_alloc((ulong)newSize, buf)
+    runtime.mem_alloc((ulong)newSize, buf)
     byte b = 0
     int ci = 0
     while ci < count {
         int si = 0
         while si < size {
-            fly.llvm.strByteAt(src, si, b)
-            fly.llvm.strPoke(buf, ci * size + si, b)
+            llvm.strByteAt(src, si, b)
+            llvm.strPoke(buf, ci * size + si, b)
             si = si + 1
         }
         ci = ci + 1
     }
-    fly.llvm.strMake(buf, newSize, res)
+    llvm.strMake(buf, newSize, res)
     return res
 }
 
@@ -490,9 +490,9 @@ public string replace(const string src, const string from, const string to) {
     int ss = 0
     int fs = 0
     int ts = 0
-    fly.llvm.strSize(src, ss)
-    fly.llvm.strSize(from, fs)
-    fly.llvm.strSize(to, ts)
+    llvm.strSize(src, ss)
+    llvm.strSize(from, fs)
+    llvm.strSize(to, ts)
     if fs == 0 {
         res = src
         return res
@@ -507,8 +507,8 @@ public string replace(const string src, const string from, const string to) {
             while cj < fs {
                 byte cbh = 0
                 byte cbn = 0
-                fly.llvm.strByteAt(src, ci + cj, cbh)
-                fly.llvm.strByteAt(from, cj, cbn)
+                llvm.strByteAt(src, ci + cj, cbh)
+                llvm.strByteAt(from, cj, cbn)
                 if cbh != cbn {
                     cm = false
                     cj = fs
@@ -529,7 +529,7 @@ public string replace(const string src, const string from, const string to) {
     }
     int newSize = ss + occ * (ts - fs)
     pointer buf = 0
-    fly.runtime.mem_alloc((ulong)newSize, buf)
+    runtime.mem_alloc((ulong)newSize, buf)
     int ri = 0
     int wi = 0
     byte b = 0
@@ -543,8 +543,8 @@ public string replace(const string src, const string from, const string to) {
             while j < fs {
                 byte bh = 0
                 byte bn = 0
-                fly.llvm.strByteAt(src, ri + j, bh)
-                fly.llvm.strByteAt(from, j, bn)
+                llvm.strByteAt(src, ri + j, bh)
+                llvm.strByteAt(from, j, bn)
                 if bh != bn {
                     match = false
                     j = fs
@@ -555,21 +555,21 @@ public string replace(const string src, const string from, const string to) {
         if match {
             int k = 0
             while k < ts {
-                fly.llvm.strByteAt(to, k, b)
-                fly.llvm.strPoke(buf, wi, b)
+                llvm.strByteAt(to, k, b)
+                llvm.strPoke(buf, wi, b)
                 wi = wi + 1
                 k = k + 1
             }
             ri = ri + fs
         }
         if match == false {
-            fly.llvm.strByteAt(src, ri, b)
-            fly.llvm.strPoke(buf, wi, b)
+            llvm.strByteAt(src, ri, b)
+            llvm.strPoke(buf, wi, b)
             wi = wi + 1
             ri = ri + 1
         }
     }
-    fly.llvm.strMake(buf, newSize, res)
+    llvm.strMake(buf, newSize, res)
     return res
 }
 
@@ -587,21 +587,21 @@ public string convert(const int src) {
     // One buffer, filled back to front and handed to the string as it is: the old
     // scratch-then-copy version leaked the scratch on every call.
     pointer buf = 0
-    fly.runtime.mem_alloc(12, buf)                    // "-2147483648" is 11 bytes
+    runtime.mem_alloc(12, buf)                    // "-2147483648" is 11 bytes
     int len = 0
     if n == 0 {
-        fly.llvm.strPoke(buf, 0, 48)
+        llvm.strPoke(buf, 0, 48)
         len = 1
     }
     while n < 0 {
         int q = n / 10
         int digit = q * 10 - n
-        fly.llvm.strPoke(buf, len, (byte)(48 + digit))
+        llvm.strPoke(buf, len, (byte)(48 + digit))
         len = len + 1
         n = q
     }
     if src < 0 {
-        fly.llvm.strPoke(buf, len, 45)
+        llvm.strPoke(buf, len, 45)
         len = len + 1
     }
     int lo = 0
@@ -609,14 +609,14 @@ public string convert(const int src) {
     while lo < hi {
         byte bl = 0
         byte bh = 0
-        fly.llvm.ptrByteAt(buf, lo, bl)
-        fly.llvm.ptrByteAt(buf, hi, bh)
-        fly.llvm.strPoke(buf, lo, bh)
-        fly.llvm.strPoke(buf, hi, bl)
+        llvm.ptrByteAt(buf, lo, bl)
+        llvm.ptrByteAt(buf, hi, bh)
+        llvm.strPoke(buf, lo, bh)
+        llvm.strPoke(buf, hi, bl)
         lo = lo + 1
         hi = hi - 1
     }
-    fly.llvm.strMake(buf, len, res)
+    llvm.strMake(buf, len, res)
     return res
 }
 
@@ -631,21 +631,21 @@ public string convertL(const long src) {
         n = 0 - n
     }
     pointer buf = 0
-    fly.runtime.mem_alloc(21, buf)                    // "-9223372036854775808" is 20 bytes
+    runtime.mem_alloc(21, buf)                    // "-9223372036854775808" is 20 bytes
     int len = 0
     if n == 0 {
-        fly.llvm.strPoke(buf, 0, 48)
+        llvm.strPoke(buf, 0, 48)
         len = 1
     }
     while n < 0 {
         long q = n / 10
         int digit = (int)(q * 10 - n)
-        fly.llvm.strPoke(buf, len, (byte)(48 + digit))
+        llvm.strPoke(buf, len, (byte)(48 + digit))
         len = len + 1
         n = q
     }
     if src < 0 {
-        fly.llvm.strPoke(buf, len, 45)
+        llvm.strPoke(buf, len, 45)
         len = len + 1
     }
     int lo = 0
@@ -653,14 +653,14 @@ public string convertL(const long src) {
     while lo < hi {
         byte bl = 0
         byte bh = 0
-        fly.llvm.ptrByteAt(buf, lo, bl)
-        fly.llvm.ptrByteAt(buf, hi, bh)
-        fly.llvm.strPoke(buf, lo, bh)
-        fly.llvm.strPoke(buf, hi, bl)
+        llvm.ptrByteAt(buf, lo, bl)
+        llvm.ptrByteAt(buf, hi, bh)
+        llvm.strPoke(buf, lo, bh)
+        llvm.strPoke(buf, hi, bl)
         lo = lo + 1
         hi = hi - 1
     }
-    fly.llvm.strMake(buf, len, res)
+    llvm.strMake(buf, len, res)
     return res
 }
 
@@ -826,21 +826,21 @@ public string fromCharCode(const int cp) {
         n = 3
     }
     pointer buf = 0
-    fly.runtime.mem_alloc((ulong)n, buf)
+    runtime.mem_alloc((ulong)n, buf)
     if n == 1 {
-        fly.llvm.strPoke(buf, 0, (byte)v)
+        llvm.strPoke(buf, 0, (byte)v)
     } elsif n == 2 {
-        fly.llvm.strPoke(buf, 0, (byte)(192 | (v >> 6)))
-        fly.llvm.strPoke(buf, 1, (byte)(128 | (v & 63)))
+        llvm.strPoke(buf, 0, (byte)(192 | (v >> 6)))
+        llvm.strPoke(buf, 1, (byte)(128 | (v & 63)))
     } elsif n == 3 {
-        fly.llvm.strPoke(buf, 0, (byte)(224 | (v >> 12)))
-        fly.llvm.strPoke(buf, 1, (byte)(128 | ((v >> 6) & 63)))
-        fly.llvm.strPoke(buf, 2, (byte)(128 | (v & 63)))
+        llvm.strPoke(buf, 0, (byte)(224 | (v >> 12)))
+        llvm.strPoke(buf, 1, (byte)(128 | ((v >> 6) & 63)))
+        llvm.strPoke(buf, 2, (byte)(128 | (v & 63)))
     } else {
-        fly.llvm.strPoke(buf, 0, (byte)(240 | (v >> 18)))
-        fly.llvm.strPoke(buf, 1, (byte)(128 | ((v >> 12) & 63)))
-        fly.llvm.strPoke(buf, 2, (byte)(128 | ((v >> 6) & 63)))
-        fly.llvm.strPoke(buf, 3, (byte)(128 | (v & 63)))
+        llvm.strPoke(buf, 0, (byte)(240 | (v >> 18)))
+        llvm.strPoke(buf, 1, (byte)(128 | ((v >> 12) & 63)))
+        llvm.strPoke(buf, 2, (byte)(128 | ((v >> 6) & 63)))
+        llvm.strPoke(buf, 3, (byte)(128 | (v & 63)))
     }
     return fly.str.fromBytes(buf, n)
 }
@@ -1146,16 +1146,16 @@ public double toDouble(const string s, int errOut) {
     }
     // The syntax is checked: the C library does the correctly rounded conversion.
     pointer buf = 0
-    fly.runtime.mem_alloc((ulong)(n + 1), buf)
+    runtime.mem_alloc((ulong)(n + 1), buf)
     int k = 0
     while k < n {
-        fly.llvm.strPoke(buf, k, fly.str.byteAt(s, k))
+        llvm.strPoke(buf, k, fly.str.byteAt(s, k))
         k = k + 1
     }
-    fly.llvm.strPoke(buf, n, 0)
+    llvm.strPoke(buf, n, 0)
     double v = 0.0
-    fly.runtime.num_strtod(buf, v)
-    fly.runtime.mem_free(buf, 0)
+    runtime.num_strtod(buf, v)
+    runtime.mem_free(buf, 0)
     if fly.str.isInfD(v) {
         errOut = 2
         return 0.0
@@ -1200,19 +1200,19 @@ public string convertD(const double v) {
     // Fewest significant digits (1..17; 17 always round-trips) whose text reads
     // back as v. num_gcvt writes the C library's %g-like layout into buf.
     pointer buf = 0
-    fly.runtime.mem_alloc(40, buf)
+    runtime.mem_alloc(40, buf)
     int p = 1
     while p < 17 {
-        fly.runtime.num_gcvt(v, p, buf)
+        runtime.num_gcvt(v, p, buf)
         double back = 0.0
-        fly.runtime.num_strtod(buf, back)
+        runtime.num_strtod(buf, back)
         if back == v {
             break
         }
         p = p + 1
     }
     if p == 17 {
-        fly.runtime.num_gcvt(v, 17, buf)
+        runtime.num_gcvt(v, 17, buf)
     }
 
     // Read sign, digits and exponent back out of the C text: value = 0.D x 10^point
@@ -1228,7 +1228,7 @@ public string convertD(const double v) {
     bool go = true
     while go {
         byte b = 0
-        fly.llvm.ptrByteAt(buf, i, b)
+        llvm.ptrByteAt(buf, i, b)
         int c = b & 255
         if c == 0 {
             go = false
@@ -1252,7 +1252,7 @@ public string convertD(const double v) {
         }
         i = i + 1
     }
-    fly.runtime.mem_free(buf, 0)
+    runtime.mem_free(buf, 0)
     if expNeg {
         exp = 0 - exp
     }

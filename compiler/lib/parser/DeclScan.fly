@@ -1,7 +1,6 @@
 namespace fly.compiler.parser
 import fly.compiler.basic.*
 import fly.str
-import fly.llvm
 
 // ─────────────────────────────────────────────────────────────────────────────
 // DeclScan — byte-level scan of a source buffer for its TOP-LEVEL declarations.

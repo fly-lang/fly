@@ -153,7 +153,7 @@ public List<string> dirNames(const string dir) {
     }
     long lenL = (long)de.len
     int n = 0
-    fly.llvm.longToInt(lenL, n)
+    llvm.longToInt(lenL, n)
     int i = 0
     while i < n {
         int off = i * 56

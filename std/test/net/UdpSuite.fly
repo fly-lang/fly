@@ -180,7 +180,7 @@ suite UdpSuite {
                 pointer from = net.fromNew()
                 assert.assertEqL(net.recvFrom(srv, rbuf, 512, from), 512, 215)
                 string got = ""
-                fly.llvm.strMake(rbuf, 512, got)
+                llvm.strMake(rbuf, 512, got)
                 assert.assertStr(got, payload, 216)
                 net.fromFree(from)
                 mem.free(buf, 512)

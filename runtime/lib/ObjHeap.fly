@@ -1,5 +1,7 @@
 namespace fly.runtime
 
+import fly.llvm
+
 // ─────────────────────────────────────────────────────────────────────────────
 // The object heap (fly-lang/fly#235) — where every class object lives: `new`
 // calls obj_alloc, `delete` calls obj_free. Shared by the three runtimes; each provides the four
@@ -100,7 +102,7 @@ public void objHeapThreaded() {
         if lk == 0 {
             fly.runtime.mem_oom()
         }
-        fly.llvm.memset(lk, 0, 8)
+        llvm.memset(lk, 0, 8)
         ErrChainState.lock = lk
     }
 }
@@ -137,7 +139,7 @@ private void ohUnlock() {
 // ohBit — bit `i` of the bitmap at `bm`.
 private void ohBit(const pointer bm, const int i, bool out) {
     long w = 0
-    fly.llvm.ptrReadLong(bm, (i >> 6) * 8, w)
+    llvm.ptrReadLong(bm, (i >> 6) * 8, w)
     long one = 1
     long m = one << (i & 63)
     out = (w & m) != 0
@@ -146,7 +148,7 @@ private void ohBit(const pointer bm, const int i, bool out) {
 private void ohSetBit(const pointer bm, const int i, const bool on) {
     int off = (i >> 6) * 8
     long w = 0
-    fly.llvm.ptrReadLong(bm, off, w)
+    llvm.ptrReadLong(bm, off, w)
     long one = 1
     long m = one << (i & 63)
     if on {
@@ -154,22 +156,22 @@ private void ohSetBit(const pointer bm, const int i, const bool on) {
     } else {
         w = w & (m ^ (0 - one))
     }
-    fly.llvm.ptrPokeLong(bm, off, w)
+    llvm.ptrPokeLong(bm, off, w)
 }
 
 // ohClearSlot — slot `idx` of small span `s` leaves the live set: its two bits,
 // the span's live count and the totals.
 private void ohClearSlot(const pointer s, const int idx) {
     int bmBytes = 0
-    fly.llvm.ptrReadInt(s, 84, bmBytes)
+    llvm.ptrReadInt(s, 84, bmBytes)
     pointer bm = s + 128
     ohSetBit(bm, idx, false)
     ohSetBit(bm + bmBytes, idx, false)
     int live = 0
-    fly.llvm.ptrReadInt(s, 16, live)
-    fly.llvm.ptrPokeInt(s, 16, live - 1)
+    llvm.ptrReadInt(s, 16, live)
+    llvm.ptrPokeInt(s, 16, live - 1)
     int slotSize = 0
-    fly.llvm.ptrReadInt(s, 8, slotSize)
+    llvm.ptrReadInt(s, 8, slotSize)
     ohUncount(slotSize)
 }
 
@@ -177,11 +179,11 @@ private void ohClearSlot(const pointer s, const int idx) {
 private void ohUncount(const long bytes) {
     pointer cb = ObjHeapState.base
     long n = 0
-    fly.llvm.ptrReadLong(cb, 32, n)
-    fly.llvm.ptrPokeLong(cb, 32, n - 1)
+    llvm.ptrReadLong(cb, 32, n)
+    llvm.ptrPokeLong(cb, 32, n - 1)
     long t = 0
-    fly.llvm.ptrReadLong(cb, 40, t)
-    fly.llvm.ptrPokeLong(cb, 40, t - bytes)
+    llvm.ptrReadLong(cb, 40, t)
+    llvm.ptrPokeLong(cb, 40, t - bytes)
 }
 
 // ── set-up ───────────────────────────────────────────────────────────────────
@@ -207,11 +209,11 @@ private void ohInit() {
         ObjHeapState.state = 2
         return
     }
-    fly.llvm.ptrPokeLong(cb, 8, b + span)
-    fly.llvm.ptrPokeLong(cb, 16, b + 1048576)
-    fly.llvm.ptrPokeLong(cb, 24, b + region)
-    fly.llvm.ptrPokeLong(cb, 96, (long)raw)
-    fly.llvm.ptrPokeLong(cb, 104, region + span)
+    llvm.ptrPokeLong(cb, 8, b + span)
+    llvm.ptrPokeLong(cb, 16, b + 1048576)
+    llvm.ptrPokeLong(cb, 24, b + region)
+    llvm.ptrPokeLong(cb, 96, (long)raw)
+    llvm.ptrPokeLong(cb, 104, region + span)
     // the classes: 16..128 by 16, then about 25% steps to 2048
     int c = 0
     while c < 24 {
@@ -233,10 +235,10 @@ private void ohInit() {
             bmBytes = ((n + 63) / 64) * 8
             first = (128 + 2 * bmBytes + 15) / 16 * 16
         }
-        fly.llvm.ptrPokeInt(cb, 768 + 4 * c, size)
-        fly.llvm.ptrPokeInt(cb, 896 + 4 * c, n)
-        fly.llvm.ptrPokeInt(cb, 1024 + 4 * c, first)
-        fly.llvm.ptrPokeInt(cb, 1152 + 4 * c, bmBytes)
+        llvm.ptrPokeInt(cb, 768 + 4 * c, size)
+        llvm.ptrPokeInt(cb, 896 + 4 * c, n)
+        llvm.ptrPokeInt(cb, 1024 + 4 * c, first)
+        llvm.ptrPokeInt(cb, 1152 + 4 * c, bmBytes)
         c = c + 1
     }
     // size → class, in 16-byte units (1..128)
@@ -246,14 +248,14 @@ private void ohInit() {
         bool small = true
         while small {
             int cs = 0
-            fly.llvm.ptrReadInt(cb, 768 + 4 * cls, cs)
+            llvm.ptrReadInt(cb, 768 + 4 * cls, cs)
             if cs < k * 16 {
                 cls = cls + 1
             } else {
                 small = false
             }
         }
-        fly.llvm.ptrPokeByte(cb, 1280 + k, (byte)cls)
+        llvm.ptrPokeByte(cb, 1280 + k, (byte)cls)
         k = k + 1
     }
     ObjHeapState.base = cb
@@ -269,15 +271,15 @@ private void ohBump(const long n, pointer out) {
     out = 0
     pointer cb = ObjHeapState.base
     long b = 0
-    fly.llvm.ptrReadLong(cb, 8, b)
+    llvm.ptrReadLong(cb, 8, b)
     long nb = b + n * 65536
     long limit = 0
-    fly.llvm.ptrReadLong(cb, 24, limit)
+    llvm.ptrReadLong(cb, 24, limit)
     if nb > limit {
         return
     }
     long ct = 0
-    fly.llvm.ptrReadLong(cb, 16, ct)
+    llvm.ptrReadLong(cb, 16, ct)
     while ct < nb {
         long chunk = 1048576
         if nb - ct > chunk {
@@ -293,9 +295,9 @@ private void ohBump(const long n, pointer out) {
             return
         }
         ct = ct + chunk
-        fly.llvm.ptrPokeLong(cb, 16, ct)
+        llvm.ptrPokeLong(cb, 16, ct)
     }
-    fly.llvm.ptrPokeLong(cb, 8, nb)
+    llvm.ptrPokeLong(cb, 8, nb)
     out = b
 }
 
@@ -337,7 +339,7 @@ private void ohRuns(const pointer st, pointer out) {
 // ohOwner — the state of the class span `s` belongs to (0: none).
 private void ohOwner(const pointer s, pointer out) {
     long o = 0
-    fly.llvm.ptrReadLong(s, 104, o)
+    llvm.ptrReadLong(s, 104, o)
     out = o
 }
 
@@ -345,38 +347,38 @@ private void ohOwner(const pointer s, pointer out) {
 // spans that have a free slot and are not its current span.
 private void ohPartialPush(const pointer s, const pointer head) {
     long h0 = 0
-    fly.llvm.ptrReadLong(head, 0, h0)
-    fly.llvm.ptrPokeLong(s, 32, h0)
-    fly.llvm.ptrPokeLong(s, 40, 0)
+    llvm.ptrReadLong(head, 0, h0)
+    llvm.ptrPokeLong(s, 32, h0)
+    llvm.ptrPokeLong(s, 40, 0)
     if h0 != 0 {
         pointer h = h0
-        fly.llvm.ptrPokeLong(h, 40, (long)s)
+        llvm.ptrPokeLong(h, 40, (long)s)
     }
-    fly.llvm.ptrPokeLong(head, 0, (long)s)
-    fly.llvm.ptrPokeInt(s, 48, 1)
+    llvm.ptrPokeLong(head, 0, (long)s)
+    llvm.ptrPokeInt(s, 48, 1)
 }
 
 private void ohPartialRemove(const pointer s, const pointer head) {
     int inList = 0
-    fly.llvm.ptrReadInt(s, 48, inList)
+    llvm.ptrReadInt(s, 48, inList)
     if inList == 0 {
         return
     }
     long nx = 0
-    fly.llvm.ptrReadLong(s, 32, nx)
+    llvm.ptrReadLong(s, 32, nx)
     long pv = 0
-    fly.llvm.ptrReadLong(s, 40, pv)
+    llvm.ptrReadLong(s, 40, pv)
     if pv != 0 {
         pointer pp = pv
-        fly.llvm.ptrPokeLong(pp, 32, nx)
+        llvm.ptrPokeLong(pp, 32, nx)
     } else {
-        fly.llvm.ptrPokeLong(head, 0, nx)
+        llvm.ptrPokeLong(head, 0, nx)
     }
     if nx != 0 {
         pointer np = nx
-        fly.llvm.ptrPokeLong(np, 40, pv)
+        llvm.ptrPokeLong(np, 40, pv)
     }
-    fly.llvm.ptrPokeInt(s, 48, 0)
+    llvm.ptrPokeInt(s, 48, 0)
 }
 
 // ohNewSmall — a span for size class c of the class `st`: one of the class's
@@ -390,25 +392,25 @@ private void ohNewSmall(const int c, const pointer st, pointer out) {
     ohPoolN(st, pna)
     pointer s = 0
     long pool = 0
-    fly.llvm.ptrReadLong(pa, 0, pool)
+    llvm.ptrReadLong(pa, 0, pool)
     long poolN = 0
-    fly.llvm.ptrReadLong(pna, 0, poolN)
+    llvm.ptrReadLong(pna, 0, poolN)
     if pool != 0 {
         s = pool
         long nx = 0
-        fly.llvm.ptrReadLong(s, 32, nx)
-        fly.llvm.ptrPokeLong(pa, 0, nx)
-        fly.llvm.ptrPokeLong(pna, 0, poolN - 1)
+        llvm.ptrReadLong(s, 32, nx)
+        llvm.ptrPokeLong(pa, 0, nx)
+        llvm.ptrPokeLong(pna, 0, poolN - 1)
         long committed = 0
-        fly.llvm.ptrReadLong(s, 64, committed)
+        llvm.ptrReadLong(s, 64, committed)
         if committed == 0 {
             int ok = 0
             fly.runtime.vm_commit(s + 16384, 49152, ok)
             if ok == 0 {
                 // keep it pooled for later; take a fresh span instead
-                fly.llvm.ptrPokeLong(s, 32, nx)
-                fly.llvm.ptrPokeLong(pa, 0, (long)s)
-                fly.llvm.ptrPokeLong(pna, 0, poolN)
+                llvm.ptrPokeLong(s, 32, nx)
+                llvm.ptrPokeLong(pa, 0, (long)s)
+                llvm.ptrPokeLong(pna, 0, poolN)
                 ohBump(1, s)
             }
         }
@@ -420,22 +422,22 @@ private void ohNewSmall(const int c, const pointer st, pointer out) {
         return
     }
     int first = 0
-    fly.llvm.ptrReadInt(cb, 1024 + 4 * c, first)
+    llvm.ptrReadInt(cb, 1024 + 4 * c, first)
     pointer hdrSize = first
-    fly.llvm.memset(s, 0, hdrSize)
+    llvm.memset(s, 0, hdrSize)
     int v = 0
-    fly.llvm.ptrPokeInt(s, 0, 1)
-    fly.llvm.ptrPokeInt(s, 4, c)
-    fly.llvm.ptrReadInt(cb, 768 + 4 * c, v)
-    fly.llvm.ptrPokeInt(s, 8, v)
-    fly.llvm.ptrReadInt(cb, 896 + 4 * c, v)
-    fly.llvm.ptrPokeInt(s, 12, v)
-    fly.llvm.ptrPokeInt(s, 52, first)
-    fly.llvm.ptrPokeLong(s, 56, 1)
-    fly.llvm.ptrPokeLong(s, 64, 1)
-    fly.llvm.ptrReadInt(cb, 1152 + 4 * c, v)
-    fly.llvm.ptrPokeInt(s, 84, v)
-    fly.llvm.ptrPokeLong(s, 104, (long)st)
+    llvm.ptrPokeInt(s, 0, 1)
+    llvm.ptrPokeInt(s, 4, c)
+    llvm.ptrReadInt(cb, 768 + 4 * c, v)
+    llvm.ptrPokeInt(s, 8, v)
+    llvm.ptrReadInt(cb, 896 + 4 * c, v)
+    llvm.ptrPokeInt(s, 12, v)
+    llvm.ptrPokeInt(s, 52, first)
+    llvm.ptrPokeLong(s, 56, 1)
+    llvm.ptrPokeLong(s, 64, 1)
+    llvm.ptrReadInt(cb, 1152 + 4 * c, v)
+    llvm.ptrPokeInt(s, 84, v)
+    llvm.ptrPokeLong(s, 104, (long)st)
 }
 
 // ohRefill — the current span of the class `st` (size class c) is full, or
@@ -445,7 +447,7 @@ private void ohRefill(const int c, const pointer st, pointer out) {
     pointer pa = 0
     ohPart(st, c, pa)
     long part = 0
-    fly.llvm.ptrReadLong(pa, 0, part)
+    llvm.ptrReadLong(pa, 0, part)
     pointer s = part
     if part != 0 {
         ohPartialRemove(s, pa)
@@ -456,7 +458,7 @@ private void ohRefill(const int c, const pointer st, pointer out) {
     if s != 0 {
         pointer ca = 0
         ohCur(st, c, ca)
-        fly.llvm.ptrPokeLong(ca, 0, (long)s)
+        llvm.ptrPokeLong(ca, 0, (long)s)
     }
 }
 
@@ -464,7 +466,7 @@ private void ohRefill(const int c, const pointer st, pointer out) {
 // pooled span of the class (16 for the shared pool of state 0) its slots are
 // given back to the system (the header page stays: it links the pool).
 private void ohPoolSpan(const pointer s) {
-    fly.llvm.ptrPokeInt(s, 0, 3)
+    llvm.ptrPokeInt(s, 0, 3)
     pointer st = 0
     ohOwner(s, st)
     pointer pa = 0
@@ -472,20 +474,20 @@ private void ohPoolSpan(const pointer s) {
     pointer pna = 0
     ohPoolN(st, pna)
     long poolN = 0
-    fly.llvm.ptrReadLong(pna, 0, poolN)
+    llvm.ptrReadLong(pna, 0, poolN)
     long keep = 1
     if st == 0 {
         keep = 16
     }
     if poolN >= keep {
         fly.runtime.vm_decommit(s + 16384, 49152)
-        fly.llvm.ptrPokeLong(s, 64, 0)
+        llvm.ptrPokeLong(s, 64, 0)
     }
     long pool = 0
-    fly.llvm.ptrReadLong(pa, 0, pool)
-    fly.llvm.ptrPokeLong(s, 32, pool)
-    fly.llvm.ptrPokeLong(pa, 0, (long)s)
-    fly.llvm.ptrPokeLong(pna, 0, poolN + 1)
+    llvm.ptrReadLong(pa, 0, pool)
+    llvm.ptrPokeLong(s, 32, pool)
+    llvm.ptrPokeLong(pa, 0, (long)s)
+    llvm.ptrPokeLong(pna, 0, poolN + 1)
 }
 
 // ── allocation ───────────────────────────────────────────────────────────────
@@ -501,19 +503,19 @@ private void ohLarge(const ulong size, const pointer st, pointer out) {
     pointer s = 0
     long prev = 0
     long it = 0
-    fly.llvm.ptrReadLong(ra, 0, it)
+    llvm.ptrReadLong(ra, 0, it)
     while it != 0 {
         pointer r = it
         long rc = 0
-        fly.llvm.ptrReadLong(r, 56, rc)
+        llvm.ptrReadLong(r, 56, rc)
         long nx = 0
-        fly.llvm.ptrReadLong(r, 32, nx)
+        llvm.ptrReadLong(r, 32, nx)
         if rc >= need {
             if prev == 0 {
-                fly.llvm.ptrPokeLong(ra, 0, nx)
+                llvm.ptrPokeLong(ra, 0, nx)
             } else {
                 pointer pr = prev
-                fly.llvm.ptrPokeLong(pr, 32, nx)
+                llvm.ptrPokeLong(pr, 32, nx)
             }
             s = r
             it = 0
@@ -524,15 +526,15 @@ private void ohLarge(const ulong size, const pointer st, pointer out) {
     }
     long count = need
     if s != 0 {
-        fly.llvm.ptrReadLong(s, 56, count)
+        llvm.ptrReadLong(s, 56, count)
         int ok = 0
         fly.runtime.vm_commit(s + 16384, (ulong)(count * 65536 - 16384), ok)
         if ok == 0 {
             // back on the list; a fresh run instead
             long head = 0
-            fly.llvm.ptrReadLong(ra, 0, head)
-            fly.llvm.ptrPokeLong(s, 32, head)
-            fly.llvm.ptrPokeLong(ra, 0, (long)s)
+            llvm.ptrReadLong(ra, 0, head)
+            llvm.ptrPokeLong(s, 32, head)
+            llvm.ptrPokeLong(ra, 0, (long)s)
             s = 0
             count = need
         }
@@ -544,18 +546,18 @@ private void ohLarge(const ulong size, const pointer st, pointer out) {
         }
     }
     pointer hdr128 = 128
-    fly.llvm.memset(s, 0, hdr128)
-    fly.llvm.ptrPokeInt(s, 0, 2)
-    fly.llvm.ptrPokeInt(s, 16, 1)
-    fly.llvm.ptrPokeLong(s, 56, count)
-    fly.llvm.ptrPokeLong(s, 96, (long)size)
-    fly.llvm.ptrPokeLong(s, 104, (long)st)
+    llvm.memset(s, 0, hdr128)
+    llvm.ptrPokeInt(s, 0, 2)
+    llvm.ptrPokeInt(s, 16, 1)
+    llvm.ptrPokeLong(s, 56, count)
+    llvm.ptrPokeLong(s, 96, (long)size)
+    llvm.ptrPokeLong(s, 104, (long)st)
     long n = 0
-    fly.llvm.ptrReadLong(cb, 32, n)
-    fly.llvm.ptrPokeLong(cb, 32, n + 1)
+    llvm.ptrReadLong(cb, 32, n)
+    llvm.ptrPokeLong(cb, 32, n + 1)
     long t = 0
-    fly.llvm.ptrReadLong(cb, 40, t)
-    fly.llvm.ptrPokeLong(cb, 40, t + (long)size)
+    llvm.ptrReadLong(cb, 40, t)
+    llvm.ptrPokeLong(cb, 40, t + (long)size)
     out = s + 128
 }
 
@@ -594,71 +596,71 @@ public void obj_alloc_in(const ulong size, const pointer st, pointer out) {
             units = 1
         }
         byte cbyte = 0
-        fly.llvm.ptrByteAt(cb, 1280 + units, cbyte)
+        llvm.ptrByteAt(cb, 1280 + units, cbyte)
         int c = cbyte & 255
         pointer ca = 0
         ohCur(st, c, ca)
         long cur = 0
-        fly.llvm.ptrReadLong(ca, 0, cur)
+        llvm.ptrReadLong(ca, 0, cur)
         pointer s = cur
         int live = 0
         int count = 0
         if cur != 0 {
-            fly.llvm.ptrReadInt(s, 16, live)
-            fly.llvm.ptrReadInt(s, 12, count)
+            llvm.ptrReadInt(s, 16, live)
+            llvm.ptrReadInt(s, 12, count)
         }
         if cur == 0 || live == count {
             ohRefill(c, st, s)
             if s != 0 {
-                fly.llvm.ptrReadInt(s, 16, live)
+                llvm.ptrReadInt(s, 16, live)
             }
         }
         if s != 0 {
             int slotSize = 0
-            fly.llvm.ptrReadInt(s, 8, slotSize)
+            llvm.ptrReadInt(s, 8, slotSize)
             int first = 0
-            fly.llvm.ptrReadInt(s, 52, first)
+            llvm.ptrReadInt(s, 52, first)
             int bi = 0
-            fly.llvm.ptrReadInt(s, 20, bi)
+            llvm.ptrReadInt(s, 20, bi)
             int idx = bi
             long one = 1
             if live < bi {
                 // a freed slot below the bump index: the first 0 of the live
                 // bitmap from the hint on (every word before the hint is full)
                 int k = 0
-                fly.llvm.ptrReadInt(s, 24, k)
+                llvm.ptrReadInt(s, 24, k)
                 bool go = true
                 while go {
                     long w = 0
-                    fly.llvm.ptrReadLong(s, 128 + k * 8, w)
+                    llvm.ptrReadLong(s, 128 + k * 8, w)
                     long free = w ^ (0 - one)
                     if free != 0 {
                         int bit = 0
-                        fly.llvm.cttz(free, bit)
+                        llvm.cttz(free, bit)
                         idx = k * 64 + bit
                         go = false
                     } else {
                         k = k + 1
                     }
                 }
-                fly.llvm.ptrPokeInt(s, 24, k)
+                llvm.ptrPokeInt(s, 24, k)
             } else {
-                fly.llvm.ptrPokeInt(s, 20, bi + 1)
+                llvm.ptrPokeInt(s, 20, bi + 1)
             }
             p = s + first + idx * slotSize
             // live bit of the slot
             int woff = 128 + (idx >> 6) * 8
             long m = one << (idx & 63)
             long w2 = 0
-            fly.llvm.ptrReadLong(s, woff, w2)
-            fly.llvm.ptrPokeLong(s, woff, w2 | m)
-            fly.llvm.ptrPokeInt(s, 16, live + 1)
+            llvm.ptrReadLong(s, woff, w2)
+            llvm.ptrPokeLong(s, woff, w2 | m)
+            llvm.ptrPokeInt(s, 16, live + 1)
             long n = 0
-            fly.llvm.ptrReadLong(cb, 32, n)
-            fly.llvm.ptrPokeLong(cb, 32, n + 1)
+            llvm.ptrReadLong(cb, 32, n)
+            llvm.ptrPokeLong(cb, 32, n + 1)
             long t = 0
-            fly.llvm.ptrReadLong(cb, 40, t)
-            fly.llvm.ptrPokeLong(cb, 40, t + slotSize)
+            llvm.ptrReadLong(cb, 40, t)
+            llvm.ptrPokeLong(cb, 40, t + slotSize)
         }
     } else {
         ohLarge(size, st, p)
@@ -683,11 +685,11 @@ public void obj_alloc_in(const ulong size, const pointer st, pointer out) {
 private void ohSlot(const pointer s, const long a, int out) {
     out = 0 - 1
     int first = 0
-    fly.llvm.ptrReadInt(s, 52, first)
+    llvm.ptrReadInt(s, 52, first)
     int slotSize = 0
-    fly.llvm.ptrReadInt(s, 8, slotSize)
+    llvm.ptrReadInt(s, 8, slotSize)
     int bi = 0
-    fly.llvm.ptrReadInt(s, 20, bi)
+    llvm.ptrReadInt(s, 20, bi)
     long off = a - (long)s - first
     if off < 0 {
         return
@@ -707,38 +709,38 @@ private void ohFreeSmall(const pointer s, const int idx) {
     pointer cb = ObjHeapState.base
     ohClearSlot(s, idx)
     long tearing = 0
-    fly.llvm.ptrReadLong(cb, 64, tearing)
+    llvm.ptrReadLong(cb, 64, tearing)
     if tearing != 0 {
         return                          // teardown: nothing is reused, links stay out
     }
     // the search for a free slot starts no later than this one's bitmap word
     int hint = 0
-    fly.llvm.ptrReadInt(s, 24, hint)
+    llvm.ptrReadInt(s, 24, hint)
     if (idx >> 6) < hint {
-        fly.llvm.ptrPokeInt(s, 24, idx >> 6)
+        llvm.ptrPokeInt(s, 24, idx >> 6)
     }
     int c = 0
-    fly.llvm.ptrReadInt(s, 4, c)
+    llvm.ptrReadInt(s, 4, c)
     pointer st = 0
     ohOwner(s, st)
     pointer ca = 0
     ohCur(st, c, ca)
     long cur = 0
-    fly.llvm.ptrReadLong(ca, 0, cur)
+    llvm.ptrReadLong(ca, 0, cur)
     if cur == (long)s {
         return
     }
     pointer pa = 0
     ohPart(st, c, pa)
     int live = 0
-    fly.llvm.ptrReadInt(s, 16, live)
+    llvm.ptrReadInt(s, 16, live)
     if live == 0 {
         ohPartialRemove(s, pa)
         ohPoolSpan(s)
         return
     }
     int inList = 0
-    fly.llvm.ptrReadInt(s, 48, inList)
+    llvm.ptrReadInt(s, 48, inList)
     if inList == 0 {
         ohPartialPush(s, pa)
     }
@@ -747,35 +749,35 @@ private void ohFreeSmall(const pointer s, const int idx) {
 // ohFreeLarge — the run of large span `s` goes back (lock held).
 private void ohFreeLarge(const pointer s) {
     int live = 0
-    fly.llvm.ptrReadInt(s, 16, live)
+    llvm.ptrReadInt(s, 16, live)
     if live == 0 {
         return
     }
-    fly.llvm.ptrPokeInt(s, 16, 0)
-    fly.llvm.ptrPokeInt(s, 76, 0)
+    llvm.ptrPokeInt(s, 16, 0)
+    llvm.ptrPokeInt(s, 76, 0)
     long size = 0
-    fly.llvm.ptrReadLong(s, 96, size)
+    llvm.ptrReadLong(s, 96, size)
     ohUncount(size)
     pointer cb = ObjHeapState.base
     long tearing = 0
-    fly.llvm.ptrReadLong(cb, 64, tearing)
+    llvm.ptrReadLong(cb, 64, tearing)
     if tearing != 0 {
         return
     }
     long count = 0
-    fly.llvm.ptrReadLong(s, 56, count)
+    llvm.ptrReadLong(s, 56, count)
     if count * 65536 > 16384 {
         fly.runtime.vm_decommit(s + 16384, (ulong)(count * 65536 - 16384))
     }
-    fly.llvm.ptrPokeInt(s, 0, 4)
+    llvm.ptrPokeInt(s, 0, 4)
     pointer st = 0
     ohOwner(s, st)
     pointer ra = 0
     ohRuns(st, ra)
     long head = 0
-    fly.llvm.ptrReadLong(ra, 0, head)
-    fly.llvm.ptrPokeLong(s, 32, head)
-    fly.llvm.ptrPokeLong(ra, 0, (long)s)
+    llvm.ptrReadLong(ra, 0, head)
+    llvm.ptrPokeLong(s, 32, head)
+    llvm.ptrPokeLong(ra, 0, (long)s)
 }
 
 // obj_free — give an object back. Outside the region it is
@@ -798,7 +800,7 @@ public void obj_free(const pointer p) {
     }
     pointer cb = ObjHeapState.base
     long bump = 0
-    fly.llvm.ptrReadLong(cb, 8, bump)
+    llvm.ptrReadLong(cb, 8, bump)
     if a < (long)cb + 65536 || a >= bump {
         fly.runtime.free(p)
         return
@@ -809,13 +811,13 @@ public void obj_free(const pointer p) {
     }
     pointer s = a & (0 - 65536)
     int kind = 0
-    fly.llvm.ptrReadInt(s, 0, kind)
+    llvm.ptrReadInt(s, 0, kind)
     if kind == 1 {
         int idx = 0
         ohSlot(s, a, idx)
         if idx >= 0 {
             long w = 0
-            fly.llvm.ptrReadLong(s, 128 + (idx >> 6) * 8, w)
+            llvm.ptrReadLong(s, 128 + (idx >> 6) * 8, w)
             long one = 1
             long m = one << (idx & 63)
             if (w & m) != 0 {
@@ -843,12 +845,12 @@ public void obj_dying(const pointer p) {
     long a = (long)p
     pointer cb = ObjHeapState.base
     long bump = 0
-    fly.llvm.ptrReadLong(cb, 8, bump)
+    llvm.ptrReadLong(cb, 8, bump)
     if a < (long)cb + 65536 || a >= bump {
         return
     }
     long tearing = 0
-    fly.llvm.ptrReadLong(cb, 64, tearing)
+    llvm.ptrReadLong(cb, 64, tearing)
     if tearing != 0 {
         return
     }
@@ -858,17 +860,17 @@ public void obj_dying(const pointer p) {
     }
     pointer s = a & (0 - 65536)
     int kind = 0
-    fly.llvm.ptrReadInt(s, 0, kind)
+    llvm.ptrReadInt(s, 0, kind)
     if kind == 1 {
         int idx = 0
         ohSlot(s, a, idx)
         if idx >= 0 {
             int bmBytes = 0
-            fly.llvm.ptrReadInt(s, 84, bmBytes)
+            llvm.ptrReadInt(s, 84, bmBytes)
             ohSetBit(s + 128 + bmBytes, idx, true)
         }
     } elsif kind == 2 {
-        fly.llvm.ptrPokeInt(s, 76, 1)
+        llvm.ptrPokeInt(s, 76, 1)
     }
     if locked {
         ohUnlock()
@@ -887,19 +889,19 @@ public void obj_check(const pointer p, int out) {
     long a = (long)p
     pointer cb = ObjHeapState.base
     long bump = 0
-    fly.llvm.ptrReadLong(cb, 8, bump)
+    llvm.ptrReadLong(cb, 8, bump)
     if a < (long)cb + 65536 || a >= bump {
         return
     }
     long tearing = 0
-    fly.llvm.ptrReadLong(cb, 64, tearing)
+    llvm.ptrReadLong(cb, 64, tearing)
     int dead = 2
     if tearing != 0 {
         dead = 1
     }
     pointer s = a & (0 - 65536)
     int kind = 0
-    fly.llvm.ptrReadInt(s, 0, kind)
+    llvm.ptrReadInt(s, 0, kind)
     if kind == 1 {
         int idx = 0
         ohSlot(s, a, idx)
@@ -908,7 +910,7 @@ public void obj_check(const pointer p, int out) {
             return
         }
         long w = 0
-        fly.llvm.ptrReadLong(s, 128 + (idx >> 6) * 8, w)
+        llvm.ptrReadLong(s, 128 + (idx >> 6) * 8, w)
         long one = 1
         long m = one << (idx & 63)
         if (w & m) == 0 {
@@ -917,7 +919,7 @@ public void obj_check(const pointer p, int out) {
         }
         if tearing == 0 {
             int bmBytes = 0
-            fly.llvm.ptrReadInt(s, 84, bmBytes)
+            llvm.ptrReadInt(s, 84, bmBytes)
             bool dying = false
             ohBit(s + 128 + bmBytes, idx, dying)
             if dying {
@@ -933,14 +935,14 @@ public void obj_check(const pointer p, int out) {
             return
         }
         int live = 0
-        fly.llvm.ptrReadInt(s, 16, live)
+        llvm.ptrReadInt(s, 16, live)
         if live == 0 {
             out = dead
             return
         }
         if tearing == 0 {
             int dying2 = 0
-            fly.llvm.ptrReadInt(s, 76, dying2)
+            llvm.ptrReadInt(s, 76, dying2)
             if dying2 != 0 {
                 out = 2
             }
@@ -967,20 +969,20 @@ public void obj_owned(const pointer p, int out) {
     long a = (long)p
     pointer cb = ObjHeapState.base
     long bump = 0
-    fly.llvm.ptrReadLong(cb, 8, bump)
+    llvm.ptrReadLong(cb, 8, bump)
     if a < (long)cb + 65536 || a >= bump {
         return
     }
     pointer s = a & (0 - 65536)
     int kind = 0
-    fly.llvm.ptrReadInt(s, 0, kind)
+    llvm.ptrReadInt(s, 0, kind)
     if kind == 1 {
         int idx = 0
         ohSlot(s, a, idx)
         int first = 0
-        fly.llvm.ptrReadInt(s, 52, first)
+        llvm.ptrReadInt(s, 52, first)
         int slotSize = 0
-        fly.llvm.ptrReadInt(s, 8, slotSize)
+        llvm.ptrReadInt(s, 8, slotSize)
         if a != (long)s + first + idx * slotSize {
             return
         }
@@ -1002,7 +1004,7 @@ private void ohLive(const int which, long out) {
     if ObjHeapState.state != 1 {
         return
     }
-    fly.llvm.ptrReadLong(ObjHeapState.base, 32 + 8 * which, out)
+    llvm.ptrReadLong(ObjHeapState.base, 32 + 8 * which, out)
 }
 
 // obj_case_begin / obj_case_end — around a suite case: objects the case left
@@ -1050,7 +1052,7 @@ public void obj_static_add(const pointer node) {
     if locked {
         ohLock()
     }
-    fly.llvm.ptrPokeLong(node, 0, (long)ObjStaticState.head)
+    llvm.ptrPokeLong(node, 0, (long)ObjStaticState.head)
     ObjStaticState.head = node
     if locked {
         ohUnlock()
@@ -1080,9 +1082,9 @@ public void obj_static_node(pointer out) {
         return
     }
     long nx = 0
-    fly.llvm.ptrReadLong(n, 0, nx)
+    llvm.ptrReadLong(n, 0, nx)
     long fn = 0
-    fly.llvm.ptrReadLong(n, 8, fn)
+    llvm.ptrReadLong(n, 8, fn)
     ObjStaticState.cursor = nx
     out = fn
 }
@@ -1094,7 +1096,7 @@ public void obj_static_pop(pointer out) {
     while ObjStaticState.next < ObjStaticState.count {
         pointer e = ObjStaticState.log + ObjStaticState.next * 8
         long a = 0
-        fly.llvm.ptrReadLong(e, 0, a)
+        llvm.ptrReadLong(e, 0, a)
         ObjStaticState.next = ObjStaticState.next + 1
         pointer o = a
         pointer ti = 0
@@ -1123,7 +1125,7 @@ private void ohStaticRecord(const pointer s, const long a, const int kind) {
             return
         }
         int bmBytes = 0
-        fly.llvm.ptrReadInt(s, 84, bmBytes)
+        llvm.ptrReadInt(s, 84, bmBytes)
         bool seen = false
         ohBit(s + 128 + bmBytes, idx, seen)
         if seen {
@@ -1131,21 +1133,21 @@ private void ohStaticRecord(const pointer s, const long a, const int kind) {
         }
         ohSetBit(s + 128 + bmBytes, idx, true)
         int slotSize = 0
-        fly.llvm.ptrReadInt(s, 8, slotSize)
+        llvm.ptrReadInt(s, 8, slotSize)
         bytes = slotSize
     } elsif kind == 2 {
         int live2 = 0
-        fly.llvm.ptrReadInt(s, 16, live2)
+        llvm.ptrReadInt(s, 16, live2)
         if live2 == 0 {
             return
         }
         int seen2 = 0
-        fly.llvm.ptrReadInt(s, 76, seen2)
+        llvm.ptrReadInt(s, 76, seen2)
         if seen2 != 0 {
             return
         }
-        fly.llvm.ptrPokeInt(s, 76, 1)
-        fly.llvm.ptrReadLong(s, 96, bytes)
+        llvm.ptrPokeInt(s, 76, 1)
+        llvm.ptrReadLong(s, 96, bytes)
     } else {
         return
     }
@@ -1163,7 +1165,7 @@ private void ohStaticRecord(const pointer s, const long a, const int kind) {
         ObjStaticState.cap = ncap
     }
     pointer e = ObjStaticState.log + ObjStaticState.count * 8
-    fly.llvm.ptrPokeLong(e, 0, a)
+    llvm.ptrPokeLong(e, 0, a)
     ObjStaticState.count = ObjStaticState.count + 1
     ObjStaticState.bytes = ObjStaticState.bytes + bytes
 }
@@ -1175,20 +1177,20 @@ private void ohStaticClear() {
     while i < ObjStaticState.count {
         pointer e = ObjStaticState.log + i * 8
         long a = 0
-        fly.llvm.ptrReadLong(e, 0, a)
+        llvm.ptrReadLong(e, 0, a)
         pointer s = a & (0 - 65536)
         int kind = 0
-        fly.llvm.ptrReadInt(s, 0, kind)
+        llvm.ptrReadInt(s, 0, kind)
         if kind == 1 {
             int idx = 0
             ohSlot(s, a, idx)
             if idx >= 0 {
                 int bmBytes = 0
-                fly.llvm.ptrReadInt(s, 84, bmBytes)
+                llvm.ptrReadInt(s, 84, bmBytes)
                 ohSetBit(s + 128 + bmBytes, idx, false)
             }
         } elsif kind == 2 {
-            fly.llvm.ptrPokeInt(s, 76, 0)
+            llvm.ptrPokeInt(s, 76, 0)
         }
         i = i + 1
     }
@@ -1202,14 +1204,14 @@ private void ohStaticClear() {
 private void ohHeld(const pointer s, const int i, bool out) {
     out = false
     int kind = 0
-    fly.llvm.ptrReadInt(s, 0, kind)
+    llvm.ptrReadInt(s, 0, kind)
     if kind == 1 {
         int bmBytes = 0
-        fly.llvm.ptrReadInt(s, 84, bmBytes)
+        llvm.ptrReadInt(s, 84, bmBytes)
         ohBit(s + 128 + bmBytes, i, out)
     } elsif kind == 2 {
         int c = 0
-        fly.llvm.ptrReadInt(s, 76, c)
+        llvm.ptrReadInt(s, 76, c)
         out = c != 0
     }
 }
@@ -1218,9 +1220,9 @@ private void ohHeld(const pointer s, const int i, bool out) {
 
 private void ohLit(const string s) {
     pointer p = 0
-    fly.llvm.strGetPtr(s, p)
+    llvm.strGetPtr(s, p)
     int n = 0
-    fly.llvm.strSize(s, n)
+    llvm.strSize(s, n)
     long w = 0
     fly.runtime.io_write(2, p, (ulong)n, w)
 }
@@ -1230,7 +1232,7 @@ private void ohCStr(const pointer s) {
     bool go = true
     while go {
         byte b = 0
-        fly.llvm.ptrByteAt(s, n, b)
+        llvm.ptrByteAt(s, n, b)
         if b == 0 {
             go = false
         } else {
@@ -1250,12 +1252,12 @@ private void ohDec(const long v) {
     long t = v
     int i = 23
     if t == 0 {
-        fly.llvm.ptrPokeByte(buf, i, 48)
+        llvm.ptrPokeByte(buf, i, 48)
         i = i - 1
     }
     while t > 0 {
         long d = t % 10
-        fly.llvm.ptrPokeByte(buf, i, (byte)(48 + d))
+        llvm.ptrPokeByte(buf, i, (byte)(48 + d))
         i = i - 1
         t = t / 10
     }
@@ -1286,28 +1288,28 @@ private void ohDec(const long v) {
 private void ohTypeInfo(const pointer obj, pointer out) {
     out = 0
     long vt = 0
-    fly.llvm.ptrReadLong(obj, 0, vt)
+    llvm.ptrReadLong(obj, 0, vt)
     if vt == 0 {
         return
     }
     pointer vp = vt - 24
     long magic = 0
-    fly.llvm.ptrReadLong(vp, 0, magic)
+    llvm.ptrReadLong(vp, 0, magic)
     if magic != 3561329519710792774 {         // "FlyVTbl1"
         return
     }
     long ti = 0
-    fly.llvm.ptrReadLong(vp, 8, ti)
+    llvm.ptrReadLong(vp, 8, ti)
     out = ti
 }
 
 // ohNextSpan — the span after `s` (a run counts its spans).
 private void ohNextSpan(const pointer s, long out) {
     int kind = 0
-    fly.llvm.ptrReadInt(s, 0, kind)
+    llvm.ptrReadInt(s, 0, kind)
     long n = 1
     if kind == 2 || kind == 4 {
-        fly.llvm.ptrReadLong(s, 56, n)
+        llvm.ptrReadLong(s, 56, n)
     }
     if n < 1 {
         n = 1
@@ -1320,7 +1322,7 @@ private void ohNextSpan(const pointer s, long out) {
 private void ohSlotObject(const pointer s, const int i, pointer out) {
     out = 0
     int kind = 0
-    fly.llvm.ptrReadInt(s, 0, kind)
+    llvm.ptrReadInt(s, 0, kind)
     if kind == 1 {
         bool live = false
         ohBit(s + 128, i, live)
@@ -1328,15 +1330,15 @@ private void ohSlotObject(const pointer s, const int i, pointer out) {
             return
         }
         int first = 0
-        fly.llvm.ptrReadInt(s, 52, first)
+        llvm.ptrReadInt(s, 52, first)
         int slotSize = 0
-        fly.llvm.ptrReadInt(s, 8, slotSize)
+        llvm.ptrReadInt(s, 8, slotSize)
         out = s + first + i * slotSize
         return
     }
     if kind == 2 {
         int live2 = 0
-        fly.llvm.ptrReadInt(s, 16, live2)
+        llvm.ptrReadInt(s, 16, live2)
         if live2 == 0 {
             return
         }
@@ -1348,9 +1350,9 @@ private void ohSlotObject(const pointer s, const int i, pointer out) {
 private void ohSlots(const pointer s, int out) {
     out = 0
     int kind = 0
-    fly.llvm.ptrReadInt(s, 0, kind)
+    llvm.ptrReadInt(s, 0, kind)
     if kind == 1 {
-        fly.llvm.ptrReadInt(s, 20, out)
+        llvm.ptrReadInt(s, 20, out)
     } elsif kind == 2 {
         out = 1
     }
@@ -1359,17 +1361,17 @@ private void ohSlots(const pointer s, int out) {
 // ohObjectBytes — the size the report counts for object `o` of span `s`.
 private void ohObjectBytes(const pointer s, const pointer ti, long out) {
     if ti != 0 {
-        fly.llvm.ptrReadLong(ti, 8, out)
+        llvm.ptrReadLong(ti, 8, out)
         return
     }
     int kind = 0
-    fly.llvm.ptrReadInt(s, 0, kind)
+    llvm.ptrReadInt(s, 0, kind)
     if kind == 2 {
-        fly.llvm.ptrReadLong(s, 96, out)
+        llvm.ptrReadLong(s, 96, out)
         return
     }
     int slotSize = 0
-    fly.llvm.ptrReadInt(s, 8, slotSize)
+    llvm.ptrReadInt(s, 8, slotSize)
     out = slotSize
 }
 
@@ -1385,20 +1387,20 @@ private void ohAdd(const pointer tab, const int cap, const pointer ti, const lon
     while tries < cap {
         pointer e = tab + i * 24
         long k = 0
-        fly.llvm.ptrReadLong(e, 0, k)
+        llvm.ptrReadLong(e, 0, k)
         long used = 0
-        fly.llvm.ptrReadLong(e, 8, used)
+        llvm.ptrReadLong(e, 8, used)
         long sum = 0
-        fly.llvm.ptrReadLong(e, 16, sum)
+        llvm.ptrReadLong(e, 16, sum)
         if used == 0 {
-            fly.llvm.ptrPokeLong(e, 0, (long)ti)
-            fly.llvm.ptrPokeLong(e, 8, 1)
-            fly.llvm.ptrPokeLong(e, 16, bytes)
+            llvm.ptrPokeLong(e, 0, (long)ti)
+            llvm.ptrPokeLong(e, 8, 1)
+            llvm.ptrPokeLong(e, 16, bytes)
             return
         }
         if k == (long)ti {
-            fly.llvm.ptrPokeLong(e, 8, used + 1)
-            fly.llvm.ptrPokeLong(e, 16, sum + bytes)
+            llvm.ptrPokeLong(e, 8, used + 1)
+            llvm.ptrPokeLong(e, 16, sum + bytes)
             return
         }
         i = (i + 1) % cap
@@ -1420,9 +1422,9 @@ private void ohNameLess(const long a, const long b, bool out) {
     pointer pa = a
     pointer pb = b
     long nal = 0
-    fly.llvm.ptrReadLong(pa, 0, nal)
+    llvm.ptrReadLong(pa, 0, nal)
     long nbl = 0
-    fly.llvm.ptrReadLong(pb, 0, nbl)
+    llvm.ptrReadLong(pb, 0, nbl)
     pointer na = nal
     pointer nb = nbl
     int i = 0
@@ -1430,8 +1432,8 @@ private void ohNameLess(const long a, const long b, bool out) {
     while go {
         byte x = 0
         byte y = 0
-        fly.llvm.ptrByteAt(na, i, x)
-        fly.llvm.ptrByteAt(nb, i, y)
+        llvm.ptrByteAt(na, i, x)
+        llvm.ptrByteAt(nb, i, y)
         int xi = x & 255
         int yi = y & 255
         if xi != yi {
@@ -1455,9 +1457,9 @@ private void ohPrintTable(const pointer tab, const int cap) {
         while j < cap {
             pointer e = tab + j * 24
             long cnt = 0
-            fly.llvm.ptrReadLong(e, 8, cnt)
+            llvm.ptrReadLong(e, 8, cnt)
             long eti = 0
-            fly.llvm.ptrReadLong(e, 0, eti)
+            llvm.ptrReadLong(e, 0, eti)
             if cnt > 0 {
                 bool take = false
                 if best < 0 || cnt > bestCount {
@@ -1483,7 +1485,7 @@ private void ohPrintTable(const pointer tab, const int cap) {
             } else {
                 pointer wp = bestTi
                 long npl = 0
-                fly.llvm.ptrReadLong(wp, 0, npl)
+                llvm.ptrReadLong(wp, 0, npl)
                 pointer np = npl
                 ohCStr(np)
             }
@@ -1491,10 +1493,10 @@ private void ohPrintTable(const pointer tab, const int cap) {
             ohDec(bestCount)
             ohLit(", ")
             long wb = 0
-            fly.llvm.ptrReadLong(w, 16, wb)
+            llvm.ptrReadLong(w, 16, wb)
             ohDec(wb)
             ohLit(" B\n")
-            fly.llvm.ptrPokeLong(w, 8, 0)
+            llvm.ptrPokeLong(w, 8, 0)
         }
     }
 }
@@ -1511,11 +1513,11 @@ private void ohReport(long out) {
         fly.runtime.mem_oom()
     }
     pointer tabSize = cap * 24
-    fly.llvm.memset(tab, 0, tabSize)
+    llvm.memset(tab, 0, tabSize)
     long totalBytes = 0
     long s = (long)cb + 65536
     long end = 0
-    fly.llvm.ptrReadLong(cb, 8, end)
+    llvm.ptrReadLong(cb, 8, end)
     while s < end {
         pointer sp = s
         int n = 0
@@ -1568,7 +1570,7 @@ public void obj_teardown_begin(long out) {
     ohReport(reported)
     ohStaticClear()
     ohLive(0, out)
-    fly.llvm.ptrPokeLong(ObjHeapState.base, 64, 1)
+    llvm.ptrPokeLong(ObjHeapState.base, 64, 1)
 }
 
 // obj_iter — start pass `phase` (1 mark, 2 roots, 3 rest) at the first span.
@@ -1577,9 +1579,9 @@ public void obj_iter(const int phase) {
         return
     }
     pointer cb = ObjHeapState.base
-    fly.llvm.ptrPokeLong(cb, 112, (long)cb + 65536)
-    fly.llvm.ptrPokeLong(cb, 120, 0)
-    fly.llvm.ptrPokeLong(cb, 128, phase)
+    llvm.ptrPokeLong(cb, 112, (long)cb + 65536)
+    llvm.ptrPokeLong(cb, 120, 0)
+    llvm.ptrPokeLong(cb, 128, phase)
 }
 
 // ohTake — pass `phase` meets slot `idx` of `s` holding the live object `o`:
@@ -1591,7 +1593,7 @@ private void ohTake(const pointer s, const int idx, const pointer o, const int p
     ohTypeInfo(o, ti)
     out = ti != 0
     int kind = 0
-    fly.llvm.ptrReadInt(s, 0, kind)
+    llvm.ptrReadInt(s, 0, kind)
     if phase == 1 {
         return
     }
@@ -1599,11 +1601,11 @@ private void ohTake(const pointer s, const int idx, const pointer o, const int p
         bool child = false
         if kind == 1 {
             int bmBytes = 0
-            fly.llvm.ptrReadInt(s, 84, bmBytes)
+            llvm.ptrReadInt(s, 84, bmBytes)
             ohBit(s + 128 + bmBytes, idx, child)
         } else {
             int c2 = 0
-            fly.llvm.ptrReadInt(s, 76, c2)
+            llvm.ptrReadInt(s, 76, c2)
             child = c2 != 0
         }
         if child {
@@ -1614,9 +1616,9 @@ private void ohTake(const pointer s, const int idx, const pointer o, const int p
     if kind == 1 {
         ohClearSlot(s, idx)
     } else {
-        fly.llvm.ptrPokeInt(s, 16, 0)
+        llvm.ptrPokeInt(s, 16, 0)
         long size = 0
-        fly.llvm.ptrReadLong(s, 96, size)
+        llvm.ptrReadLong(s, 96, size)
         ohUncount(size)
     }
 }
@@ -1629,15 +1631,15 @@ public void obj_next(pointer out) {
     }
     pointer cb = ObjHeapState.base
     long phl = 0
-    fly.llvm.ptrReadLong(cb, 128, phl)
+    llvm.ptrReadLong(cb, 128, phl)
     int phase = (int)phl
     long s = 0
-    fly.llvm.ptrReadLong(cb, 112, s)
+    llvm.ptrReadLong(cb, 112, s)
     long il = 0
-    fly.llvm.ptrReadLong(cb, 120, il)
+    llvm.ptrReadLong(cb, 120, il)
     int i = (int)il
     long end = 0
-    fly.llvm.ptrReadLong(cb, 8, end)
+    llvm.ptrReadLong(cb, 8, end)
     while s < end {
         pointer sp = s
         int n = 0
@@ -1649,8 +1651,8 @@ public void obj_next(pointer out) {
                 bool give = false
                 ohTake(sp, i, o, phase, give)
                 if give {
-                    fly.llvm.ptrPokeLong(cb, 112, s)
-                    fly.llvm.ptrPokeLong(cb, 120, i + 1)
+                    llvm.ptrPokeLong(cb, 112, s)
+                    llvm.ptrPokeLong(cb, 120, i + 1)
                     out = o
                     return
                 }
@@ -1660,8 +1662,8 @@ public void obj_next(pointer out) {
         ohNextSpan(sp, s)
         i = 0
     }
-    fly.llvm.ptrPokeLong(cb, 112, s)
-    fly.llvm.ptrPokeLong(cb, 120, 0)
+    llvm.ptrPokeLong(cb, 112, s)
+    llvm.ptrPokeLong(cb, 120, 0)
 }
 
 // obj_mark_child — pass 1: `p` (an object or null) is owned or held by another
@@ -1676,13 +1678,13 @@ public void obj_mark_child(const pointer p) {
     long a = (long)p
     pointer cb = ObjHeapState.base
     long bump = 0
-    fly.llvm.ptrReadLong(cb, 8, bump)
+    llvm.ptrReadLong(cb, 8, bump)
     if a < (long)cb + 65536 || a >= bump {
         return
     }
     pointer s = a & (0 - 65536)
     int kind = 0
-    fly.llvm.ptrReadInt(s, 0, kind)
+    llvm.ptrReadInt(s, 0, kind)
     // a walk of the static fields: `p` is reached from one
     if ObjStaticState.collecting != 0 {
         ohStaticRecord(s, a, kind)
@@ -1693,11 +1695,11 @@ public void obj_mark_child(const pointer p) {
         ohSlot(s, a, idx)
         if idx >= 0 {
             int bmBytes = 0
-            fly.llvm.ptrReadInt(s, 84, bmBytes)
+            llvm.ptrReadInt(s, 84, bmBytes)
             ohSetBit(s + 128 + bmBytes, idx, true)
         }
     } elsif kind == 2 {
-        fly.llvm.ptrPokeInt(s, 76, 1)
+        llvm.ptrPokeInt(s, 76, 1)
     }
 }
 
@@ -1709,9 +1711,9 @@ public void obj_teardown_end() {
     }
     pointer cb = ObjHeapState.base
     long rawl = 0
-    fly.llvm.ptrReadLong(cb, 96, rawl)
+    llvm.ptrReadLong(cb, 96, rawl)
     long rawSize = 0
-    fly.llvm.ptrReadLong(cb, 104, rawSize)
+    llvm.ptrReadLong(cb, 104, rawSize)
     pointer raw = rawl
     ObjHeapState.state = 3
     fly.runtime.vm_release(raw, (ulong)rawSize)
@@ -1780,10 +1782,10 @@ private void ecAppend(const pointer slot, const int code, const pointer msg, con
         ErrChainState.cap = ncap
     }
     pointer e = ErrChainState.buf + ErrChainState.count * 32
-    fly.llvm.ptrPokeLong(e, 0, (long)slot)
-    fly.llvm.ptrPokeInt(e, 8, code)
-    fly.llvm.ptrPokeLong(e, 16, (long)msg)
-    fly.llvm.ptrPokeLong(e, 24, (long)obj)
+    llvm.ptrPokeLong(e, 0, (long)slot)
+    llvm.ptrPokeInt(e, 8, code)
+    llvm.ptrPokeLong(e, 16, (long)msg)
+    llvm.ptrPokeLong(e, 24, (long)obj)
     ErrChainState.count = ErrChainState.count + 1
 }
 
@@ -1796,7 +1798,7 @@ private void ecRekey(const pointer from, const pointer to) {
     while i < n {
         pointer e = ErrChainState.buf + i * 32
         long k = 0
-        fly.llvm.ptrReadLong(e, 0, k)
+        llvm.ptrReadLong(e, 0, k)
         if k == (long)from {
             moved = moved + 1
         }
@@ -1817,13 +1819,13 @@ private void ecRekey(const pointer from, const pointer to) {
     while i < n {
         pointer e = ErrChainState.buf + i * 32
         long k = 0
-        fly.llvm.ptrReadLong(e, 0, k)
+        llvm.ptrReadLong(e, 0, k)
         long f1 = 0
-        fly.llvm.ptrReadLong(e, 8, f1)
+        llvm.ptrReadLong(e, 8, f1)
         long f2 = 0
-        fly.llvm.ptrReadLong(e, 16, f2)
+        llvm.ptrReadLong(e, 16, f2)
         long f3 = 0
-        fly.llvm.ptrReadLong(e, 24, f3)
+        llvm.ptrReadLong(e, 24, f3)
         pointer d = 0
         if k == (long)from {
             d = tmp + m * 32
@@ -1833,10 +1835,10 @@ private void ecRekey(const pointer from, const pointer to) {
             d = ErrChainState.buf + w * 32
             w = w + 1
         }
-        fly.llvm.ptrPokeLong(d, 0, k)
-        fly.llvm.ptrPokeLong(d, 8, f1)
-        fly.llvm.ptrPokeLong(d, 16, f2)
-        fly.llvm.ptrPokeLong(d, 24, f3)
+        llvm.ptrPokeLong(d, 0, k)
+        llvm.ptrPokeLong(d, 8, f1)
+        llvm.ptrPokeLong(d, 16, f2)
+        llvm.ptrPokeLong(d, 24, f3)
         i = i + 1
     }
     i = 0
@@ -1844,17 +1846,17 @@ private void ecRekey(const pointer from, const pointer to) {
         pointer s = tmp + i * 32
         pointer d2 = ErrChainState.buf + (w + i) * 32
         long g0 = 0
-        fly.llvm.ptrReadLong(s, 0, g0)
-        fly.llvm.ptrPokeLong(d2, 0, g0)
+        llvm.ptrReadLong(s, 0, g0)
+        llvm.ptrPokeLong(d2, 0, g0)
         long g1 = 0
-        fly.llvm.ptrReadLong(s, 8, g1)
-        fly.llvm.ptrPokeLong(d2, 8, g1)
+        llvm.ptrReadLong(s, 8, g1)
+        llvm.ptrPokeLong(d2, 8, g1)
         long g2 = 0
-        fly.llvm.ptrReadLong(s, 16, g2)
-        fly.llvm.ptrPokeLong(d2, 16, g2)
+        llvm.ptrReadLong(s, 16, g2)
+        llvm.ptrPokeLong(d2, 16, g2)
         long g3 = 0
-        fly.llvm.ptrReadLong(s, 24, g3)
-        fly.llvm.ptrPokeLong(d2, 24, g3)
+        llvm.ptrReadLong(s, 24, g3)
+        llvm.ptrPokeLong(d2, 24, g3)
         i = i + 1
     }
     fly.runtime.free(tmp)
@@ -1866,29 +1868,29 @@ private void ecRekey(const pointer from, const pointer to) {
 // left empty: its message and object now belong to dst.
 public void err_attach(const pointer dst, const pointer src) {
     int code = 0
-    fly.llvm.ptrReadInt(src, 0, code)
+    llvm.ptrReadInt(src, 0, code)
     if code == 0 {
         return
     }
     long msg = 0
-    fly.llvm.ptrReadLong(src, 8, msg)
+    llvm.ptrReadLong(src, 8, msg)
     long obj = 0
-    fly.llvm.ptrReadLong(src, 16, obj)
+    llvm.ptrReadLong(src, 16, obj)
     ecLock()
     int dcode = 0
-    fly.llvm.ptrReadInt(dst, 0, dcode)
+    llvm.ptrReadInt(dst, 0, dcode)
     if dcode == 0 {
-        fly.llvm.ptrPokeInt(dst, 0, code)
-        fly.llvm.ptrPokeLong(dst, 8, msg)
-        fly.llvm.ptrPokeLong(dst, 16, obj)
+        llvm.ptrPokeInt(dst, 0, code)
+        llvm.ptrPokeLong(dst, 8, msg)
+        llvm.ptrPokeLong(dst, 16, obj)
     } else {
         ecAppend(dst, code, msg, obj)
     }
     ecRekey(src, dst)
     ecUnlock()
-    fly.llvm.ptrPokeInt(src, 0, 0)
-    fly.llvm.ptrPokeLong(src, 8, 0)
-    fly.llvm.ptrPokeLong(src, 16, 0)
+    llvm.ptrPokeInt(src, 0, 0)
+    llvm.ptrPokeLong(src, 8, 0)
+    llvm.ptrPokeLong(src, 16, 0)
 }
 
 // err_rekey — what is attached to the slot `from` is now attached to `to`.
@@ -1904,9 +1906,9 @@ public void err_rekey(const pointer from, const pointer to) {
 // err_take — the first failure attached to `slot` moves into the slot `out`
 // (code, message, object); out's code stays 0 when there is none.
 public void err_take(const pointer slot, const pointer out) {
-    fly.llvm.ptrPokeInt(out, 0, 0)
-    fly.llvm.ptrPokeLong(out, 8, 0)
-    fly.llvm.ptrPokeLong(out, 16, 0)
+    llvm.ptrPokeInt(out, 0, 0)
+    llvm.ptrPokeLong(out, 8, 0)
+    llvm.ptrPokeLong(out, 16, 0)
     if ErrChainState.count == 0 {
         return
     }
@@ -1917,7 +1919,7 @@ public void err_take(const pointer slot, const pointer out) {
     while i < n && found == false {
         pointer e = ErrChainState.buf + i * 32
         long k = 0
-        fly.llvm.ptrReadLong(e, 0, k)
+        llvm.ptrReadLong(e, 0, k)
         if k == (long)slot {
             found = true
         } else {
@@ -1927,30 +1929,30 @@ public void err_take(const pointer slot, const pointer out) {
     if found {
         pointer e2 = ErrChainState.buf + i * 32
         int code = 0
-        fly.llvm.ptrReadInt(e2, 8, code)
+        llvm.ptrReadInt(e2, 8, code)
         long msg = 0
-        fly.llvm.ptrReadLong(e2, 16, msg)
+        llvm.ptrReadLong(e2, 16, msg)
         long obj = 0
-        fly.llvm.ptrReadLong(e2, 24, obj)
-        fly.llvm.ptrPokeInt(out, 0, code)
-        fly.llvm.ptrPokeLong(out, 8, msg)
-        fly.llvm.ptrPokeLong(out, 16, obj)
+        llvm.ptrReadLong(e2, 24, obj)
+        llvm.ptrPokeInt(out, 0, code)
+        llvm.ptrPokeLong(out, 8, msg)
+        llvm.ptrPokeLong(out, 16, obj)
         long j = i + 1
         while j < n {
             pointer s = ErrChainState.buf + j * 32
             pointer d = ErrChainState.buf + (j - 1) * 32
             long h0 = 0
-            fly.llvm.ptrReadLong(s, 0, h0)
-            fly.llvm.ptrPokeLong(d, 0, h0)
+            llvm.ptrReadLong(s, 0, h0)
+            llvm.ptrPokeLong(d, 0, h0)
             long h1 = 0
-            fly.llvm.ptrReadLong(s, 8, h1)
-            fly.llvm.ptrPokeLong(d, 8, h1)
+            llvm.ptrReadLong(s, 8, h1)
+            llvm.ptrPokeLong(d, 8, h1)
             long h2 = 0
-            fly.llvm.ptrReadLong(s, 16, h2)
-            fly.llvm.ptrPokeLong(d, 16, h2)
+            llvm.ptrReadLong(s, 16, h2)
+            llvm.ptrPokeLong(d, 16, h2)
             long h3 = 0
-            fly.llvm.ptrReadLong(s, 24, h3)
-            fly.llvm.ptrPokeLong(d, 24, h3)
+            llvm.ptrReadLong(s, 24, h3)
+            llvm.ptrPokeLong(d, 24, h3)
             j = j + 1
         }
         ErrChainState.count = n - 1

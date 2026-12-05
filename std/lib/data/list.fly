@@ -1,8 +1,5 @@
 namespace fly.data
 
-import fly.llvm
-import fly.runtime
-
 // List<T> — a growable contiguous sequence, indexed from 0.
 // Elements live in a sizeof(T)-strided heap buffer.
 // Ownership: the list owns what it stores. Owned values (string) are deep-cloned on

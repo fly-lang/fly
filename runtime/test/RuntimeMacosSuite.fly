@@ -72,35 +72,35 @@ suite RuntimeMacosSuite {
     void atomicTest() {
         case "store / load": {
             pointer w = mem.alloc(4)
-            fly.runtime.atomic_store_i32(w, 42)
+            runtime.atomic_store_i32(w, 42)
             int v = 0
-            fly.runtime.atomic_load_i32(w, v)
+            runtime.atomic_load_i32(w, v)
             assert.assertEqI(v, 42, 21)
             mem.free(w, 4)
         }
         case "fetch_add returns old, updates word": {
             pointer w = mem.alloc(4)
-            fly.runtime.atomic_store_i32(w, 10)
+            runtime.atomic_store_i32(w, 10)
             int old = 0
-            fly.runtime.atomic_fetch_add_i32(w, 5, old)
+            runtime.atomic_fetch_add_i32(w, 5, old)
             assert.assertEqI(old, 10, 22)
             int nv = 0
-            fly.runtime.atomic_load_i32(w, nv)
+            runtime.atomic_load_i32(w, nv)
             assert.assertEqI(nv, 15, 23)
             mem.free(w, 4)
         }
         case "cas success then failure": {
             pointer w = mem.alloc(4)
-            fly.runtime.atomic_store_i32(w, 7)
+            runtime.atomic_store_i32(w, 7)
             int seen = 0
-            fly.runtime.atomic_cas_i32(w, 7, 100, seen)
+            runtime.atomic_cas_i32(w, 7, 100, seen)
             assert.assertEqI(seen, 7, 24)
             int after = 0
-            fly.runtime.atomic_load_i32(w, after)
+            runtime.atomic_load_i32(w, after)
             assert.assertEqI(after, 100, 25)
-            fly.runtime.atomic_cas_i32(w, 999, 200, seen)
+            runtime.atomic_cas_i32(w, 999, 200, seen)
             int after2 = 0
-            fly.runtime.atomic_load_i32(w, after2)
+            runtime.atomic_load_i32(w, after2)
             assert.assertEqI(after2, 100, 26)
             mem.free(w, 4)
         }
@@ -111,15 +111,15 @@ suite RuntimeMacosSuite {
         case "set then read ptr + size back": {
             pointer arr = mem.alloc(48)       // 3 slots × 16 bytes
             pointer buf = mem.alloc(8)        // a real buffer to reference
-            fly.runtime.str_slot_set(arr, 0, buf, 5)
-            fly.runtime.str_slot_set(arr, 2, buf, 7)
+            runtime.str_slot_set(arr, 0, buf, 5)
+            runtime.str_slot_set(arr, 2, buf, 7)
             pointer rp = 0
-            fly.runtime.str_slot_ptr(arr, 0, rp)
+            runtime.str_slot_ptr(arr, 0, rp)
             assert.assertTrue(rp == buf, 31)
             int sz = 0
-            fly.runtime.str_slot_size(arr, 0, sz)
+            runtime.str_slot_size(arr, 0, sz)
             assert.assertEqI(sz, 5, 32)
-            fly.runtime.str_slot_size(arr, 2, sz)
+            runtime.str_slot_size(arr, 2, sz)
             assert.assertEqI(sz, 7, 33)
             mem.free(buf, 8)
             mem.free(arr, 48)
@@ -130,22 +130,22 @@ suite RuntimeMacosSuite {
     void timeTest() {
         case "now_ns positive": {
             long t = 0
-            fly.runtime.time_now_ns(t)
+            runtime.time_now_ns(t)
             assert.assertTrue(t > 0, 41)
         }
         case "mono_ns monotonic (t2 >= t1)": {
             long t1 = 0
             long t2 = 0
-            fly.runtime.time_mono_ns(t1)
-            fly.runtime.time_mono_ns(t2)
+            runtime.time_mono_ns(t1)
+            runtime.time_mono_ns(t2)
             assert.assertTrue(t2 >= t1, 42)
         }
         case "sleep advances the monotonic clock": {
             long a = 0
             long b = 0
-            fly.runtime.time_mono_ns(a)
-            fly.runtime.time_sleep(0, 2000000)    // 2 ms
-            fly.runtime.time_mono_ns(b)
+            runtime.time_mono_ns(a)
+            runtime.time_sleep(0, 2000000)    // 2 ms
+            runtime.time_mono_ns(b)
             assert.assertTrue(b > a, 43)
         }
     }
@@ -206,10 +206,10 @@ suite RuntimeMacosSuite {
             }
             mem.writeByte(cp, len, 0)
             long mt = 0
-            fly.runtime.fs_mtime(cp, mt)
+            runtime.fs_mtime(cp, mt)
             assert.assertTrue(mt > 0, 64)
             long lmt = 0
-            fly.runtime.fs_lmtime(cp, lmt)
+            runtime.fs_lmtime(cp, lmt)
             assert.assertTrue(lmt > 0, 65)
             mem.free(cp, len + 1)
             fs.del(f)
@@ -259,7 +259,7 @@ suite RuntimeMacosSuite {
             mem.writeByte(buf, 0, 46)     // '.'
             mem.writeByte(buf, 1, 10)     // newline
             long n = 0
-            fly.runtime.io_write(1, buf, 2, n)
+            runtime.io_write(1, buf, 2, n)
             assert.assertEqL(n, 2, 91)
             mem.free(buf, 2)
         }
@@ -295,27 +295,27 @@ private bool threadUnlinks(const string file, const ulong stack) {
     fs.writeStr(file, "x", 420)
     pointer name = cString("unlink")
     pointer entry = 0
-    fly.runtime.proc_symbol(name, entry)
-    fly.runtime.free(name)
+    runtime.proc_symbol(name, entry)
+    runtime.free(name)
     if entry == 0 {
         return false
     }
     pointer path = cString(file)
     int id = 0
-    fly.runtime.thread_spawn(entry, path, stack, id)
+    runtime.thread_spawn(entry, path, stack, id)
     if id == 0 - 1 {
-        fly.runtime.free(path)
+        runtime.free(path)
         return false
     }
     int waited = 0
     while fs.exists(file) && waited < 500 {
-        fly.runtime.time_sleep(0, 10000000)
+        runtime.time_sleep(0, 10000000)
         waited = waited + 1
     }
     if fs.exists(file) {
         return false
     }
-    fly.runtime.free(path)
+    runtime.free(path)
     return true
 }
 
@@ -323,12 +323,12 @@ private bool threadUnlinks(const string file, const ulong stack) {
 private pointer cString(const string s) {
     int n = str.len(s)
     pointer p = 0
-    fly.runtime.malloc((ulong)(n + 1), p)
+    runtime.malloc((ulong)(n + 1), p)
     int i = 0
     while i < n {
-        fly.llvm.ptrPokeByte(p, i, str.byteAt(s, i))
+        llvm.ptrPokeByte(p, i, str.byteAt(s, i))
         i = i + 1
     }
-    fly.llvm.ptrPokeByte(p, n, 0)
+    llvm.ptrPokeByte(p, n, 0)
     return p
 }

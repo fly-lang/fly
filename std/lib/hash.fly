@@ -39,11 +39,11 @@ uint sha256Rotr(const uint x, const uint n) {
 
 uint sha256LoadU(const pointer p, const int off) {
     int v = 0
-    fly.llvm.ptrReadInt(p, off, v)
+    llvm.ptrReadInt(p, off, v)
     return (uint)v
 }
 void sha256StoreU(const pointer p, const int off, const uint v) {
-    fly.llvm.ptrPokeInt(p, off, (int)v)
+    llvm.ptrPokeInt(p, off, (int)v)
 }
 
 // sha256FillK — the 64 round constants (frac parts of cube roots of the first 64
@@ -128,11 +128,11 @@ string sha256HexU(const uint v) {
         } else {
             c = (byte)(87 + nib)
         }
-        fly.llvm.strPoke(buf, i, c)
+        llvm.strPoke(buf, i, c)
         i = i + 1
     }
     string s = ""
-    fly.llvm.strMake(buf, 8, s)
+    llvm.strMake(buf, 8, s)
     return s
 }
 
@@ -149,13 +149,13 @@ string sha256Digest(const string data) {
     int i = 0
     while i < msgLen {
         byte b = str.byteAt(data, i)
-        fly.llvm.ptrPokeByte(m, i, b)
+        llvm.ptrPokeByte(m, i, b)
         i = i + 1
     }
-    fly.llvm.ptrPokeByte(m, msgLen, 128)
+    llvm.ptrPokeByte(m, msgLen, 128)
     i = msgLen + 1
     while i < padLen {
-        fly.llvm.ptrPokeByte(m, i, 0)
+        llvm.ptrPokeByte(m, i, 0)
         i = i + 1
     }
     long bitLen = (long)msgLen * 8
@@ -163,7 +163,7 @@ string sha256Digest(const string data) {
     while i < 8 {
         long sh = (long)((7 - i) * 8)
         long bv = (bitLen >> sh) & 255
-        fly.llvm.ptrPokeByte(m, padLen + i, (byte)bv)
+        llvm.ptrPokeByte(m, padLen + i, (byte)bv)
         i = i + 1
     }
 
@@ -193,10 +193,10 @@ string sha256Digest(const string data) {
             byte b1 = 0
             byte b2 = 0
             byte b3 = 0
-            fly.llvm.ptrReadByte(m, o, b0)
-            fly.llvm.ptrReadByte(m, o + 1, b1)
-            fly.llvm.ptrReadByte(m, o + 2, b2)
-            fly.llvm.ptrReadByte(m, o + 3, b3)
+            llvm.ptrReadByte(m, o, b0)
+            llvm.ptrReadByte(m, o + 1, b1)
+            llvm.ptrReadByte(m, o + 2, b2)
+            llvm.ptrReadByte(m, o + 3, b3)
             uint w = (((uint)b0 & 255) << 24) | (((uint)b1 & 255) << 16) | (((uint)b2 & 255) << 8) | ((uint)b3 & 255)
             sha256StoreU(W, t * 4, w)
             t = t + 1

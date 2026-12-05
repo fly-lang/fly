@@ -22,7 +22,7 @@ public long absI(const long x) {
 
 public double absF(const double x) {
     double res
-    fly.llvm.fabs(x, res)
+    llvm.fabs(x, res)
     return res
 }
 
@@ -46,7 +46,7 @@ public long minI(const long a, const long b) {
 
 public double minF(const double a, const double b) {
     double res
-    fly.llvm.fmin(a, b, res)
+    llvm.fmin(a, b, res)
     return res
 }
 
@@ -60,7 +60,7 @@ public long maxI(const long a, const long b) {
 
 public double maxF(const double a, const double b) {
     double res
-    fly.llvm.fmax(a, b, res)
+    llvm.fmax(a, b, res)
     return res
 }
 
@@ -78,8 +78,8 @@ public long clampI(const long x, const long lo, const long hi) {
 public double clampF(const double x, const double lo, const double hi) {
     double res
     double v = 0.0
-    fly.llvm.fmax(x, lo, v)
-    fly.llvm.fmin(v, hi, res)
+    llvm.fmax(x, lo, v)
+    llvm.fmin(v, hi, res)
     return res
 }
 
@@ -231,54 +231,54 @@ public long wrapMulL(const long a, const long b) {
 
 public double sin(const double x) {
     double res
-    fly.llvm.sin(x, res)
+    llvm.sin(x, res)
     return res
 }
 public double cos(const double x) {
     double res
-    fly.llvm.cos(x, res)
+    llvm.cos(x, res)
     return res
 }
 public double tan(const double x) {
     double res
-    fly.llvm.tan(x, res)
+    llvm.tan(x, res)
     return res
 }
 public double asin(const double x) {
     double res
-    fly.runtime.asin(x, res)
+    runtime.asin(x, res)
     return res
 }
 public double acos(const double x) {
     double res
-    fly.runtime.acos(x, res)
+    runtime.acos(x, res)
     return res
 }
 public double atan(const double x) {
     double res
-    fly.runtime.atan(x, res)
+    runtime.atan(x, res)
     return res
 }
 
 public double atan2(const double y, const double x) {
     double res
-    fly.runtime.atan2(y, x, res)
+    runtime.atan2(y, x, res)
     return res
 }
 
 public double sinh(const double x) {
     double res
-    fly.runtime.sinh(x, res)
+    runtime.sinh(x, res)
     return res
 }
 public double cosh(const double x) {
     double res
-    fly.runtime.cosh(x, res)
+    runtime.cosh(x, res)
     return res
 }
 public double tanh(const double x) {
     double res
-    fly.runtime.tanh(x, res)
+    runtime.tanh(x, res)
     return res
 }
 
@@ -292,7 +292,7 @@ public double toDegrees(const double x) {
 
 public double hypot(const double a, const double b) {
     double res
-    fly.runtime.hypot(a, b, res)
+    runtime.hypot(a, b, res)
     return res
 }
 
@@ -300,16 +300,16 @@ public double hypot(const double a, const double b) {
 
 public double sqrt(const double x) {
     double res
-    fly.llvm.sqrt(x, res)
+    llvm.sqrt(x, res)
     return res
 }
 
 public double cbrt(const double x) {
     double res
     double v = 0.0
-    fly.llvm.fabs(x, v)
+    llvm.fabs(x, v)
     double third = 0.3333333333333333
-    fly.llvm.pow(v, third, res)
+    llvm.pow(v, third, res)
     // pow(v, 1/3) is off by an ulp on perfect cubes (64 gives 3.9999999999999996)
     // because 1/3 is not exact: one Newton step on r^3 = v corrects it. Skipped
     // for 0, inf and NaN, where the step would divide by zero or by infinity.
@@ -324,41 +324,41 @@ public double cbrt(const double x) {
 
 public double pow(const double base, const double exp) {
     double res
-    fly.llvm.pow(base, exp, res)
+    llvm.pow(base, exp, res)
     return res
 }
 
 public double exp(const double x) {
     double res
-    fly.llvm.exp(x, res)
+    llvm.exp(x, res)
     return res
 }
 public double exp2(const double x) {
     double res
-    fly.llvm.exp2(x, res)
+    llvm.exp2(x, res)
     return res
 }
 public double log(const double x) {
     double res
-    fly.llvm.log(x, res)
+    llvm.log(x, res)
     return res
 }
 public double log2(const double x) {
     double res
-    fly.llvm.log2(x, res)
+    llvm.log2(x, res)
     return res
 }
 public double log10(const double x) {
     double res
-    fly.llvm.log10(x, res)
+    llvm.log10(x, res)
     return res
 }
 
 public double logN(const double x, const double n) {
     double lx = 0.0
     double ln = 0.0
-    fly.llvm.log(x, lx)
-    fly.llvm.log(n, ln)
+    llvm.log(x, lx)
+    llvm.log(n, ln)
     return lx / ln
 }
 
@@ -366,22 +366,22 @@ public double logN(const double x, const double n) {
 
 public double floor(const double x) {
     double res
-    fly.llvm.floor(x, res)
+    llvm.floor(x, res)
     return res
 }
 public double ceil(const double x) {
     double res
-    fly.llvm.ceil(x, res)
+    llvm.ceil(x, res)
     return res
 }
 public double round(const double x) {
     double res
-    fly.llvm.round(x, res)
+    llvm.round(x, res)
     return res
 }
 public double trunc(const double x) {
     double res
-    fly.llvm.trunc(x, res)
+    llvm.trunc(x, res)
     return res
 }
 
@@ -396,7 +396,7 @@ public double roundTo(const double x, const int n) {
             i = i + 1
         }
         double r = 0.0
-        fly.llvm.round(x * factor, r)
+        llvm.round(x * factor, r)
         res = r / factor
     } else {
         while k < 0 {
@@ -404,7 +404,7 @@ public double roundTo(const double x, const int n) {
             k = k + 1
         }
         double r = 0.0
-        fly.llvm.round(x / factor, r)
+        llvm.round(x / factor, r)
         return r * factor
     }
     return res
@@ -432,13 +432,13 @@ public bool isFinite(const double x) {
 public bool approxEqual(const double a, const double b, const double epsilon) {
     double diff = a - b
     double adiff = 0.0
-    fly.llvm.fabs(diff, adiff)
+    llvm.fabs(diff, adiff)
     return adiff <= epsilon
 }
 
 public double copySign(const double x, const double y) {
     double res
-    fly.llvm.copysign(x, y, res)
+    llvm.copysign(x, y, res)
     return res
 }
 
@@ -465,7 +465,7 @@ public long nextPow2(const long n) {
 
 public int popcount(const long n) {
     int res
-    fly.llvm.ctpop(n, res)
+    llvm.ctpop(n, res)
     return res
 }
 
@@ -474,7 +474,7 @@ public int leadingZeros(const long n) {
     if n == 0 {
         return 64
     }
-    fly.llvm.ctlz(n, res)
+    llvm.ctlz(n, res)
     return res
 }
 
@@ -483,7 +483,7 @@ public int trailingZeros(const long n) {
     if n == 0 {
         return 64
     }
-    fly.llvm.cttz(n, res)
+    llvm.cttz(n, res)
     return res
 }
 
@@ -569,12 +569,12 @@ public double randNormal(const fly_rng rng, const double mu, const double sigma)
         u1 = 2.2250738585072014e-308
     }
     double lu1 = 0.0
-    fly.llvm.log(u1, lu1)
+    llvm.log(u1, lu1)
     double sq = 0.0
-    fly.llvm.sqrt(0.0 - 2.0 * lu1, sq)
+    llvm.sqrt(0.0 - 2.0 * lu1, sq)
     double mag = sigma * sq
     double cu2 = 0.0
-    fly.llvm.cos(2.0 * 3.14159265358979323846 * u2, cu2)
+    llvm.cos(2.0 * 3.14159265358979323846 * u2, cu2)
     return mag * cu2 + mu
 }
 
@@ -582,7 +582,7 @@ public double randNormal(const fly_rng rng, const double mu, const double sigma)
 
 public double fma(const double a, const double b, const double c) {
     double res
-    fly.llvm.fma(a, b, c, res)
+    llvm.fma(a, b, c, res)
     return res
 }
 
@@ -663,31 +663,31 @@ public long perm(const long n, const long k) {
 
 public double erf(const double x) {
     double res
-    fly.runtime.erf(x, res)
+    runtime.erf(x, res)
     return res
 }
 public double erfc(const double x) {
     double res
-    fly.runtime.erfc(x, res)
+    runtime.erfc(x, res)
     return res
 }
 public double gamma(const double x) {
     double res
-    fly.runtime.tgamma(x, res)
+    runtime.tgamma(x, res)
     return res
 }
 public double asinh(const double x) {
     double res
-    fly.runtime.asinh(x, res)
+    runtime.asinh(x, res)
     return res
 }
 public double acosh(const double x) {
     double res
-    fly.runtime.acosh(x, res)
+    runtime.acosh(x, res)
     return res
 }
 public double atanh(const double x) {
     double res
-    fly.runtime.atanh(x, res)
+    runtime.atanh(x, res)
     return res
 }

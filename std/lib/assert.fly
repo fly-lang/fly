@@ -32,16 +32,16 @@ public void assertEqL(const long got, const long exp, const int code) {
 public void assertStr(const string got, const string exp, const int code) {
     int gn = 0
     int en = 0
-    fly.llvm.strSize(got, gn)
-    fly.llvm.strSize(exp, en)
+    llvm.strSize(got, gn)
+    llvm.strSize(exp, en)
     bool eq = gn == en
     if eq {
         int i = 0
         while i < gn {
             byte gb = 0
             byte eb = 0
-            fly.llvm.strByteAt(got, i, gb)
-            fly.llvm.strByteAt(exp, i, eb)
+            llvm.strByteAt(got, i, gb)
+            llvm.strByteAt(exp, i, eb)
             if gb != eb {
                 eq = false
                 i = gn
@@ -56,7 +56,7 @@ public void assertStr(const string got, const string exp, const int code) {
 
 public void assertNotEmpty(const string s, const int code) {
     int n = 0
-    fly.llvm.strSize(s, n)
+    llvm.strSize(s, n)
     if n == 0 {
         fail code, "assertNotEmpty: string is empty"
     }
@@ -128,16 +128,16 @@ public void assertNotNull(const pointer p, const int code) {
 public void assertStrNe(const string got, const string notExp, const int code) {
     int gn = 0
     int en = 0
-    fly.llvm.strSize(got, gn)
-    fly.llvm.strSize(notExp, en)
+    llvm.strSize(got, gn)
+    llvm.strSize(notExp, en)
     bool eq = gn == en
     if eq {
         int i = 0
         while i < gn {
             byte gb = 0
             byte eb = 0
-            fly.llvm.strByteAt(got, i, gb)
-            fly.llvm.strByteAt(notExp, i, eb)
+            llvm.strByteAt(got, i, gb)
+            llvm.strByteAt(notExp, i, eb)
             if gb != eb {
                 eq = false
                 i = gn
@@ -152,7 +152,7 @@ public void assertStrNe(const string got, const string notExp, const int code) {
 
 public void assertEmpty(const string s, const int code) {
     int n = 0
-    fly.llvm.strSize(s, n)
+    llvm.strSize(s, n)
     if n != 0 {
         fail code, "assertEmpty: string is not empty: " + s
     }

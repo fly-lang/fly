@@ -95,7 +95,7 @@ private void sbByte(const pointer sb, const int val) {
     sbRoom(sb, 1)
     pointer data = mem.readPtr(sb, 0)
     int len = mem.readInt(sb, 8)
-    fly.llvm.strPoke(data, len, (byte)(val & 255))
+    llvm.strPoke(data, len, (byte)(val & 255))
     mem.writeInt(sb, 8, len + 1)
 }
 
@@ -110,7 +110,7 @@ private void sbStr(const pointer sb, const string s) {
     int i = 0
     while i < n {
         byte b = str.byteAt(s, i)
-        fly.llvm.strPoke(data, len + i, b)
+        llvm.strPoke(data, len + i, b)
         i = i + 1
     }
     mem.writeInt(sb, 8, len + n)
@@ -128,7 +128,7 @@ private string sbTake(const pointer sb) {
         mem.free(data, cap)
         return res
     }
-    fly.llvm.strMake(data, len, res)
+    llvm.strMake(data, len, res)
     return res
 }
 
@@ -157,7 +157,7 @@ private void nodeSetStr(const pointer v, const string s) {
     int i = 0
     while i < n {
         byte b = str.byteAt(s, i)
-        fly.llvm.strPoke(buf, i, b)
+        llvm.strPoke(buf, i, b)
         i = i + 1
     }
     mem.writePtr(v, 8, buf)
@@ -176,7 +176,7 @@ private string nodeGetStr(const pointer v) {
     }
     pointer copy = mem.alloc(n)
     mem.copy(copy, buf, n)
-    fly.llvm.strMake(copy, n, res)
+    llvm.strMake(copy, n, res)
     return res
 }
 

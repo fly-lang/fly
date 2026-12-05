@@ -436,8 +436,8 @@ suite OsIoSuite {
             assert.assertEqL((long)b.size, 4, 801)
             byte b0 = 0
             byte b3 = 0
-            fly.llvm.ptrByteAt(b.ptr, 0, b0)
-            fly.llvm.ptrByteAt(b.ptr, 3, b3)
+            llvm.ptrByteAt(b.ptr, 0, b0)
+            llvm.ptrByteAt(b.ptr, 3, b3)
             assert.assertEqI(b0 & 255, 48, 802)
             assert.assertEqI(b3 & 255, 51, 803)
             r.close()
@@ -454,7 +454,7 @@ suite OsIoSuite {
             Buf second = io.readExact(r, 3)
             assert.assertEqL((long)second.size, 3, 805)
             byte s0 = 0
-            fly.llvm.ptrByteAt(second.ptr, 0, s0)
+            llvm.ptrByteAt(second.ptr, 0, s0)
             assert.assertEqI(s0 & 255, 52, 806)          // '4'
             r.close()
             fs.del(p)
@@ -495,7 +495,7 @@ suite OsIoSuite {
             Buf b = io.readExact(r, 400)
             assert.assertEqL((long)b.size, 400, 811)
             string got = ""
-            fly.llvm.strMake(b.ptr, 400, got)
+            llvm.strMake(b.ptr, 400, got)
             assert.assertStr(got, payload, 812)
             r.close()
             fs.del(p)

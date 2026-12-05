@@ -1,5 +1,7 @@
 namespace fly.runtime
 
+import fly.llvm
+
 // ─────────────────────────────────────────────────────────────────────────────
 // TLS — the real backend on Windows: Schannel (SSPI). Built into fly_tls_lib.lib
 // and linked ONLY when the build asks for it with --tls, ahead of fly_tls_stub,
@@ -128,9 +130,9 @@ public void ApplyControlToken(const pointer ctx, const pointer input, int out) {
 // this archive collide with the runtime's own at link time.
 private void tlsToCStr(const string s, pointer out) {
     int n = 0
-    fly.llvm.strSize(s, n)
+    llvm.strSize(s, n)
     pointer src = 0
-    fly.llvm.strGetPtr(s, src)
+    llvm.strGetPtr(s, src)
     pointer buf = 0
     fly.runtime.LocalAlloc(64, (ulong)(n + 1), buf)
     if buf == 0 {
@@ -139,12 +141,12 @@ private void tlsToCStr(const string s, pointer out) {
     int i = 0
     while i < n {
         byte b = 0
-        fly.llvm.ptrByteAt(src, i, b)
-        fly.llvm.ptrPokeByte(buf, i, b)
+        llvm.ptrByteAt(src, i, b)
+        llvm.ptrPokeByte(buf, i, b)
         i = i + 1
     }
     byte z = 0
-    fly.llvm.ptrPokeByte(buf, n, z)
+    llvm.ptrPokeByte(buf, n, z)
     out = buf
 }
 
@@ -220,22 +222,22 @@ public void tls_connect(const long sock, const pointer sniHost, const int verify
         fly.runtime.mem_oom()
     }
 
-    fly.llvm.memset(h, 0, 96)
-    fly.llvm.memset(cred, 0, 16)
-    fly.llvm.memset(ctxh, 0, 16)
-    fly.llvm.memset(sc, 0, 80)
+    llvm.memset(h, 0, 96)
+    llvm.memset(cred, 0, 16)
+    llvm.memset(ctxh, 0, 16)
+    llvm.memset(sc, 0, 80)
 
     // SCHANNEL_CRED. dwVersion = SCHANNEL_CRED_VERSION (4).
     // dwFlags: SCH_CRED_NO_DEFAULT_CREDS (16) always — a client certificate must
     // never be sent just because one happens to be in the store. Plus either
     // SCH_CRED_AUTO_CRED_VALIDATION (32), which is what makes this real TLS, or
     // SCH_CRED_MANUAL_CRED_VALIDATION (8) when the caller asked for no checking.
-    fly.llvm.ptrPokeInt(sc, 0, 4)
+    llvm.ptrPokeInt(sc, 0, 4)
     int credFlags = 48
     if verify == 0 {
         credFlags = 24
     }
-    fly.llvm.ptrPokeInt(sc, 72, credFlags)
+    llvm.ptrPokeInt(sc, 72, credFlags)
 
     int st = 0
     fly.runtime.AcquireCredentialsHandleA(0, pkg, 2, 0, sc, 0, 0, cred, tsBuf, st)
@@ -276,12 +278,12 @@ public void tls_connect(const long sock, const pointer sniHost, const int verify
 
     while done == false {
         // Rebuild the output descriptor every round: Schannel overwrites it.
-        fly.llvm.ptrPokeInt(outBufs, 0, 0)
-        fly.llvm.ptrPokeInt(outBufs, 4, 2)          // SECBUFFER_TOKEN
-        fly.llvm.ptrPokeLong(outBufs, 8, 0)
-        fly.llvm.ptrPokeInt(outDesc, 0, 0)          // SECBUFFER_VERSION
-        fly.llvm.ptrPokeInt(outDesc, 4, 1)
-        fly.llvm.ptrPokeLong(outDesc, 8, (long)outBufs)
+        llvm.ptrPokeInt(outBufs, 0, 0)
+        llvm.ptrPokeInt(outBufs, 4, 2)          // SECBUFFER_TOKEN
+        llvm.ptrPokeLong(outBufs, 8, 0)
+        llvm.ptrPokeInt(outDesc, 0, 0)          // SECBUFFER_VERSION
+        llvm.ptrPokeInt(outDesc, 4, 1)
+        llvm.ptrPokeLong(outDesc, 8, (long)outBufs)
 
         if first {
             fly.runtime.InitializeSecurityContextA(cred, 0, sniHost, req, 0, 16,
@@ -291,15 +293,15 @@ public void tls_connect(const long sock, const pointer sniHost, const int verify
             // Input is two buffers: the ciphertext we have, and an empty slot
             // Schannel fills with SECBUFFER_EXTRA when our buffer held more than
             // one record. Losing that leftover is the classic Schannel bug.
-            fly.llvm.ptrPokeInt(inBufs, 0, encLen)
-            fly.llvm.ptrPokeInt(inBufs, 4, 2)       // SECBUFFER_TOKEN
-            fly.llvm.ptrPokeLong(inBufs, 8, (long)encBuf)
-            fly.llvm.ptrPokeInt(inBufs, 16, 0)
-            fly.llvm.ptrPokeInt(inBufs, 20, 0)      // SECBUFFER_EMPTY
-            fly.llvm.ptrPokeLong(inBufs, 24, 0)
-            fly.llvm.ptrPokeInt(inDesc, 0, 0)
-            fly.llvm.ptrPokeInt(inDesc, 4, 2)
-            fly.llvm.ptrPokeLong(inDesc, 8, (long)inBufs)
+            llvm.ptrPokeInt(inBufs, 0, encLen)
+            llvm.ptrPokeInt(inBufs, 4, 2)       // SECBUFFER_TOKEN
+            llvm.ptrPokeLong(inBufs, 8, (long)encBuf)
+            llvm.ptrPokeInt(inBufs, 16, 0)
+            llvm.ptrPokeInt(inBufs, 20, 0)      // SECBUFFER_EMPTY
+            llvm.ptrPokeLong(inBufs, 24, 0)
+            llvm.ptrPokeInt(inDesc, 0, 0)
+            llvm.ptrPokeInt(inDesc, 4, 2)
+            llvm.ptrPokeLong(inDesc, 8, (long)inBufs)
             fly.runtime.InitializeSecurityContextA(cred, ctxh, sniHost, req, 0, 16,
                                                    inDesc, 0, ctxh, outDesc, attrBuf, tsBuf, st)
             usedInput = true
@@ -308,9 +310,9 @@ public void tls_connect(const long sock, const pointer sniHost, const int verify
         // Whatever it produced goes to the peer, success or not: an alert is
         // also an output token, and the peer is owed it.
         int tokLen = 0
-        fly.llvm.ptrReadInt(outBufs, 0, tokLen)
+        llvm.ptrReadInt(outBufs, 0, tokLen)
         long tokL = 0
-        fly.llvm.ptrReadLong(outBufs, 8, tokL)
+        llvm.ptrReadLong(outBufs, 8, tokL)
         pointer tok = 0
         tok = tokL
         if tokLen > 0 {
@@ -318,14 +320,14 @@ public void tls_connect(const long sock, const pointer sniHost, const int verify
                 int off = 0
                 bool sending = true
                 while sending {
-                    fly.llvm.ptrPokeInt(wsaBuf, 0, tokLen - off)
-                    fly.llvm.ptrPokeLong(wsaBuf, 8, (long)(tok + off))
-                    fly.llvm.ptrPokeInt(nbuf, 0, 0)
+                    llvm.ptrPokeInt(wsaBuf, 0, tokLen - off)
+                    llvm.ptrPokeLong(wsaBuf, 8, (long)(tok + off))
+                    llvm.ptrPokeInt(nbuf, 0, 0)
                     int rc = 0
                     fly.runtime.WSASend(sock, wsaBuf, 1, nbuf, 0, 0, 0, rc)
                     int wrote = 0
                     if rc == 0 {
-                        fly.llvm.ptrReadInt(nbuf, 0, wrote)
+                        llvm.ptrReadInt(nbuf, 0, wrote)
                     }
                     if wrote <= 0 {
                         sending = false
@@ -350,15 +352,15 @@ public void tls_connect(const long sock, const pointer sniHost, const int verify
                 // first application data and must survive into tls_recv.
                 if usedInput {
                     int xType = 0
-                    fly.llvm.ptrReadInt(inBufs, 20, xType)
+                    llvm.ptrReadInt(inBufs, 20, xType)
                     int xLen = 0
-                    fly.llvm.ptrReadInt(inBufs, 16, xLen)
+                    llvm.ptrReadInt(inBufs, 16, xLen)
                     if xType == 5 {                 // SECBUFFER_EXTRA
                         if xLen > 0 {
                             // Schannel reports EXTRA as a COUNT, and the bytes
                             // are the TAIL of our own buffer — not a pointer we
                             // can dereference.
-                            fly.llvm.memcpy(encBuf, encBuf + (encLen - xLen), xLen)
+                            llvm.memcpy(encBuf, encBuf + (encLen - xLen), xLen)
                             encLen = xLen
                         } else {
                             encLen = 0
@@ -379,12 +381,12 @@ public void tls_connect(const long sock, const pointer sniHost, const int verify
                     if st == 590610 {
                         // The round consumed our buffer unless it said otherwise.
                         int xType = 0
-                        fly.llvm.ptrReadInt(inBufs, 20, xType)
+                        llvm.ptrReadInt(inBufs, 20, xType)
                         int xLen = 0
-                        fly.llvm.ptrReadInt(inBufs, 16, xLen)
+                        llvm.ptrReadInt(inBufs, 16, xLen)
                         if xType == 5 {
                             if xLen > 0 {
-                                fly.llvm.memcpy(encBuf, encBuf + (encLen - xLen), xLen)
+                                llvm.memcpy(encBuf, encBuf + (encLen - xLen), xLen)
                                 encLen = xLen
                             } else {
                                 encLen = 0
@@ -399,15 +401,15 @@ public void tls_connect(const long sock, const pointer sniHost, const int verify
                         failed = true
                         done = true
                     } else {
-                        fly.llvm.ptrPokeInt(wsaBuf, 0, encCap - encLen)
-                        fly.llvm.ptrPokeLong(wsaBuf, 8, (long)(encBuf + encLen))
-                        fly.llvm.ptrPokeInt(nbuf, 0, 0)
-                        fly.llvm.ptrPokeInt(flagsBuf, 0, 0)
+                        llvm.ptrPokeInt(wsaBuf, 0, encCap - encLen)
+                        llvm.ptrPokeLong(wsaBuf, 8, (long)(encBuf + encLen))
+                        llvm.ptrPokeInt(nbuf, 0, 0)
+                        llvm.ptrPokeInt(flagsBuf, 0, 0)
                         int rc = 0
                         fly.runtime.WSARecv(sock, wsaBuf, 1, nbuf, flagsBuf, 0, 0, rc)
                         int got = 0
                         if rc == 0 {
-                            fly.llvm.ptrReadInt(nbuf, 0, got)
+                            llvm.ptrReadInt(nbuf, 0, got)
                         }
                         if got <= 0 {
                             failed = true
@@ -482,9 +484,9 @@ public void tls_connect(const long sock, const pointer sniHost, const int verify
     int cbHeader = 0
     int cbTrailer = 0
     int cbMax = 0
-    fly.llvm.ptrReadInt(sizes, 0, cbHeader)
-    fly.llvm.ptrReadInt(sizes, 4, cbTrailer)
-    fly.llvm.ptrReadInt(sizes, 8, cbMax)
+    llvm.ptrReadInt(sizes, 0, cbHeader)
+    llvm.ptrReadInt(sizes, 4, cbTrailer)
+    llvm.ptrReadInt(sizes, 8, cbMax)
 
     int ioCap = cbHeader + cbMax + cbTrailer
     pointer ioBuf = 0
@@ -496,23 +498,23 @@ public void tls_connect(const long sock, const pointer sniHost, const int verify
         fly.runtime.mem_oom()
     }
 
-    fly.llvm.ptrPokeLong(h, 0, sock)
-    fly.llvm.ptrPokeLong(h, 8, (long)cred)
-    fly.llvm.ptrPokeLong(h, 16, (long)ctxh)
-    fly.llvm.ptrPokeInt(h, 24, cbHeader)
-    fly.llvm.ptrPokeInt(h, 28, cbTrailer)
-    fly.llvm.ptrPokeInt(h, 32, cbMax)
-    fly.llvm.ptrPokeInt(h, 36, 0)
-    fly.llvm.ptrPokeLong(h, 40, (long)encBuf)
-    fly.llvm.ptrPokeInt(h, 48, encLen)
-    fly.llvm.ptrPokeInt(h, 52, encCap)
-    fly.llvm.ptrPokeLong(h, 56, (long)decBuf)
-    fly.llvm.ptrPokeInt(h, 64, 0)
-    fly.llvm.ptrPokeInt(h, 68, 0)
-    fly.llvm.ptrPokeInt(h, 72, decCap)
-    fly.llvm.ptrPokeInt(h, 76, 1)
-    fly.llvm.ptrPokeLong(h, 80, (long)ioBuf)
-    fly.llvm.ptrPokeInt(h, 88, ioCap)
+    llvm.ptrPokeLong(h, 0, sock)
+    llvm.ptrPokeLong(h, 8, (long)cred)
+    llvm.ptrPokeLong(h, 16, (long)ctxh)
+    llvm.ptrPokeInt(h, 24, cbHeader)
+    llvm.ptrPokeInt(h, 28, cbTrailer)
+    llvm.ptrPokeInt(h, 32, cbMax)
+    llvm.ptrPokeInt(h, 36, 0)
+    llvm.ptrPokeLong(h, 40, (long)encBuf)
+    llvm.ptrPokeInt(h, 48, encLen)
+    llvm.ptrPokeInt(h, 52, encCap)
+    llvm.ptrPokeLong(h, 56, (long)decBuf)
+    llvm.ptrPokeInt(h, 64, 0)
+    llvm.ptrPokeInt(h, 68, 0)
+    llvm.ptrPokeInt(h, 72, decCap)
+    llvm.ptrPokeInt(h, 76, 1)
+    llvm.ptrPokeLong(h, 80, (long)ioBuf)
+    llvm.ptrPokeInt(h, 88, ioCap)
     fly.runtime.LocalFree(pkg, discard)
     fly.runtime.LocalFree(sc, discard)
     fly.runtime.LocalFree(tsBuf, discard)
@@ -541,19 +543,19 @@ public void tls_send(const pointer ctx, const pointer buf, const int n, long out
     }
 
     long sockL = 0
-    fly.llvm.ptrReadLong(ctx, 0, sockL)
+    llvm.ptrReadLong(ctx, 0, sockL)
     long ctxhL = 0
-    fly.llvm.ptrReadLong(ctx, 16, ctxhL)
+    llvm.ptrReadLong(ctx, 16, ctxhL)
     pointer ctxh = 0
     ctxh = ctxhL
     int cbHeader = 0
     int cbTrailer = 0
     int cbMax = 0
-    fly.llvm.ptrReadInt(ctx, 24, cbHeader)
-    fly.llvm.ptrReadInt(ctx, 28, cbTrailer)
-    fly.llvm.ptrReadInt(ctx, 32, cbMax)
+    llvm.ptrReadInt(ctx, 24, cbHeader)
+    llvm.ptrReadInt(ctx, 28, cbTrailer)
+    llvm.ptrReadInt(ctx, 32, cbMax)
     long ioL = 0
-    fly.llvm.ptrReadLong(ctx, 80, ioL)
+    llvm.ptrReadLong(ctx, 80, ioL)
     pointer ioBuf = 0
     ioBuf = ioL
 
@@ -583,23 +585,23 @@ public void tls_send(const pointer ctx, const pointer buf, const int n, long out
             // The three parts must be laid out CONTIGUOUSLY in one buffer:
             // Schannel writes header and trailer around the payload in place,
             // and the record then goes out as a single write.
-            fly.llvm.memcpy(ioBuf + cbHeader, buf + sent, chunk)
+            llvm.memcpy(ioBuf + cbHeader, buf + sent, chunk)
 
-            fly.llvm.ptrPokeInt(bufs, 0, cbHeader)
-            fly.llvm.ptrPokeInt(bufs, 4, 7)          // SECBUFFER_STREAM_HEADER
-            fly.llvm.ptrPokeLong(bufs, 8, (long)ioBuf)
-            fly.llvm.ptrPokeInt(bufs, 16, chunk)
-            fly.llvm.ptrPokeInt(bufs, 20, 1)         // SECBUFFER_DATA
-            fly.llvm.ptrPokeLong(bufs, 24, (long)(ioBuf + cbHeader))
-            fly.llvm.ptrPokeInt(bufs, 32, cbTrailer)
-            fly.llvm.ptrPokeInt(bufs, 36, 6)         // SECBUFFER_STREAM_TRAILER
-            fly.llvm.ptrPokeLong(bufs, 40, (long)(ioBuf + cbHeader + chunk))
-            fly.llvm.ptrPokeInt(bufs, 48, 0)
-            fly.llvm.ptrPokeInt(bufs, 52, 0)         // SECBUFFER_EMPTY
-            fly.llvm.ptrPokeLong(bufs, 56, 0)
-            fly.llvm.ptrPokeInt(msgDesc, 0, 0)
-            fly.llvm.ptrPokeInt(msgDesc, 4, 4)
-            fly.llvm.ptrPokeLong(msgDesc, 8, (long)bufs)
+            llvm.ptrPokeInt(bufs, 0, cbHeader)
+            llvm.ptrPokeInt(bufs, 4, 7)          // SECBUFFER_STREAM_HEADER
+            llvm.ptrPokeLong(bufs, 8, (long)ioBuf)
+            llvm.ptrPokeInt(bufs, 16, chunk)
+            llvm.ptrPokeInt(bufs, 20, 1)         // SECBUFFER_DATA
+            llvm.ptrPokeLong(bufs, 24, (long)(ioBuf + cbHeader))
+            llvm.ptrPokeInt(bufs, 32, cbTrailer)
+            llvm.ptrPokeInt(bufs, 36, 6)         // SECBUFFER_STREAM_TRAILER
+            llvm.ptrPokeLong(bufs, 40, (long)(ioBuf + cbHeader + chunk))
+            llvm.ptrPokeInt(bufs, 48, 0)
+            llvm.ptrPokeInt(bufs, 52, 0)         // SECBUFFER_EMPTY
+            llvm.ptrPokeLong(bufs, 56, 0)
+            llvm.ptrPokeInt(msgDesc, 0, 0)
+            llvm.ptrPokeInt(msgDesc, 4, 4)
+            llvm.ptrPokeLong(msgDesc, 8, (long)bufs)
 
             int st = 0
             fly.runtime.EncryptMessage(ctxh, 0, msgDesc, 0, st)
@@ -611,20 +613,20 @@ public void tls_send(const pointer ctx, const pointer buf, const int n, long out
                 int h0 = 0
                 int d0 = 0
                 int t0 = 0
-                fly.llvm.ptrReadInt(bufs, 0, h0)
-                fly.llvm.ptrReadInt(bufs, 16, d0)
-                fly.llvm.ptrReadInt(bufs, 32, t0)
+                llvm.ptrReadInt(bufs, 0, h0)
+                llvm.ptrReadInt(bufs, 16, d0)
+                llvm.ptrReadInt(bufs, 32, t0)
                 int total = h0 + d0 + t0
                 int off = 0
                 while off < total {
-                    fly.llvm.ptrPokeInt(wsaBuf, 0, total - off)
-                    fly.llvm.ptrPokeLong(wsaBuf, 8, (long)(ioBuf + off))
-                    fly.llvm.ptrPokeInt(nbuf, 0, 0)
+                    llvm.ptrPokeInt(wsaBuf, 0, total - off)
+                    llvm.ptrPokeLong(wsaBuf, 8, (long)(ioBuf + off))
+                    llvm.ptrPokeInt(nbuf, 0, 0)
                     int rc = 0
                     fly.runtime.WSASend(sockL, wsaBuf, 1, nbuf, 0, 0, 0, rc)
                     int wrote = 0
                     if rc == 0 {
-                        fly.llvm.ptrReadInt(nbuf, 0, wrote)
+                        llvm.ptrReadInt(nbuf, 0, wrote)
                     }
                     if wrote <= 0 {
                         bad = true
@@ -645,7 +647,7 @@ public void tls_send(const pointer ctx, const pointer buf, const int n, long out
     fly.runtime.LocalFree(nbuf, discard)
     fly.runtime.LocalFree(bufs, discard)
     if bad {
-        fly.llvm.ptrPokeInt(ctx, 36, 0 - 1)
+        llvm.ptrPokeInt(ctx, 36, 0 - 1)
         out = 0 - 1
         return
     }
@@ -668,10 +670,10 @@ public void tls_recv(const pointer ctx, const pointer buf, const int n, long out
     // more than the caller asked for, and the remainder has to survive.
     int decLen = 0
     int decOff = 0
-    fly.llvm.ptrReadInt(ctx, 64, decLen)
-    fly.llvm.ptrReadInt(ctx, 68, decOff)
+    llvm.ptrReadInt(ctx, 64, decLen)
+    llvm.ptrReadInt(ctx, 68, decOff)
     long decL = 0
-    fly.llvm.ptrReadLong(ctx, 56, decL)
+    llvm.ptrReadLong(ctx, 56, decL)
     pointer decBuf = 0
     decBuf = decL
     if decOff < decLen {
@@ -680,28 +682,28 @@ public void tls_recv(const pointer ctx, const pointer buf, const int n, long out
         if take > n {
             take = n
         }
-        fly.llvm.memcpy(buf, decBuf + decOff, take)
-        fly.llvm.ptrPokeInt(ctx, 68, decOff + take)
+        llvm.memcpy(buf, decBuf + decOff, take)
+        llvm.ptrPokeInt(ctx, 68, decOff + take)
         out = take
         return
     }
 
     long sockL = 0
-    fly.llvm.ptrReadLong(ctx, 0, sockL)
+    llvm.ptrReadLong(ctx, 0, sockL)
     long ctxhL = 0
-    fly.llvm.ptrReadLong(ctx, 16, ctxhL)
+    llvm.ptrReadLong(ctx, 16, ctxhL)
     pointer ctxh = 0
     ctxh = ctxhL
     long encL = 0
-    fly.llvm.ptrReadLong(ctx, 40, encL)
+    llvm.ptrReadLong(ctx, 40, encL)
     pointer encBuf = 0
     encBuf = encL
     int encLen = 0
     int encCap = 0
-    fly.llvm.ptrReadInt(ctx, 48, encLen)
-    fly.llvm.ptrReadInt(ctx, 52, encCap)
+    llvm.ptrReadInt(ctx, 48, encLen)
+    llvm.ptrReadInt(ctx, 52, encCap)
     int decCap = 0
-    fly.llvm.ptrReadInt(ctx, 72, decCap)
+    llvm.ptrReadInt(ctx, 72, decCap)
 
     pointer msgDesc = 0
     fly.runtime.LocalAlloc(64, 16, msgDesc)
@@ -723,15 +725,15 @@ public void tls_recv(const pointer ctx, const pointer buf, const int n, long out
     int guard = 0
     while settled == false {
         if encLen == 0 {
-            fly.llvm.ptrPokeInt(wsaBuf, 0, encCap)
-            fly.llvm.ptrPokeLong(wsaBuf, 8, (long)encBuf)
-            fly.llvm.ptrPokeInt(nbuf, 0, 0)
-            fly.llvm.ptrPokeInt(flagsBuf, 0, 0)
+            llvm.ptrPokeInt(wsaBuf, 0, encCap)
+            llvm.ptrPokeLong(wsaBuf, 8, (long)encBuf)
+            llvm.ptrPokeInt(nbuf, 0, 0)
+            llvm.ptrPokeInt(flagsBuf, 0, 0)
             int rc = 0
             fly.runtime.WSARecv(sockL, wsaBuf, 1, nbuf, flagsBuf, 0, 0, rc)
             int got = 0 - 1
             if rc == 0 {
-                fly.llvm.ptrReadInt(nbuf, 0, got)
+                llvm.ptrReadInt(nbuf, 0, got)
             }
             if got == 0 {
                 result = 0
@@ -746,21 +748,21 @@ public void tls_recv(const pointer ctx, const pointer buf, const int n, long out
             }
         }
         if settled == false {
-            fly.llvm.ptrPokeInt(bufs, 0, encLen)
-            fly.llvm.ptrPokeInt(bufs, 4, 1)          // SECBUFFER_DATA
-            fly.llvm.ptrPokeLong(bufs, 8, (long)encBuf)
-            fly.llvm.ptrPokeInt(bufs, 16, 0)
-            fly.llvm.ptrPokeInt(bufs, 20, 0)
-            fly.llvm.ptrPokeLong(bufs, 24, 0)
-            fly.llvm.ptrPokeInt(bufs, 32, 0)
-            fly.llvm.ptrPokeInt(bufs, 36, 0)
-            fly.llvm.ptrPokeLong(bufs, 40, 0)
-            fly.llvm.ptrPokeInt(bufs, 48, 0)
-            fly.llvm.ptrPokeInt(bufs, 52, 0)
-            fly.llvm.ptrPokeLong(bufs, 56, 0)
-            fly.llvm.ptrPokeInt(msgDesc, 0, 0)
-            fly.llvm.ptrPokeInt(msgDesc, 4, 4)
-            fly.llvm.ptrPokeLong(msgDesc, 8, (long)bufs)
+            llvm.ptrPokeInt(bufs, 0, encLen)
+            llvm.ptrPokeInt(bufs, 4, 1)          // SECBUFFER_DATA
+            llvm.ptrPokeLong(bufs, 8, (long)encBuf)
+            llvm.ptrPokeInt(bufs, 16, 0)
+            llvm.ptrPokeInt(bufs, 20, 0)
+            llvm.ptrPokeLong(bufs, 24, 0)
+            llvm.ptrPokeInt(bufs, 32, 0)
+            llvm.ptrPokeInt(bufs, 36, 0)
+            llvm.ptrPokeLong(bufs, 40, 0)
+            llvm.ptrPokeInt(bufs, 48, 0)
+            llvm.ptrPokeInt(bufs, 52, 0)
+            llvm.ptrPokeLong(bufs, 56, 0)
+            llvm.ptrPokeInt(msgDesc, 0, 0)
+            llvm.ptrPokeInt(msgDesc, 4, 4)
+            llvm.ptrPokeLong(msgDesc, 8, (long)bufs)
 
             int st = 0
             fly.runtime.DecryptMessage(ctxh, msgDesc, 0, 0, st)
@@ -772,15 +774,15 @@ public void tls_recv(const pointer ctx, const pointer buf, const int n, long out
                     result = 0 - 1
                     settled = true
                 } else {
-                    fly.llvm.ptrPokeInt(wsaBuf, 0, encCap - encLen)
-                    fly.llvm.ptrPokeLong(wsaBuf, 8, (long)(encBuf + encLen))
-                    fly.llvm.ptrPokeInt(nbuf, 0, 0)
-                    fly.llvm.ptrPokeInt(flagsBuf, 0, 0)
+                    llvm.ptrPokeInt(wsaBuf, 0, encCap - encLen)
+                    llvm.ptrPokeLong(wsaBuf, 8, (long)(encBuf + encLen))
+                    llvm.ptrPokeInt(nbuf, 0, 0)
+                    llvm.ptrPokeInt(flagsBuf, 0, 0)
                     int rc2 = 0
                     fly.runtime.WSARecv(sockL, wsaBuf, 1, nbuf, flagsBuf, 0, 0, rc2)
                     int got2 = 0
                     if rc2 == 0 {
-                        fly.llvm.ptrReadInt(nbuf, 0, got2)
+                        llvm.ptrReadInt(nbuf, 0, got2)
                     }
                     if got2 <= 0 {
                         result = 0 - 1
@@ -806,11 +808,11 @@ public void tls_recv(const pointer ctx, const pointer buf, const int n, long out
                     int bi = 0
                     while bi < 4 {
                         int bt = 0
-                        fly.llvm.ptrReadInt(bufs, bi * 16 + 4, bt)
+                        llvm.ptrReadInt(bufs, bi * 16 + 4, bt)
                         int bl = 0
-                        fly.llvm.ptrReadInt(bufs, bi * 16, bl)
+                        llvm.ptrReadInt(bufs, bi * 16, bl)
                         long bpL = 0
-                        fly.llvm.ptrReadLong(bufs, bi * 16 + 8, bpL)
+                        llvm.ptrReadLong(bufs, bi * 16 + 8, bpL)
                         if bt == 1 {
                             if plainLen == 0 {
                                 plainLen = bl
@@ -838,7 +840,7 @@ public void tls_recv(const pointer ctx, const pointer buf, const int n, long out
                                 if keep > decCap {
                                     keep = decCap
                                 }
-                                fly.llvm.memcpy(decBuf, plainPtr, keep)
+                                llvm.memcpy(decBuf, plainPtr, keep)
                                 decLen = keep
                                 decOff = 0
                                 copied = keep
@@ -849,7 +851,7 @@ public void tls_recv(const pointer ctx, const pointer buf, const int n, long out
                         // overwrites the front of it.
                         if extraLen > 0 {
                             if extraPtr != 0 {
-                                fly.llvm.memcpy(encBuf, extraPtr, extraLen)
+                                llvm.memcpy(encBuf, extraPtr, extraLen)
                                 encLen = extraLen
                             } else {
                                 encLen = 0
@@ -863,7 +865,7 @@ public void tls_recv(const pointer ctx, const pointer buf, const int n, long out
                             if take > n {
                                 take = n
                             }
-                            fly.llvm.memcpy(buf, decBuf, take)
+                            llvm.memcpy(buf, decBuf, take)
                             decOff = take
                             result = take
                             settled = true
@@ -884,9 +886,9 @@ public void tls_recv(const pointer ctx, const pointer buf, const int n, long out
         }
     }
 
-    fly.llvm.ptrPokeInt(ctx, 48, encLen)
-    fly.llvm.ptrPokeInt(ctx, 64, decLen)
-    fly.llvm.ptrPokeInt(ctx, 68, decOff)
+    llvm.ptrPokeInt(ctx, 48, encLen)
+    llvm.ptrPokeInt(ctx, 64, decLen)
+    llvm.ptrPokeInt(ctx, 68, decOff)
     fly.runtime.LocalFree(msgDesc, discard)
     fly.runtime.LocalFree(wsaBuf, discard)
     fly.runtime.LocalFree(nbuf, discard)
@@ -904,19 +906,19 @@ public void tls_shutdown(const pointer ctx) {
         return
     }
     int hasCtx = 0
-    fly.llvm.ptrReadInt(ctx, 76, hasCtx)
+    llvm.ptrReadInt(ctx, 76, hasCtx)
     if hasCtx == 0 {
         return
     }
 
     long sockL = 0
-    fly.llvm.ptrReadLong(ctx, 0, sockL)
+    llvm.ptrReadLong(ctx, 0, sockL)
     long ctxhL = 0
-    fly.llvm.ptrReadLong(ctx, 16, ctxhL)
+    llvm.ptrReadLong(ctx, 16, ctxhL)
     pointer ctxh = 0
     ctxh = ctxhL
     long credL = 0
-    fly.llvm.ptrReadLong(ctx, 8, credL)
+    llvm.ptrReadLong(ctx, 8, credL)
     pointer cred = 0
     cred = credL
 
@@ -946,36 +948,36 @@ public void tls_shutdown(const pointer ctx) {
     }
 
     // SCHANNEL_SHUTDOWN = 1, handed in as a one-DWORD SECBUFFER_TOKEN.
-    fly.llvm.ptrPokeInt(tokenVal, 0, 1)
-    fly.llvm.ptrPokeInt(sb, 0, 4)
-    fly.llvm.ptrPokeInt(sb, 4, 2)                   // SECBUFFER_TOKEN
-    fly.llvm.ptrPokeLong(sb, 8, (long)tokenVal)
-    fly.llvm.ptrPokeInt(desc, 0, 0)
-    fly.llvm.ptrPokeInt(desc, 4, 1)
-    fly.llvm.ptrPokeLong(desc, 8, (long)sb)
+    llvm.ptrPokeInt(tokenVal, 0, 1)
+    llvm.ptrPokeInt(sb, 0, 4)
+    llvm.ptrPokeInt(sb, 4, 2)                   // SECBUFFER_TOKEN
+    llvm.ptrPokeLong(sb, 8, (long)tokenVal)
+    llvm.ptrPokeInt(desc, 0, 0)
+    llvm.ptrPokeInt(desc, 4, 1)
+    llvm.ptrPokeLong(desc, 8, (long)sb)
     int ac = 0
     fly.runtime.ApplyControlToken(ctxh, desc, ac)
     if ac == 0 {
-        fly.llvm.ptrPokeInt(outBufs, 0, 0)
-        fly.llvm.ptrPokeInt(outBufs, 4, 2)
-        fly.llvm.ptrPokeLong(outBufs, 8, 0)
-        fly.llvm.ptrPokeInt(outDesc, 0, 0)
-        fly.llvm.ptrPokeInt(outDesc, 4, 1)
-        fly.llvm.ptrPokeLong(outDesc, 8, (long)outBufs)
+        llvm.ptrPokeInt(outBufs, 0, 0)
+        llvm.ptrPokeInt(outBufs, 4, 2)
+        llvm.ptrPokeLong(outBufs, 8, 0)
+        llvm.ptrPokeInt(outDesc, 0, 0)
+        llvm.ptrPokeInt(outDesc, 4, 1)
+        llvm.ptrPokeLong(outDesc, 8, (long)outBufs)
         int st = 0
         fly.runtime.InitializeSecurityContextA(cred, ctxh, 0, 33052, 0, 16,
                                                0, 0, ctxh, outDesc, attrBuf, tsBuf, st)
         int tokLen = 0
-        fly.llvm.ptrReadInt(outBufs, 0, tokLen)
+        llvm.ptrReadInt(outBufs, 0, tokLen)
         long tokL = 0
-        fly.llvm.ptrReadLong(outBufs, 8, tokL)
+        llvm.ptrReadLong(outBufs, 8, tokL)
         pointer tok = 0
         tok = tokL
         if tokLen > 0 {
             if tok != 0 {
-                fly.llvm.ptrPokeInt(wsaBuf, 0, tokLen)
-                fly.llvm.ptrPokeLong(wsaBuf, 8, (long)tok)
-                fly.llvm.ptrPokeInt(nbuf, 0, 0)
+                llvm.ptrPokeInt(wsaBuf, 0, tokLen)
+                llvm.ptrPokeLong(wsaBuf, 8, (long)tok)
+                llvm.ptrPokeInt(nbuf, 0, 0)
                 int wrc = 0
                 fly.runtime.WSASend(sockL, wsaBuf, 1, nbuf, 0, 0, 0, wrc)
                 int fr = 0
@@ -1002,25 +1004,25 @@ public void tls_free(const pointer ctx) {
         return
     }
     int hasCtx = 0
-    fly.llvm.ptrReadInt(ctx, 76, hasCtx)
+    llvm.ptrReadInt(ctx, 76, hasCtx)
     long ctxhL = 0
-    fly.llvm.ptrReadLong(ctx, 16, ctxhL)
+    llvm.ptrReadLong(ctx, 16, ctxhL)
     pointer ctxh = 0
     ctxh = ctxhL
     long credL = 0
-    fly.llvm.ptrReadLong(ctx, 8, credL)
+    llvm.ptrReadLong(ctx, 8, credL)
     pointer cred = 0
     cred = credL
     long encL = 0
-    fly.llvm.ptrReadLong(ctx, 40, encL)
+    llvm.ptrReadLong(ctx, 40, encL)
     pointer encBuf = 0
     encBuf = encL
     long decL = 0
-    fly.llvm.ptrReadLong(ctx, 56, decL)
+    llvm.ptrReadLong(ctx, 56, decL)
     pointer decBuf = 0
     decBuf = decL
     long ioL = 0
-    fly.llvm.ptrReadLong(ctx, 80, ioL)
+    llvm.ptrReadLong(ctx, 80, ioL)
     pointer ioBuf = 0
     ioBuf = ioL
 
@@ -1034,9 +1036,9 @@ public void tls_free(const pointer ctx) {
     }
     // Cleared before the free so a double tls_free finds a null context rather
     // than a dangling one.
-    fly.llvm.ptrPokeInt(ctx, 76, 0)
-    fly.llvm.ptrPokeLong(ctx, 16, 0)
-    fly.llvm.ptrPokeLong(ctx, 8, 0)
+    llvm.ptrPokeInt(ctx, 76, 0)
+    llvm.ptrPokeLong(ctx, 16, 0)
+    llvm.ptrPokeLong(ctx, 8, 0)
     if encBuf != 0 {
         fly.runtime.LocalFree(encBuf, discard)
     }
@@ -1062,6 +1064,6 @@ public void tls_last_error(const pointer ctx, int out) {
         return
     }
     int e = 0
-    fly.llvm.ptrReadInt(ctx, 36, e)
+    llvm.ptrReadInt(ctx, 36, e)
     out = e
 }

@@ -13,17 +13,18 @@
 namespace fly.probe
 
 import fly.os.io
+import fly.runtime
 
 void main() {
     // the test puts the process in its memory-limited job right after the start:
     // these raw blocks are never touched, so without the pause the heap could be
     // full before the limit applies
-    fly.runtime.time_sleep(1, 0)
+    runtime.time_sleep(1, 0)
     ulong total = 0
     ulong size = 67108864
     while size > 0 {
         pointer p = 0
-        fly.runtime.malloc(size, p)
+        runtime.malloc(size, p)
         if p == 0 {
             size = size / 2
         } else {
@@ -37,12 +38,12 @@ void main() {
     ulong small = 256
     while small > 0 {
         pointer q = 0
-        fly.runtime.malloc(small, q)
+        runtime.malloc(small, q)
         if q == 0 {
             small = small - 1
         }
     }
     pointer h = 0
-    fly.runtime.tls_connect(5, 0, 0, h)
+    runtime.tls_connect(5, 0, 0, h)
     io.printLn("not stopped")
 }

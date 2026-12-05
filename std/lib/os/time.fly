@@ -53,7 +53,7 @@ private byte digitToChar(const long d) {
 // Returns the new write position in new_pos.
 private int appendDecimal(const long val, const pointer buf, const int pos) {
     if val == 0 {
-        fly.llvm.strPoke(buf, pos, 48)
+        llvm.strPoke(buf, pos, 48)
         return pos + 1
     }
     // Count the digits, then write them straight into place from the right —
@@ -68,7 +68,7 @@ private int appendDecimal(const long val, const pointer buf, const int pos) {
     int i = nd - 1
     while v > 0 {
         long digit = v - (v / 10) * 10
-        fly.llvm.strPoke(buf, pos + i, digitToChar(digit))
+        llvm.strPoke(buf, pos + i, digitToChar(digit))
         v = v / 10
         i = i - 1
     }
@@ -81,8 +81,8 @@ private int append2Padded(const long val, const pointer buf, const int pos) {
     long ones = val - tens * 10
     byte b1 = digitToChar(tens)
     byte b2 = digitToChar(ones)
-    fly.llvm.strPoke(buf, pos, b1)
-    fly.llvm.strPoke(buf, pos + 1, b2)
+    llvm.strPoke(buf, pos, b1)
+    llvm.strPoke(buf, pos + 1, b2)
     return pos + 2
 }
 
@@ -99,10 +99,10 @@ private int append4Padded(const long val, const pointer buf, const int pos) {
     byte b2 = digitToChar(hundreds)
     byte b3 = digitToChar(tens)
     byte b4 = digitToChar(ones)
-    fly.llvm.strPoke(buf, pos, b1)
-    fly.llvm.strPoke(buf, pos + 1, b2)
-    fly.llvm.strPoke(buf, pos + 2, b3)
-    fly.llvm.strPoke(buf, pos + 3, b4)
+    llvm.strPoke(buf, pos, b1)
+    llvm.strPoke(buf, pos + 1, b2)
+    llvm.strPoke(buf, pos + 2, b3)
+    llvm.strPoke(buf, pos + 3, b4)
     return pos + 4
 }
 
@@ -135,8 +135,8 @@ private int digitToInt(const byte d) {
 private long parse2Digits(const string s, const int pos) {
     byte d1 = 0
     byte d2 = 0
-    fly.llvm.strByteAt(s, pos, d1)
-    fly.llvm.strByteAt(s, pos + 1, d2)
+    llvm.strByteAt(s, pos, d1)
+    llvm.strByteAt(s, pos + 1, d2)
     int v1 = digitToInt(d1)
     int v2 = digitToInt(d2)
     return v1 * 10 + v2
@@ -148,10 +148,10 @@ private long parse4Digits(const string s, const int pos) {
     byte d2 = 0
     byte d3 = 0
     byte d4 = 0
-    fly.llvm.strByteAt(s, pos, d1)
-    fly.llvm.strByteAt(s, pos + 1, d2)
-    fly.llvm.strByteAt(s, pos + 2, d3)
-    fly.llvm.strByteAt(s, pos + 3, d4)
+    llvm.strByteAt(s, pos, d1)
+    llvm.strByteAt(s, pos + 1, d2)
+    llvm.strByteAt(s, pos + 2, d3)
+    llvm.strByteAt(s, pos + 3, d4)
     int v1 = digitToInt(d1)
     int v2 = digitToInt(d2)
     int v3 = digitToInt(d3)
@@ -165,7 +165,7 @@ private long parse4Digits(const string s, const int pos) {
 public Time now() {
     Time res = new Time()
     long total_ns = 0
-    fly.runtime.time_now_ns(total_ns)
+    runtime.time_now_ns(total_ns)
     long ns_per_sec = 1000000000
     long s = total_ns / ns_per_sec
     long n = total_ns - s * ns_per_sec
@@ -179,7 +179,7 @@ public Time now() {
 public Time monotonic() {
     Time res = new Time()
     long total_ns = 0
-    fly.runtime.time_mono_ns(total_ns)
+    runtime.time_mono_ns(total_ns)
     long ns_per_sec = 1000000000
     long s = total_ns / ns_per_sec
     long n = total_ns - s * ns_per_sec
@@ -198,7 +198,7 @@ public void sleep(const Duration d) {
     long ns_per_sec = 1000000000
     long sec = ns / ns_per_sec
     long rem = ns - sec * ns_per_sec
-    fly.runtime.time_sleep(sec, rem)
+    runtime.time_sleep(sec, rem)
 }
 
 // since returns the Duration elapsed since t (i.e., now − t).
@@ -206,7 +206,7 @@ public void sleep(const Duration d) {
 public Duration since(const Time t) {
     Duration res = new Duration()
     long total_ns = 0
-    fly.runtime.time_now_ns(total_ns)
+    runtime.time_now_ns(total_ns)
     long ns_per_sec = 1000000000
     long now_sec = total_ns / ns_per_sec
     long now_nsec = total_ns - now_sec * ns_per_sec
@@ -324,17 +324,17 @@ public string format(const Time t, const string pattern) {
     long sec2 = sec_of_day - hour * 3600 - min * 60
 
     int plen = 0
-    fly.llvm.strSize(pattern, plen)
+    llvm.strSize(pattern, plen)
     // sized from the pattern: the fixed 128 bytes overflowed on a long one
     pointer buf = 0
-    fly.runtime.mem_alloc((ulong)(plen * 8 + 32), buf)
+    runtime.mem_alloc((ulong)(plen * 8 + 32), buf)
     int bpos = 0
     int bpos2 = 0
     int pi = 0
 
     while pi < plen {
         byte pb0 = 0
-        fly.llvm.strByteAt(pattern, pi, pb0)
+        llvm.strByteAt(pattern, pi, pb0)
         bool matched = false
 
         if pb0 == 50 {
@@ -342,9 +342,9 @@ public string format(const Time t, const string pattern) {
                 byte pb1 = 0
                 byte pb2 = 0
                 byte pb3 = 0
-                fly.llvm.strByteAt(pattern, pi + 1, pb1)
-                fly.llvm.strByteAt(pattern, pi + 2, pb2)
-                fly.llvm.strByteAt(pattern, pi + 3, pb3)
+                llvm.strByteAt(pattern, pi + 1, pb1)
+                llvm.strByteAt(pattern, pi + 2, pb2)
+                llvm.strByteAt(pattern, pi + 3, pb3)
                 if pb1 == 48 {
                     if pb2 == 48 {
                         if pb3 == 54 {
@@ -362,7 +362,7 @@ public string format(const Time t, const string pattern) {
             if pb0 == 49 {
                 if pi + 1 < plen {
                     byte pb1 = 0
-                    fly.llvm.strByteAt(pattern, pi + 1, pb1)
+                    llvm.strByteAt(pattern, pi + 1, pb1)
                     if pb1 == 53 {
                         bpos2 = append2Padded(hour, buf, bpos)
                         bpos = bpos2
@@ -377,7 +377,7 @@ public string format(const Time t, const string pattern) {
             if pb0 == 48 {
                 if pi + 1 < plen {
                     byte pb1 = 0
-                    fly.llvm.strByteAt(pattern, pi + 1, pb1)
+                    llvm.strByteAt(pattern, pi + 1, pb1)
                     if pb1 == 49 {
                         bpos2 = append2Padded(month, buf, bpos)
                         bpos = bpos2
@@ -413,13 +413,13 @@ public string format(const Time t, const string pattern) {
         }
 
         if matched == false {
-            fly.llvm.strPoke(buf, bpos, pb0)
+            llvm.strPoke(buf, bpos, pb0)
             bpos = bpos + 1
             pi = pi + 1
         }
     }
 
-    fly.llvm.strMake(buf, bpos, res)
+    llvm.strMake(buf, bpos, res)
     return res
 }
 
@@ -451,17 +451,17 @@ public string formatSec(const long sec, const string pattern) {
     long sec2 = sec_of_day - hour * 3600 - min * 60
 
     int plen = 0
-    fly.llvm.strSize(pattern, plen)
+    llvm.strSize(pattern, plen)
     // sized from the pattern: the fixed 128 bytes overflowed on a long one
     pointer buf = 0
-    fly.runtime.mem_alloc((ulong)(plen * 8 + 32), buf)
+    runtime.mem_alloc((ulong)(plen * 8 + 32), buf)
     int bpos = 0
     int bpos2 = 0
     int pi = 0
 
     while pi < plen {
         byte pb0 = 0
-        fly.llvm.strByteAt(pattern, pi, pb0)
+        llvm.strByteAt(pattern, pi, pb0)
         bool matched = false
 
         if pb0 == 50 {
@@ -469,9 +469,9 @@ public string formatSec(const long sec, const string pattern) {
             byte pb1 = 0
             byte pb2 = 0
             byte pb3 = 0
-            fly.llvm.strByteAt(pattern, pi + 1, pb1)
-            fly.llvm.strByteAt(pattern, pi + 2, pb2)
-            fly.llvm.strByteAt(pattern, pi + 3, pb3)
+            llvm.strByteAt(pattern, pi + 1, pb1)
+            llvm.strByteAt(pattern, pi + 2, pb2)
+            llvm.strByteAt(pattern, pi + 3, pb3)
             if pb1 == 48 {
                 if pb2 == 48 {
                     if pb3 == 54 {
@@ -488,7 +488,7 @@ public string formatSec(const long sec, const string pattern) {
             if pb0 == 49 {
                 if pi + 1 < plen {
             byte pb1 = 0
-            fly.llvm.strByteAt(pattern, pi + 1, pb1)
+            llvm.strByteAt(pattern, pi + 1, pb1)
             if pb1 == 53 {
                 bpos2 = append2Padded(hour, buf, bpos)
                 bpos = bpos2
@@ -502,7 +502,7 @@ public string formatSec(const long sec, const string pattern) {
             if pb0 == 48 {
                 if pi + 1 < plen {
             byte pb1 = 0
-            fly.llvm.strByteAt(pattern, pi + 1, pb1)
+            llvm.strByteAt(pattern, pi + 1, pb1)
             if pb1 == 49 {
                 bpos2 = append2Padded(month, buf, bpos)
                 bpos = bpos2
@@ -537,13 +537,13 @@ public string formatSec(const long sec, const string pattern) {
             }
         }
         if matched == false {
-            fly.llvm.strPoke(buf, bpos, pb0)
+            llvm.strPoke(buf, bpos, pb0)
             bpos = bpos + 1
             pi = pi + 1
         }
     }
 
-    fly.llvm.strMake(buf, bpos, res)
+    llvm.strMake(buf, bpos, res)
     return res
 }
 
@@ -554,7 +554,7 @@ public string formatSec(const long sec, const string pattern) {
 public Time parse(const string s, const string pattern) {
     Time res = new Time()
     int plen = 0
-    fly.llvm.strSize(pattern, plen)
+    llvm.strSize(pattern, plen)
 
     long year = 1970
     long month = 1
@@ -569,7 +569,7 @@ public Time parse(const string s, const string pattern) {
 
     while pi < plen {
         byte pb0 = 0
-        fly.llvm.strByteAt(pattern, pi, pb0)
+        llvm.strByteAt(pattern, pi, pb0)
         bool matched = false
 
         if pb0 == 50 {
@@ -577,9 +577,9 @@ public Time parse(const string s, const string pattern) {
                 byte pb1 = 0
                 byte pb2 = 0
                 byte pb3 = 0
-                fly.llvm.strByteAt(pattern, pi + 1, pb1)
-                fly.llvm.strByteAt(pattern, pi + 2, pb2)
-                fly.llvm.strByteAt(pattern, pi + 3, pb3)
+                llvm.strByteAt(pattern, pi + 1, pb1)
+                llvm.strByteAt(pattern, pi + 2, pb2)
+                llvm.strByteAt(pattern, pi + 3, pb3)
                 if pb1 == 48 {
                     if pb2 == 48 {
                         if pb3 == 54 {
@@ -598,7 +598,7 @@ public Time parse(const string s, const string pattern) {
             if pb0 == 49 {
                 if pi + 1 < plen {
                     byte pb1 = 0
-                    fly.llvm.strByteAt(pattern, pi + 1, pb1)
+                    llvm.strByteAt(pattern, pi + 1, pb1)
                     if pb1 == 53 {
                         parsed = parse2Digits(s, si)
                         hour = parsed
@@ -614,7 +614,7 @@ public Time parse(const string s, const string pattern) {
             if pb0 == 48 {
                 if pi + 1 < plen {
                     byte pb1 = 0
-                    fly.llvm.strByteAt(pattern, pi + 1, pb1)
+                    llvm.strByteAt(pattern, pi + 1, pb1)
                     if pb1 == 49 {
                         parsed = parse2Digits(s, si)
                         month = parsed
@@ -683,7 +683,7 @@ public Time parse(const string s, const string pattern) {
 // Avoids the local-struct limitation.  Same pattern tokens as format().
 public long parseToSec(const string s, const string pattern) {
     int plen = 0
-    fly.llvm.strSize(pattern, plen)
+    llvm.strSize(pattern, plen)
 
     long year = 1970
     long month = 1
@@ -698,7 +698,7 @@ public long parseToSec(const string s, const string pattern) {
 
     while pi < plen {
         byte pb0 = 0
-        fly.llvm.strByteAt(pattern, pi, pb0)
+        llvm.strByteAt(pattern, pi, pb0)
         bool matched = false
 
         if pb0 == 50 {
@@ -706,9 +706,9 @@ public long parseToSec(const string s, const string pattern) {
             byte pb1 = 0
             byte pb2 = 0
             byte pb3 = 0
-            fly.llvm.strByteAt(pattern, pi + 1, pb1)
-            fly.llvm.strByteAt(pattern, pi + 2, pb2)
-            fly.llvm.strByteAt(pattern, pi + 3, pb3)
+            llvm.strByteAt(pattern, pi + 1, pb1)
+            llvm.strByteAt(pattern, pi + 2, pb2)
+            llvm.strByteAt(pattern, pi + 3, pb3)
             if pb1 == 48 {
                 if pb2 == 48 {
                     if pb3 == 54 {
@@ -726,7 +726,7 @@ public long parseToSec(const string s, const string pattern) {
             if pb0 == 49 {
                 if pi + 1 < plen {
             byte pb1 = 0
-            fly.llvm.strByteAt(pattern, pi + 1, pb1)
+            llvm.strByteAt(pattern, pi + 1, pb1)
             if pb1 == 53 {
                 parsed = parse2Digits(s, si)
                 hour = parsed
@@ -741,7 +741,7 @@ public long parseToSec(const string s, const string pattern) {
             if pb0 == 48 {
                 if pi + 1 < plen {
             byte pb1 = 0
-            fly.llvm.strByteAt(pattern, pi + 1, pb1)
+            llvm.strByteAt(pattern, pi + 1, pb1)
             if pb1 == 49 {
                 parsed = parse2Digits(s, si)
                 month = parsed
@@ -831,10 +831,10 @@ public string durationFormat(const Duration d) {
     }
     if ns == 0 {
         pointer b0 = 0
-        fly.runtime.mem_alloc(4, b0)
-        fly.llvm.strPoke(b0, 0, 48)
-        fly.llvm.strPoke(b0, 1, 115)
-        fly.llvm.strMake(b0, 2, res)
+        runtime.mem_alloc(4, b0)
+        llvm.strPoke(b0, 0, 48)
+        llvm.strPoke(b0, 1, 115)
+        llvm.strMake(b0, 2, res)
         return res
     }
 
@@ -856,7 +856,7 @@ public string durationFormat(const Duration d) {
     long nanos = rem - us * ns_per_us
 
     pointer buf = 0
-    fly.runtime.mem_alloc(64, buf)
+    runtime.mem_alloc(64, buf)
     int pos = 0
 
     bool has_large = false
@@ -875,7 +875,7 @@ public string durationFormat(const Duration d) {
         if hours > 0 {
             p2 = appendDecimal(hours, buf, pos)
             pos = p2
-            fly.llvm.strPoke(buf, pos, 104)
+            llvm.strPoke(buf, pos, 104)
             pos = pos + 1
         }
         bool has_hm = false
@@ -888,49 +888,49 @@ public string durationFormat(const Duration d) {
         if has_hm {
             if hours > 0 {
                 if mins < 10 {
-                    fly.llvm.strPoke(buf, pos, 48)
+                    llvm.strPoke(buf, pos, 48)
                     pos = pos + 1
                 }
             }
             p2 = appendDecimal(mins, buf, pos)
             pos = p2
-            fly.llvm.strPoke(buf, pos, 109)
+            llvm.strPoke(buf, pos, 109)
             pos = pos + 1
         }
         if has_hm {
             if secs < 10 {
-                fly.llvm.strPoke(buf, pos, 48)
+                llvm.strPoke(buf, pos, 48)
                 pos = pos + 1
             }
         }
         p2 = appendDecimal(secs, buf, pos)
         pos = p2
-        fly.llvm.strPoke(buf, pos, 115)
+        llvm.strPoke(buf, pos, 115)
         pos = pos + 1
     } elsif ms > 0 {
         p2 = appendDecimal(ms, buf, pos)
         pos = p2
-        fly.llvm.strPoke(buf, pos, 109)
+        llvm.strPoke(buf, pos, 109)
         pos = pos + 1
-        fly.llvm.strPoke(buf, pos, 115)
+        llvm.strPoke(buf, pos, 115)
         pos = pos + 1
     } elsif us > 0 {
         p2 = appendDecimal(us, buf, pos)
         pos = p2
-        fly.llvm.strPoke(buf, pos, 117)
+        llvm.strPoke(buf, pos, 117)
         pos = pos + 1
-        fly.llvm.strPoke(buf, pos, 115)
+        llvm.strPoke(buf, pos, 115)
         pos = pos + 1
     } else {
         p2 = appendDecimal(nanos, buf, pos)
         pos = p2
-        fly.llvm.strPoke(buf, pos, 110)
+        llvm.strPoke(buf, pos, 110)
         pos = pos + 1
-        fly.llvm.strPoke(buf, pos, 115)
+        llvm.strPoke(buf, pos, 115)
         pos = pos + 1
     }
 
-    fly.llvm.strMake(buf, pos, res)
+    llvm.strMake(buf, pos, res)
     return res
 }
 
@@ -938,7 +938,7 @@ public string durationFormat(const Duration d) {
 // Avoids the local-struct limitation in external callers.
 public long nowSec() {
     long total_ns = 0
-    fly.runtime.time_now_ns(total_ns)
+    runtime.time_now_ns(total_ns)
     long ns_per_sec = 1000000000
     return total_ns / ns_per_sec
 }
@@ -954,10 +954,10 @@ public string durationFormatNsec(const long nsec) {
     }
     if ns == 0 {
         pointer b0 = 0
-        fly.runtime.mem_alloc(4, b0)
-        fly.llvm.strPoke(b0, 0, 48)
-        fly.llvm.strPoke(b0, 1, 115)
-        fly.llvm.strMake(b0, 2, res)
+        runtime.mem_alloc(4, b0)
+        llvm.strPoke(b0, 0, 48)
+        llvm.strPoke(b0, 1, 115)
+        llvm.strMake(b0, 2, res)
         return res
     }
 
@@ -979,7 +979,7 @@ public string durationFormatNsec(const long nsec) {
     long nanos = rem - us * ns_per_us
 
     pointer buf = 0
-    fly.runtime.mem_alloc(64, buf)
+    runtime.mem_alloc(64, buf)
     int pos = 0
 
     bool has_large = false
@@ -998,7 +998,7 @@ public string durationFormatNsec(const long nsec) {
         if hours > 0 {
             p2 = appendDecimal(hours, buf, pos)
             pos = p2
-            fly.llvm.strPoke(buf, pos, 104)
+            llvm.strPoke(buf, pos, 104)
             pos = pos + 1
         }
         bool has_hm = false
@@ -1011,48 +1011,48 @@ public string durationFormatNsec(const long nsec) {
         if has_hm {
             if hours > 0 {
                 if mins < 10 {
-                    fly.llvm.strPoke(buf, pos, 48)
+                    llvm.strPoke(buf, pos, 48)
                     pos = pos + 1
                 }
             }
             p2 = appendDecimal(mins, buf, pos)
             pos = p2
-            fly.llvm.strPoke(buf, pos, 109)
+            llvm.strPoke(buf, pos, 109)
             pos = pos + 1
         }
         if has_hm {
             if secs < 10 {
-                fly.llvm.strPoke(buf, pos, 48)
+                llvm.strPoke(buf, pos, 48)
                 pos = pos + 1
             }
         }
         p2 = appendDecimal(secs, buf, pos)
         pos = p2
-        fly.llvm.strPoke(buf, pos, 115)
+        llvm.strPoke(buf, pos, 115)
         pos = pos + 1
     } elsif ms > 0 {
         p2 = appendDecimal(ms, buf, pos)
         pos = p2
-        fly.llvm.strPoke(buf, pos, 109)
+        llvm.strPoke(buf, pos, 109)
         pos = pos + 1
-        fly.llvm.strPoke(buf, pos, 115)
+        llvm.strPoke(buf, pos, 115)
         pos = pos + 1
     } elsif us > 0 {
         p2 = appendDecimal(us, buf, pos)
         pos = p2
-        fly.llvm.strPoke(buf, pos, 117)
+        llvm.strPoke(buf, pos, 117)
         pos = pos + 1
-        fly.llvm.strPoke(buf, pos, 115)
+        llvm.strPoke(buf, pos, 115)
         pos = pos + 1
     } else {
         p2 = appendDecimal(nanos, buf, pos)
         pos = p2
-        fly.llvm.strPoke(buf, pos, 110)
+        llvm.strPoke(buf, pos, 110)
         pos = pos + 1
-        fly.llvm.strPoke(buf, pos, 115)
+        llvm.strPoke(buf, pos, 115)
         pos = pos + 1
     }
 
-    fly.llvm.strMake(buf, pos, res)
+    llvm.strMake(buf, pos, res)
     return res
 }

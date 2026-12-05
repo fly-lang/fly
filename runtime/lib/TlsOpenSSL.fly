@@ -1,5 +1,7 @@
 namespace fly.runtime
 
+import fly.llvm
+
 // ─────────────────────────────────────────────────────────────────────────────
 // TLS — the real backend, OpenSSL (Linux). Built into fly_tls_lib.a and linked
 // ONLY when the build asks for it with --tls, ahead of fly_tls_stub.a, which then
@@ -113,7 +115,7 @@ public void tls_connect(const long sock, const pointer sniHost, const int verify
         return
     }
     int fd = 0
-    fly.llvm.longToInt(sock, fd)
+    llvm.longToInt(sock, fd)
     int sf = 0
     fly.runtime.SSL_set_fd(ssl, fd, sf)
     if sf != 1 {
@@ -158,9 +160,9 @@ public void tls_connect(const long sock, const pointer sniHost, const int verify
     if h == 0 {
         fly.runtime.mem_oom()
     }
-    fly.llvm.ptrPokeLong(h, 0, (long)ssl)
-    fly.llvm.ptrPokeLong(h, 8, (long)sslCtx)
-    fly.llvm.ptrPokeInt(h, 16, 0)
+    llvm.ptrPokeLong(h, 0, (long)ssl)
+    llvm.ptrPokeLong(h, 8, (long)sslCtx)
+    llvm.ptrPokeInt(h, 16, 0)
     out = h
 }
 
@@ -170,7 +172,7 @@ public void tls_send(const pointer ctx, const pointer buf, const int n, long out
         return
     }
     long sslL = 0
-    fly.llvm.ptrReadLong(ctx, 0, sslL)
+    llvm.ptrReadLong(ctx, 0, sslL)
     pointer ssl = 0
     ssl = sslL
     if ssl == 0 {
@@ -182,7 +184,7 @@ public void tls_send(const pointer ctx, const pointer buf, const int n, long out
     if w <= 0 {
         int se = 0
         fly.runtime.SSL_get_error(ssl, w, se)
-        fly.llvm.ptrPokeInt(ctx, 16, se)
+        llvm.ptrPokeInt(ctx, 16, se)
         out = 0 - 1
         return
     }
@@ -198,7 +200,7 @@ public void tls_recv(const pointer ctx, const pointer buf, const int n, long out
         return
     }
     long sslL = 0
-    fly.llvm.ptrReadLong(ctx, 0, sslL)
+    llvm.ptrReadLong(ctx, 0, sslL)
     pointer ssl = 0
     ssl = sslL
     if ssl == 0 {
@@ -213,7 +215,7 @@ public void tls_recv(const pointer ctx, const pointer buf, const int n, long out
     }
     int se = 0
     fly.runtime.SSL_get_error(ssl, r, se)
-    fly.llvm.ptrPokeInt(ctx, 16, se)
+    llvm.ptrPokeInt(ctx, 16, se)
     if se == 6 { // SSL_ERROR_ZERO_RETURN
         out = 0
         return
@@ -226,7 +228,7 @@ public void tls_shutdown(const pointer ctx) {
         return
     }
     long sslL = 0
-    fly.llvm.ptrReadLong(ctx, 0, sslL)
+    llvm.ptrReadLong(ctx, 0, sslL)
     pointer ssl = 0
     ssl = sslL
     if ssl == 0 {
@@ -241,9 +243,9 @@ public void tls_free(const pointer ctx) {
         return
     }
     long sslL = 0
-    fly.llvm.ptrReadLong(ctx, 0, sslL)
+    llvm.ptrReadLong(ctx, 0, sslL)
     long ctxL = 0
-    fly.llvm.ptrReadLong(ctx, 8, ctxL)
+    llvm.ptrReadLong(ctx, 8, ctxL)
     pointer ssl = 0
     ssl = sslL
     pointer sslCtx = 0
@@ -254,8 +256,8 @@ public void tls_free(const pointer ctx) {
     if sslCtx != 0 {
         fly.runtime.SSL_CTX_free(sslCtx)
     }
-    fly.llvm.ptrPokeLong(ctx, 0, 0)
-    fly.llvm.ptrPokeLong(ctx, 8, 0)
+    llvm.ptrPokeLong(ctx, 0, 0)
+    llvm.ptrPokeLong(ctx, 8, 0)
     fly.runtime.CRYPTO_free(ctx, 0, 0)
 }
 
@@ -264,5 +266,5 @@ public void tls_last_error(const pointer ctx, int out) {
         out = 0
         return
     }
-    fly.llvm.ptrReadInt(ctx, 16, out)
+    llvm.ptrReadInt(ctx, 16, out)
 }

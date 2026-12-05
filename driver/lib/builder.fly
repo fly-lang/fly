@@ -9,7 +9,6 @@ import fly.os.io
 import fly.os.proc
 import fly.data.List
 import fly.mem
-import fly.llvm
 import fly.compiler.basic.segCount
 import fly.compiler.basic.segAt
 

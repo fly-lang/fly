@@ -1,8 +1,5 @@
 namespace fly.data
 
-import fly.llvm
-import fly.runtime
-
 // Map<K,V> — unordered hash map with open addressing + tombstones.
 // Keys hashed with slotHashT, compared with slotCmpT. The hash is keyed with a
 // random seed drawn once per process (fly-lang/fly#327): where a key lands, and so

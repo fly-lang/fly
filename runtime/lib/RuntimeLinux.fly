@@ -1,5 +1,7 @@
 namespace fly.runtime
 
+import fly.llvm
+
 // ─────────────────────────────────────────────────────────────────────────────
 // Fly runtime — Linux/POSIX backend, implemented in Fly over libc/libm (Rust-style
 // FFI). OS access is via extern-C calls to the C library, NOT raw syscalls: every
@@ -279,13 +281,13 @@ public void fs_symlink(const pointer target, const pointer link, int out) {
 public void fs_readlink(const pointer path, const pointer buf, const ulong size, int out) {
     long r = 0
     fly.runtime.readlink(path, buf, size, r)
-    fly.llvm.longToInt(r, out)
+    llvm.longToInt(r, out)
 }
 
 public void fs_getdents(const int fd, const pointer buf, const ulong size, int out) {
     long r = 0
     fly.runtime.getdents64(fd, buf, size, r)
-    fly.llvm.longToInt(r, out)
+    llvm.longToInt(r, out)
 }
 
 // ── Directory enumeration (dir_open/dir_read/dir_close) ────────────────────────
@@ -302,19 +304,19 @@ public void dir_open(const pointer path, pointer out) {
     }
     pointer ctx = 0
     fly.runtime.mem_alloc(4, ctx)
-    fly.llvm.ptrPokeInt(ctx, 0, fd)
+    llvm.ptrPokeInt(ctx, 0, fd)
     out = ctx
 }
 public void dir_read(const pointer ctx, const pointer buf, const ulong size, int out) {
     int fd = 0
-    fly.llvm.ptrReadInt(ctx, 0, fd)
+    llvm.ptrReadInt(ctx, 0, fd)
     long r = 0
     fly.runtime.getdents64(fd, buf, size, r)
-    fly.llvm.longToInt(r, out)
+    llvm.longToInt(r, out)
 }
 public void dir_close(const pointer ctx) {
     int fd = 0
-    fly.llvm.ptrReadInt(ctx, 0, fd)
+    llvm.ptrReadInt(ctx, 0, fd)
     fly.runtime.fs_close(fd)
     fly.runtime.mem_free(ctx, 4)
 }
@@ -332,7 +334,7 @@ public void fs_size(const pointer path, long out) {
     if rc < 0 {
         out = 0 - 1
     } else {
-        fly.llvm.ptrReadLong(st, 48, out)
+        llvm.ptrReadLong(st, 48, out)
     }
     fly.runtime.free(st)
 }
@@ -348,7 +350,7 @@ public void fs_mode(const pointer path, int out) {
     if rc < 0 {
         out = 0 - 1
     } else {
-        fly.llvm.ptrReadInt(st, 24, out)
+        llvm.ptrReadInt(st, 24, out)
     }
     fly.runtime.free(st)
 }
@@ -364,7 +366,7 @@ public void fs_lsize(const pointer path, long out) {
     if rc < 0 {
         out = 0 - 1
     } else {
-        fly.llvm.ptrReadLong(st, 48, out)
+        llvm.ptrReadLong(st, 48, out)
     }
     fly.runtime.free(st)
 }
@@ -380,7 +382,7 @@ public void fs_lmode(const pointer path, int out) {
     if rc < 0 {
         out = 0 - 1
     } else {
-        fly.llvm.ptrReadInt(st, 24, out)
+        llvm.ptrReadInt(st, 24, out)
     }
     fly.runtime.free(st)
 }
@@ -415,8 +417,8 @@ public void fs_mtime(const pointer path, long out) {
     } else {
         long sec = 0
         long nsec = 0
-        fly.llvm.ptrReadLong(st, 88, sec)
-        fly.llvm.ptrReadLong(st, 96, nsec)
+        llvm.ptrReadLong(st, 88, sec)
+        llvm.ptrReadLong(st, 96, nsec)
         out = sec * 1000000000 + nsec
     }
     fly.runtime.free(st)
@@ -435,8 +437,8 @@ public void fs_lmtime(const pointer path, long out) {
     } else {
         long sec = 0
         long nsec = 0
-        fly.llvm.ptrReadLong(st, 88, sec)
-        fly.llvm.ptrReadLong(st, 96, nsec)
+        llvm.ptrReadLong(st, 88, sec)
+        llvm.ptrReadLong(st, 96, nsec)
         out = sec * 1000000000 + nsec
     }
     fly.runtime.free(st)
@@ -464,8 +466,8 @@ public void time_now_ns(long out) {
     fly.runtime.clock_gettime(0, ts, rc)
     long sec = 0
     long nsec = 0
-    fly.llvm.ptrReadLong(ts, 0, sec)
-    fly.llvm.ptrReadLong(ts, 8, nsec)
+    llvm.ptrReadLong(ts, 0, sec)
+    llvm.ptrReadLong(ts, 8, nsec)
     out = sec * 1000000000 + nsec
     fly.runtime.free(ts)
 }
@@ -480,8 +482,8 @@ public void time_mono_ns(long out) {
     fly.runtime.clock_gettime(1, ts, rc)
     long sec = 0
     long nsec = 0
-    fly.llvm.ptrReadLong(ts, 0, sec)
-    fly.llvm.ptrReadLong(ts, 8, nsec)
+    llvm.ptrReadLong(ts, 0, sec)
+    llvm.ptrReadLong(ts, 8, nsec)
     out = sec * 1000000000 + nsec
     fly.runtime.free(ts)
 }
@@ -492,8 +494,8 @@ public void time_sleep(const long sec, const long nsec) {
     if ts == 0 {
         fly.runtime.mem_oom()
     }
-    fly.llvm.ptrPokeLong(ts, 0, sec)
-    fly.llvm.ptrPokeLong(ts, 8, nsec)
+    llvm.ptrPokeLong(ts, 0, sec)
+    llvm.ptrPokeLong(ts, 8, nsec)
     int rc = 0
     fly.runtime.nanosleep(ts, 0, rc)
     fly.runtime.free(ts)
@@ -509,9 +511,9 @@ public void time_sleep(const long sec, const long nsec) {
 // toCStr — copy a Fly string into a fresh NUL-terminated C buffer (malloc'd).
 private void toCStr(const string s, pointer out) {
     int n = 0
-    fly.llvm.strSize(s, n)
+    llvm.strSize(s, n)
     pointer src = 0
-    fly.llvm.strGetPtr(s, src)
+    llvm.strGetPtr(s, src)
     pointer buf = 0
     fly.runtime.malloc((ulong)(n + 1), buf)
     if buf == 0 {
@@ -520,12 +522,12 @@ private void toCStr(const string s, pointer out) {
     int i = 0
     while i < n {
         byte b = 0
-        fly.llvm.ptrByteAt(src, i, b)
-        fly.llvm.ptrPokeByte(buf, i, b)
+        llvm.ptrByteAt(src, i, b)
+        llvm.ptrPokeByte(buf, i, b)
         i = i + 1
     }
     byte z = 0
-    fly.llvm.ptrPokeByte(buf, n, z)
+    llvm.ptrPokeByte(buf, n, z)
     out = buf
 }
 
@@ -563,7 +565,7 @@ private void countNul(const pointer buf, const long len, int out) {
     long i = 0
     while i < len {
         byte b = 0
-        fly.llvm.ptrReadByte(buf, i, b)
+        llvm.ptrReadByte(buf, i, b)
         if b == 0 {
             c = c + 1
         }
@@ -576,10 +578,10 @@ private void countNul(const pointer buf, const long len, int out) {
 // cap-1 bytes; NUL-terminates dst; returns the number of bytes copied.
 private void copyCStr(const pointer src, const pointer dst, const ulong cap, int out) {
     long capL = 0
-    fly.llvm.ulongToLong(cap, capL)
+    llvm.ulongToLong(cap, capL)
     int limit = 0
     long capm1 = capL - 1
-    fly.llvm.longToInt(capm1, limit)
+    llvm.longToInt(capm1, limit)
     int i = 0
     bool go = true
     while go {
@@ -587,16 +589,16 @@ private void copyCStr(const pointer src, const pointer dst, const ulong cap, int
             go = false
         } else {
             byte b = 0
-            fly.llvm.ptrByteAt(src, i, b)
+            llvm.ptrByteAt(src, i, b)
             if b == 0 {
                 go = false
             } else {
-                fly.llvm.ptrPokeByte(dst, i, b)
+                llvm.ptrPokeByte(dst, i, b)
                 i = i + 1
             }
         }
     }
-    fly.llvm.ptrPokeByte(dst, i, 0)
+    llvm.ptrPokeByte(dst, i, 0)
     out = i
 }
 
@@ -609,7 +611,7 @@ public void env_get(const pointer key, const pointer buf, const ulong size, int 
     pointer val = 0
     fly.runtime.getenv(key, val)
     if val == 0 {
-        fly.llvm.ptrPokeByte(buf, 0, 0)
+        llvm.ptrPokeByte(buf, 0, 0)
         out = 0 - 1
         return
     }
@@ -627,8 +629,8 @@ public void env_getcwd(const pointer buf, const ulong cap, int out) {
     ulong len = 0
     fly.runtime.strlen(buf, len)
     long lenL = 0
-    fly.llvm.ulongToLong(len, lenL)
-    fly.llvm.longToInt(lenL, out)
+    llvm.ulongToLong(len, lenL)
+    llvm.longToInt(lenL, out)
 }
 
 // uname-backed host details. linux utsname = 6 × 65-byte NUL-terminated fields:
@@ -642,7 +644,7 @@ private void unameField(const int offset, const pointer buf, const ulong size, i
     int rc = 0
     fly.runtime.uname(u, rc)
     if rc < 0 {
-        fly.llvm.ptrPokeByte(buf, 0, 0)
+        llvm.ptrPokeByte(buf, 0, 0)
         out = 0 - 1
         fly.runtime.free(u)
         return
@@ -687,12 +689,12 @@ public void env_exe_path(const pointer buf, const ulong size, int out) {
     long r = 0
     fly.runtime.readlink(cp, buf, size - 1, r)
     if r < 0 {
-        fly.llvm.ptrPokeByte(buf, 0, 0)
+        llvm.ptrPokeByte(buf, 0, 0)
         out = 0 - 1
     } else {
         int ri = 0
-        fly.llvm.longToInt(r, ri)
-        fly.llvm.ptrPokeByte(buf, ri, 0)
+        llvm.longToInt(r, ri)
+        llvm.ptrPokeByte(buf, ri, 0)
         out = ri
     }
     fly.runtime.free(cp)
@@ -730,12 +732,12 @@ public void env_args_fill(const pointer arr_base, const int count) {
     long i = 0
     while i < len {
         byte b = 0
-        fly.llvm.ptrReadByte(buf, i, b)
+        llvm.ptrReadByte(buf, i, b)
         if b == 0 {
             if idx < count {
                 long slen = i - start
                 int isl = 0
-                fly.llvm.longToInt(slen, isl)
+                llvm.longToInt(slen, isl)
                 pointer dst = 0
                 fly.runtime.malloc((ulong)(slen + 1), dst)
                 if dst == 0 {
@@ -745,13 +747,13 @@ public void env_args_fill(const pointer arr_base, const int count) {
                 while j < slen {
                     byte cb = 0
                     pointer sp = buf + start
-                    fly.llvm.ptrReadByte(sp, j, cb)
+                    llvm.ptrReadByte(sp, j, cb)
                     int ij = 0
-                    fly.llvm.longToInt(j, ij)
-                    fly.llvm.ptrPokeByte(dst, ij, cb)
+                    llvm.longToInt(j, ij)
+                    llvm.ptrPokeByte(dst, ij, cb)
                     j = j + 1
                 }
-                fly.llvm.ptrPokeByte(dst, isl, 0)
+                llvm.ptrPokeByte(dst, isl, 0)
                 fly.runtime.str_slot_set(arr_base, idx, dst, isl)
             }
             idx = idx + 1
@@ -778,7 +780,7 @@ private void liveEnviron(pointer out) {
     fly.runtime.free(cp)
     pointer env = 0
     if addr != 0 {
-        fly.llvm.ptrReadLong(addr, 0, env)
+        llvm.ptrReadLong(addr, 0, env)
     }
     out = env
 }
@@ -791,11 +793,11 @@ public void env_all_count(int out) {
     if env != 0 {
         int n = 0
         pointer ent = 0
-        fly.llvm.ptrReadLong(env, 0, ent)
+        llvm.ptrReadLong(env, 0, ent)
         while ent != 0 {
             n = n + 1
             pointer off = n * 8
-            fly.llvm.ptrReadLong(env, off, ent)
+            llvm.ptrReadLong(env, off, ent)
         }
         out = n
         return
@@ -826,7 +828,7 @@ public void env_all_fill(const pointer arr_base, const int count) {
             } else {
                 pointer koff = k * 8
                 pointer ent = 0
-                fly.llvm.ptrReadLong(env, koff, ent)
+                llvm.ptrReadLong(env, koff, ent)
                 if ent == 0 {
                     more = false
                 } else {
@@ -838,7 +840,7 @@ public void env_all_fill(const pointer arr_base, const int count) {
                     if dst == 0 {
                         fly.runtime.mem_oom()
                     }
-                    fly.llvm.memcpy(dst, ent, plen + 1)
+                    llvm.memcpy(dst, ent, plen + 1)
                     int ilen = (int)ulen
                     fly.runtime.str_slot_set(arr_base, k, dst, ilen)
                     k = k + 1
@@ -861,12 +863,12 @@ public void env_all_fill(const pointer arr_base, const int count) {
     long i = 0
     while i < len {
         byte b = 0
-        fly.llvm.ptrReadByte(buf, i, b)
+        llvm.ptrReadByte(buf, i, b)
         if b == 0 {
             if idx < count {
                 long slen = i - start
                 int isl = 0
-                fly.llvm.longToInt(slen, isl)
+                llvm.longToInt(slen, isl)
                 pointer dst = 0
                 fly.runtime.malloc((ulong)(slen + 1), dst)
                 if dst == 0 {
@@ -876,13 +878,13 @@ public void env_all_fill(const pointer arr_base, const int count) {
                 while j < slen {
                     byte cb = 0
                     pointer sp = buf + start
-                    fly.llvm.ptrReadByte(sp, j, cb)
+                    llvm.ptrReadByte(sp, j, cb)
                     int ij = 0
-                    fly.llvm.longToInt(j, ij)
-                    fly.llvm.ptrPokeByte(dst, ij, cb)
+                    llvm.longToInt(j, ij)
+                    llvm.ptrPokeByte(dst, ij, cb)
                     j = j + 1
                 }
-                fly.llvm.ptrPokeByte(dst, isl, 0)
+                llvm.ptrPokeByte(dst, isl, 0)
                 fly.runtime.str_slot_set(arr_base, idx, dst, isl)
             }
             idx = idx + 1
@@ -940,7 +942,7 @@ public void proc_exec(const pointer path, const pointer argv, int out) {
         return
     }
     int st = 0
-    fly.llvm.ptrReadInt(status, 0, st)
+    llvm.ptrReadInt(status, 0, st)
     fly.runtime.free(status)
     int low = st & 127
     if low == 0 {                 // WIFEXITED
@@ -1027,7 +1029,7 @@ private void posixExecRedirect(const pointer path, const pointer argv, const poi
         return
     }
     int st = 0
-    fly.llvm.ptrReadInt(status, 0, st)
+    llvm.ptrReadInt(status, 0, st)
     fly.runtime.free(status)
     int low = st & 127
     if low == 0 {
@@ -1074,8 +1076,8 @@ public void thread_spawn(const pointer fn, const pointer arg, const ulong stackS
     fly.runtime.free(attr)
     if rc == 0 {
         long t = 0
-        fly.llvm.ptrReadLong(th, 0, t)
-        fly.llvm.longToInt(t, out)
+        llvm.ptrReadLong(th, 0, t)
+        llvm.longToInt(t, out)
     } else {
         out = 0 - 1
     }
@@ -1093,7 +1095,7 @@ public void futex_wake(const pointer addr, const int count, int out) {
     long c = count
     long r = 0
     fly.runtime.syscall(202, addr, 1, c, 0, 0, r)      // a1 = uaddr (pointer, no cast)
-    fly.llvm.longToInt(r, out)
+    llvm.longToInt(r, out)
 }
 
 // atomics via libatomic; memorders RELAXED=0 ACQUIRE=2 RELEASE=3 ACQ_REL=4.
@@ -1114,10 +1116,10 @@ public void atomic_cas_i32(const pointer addr, const int expected, const int des
     if exp == 0 {
         fly.runtime.mem_oom()
     }
-    fly.llvm.ptrPokeInt(exp, 0, expected)
+    llvm.ptrPokeInt(exp, 0, expected)
     bool ok = false
     fly.runtime.__atomic_compare_exchange_4(addr, exp, desired, 0, 4, 2, ok)
-    fly.llvm.ptrReadInt(exp, 0, out)
+    llvm.ptrReadInt(exp, 0, out)
     fly.runtime.free(exp)
 }
 
@@ -1173,7 +1175,7 @@ public void net_close(const long s) {
         return
     }
     int fd = 0
-    fly.llvm.longToInt(s, fd)
+    llvm.longToInt(s, fd)
     int rc = 0
     fly.runtime.close(fd, rc)
 }
@@ -1185,7 +1187,7 @@ public void net_shutdown(const long s, const int how, int out) {
         return
     }
     int fd = 0
-    fly.llvm.longToInt(s, fd)
+    llvm.longToInt(s, fd)
     int rc = 0
     fly.runtime.shutdown(fd, how, rc)
     if rc < 0 {
@@ -1202,13 +1204,13 @@ public void net_reuseaddr(const long s, int out) {
         return
     }
     int fd = 0
-    fly.llvm.longToInt(s, fd)
+    llvm.longToInt(s, fd)
     pointer one = 0
     fly.runtime.malloc(4, one)
     if one == 0 {
         fly.runtime.mem_oom()
     }
-    fly.llvm.ptrPokeInt(one, 0, 1)
+    llvm.ptrPokeInt(one, 0, 1)
     int rc = 0
     fly.runtime.setsockopt(fd, 1, 2, one, 4, rc)    // SOL_SOCKET, SO_REUSEADDR
     fly.runtime.free(one)
@@ -1241,13 +1243,13 @@ private void setIntOpt(const long s, const int level, const int opt, const int v
         return
     }
     int fd = 0
-    fly.llvm.longToInt(s, fd)
+    llvm.longToInt(s, fd)
     pointer p = 0
     fly.runtime.malloc(4, p)
     if p == 0 {
         fly.runtime.mem_oom()
     }
-    fly.llvm.ptrPokeInt(p, 0, val)
+    llvm.ptrPokeInt(p, 0, val)
     int rc = 0
     fly.runtime.setsockopt(fd, level, opt, p, 4, rc)
     fly.runtime.free(p)
@@ -1292,7 +1294,7 @@ private void setTimeout(const long s, const int ms, const int opt, int out) {
         return
     }
     int fd = 0
-    fly.llvm.longToInt(s, fd)
+    llvm.longToInt(s, fd)
     int msec = ms
     if msec < 0 {
         msec = 0
@@ -1304,8 +1306,8 @@ private void setTimeout(const long s, const int ms, const int opt, int out) {
     if tv == 0 {
         fly.runtime.mem_oom()
     }
-    fly.llvm.ptrPokeLong(tv, 0, secs)
-    fly.llvm.ptrPokeLong(tv, 8, usecs)
+    llvm.ptrPokeLong(tv, 0, secs)
+    llvm.ptrPokeLong(tv, 8, usecs)
     int rc = 0
     fly.runtime.setsockopt(fd, 1, opt, tv, 16, rc)
     fly.runtime.free(tv)
@@ -1332,14 +1334,14 @@ public void net_set_linger(const long s, const int on, const int sec, int out) {
         return
     }
     int fd = 0
-    fly.llvm.longToInt(s, fd)
+    llvm.longToInt(s, fd)
     pointer lg = 0
     fly.runtime.malloc(8, lg)
     if lg == 0 {
         fly.runtime.mem_oom()
     }
-    fly.llvm.ptrPokeInt(lg, 0, on)
-    fly.llvm.ptrPokeInt(lg, 4, sec)
+    llvm.ptrPokeInt(lg, 0, on)
+    llvm.ptrPokeInt(lg, 4, sec)
     int rc = 0
     fly.runtime.setsockopt(fd, 1, 13, lg, 8, rc)    // SOL_SOCKET, SO_LINGER
     fly.runtime.free(lg)
@@ -1358,7 +1360,7 @@ public void net_set_nonblocking(const long s, const int on, int out) {
         return
     }
     int fd = 0
-    fly.llvm.longToInt(s, fd)
+    llvm.longToInt(s, fd)
     int flags = 0
     fly.runtime.fcntl(fd, 3, 0, flags)              // F_GETFL
     if flags < 0 {
@@ -1394,7 +1396,7 @@ public void net_sock_error(const long s, int out) {
         return
     }
     int fd = 0
-    fly.llvm.longToInt(s, fd)
+    llvm.longToInt(s, fd)
     pointer v = 0
     fly.runtime.malloc(4, v)
     if v == 0 {
@@ -1405,12 +1407,12 @@ public void net_sock_error(const long s, int out) {
     if vlen == 0 {
         fly.runtime.mem_oom()
     }
-    fly.llvm.ptrPokeInt(vlen, 0, 4)
-    fly.llvm.ptrPokeInt(v, 0, 0)
+    llvm.ptrPokeInt(vlen, 0, 4)
+    llvm.ptrPokeInt(v, 0, 0)
     int rc = 0
     fly.runtime.getsockopt(fd, 1, 4, v, vlen, rc)   // SOL_SOCKET, SO_ERROR
     int val = 0
-    fly.llvm.ptrReadInt(v, 0, val)
+    llvm.ptrReadInt(v, 0, val)
     fly.runtime.free(v)
     fly.runtime.free(vlen)
     if rc < 0 {
@@ -1427,7 +1429,7 @@ public void net_bind(const long s, const int addr, const int port, int out) {
         return
     }
     int fd = 0
-    fly.llvm.longToInt(s, fd)
+    llvm.longToInt(s, fd)
     pointer sa = 0
     fly.runtime.malloc(16, sa)
     if sa == 0 {
@@ -1435,16 +1437,16 @@ public void net_bind(const long s, const int addr, const int port, int out) {
     }
     int z = 0
     while z < 16 {
-        fly.llvm.ptrPokeByte(sa, z, 0)
+        llvm.ptrPokeByte(sa, z, 0)
         z = z + 1
     }
-    fly.llvm.ptrPokeByte(sa, 0, 2)                  // AF_INET, low byte
-    fly.llvm.ptrPokeByte(sa, 2, (byte)((port >> 8) & 255))
-    fly.llvm.ptrPokeByte(sa, 3, (byte)(port & 255))
-    fly.llvm.ptrPokeByte(sa, 4, (byte)((addr >> 24) & 255))
-    fly.llvm.ptrPokeByte(sa, 5, (byte)((addr >> 16) & 255))
-    fly.llvm.ptrPokeByte(sa, 6, (byte)((addr >> 8) & 255))
-    fly.llvm.ptrPokeByte(sa, 7, (byte)(addr & 255))
+    llvm.ptrPokeByte(sa, 0, 2)                  // AF_INET, low byte
+    llvm.ptrPokeByte(sa, 2, (byte)((port >> 8) & 255))
+    llvm.ptrPokeByte(sa, 3, (byte)(port & 255))
+    llvm.ptrPokeByte(sa, 4, (byte)((addr >> 24) & 255))
+    llvm.ptrPokeByte(sa, 5, (byte)((addr >> 16) & 255))
+    llvm.ptrPokeByte(sa, 6, (byte)((addr >> 8) & 255))
+    llvm.ptrPokeByte(sa, 7, (byte)(addr & 255))
     int rc = 0
     fly.runtime.bind(fd, sa, 16, rc)
     fly.runtime.free(sa)
@@ -1461,7 +1463,7 @@ public void net_listen(const long s, const int backlog, int out) {
         return
     }
     int fd = 0
-    fly.llvm.longToInt(s, fd)
+    llvm.longToInt(s, fd)
     int rc = 0
     fly.runtime.listen(fd, backlog, rc)
     if rc < 0 {
@@ -1478,7 +1480,7 @@ public void net_accept(const long s, long out) {
         return
     }
     int fd = 0
-    fly.llvm.longToInt(s, fd)
+    llvm.longToInt(s, fd)
     int cfd = 0
     fly.runtime.accept(fd, 0, 0, cfd)
     if cfd < 0 {
@@ -1494,7 +1496,7 @@ public void net_connect(const long s, const int addr, const int port, int out) {
         return
     }
     int fd = 0
-    fly.llvm.longToInt(s, fd)
+    llvm.longToInt(s, fd)
     pointer sa = 0
     fly.runtime.malloc(16, sa)
     if sa == 0 {
@@ -1502,16 +1504,16 @@ public void net_connect(const long s, const int addr, const int port, int out) {
     }
     int z = 0
     while z < 16 {
-        fly.llvm.ptrPokeByte(sa, z, 0)
+        llvm.ptrPokeByte(sa, z, 0)
         z = z + 1
     }
-    fly.llvm.ptrPokeByte(sa, 0, 2)                  // AF_INET, low byte
-    fly.llvm.ptrPokeByte(sa, 2, (byte)((port >> 8) & 255))
-    fly.llvm.ptrPokeByte(sa, 3, (byte)(port & 255))
-    fly.llvm.ptrPokeByte(sa, 4, (byte)((addr >> 24) & 255))
-    fly.llvm.ptrPokeByte(sa, 5, (byte)((addr >> 16) & 255))
-    fly.llvm.ptrPokeByte(sa, 6, (byte)((addr >> 8) & 255))
-    fly.llvm.ptrPokeByte(sa, 7, (byte)(addr & 255))
+    llvm.ptrPokeByte(sa, 0, 2)                  // AF_INET, low byte
+    llvm.ptrPokeByte(sa, 2, (byte)((port >> 8) & 255))
+    llvm.ptrPokeByte(sa, 3, (byte)(port & 255))
+    llvm.ptrPokeByte(sa, 4, (byte)((addr >> 24) & 255))
+    llvm.ptrPokeByte(sa, 5, (byte)((addr >> 16) & 255))
+    llvm.ptrPokeByte(sa, 6, (byte)((addr >> 8) & 255))
+    llvm.ptrPokeByte(sa, 7, (byte)(addr & 255))
     int rc = 0
     fly.runtime.connect(fd, sa, 16, rc)
     fly.runtime.free(sa)
@@ -1531,7 +1533,7 @@ public void net_send(const long s, const pointer buf, const int n, long out) {
         return
     }
     int fd = 0
-    fly.llvm.longToInt(s, fd)
+    llvm.longToInt(s, fd)
     long sent = 0
     fly.runtime.send(fd, buf, (ulong)n, 16384, sent)       // MSG_NOSIGNAL
     out = sent
@@ -1546,7 +1548,7 @@ public void net_recv(const long s, const pointer buf, const int n, long out) {
         return
     }
     int fd = 0
-    fly.llvm.longToInt(s, fd)
+    llvm.longToInt(s, fd)
     long got = 0
     fly.runtime.recv(fd, buf, (ulong)n, 0, got)
     out = got
@@ -1560,7 +1562,7 @@ public void net_local_port(const long s, int out) {
         return
     }
     int fd = 0
-    fly.llvm.longToInt(s, fd)
+    llvm.longToInt(s, fd)
     pointer sa = 0
     fly.runtime.malloc(16, sa)
     if sa == 0 {
@@ -1571,7 +1573,7 @@ public void net_local_port(const long s, int out) {
     if alen == 0 {
         fly.runtime.mem_oom()
     }
-    fly.llvm.ptrPokeInt(alen, 0, 16)
+    llvm.ptrPokeInt(alen, 0, 16)
     int rc = 0
     fly.runtime.getsockname(fd, sa, alen, rc)
     if rc < 0 {
@@ -1582,8 +1584,8 @@ public void net_local_port(const long s, int out) {
     }
     byte hi = 0
     byte lo = 0
-    fly.llvm.ptrByteAt(sa, 2, hi)
-    fly.llvm.ptrByteAt(sa, 3, lo)
+    llvm.ptrByteAt(sa, 2, hi)
+    llvm.ptrByteAt(sa, 3, lo)
     int h = hi & 255
     int l = lo & 255
     fly.runtime.free(sa)
@@ -1623,7 +1625,7 @@ public void net_send_to(const long s, const pointer buf, const int n, const int 
         return
     }
     int fd = 0
-    fly.llvm.longToInt(s, fd)
+    llvm.longToInt(s, fd)
     pointer sa = 0
     fly.runtime.malloc(16, sa)
     if sa == 0 {
@@ -1631,16 +1633,16 @@ public void net_send_to(const long s, const pointer buf, const int n, const int 
     }
     int z = 0
     while z < 16 {
-        fly.llvm.ptrPokeByte(sa, z, 0)
+        llvm.ptrPokeByte(sa, z, 0)
         z = z + 1
     }
-    fly.llvm.ptrPokeByte(sa, 0, 2)                  // AF_INET, low byte
-    fly.llvm.ptrPokeByte(sa, 2, (byte)((port >> 8) & 255))
-    fly.llvm.ptrPokeByte(sa, 3, (byte)(port & 255))
-    fly.llvm.ptrPokeByte(sa, 4, (byte)((addr >> 24) & 255))
-    fly.llvm.ptrPokeByte(sa, 5, (byte)((addr >> 16) & 255))
-    fly.llvm.ptrPokeByte(sa, 6, (byte)((addr >> 8) & 255))
-    fly.llvm.ptrPokeByte(sa, 7, (byte)(addr & 255))
+    llvm.ptrPokeByte(sa, 0, 2)                  // AF_INET, low byte
+    llvm.ptrPokeByte(sa, 2, (byte)((port >> 8) & 255))
+    llvm.ptrPokeByte(sa, 3, (byte)(port & 255))
+    llvm.ptrPokeByte(sa, 4, (byte)((addr >> 24) & 255))
+    llvm.ptrPokeByte(sa, 5, (byte)((addr >> 16) & 255))
+    llvm.ptrPokeByte(sa, 6, (byte)((addr >> 8) & 255))
+    llvm.ptrPokeByte(sa, 7, (byte)(addr & 255))
     long sent = 0
     fly.runtime.sendto(fd, buf, (ulong)n, 16384, sa, 16, sent)     // MSG_NOSIGNAL
     fly.runtime.free(sa)
@@ -1660,7 +1662,7 @@ public void net_recv_from(const long s, const pointer buf, const int n, const po
         return
     }
     int fd = 0
-    fly.llvm.longToInt(s, fd)
+    llvm.longToInt(s, fd)
     pointer sa = 0
     fly.runtime.malloc(16, sa)
     if sa == 0 {
@@ -1671,7 +1673,7 @@ public void net_recv_from(const long s, const pointer buf, const int n, const po
     if alen == 0 {
         fly.runtime.mem_oom()
     }
-    fly.llvm.ptrPokeInt(alen, 0, 16)
+    llvm.ptrPokeInt(alen, 0, 16)
     long got = 0
     fly.runtime.recvfrom(fd, buf, (ulong)n, 0, sa, alen, got)
     if got < 0 {
@@ -1686,20 +1688,20 @@ public void net_recv_from(const long s, const pointer buf, const int n, const po
     byte b3 = 0
     byte ph = 0
     byte pl = 0
-    fly.llvm.ptrByteAt(sa, 4, b0)
-    fly.llvm.ptrByteAt(sa, 5, b1)
-    fly.llvm.ptrByteAt(sa, 6, b2)
-    fly.llvm.ptrByteAt(sa, 7, b3)
-    fly.llvm.ptrByteAt(sa, 2, ph)
-    fly.llvm.ptrByteAt(sa, 3, pl)
+    llvm.ptrByteAt(sa, 4, b0)
+    llvm.ptrByteAt(sa, 5, b1)
+    llvm.ptrByteAt(sa, 6, b2)
+    llvm.ptrByteAt(sa, 7, b3)
+    llvm.ptrByteAt(sa, 2, ph)
+    llvm.ptrByteAt(sa, 3, pl)
     int i0 = b0 & 255
     int i1 = b1 & 255
     int i2 = b2 & 255
     int i3 = b3 & 255
     int hp = ph & 255
     int lp = pl & 255
-    fly.llvm.ptrPokeInt(from, 0, (i0 << 24) | (i1 << 16) | (i2 << 8) | i3)
-    fly.llvm.ptrPokeInt(from, 4, (hp << 8) | lp)
+    llvm.ptrPokeInt(from, 0, (i0 << 24) | (i1 << 16) | (i2 << 8) | i3)
+    llvm.ptrPokeInt(from, 4, (hp << 8) | lp)
     fly.runtime.free(sa)
     fly.runtime.free(alen)
     out = got
@@ -1750,11 +1752,11 @@ public void net_poll(const pointer entries, const int count, const int timeoutMs
     int i = 0
     while i < count {
         long sv = 0
-        fly.llvm.ptrReadLong(entries, i * 16, sv)
+        llvm.ptrReadLong(entries, i * 16, sv)
         int fd = 0
-        fly.llvm.longToInt(sv, fd)
+        llvm.longToInt(sv, fd)
         int ev = 0
-        fly.llvm.ptrReadInt(entries, i * 16 + 8, ev)
+        llvm.ptrReadInt(entries, i * 16 + 8, ev)
         int nev = 0
         int rd = ev & 1
         int wr = ev & 2
@@ -1764,9 +1766,9 @@ public void net_poll(const pointer entries, const int count, const int timeoutMs
         if wr != 0 { // POLLOUT
             nev = nev | 4
         }
-        fly.llvm.ptrPokeInt(fds, i * 8, fd)
-        fly.llvm.ptrPokeShort(fds, i * 8 + 4, (short)nev)
-        fly.llvm.ptrPokeShort(fds, i * 8 + 6, 0)
+        llvm.ptrPokeInt(fds, i * 8, fd)
+        llvm.ptrPokeShort(fds, i * 8 + 4, (short)nev)
+        llvm.ptrPokeShort(fds, i * 8 + 6, 0)
         i = i + 1
     }
     int rc = 0
@@ -1774,7 +1776,7 @@ public void net_poll(const pointer entries, const int count, const int timeoutMs
     int j = 0
     while j < count {
         short rv = 0
-        fly.llvm.ptrReadShort(fds, j * 8 + 6, rv)
+        llvm.ptrReadShort(fds, j * 8 + 6, rv)
         int rvi = rv
         int nrv = rvi & 65535
         int frv = 0
@@ -1798,7 +1800,7 @@ public void net_poll(const pointer entries, const int count, const int timeoutMs
         if m5 != 0 { // POLLNVAL folded into "error"
             frv = frv | 4
         }
-        fly.llvm.ptrPokeInt(entries, j * 16 + 12, frv)
+        llvm.ptrPokeInt(entries, j * 16 + 12, frv)
         j = j + 1
     }
     fly.runtime.free(fds)
@@ -1814,7 +1816,7 @@ public void net_peer_addr(const long s, int out) {
         return
     }
     int fd = 0
-    fly.llvm.longToInt(s, fd)
+    llvm.longToInt(s, fd)
     pointer sa = 0
     fly.runtime.malloc(16, sa)
     if sa == 0 {
@@ -1825,7 +1827,7 @@ public void net_peer_addr(const long s, int out) {
     if alen == 0 {
         fly.runtime.mem_oom()
     }
-    fly.llvm.ptrPokeInt(alen, 0, 16)
+    llvm.ptrPokeInt(alen, 0, 16)
     int rc = 0
     fly.runtime.getpeername(fd, sa, alen, rc)
     if rc < 0 {
@@ -1838,10 +1840,10 @@ public void net_peer_addr(const long s, int out) {
     byte b1 = 0
     byte b2 = 0
     byte b3 = 0
-    fly.llvm.ptrByteAt(sa, 4, b0)
-    fly.llvm.ptrByteAt(sa, 5, b1)
-    fly.llvm.ptrByteAt(sa, 6, b2)
-    fly.llvm.ptrByteAt(sa, 7, b3)
+    llvm.ptrByteAt(sa, 4, b0)
+    llvm.ptrByteAt(sa, 5, b1)
+    llvm.ptrByteAt(sa, 6, b2)
+    llvm.ptrByteAt(sa, 7, b3)
     int i0 = b0 & 255
     int i1 = b1 & 255
     int i2 = b2 & 255
@@ -1857,7 +1859,7 @@ public void net_peer_port(const long s, int out) {
         return
     }
     int fd = 0
-    fly.llvm.longToInt(s, fd)
+    llvm.longToInt(s, fd)
     pointer sa = 0
     fly.runtime.malloc(16, sa)
     if sa == 0 {
@@ -1868,7 +1870,7 @@ public void net_peer_port(const long s, int out) {
     if alen == 0 {
         fly.runtime.mem_oom()
     }
-    fly.llvm.ptrPokeInt(alen, 0, 16)
+    llvm.ptrPokeInt(alen, 0, 16)
     int rc = 0
     fly.runtime.getpeername(fd, sa, alen, rc)
     if rc < 0 {
@@ -1879,8 +1881,8 @@ public void net_peer_port(const long s, int out) {
     }
     byte hi = 0
     byte lo = 0
-    fly.llvm.ptrByteAt(sa, 2, hi)
-    fly.llvm.ptrByteAt(sa, 3, lo)
+    llvm.ptrByteAt(sa, 2, hi)
+    llvm.ptrByteAt(sa, 3, lo)
     int h = hi & 255
     int l = lo & 255
     fly.runtime.free(sa)
@@ -1907,24 +1909,24 @@ public void net_resolve_all(const pointer host, const pointer buf, const int max
     if hints == 0 {
         fly.runtime.mem_oom()
     }
-    fly.llvm.ptrPokeLong(hints, 0, 0)
-    fly.llvm.ptrPokeLong(hints, 8, 0)
-    fly.llvm.ptrPokeLong(hints, 16, 0)
-    fly.llvm.ptrPokeLong(hints, 24, 0)
-    fly.llvm.ptrPokeLong(hints, 32, 0)
-    fly.llvm.ptrPokeLong(hints, 40, 0)
-    fly.llvm.ptrPokeInt(hints, 4, 2)                 // ai_family = AF_INET
-    fly.llvm.ptrPokeInt(hints, 8, 1)                 // ai_socktype = SOCK_STREAM
+    llvm.ptrPokeLong(hints, 0, 0)
+    llvm.ptrPokeLong(hints, 8, 0)
+    llvm.ptrPokeLong(hints, 16, 0)
+    llvm.ptrPokeLong(hints, 24, 0)
+    llvm.ptrPokeLong(hints, 32, 0)
+    llvm.ptrPokeLong(hints, 40, 0)
+    llvm.ptrPokeInt(hints, 4, 2)                 // ai_family = AF_INET
+    llvm.ptrPokeInt(hints, 8, 1)                 // ai_socktype = SOCK_STREAM
     pointer slot = 0
     fly.runtime.malloc(8, slot)
     if slot == 0 {
         fly.runtime.mem_oom()
     }
-    fly.llvm.ptrPokeLong(slot, 0, 0)
+    llvm.ptrPokeLong(slot, 0, 0)
     int rc = 0
     fly.runtime.getaddrinfo(host, 0, hints, slot, rc)
     long headl = 0
-    fly.llvm.ptrReadLong(slot, 0, headl)
+    llvm.ptrReadLong(slot, 0, headl)
     fly.runtime.free(hints)
     fly.runtime.free(slot)
     pointer head = 0
@@ -1943,7 +1945,7 @@ public void net_resolve_all(const pointer host, const pointer buf, const int max
             go = false
         } else {
             long al = 0
-            fly.llvm.ptrReadLong(cur, 24, al)               // ai_addr
+            llvm.ptrReadLong(cur, 24, al)               // ai_addr
             pointer a = 0
             a = al
             if a != 0 {
@@ -1951,20 +1953,20 @@ public void net_resolve_all(const pointer host, const pointer buf, const int max
                 byte b1 = 0
                 byte b2 = 0
                 byte b3 = 0
-                fly.llvm.ptrByteAt(a, 4, b0)                // sockaddr_in.sin_addr
-                fly.llvm.ptrByteAt(a, 5, b1)
-                fly.llvm.ptrByteAt(a, 6, b2)
-                fly.llvm.ptrByteAt(a, 7, b3)
+                llvm.ptrByteAt(a, 4, b0)                // sockaddr_in.sin_addr
+                llvm.ptrByteAt(a, 5, b1)
+                llvm.ptrByteAt(a, 6, b2)
+                llvm.ptrByteAt(a, 7, b3)
                 int i0 = b0 & 255
                 int i1 = b1 & 255
                 int i2 = b2 & 255
                 int i3 = b3 & 255
                 int packed = (i0 << 24) | (i1 << 16) | (i2 << 8) | i3
-                fly.llvm.ptrPokeInt(buf, n * 4, packed)
+                llvm.ptrPokeInt(buf, n * 4, packed)
                 n = n + 1
             }
             long nl = 0
-            fly.llvm.ptrReadLong(cur, 40, nl)               // ai_next
+            llvm.ptrReadLong(cur, 40, nl)               // ai_next
             cur = nl
         }
     }
@@ -1994,13 +1996,13 @@ public void net_reverse_dns(const int addr, const pointer buf, const int cap, in
     if sa == 0 {
         fly.runtime.mem_oom()
     }
-    fly.llvm.ptrPokeLong(sa, 0, 0)
-    fly.llvm.ptrPokeLong(sa, 8, 0)
-    fly.llvm.ptrPokeByte(sa, 0, 2)                  // sin_family = AF_INET, low byte
-    fly.llvm.ptrPokeByte(sa, 4, (byte)((addr >> 24) & 255))
-    fly.llvm.ptrPokeByte(sa, 5, (byte)((addr >> 16) & 255))
-    fly.llvm.ptrPokeByte(sa, 6, (byte)((addr >> 8) & 255))
-    fly.llvm.ptrPokeByte(sa, 7, (byte)(addr & 255))
+    llvm.ptrPokeLong(sa, 0, 0)
+    llvm.ptrPokeLong(sa, 8, 0)
+    llvm.ptrPokeByte(sa, 0, 2)                  // sin_family = AF_INET, low byte
+    llvm.ptrPokeByte(sa, 4, (byte)((addr >> 24) & 255))
+    llvm.ptrPokeByte(sa, 5, (byte)((addr >> 16) & 255))
+    llvm.ptrPokeByte(sa, 6, (byte)((addr >> 8) & 255))
+    llvm.ptrPokeByte(sa, 7, (byte)(addr & 255))
     pointer nm = 0
     fly.runtime.malloc(1025, nm)
     if nm == 0 {
@@ -2017,7 +2019,7 @@ public void net_reverse_dns(const int addr, const pointer buf, const int cap, in
     ulong len = 0
     fly.runtime.strlen(nm, len)
     int n = 0
-    fly.llvm.longToInt((long)len, n)
+    llvm.longToInt((long)len, n)
     if n >= cap {
         n = cap - 1
     }
@@ -2027,8 +2029,8 @@ public void net_reverse_dns(const int addr, const pointer buf, const int cap, in
     int i = 0
     while i < n {
         byte b = 0
-        fly.llvm.ptrByteAt(nm, i, b)
-        fly.llvm.ptrPokeByte(buf, i, b)
+        llvm.ptrByteAt(nm, i, b)
+        llvm.ptrPokeByte(buf, i, b)
         i = i + 1
     }
     fly.runtime.free(nm)
@@ -2044,24 +2046,24 @@ public void net_resolve4(const pointer host, int out) {
     if hints == 0 {
         fly.runtime.mem_oom()
     }
-    fly.llvm.ptrPokeLong(hints, 0, 0)
-    fly.llvm.ptrPokeLong(hints, 8, 0)
-    fly.llvm.ptrPokeLong(hints, 16, 0)
-    fly.llvm.ptrPokeLong(hints, 24, 0)
-    fly.llvm.ptrPokeLong(hints, 32, 0)
-    fly.llvm.ptrPokeLong(hints, 40, 0)
-    fly.llvm.ptrPokeInt(hints, 4, 2)                 // ai_family = AF_INET
-    fly.llvm.ptrPokeInt(hints, 8, 1)                 // ai_socktype = SOCK_STREAM
+    llvm.ptrPokeLong(hints, 0, 0)
+    llvm.ptrPokeLong(hints, 8, 0)
+    llvm.ptrPokeLong(hints, 16, 0)
+    llvm.ptrPokeLong(hints, 24, 0)
+    llvm.ptrPokeLong(hints, 32, 0)
+    llvm.ptrPokeLong(hints, 40, 0)
+    llvm.ptrPokeInt(hints, 4, 2)                 // ai_family = AF_INET
+    llvm.ptrPokeInt(hints, 8, 1)                 // ai_socktype = SOCK_STREAM
     pointer slot = 0
     fly.runtime.malloc(8, slot)
     if slot == 0 {
         fly.runtime.mem_oom()
     }
-    fly.llvm.ptrPokeLong(slot, 0, 0)
+    llvm.ptrPokeLong(slot, 0, 0)
     int rc = 0
     fly.runtime.getaddrinfo(host, 0, hints, slot, rc)
     long headl = 0
-    fly.llvm.ptrReadLong(slot, 0, headl)
+    llvm.ptrReadLong(slot, 0, headl)
     fly.runtime.free(hints)
     fly.runtime.free(slot)
     pointer head = 0
@@ -2075,7 +2077,7 @@ public void net_resolve4(const pointer host, int out) {
         return
     }
     long al = 0
-    fly.llvm.ptrReadLong(head, 24, al)               // ai_addr
+    llvm.ptrReadLong(head, 24, al)               // ai_addr
     pointer a = 0
     a = al
     if a == 0 {
@@ -2087,10 +2089,10 @@ public void net_resolve4(const pointer host, int out) {
     byte b1 = 0
     byte b2 = 0
     byte b3 = 0
-    fly.llvm.ptrByteAt(a, 4, b0)                // sockaddr_in.sin_addr
-    fly.llvm.ptrByteAt(a, 5, b1)
-    fly.llvm.ptrByteAt(a, 6, b2)
-    fly.llvm.ptrByteAt(a, 7, b3)
+    llvm.ptrByteAt(a, 4, b0)                // sockaddr_in.sin_addr
+    llvm.ptrByteAt(a, 5, b1)
+    llvm.ptrByteAt(a, 6, b2)
+    llvm.ptrByteAt(a, 7, b3)
     int i0 = b0 & 255
     int i1 = b1 & 255
     int i2 = b2 & 255
@@ -2102,21 +2104,21 @@ public void net_resolve4(const pointer host, int out) {
 // ── Fly string-array slot helpers (string slot = { i64 ptr, i32 size, i32 pad }) ─
 public void str_slot_set(const pointer arr_base, const int idx, const pointer ptr, const int size) {
     int off = idx * 16
-    fly.llvm.ptrPokeLong(arr_base, off, (long)ptr)
-    fly.llvm.ptrPokeInt(arr_base, off + 8, size)
-    fly.llvm.ptrPokeInt(arr_base, off + 12, 0)
+    llvm.ptrPokeLong(arr_base, off, (long)ptr)
+    llvm.ptrPokeInt(arr_base, off + 8, size)
+    llvm.ptrPokeInt(arr_base, off + 12, 0)
 }
 
 public void str_slot_ptr(const pointer arr_base, const int idx, pointer out) {
     int off = idx * 16
     long v = 0
-    fly.llvm.ptrReadLong(arr_base, off, v)
+    llvm.ptrReadLong(arr_base, off, v)
     out = v
 }
 
 public void str_slot_size(const pointer arr_base, const int idx, int out) {
     int off = idx * 16
-    fly.llvm.ptrReadInt(arr_base, off + 8, out)
+    llvm.ptrReadInt(arr_base, off + 8, out)
 }
 
 // ── Error / suite-runner reporting ───────────────────────────────────────────
@@ -2132,7 +2134,7 @@ private void wrCStr(const int fd, const pointer s) {
     bool go = true
     while go {
         byte b = 0
-        fly.llvm.ptrByteAt(s, n, b)
+        llvm.ptrByteAt(s, n, b)
         if b == 0 {
             go = false
         } else {
@@ -2161,7 +2163,7 @@ private void wrNl(const int fd) {
     if p == 0 {
         fly.runtime.mem_oom()
     }
-    fly.llvm.ptrPokeByte(p, 0, 10)
+    llvm.ptrPokeByte(p, 0, 10)
     long w = 0
     fly.runtime.io_write(fd, p, 1, w)
     fly.runtime.free(p)
@@ -2196,17 +2198,17 @@ private void wrDec(const int fd, const int v) {
     int i = pos - 1
     t = mag
     if t == 0 {
-        fly.llvm.ptrPokeByte(buf, i, 48)
+        llvm.ptrPokeByte(buf, i, 48)
     } else {
         while t > 0 {
             int d = t - (t / 10) * 10
-            fly.llvm.ptrPokeByte(buf, i, (byte)(48 + d))
+            llvm.ptrPokeByte(buf, i, (byte)(48 + d))
             i = i - 1
             t = t / 10
         }
     }
     if neg {
-        fly.llvm.ptrPokeByte(buf, 0, 45)
+        llvm.ptrPokeByte(buf, 0, 45)
     }
     long w = 0
     fly.runtime.io_write(fd, buf, (ulong)pos, w)
@@ -2220,7 +2222,7 @@ private void wrFail(const int code, const pointer msg) {
     wrLit(1, ")")
     if msg != 0 {
         byte b0 = 0
-        fly.llvm.ptrByteAt(msg, 0, b0)
+        llvm.ptrByteAt(msg, 0, b0)
         if b0 != 0 {
             wrLit(1, ": ")
             wrCStr(1, msg)
@@ -2244,9 +2246,9 @@ private void wrFail(const int code, const pointer msg) {
 // crWrite — a string literal to stderr, with no allocation.
 private void crWrite(const string s) {
     pointer p = 0
-    fly.llvm.strGetPtr(s, p)
+    llvm.strGetPtr(s, p)
     int n = 0
-    fly.llvm.strSize(s, n)
+    llvm.strSize(s, n)
     long w = 0
     fly.runtime.io_write(2, p, (ulong)n, w)
 }
@@ -2256,28 +2258,28 @@ private void crWrite(const string s) {
 private void crHexLine(const long v, const pointer buf) {
     string digits = "0123456789abcdef"
     pointer dp = 0
-    fly.llvm.strGetPtr(digits, dp)
-    fly.llvm.ptrPokeByte(buf, 0, 48)
-    fly.llvm.ptrPokeByte(buf, 1, 120)
+    llvm.strGetPtr(digits, dp)
+    llvm.ptrPokeByte(buf, 0, 48)
+    llvm.ptrPokeByte(buf, 1, 120)
     int i = 0
     while i < 16 {
         long shift = (long)(60 - i * 4)
         long nib = (v >> shift) & 15
         int ni = 0
-        fly.llvm.longToInt(nib, ni)
+        llvm.longToInt(nib, ni)
         byte c = 0
-        fly.llvm.ptrByteAt(dp, ni, c)
-        fly.llvm.ptrPokeByte(buf, 2 + i, c)
+        llvm.ptrByteAt(dp, ni, c)
+        llvm.ptrPokeByte(buf, 2 + i, c)
         i = i + 1
     }
-    fly.llvm.ptrPokeByte(buf, 18, 10)
+    llvm.ptrPokeByte(buf, 18, 10)
     long w = 0
     fly.runtime.io_write(2, buf, 19, w)
 }
 
 // crNl — a newline to stderr, from buf.
 private void crNl(const pointer buf) {
-    fly.llvm.ptrPokeByte(buf, 0, 10)
+    llvm.ptrPokeByte(buf, 0, 10)
     long w = 0
     fly.runtime.io_write(2, buf, 1, w)
 }
@@ -2297,13 +2299,13 @@ public void crash_init(const pointer handler, const pointer scratch) {
         fly.runtime.mem_oom()
     }
     pointer ss = scratch + 160
-    fly.llvm.ptrPokeLong(ss, 0, (long)alt)
-    fly.llvm.ptrPokeInt(ss, 8, 0)
-    fly.llvm.ptrPokeLong(ss, 16, 65536)
+    llvm.ptrPokeLong(ss, 0, (long)alt)
+    llvm.ptrPokeInt(ss, 8, 0)
+    llvm.ptrPokeLong(ss, 16, 65536)
     int r = 0
     fly.runtime.sigaltstack(ss, 0, r)
-    fly.llvm.ptrPokeLong(scratch, 0, (long)handler)
-    fly.llvm.ptrPokeInt(scratch, 136, -2013265916)      // SA_SIGINFO | SA_ONSTACK | SA_RESETHAND
+    llvm.ptrPokeLong(scratch, 0, (long)handler)
+    llvm.ptrPokeInt(scratch, 136, -2013265916)      // SA_SIGINFO | SA_ONSTACK | SA_RESETHAND
     fly.runtime.sigaction(11, scratch, 0, r)            // SIGSEGV
     fly.runtime.sigaction(7, scratch, 0, r)             // SIGBUS
 }
@@ -2312,7 +2314,7 @@ public void crash_init(const pointer handler, const pointer scratch) {
 // its siginfo_t, `stackRef` an address in main's frame).
 public void crash_report(const int sig, const pointer info, const pointer stackRef, const pointer scratch) {
     long addr = 0
-    fly.llvm.ptrReadLong(info, 16, addr)
+    llvm.ptrReadLong(info, 16, addr)
     long top = (long)stackRef
     bool onStack = false
     if addr <= top {
@@ -2332,7 +2334,7 @@ public void err_print(const int code, const pointer msg) {
     wrDec(2, code)
     if msg != 0 {
         byte b0 = 0
-        fly.llvm.ptrByteAt(msg, 0, b0)
+        llvm.ptrByteAt(msg, 0, b0)
         if b0 != 0 {
             wrLit(2, ": ")
             wrCStr(2, msg)

@@ -8,6 +8,7 @@ import fly.os.time
 import fly.os.time.Time
 import fly.os.time.Duration
 import fly.assert
+import fly.llvm
 
 // elapsedMs — milliseconds between two monotonic readings.
 long elapsedMs(const Time a, const Time b) {
@@ -578,7 +579,7 @@ suite NetSuite {
                     pointer buf = mem.alloc(1024)
                     assert.assertEqL(net.recvExact(acc, buf, 1024), 1024, 637)
                     string got = ""
-                    fly.llvm.strMake(buf, 1024, got)
+                    llvm.strMake(buf, 1024, got)
                     assert.assertStr(got, payload, 638)
                     net.close(acc)
                 }
