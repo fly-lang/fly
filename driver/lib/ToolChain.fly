@@ -1055,6 +1055,7 @@ public class ToolChain {
         proc.argsAdd(h, "-lmingwex")
         proc.argsAdd(h, "-lmsvcrt")
         proc.argsAdd(h, "-ladvapi32")
+        proc.argsAdd(h, "-lbcrypt")             // BCryptGenRandom, from the 0.17.0 seed on (fly-lang/fly#216)
         proc.argsAdd(h, "-lshell32")
         proc.argsAdd(h, "-luser32")
         proc.argsAdd(h, "-lkernel32")

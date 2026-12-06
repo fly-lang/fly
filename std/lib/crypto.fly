@@ -1,0 +1,122 @@
+namespace fly.crypto
+
+import fly.llvm
+import fly.math
+import fly.mem
+import fly.os.io
+import fly.runtime
+import fly.str
+
+// ─────────────────────────────────────────────────────────────────────────────
+// fly.crypto — random bytes for secrets and the comparison of secrets
+// (fly-lang/fly#216). The digests and HMAC are in fly.hash.
+//
+// RANDOM BYTES come from the operating system's generator, never from a seed the
+// program chose: getrandom on Linux, getentropy on macOS, RtlGenRandom on
+// Windows (the runtime's rand_fill, also the source of the hash-table key).
+// Use them for keys, tokens, salts, nonces; fly.math's generator is fast and
+// reproducible, and so predictable.
+//
+// FAILURE: the system gives no random bytes only when it is broken (Linux blocks
+// until its generator is seeded; Windows and macOS do not fail). A program that
+// fell back to a weaker source would hand out guessable secrets without knowing
+// it, so it stops instead, like a program out of memory: "fatal error: no random
+// bytes from the system", exit code 134. `handle` cannot catch it.
+// ─────────────────────────────────────────────────────────────────────────────
+
+// fillRandom — n bytes of the system's generator at p. rand_fill takes at most
+// 256 bytes a call (getrandom and getentropy); a call that fails is tried again,
+// since getrandom may be interrupted by a signal.
+private void fillRandom(const pointer p, const int n) {
+    int done = 0
+    int tries = 0
+    while done < n {
+        int chunk = n - done
+        if chunk > 256 {
+            chunk = 256
+        }
+        int ok = 0
+        runtime.rand_fill(p + done, (ulong)chunk, ok)
+        if ok != 0 {
+            done = done + chunk
+            tries = 0
+        } else {
+            tries = tries + 1
+            if tries >= 100 {
+                io.printErrLn("fatal error: no random bytes from the system")
+                runtime.proc_abort(134)
+            }
+        }
+    }
+}
+
+// randomBytes — n random bytes from the system's generator, as a string of
+// length n; "" when n <= 0.
+public string randomBytes(const int n) {
+    string res = ""
+    if n <= 0 {
+        return res
+    }
+    pointer p = mem.alloc(n)
+    fillRandom(p, n)
+    res = str.fromBytes(p, n)
+    return res
+}
+
+// randomULong — 64 random bits.
+private ulong randomULong() {
+    pointer p = mem.alloc(8)
+    fillRandom(p, 8)
+    long v = 0
+    llvm.ptrReadLong(p, 0, v)
+    mem.free(p, 8)
+    return (ulong)v
+}
+
+// randomLong — a random value in [a, b] (both included), every value equally
+// likely; a when a > b. Draws that would favour the low values (the last partial
+// run of 2^64 mod (b - a + 1)) are thrown away and drawn again.
+public long randomLong(const long a, const long b) {
+    if a > b {
+        return a
+    }
+    ulong span = math.wrapSubUL((ulong)b, (ulong)a)
+    long allOnes = -1
+    if span == (ulong)allOnes {
+        return (long)randomULong()
+    }
+    ulong n = span + 1
+    // 2^64 mod n: the draws below it are the incomplete run
+    ulong zero = 0
+    ulong cut = math.wrapSubUL(zero, n) % n
+    ulong r = randomULong()
+    while r < cut {
+        r = randomULong()
+    }
+    return (long)math.wrapAddUL((ulong)a, r % n)
+}
+
+// equalsConstantTime — true when a and b hold the same bytes. Its time depends on
+// the length alone, not on where the first difference is: compare a MAC, a token
+// or a password hash with it, never with str.equals, which stops at the first
+// difference and lets an attacker who times it guess one byte at a time. Strings
+// of different lengths are unequal at once: the length is not the secret.
+public bool equalsConstantTime(const string a, const string b) {
+    int n = str.len(a)
+    if n != str.len(b) {
+        return false
+    }
+    int diff = 0
+    int i = 0
+    while i < n {
+        byte x = 0
+        byte y = 0
+        llvm.strByteAt(a, i, x)
+        llvm.strByteAt(b, i, y)
+        int xi = x
+        int yi = y
+        diff = diff | ((xi ^ yi) & 255)
+        i = i + 1
+    }
+    return diff == 0
+}
