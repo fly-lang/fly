@@ -221,6 +221,7 @@ public class Driver {
         bool traceCalls = false         // --trace-calls: fly.log enter/exit instrumentation
         bool enableTls = false          // --tls: link the real TLS backend + -lssl
         bool cfGuard = true             // --no-guard-cf turns Control Flow Guard off
+        bool cet = true                 // --no-cet turns Intel CET off (x86-64 Linux)
         bool createLibrary = false      // --lib
         bool createHeader = false       // --header / --lib
         bool showStats = false          // --print-stats
@@ -403,6 +404,9 @@ public class Driver {
             } elsif str.equals(a, "--no-guard-cf") {
                 // Control Flow Guard (fly-lang/fly#357) is on by default on Windows.
                 cfGuard = false
+            } elsif str.equals(a, "--no-cet") {
+                // Intel CET (fly-lang/fly#358) is on by default on x86-64 Linux.
+                cet = false
             } elsif str.equals(a, "--header") {
                 createHeader = true
             } elsif str.equals(a, "--lib") || str.equals(a, "--lib-static") {
@@ -781,6 +785,7 @@ public class Driver {
         cgo.setTraceCalls(traceCalls)
         cgo.setEnableTls(enableTls)
         cgo.setCfGuard(cfGuard)
+        cgo.setCet(cet)
         cgo.setOptLevel(optLevel)
         cgo.setJobs(jobs)
         if str.isEmpty(codeModel) == false {
@@ -1767,6 +1772,7 @@ public class Driver {
         io.printErrLn("  --debug-prefix-map=OLD=NEW  write NEW for the directory prefix OLD (DWARF, trap positions)")
         io.printErrLn("  --trace-calls   log every function entry/exit via fly.log (visible at FLY_LOG_LEVEL=trace)")
         io.printErrLn("  --no-guard-cf   build without Control Flow Guard (Windows; on by default)")
+        io.printErrLn("  --no-cet        build without Intel CET: IBT and shadow stack (x86-64 Linux; on by default)")
         io.printErrLn("  --print-stats   print compilation statistics to stderr")
         io.printErrLn("  --ftime-report  phase timers (no effect yet: a warning says so)")
         io.printErrLn("  --stats-file <f>  write compilation statistics (JSON) to <f>")

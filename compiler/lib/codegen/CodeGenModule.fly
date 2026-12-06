@@ -3989,6 +3989,7 @@ public class CodeGenModule {
         }
         this.addStackProbes(ti)
         this.addControlFlowGuard()
+        this.addControlFlowProtection(ti)
         int optLevel = this.codeGenOpts.getOptLevel()
         if optLevel <= 0 {
             return ""
@@ -4056,6 +4057,33 @@ public class CodeGenModule {
             llvm.getNextFunction(fn, next)
             fn = next
         }
+    }
+
+    // addControlFlowProtection — Intel CET for x86-64 ELF (fly-lang/fly#358), what
+    // clang's -fcf-protection=full sets. "cf-protection-branch" puts an endbr64 at
+    // the start of every function that can be reached through a pointer (IBT);
+    // "cf-protection-return" states that the code keeps the shadow stack intact
+    // (SHSTK: a call and its ret always pair). The backend then writes the GNU
+    // property note with both features, and the linker keeps them in the program
+    // when every input object has them. Behavior 3 = Override, as clang. Off with
+    // --no-cet, and on the other targets.
+    public void addControlFlowProtection(const TargetInfo ti) {
+        if this.windowsTarget || this.machO || this.codeGenOpts.getCet() == false {
+            return
+        }
+        Triple tr = ti.getTriple()
+        if tr.getArch() != Arch.X86_64 {
+            return
+        }
+        LLVM llvm = this.cg.getLLVM()
+        pointer i32 = 0
+        llvm.int32TypeInContext(this.ctx, i32)
+        pointer one = 0
+        llvm.constInt(i32, 1, false, one)
+        pointer md = 0
+        llvm.valueAsMetadata(one, md)
+        llvm.addModuleFlag(this.module, 3, "cf-protection-branch", md)
+        llvm.addModuleFlag(this.module, 3, "cf-protection-return", md)
     }
 
     // emitObjectOrAsm — emit `this.module` to `filename` as an object (fileType 1)

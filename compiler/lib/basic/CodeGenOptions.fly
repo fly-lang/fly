@@ -46,6 +46,10 @@ public class CodeGenOptions {
     // functions whose address is taken, and the image is marked for it. Ignored on
     // the other targets.
     bool cfGuard
+    // cet (on unless --no-cet) — Intel CET on x86-64 Linux (fly-lang/fly#358): an
+    // endbr64 at every indirect target (IBT) and the shadow stack marking (SHSTK)
+    // in the GNU property note. Ignored on the other targets.
+    bool cet
 
     // ── scalars / strings ──
     int optLevel              // OptimizationLevel (-O)
@@ -126,6 +130,7 @@ public class CodeGenOptions {
         this.traceCalls = false
         this.enableTls = false
         this.cfGuard = true
+        this.cet = true
         this.optLevel = 0
         this.jobs = 0
         this.bbSections = ""
@@ -260,6 +265,12 @@ public class CodeGenOptions {
     }
     public void setCfGuard(const bool b) {
         this.cfGuard = b
+    }
+    public bool getCet() {
+        return this.cet
+    }
+    public void setCet(const bool b) {
+        this.cet = b
     }
 
     // ── scalar / string accessors ──
