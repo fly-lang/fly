@@ -230,6 +230,13 @@ struct IntArgs : Args {
     int n
 }
 
+// LLVMParseCommandLineOptions(argc, argv, Overview).
+struct IntPtr2Args : Args {
+    int n
+    pointer a
+    pointer b
+}
+
 struct LongArgs : Args {
     long n
 }
@@ -485,6 +492,13 @@ struct ModuleFlagArgs : Args {
 }
 
 // ── LLVM wrapper ──────────────────────────────────────────────────────────────
+
+// LLVMOptions — whether this process already gave LLVM its options (setOptions):
+// LLVM's options are process-wide and a second parse of the same flag is an error.
+class LLVMOptions {
+    static int set = 0
+    public LLVMOptions() { }
+}
 
 public class LLVM {
 
@@ -2365,6 +2379,36 @@ public class LLVM {
         a.b = mod
         CLang lib = new CLang("libLLVM-20.so")
         lib.call("LLVMRunPassManager", a, changed)
+        delete lib
+    }
+
+    // setOptions — give LLVM the options Fly runs its pipeline with, once per
+    // process, before the first runPasses.
+    //
+    // -use-dereferenceable-at-point-semantics: a pointer that may be freed is not
+    // dereferenceable unless something says so at the point of use. In LLVM 20 the
+    // loop vectorizer sizes a loop's accesses from its maximum trip count; when
+    // that count may be zero the size wraps to 0 bytes, and "0 bytes" passed as
+    // dereferenceable for a pointer coming from a phi or an extractvalue (a
+    // string's data): a read guarded by an `if` in the loop became an unguarded
+    // 16-byte read past the end, or from null (fly-lang/fly#371). LLVM 21 fixed
+    // the size (llvm/llvm-project#128061); with this option the 0-byte answer is
+    // refused for every heap pointer. Fly emits no dereferenceable attribute, so
+    // nothing else changes. Remove it with the move to a fixed LLVM.
+    public void setOptions() {
+        if LLVMOptions.set != 0 {
+            return
+        }
+        LLVMOptions.set = 1
+        pointer argv = mem.alloc(16)
+        mem.writePtr(argv, 0, cbuf("fly"))
+        mem.writePtr(argv, 8, cbuf("-use-dereferenceable-at-point-semantics"))
+        IntPtr2Args a = new IntPtr2Args()
+        a.n = 2
+        a.a = argv
+        a.b = cbuf("")
+        CLang lib = new CLang("libLLVM-20.so")
+        lib.call("LLVMParseCommandLineOptions", a)
         delete lib
     }
 

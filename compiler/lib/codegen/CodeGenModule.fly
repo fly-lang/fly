@@ -3943,6 +3943,7 @@ public class CodeGenModule {
             return "no target machine for the target"
         }
         string pipeline = str.concat("default<O", str.concat(str.convert(optLevel), ">"))
+        llvm.setOptions()
         string msg = llvm.runPasses(this.module, pipeline, tm)
         llvm.disposeTargetMachine(tm)
         return msg

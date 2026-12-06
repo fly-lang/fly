@@ -359,4 +359,64 @@ suite OptimizedTrapSuite {
             }
         }
     }
+
+    // fly-lang/fly#371: a read guarded by an `if` in a loop stays under its guard
+    // after the optimizer: a key with no data at all, and a one-byte key
+    void guardedReadTest() {
+        case "a key with no data is never read": {
+            string none
+            if trapPadSum(trapOpaqueS(none), 256) != 64 * 54 {
+                fail 7, "the pad of the empty key is wrong"
+            }
+            if trapPadSum(trapOpaqueS(none), 512) != 128 * 54 {
+                fail 8, "the 128-byte pad of the empty key is wrong"
+            }
+        }
+        case "a one-byte key is read once": {
+            if trapPadSum(trapOpaqueS("a"), 256) != (97 ^ 54) + 63 * 54 {
+                fail 9, "the pad of a one-byte key is wrong"
+            }
+        }
+    }
+}
+
+// trapPadSum — the HMAC key pad (fly-lang/fly#371): a block of 64 or 128 bytes,
+// the key's byte where the key has one and 0 past its end, each xor 54. The key's
+// byte is read only under `i < klen`, and the block size is not a constant: LLVM
+// 20 vectorized that read into unguarded 16-byte reads, from null for a key with
+// no data. Returns the sum of the padded bytes.
+private int trapPadSum(const string key, const int bits) {
+    int block = 64
+    if bits == 512 {
+        block = 128
+    }
+    string k = key
+    int klen = 0
+    fly.llvm.strSize(k, klen)
+    if klen > block {
+        k = ""
+        klen = 0
+    }
+    pointer ip = mem.alloc(block)
+    int i = 0
+    while i < block {
+        int kb = 0
+        if i < klen {
+            byte b = 0
+            fly.llvm.strByteAt(k, i, b)
+            kb = b
+            kb = kb & 255
+        }
+        fly.llvm.ptrPokeByte(ip, i, (byte)(kb ^ 54))
+        i = i + 1
+    }
+    int sum = 0
+    i = 0
+    while i < block {
+        int pb = mem.readByte(ip, i)
+        sum = sum + (pb & 255)
+        i = i + 1
+    }
+    mem.free(ip, block)
+    return sum
 }
