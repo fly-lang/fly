@@ -6,7 +6,7 @@ import probe
 import probe.*
 
 void main() {
-    Rec r = probe.make(7, 500, "tag")
+    Rec r = probe.make(7, 500, 42)
 
     // 1) const STRUCT param — the defect this probe exists for: the self-host
     // used to wrap the struct pointer in a temp and pass the TEMP's address, so
@@ -16,8 +16,8 @@ void main() {
     }
 
     // 2) a non-first field through the same param (offset check)
-    if probe.tagOf(r) != "tag" {
-        fail 2, "const struct param: tagOf(r) != tag"
+    if probe.tagOf(r) != 42 {
+        fail 2, "const struct param: tagOf(r) != 42"
     }
 
     // 3) non-const STRUCT param — by pointer, the callee's write must land here
@@ -31,8 +31,8 @@ void main() {
     if box.getTotal() != 508 {
         fail 4, "const struct ctor param: total != 508"
     }
-    if box.getLabel() != "tag" {
-        fail 5, "const struct ctor param: label != tag"
+    if box.getLabel() != 42 {
+        fail 5, "const struct ctor param: label != 42"
     }
 
     // 5) const STRUCT param to a METHOD (methodCall)
@@ -54,7 +54,7 @@ void main() {
 
     // 8) the arg is a CALL RESULT, not a named variable — the temp-bearing path
     // (the seed-built callee must still see the object, not the temp's address).
-    if probe.sum2(probe.make(2, 3, "x")) != 5 {
+    if probe.sum2(probe.make(2, 3, 1)) != 5 {
         fail 9, "const struct param: call result as arg"
     }
 }

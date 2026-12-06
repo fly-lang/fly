@@ -206,22 +206,23 @@ suite CodeGenArraySuite {
         }
     }
 
-    // A STRING element is a BORROW — the array frees nothing per element — so
-    // reading one into an owned slot must CLONE it. Taking it as-is would make the
-    // local free a buffer the array still points at. This is already guaranteed by
-    // the existing clone-on-store (a SemaArrayAccess never sets ownedStrTemp); the
-    // case exists so a future "optimisation" cannot quietly remove it.
+    // A STRING element read into a slot is a BORROW of the array's reference, so
+    // the slot must take a reference of its own (fly-lang/fly#319: a retain, no
+    // longer a copy). Taking it as-is would make the local release a reference the
+    // array still holds. Guaranteed by retain-on-store (a SemaArrayAccess never
+    // sets ownedStrTemp); the case exists so a future "optimisation" cannot
+    // quietly remove it.
     void borrowedElementTest() {
-        case "reading a string element clones it": {
+        case "reading a string element retains it": {
             string Q = "\""
             string lit = str.concat(Q, str.concat("ab", Q))
             string src = str.concat("void f() { string[] xs = {", lit)
             src = str.concat(src, "}  string s = xs[0] }")
             string ir = cgIR(src)
-            assert.assertTrue(str.contains(ir, "clone."), 97)
+            assert.assertTrue(str.contains(ir, "sret.rc1"), 97)
         }
-        // Writing one does NOT clone: the array must not own the element's buffer,
-        // or nothing would ever free it.
+        // Writing one stores through the element's address: the element gives back
+        // what it held and takes a reference to the new value.
         case "writing a string element goes through the element address": {
             string Q = "\""
             string lit = str.concat(Q, str.concat("ab", Q))

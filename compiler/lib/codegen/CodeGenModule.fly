@@ -253,6 +253,151 @@ public class CodeGenModule {
         delete args
     }
 
+    // ── strings shared by reference count (fly-lang/fly#319) ─────────────────
+    //
+    // A string's buffer is `[i64 count | bytes]` and the %string value points at
+    // the bytes, as an array's does: C, the runtime and every reader find the
+    // bytes where they always did. Storing a string somewhere takes one more
+    // reference (emitStrRetain), dropping it gives one back (emitStrRelease), and
+    // the last one frees the block. Strings never change in place, so the sharing
+    // is never seen. A literal is a global whose count is strImmortal: retains and
+    // releases never bring it near zero, so it needs no test of its own. The empty
+    // string {null, 0} owns nothing. The count is not atomic, as an array's
+    // (threads: fly-lang/fly#208).
+
+    // strImmortal — a literal's count, 2^62.
+    public static long strImmortal() {
+        return 4611686018427387904
+    }
+
+    // constStr — the %string constant of `text`, over a literal's storage
+    // (CodeGenLLVM.flyStringBytes).
+    public pointer constStr(const string text) {
+        LLVM llvm = this.cg.getLLVM()
+        pointer data = this.cg.flyStringBytes(this.module, this.ctx, text, CodeGenModule.strImmortal())
+        pointer i32t
+        llvm.int32TypeInContext(this.ctx, i32t)
+        pointer lenC
+        llvm.constInt(i32t, str.len(text), false, lenC)
+        List<pointer> fields = new List<pointer>()
+        fields.add(data)
+        fields.add(lenC)
+        pointer sv
+        this.cg.constNamedStructN(this.stringTy, fields, sv)
+        delete fields
+        return sv
+    }
+
+    // emitStrAlloc — a string buffer for `sizeV` (i64) bytes: `[count = 1 | bytes]`,
+    // returning the address of the bytes. Not zeroed: every byte is written by
+    // whoever asked for it.
+    public pointer emitStrAlloc(const pointer sizeV) {
+        LLVM llvm = this.cg.getLLVM()
+        pointer i64t
+        llvm.int64TypeInContext(this.ctx, i64t)
+        pointer i8t
+        llvm.int8TypeInContext(this.ctx, i8t)
+        pointer hdr
+        llvm.constInt(i64t, 8, false, hdr)
+        pointer total
+        llvm.buildAdd(this.builder, sizeV, hdr, "sbuf.total", total)
+        pointer raw = this.emitMalloc(total)
+        pointer one
+        llvm.constInt(i64t, 1, false, one)
+        llvm.buildStore(this.builder, one, raw)
+        List<pointer> gi = new List<pointer>()
+        gi.add(hdr)
+        pointer data
+        this.cg.buildGEP2N(this.builder, i8t, raw, gi, "sbuf.data", data)
+        delete gi
+        return data
+    }
+
+    // strCountAddr — the address of the count of the string whose bytes are at
+    // `dataPtr`: 8 bytes before them.
+    public pointer strCountAddr(const pointer dataPtr) {
+        LLVM llvm = this.cg.getLLVM()
+        pointer i64t
+        llvm.int64TypeInContext(this.ctx, i64t)
+        pointer i8t
+        llvm.int8TypeInContext(this.ctx, i8t)
+        pointer neg8
+        llvm.constInt(i64t, -8, true, neg8)
+        List<pointer> gi = new List<pointer>()
+        gi.add(neg8)
+        pointer hdr
+        this.cg.buildGEP2N(this.builder, i8t, dataPtr, gi, "str.cnt", hdr)
+        delete gi
+        return hdr
+    }
+
+    // strLiveBlock — test whether the string whose bytes are at `dataPtr` owns
+    // something (not the empty {null, 0}); the builder is left in the block where
+    // it does, and the block both paths join is returned.
+    pointer strLiveBlock(const pointer dataPtr, const string tag) {
+        LLVM llvm = this.cg.getLLVM()
+        pointer pty = this.types.ptrType()
+        pointer nullp
+        llvm.constNull(pty, nullp)
+        pointer isNull
+        llvm.buildICmp(this.builder, 32, dataPtr, nullp, str.concat(tag, ".null"), isNull)    // 32 = EQ
+        pointer cur
+        llvm.getInsertBlock(this.builder, cur)
+        pointer fn
+        llvm.getBasicBlockParent(cur, fn)
+        pointer liveBB
+        llvm.appendBasicBlockInContext(this.ctx, fn, str.concat(tag, ".live"), liveBB)
+        pointer doneBB
+        llvm.appendBasicBlockInContext(this.ctx, fn, str.concat(tag, ".done"), doneBB)
+        pointer br
+        llvm.buildCondBr(this.builder, isNull, doneBB, liveBB, br)
+        llvm.positionBuilderAtEnd(this.builder, liveBB)
+        return doneBB
+    }
+
+    // emitStrRetain — one more reference to the string whose bytes are at
+    // `dataPtr`. Nothing for the empty string, nor for a constant (a literal:
+    // its count would only grow).
+    public void emitStrRetain(const pointer dataPtr) {
+        LLVM llvm = this.cg.getLLVM()
+        if llvm.isConstantValue(dataPtr) {
+            return
+        }
+        pointer i64t
+        llvm.int64TypeInContext(this.ctx, i64t)
+        pointer doneBB = this.strLiveBlock(dataPtr, "sret")
+        pointer hdr = this.strCountAddr(dataPtr)
+        pointer rc
+        llvm.buildLoad2(this.builder, i64t, hdr, "sret.rc", rc)
+        pointer one
+        llvm.constInt(i64t, 1, false, one)
+        pointer rc1
+        llvm.buildAdd(this.builder, rc, one, "sret.rc1", rc1)
+        llvm.buildStore(this.builder, rc1, hdr)
+        pointer br
+        llvm.buildBr(this.builder, doneBB, br)
+        llvm.positionBuilderAtEnd(this.builder, doneBB)
+    }
+
+    // emitStrRelease — give back one reference to the string whose bytes are at
+    // `dataPtr`; the last one frees the block. A call to the runtime's
+    // str_release, where 0.16.0 called free(): the test, the decrement and the
+    // free inline grew `fly` by half. Nothing for a constant (a literal is never
+    // freed).
+    public void emitStrRelease(const pointer dataPtr) {
+        LLVM llvm = this.cg.getLLVM()
+        if llvm.isConstantValue(dataPtr) {
+            return
+        }
+        List<pointer> tys = new List<pointer>()
+        tys.add(this.types.ptrType())
+        List<pointer> args = new List<pointer>()
+        args.add(dataPtr)
+        this.callVoidRt("str_release", tys, args)
+        delete args
+        delete tys
+    }
+
     // callRt — declare (get-or-add) and call a C-ABI runtime function returning
     // `retTy`: the value of the call (callVoidRt for a void one).
     public pointer callRt(const string name, const pointer retTy, const List<pointer> paramTys,
@@ -3618,8 +3763,6 @@ public class CodeGenModule {
             return existing
         }
 
-        pointer i32len
-        llvm.int32TypeInContext(this.ctx, i32len)
         List<SemaNode> nodes = en.getNodes()
         int n = (int)nodes.size()
         int size = n
@@ -3630,40 +3773,23 @@ public class CodeGenModule {
         // pre-fill every slot with the empty string, then place entries by index
         List<pointer> vals = new List<pointer>()
         int k = 0
+        pointer es = this.constStr("")
         while k < size {
-            pointer eg = this.cg.globalString(this.module, this.ctx, "")
-            pointer el
-            llvm.constInt(i32len, 0, false, el)
-            List<pointer> ef = new List<pointer>()
-            ef.add(eg)
-            ef.add(el)
-            pointer es
-            this.cg.constNamedStructN(this.stringTy, ef, es)
             vals.add(es)
             k = k + 1
-            delete ef
         }
         int i = 0
         while i < n {
             SemaNode nd = nodes.get(i)
             SemaEnumEntry e = nd.asEnumEntry()
             if e != null {
-                string nm = e.getName()
-                pointer g = this.cg.globalString(this.module, this.ctx, nm)
-                pointer lenC
-                llvm.constInt(i32len, str.len(nm), false, lenC)
-                List<pointer> fs = new List<pointer>()
-                fs.add(g)
-                fs.add(lenC)
-                pointer sv
-                this.cg.constNamedStructN(this.stringTy, fs, sv)
+                pointer sv = this.constStr(e.getName())
                 int slot = (int)e.getIndex()
                 if slot >= 0 {
                     if slot < size {
                         vals.set(slot, sv)
                     }
                 }
-                delete fs
             }
             i = i + 1
         }

@@ -694,11 +694,13 @@ public class Frontend {
                 // A cache hit was parsed successfully when it was stored, so
                 // only a miss checks isSuccess — and only a miss reads the file.
                 ASTModule hm = null
+                bool older = false
                 if this.modCache != null {
                     hm = this.modCache.lookup(full)
                 }
                 if hm == null {
                     string src = fs.readStr(full)
+                    older = HeaderGen.olderAbi(src)
                     if str.isEmpty(src) == false {
                         Parser hp = new Parser(src)
                         // The FULL path, not the bare entry name: a module's
@@ -736,6 +738,16 @@ public class Frontend {
                     bool skip = this.listHas(skipNs, hnsStr)
                     if skip && this.entryDefs != null && this.declaresAny(hm, this.entryDefs) == false {
                         skip = false
+                    }
+                    // A header written before strings carried a count (fly-lang/fly#319)
+                    // that passes strings, and is used: refused. The runtime's and the
+                    // intrinsics' are exempt: the runtime never builds a string (it only
+                    // reads the bytes), and at stage 1 it is always the seed's.
+                    if skip == false && older && HeaderGen.abiExempt(hnsStr) == false {
+                        io.printErrLn(str.concat(str.concat("error: '", full),
+                                "' was written by an older Fly, whose strings have another layout: rebuild the library"))
+                        this.walkFailed = true
+                        skip = true
                     }
                     if skip == false {
                         hm.setHeader(true)

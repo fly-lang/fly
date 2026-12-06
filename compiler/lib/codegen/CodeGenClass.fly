@@ -499,17 +499,7 @@ public class CodeGenClass {
             }
             llvm.constInt(gty, bv, false, v)
         } elsif k == SemaConstKind.CONST_STRING {
-            string sv = cv.getText()
-            pointer g = cg.globalString(cgm.getModule(), cgm.getCtx(), sv)
-            pointer i32len
-            llvm.int32TypeInContext(cgm.getCtx(), i32len)
-            pointer lenC
-            llvm.constInt(i32len, str.len(sv), false, lenC)
-            List<pointer> fields = new List<pointer>()
-            fields.add(g)
-            fields.add(lenC)
-            cg.constNamedStructN(cgm.getStringTy(), fields, v)
-            delete fields
+            v = cgm.constStr(cv.getText())
         } else {
             llvm.constNull(gty, v)
         }

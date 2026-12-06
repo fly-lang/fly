@@ -426,8 +426,35 @@ public class HeaderGen {
             }
         }
 
-        fs.writeStr(hpath, h, 420)
+        fs.writeStr(hpath, str.concat(str.concat(HeaderGen.abiMark(), lf), h), 420)
         return hpath
+    }
+
+    // abiMark — the first line of every header (fly-lang/fly#319): the layout of
+    // the values the library's declarations pass. Version 2: a string's buffer
+    // carries a reference count before its bytes.
+    public static string abiMark() {
+        return "// fly-abi 2"
+    }
+
+    // olderAbi — is the header text `src` written before abiMark, and does it pass
+    // strings? Such a library hands out strings with no count in front: a program
+    // that shares them would write before the buffer and free a wrong block.
+    public static bool olderAbi(const string src) {
+        if str.startsWith(src, HeaderGen.abiMark()) {
+            return false
+        }
+        if str.contains(src, "string ") || str.contains(src, "string[") || str.contains(src, "string>") {
+            return true
+        }
+        return str.contains(src, "string,") || str.contains(src, "string)")
+    }
+
+    // abiExempt — a header of namespace `ns` that olderAbi does not refuse: the
+    // runtime (fly.runtime) only reads a string's bytes, never builds or frees
+    // one, and fly.llvm declares intrinsics the compiler expands itself.
+    public static bool abiExempt(const string ns) {
+        return str.equals(ns, "fly.runtime") || str.equals(ns, "fly.llvm")
     }
 
     // emitPrelude — `namespace …` + the module's imports. The header opens with it:

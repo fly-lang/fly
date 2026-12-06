@@ -74,13 +74,24 @@ public class CodeGenIntrinsics {
         }
         if str.equals(bn, "strMake") {
             // build a %string {ptr, i32} from (pointer, size) and store it whole
-            // (the size arg is already int/i32 — the width of the %string size field)
+            // (the size arg is already int/i32 — the width of the %string size field).
+            // strMake takes the buffer, a plain block from the allocator: its bytes
+            // go into a string buffer with a count in front (fly-lang/fly#319) and
+            // the block is freed.
             CodeGenModule cgm2 = cge.getCgm()
             pointer pval = cge.gen(args.get(0))
             pointer ptrTy = cge.ptrType()
-            pointer rp
-            llvm.buildIntToPtr(b, pval, ptrTy, "i2p", rp)
+            pointer srcRp
+            llvm.buildIntToPtr(b, pval, ptrTy, "i2p", srcRp)
             pointer szv = cge.gen(args.get(1))
+            pointer i64m
+            llvm.int64TypeInContext(cgm2.getCtx(), i64m)
+            pointer szW
+            llvm.buildZExt(b, szv, i64m, "smk.szw", szW)
+            pointer rp = cgm2.emitStrAlloc(szW)
+            pointer mcp
+            llvm.buildMemCpy(b, rp, srcRp, szW, mcp)
+            cgm2.freeHandle(srcRp)
             pointer strTy = cgm2.getStringTy()
             pointer slot
             llvm.buildAlloca(b, strTy, "smk", slot)
@@ -206,7 +217,7 @@ public class CodeGenIntrinsics {
 
         // slot*T — the generic raw-buffer element intrinsics behind fly.data
         // containers. Calls arrive as monomorphized SPECIALIZATIONS, so the arg
-        // and out types are concrete. Owned values (string) are deep-cloned on
+        // and out types are concrete. Owned values (string) are retained on
         // poke/read and freed on slotFreeT.
         if str.equals(bn, "slotSizeT") {
             SemaExpr sample = args.get(0)
@@ -239,7 +250,7 @@ public class CodeGenIntrinsics {
                 CodeGenOwn.copyStruct(cge, psc, bp, vv, false)
                 return
             }
-            pointer cv = CodeGenIntrinsics.cloneIfString(cge, vv, ve.getType())
+            pointer cv = CodeGenIntrinsics.retainIfString(cge, vv, ve.getType())
             llvm.buildStore(b, cv, bp)
             // an array: the slot holds a reference of its own
             SemaType pvt = ve.getType()
@@ -263,7 +274,7 @@ public class CodeGenIntrinsics {
             pointer ety2 = cge.lowerType(oe.getType())
             pointer lv2
             llvm.buildLoad2(b, ety2, bp2, "slrd", lv2)
-            pointer cv2 = CodeGenIntrinsics.cloneIfString(cge, lv2, oe.getType())
+            pointer cv2 = CodeGenIntrinsics.retainIfString(cge, lv2, oe.getType())
             pointer ao = cge.genAddr(oe)
             // an array: the out local drops what it held and takes a reference
             // of its own to the element
@@ -340,7 +351,7 @@ public class CodeGenIntrinsics {
                 llvm.buildLoad2(b, strTy3, bp3, "slfr", sv3)
                 pointer sp3
                 llvm.buildExtractValue(b, sv3, 0, "slfp", sp3)
-                cgm3.freeHandle(sp3)
+                cgm3.emitStrRelease(sp3)
             }
             return
         }
@@ -1187,76 +1198,20 @@ public class CodeGenIntrinsics {
         return sc.getLlvmStructType()
     }
 
-    // cloneIfString — deep-clone a %string value into a fresh malloc'd buffer so
-    // each owner frees independently (no aliasing). No-op for other types.
-    public static pointer cloneIfString(const CodeGenExpr cge, const pointer val, const SemaType t) {
+    // retainIfString — a %string value about to be stored in a second place
+    // takes one more reference to its buffer (fly-lang/fly#319): strings are
+    // shared, never copied. Returns the value unchanged. No-op for other types.
+    public static pointer retainIfString(const CodeGenExpr cge, const pointer val, const SemaType t) {
         if t == null {
             return val
         }
         if t.isString() == false {
             return val
         }
-        LLVM llvm = cge.getLLVM()
-        pointer b = cge.getBuilder()
-        CodeGenModule cgm = cge.getCgm()
         pointer srcP
-        llvm.buildExtractValue(b, val, 0, "csp", srcP)
-        pointer szV
-        llvm.buildExtractValue(b, val, 1, "css", szV)
-        pointer strTy = cgm.getStringTy()
-        pointer slot
-        llvm.buildAlloca(b, strTy, "cslt", slot)
-
-        // Empty string owns no heap: store {null, 0} and skip malloc entirely, so
-        // an empty clone never allocates. This is the
-        // "empty = {null,0}, no heap" model (free(null) is a no-op).
-        pointer i32t
-        llvm.int32TypeInContext(cgm.getCtx(), i32t)
-        pointer zero32
-        llvm.constInt(i32t, 0, false, zero32)
-        pointer isEmpty
-        llvm.buildICmp(b, 32, szV, zero32, "cempty", isEmpty)   // 32 = EQ
-        pointer emptyBB = cge.newBlock("clone.empty")
-        pointer allocBB = cge.newBlock("clone.alloc")
-        pointer mergeBB = cge.newBlock("clone.merge")
-        pointer cbr
-        llvm.buildCondBr(b, isEmpty, emptyBB, allocBB, cbr)
-        cge.setTerminated(true)
-
-        // empty → {null, 0}
-        cge.position(emptyBB)
-        pointer pty = cge.ptrType()
-        pointer nullP
-        llvm.constPointerNull(pty, nullP)
-        pointer f0e
-        llvm.buildStructGEP2(b, strTy, slot, 0, "cf0e", f0e)
-        llvm.buildStore(b, nullP, f0e)
-        pointer f1e
-        llvm.buildStructGEP2(b, strTy, slot, 1, "cf1e", f1e)
-        llvm.buildStore(b, szV, f1e)
-        cge.br(mergeBB)
-
-        // non-empty → malloc + memcpy
-        cge.position(allocBB)
-        pointer i64c
-        llvm.int64TypeInContext(cgm.getCtx(), i64c)
-        pointer szW
-        llvm.buildZExt(b, szV, i64c, "csw", szW)
-        pointer heapP = cgm.emitMalloc(szW)
-        pointer msv
-        llvm.buildMemCpy(b, heapP, srcP, szW, msv)
-        pointer f0
-        llvm.buildStructGEP2(b, strTy, slot, 0, "cf0", f0)
-        llvm.buildStore(b, heapP, f0)
-        pointer f1
-        llvm.buildStructGEP2(b, strTy, slot, 1, "cf1", f1)
-        llvm.buildStore(b, szV, f1)
-        cge.br(mergeBB)
-
-        cge.position(mergeBB)
-        pointer res
-        llvm.buildLoad2(b, strTy, slot, "cres", res)
-        return res
+        cge.getLLVM().buildExtractValue(cge.getBuilder(), val, 0, "srp", srcP)
+        cge.getCgm().emitStrRetain(srcP)
+        return val
     }
 
     // storeIntOut — store an integer value through an out-param expr's address,

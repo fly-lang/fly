@@ -115,19 +115,9 @@ public class CodeGenTrace {
         CodeGenLLVM cg = cgm.getCg()
         LLVM llvm = cg.getLLVM()
         pointer b = cgm.getBuilder()
-        pointer ctx = cgm.getCtx()
 
-        pointer g = cg.globalString(cgm.getModule(), ctx, name)
-        pointer i32t
-        llvm.int32TypeInContext(ctx, i32t)
-        pointer lenC
-        llvm.constInt(i32t, str.len(name), false, lenC)
-        List<pointer> fields = new List<pointer>()
-        fields.add(g)
-        fields.add(lenC)
         pointer strTy = cgm.getStringTy()
-        pointer sv
-        cg.constNamedStructN(strTy, fields, sv)
+        pointer sv = cgm.constStr(name)
         pointer strSlot
         llvm.buildAlloca(b, strTy, "trname", strSlot)
         llvm.buildStore(b, sv, strSlot)
@@ -149,6 +139,5 @@ public class CodeGenTrace {
         cgm.callVoidRt(sym, ptys, args)
         delete args
         delete ptys
-        delete fields
     }
 }

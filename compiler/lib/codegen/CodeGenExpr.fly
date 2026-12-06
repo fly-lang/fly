@@ -763,18 +763,17 @@ public class CodeGenExpr : SemaVisitor {
                         isStr = vty.isString()
                     }
                     if isStr {
-                        // String local: free its owned heap buffer (field 0 of the
-                        // {ptr,size} struct). Under clone-on-store it owns the buffer
-                        // uniquely; a returned string was CLONED into the out slot
-                        // (value semantics), so freeing the local never touches the
-                        // caller's copy. free(null) covers the empty {null,0} case.
+                        // String local: give back its reference (fly-lang/fly#319);
+                        // the last one frees the buffer. A returned string took a
+                        // reference of its own in the out slot, so this never
+                        // frees the caller's value. The empty {null,0} holds none.
                         pointer salloca = v.getLlvmAlloca()
                         pointer strTy2 = this.cgm.getStringTy()
                         pointer sval2
                         this.llvm.buildLoad2(this.builder, strTy2, salloca, "sfreeld", sval2)
                         pointer sptr2
                         this.llvm.buildExtractValue(this.builder, sval2, 0, "sfreep", sptr2)
-                        this.cgm.freeHandle(sptr2)
+                        this.cgm.emitStrRelease(sptr2)
                         continue
                     }
                     // Array local: drop ONE reference to its buffer. The block goes
@@ -803,7 +802,7 @@ public class CodeGenExpr : SemaVisitor {
                 if this.terminated == false {
                     pointer dp
                     this.llvm.buildExtractValue(this.builder, e.getLlvmValue(), 0, "discp", dp)
-                    this.cgm.freeHandle(dp)
+                    this.cgm.emitStrRelease(dp)
                 }
             }
         }
@@ -1047,20 +1046,8 @@ public class CodeGenExpr : SemaVisitor {
         }
 
         pointer strTy = this.cgm.getStringTy()
-        pointer i32n
-        this.llvm.int32TypeInContext(this.cgm.getCtx(), i32n)
         if e != null {
-            string nm = e.getName()
-            pointer g = cg.globalString(this.cgm.getModule(), this.cgm.getCtx(), nm)
-            pointer lenC
-            this.llvm.constInt(i32n, str.len(nm), false, lenC)
-            List<pointer> fields = new List<pointer>()
-            fields.add(g)
-            fields.add(lenC)
-            pointer sv
-            cg.constNamedStructN(strTy, fields, sv)
-            node.setLlvmValue(sv)
-            delete fields
+            node.setLlvmValue(this.cgm.constStr(e.getName()))
             return
         }
 
@@ -1103,25 +1090,12 @@ public class CodeGenExpr : SemaVisitor {
     // ── stubbed (later stages) ────────────────────────────────────────────────
     public void visit(const SemaEnumList node) { }
 
-    // string literal → a private `[N x i8]` global + a constant %string { ptr, len }.
+    // string literal → a constant %string { ptr, len } over a private global with
+    // an immortal count (CodeGenModule.constStr, fly-lang/fly#319).
     public void visit(const SemaStringValue node) {
         string val = node.getValue()
         this.lastStrLit = val
-        int len = str.len(val)
-        CodeGenLLVM cg = this.cgm.getCg()
-        pointer g = cg.globalString(this.cgm.getModule(), this.cgm.getCtx(), val)
-        pointer i32len
-        this.llvm.int32TypeInContext(this.cgm.getCtx(), i32len)
-        pointer lenC
-        this.llvm.constInt(i32len, len, false, lenC)
-        List<pointer> fields = new List<pointer>()
-        fields.add(g)
-        fields.add(lenC)
-        pointer strTy = this.cgm.getStringTy()
-        pointer sv
-        cg.constNamedStructN(strTy, fields, sv)
-        node.setLlvmValue(sv)
-        delete fields
+        node.setLlvmValue(this.cgm.constStr(val))
     }
     public void visit(const SemaComplexValue node) { }
     public void visit(const SemaArrayValue node) {

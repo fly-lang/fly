@@ -141,9 +141,9 @@ public class ResolverExpr {
             } else {
                 // Stage-7 escape marking: an assigned-away variable (`this.f = p`,
                 // `x = p`, `out = p`) escapes its scope — never free it at exit.
-                // EXCEPTION (clone-on-store): a STRING RHS is deep-copied by the assign
-                // (CodeGenExprOps.assign → cloneIfString), so `a = b` does NOT alias b's
-                // buffer — b stays solely owned and is safe to free at scope exit.
+                // EXCEPTION (retain-on-store, fly-lang/fly#319): a STRING RHS gives the
+                // assignee a reference of its own (CodeGenExprOps.assign →
+                // retainIfString), so b keeps its own reference and gives it back at exit.
                 // Marking it escaped would needlessly leak it. Only non-string assigns
                 // (class handles, which truly alias the same object) must escape.
                 // EXCEPTION 2 (reference counting): an ARRAY is not escaped either.

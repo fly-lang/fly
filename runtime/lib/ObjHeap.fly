@@ -780,6 +780,28 @@ private void ohFreeLarge(const pointer s) {
     llvm.ptrPokeLong(ra, 0, (long)s)
 }
 
+// str_release — give back one reference to the string whose bytes are at `p`
+// (fly-lang/fly#319): the buffer is `[i64 count | bytes]`, and the last
+// reference frees it. The compiler calls it wherever a string is let go (end of
+// a scope, an overwrite, a container's release) instead of emitting the test
+// inline: one call where 0.16.0 called free(). Nothing for the empty string
+// (null). A literal's count is 2^62: it never comes near zero. Not atomic, as an
+// array's count (threads: fly-lang/fly#208). Raw pointers only: the seed compiles
+// it the same at stage 1.
+public void str_release(const pointer p) {
+    if p == 0 {
+        return
+    }
+    pointer h = p - 8
+    long c = 0
+    llvm.ptrReadLong(h, 0, c)
+    c = c - 1
+    llvm.ptrPokeLong(h, 0, c)
+    if c == 0 {
+        fly.runtime.free(h)
+    }
+}
+
 // obj_free — give an object back. Outside the region it is
 // the system's: free(). A slot already free is ignored here: `delete` checks
 // with obj_check first and traps.

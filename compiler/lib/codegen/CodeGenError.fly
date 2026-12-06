@@ -443,7 +443,7 @@ public class CodeGenError {
             // A temporary message (a call result, a concat) has no other owner: its
             // bytes now live in the copy, so release it here — it moved into the error.
             if e.isOwnedStrTemp() {
-                cgm.freeHandle(srcP)
+                cgm.emitStrRelease(srcP)
             }
             delete gidx
         } else {
