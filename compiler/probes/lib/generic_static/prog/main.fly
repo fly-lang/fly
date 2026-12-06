@@ -1,0 +1,34 @@
+namespace probe.gstaticprog
+
+// The program side: it instantiates the libraries' generics itself and takes
+// instances they built; both sides count in the one variable of each generic.
+import probe.gstatic
+import probe.gstaticdyn
+
+void main() {
+    probe.gstatic.Tally<int> a = probe.gstatic.makeTally(1)
+    probe.gstatic.Tally<int> b = new probe.gstatic.Tally<int>(2)
+    probe.gstatic.Tally<string> c = new probe.gstatic.Tally<string>("x")
+    if probe.gstatic.Tally.made != 3 || probe.gstatic.madeHere() != 3 {
+        fail 1, "the program and the archive count in one field"
+    }
+    if probe.gstatic.Tally.STEP != 1 {
+        fail 2, "a constant static field of the generic"
+    }
+    if probe.gstatic.Tally.base != 103 || probe.gstatic.Runs.count != 1 {
+        fail 3, "the archive's initializer ran once"
+    }
+    probe.gstaticdyn.Counter<int> d = probe.gstaticdyn.makeCounter(1)
+    probe.gstaticdyn.Counter<string> e = new probe.gstaticdyn.Counter<string>("y")
+    if probe.gstaticdyn.Counter.made != 2 || probe.gstaticdyn.madeHere() != 2 {
+        fail 4, "the program and the dynamic library count in one field"
+    }
+    if probe.gstaticdyn.Counter.base != 10 {
+        fail 5, "the dynamic library's initializer"
+    }
+    delete a
+    delete b
+    delete c
+    delete d
+    delete e
+}

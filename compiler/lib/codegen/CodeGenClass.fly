@@ -72,9 +72,19 @@ public class CodeGenClass {
         }
         cg.structSetBodyN(st, fieldTys, false)
 
+        declareStatics(cgm, cls)
+        delete attrs
+        delete fieldTys
+    }
+
+    // declareStatics — the variables of the static fields `cls` declares
+    // (declared once: each rides its field's llvmAlloca).
+    public static void declareStatics(const CodeGenModule cgm, const SemaClassType cls) {
+        CodeGenLLVM cg = cgm.getCg()
+        LLVM llvm = cg.getLLVM()
         // STATIC attributes live in module GLOBALS (B030); the handle rides the
         // attribute's llvmAlloca slot (SemaVar). They also still occupy an
-        // instance slot above — wasted bytes, but keeping the layout untouched
+        // instance slot in the object layout — wasted bytes, but keeping the layout untouched
         // avoids re-threading fieldIndex/vtable math. The global starts at the
         // field's initializer when Sema folded it to a constant
         // (fly-lang/fly#243), or at zero: an initializer that is not a constant
@@ -83,19 +93,18 @@ public class CodeGenClass {
         // declared here, with no initializer, so both sides read and write one
         // variable (fly-lang/fly#292; a header used to write the field without
         // `static`, and a program never reached it). A template is compiled where
-        // it is used, so the globals of a specialization are defined here.
-        bool external = false
-        if cls.isFromHeader() {
-            ASTClass hast = cls.getAST()
-            if hast != null {
-                external = hast.getTypeParams().size() == 0
-            }
-        }
+        // it is used, but a static field of a generic class is ONE variable for
+        // the generic (fly-lang/fly#366): the generic's own, defined where the
+        // generic is (emitGenericStatics) and declared where a header brought
+        // it; an instance has none of its own (staticOwner).
+        bool external = cls.isFromHeader()
+        bool instance = cls.getGenericTemplate() != null
+        string sname = structName(cls)
         List<SemaClassAttribute> ownAttrs = cls.getAttributeList()
         int si = 0
         while si < ownAttrs.size() {
             SemaClassAttribute sa = ownAttrs.get(si)
-            if sa.isStatic() {
+            if sa.isStatic() && instance == false {
                 if sa.getLlvmAlloca() == 0 {
                     pointer gty = fieldLlvmType(cgm, sa.getType())
                     string gname = str.concat(sname, str.concat(".static.", sa.getName()))
@@ -109,8 +118,6 @@ public class CodeGenClass {
             }
             si = si + 1
         }
-        delete attrs
-        delete fieldTys
     }
 
     // fieldLlvmType — the LLVM type a FIELD slot uses. A STRUCT-kind field is laid
@@ -608,7 +615,12 @@ public class CodeGenClass {
         return 0 - 1
     }
 
+    // An instance of a generic class has none: its static fields are the
+    // generic's (staticOwner, fly-lang/fly#366).
     public static bool hasLazyStatics(const SemaClassType cls) {
+        if cls.getGenericTemplate() != null {
+            return false
+        }
         List<SemaClassAttribute> own = cls.getAttributeList()
         int i = 0
         while i < own.size() {
@@ -679,7 +691,7 @@ public class CodeGenClass {
     // emitStaticInitFns — define the state, the body and the entry of `cls`.
     // Emitted before any body, so no debug location is current.
     public static void emitStaticInitFns(const CodeGenModule cgm, const SemaClassType cls) {
-        if cls.getLlvmStructType() == 0 {
+        if cls.getLlvmStructType() == 0 && cls.isGeneric() == false {
             return
         }
         CodeGenLLVM cg = cgm.getCg()
@@ -970,7 +982,9 @@ public class CodeGenClass {
         if fn != 0 {
             return fn
         }
-        if cls.getLlvmStructType() == 0 {
+        if cls.isGeneric() {
+            declareStatics(cgm, cls)
+        } elsif cls.getLlvmStructType() == 0 {
             declareStruct(cgm, cls)
         }
         pointer b = cgm.getBuilder()
@@ -1113,9 +1127,12 @@ public class CodeGenClass {
     // staticFieldAddr — the variable of static field `a`, after what an access
     // to it needs first: the lazy initializers of its class, and (`addr`: a
     // store) the registration of a class whose static fields refer to objects.
-    public static pointer staticFieldAddr(const CodeGenExpr cge, const SemaClassAttribute a, const bool addr) {
+    public static pointer staticFieldAddr(const CodeGenExpr cge, const SemaClassAttribute field, const bool addr) {
+        SemaClassAttribute a = staticOwner(field)
         SemaClassType scls = a.getClass()
-        if scls.getLlvmStructType() == 0 {
+        if scls.isGeneric() {
+            declareStatics(cge.getCgm(), scls)
+        } elsif scls.getLlvmStructType() == 0 {
             declareStruct(cge.getCgm(), scls)
         }
         emitStaticGuard(cge, a, addr)
@@ -1123,6 +1140,62 @@ public class CodeGenClass {
             emitStaticRoots(cge, scls)
         }
         return a.getLlvmAlloca()
+    }
+
+    // staticOwner — the field that holds the value of static field `a`: `a`
+    // itself, or, for a static field of an instance of a generic class
+    // (`Tally<int>`), the generic's own field (`Tally`): one variable for all
+    // the instances (fly-lang/fly#366).
+    public static SemaClassAttribute staticOwner(const SemaClassAttribute a) {
+        SemaClassType cls = a.getClass()
+        if cls == null {
+            return a
+        }
+        SemaClassType tpl = cls.getGenericTemplate()
+        if tpl == null {
+            return a
+        }
+        List<SemaClassAttribute> own = tpl.getAttributeList()
+        int i = 0
+        while i < own.size() {
+            SemaClassAttribute o = own.get(i)
+            if o.isStatic() && str.equals(o.getName(), a.getName()) {
+                return o
+            }
+            i = i + 1
+        }
+        return a
+    }
+
+    // emitGenericStatics — the static fields of a generic class defined in this
+    // build (fly-lang/fly#366): their variables, and the initializers of those
+    // that are not constants, as for any class. Defined here even when nothing
+    // here uses them: a program that instantiates the generic from the
+    // library's header uses these.
+    public static void emitGenericStatics(const CodeGenModule cgm, const SemaClassType tpl) {
+        if tpl.isFromHeader() || tpl.isGeneric() == false {
+            return
+        }
+        if tpl.getClassKind() == SemaClassKind.INTERFACE {
+            return
+        }
+        bool any = false
+        List<SemaClassAttribute> own = tpl.getAttributeList()
+        int i = 0
+        while i < own.size() {
+            SemaClassAttribute o = own.get(i)
+            if o.isStatic() {
+                any = true
+            }
+            i = i + 1
+        }
+        if any == false {
+            return
+        }
+        declareStatics(cgm, tpl)
+        if hasLazyStatics(tpl) {
+            emitStaticInitFns(cgm, tpl)
+        }
     }
 
     // buildVTable — emit `@vtable.<ns>.<Class> = constant [N x ptr] [null, m0, …]`.

@@ -1,0 +1,3 @@
+'last': a static field of a generic class is one for all its instances: its type cannot name 'T'
+'all': a static field of a generic class is one for all its instances: its type cannot name 'T'
+!'count'

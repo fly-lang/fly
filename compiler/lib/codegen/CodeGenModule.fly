@@ -575,6 +575,14 @@ public class CodeGenModule {
             }
             fi = fi + 1
         }
+        // 1f) the static fields of the generic classes defined here: one
+        // variable per generic, shared by its instances (fly-lang/fly#366)
+        List<SemaClassType> regClasses = reg.getClasses()
+        int gi = 0
+        while gi < regClasses.size() {
+            CodeGenClass.emitGenericStatics(this, regClasses.get(gi))
+            gi = gi + 1
+        }
 
         // 2a) free-function bodies. Header-origin functions are external (defined in
         // the linked archive) — declared above (1b) but not defined here. Generic

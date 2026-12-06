@@ -964,6 +964,34 @@ public class ResolverClass {
         }
     }
 
+    // typeParamNamed — the name of a type parameter `t` mentions (`T`, `T[]`,
+    // `List<T>`), or "" when it mentions none.
+    public static string typeParamNamed(const SemaType t) {
+        if t == null {
+            return ""
+        }
+        if t.getKind() == SemaKind.TYPE_PARAM {
+            return t.getName()
+        }
+        SemaArrayType at = t.asArray()
+        if at != null {
+            return ResolverClass.typeParamNamed(at.getElementType())
+        }
+        SemaClassType ct = t.asClass()
+        if ct != null {
+            List<SemaType> args = ct.getTypeArgs()
+            int i = 0
+            while i < args.size() {
+                string n = ResolverClass.typeParamNamed(args.get(i))
+                if str.isEmpty(n) == false {
+                    return n
+                }
+                i = i + 1
+            }
+        }
+        return ""
+    }
+
     // attribute — visit(ASTAttribute): resolve the field type + optional initializer
     // and register the field on the class and in the class scope.
     public static void attribute(const Resolver r, const ASTAttribute node) {
@@ -987,13 +1015,31 @@ public class ResolverClass {
         }
         cls.addAttribute(attr)
         ResolverClass.noteFieldSpec(cls, t)
+        // A static field of a generic class is one variable for the generic,
+        // shared by all its instances (fly-lang/fly#366): its type cannot depend
+        // on the instance.
+        if attr.isStatic() && cls.isGeneric() {
+            string tp = ResolverClass.typeParamNamed(t)
+            if str.isEmpty(tp) == false {
+                string why = "a static field of a generic class is one for all its instances: its type cannot name '"
+                r.diagStr2(node.getNameLoc(), DiagID.err_sema_declaration, node.getName(),
+                    str.concat(str.concat(why, tp), "'"))
+            }
+        }
 
         // The initializer is resolved by resolveInit: at once for a class resolved
         // on its first use, otherwise once every class has its members.
         // A HEADER field's `= 0` only says that the archive's routine sets it
         // (HeaderGen): never resolved, as the real initializer stays out of sight.
+        // A generic class travels whole in its header, its static fields with
+        // their real initializers: resolved like source, so a constant one is
+        // known to be constant and only one that is not runs the archive's
+        // static initializer (fly-lang/fly#366). A static field of an instance
+        // is the generic's (CodeGenClass.staticOwner): its initializer is
+        // resolved for its constant only, and never run.
         ASTExpr ie = node.getExpr()
-        if ie != null && cls.isFromHeader() {
+        bool genericStatic = attr.isStatic() && cls.isGeneric()
+        if ie != null && cls.isFromHeader() && genericStatic == false {
             attr.setHeaderInit(true)
         } elsif ie != null {
             attr.setInitPending(true)
