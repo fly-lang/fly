@@ -494,8 +494,8 @@ suite OsIoSuite {
             Reader r = io.fileReader(f.fd)
             Buf b = io.readExact(r, 400)
             assert.assertEqL((long)b.size, 400, 811)
-            string got = ""
-            llvm.strMake(b.ptr, 400, got)
+            string got = str.fromBytes(b.ptr, 400)
+            mem.free(b.ptr, b.cap)
             assert.assertStr(got, payload, 812)
             r.close()
             fs.del(p)

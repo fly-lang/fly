@@ -2,7 +2,6 @@ namespace fly.log
 
 import fly.llvm
 import fly.runtime
-import fly.mem
 import fly.str
 import fly.os.io
 import fly.os.fs
@@ -116,17 +115,10 @@ string tagOf(const int v) {
     return "TRACE"
 }
 
-// filePathStr — a FRESH copy of the configured path (strMake owns the copy, so
-// the caller's scope-exit free releases the copy, never the stored buffer).
+// filePathStr — a FRESH copy of the configured path (str.fromBytes copies: the
+// stored buffer stays LogState's).
 string filePathStr() {
-    string res = ""
-    int n = LogState.fpLen
-    pointer src = LogState.fpPtr
-    pointer buf = 0
-    runtime.mem_alloc((ulong)n, buf)
-    mem.copy(buf, src, n)
-    llvm.strMake(buf, n, res)
-    return res
+    return str.fromBytes(LogState.fpPtr, LogState.fpLen)
 }
 
 // indent — two spaces per call-depth level (fresh temp per step: a

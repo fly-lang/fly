@@ -14,6 +14,7 @@ string mkHttp(const string tpl) {
     pointer q = mem.alloc(1)
     mem.writeByte(q, 0, 34)
     string dq = str.fromBytes(q, 1)
+    mem.free(q, 0)
     string s = str.replace(tpl, "~", "\r\n")
     return str.replace(s, "|", dq)
 }
@@ -39,6 +40,7 @@ private string bytesOf(const int a, const int b, const int c) {
     mem.writeByte(p, 1, (byte)b)
     mem.writeByte(p, 2, (byte)c)
     res = str.fromBytes(p, 3)
+    mem.free(p, 0)
     return res
 }
 
@@ -601,6 +603,7 @@ suite HttpSuite {
                 mem.writeByte(b, 5, 0)       // an embedded NUL
                 mem.writeByte(b, 6, 255)
                 string payload = str.fromBytes(b, 7)
+                mem.free(b, 0)
                 string want = hash.sha256String(payload)
 
                 long srv = net.listenOn(net.loopback(), 0, 4)

@@ -18,6 +18,7 @@ private string bytesOf(const int a, const int b, const int c) {
     mem.writeByte(p, 1, (byte)b)
     mem.writeByte(p, 2, (byte)c)
     res = str.fromBytes(p, 3)
+    mem.free(p, 0)
     return res
 }
 
@@ -282,6 +283,7 @@ suite CodecSuite {
                 i = i + 1
             }
             string all = str.fromBytes(p, 256)
+            mem.free(p, 0)
             assert.assertEqI(str.len(all), 256, 701)
 
             int e1 = 0

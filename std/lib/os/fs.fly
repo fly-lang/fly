@@ -106,7 +106,7 @@ private string pathJoin(const string base, const string comp) {
     }
     int total = bs + need_sep + cs
     pointer buf = 0
-    runtime.mem_alloc((ulong)(total + 1), buf)
+    runtime.str_alloc((ulong)(total + 1), buf)
     int i = 0
     while i < bs {
         byte b = 0
@@ -559,7 +559,7 @@ public void dirDeleteAll(const string path) {
                         llvm.strSize(path, path_len)
                         int ep_total = path_len + 1 + name_len
                         pointer ep_buf = 0
-                        runtime.mem_alloc((ulong)(ep_total + 1), ep_buf)
+                        runtime.str_alloc((ulong)(ep_total + 1), ep_buf)
                         int ki = 0
                         while ki < path_len {
                             byte pb = 0
@@ -809,7 +809,7 @@ public DirEntries dirRead(const string path) {
                         llvm.strSize(path, path_len)
                         int ep_total = path_len + 1 + name_len
                         pointer ep_buf = 0
-                        runtime.mem_alloc((ulong)(ep_total + 1), ep_buf)
+                        runtime.str_alloc((ulong)(ep_total + 1), ep_buf)
                         int ki = 0
                         while ki < path_len {
                             byte pb = 0
@@ -907,13 +907,16 @@ public string symlinkRead(const string path) {
     pointer cpath = strToCstr(path)
     int cap = 4096
     pointer buf = 0
-    runtime.mem_alloc((ulong)cap, buf)
+    runtime.str_alloc((ulong)cap, buf)
     int nread = 0
     runtime.fs_readlink(cpath, buf, (ulong)cap, nread)
     cstrFree(cpath)
     if nread <= 0 {
-        llvm.strMake(buf, 0, res)
+        runtime.str_free(buf)
         return res
+    }
+    if nread < cap {
+        runtime.str_realloc(buf, (ulong)nread, buf)
     }
     llvm.strMake(buf, nread, res)
     return res
@@ -932,7 +935,7 @@ public string, File tempFile(const string dir, const string pattern) {
     int counter = 0
     while counter < 10000 {
         pointer name_buf = 0
-        runtime.mem_alloc((ulong)(plen + 32), name_buf)
+        runtime.str_alloc((ulong)(plen + 32), name_buf)
         int k = 0
         while k < plen {
             byte bk = 0
@@ -1024,7 +1027,7 @@ public string tempDir(const string dir, const string pattern) {
     int counter = 0
     while counter < 10000 {
         pointer name_buf = 0
-        runtime.mem_alloc((ulong)(plen + 32), name_buf)
+        runtime.str_alloc((ulong)(plen + 32), name_buf)
         int k = 0
         while k < plen {
             byte bk = 0
@@ -1159,19 +1162,16 @@ public string readBytes(const string path) {
     string res = ""
     ulong fsize = size(path)
     if fsize == 0 {
-        pointer empty = 0
-        runtime.mem_alloc(1, empty)
-        llvm.strMake(empty, 0, res)
         return res
     }
     pointer buf = 0
-    runtime.mem_alloc(fsize, buf)
+    runtime.str_alloc(fsize, buf)
     pointer cpath = strToCstr(path)
     int fd = 0
     runtime.fs_open(cpath, 0, 0, fd)
     cstrFree(cpath)
     if fd < 0 {
-        llvm.strMake(buf, 0, res)
+        runtime.str_free(buf)
         return res
     }
     int bm = 0
@@ -1197,6 +1197,13 @@ public string readBytes(const string path) {
         }
     }
     runtime.fs_close(fd)
+    if total == 0 {
+        runtime.str_free(buf)
+        return res
+    }
+    if (ulong)total < fsize {
+        runtime.str_realloc(buf, (ulong)total, buf)
+    }
     llvm.strMake(buf, total, res)
     return res
 }
@@ -1207,32 +1214,32 @@ public string readStr(const string path) {
     string res = ""
     ulong fsize = size(path)
     if fsize == 0 {
-        pointer empty = 0
-        runtime.mem_alloc(1, empty)
-        llvm.strMake(empty, 0, res)
         return res
     }
     ulong cap = fsize
     pointer buf = 0
-    runtime.mem_alloc(cap, buf)
+    runtime.str_alloc(cap, buf)
     pointer cpath = strToCstr(path)
     int fd = 0
     runtime.fs_open(cpath, 0, 0, fd)
     cstrFree(cpath)
     if fd < 0 {
-        llvm.strMake(buf, 0, res)
+        runtime.str_free(buf)
         return res
     }
     long nread = 0
     runtime.fs_read(fd, buf, fsize, nread)
     runtime.fs_close(fd)
-    if nread > 0 {
-        int nread_int = 0
-        llvm.longToInt(nread, nread_int)
-        llvm.strMake(buf, nread_int, res)
-    } else {
-        llvm.strMake(buf, 0, res)
+    if nread <= 0 {
+        runtime.str_free(buf)
+        return res
     }
+    int nread_int = 0
+    llvm.longToInt(nread, nread_int)
+    if (ulong)nread < fsize {
+        runtime.str_realloc(buf, (ulong)nread, buf)
+    }
+    llvm.strMake(buf, nread_int, res)
     return res
 }
 

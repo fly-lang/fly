@@ -32,6 +32,7 @@ public string hostTripleStr() {
         b = mem.readByte(p, len)
     }
     string s = str.fromBytes(p, len)
+    llvm.disposeMessage(p)
     delete llvm
     return s
 }

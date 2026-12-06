@@ -362,7 +362,7 @@ public string dechunk(const string body) {
         return res
     }
     pointer buf = 0
-    runtime.mem_alloc((ulong)want, buf)
+    runtime.str_alloc((ulong)want, buf)
     int n = str.len(body)
     int o = 0
     int i = 0
@@ -904,7 +904,7 @@ public string redirectTarget(const string resp, const string baseUrl) {
 //     [24..27] int bndLen
 //     [28..31] (padding)
 //
-// The body grows by doubling and is handed to strMake once, at mpFinish.
+// The body grows by doubling and is copied into a string once, at mpFinish.
 
 private void mpRoom(const pointer h, const int need) {
     int len = mem.readInt(h, 8)
@@ -947,10 +947,7 @@ private string mpBoundary(const pointer h) {
     if bnd == 0 || bl <= 0 {
         return res
     }
-    pointer copy = 0
-    runtime.mem_alloc((ulong)bl, copy)
-    mem.copy(copy, bnd, bl)
-    llvm.strMake(copy, bl, res)
+    res = str.fromBytes(bnd, bl)
     return res
 }
 
@@ -1062,10 +1059,7 @@ public string mpFinish(const pointer h) {
     if len <= 0 {
         return res
     }
-    pointer copy = 0
-    runtime.mem_alloc((ulong)len, copy)
-    mem.copy(copy, data, len)
-    llvm.strMake(copy, len, res)
+    res = str.fromBytes(data, len)
     return res
 }
 

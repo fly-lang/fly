@@ -183,14 +183,17 @@ public string tlsRecvStr(const pointer c, const int max) {
         return res
     }
     pointer buf = 0
-    runtime.mem_alloc((ulong)max, buf)
+    runtime.str_alloc((ulong)max, buf)
     long got = tlsRecv(c, buf, max)
     if got <= 0 {
-        runtime.mem_free(buf, 0)
+        runtime.str_free(buf)
         return res
     }
     int n = 0
     llvm.longToInt(got, n)
+    if n < max {
+        runtime.str_realloc(buf, (ulong)n, buf)
+    }
     llvm.strMake(buf, n, res)
     return res
 }
@@ -206,7 +209,7 @@ public string tlsRecvAll(const pointer c) {
     int limit = 67108864
     int cap = 8192
     pointer buf = 0
-    runtime.mem_alloc((ulong)cap, buf)
+    runtime.str_alloc((ulong)cap, buf)
     int len = 0
     bool go = true
     while go {
@@ -219,7 +222,7 @@ public string tlsRecvAll(const pointer c) {
                     want = limit
                 }
                 pointer bigger = 0
-                runtime.mem_realloc(buf, (ulong)want, bigger)
+                runtime.str_realloc(buf, (ulong)want, bigger)
                 buf = bigger
                 cap = want
             }
@@ -236,8 +239,11 @@ public string tlsRecvAll(const pointer c) {
         }
     }
     if len == 0 {
-        runtime.mem_free(buf, 0)
+        runtime.str_free(buf)
         return res
+    }
+    if len < cap {
+        runtime.str_realloc(buf, (ulong)len, buf)
     }
     llvm.strMake(buf, len, res)
     return res

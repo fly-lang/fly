@@ -758,9 +758,8 @@ public class Frontend {
             }
             i = i + 1
         }
-        // every name went to a string (str.fromBytes takes its buffer): the
-        // entry array is what is left of the listing
-        mem.free(items, 0)
+        // str.fromBytes copied every name it used: the listing goes back whole
+        fs.dirEntriesFree(de)
     }
 
     // ── resolveSourceDeps — import-based source discovery.
@@ -1169,9 +1168,8 @@ public class Frontend {
             }
             i = i + 1
         }
-        // every name went to a string (str.fromBytes takes its buffer): the
-        // entry array is what is left of the listing
-        mem.free(items, 0)
+        // str.fromBytes copied every name it used: the listing goes back whole
+        fs.dirEntriesFree(de)
     }
 
     // inDefaultNsDirs — is `file` under a directory of the default namespace?

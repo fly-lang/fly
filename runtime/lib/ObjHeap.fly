@@ -802,6 +802,35 @@ public void str_release(const pointer p) {
     }
 }
 
+// str_alloc, str_realloc, str_free — the buffer of a string the std builds by
+// hand and hands to strMake, which takes it without a copy (fly-lang/fly#368).
+// The compiler under build never calls these bodies: it lowers every call, in
+// the caller, to a buffer with its 8-byte count (1) in front of the bytes
+// (CodeGenIntrinsics.genStrBuffer). The bodies are what the SEED compiles, whose
+// strings have no count: a plain block. The caller's compiler decides, never the
+// runtime's: at stage 1 the seed builds this runtime and the std is rebuilt by
+// the compiler under build against it.
+
+// str_alloc — a buffer for a string of `size` bytes: the address of its bytes.
+// Never null (out of memory stops the program). The bytes are not zeroed.
+public void str_alloc(const ulong size, pointer out) {
+    fly.runtime.mem_alloc(size, out)
+}
+
+// str_realloc — grow (or shrink) a buffer of str_alloc to `size` bytes, keeping
+// its bytes; the address may change.
+public void str_realloc(const pointer p, const ulong size, pointer out) {
+    fly.runtime.mem_realloc(p, size, out)
+}
+
+// str_free — give back a buffer of str_alloc that never became a string (a
+// builder that fails half way). A string is let go with str_release.
+public void str_free(const pointer p) {
+    if p != 0 {
+        fly.runtime.free(p)
+    }
+}
+
 // obj_free — give an object back. Outside the region it is
 // the system's: free(). A slot already free is ignored here: `delete` checks
 // with obj_check first and traps.

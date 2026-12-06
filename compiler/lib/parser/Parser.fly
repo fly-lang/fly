@@ -543,7 +543,8 @@ public class Parser {
         if str.indexOf(text, bs) < 0 {
             return text
         }
-        pointer buf = mem.alloc(n + 1)
+        pointer buf = 0
+        fly.runtime.str_alloc((ulong)(n + 1), buf)
         int o = 0
         int i = 0
         while i < n {
@@ -581,6 +582,7 @@ public class Parser {
                         xe = n
                     }
                     this.reportErrStr(DiagID.err_parser_bad_escape, str.substring(text, i, xe))
+                    fly.runtime.str_free(buf)
                     return text
                 }
                 v = h1 * 16 + h2
@@ -611,6 +613,7 @@ public class Parser {
                         ue = n
                     }
                     this.reportErrStr(DiagID.err_parser_bad_escape, str.substring(text, i, ue))
+                    fly.runtime.str_free(buf)
                     return text
                 }
                 o = o + utf8Encode(buf, o, cp)
@@ -618,13 +621,16 @@ public class Parser {
                 continue
             } else {
                 this.reportErrStr(DiagID.err_parser_bad_escape, str.substring(text, i, i + 2))
+                fly.runtime.str_free(buf)
                 return text
             }
             mem.writeByte(buf, o, (byte)v)
             o = o + 1
             i = i + used
         }
-        return str.fromBytes(buf, o)
+        string res = ""
+        fly.llvm.strMake(buf, o, res)
+        return res
     }    public string curText() {
         return this.lx.tokenText(this.cur)
     }

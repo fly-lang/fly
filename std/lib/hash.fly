@@ -3,6 +3,7 @@ namespace fly.hash
 import fly.codec
 import fly.llvm
 import fly.mem
+import fly.runtime
 import fly.str
 import fly.os.fs
 import fly.math
@@ -123,7 +124,8 @@ void sha256FillK(const pointer K) {
 
 // sha256HexU — a uint as 8 lowercase hex digits, big-endian.
 string sha256HexU(const uint v) {
-    pointer buf = mem.alloc(8)
+    pointer buf = 0
+    runtime.str_alloc(8, buf)
     int i = 0
     while i < 8 {
         uint shift = (uint)((7 - i) * 4)
@@ -279,7 +281,8 @@ string sha256Raw(const string data) {
     mem.free(K, 256)
     mem.free(W, 256)
 
-    pointer out = mem.alloc(32)
+    pointer out = 0
+    runtime.str_alloc(32, out)
     sha256PutU(out, 0, h0)
     sha256PutU(out, 4, h1)
     sha256PutU(out, 8, h2)
@@ -288,7 +291,9 @@ string sha256Raw(const string data) {
     sha256PutU(out, 20, h5)
     sha256PutU(out, 24, h6)
     sha256PutU(out, 28, h7)
-    return str.fromBytes(out, 32)
+    string res = ""
+    llvm.strMake(out, 32, res)
+    return res
 }
 
 // ── SHA-512 ───────────────────────────────────────────────────────────────────
@@ -522,7 +527,8 @@ string sha512Raw(const string data) {
     mem.free(K, 640)
     mem.free(W, 640)
 
-    pointer out = mem.alloc(64)
+    pointer out = 0
+    runtime.str_alloc(64, out)
     sha512PutUL(out, 0, h0)
     sha512PutUL(out, 8, h1)
     sha512PutUL(out, 16, h2)
@@ -531,7 +537,9 @@ string sha512Raw(const string data) {
     sha512PutUL(out, 40, h5)
     sha512PutUL(out, 48, h6)
     sha512PutUL(out, 56, h7)
-    return str.fromBytes(out, 64)
+    string res = ""
+    llvm.strMake(out, 64, res)
+    return res
 }
 
 // ── HMAC ──────────────────────────────────────────────────────────────────────
@@ -554,8 +562,10 @@ string hmacDigest(const string key, const string data, const int bits) {
         }
     }
     int klen = str.len(k)
-    pointer ip = mem.alloc(block)
-    pointer op = mem.alloc(block)
+    pointer ip = 0
+    runtime.str_alloc((ulong)block, ip)
+    pointer op = 0
+    runtime.str_alloc((ulong)block, op)
     // Two loops, the key's bytes and then the zero padding: a read of the key
     // under `if i < klen` in one loop is vectorized at -O2 into 16-byte reads
     // past the key's end, a crash for the empty key (see fly-lang/fly#216).
@@ -574,8 +584,10 @@ string hmacDigest(const string key, const string data, const int bits) {
         llvm.ptrPokeByte(op, i, 92)
         i = i + 1
     }
-    string inner = str.fromBytes(ip, block)
-    string outer = str.fromBytes(op, block)
+    string inner = ""
+    llvm.strMake(ip, block, inner)
+    string outer = ""
+    llvm.strMake(op, block, outer)
     string res = ""
     if bits == 512 {
         res = sha512Raw(str.concat(outer, sha512Raw(str.concat(inner, data))))

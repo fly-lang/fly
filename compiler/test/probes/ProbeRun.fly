@@ -90,8 +90,7 @@ string freshOut(const string family, const string name) {
 }
 
 // entryNames — the names in `dir`, in name order; directories only when
-// `dirs`, files only otherwise. The bytes of a name are copied before
-// fromBytes, which takes ownership of its buffer.
+// `dirs`, files only otherwise (str.fromBytes copies each name).
 List<string> entryNames(const string dir, const bool dirs) {
     List<string> names = new List<string>()
     fly.os.fs.DirEntries de = fs.dirRead(dir)
@@ -108,9 +107,7 @@ List<string> entryNames(const string dir, const bool dirs) {
         pointer namePtr = mem.readPtr(items, off)
         int nameLen = mem.readInt(items, off + 8)
         if nameLen > 0 {
-            pointer cp = mem.alloc(nameLen)
-            mem.copy(cp, namePtr, nameLen)
-            string name = str.fromBytes(cp, nameLen)
+            string name = str.fromBytes(namePtr, nameLen)
             if path.isDir(path.join(dir, name)) == dirs {
                 names.add(name)
             }

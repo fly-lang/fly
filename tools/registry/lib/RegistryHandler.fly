@@ -141,9 +141,7 @@ public bool strLess(const string a, const string b) {
 
 // dirNames — the entry names of `dir`. DirEntry stride is 56 bytes with
 // name.ptr at +0 and name.size at +8 (the Frontend.loadHeadersFromDir pattern).
-// The bytes are COPIED before fromBytes, which takes ownership of what it is
-// given — handing it a pointer into the DirEntries array would free memory the
-// array still owns.
+// str.fromBytes copies each name; the listing is released after them.
 public List<string> dirNames(const string dir) {
     List<string> names = new List<string>()
     fly.os.fs.DirEntries de = fs.dirRead(dir)
@@ -160,13 +158,11 @@ public List<string> dirNames(const string dir) {
         pointer namePtr = mem.readPtr(items, off)
         int nameLen = mem.readInt(items, off + 8)
         if nameLen > 0 {
-            pointer cp = mem.alloc(nameLen)
-            mem.copy(cp, namePtr, nameLen)
-            string nm = str.fromBytes(cp, nameLen)
-            names.add(nm)
+            names.add(str.fromBytes(namePtr, nameLen))
         }
         i = i + 1
     }
+    fs.dirEntriesFree(de)
     return names
 }
 

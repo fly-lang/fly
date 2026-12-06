@@ -15,9 +15,10 @@ import fly.str
 // `errOut` and return "" whenever it is non-zero, so a caller checks errOut, not
 // the emptiness of the result — decoding "" legitimately yields "".
 //
-// Every result is built into ONE heap buffer and handed to strMake exactly once:
-// concatenating per character would be quadratic. strMake TAKES OWNERSHIP of that
-// buffer, so it is never freed here.
+// Every result is built into ONE string buffer (runtime.str_alloc) and handed to
+// strMake exactly once: concatenating per character would be quadratic. strMake
+// TAKES that buffer without copying it, so it is freed here (str_free) only when
+// the decoding fails.
 //
 // The `& 255` on every byte read is load-bearing, not defensive: byte→int
 // widening SIGN-EXTENDS on Linux and ZERO-EXTENDS on Windows, so an unmasked
@@ -137,7 +138,7 @@ private string b64Encode(const string s, const bool urlSafe, const bool pad) {
     int groups = (n + 2) / 3
     int cap = groups * 4
     pointer buf = 0
-    runtime.mem_alloc((ulong)cap, buf)
+    runtime.str_alloc((ulong)cap, buf)
     int i = 0
     int o = 0
     while i < n {
@@ -205,7 +206,7 @@ private string b64Decode(const string s, int errOut) {
     int rem = end % 4
     int cap = end / 4 * 3 + 3
     pointer buf = 0
-    runtime.mem_alloc((ulong)cap, buf)
+    runtime.str_alloc((ulong)cap, buf)
     int acc = 0
     int bits = 0
     int o = 0
@@ -213,7 +214,7 @@ private string b64Decode(const string s, int errOut) {
     while i < end {
         int v = b64ValOf(byteOf(s, i))
         if v < 0 {
-            runtime.mem_free(buf, (ulong)cap)
+            runtime.str_free(buf)
             errOut = 1
             return res
         }
@@ -233,13 +234,13 @@ private string b64Decode(const string s, int errOut) {
     if pads > 0 {
         bool padOk = n % 4 == 0 && pads <= 2 && rem != 1
         if padOk == false {
-            runtime.mem_free(buf, (ulong)cap)
+            runtime.str_free(buf)
             errOut = 3
             return res
         }
     }
     if rem == 1 {
-        runtime.mem_free(buf, (ulong)cap)
+        runtime.str_free(buf)
         errOut = 2
         return res
     }
@@ -247,12 +248,12 @@ private string b64Decode(const string s, int errOut) {
     // last character encoded data that does not fit a whole byte.
     int leftover = acc & ((1 << bits) - 1)
     if bits > 0 && leftover != 0 {
-        runtime.mem_free(buf, (ulong)cap)
+        runtime.str_free(buf)
         errOut = 3
         return res
     }
     if o == 0 {
-        runtime.mem_free(buf, (ulong)cap)
+        runtime.str_free(buf)
         return res
     }
     llvm.strMake(buf, o, res)
@@ -296,7 +297,7 @@ private string pctEncode(const string s, const bool keepPathChars) {
         return res
     }
     pointer buf = 0
-    runtime.mem_alloc((ulong)(n * 3), buf)
+    runtime.str_alloc((ulong)(n * 3), buf)
     int o = 0
     int i = 0
     while i < n {
@@ -370,7 +371,7 @@ public string percentDecode(const string s, int errOut) {
         return res
     }
     pointer buf = 0
-    runtime.mem_alloc((ulong)n, buf)
+    runtime.str_alloc((ulong)n, buf)
     int o = 0
     int i = 0
     while i < n {
@@ -381,14 +382,14 @@ public string percentDecode(const string s, int errOut) {
             i = i + 1
         } else {
             if i + 2 >= n {
-                runtime.mem_free(buf, (ulong)n)
+                runtime.str_free(buf)
                 errOut = 2
                 return res
             }
             int hi = hexValOf(byteOf(s, i + 1))
             int lo = hexValOf(byteOf(s, i + 2))
             if hi < 0 || lo < 0 {
-                runtime.mem_free(buf, (ulong)n)
+                runtime.str_free(buf)
                 errOut = 4
                 return res
             }
@@ -398,7 +399,7 @@ public string percentDecode(const string s, int errOut) {
         }
     }
     if o == 0 {
-        runtime.mem_free(buf, (ulong)n)
+        runtime.str_free(buf)
         return res
     }
     llvm.strMake(buf, o, res)
@@ -415,7 +416,7 @@ public string hexEncode(const string s) {
         return res
     }
     pointer buf = 0
-    runtime.mem_alloc((ulong)(n * 2), buf)
+    runtime.str_alloc((ulong)(n * 2), buf)
     int i = 0
     while i < n {
         int c = byteOf(s, i)
@@ -443,13 +444,13 @@ public string hexDecode(const string s, int errOut) {
     }
     int half = n / 2
     pointer buf = 0
-    runtime.mem_alloc((ulong)half, buf)
+    runtime.str_alloc((ulong)half, buf)
     int i = 0
     while i < half {
         int hi = hexValOf(byteOf(s, i * 2))
         int lo = hexValOf(byteOf(s, i * 2 + 1))
         if hi < 0 || lo < 0 {
-            runtime.mem_free(buf, (ulong)half)
+            runtime.str_free(buf)
             errOut = 1
             return res
         }

@@ -26,12 +26,19 @@ public byte byteAt(const string s, const int i) {
     return b
 }
 
-// fromBytes — build a string value from a raw buffer pointer + byte length.
-// strMake takes OWNERSHIP of the buffer; the result is built straight in the
-// caller's slot (NRVO), so handing it back costs nothing.
+// fromBytes — a string holding a copy of the `size` bytes at `ptr`. The caller
+// keeps its memory: it may free or reuse it right after (fly-lang/fly#368). The
+// result is built straight in the caller's slot (NRVO), so handing it back
+// costs nothing. A size of 0 or less is the empty string.
 public string fromBytes(const pointer ptr, const int size) {
     string s = ""
-    llvm.strMake(ptr, size, s)
+    if size <= 0 {
+        return s
+    }
+    pointer buf = 0
+    runtime.str_alloc((ulong)size, buf)
+    llvm.memcpy(buf, ptr, (pointer)size)
+    llvm.strMake(buf, size, s)
     return s
 }
 
@@ -272,14 +279,14 @@ public int count(const string src, const string sub) {
     return n
 }
 
-// ── Transform functions (allocate via fly.runtime.mem_alloc) ─────────────
+// ── Transform functions (build in a buffer of fly.runtime.str_alloc) ──────
 
 public string toUpper(const string src) {
     string res = ""
     int size = 0
     llvm.strSize(src, size)
     pointer buf = 0
-    runtime.mem_alloc((ulong)size, buf)
+    runtime.str_alloc((ulong)size, buf)
     int i = 0
     while i < size {
         byte b = 0
@@ -300,7 +307,7 @@ public string toLower(const string src) {
     int size = 0
     llvm.strSize(src, size)
     pointer buf = 0
-    runtime.mem_alloc((ulong)size, buf)
+    runtime.str_alloc((ulong)size, buf)
     int i = 0
     while i < size {
         byte b = 0
@@ -351,7 +358,7 @@ public string trim(const string src) {
     }
     int len = hi - lo
     pointer buf = 0
-    runtime.mem_alloc((ulong)len, buf)
+    runtime.str_alloc((ulong)len, buf)
     int i = 0
     while i < len {
         llvm.strByteAt(src, lo + i, b)
@@ -379,7 +386,7 @@ public string trimLeft(const string src) {
     }
     int len = size - lo
     pointer buf = 0
-    runtime.mem_alloc((ulong)len, buf)
+    runtime.str_alloc((ulong)len, buf)
     int i = 0
     while i < len {
         llvm.strByteAt(src, lo + i, b)
@@ -406,7 +413,7 @@ public string trimRight(const string src) {
         }
     }
     pointer buf = 0
-    runtime.mem_alloc((ulong)hi, buf)
+    runtime.str_alloc((ulong)hi, buf)
     int i = 0
     while i < hi {
         llvm.strByteAt(src, i, b)
@@ -434,7 +441,7 @@ public string substring(const string src, const int start, const int end) {
     }
     int len = e - s
     pointer buf = 0
-    runtime.mem_alloc((ulong)len, buf)
+    runtime.str_alloc((ulong)len, buf)
     byte b = 0
     int i = 0
     while i < len {
@@ -455,9 +462,6 @@ public string repeat(const string src, const int count) {
     int size = 0
     llvm.strSize(src, size)
     if count <= 0 || size == 0 {
-        pointer empty = 0
-        runtime.mem_alloc(1, empty)
-        llvm.strMake(empty, 0, res)
         return res
     }
     // A string's size is an int: a product past that is not representable, and
@@ -469,7 +473,7 @@ public string repeat(const string src, const int count) {
     }
     int newSize = (int)total
     pointer buf = 0
-    runtime.mem_alloc((ulong)newSize, buf)
+    runtime.str_alloc((ulong)newSize, buf)
     byte b = 0
     int ci = 0
     while ci < count {
@@ -529,7 +533,7 @@ public string replace(const string src, const string from, const string to) {
     }
     int newSize = ss + occ * (ts - fs)
     pointer buf = 0
-    runtime.mem_alloc((ulong)newSize, buf)
+    runtime.str_alloc((ulong)newSize, buf)
     int ri = 0
     int wi = 0
     byte b = 0
@@ -587,7 +591,7 @@ public string convert(const int src) {
     // One buffer, filled back to front and handed to the string as it is: the old
     // scratch-then-copy version leaked the scratch on every call.
     pointer buf = 0
-    runtime.mem_alloc(12, buf)                    // "-2147483648" is 11 bytes
+    runtime.str_alloc(12, buf)                    // "-2147483648" is 11 bytes
     int len = 0
     if n == 0 {
         llvm.strPoke(buf, 0, 48)
@@ -631,7 +635,7 @@ public string convertL(const long src) {
         n = 0 - n
     }
     pointer buf = 0
-    runtime.mem_alloc(21, buf)                    // "-9223372036854775808" is 20 bytes
+    runtime.str_alloc(21, buf)                    // "-9223372036854775808" is 20 bytes
     int len = 0
     if n == 0 {
         llvm.strPoke(buf, 0, 48)
@@ -826,7 +830,7 @@ public string fromCharCode(const int cp) {
         n = 3
     }
     pointer buf = 0
-    runtime.mem_alloc((ulong)n, buf)
+    runtime.str_alloc((ulong)n, buf)
     if n == 1 {
         llvm.strPoke(buf, 0, (byte)v)
     } elsif n == 2 {
@@ -842,7 +846,9 @@ public string fromCharCode(const int cp) {
         llvm.strPoke(buf, 2, (byte)(128 | ((v >> 6) & 63)))
         llvm.strPoke(buf, 3, (byte)(128 | (v & 63)))
     }
-    return fly.str.fromBytes(buf, n)
+    string res = ""
+    llvm.strMake(buf, n, res)
+    return res
 }
 
 // isUtf8 — is every byte of `s` part of a valid UTF-8 sequence?

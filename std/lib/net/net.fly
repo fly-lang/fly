@@ -230,13 +230,14 @@ public void addrFree(const pointer h) {
 public string reverseDns(const int addr) {
     string res = ""
     pointer buf = 0
-    runtime.mem_alloc(256, buf)
+    runtime.str_alloc(256, buf)
     int n = 0
     runtime.net_reverse_dns(addr, buf, 256, n)
     if n <= 0 {
-        runtime.mem_free(buf, 256)
+        runtime.str_free(buf)
         return res
     }
+    runtime.str_realloc(buf, (ulong)n, buf)
     llvm.strMake(buf, n, res)
     return res
 }
@@ -627,15 +628,18 @@ public string recvStr(const long s, const int max) {
         return res
     }
     pointer buf = 0
-    runtime.mem_alloc((ulong)max, buf)
+    runtime.str_alloc((ulong)max, buf)
     long got = 0
     runtime.net_recv(s, buf, max, got)
     if got <= 0 {
-        runtime.mem_free(buf, 0)
+        runtime.str_free(buf)
         return res
     }
     int n = 0
     llvm.longToInt(got, n)
+    if n < max {
+        runtime.str_realloc(buf, (ulong)n, buf)
+    }
     llvm.strMake(buf, n, res)
     return res
 }
@@ -643,7 +647,7 @@ public string recvStr(const long s, const int max) {
 // recvUpTo — read until EOF or `limit` bytes, whichever comes first. Empty when
 // the peer sent nothing or on error.
 //
-// The buffer is allocated once and doubled with mem_realloc; concatenating in
+// The buffer is allocated once and doubled with str_realloc; concatenating in
 // the receive loop would be quadratic and would allocate per chunk.
 public string recvUpTo(const long s, const int limit) {
     string res = ""
@@ -655,7 +659,7 @@ public string recvUpTo(const long s, const int limit) {
         cap = limit
     }
     pointer buf = 0
-    runtime.mem_alloc((ulong)cap, buf)
+    runtime.str_alloc((ulong)cap, buf)
     int len = 0
     bool go = true
     while go {
@@ -668,7 +672,7 @@ public string recvUpTo(const long s, const int limit) {
                     want = limit
                 }
                 pointer bigger = 0
-                runtime.mem_realloc(buf, (ulong)want, bigger)
+                runtime.str_realloc(buf, (ulong)want, bigger)
                 buf = bigger
                 cap = want
             }
@@ -686,8 +690,11 @@ public string recvUpTo(const long s, const int limit) {
         }
     }
     if len == 0 {
-        runtime.mem_free(buf, 0)
+        runtime.str_free(buf)
         return res
+    }
+    if len < cap {
+        runtime.str_realloc(buf, (ulong)len, buf)
     }
     llvm.strMake(buf, len, res)
     return res
@@ -810,15 +817,18 @@ public string recvStrFrom(const long s, const int max, const pointer from) {
         return res
     }
     pointer buf = 0
-    runtime.mem_alloc((ulong)max, buf)
+    runtime.str_alloc((ulong)max, buf)
     long got = 0
     runtime.net_recv_from(s, buf, max, from, got)
     if got <= 0 {
-        runtime.mem_free(buf, 0)
+        runtime.str_free(buf)
         return res
     }
     int n = 0
     llvm.longToInt(got, n)
+    if n < max {
+        runtime.str_realloc(buf, (ulong)n, buf)
+    }
     llvm.strMake(buf, n, res)
     return res
 }

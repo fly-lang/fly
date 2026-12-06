@@ -850,8 +850,8 @@ public class Builder {
         return count
     }
 
-    // dirNames — the entry names of `dir`. The bytes are copied before fromBytes,
-    // which takes ownership of what it is given (the DirEntries array keeps its own).
+    // dirNames — the entry names of `dir`: str.fromBytes copies each name, and the
+    // listing is released after them.
     public List<string> dirNames(const string dir) {
         List<string> names = new List<string>()
         fly.os.fs.DirEntries de = fs.dirRead(dir)
@@ -868,12 +868,11 @@ public class Builder {
             pointer namePtr = mem.readPtr(items, off)
             int nameLen = mem.readInt(items, off + 8)
             if nameLen > 0 {
-                pointer cp = mem.alloc(nameLen)
-                mem.copy(cp, namePtr, nameLen)
-                names.add(str.fromBytes(cp, nameLen))
+                names.add(str.fromBytes(namePtr, nameLen))
             }
             i = i + 1
         }
+        fs.dirEntriesFree(de)
         return names
     }
 

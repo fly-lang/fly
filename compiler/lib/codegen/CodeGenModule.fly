@@ -313,6 +313,64 @@ public class CodeGenModule {
         return data
     }
 
+    // emitStrRealloc — grow (or shrink) the string buffer whose bytes are at
+    // `dataPtr` to `sizeV` (i64) bytes, keeping the count and the bytes: the
+    // runtime's str_realloc as this compiler lowers it (fly-lang/fly#368).
+    // Returns the address of the bytes, never null (out of memory stops).
+    public pointer emitStrRealloc(const pointer dataPtr, const pointer sizeV) {
+        LLVM llvm = this.cg.getLLVM()
+        pointer i64t
+        llvm.int64TypeInContext(this.ctx, i64t)
+        pointer i8t
+        llvm.int8TypeInContext(this.ctx, i8t)
+        pointer pty = this.types.ptrType()
+        pointer hdr = this.strCountAddr(dataPtr)
+        pointer eight
+        llvm.constInt(i64t, 8, false, eight)
+        pointer total
+        llvm.buildAdd(this.builder, sizeV, eight, "srea.total", total)
+        pointer rfn
+        llvm.getNamedFunction(this.module, "realloc", rfn)
+        List<pointer> rp = new List<pointer>()
+        rp.add(pty)
+        rp.add(i64t)
+        pointer rty
+        this.cg.functionTypeN(pty, rp, false, rty)
+        if rfn == 0 {
+            llvm.addFunction(this.module, "realloc", rty, rfn)
+        }
+        List<pointer> rargs = new List<pointer>()
+        rargs.add(hdr)
+        rargs.add(total)
+        pointer r
+        this.cg.buildCallN(this.builder, rty, rfn, rargs, "srea", r)
+        delete rargs
+        delete rp
+        pointer nullP
+        llvm.constNull(pty, nullP)
+        pointer isNull
+        llvm.buildICmp(this.builder, 32, r, nullP, "srea.null", isNull)     // 32 = LLVMIntEQ
+        this.emitOomIf(isNull)
+        List<pointer> gi = new List<pointer>()
+        gi.add(eight)
+        pointer data
+        this.cg.buildGEP2N(this.builder, i8t, r, gi, "srea.data", data)
+        delete gi
+        return data
+    }
+
+    // emitStrFree — give back a string buffer that never became a string: the
+    // runtime's str_free as this compiler lowers it. Nothing for null.
+    public void emitStrFree(const pointer dataPtr) {
+        LLVM llvm = this.cg.getLLVM()
+        pointer doneBB = this.strLiveBlock(dataPtr, "sfree")
+        pointer hdr = this.strCountAddr(dataPtr)
+        this.freeHandle(hdr)
+        pointer br
+        llvm.buildBr(this.builder, doneBB, br)
+        llvm.positionBuilderAtEnd(this.builder, doneBB)
+    }
+
     // strCountAddr — the address of the count of the string whose bytes are at
     // `dataPtr`: 8 bytes before them.
     public pointer strCountAddr(const pointer dataPtr) {

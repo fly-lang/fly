@@ -5,7 +5,6 @@ import fly.str
 import fly.mem
 import fly.os.env
 import fly.assert
-import fly.llvm
 
 // skipSockets() and blob(n) are NetSuite's: one namespace has one definition
 // of each (fly-lang/fly#239).
@@ -179,8 +178,8 @@ suite UdpSuite {
                 pointer rbuf = mem.alloc(512)
                 pointer from = net.fromNew()
                 assert.assertEqL(net.recvFrom(srv, rbuf, 512, from), 512, 215)
-                string got = ""
-                llvm.strMake(rbuf, 512, got)
+                string got = str.fromBytes(rbuf, 512)
+                mem.free(rbuf, 512)
                 assert.assertStr(got, payload, 216)
                 net.fromFree(from)
                 mem.free(buf, 512)

@@ -57,9 +57,10 @@ public string randomBytes(const int n) {
     if n <= 0 {
         return res
     }
-    pointer p = mem.alloc(n)
+    pointer p = 0
+    runtime.str_alloc((ulong)n, p)
     fillRandom(p, n)
-    res = str.fromBytes(p, n)
+    llvm.strMake(p, n, res)
     return res
 }
 

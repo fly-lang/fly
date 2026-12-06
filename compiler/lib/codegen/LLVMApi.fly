@@ -880,23 +880,12 @@ public class LLVM {
                 len = len + 1
                 c = mem.readByte(mp, len)
             }
-            // COPY the message into a buffer the string OWNS: strMake is
-            // zero-copy, so wrapping `mp` directly makes the local alias LLVM's
-            // buffer — disposeMessage + the scope-exit string free then free the
-            // same block twice (the CodeGen suites aborted exactly there once
-            // the self-host started freeing local strings at scope exit). The
-            // copy also keeps dispose on LLVM's own allocator (Windows CRTs
-            // differ between LLVM-C.dll and the program).
+            // COPY the message into a string (str.fromBytes copies), then give
+            // LLVM's buffer back to LLVM's own allocator (Windows CRTs differ
+            // between LLVM-C.dll and the program).
             if len > 0 {
-                pointer copy = mem.alloc(len)
-                int i = 0
-                byte b = 0
-                while i < len {
-                    b = mem.readByte(mp, i)
-                    mem.writeByte(copy, i, b)
-                    i = i + 1
-                }
-                string result = str.fromBytes(copy, len)
+                string result = str.fromBytes(mp, len)
+                this.disposeMessage(mp)
                 delete lib
                 return result
             }
@@ -2453,18 +2442,10 @@ public class LLVM {
             delete lib
             return "unknown error"
         }
-        pointer copy = mem.alloc(len)
-        int i = 0
-        byte bt = 0
-        while i < len {
-            bt = mem.readByte(mp, i)
-            mem.writeByte(copy, i, bt)
-            i = i + 1
-        }
+        string result = str.fromBytes(mp, len)
         Ptr1Args dm = new Ptr1Args()
         dm.a = mp
         lib.call("LLVMDisposeErrorMessage", dm)
-        string result = str.fromBytes(copy, len)
         delete lib
         return result
     }

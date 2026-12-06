@@ -3,7 +3,6 @@ namespace fly.registry
 import fly.str
 import fly.mem
 import fly.llvm
-import fly.runtime
 import fly.net
 import fly.net.http
 import fly.os.io
@@ -34,9 +33,8 @@ import fly.registry.RegResponse
 // --token, or FLY_REGISTRY_TOKEN, guards POST only; GET is always public.
 // ─────────────────────────────────────────────────────────────────────────────
 
-// argAt — argv[i] as an OWNED string. fromBytes would only ALIAS the argv slot
-// (owned by the StringArray) and free it at scope exit, so a later read of the
-// same index returns garbage — the Driver.argAt lesson, verbatim.
+// argAt — argv[i] as a string of its own (str.fromBytes copies the slot, which
+// the StringArray keeps).
 string argAt(const fly.os.env.StringArray args, const int i) {
     pointer base = args.items
     pointer ptr = mem.readPtr(base, i * 16)
@@ -44,11 +42,7 @@ string argAt(const fly.os.env.StringArray args, const int i) {
     if len <= 0 {
         return ""
     }
-    pointer buf = 0
-    runtime.mem_alloc((ulong)len, buf)
-    mem.copy(buf, ptr, len)
-    string s = str.fromBytes(buf, len)
-    return s
+    return str.fromBytes(ptr, len)
 }
 
 // argValue — the value of `--name` (either "--name V" or "--name=V"), "" absent.

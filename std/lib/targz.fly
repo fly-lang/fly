@@ -1,6 +1,8 @@
 namespace fly.targz
 
+import fly.llvm
 import fly.mem
+import fly.runtime
 import fly.str
 import fly.hash
 import fly.os.fs
@@ -176,7 +178,8 @@ private void putByte(const pointer st, const int b) {
         if newCap < 1024 {
             newCap = 1024
         }
-        pointer grown = mem.realloc(mem.readPtr(st, 24), newCap)
+        pointer grown = 0
+        runtime.str_realloc(mem.readPtr(st, 24), (ulong)newCap, grown)
         mem.writePtr(st, 24, grown)
         mem.writeInt(st, 36, newCap)
     }
@@ -632,7 +635,9 @@ private string inflateRange(const string data, const int start, const int end, c
     if cap < 1024 {
         cap = 1024
     }
-    mem.writePtr(st, 24, mem.alloc(cap))
+    pointer out = 0
+    runtime.str_alloc((ulong)cap, out)
+    mem.writePtr(st, 24, out)
     mem.writeInt(st, 36, cap)
 
     bool last = false
@@ -676,12 +681,16 @@ private string inflateRange(const string data, const int start, const int end, c
     mem.free(whole, n + 1)
     mem.free(st, 48)
     errOut = e
-    if e != 0 {
-        mem.free(ob, outCap)
+    if e != 0 || outLen == 0 {
+        runtime.str_free(ob)
         return res
     }
-    // fromBytes TAKES OWNERSHIP of ob — it must not be freed here.
-    res = str.fromBytes(ob, outLen)
+    // ob is a string buffer (runtime.str_alloc): strMake takes it as it is, cut
+    // to the output's length.
+    if outLen < outCap {
+        runtime.str_realloc(ob, (ulong)outLen, ob)
+    }
+    llvm.strMake(ob, outLen, res)
     return res
 }
 
@@ -1148,9 +1157,7 @@ public string tarName(const pointer h) {
         return s
     }
     pointer src = mem.readPtr(h, 16)
-    pointer cp = mem.alloc(n)
-    mem.copy(cp, src, n)
-    s = str.fromBytes(cp, n)                     // fromBytes takes ownership
+    s = str.fromBytes(src, n)
     return s
 }
 
@@ -1198,9 +1205,7 @@ public string tarData(const pointer h) {
     }
     int n = (int)sz
     pointer data = mem.readPtr(h, 0)
-    pointer cp = mem.alloc(n)
-    mem.copy(cp, data + off, n)
-    s = str.fromBytes(cp, n)                     // fromBytes takes ownership
+    s = str.fromBytes(data + off, n)
     return s
 }
 

@@ -155,6 +155,7 @@ public class Fingerprint {
             }
             i = i + 1
         }
+        fs.dirEntriesFree(de)
     }
 
     // sortPaths — insertion sort, bytewise (fpStrCompare).

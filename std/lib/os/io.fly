@@ -483,7 +483,7 @@ public string readLine(const Reader r) {
     string res = ""
     int cap = 256
     pointer buf = 0
-    runtime.mem_alloc((ulong)cap, buf)
+    runtime.str_alloc((ulong)cap, buf)
     // One 1-byte landing slot for the whole line: it used to be allocated per
     // byte read and never freed.
     pointer one = 0
@@ -508,7 +508,7 @@ public string readLine(const Reader r) {
                 if pos >= cap {
                     int newcap = cap * 2
                     pointer newbuf = 0
-                    runtime.mem_realloc(buf, (ulong)newcap, newbuf)
+                    runtime.str_realloc(buf, (ulong)newcap, newbuf)
                     buf = newbuf
                     cap = newcap
                 }
@@ -518,6 +518,13 @@ public string readLine(const Reader r) {
         }
     }
     runtime.mem_free(one, 1)
+    if pos == 0 {
+        runtime.str_free(buf)
+        return res
+    }
+    if pos < cap {
+        runtime.str_realloc(buf, (ulong)pos, buf)
+    }
     llvm.strMake(buf, pos, res)
     return res
 }
@@ -676,7 +683,7 @@ public string bufReadLine(const BufReader r) {
     string res = ""
     pointer cap = 128
     pointer acc = 0
-    runtime.mem_alloc(cap, acc)
+    runtime.str_alloc(cap, acc)
     pointer len = 0
     bool done = false
     while done == false {
@@ -693,7 +700,7 @@ public string bufReadLine(const BufReader r) {
             } else {
                 if len == cap {
                     pointer bigger = 0
-                    runtime.mem_realloc(acc, cap * 2, bigger)
+                    runtime.str_realloc(acc, cap * 2, bigger)
                     acc = bigger
                     cap = cap * 2
                 }
@@ -709,6 +716,13 @@ public string bufReadLine(const BufReader r) {
         if last == 13 {
             len = len - 1
         }
+    }
+    if len == 0 {
+        runtime.str_free(acc)
+        return res
+    }
+    if len < cap {
+        runtime.str_realloc(acc, len, acc)
     }
     int n = (int)len
     llvm.strMake(acc, n, res)

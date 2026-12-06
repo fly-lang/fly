@@ -13,6 +13,7 @@ string highBytes(const int n) {
         i = i + 1
     }
     res = str.fromBytes(p, n)
+    mem.free(p, 0)
     return res
 }
 

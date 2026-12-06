@@ -1,9 +1,12 @@
 namespace fly.test.lang
 
 import fly.assert
+import fly.json
 import fly.llvm
 import fly.mem
 import fly.str
+import fly.os.env
+import fly.os.path
 import fly.data.List
 import fly.data.Map
 
@@ -246,6 +249,33 @@ suite SharedStringsSuite {
             string n = str.convert(-42)
             assert.assertEqL(countOf(n), 1, 704)
             assert.assertStr(n, "-42", 705)
+        }
+        case "every kind of std builder gives one counted buffer": {
+            // the buffer the std writes is the string's own (fly-lang/fly#368):
+            // grown (json), cut to its length (a fixed buffer, env), joined (path)
+            int perr = 0
+            pointer v = json.parse("{\"k\": [1, 2]}", perr)
+            string j = json.write(v)
+            json.freeValue(v)
+            assert.assertEqL(countOf(j), 1, 706)
+            string c = env.cwdGet()
+            assert.assertEqL(countOf(c), 1, 707)
+            assert.assertTrue(str.len(c) > 0, 708)
+            string p = path.join("/dir", "file.txt")
+            assert.assertEqL(countOf(p), 1, 709)
+            assert.assertStr(p, "/dir/file.txt", 710)
+        }
+        case "fromBytes copies: the caller keeps its memory": {
+            pointer b = mem.alloc(3)
+            mem.writeByte(b, 0, 102)
+            mem.writeByte(b, 1, 108)
+            mem.writeByte(b, 2, 121)
+            string s = str.fromBytes(b, 3)
+            mem.writeByte(b, 0, 88)
+            mem.free(b, 3)
+            assert.assertStr(s, "fly", 711)
+            assert.assertEqL(countOf(s), 1, 712)
+            assert.assertEmpty(str.fromBytes(0, 0), 713)
         }
     }
 }

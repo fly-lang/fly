@@ -2,6 +2,7 @@ namespace fly.json
 
 import fly.llvm
 import fly.mem
+import fly.runtime
 import fly.str
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -53,8 +54,8 @@ import fly.str
 // ── StrBuf: a growable byte buffer, so nothing concatenates in a loop ─────────
 //
 // Layout (16 bytes): [0..7] pointer data, [8..11] int len, [12..15] int cap.
-// sbTake() hands `data` to strMake, which TAKES OWNERSHIP of the buffer, so the
-// header is freed but the data is not.
+// `data` is a string buffer (runtime.str_alloc): sbTake() hands it to strMake,
+// which TAKES it without copying, so the header is freed but the data is not.
 
 private pointer sbNew(const int cap) {
     int want = cap
@@ -62,7 +63,8 @@ private pointer sbNew(const int cap) {
         want = 16
     }
     pointer sb = mem.alloc(16)
-    pointer data = mem.alloc(want)
+    pointer data = 0
+    runtime.str_alloc((ulong)want, data)
     mem.writePtr(sb, 0, data)
     mem.writeInt(sb, 8, 0)
     mem.writeInt(sb, 12, want)
@@ -81,7 +83,8 @@ private void sbRoom(const pointer sb, const int need) {
         want = want * 2
     }
     pointer data = mem.readPtr(sb, 0)
-    pointer bigger = mem.realloc(data, want)
+    pointer bigger = 0
+    runtime.str_realloc(data, (ulong)want, bigger)
     mem.writePtr(sb, 0, bigger)
     mem.writeInt(sb, 12, want)
 }
@@ -122,10 +125,9 @@ private string sbTake(const pointer sb) {
     string res = ""
     pointer data = mem.readPtr(sb, 0)
     int len = mem.readInt(sb, 8)
-    int cap = mem.readInt(sb, 12)
     mem.free(sb, 16)
     if len == 0 {
-        mem.free(data, cap)
+        runtime.str_free(data)
         return res
     }
     llvm.strMake(data, len, res)
@@ -164,9 +166,8 @@ private void nodeSetStr(const pointer v, const string s) {
     mem.writeInt(v, 16, n)
 }
 
-// nodeGetStr — a FRESH string over a COPY of the node's bytes. strMake takes
-// ownership of the buffer it is handed, so returning the node's own buffer would
-// hand the same allocation to both the string and freeValue (a double free).
+// nodeGetStr — a FRESH string over a COPY of the node's bytes (str.fromBytes
+// copies: the node keeps its buffer).
 private string nodeGetStr(const pointer v) {
     string res = ""
     pointer buf = mem.readPtr(v, 8)
@@ -174,9 +175,7 @@ private string nodeGetStr(const pointer v) {
     if buf == 0 || n <= 0 {
         return res
     }
-    pointer copy = mem.alloc(n)
-    mem.copy(copy, buf, n)
-    llvm.strMake(copy, n, res)
+    res = str.fromBytes(buf, n)
     return res
 }
 

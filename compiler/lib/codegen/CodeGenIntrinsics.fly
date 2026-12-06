@@ -75,23 +75,16 @@ public class CodeGenIntrinsics {
         if str.equals(bn, "strMake") {
             // build a %string {ptr, i32} from (pointer, size) and store it whole
             // (the size arg is already int/i32 — the width of the %string size field).
-            // strMake takes the buffer, a plain block from the allocator: its bytes
-            // go into a string buffer with a count in front (fly-lang/fly#319) and
-            // the block is freed.
+            // strMake takes the buffer as it is: a buffer of the runtime's
+            // str_alloc, its count (1) already in front of the bytes
+            // (fly-lang/fly#368). A plain block from mem_alloc has no count: never
+            // hand one to strMake.
             CodeGenModule cgm2 = cge.getCgm()
             pointer pval = cge.gen(args.get(0))
             pointer ptrTy = cge.ptrType()
-            pointer srcRp
-            llvm.buildIntToPtr(b, pval, ptrTy, "i2p", srcRp)
+            pointer rp
+            llvm.buildIntToPtr(b, pval, ptrTy, "i2p", rp)
             pointer szv = cge.gen(args.get(1))
-            pointer i64m
-            llvm.int64TypeInContext(cgm2.getCtx(), i64m)
-            pointer szW
-            llvm.buildZExt(b, szv, i64m, "smk.szw", szW)
-            pointer rp = cgm2.emitStrAlloc(szW)
-            pointer mcp
-            llvm.buildMemCpy(b, rp, srcRp, szW, mcp)
-            cgm2.freeHandle(srcRp)
             pointer strTy = cgm2.getStringTy()
             pointer slot
             llvm.buildAlloca(b, strTy, "smk", slot)
@@ -496,6 +489,9 @@ public class CodeGenIntrinsics {
         if CodeGenIntrinsics.genAtomicBuiltin(cge, node) {
             return
         }
+        if CodeGenIntrinsics.genStrBuffer(cge, node) {
+            return
+        }
         LLVM llvm = cge.getLLVM()
         pointer b = cge.getBuilder()
         CodeGenModule cgm = cge.getCgm()
@@ -560,6 +556,62 @@ public class CodeGenIntrinsics {
         }
         delete cargs
         delete cptys
+    }
+
+    // genStrBuffer — the runtime's string buffers (fly-lang/fly#368): a call to
+    // str_alloc, str_realloc or str_free is lowered here, in the caller, to a
+    // buffer with this compiler's 8-byte count in front of the bytes. Their
+    // bodies in the runtime are plain blocks, the strings of the seed, which
+    // compiles them and the std at stage 1; the stage-1 std is then rebuilt by
+    // this compiler against that runtime, so the CALLER's compiler must decide
+    // the layout, never the runtime's. Returns false for any other function.
+    //   str_alloc(size, out)          emitStrAlloc: count 1, out = the bytes
+    //   str_realloc(p, size, out)     realloc of the block, out = the bytes
+    //   str_free(p)                   free of the block; nothing for null
+    public static bool genStrBuffer(const CodeGenExpr cge, const SemaCall node) {
+        SemaFunctionBase fn = node.getFunction()
+        string fname = fn.getName()
+        bool isAlloc = str.equals(fname, "str_alloc")
+        bool isRealloc = str.equals(fname, "str_realloc")
+        bool isFree = str.equals(fname, "str_free")
+        if isAlloc == false && isRealloc == false && isFree == false {
+            return false
+        }
+        LLVM llvm = cge.getLLVM()
+        pointer b = cge.getBuilder()
+        CodeGenModule cgm = cge.getCgm()
+        List<SemaExpr> args = node.getArgs()
+        List<SemaParam> params = fn.getParams()
+        pointer i64t
+        llvm.int64TypeInContext(cgm.getCtx(), i64t)
+        pointer ptrTy = cge.ptrType()
+        if isAlloc {
+            SemaExpr se = args.get(0)
+            SemaParam sp = params.get(0)
+            pointer sv = cge.coerce(cge.gen(se), se.getType(), sp.getType())
+            pointer data = cgm.emitStrAlloc(sv)
+            pointer di
+            llvm.buildPtrToInt(b, data, i64t, "salloc.i", di)
+            CodeGenIntrinsics.storeIntOut(cge, di, 64, args.get(1))
+            return true
+        }
+        // str_realloc / str_free: the bytes' address, a Fly `pointer` (an integer)
+        SemaExpr pe = args.get(0)
+        pointer pv = cge.gen(pe)
+        pointer dp
+        llvm.buildIntToPtr(b, pv, ptrTy, "sbuf.p", dp)
+        if isFree {
+            cgm.emitStrFree(dp)
+            return true
+        }
+        SemaExpr se2 = args.get(1)
+        SemaParam sp2 = params.get(1)
+        pointer sv2 = cge.coerce(cge.gen(se2), se2.getType(), sp2.getType())
+        pointer nd = cgm.emitStrRealloc(dp, sv2)
+        pointer ni
+        llvm.buildPtrToInt(b, nd, i64t, "srea.i", ni)
+        CodeGenIntrinsics.storeIntOut(cge, ni, 64, args.get(2))
+        return true
     }
 
     // genAtomicBuiltin — the runtime's four 4-byte atomics, declared in

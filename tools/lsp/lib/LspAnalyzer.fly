@@ -766,8 +766,6 @@ public class LspAnalyzer {
         }
         // DirEntry stride is 56 bytes: name.ptr at +0, name.size at +8 (the walk
         // of Frontend.scanSrcDir).
-        // Every entry is visited, past the one found: str.fromBytes takes the
-        // buffer of each name, and the entry array is freed after them.
         int n = (int)de.len
         bool found = false
         int i = 0
@@ -781,7 +779,7 @@ public class LspAnalyzer {
             }
             i = i + 1
         }
-        mem.free(items, 0)
+        fs.dirEntriesFree(de)
         return found
     }
 

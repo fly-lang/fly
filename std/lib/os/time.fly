@@ -327,7 +327,7 @@ public string format(const Time t, const string pattern) {
     llvm.strSize(pattern, plen)
     // sized from the pattern: the fixed 128 bytes overflowed on a long one
     pointer buf = 0
-    runtime.mem_alloc((ulong)(plen * 8 + 32), buf)
+    runtime.str_alloc((ulong)(plen * 8 + 32), buf)
     int bpos = 0
     int bpos2 = 0
     int pi = 0
@@ -454,7 +454,7 @@ public string formatSec(const long sec, const string pattern) {
     llvm.strSize(pattern, plen)
     // sized from the pattern: the fixed 128 bytes overflowed on a long one
     pointer buf = 0
-    runtime.mem_alloc((ulong)(plen * 8 + 32), buf)
+    runtime.str_alloc((ulong)(plen * 8 + 32), buf)
     int bpos = 0
     int bpos2 = 0
     int pi = 0
@@ -831,7 +831,7 @@ public string durationFormat(const Duration d) {
     }
     if ns == 0 {
         pointer b0 = 0
-        runtime.mem_alloc(4, b0)
+        runtime.str_alloc(4, b0)
         llvm.strPoke(b0, 0, 48)
         llvm.strPoke(b0, 1, 115)
         llvm.strMake(b0, 2, res)
@@ -856,7 +856,7 @@ public string durationFormat(const Duration d) {
     long nanos = rem - us * ns_per_us
 
     pointer buf = 0
-    runtime.mem_alloc(64, buf)
+    runtime.str_alloc(64, buf)
     int pos = 0
 
     bool has_large = false
@@ -954,7 +954,7 @@ public string durationFormatNsec(const long nsec) {
     }
     if ns == 0 {
         pointer b0 = 0
-        runtime.mem_alloc(4, b0)
+        runtime.str_alloc(4, b0)
         llvm.strPoke(b0, 0, 48)
         llvm.strPoke(b0, 1, 115)
         llvm.strMake(b0, 2, res)
@@ -979,7 +979,7 @@ public string durationFormatNsec(const long nsec) {
     long nanos = rem - us * ns_per_us
 
     pointer buf = 0
-    runtime.mem_alloc(64, buf)
+    runtime.str_alloc(64, buf)
     int pos = 0
 
     bool has_large = false

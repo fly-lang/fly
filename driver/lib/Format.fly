@@ -148,6 +148,7 @@ public void collectFlyFiles(const string p, const List<string> out) {
         }
         i = i + 1
     }
+    fs.dirEntriesFree(de)
 }
 
 // wrapParamList — the breaks for the parameters starts[from..to) (see wrapPass).

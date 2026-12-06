@@ -468,6 +468,7 @@ suite RuntimeWindowsSuite {
             mem.copy(name, mem.readPtr(de.items, 0), (ulong)nameLen)
             fs.dirEntriesFree(de)
             assert.assertStr(str.fromBytes(name, nameLen), "f\u{f6}.txt", 115)
+            mem.free(name, 0)
             string back = env.cwdGet()
             env.cwdSet(dir)
             assert.assertTrue(str.endsWith(env.cwdGet(), dir), 116)
