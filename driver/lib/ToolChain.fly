@@ -1080,9 +1080,11 @@ public class ToolChain {
     }
 
     // getMingwSysrootDir — locate the bundled mingw/UCRT sysroot: the --mingw-sysroot
-    // override, else <exe_dir>/mingw (release layout), else <exe_dir>/../../mingw (dev
-    // build: .fly/bootstrap/stage$STAGE/bin → .fly/bootstrap/mingw). "" if none found. The compiler is
-    // driven only by CLI flags — no env var here; the ci scripts pass the flag.
+    // override, else <exe_dir>/mingw (a release and a stage of the bootstrap: fly.exe
+    // in the top directory next to mingw/, fly-lang/fly#365), else <exe_dir>/../mingw
+    // (a stage built without its copy: .fly/bootstrap/stage$STAGE → .fly/bootstrap/mingw).
+    // "" if none found. The compiler is driven only by CLI flags — no env var here;
+    // the ci scripts pass the flag.
     public string getMingwSysrootDir() {
         string ovr = this.codeGenOpts.getMingwSysrootDir()
         if str.isEmpty(ovr) == false {
@@ -1097,8 +1099,7 @@ public class ToolChain {
             if fs.exists(s1) {
                 return s1
             }
-            string build = path.dirname(path.dirname(dir))
-            string s2 = path.join(build, "mingw")
+            string s2 = path.join(path.dirname(dir), "mingw")
             if fs.exists(s2) {
                 return s2
             }

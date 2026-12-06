@@ -46,11 +46,6 @@ STAGE1_TESTS="${FLY_STAGE1_TESTS:-1}"
 OUT=.fly/bootstrap/stage1
 BIN="$OUT/bin"
 PROFILE=stage1; [ "${FLY_DEBUG_SYMBOLS:-0}" = "1" ] && PROFILE=stage1-debug
-if is_macos; then
-    OSKEY=macos
-else
-    OSKEY=linux
-fi
 
 [ -x .fly/bootstrap/stage0/bin/fly ] || { echo "error: stage0 compiler missing — run ci/linux/stage0.sh first." >&2; exit 1; }
 [ -f .fly/bootstrap/stage0/lib/llvm.fly.h ] || { echo "error: .fly/bootstrap/stage0/lib/llvm.fly.h missing — run stage0.sh first." >&2; exit 1; }
@@ -89,22 +84,22 @@ fly_build "$FLY0" "tls-openssl-$OSKEY"
 fly_build "$FLY0" std
 in_package compiler "$FLY0" compiler
 in_package compiler "$FLY0" "compiler-$OSKEY"
-in_package driver "$FLY0" fly
+in_package driver "$FLY0" "fly-$OSKEY"
 [ -x "$BIN/fly" ] || { echo "error: $BIN/fly was not linked." >&2; exit 1; }
 ls "$OUT"/lib/fly_compiler.* > /dev/null 2>&1 \
     || { echo "error: $OUT/lib/fly_compiler.* was not copied." >&2; exit 1; }
 # The `fly.meta.package` module the seed's Builder wrote for the compiler is in
-# $OUT/.state/gen/fly, where stage 2 keeps its own: test_compiler and test_tools
-# compile the compiler sources with the stage's copy.
-[ -f "$OUT/.state/gen/fly/package.fly" ] \
-    || { echo "error: $OUT/.state/gen/fly/package.fly was not written." >&2; exit 1; }
+# $OUT/.state/gen/fly-$OSKEY (the target's name), where stage 2 keeps its own:
+# test_compiler and test_tools compile the compiler sources with the stage's copy.
+[ -f "$OUT/.state/gen/fly-$OSKEY/package.fly" ] \
+    || { echo "error: $OUT/.state/gen/fly-$OSKEY/package.fly was not written." >&2; exit 1; }
 # SEED (v0.16.0): the seed knows no workspace (fly-lang/fly#297), so the driver
 # package, which writes no version, gets an empty one in that module. The suites
 # compile the compiler sources with it and check it against the root manifest:
 # write the root manifest's version in. The stage-1 fly itself reports an empty
 # version; nothing reads it.
 ROOT_VERSION=$(sed -n 's/^[[:space:]]*string[[:space:]]\{1,\}version[[:space:]]*=[[:space:]]*"\([0-9.]*\)".*/\1/p' Manifest.fly | head -1)
-PKG_FILE="$OUT/.state/gen/fly/package.fly"
+PKG_FILE="$OUT/.state/gen/fly-$OSKEY/package.fly"
 awk -v v="$ROOT_VERSION" '/public string version\(\)/ { inv = 1 }
     inv && /return ""/ { sub(/return ""/, "return \"" v "\""); inv = 0 } { print }' "$PKG_FILE" > "$PKG_FILE.tmp"
 mv -f "$PKG_FILE.tmp" "$PKG_FILE"

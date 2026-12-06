@@ -39,10 +39,25 @@ string exeName(const string stem) {
     return stem
 }
 
-// stageFly — the fly of a bootstrap stage, as an absolute path.
+// stageFly — the fly of a bootstrap stage, as an absolute path: in the stage's
+// top directory on Windows, in its bin/ elsewhere (fly-lang/fly#365). The seed
+// of stage 0 is always in bin/ (stage0.ps1 puts it there).
 string stageFly(const string stage) {
-    string bin = str.concat(str.concat(".fly/bootstrap/stage", stage), "/bin")
-    return path.absolute(path.join(bin, exeName("fly")))
+    string dir = str.concat(".fly/bootstrap/stage", stage)
+    if onWindows() == false || str.equals(stage, "0") {
+        dir = str.concat(dir, "/bin")
+    }
+    return path.absolute(path.join(dir, exeName("fly")))
+}
+
+// flyLib — the lib/ of the installation `fly` belongs to: next to it (a Windows
+// stage or release), else beside its bin/ (fly-lang/fly#365).
+string flyLib(const string fly) {
+    string next = path.join(path.dirname(fly), "lib")
+    if path.isDir(next) {
+        return next
+    }
+    return path.join(path.dirname(path.dirname(fly)), "lib")
 }
 
 // flyUnderTest — $FLY, or the fly of $STAGE (default 2).

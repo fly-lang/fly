@@ -11,6 +11,7 @@ import fly.data.List
 import fly.mem
 import fly.compiler.basic.segCount
 import fly.compiler.basic.segAt
+import fly.compiler.frontend.installDir
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Builder — invoke the fly compiler to build a manifest's targets, one after
@@ -364,7 +365,7 @@ public class Builder {
             i = i + 1
         }
         // FLYLANG_LIB — directory holding fly_std_lib.a / fly_runtime_lib.a (else the
-        // compiler auto-detects <exe>/../lib).
+        // compiler auto-detects <exe>/lib or <exe>/../lib).
         string libDir = env.get("FLYLANG_LIB")
         if str.isEmpty(libDir) == false {
             proc.argsAdd(h, "--runtime-lib-dir")
@@ -572,16 +573,28 @@ public class Builder {
     // expandOut — the placeholders of a flag, -L dir, copy, rpath or prefix map:
     // `@out` is the output directory, `@root` the package root (the directory
     // fly build runs in), `@fly` the installation of the fly that compiles (the
-    // directory above its bin/, whose lib/ it reads headers from).
+    // directory whose lib/ it reads headers from: its own on Windows, the one
+    // above its bin/ on Linux and macOS, fly-lang/fly#365).
     public string expandOut(const string s) {
         string r = str.replace(s, "@out", this.buildOut())
         if str.contains(r, "@root") {
             r = str.replace(r, "@root", env.cwdGet())
         }
         if str.contains(r, "@fly") {
-            r = str.replace(r, "@fly", path.dirname(path.dirname(path.absolute(this.getFlyBinary()))))
+            r = str.replace(r, "@fly", this.flyInstallDir())
         }
         return r
+    }
+
+    // flyInstallDir — the installation of the fly that compiles (installDir), or
+    // the directory above its own when it has no lib/ at all.
+    public string flyInstallDir() {
+        string exe = path.absolute(this.getFlyBinary())
+        string inst = installDir(exe)
+        if str.isEmpty(inst) {
+            inst = path.dirname(path.dirname(exe))
+        }
+        return inst
     }
 
     // projectPath — a manifest path made absolute (`@out` expanded first).

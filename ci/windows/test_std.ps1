@@ -42,7 +42,7 @@ New-Item -ItemType Directory -Force $OUT | Out-Null
 # results while the stage2 binary is still miscompiled. $env:FLY overrides all.
 $STAGE = if ($env:STAGE) { $env:STAGE } else { '2' }
 $STAGE_PREV = "stage$STAGE"
-$STAGE_FLY  = ".fly/bootstrap/$STAGE_PREV/bin/fly.exe"
+$STAGE_FLY  = ".fly/bootstrap/$STAGE_PREV/fly.exe"
 $FLY = if ($env:FLY) { $env:FLY } else { $STAGE_FLY }
 
 # Both stages link the SAME fork LLVM, so a difference between the runs is never
@@ -85,7 +85,8 @@ $FLY = (Resolve-Path $FLY).Path
 #     (___chkstk_ms, __atomic_*) and the seed links only its MSVC builtins;
 #   - ws2_32/winhttp import libs: runtime net_* landed after the seed's cut.
 $EXTRA_L = @()
-$flyLibDir = Join-Path (Split-Path -Parent $FLY) '..\lib'
+$flyLibDir = Join-Path (Split-Path -Parent $FLY) 'lib'   # <exe>\lib, else <exe>\..\lib (fly-lang/fly#365)
+if (-not (Test-Path $flyLibDir)) { $flyLibDir = Join-Path (Split-Path -Parent $FLY) '..\lib' }
 $extras = @(
     (Join-Path $flyLibDir 'fly_tls_stub.lib'),
     (Join-Path $flyLibDir 'fly_tls_stub.a'),

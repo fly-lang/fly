@@ -44,7 +44,7 @@ Set-Location (Resolve-Path (Join-Path $PSScriptRoot '..\..'))
 . "$PSScriptRoot\gnu_common.ps1"
 
 $STAGE = if ($env:STAGE) { $env:STAGE } else { '2' }
-$FLY = if ($env:FLY) { $env:FLY } else { ".fly/bootstrap/stage$STAGE/bin/fly.exe" }
+$FLY = if ($env:FLY) { $env:FLY } else { ".fly/bootstrap/stage$STAGE/fly.exe" }
 if (-not (Test-Path $FLY -PathType Leaf)) { Write-Host "error: compiler '$FLY' not found."; exit 1 }
 $FLY = (Resolve-Path $FLY).Path
 
@@ -63,8 +63,10 @@ if (Test-Path $llvmBin) {
 }
 
 # The standard library's headers, for a probe that imports it: the lib dir next
-# to the compiler under test (its LLVM and lldb libraries are not linked).
-$STDLIB = Join-Path (Split-Path (Split-Path $FLY -Parent) -Parent) 'lib'
+# to the compiler under test (its LLVM and lldb libraries are not linked): <exe>\lib
+# (a Windows stage, fly-lang/fly#365), else <exe>\..\lib.
+$STDLIB = Join-Path (Split-Path $FLY -Parent) 'lib'
+if (-not (Test-Path $STDLIB)) { $STDLIB = Join-Path (Split-Path (Split-Path $FLY -Parent) -Parent) 'lib' }
 
 $OUT = '.fly/bootstrap/test/abi'
 New-Item -ItemType Directory -Force $OUT | Out-Null

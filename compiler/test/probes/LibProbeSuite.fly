@@ -344,7 +344,7 @@ string libProbes() {
     string fly = flyUnderTest()
     // The standard library's headers, for a probe that imports it: the lib
     // directory next to the compiler under test.
-    string stdLib = path.join(path.dirname(path.dirname(fly)), "lib")
+    string stdLib = flyLib(fly)
     string root = probeRoot("lib")
     List<string> names = entryNames(root, true)
     string failed = ""

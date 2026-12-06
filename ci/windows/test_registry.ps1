@@ -23,7 +23,7 @@ $ErrorActionPreference = 'Stop'
 Set-Location (Resolve-Path (Join-Path $PSScriptRoot '..\..'))
 
 $STAGE = if ($env:STAGE) { $env:STAGE } else { '2' }
-$EXE = ".fly/bootstrap/stage$STAGE/bin/fly-registry.exe"
+$EXE = ".fly/bootstrap/stage$STAGE/fly-registry.exe"
 if (-not (Test-Path $EXE)) { Write-Host "error: '$EXE' not found - run ci/windows/stage2.ps1 first."; exit 1 }
 $EXE = (Resolve-Path $EXE).Path
 

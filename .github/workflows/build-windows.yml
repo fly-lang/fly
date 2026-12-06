@@ -79,7 +79,7 @@ jobs:
       #         and driver FROM IN-TREE SOURCES and links the first fly.exe, all
       #         into .fly\bootstrap\stage1 (build-only). The std ships from this stage
       #         (reference class ABI).
-      # stage2  ci/windows/stage2.ps1: .fly\bootstrap\stage1\bin\fly.exe recompiles the
+      # stage2  ci/windows/stage2.ps1: .fly\bootstrap\stage1\fly.exe recompiles the
       #         compiler + driver (one monolithic object) into the SHIPPED
       #         .fly\bootstrap\stage2. A stage-2 failure is FATAL, as on Linux: there is
       #         no fallback to the stage1 artifacts, so what gets uploaded is
@@ -198,7 +198,7 @@ jobs:
         run: .\ci\windows\stage3.ps1
 
       # Every build: what ships is REPRODUCIBLE. Stage 2 is rebuilt from scratch
-      # with the same stage-1 compiler and every file of .fly\bootstrap\stage2\{bin,lib} must
+      # with the same stage-1 compiler and every shipped file of .fly\bootstrap\stage2 must
       # come out byte-identical (stage 3 only compares the compiler object). Costs
       # one more build of runtime, std, compiler and tools. BLOCKING.
       - name: Reproducible build check
@@ -220,14 +220,17 @@ jobs:
           # leaves out unless told (fly-lang/fly#303)
           include-hidden-files: true
           name: ${{ steps.artifact.outputs.artifact_name }}
-          # Both dirs: the artifact root is their common ancestor (.fly/bootstrap/stage2),
-          # so it preserves the bin/ + lib/ layout the release archive needs.
-          # lib/compiler (the compiler library with its headers, the -L directory
-          # of fly and fly-lsp) is left out: a release ships the library alone,
-          # copied where the loader finds it (bin/ on Windows, lib/ elsewhere,
-          # fly-lang/fly#354), and not the compiler's headers.
+          # The artifact root is the common ancestor of the paths (.fly/bootstrap/stage2),
+          # so it keeps the layout the release archive needs: the programs and the
+          # DLLs they load in the top directory, next to lib/ and mingw/ - a Windows
+          # release has no bin/ (fly-lang/fly#365). lib/compiler (the compiler
+          # library with its headers, the -L directory of fly and fly-lsp) is left
+          # out: a release ships the library alone, copied where the loader finds
+          # it (next to fly.exe, fly-lang/fly#354), and not the compiler's headers.
           path: |
-            .fly/bootstrap/stage2/bin
+            .fly/bootstrap/stage2/*.exe
+            .fly/bootstrap/stage2/*.dll
+            .fly/bootstrap/stage2/mingw
             .fly/bootstrap/stage2/lib
             !.fly/bootstrap/stage2/lib/compiler
           if-no-files-found: error

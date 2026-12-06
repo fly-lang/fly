@@ -37,8 +37,17 @@ class Manifest : fly.meta.Manifest {
     }
 
     Target[] targets = {
-        { name = "fly-lsp", dir = "bin", srcDirs = { "lib" }, entry = "lib/FlyLsp.fly",
-          libDirs = { "@out/lib", "@out/lib/compiler" }, rpaths = { "$ORIGIN/../lib" },
+        // One per system, each naming its program `fly-lsp`: on Windows in the top
+        // directory next to fly.exe and the DLLs, on Linux and macOS in bin/
+        // (fly-lang/fly#365).
+        { name = "fly-lsp-windows", os = "windows", artifact = "fly-lsp", srcDirs = { "lib" },
+          entry = "lib/FlyLsp.fly", libDirs = { "@out/lib", "@out/lib/compiler" },
+          flags = { "--runtime-lib-dir", "@out/lib" } },
+        { name = "fly-lsp-linux", os = "linux", artifact = "fly-lsp", dir = "bin", srcDirs = { "lib" },
+          entry = "lib/FlyLsp.fly", libDirs = { "@out/lib", "@out/lib/compiler" }, rpaths = { "$ORIGIN/../lib" },
+          flags = { "--runtime-lib-dir", "@out/lib" } },
+        { name = "fly-lsp-macos", os = "macos", artifact = "fly-lsp", dir = "bin", srcDirs = { "lib" },
+          entry = "lib/FlyLsp.fly", libDirs = { "@out/lib", "@out/lib/compiler" }, rpaths = { "$ORIGIN/../lib" },
           flags = { "--runtime-lib-dir", "@out/lib" } }
     }
 }

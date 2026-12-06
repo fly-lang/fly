@@ -37,6 +37,30 @@ string builderTmp() {
     return tmp
 }
 
+// stageFlyDir — the directory of the most recent fly the bootstrap built under
+// `repo`: stage 2, else stage 1 (STAGE=1 runs before stage2.ps1), else the stage-0
+// seed. A Windows stage keeps fly.exe in its top directory (fly-lang/fly#365),
+// any other in bin/; the seed is always in stage0/bin.
+string stageFlyDir(const string repo) {
+    List<string> dirs = new List<string>()
+    dirs.add(str.concat(repo, "/.fly/bootstrap/stage2"))
+    dirs.add(str.concat(repo, "/.fly/bootstrap/stage2/bin"))
+    dirs.add(str.concat(repo, "/.fly/bootstrap/stage1"))
+    dirs.add(str.concat(repo, "/.fly/bootstrap/stage1/bin"))
+    string res = str.concat(repo, "/.fly/bootstrap/stage0/bin")
+    int n = (int)dirs.size()
+    int i = 0
+    while i < n {
+        string d = dirs.get(i)
+        if fs.exists(str.concat(d, "/fly")) || fs.exists(str.concat(d, "/fly.exe")) {
+            res = d
+            i = n
+        }
+        i = i + 1
+    }
+    delete dirs
+    return res
+}
 string qb(const string v) {
     return str.concat("\"", str.concat(v, "\""))
 }
@@ -120,22 +144,7 @@ suite BuilderSuite {
             // CI runs these suites at every stage: prefer stage2, then stage1 (STAGE=1
             // runs BEFORE stage2.ps1), then the stage0 seed (STAGE=0 runs BEFORE
             // stage1.ps1, when only the downloaded bootstrap exists).
-            string bin = str.concat(repo, "/.fly/bootstrap/stage2/bin")
-            bool have = fs.exists(str.concat(bin, "/fly"))
-            if have == false {
-                have = fs.exists(str.concat(bin, "/fly.exe"))
-            }
-            if have == false {
-                bin = str.concat(repo, "/.fly/bootstrap/stage1/bin")
-                have = fs.exists(str.concat(bin, "/fly"))
-                if have == false {
-                    have = fs.exists(str.concat(bin, "/fly.exe"))
-                }
-            }
-            if have == false {
-                bin = str.concat(repo, "/.fly/bootstrap/stage0/bin")
-            }
-            env.set("FLYLANG_BIN", bin)
+            env.set("FLYLANG_BIN", stageFlyDir(repo))
 
             // The scratch project lives OUTSIDE the repo (OS temp dir): a leftover
             // in the repo root would be picked up by the directory CLI's discovery
@@ -212,22 +221,7 @@ suite BuilderSuite {
     void incrementalTest() {
         case "fingerprint cache: skip when fresh, rebuild on edit, --force": {
             string repo = env.cwdGet()
-            string bin = str.concat(repo, "/.fly/bootstrap/stage2/bin")
-            bool have = fs.exists(str.concat(bin, "/fly"))
-            if have == false {
-                have = fs.exists(str.concat(bin, "/fly.exe"))
-            }
-            if have == false {
-                bin = str.concat(repo, "/.fly/bootstrap/stage1/bin")
-                have = fs.exists(str.concat(bin, "/fly"))
-                if have == false {
-                    have = fs.exists(str.concat(bin, "/fly.exe"))
-                }
-            }
-            if have == false {
-                bin = str.concat(repo, "/.fly/bootstrap/stage0/bin")
-            }
-            env.set("FLYLANG_BIN", bin)
+            env.set("FLYLANG_BIN", stageFlyDir(repo))
 
             string tmp = env.get("TMPDIR")
             if str.isEmpty(tmp) {
@@ -647,15 +641,7 @@ suite BuilderSuite {
         }
         case "two suites of one file name in two directories: both built, both up to date": {
             string repo = env.cwdGet()
-            string bin = str.concat(repo, "/.fly/bootstrap/stage2/bin")
-            bool have = fs.exists(str.concat(bin, "/fly"))
-            if have == false {
-                have = fs.exists(str.concat(bin, "/fly.exe"))
-            }
-            if have == false {
-                bin = str.concat(repo, "/.fly/bootstrap/stage1/bin")
-            }
-            env.set("FLYLANG_BIN", bin)
+            env.set("FLYLANG_BIN", stageFlyDir(repo))
 
             string proj = path.join(builderTmp(), "bld_suite_twins")
             fs.dirDeleteAll(proj)     // stale leftover from a previous failed run
@@ -717,15 +703,7 @@ suite BuilderSuite {
     void suiteAloneTest() {
         case "a suite next to the manifest and two same-named suites below: all pass, each alone": {
             string repo = env.cwdGet()
-            string bin = str.concat(repo, "/.fly/bootstrap/stage2/bin")
-            bool have = fs.exists(str.concat(bin, "/fly"))
-            if have == false {
-                have = fs.exists(str.concat(bin, "/fly.exe"))
-            }
-            if have == false {
-                bin = str.concat(repo, "/.fly/bootstrap/stage1/bin")
-            }
-            env.set("FLYLANG_BIN", bin)
+            env.set("FLYLANG_BIN", stageFlyDir(repo))
 
             string proj = path.join(builderTmp(), "bld_suite_alone")
             fs.dirDeleteAll(proj)     // stale leftover from a previous failed run

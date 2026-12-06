@@ -1,0 +1,77 @@
+namespace fly.compiler.frontend.test.installdir
+
+import fly.compiler.frontend.*
+import fly.os.env
+import fly.os.fs
+import fly.os.path
+import fly.assert
+import fly.str
+
+// Where a Fly program finds the lib/ of its installation (fly-lang/fly#365):
+// next to itself (a Windows release: fly.exe in the top directory), then next to
+// its directory (Linux and macOS: fly in bin/, lib/ beside bin/), else nowhere.
+// The fixtures live in the OS temp dir, outside the source tree.
+
+// scratch — a fresh directory `name` under the OS temp dir.
+string scratch(const string name) {
+    string tmp = env.get("TMPDIR")
+    if str.isEmpty(tmp) {
+        tmp = env.get("TEMP")
+    }
+    if str.isEmpty(tmp) {
+        tmp = "/tmp"
+    }
+    string dir = path.join(path.join(tmp, "fly_installdir_suite"), name)
+    if fs.exists(dir) {
+        fs.dirDeleteAll(dir)
+    }
+    fs.dirCreateAll(dir, 493)
+    return dir
+}
+
+suite InstallDirSuite {
+
+    void installDirTest() {
+        case "lib next to the program: the program's directory": {
+            string top = scratch("flat")
+            fs.dirCreateAll(path.join(top, "lib"), 493)
+            string exe = path.join(top, "fly.exe")
+            assert.assertStr(installDir(exe), top, 1)
+            assert.assertStr(installLibDir(exe), path.join(top, "lib"), 2)
+            fs.dirDeleteAll(top)
+        }
+        case "lib beside the program's bin: the directory above": {
+            string top = scratch("inbin")
+            fs.dirCreateAll(path.join(top, "bin"), 493)
+            fs.dirCreateAll(path.join(top, "lib"), 493)
+            string exe = path.join(path.join(top, "bin"), "fly")
+            assert.assertStr(installDir(exe), top, 10)
+            assert.assertStr(installLibDir(exe), path.join(top, "lib"), 11)
+            fs.dirDeleteAll(top)
+        }
+        case "lib next to the program wins over lib above it": {
+            string top = scratch("both")
+            string inner = path.join(top, "inner")
+            fs.dirCreateAll(path.join(inner, "lib"), 493)
+            fs.dirCreateAll(path.join(top, "lib"), 493)
+            string exe = path.join(inner, "fly.exe")
+            assert.assertStr(installDir(exe), inner, 20)
+            fs.dirDeleteAll(top)
+        }
+        case "no lib at all: none": {
+            string top = scratch("none")
+            fs.dirCreateAll(path.join(top, "bin"), 493)
+            string exe = path.join(path.join(top, "bin"), "fly")
+            assert.assertStr(installDir(exe), "", 30)
+            assert.assertStr(installLibDir(exe), "", 31)
+            assert.assertStr(installLibDir(""), "", 32)
+            fs.dirDeleteAll(top)
+        }
+        case "a file named lib is not a lib directory": {
+            string top = scratch("libfile")
+            fs.writeStr(path.join(top, "lib"), "not a directory", 420)
+            assert.assertStr(installDir(path.join(top, "fly.exe")), "", 40)
+            fs.dirDeleteAll(top)
+        }
+    }
+}

@@ -674,26 +674,26 @@ public class Driver {
         srcInputs = discovered
         input = segAt(discovered, 0)
 
-        // Auto-discover the stdlib/runtime dir relative to the running compiler
-        // binary (<install>/bin/fly → <install>/lib), for both the std sources
-        // (stdLibDir) and the archives (runtimeLibDir). Resolves the
+        // Auto-discover the lib/ of the installation the running fly belongs to,
+        // for both the std headers (stdLibDir) and the archives (runtimeLibDir):
+        // <exe>/lib (Windows: fly.exe sits in the top directory, fly-lang/fly#365),
+        // then <exe>/../lib (Linux and macOS: fly sits in bin/). Resolves the
         // real executable path (not argv[0]) via fly.os.env.exePath(), so a
         // bare-name PATH invocation still works. An explicit --runtime-lib-dir
-        // takes precedence for the archives.
+        // takes precedence for the archives (the builds of Fly link the runtime
+        // they just built), and is where the std headers are read from when
+        // the installation has no lib/.
         if str.isEmpty(runtimeLibDir) || str.isEmpty(stdLibDir) {
-            string exe = env.exePath()
-            if str.isEmpty(exe) == false {
-                string binDir = path.dirname(exe)
-                string instDir = path.dirname(binDir)
-                string cand = path.join(instDir, "lib")
-                if path.isDir(cand) {
-                    if str.isEmpty(runtimeLibDir) {
-                        runtimeLibDir = cand
-                    }
-                    if str.isEmpty(stdLibDir) {
-                        stdLibDir = cand
-                    }
+            string cand = installLibDir(env.exePath())
+            if str.isEmpty(cand) == false {
+                if str.isEmpty(runtimeLibDir) {
+                    runtimeLibDir = cand
                 }
+                if str.isEmpty(stdLibDir) {
+                    stdLibDir = cand
+                }
+            } elsif str.isEmpty(stdLibDir) {
+                stdLibDir = runtimeLibDir
             }
         }
 

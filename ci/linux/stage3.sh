@@ -19,7 +19,7 @@
 # .fly/bootstrap/stage3:
 #
 #   (in compiler/) ../.fly/bootstrap/stage2/bin/fly build --profile dist[-debug] --out-dir <stage3> --target compiler --keep-objects
-#   (in driver/)   ../.fly/bootstrap/stage2/bin/fly build --profile dist[-debug] --out-dir <stage3> --target fly --keep-objects
+#   (in driver/)   ../.fly/bootstrap/stage2/bin/fly build --profile dist[-debug] --out-dir <stage3> --target fly-<os> --keep-objects
 #
 # .fly/bootstrap/stage3/lib starts as a copy of .fly/bootstrap/stage2/lib, so the compiler links
 # and reads headers exactly as at stage 2. What is compared is the output of the
@@ -66,7 +66,7 @@ compile_fly() {
     out="$(pwd)/$dir"
     (cd compiler && "$fly" build --profile "$PROFILE" --out-dir "$out" --target compiler --keep-objects) \
             > "$dir/build.log" 2>&1 \
-        && (cd driver && "$fly" build --profile "$PROFILE" --out-dir "$out" --target fly --keep-objects) \
+        && (cd driver && "$fly" build --profile "$PROFILE" --out-dir "$out" --target fly-$OSKEY --keep-objects) \
             >> "$dir/build.log" 2>&1 \
         || true
     if [ ! -f "$dir/bin/fly.o" ] || [ ! -f "$dir/lib/compiler/fly_compiler.o" ]; then

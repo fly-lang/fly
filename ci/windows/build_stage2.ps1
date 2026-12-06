@@ -4,16 +4,18 @@
 #   fly build --profile dist[-debug] --out-dir .fly\bootstrap\stage2 --keep-objects
 #
 # on the root Manifest.fly: runtime, TLS archives, std, plus the LLVM pieces
-# stage 0 fetched, laid out as the release (bin\ and lib\), then the packages
-# of the workspace (Workspace.fly, fly-lang/fly#297) from their directories,
-# into the same output directory: compiler (the compiler as the dynamic
-# library fly_compiler.dll, linked with LLVM and built into lib\compiler, which
-# a release leaves out, then copied into bin\, fly-lang/fly#354), driver (fly,
-# linking it, with the shared runtime fly_runtime.dll next to it), tools\lsp
-# and tools\registry (fly-lang/fly#296). One command builds it all.
-# `dist-debug` when FLY_DEBUG_SYMBOLS=1. The objects of the executables and of
-# the compiler library (--keep-objects) are moved to .fly\bootstrap\stage2\obj, outside what the release
-# packages: stage3.ps1 compares obj\fly.o with its own.
+# stage 0 fetched, laid out as the Windows release (the programs and their DLLs
+# in the top directory, next to lib\ and mingw\, fly-lang/fly#365), then the
+# packages of the workspace (Workspace.fly, fly-lang/fly#297) from their
+# directories, into the same output directory: compiler (the compiler as the
+# dynamic library fly_compiler.dll, linked with LLVM and built into lib\compiler,
+# which a release leaves out, then copied into the top directory,
+# fly-lang/fly#354), driver (fly, linking it, with the shared runtime
+# fly_runtime.dll next to it), tools\lsp and tools\registry (fly-lang/fly#296).
+# One command builds it all. `dist-debug` when FLY_DEBUG_SYMBOLS=1. The objects
+# of the executables and of the compiler library (--keep-objects) are moved to
+# .fly\bootstrap\stage2\obj, outside what the release packages: stage3.ps1
+# compares obj\fly.o with its own.
 #
 # Shared by stage2.ps1 and repro_check.ps1 (which builds stage 2 twice).
 # Exit 0 = .fly\bootstrap\stage2 complete.
@@ -22,7 +24,7 @@ $ErrorActionPreference = 'Stop'
 $PSNativeCommandUseErrorActionPreference = $false
 Set-Location (Resolve-Path (Join-Path $PSScriptRoot '..\..'))
 
-$FLY1 = '.fly/bootstrap/stage1/bin/fly.exe'
+$FLY1 = '.fly/bootstrap/stage1/fly.exe'
 if (-not (Test-Path $FLY1 -PathType Leaf)) {
     Write-Host "error: stage1 fly missing - run ci\windows\stage1.ps1 first."; exit 1
 }
@@ -36,16 +38,16 @@ if ($LASTEXITCODE -ne 0) { Write-Host "error: stage2 fly build failed (exit $LAS
 Write-Host ("stage2: built in {0:n0}s" -f $sw.Elapsed.TotalSeconds)
 
 # The stage is only meaningful if it produced ITS OWN compiler.
-foreach ($need in '.fly/bootstrap/stage2/bin/fly.exe', '.fly/bootstrap/stage2/bin/fly-lsp.exe', '.fly/bootstrap/stage2/bin/fly-registry.exe',
-                  '.fly/bootstrap/stage2/bin/fly.o', '.fly/bootstrap/stage2/lib/compiler/fly_compiler.o',
+foreach ($need in '.fly/bootstrap/stage2/fly.exe', '.fly/bootstrap/stage2/fly-lsp.exe', '.fly/bootstrap/stage2/fly-registry.exe',
+                  '.fly/bootstrap/stage2/fly.o', '.fly/bootstrap/stage2/lib/compiler/fly_compiler.o',
                   '.fly/bootstrap/stage2/lib/fly_std_lib.lib',
                   '.fly/bootstrap/stage2/lib/compiler/fly_compiler.dll',
-                  '.fly/bootstrap/stage2/bin/fly_compiler.dll', '.fly/bootstrap/stage2/bin/fly_runtime.dll') {
+                  '.fly/bootstrap/stage2/fly_compiler.dll', '.fly/bootstrap/stage2/fly_runtime.dll') {
     if (-not (Test-Path $need -PathType Leaf)) {
         Write-Host "error: stage2 build reported success but $need is missing."; exit 1
     }
 }
 New-Item -ItemType Directory -Force '.fly/bootstrap/stage2/obj' | Out-Null
-Get-ChildItem '.fly/bootstrap/stage2/bin/*.o', '.fly/bootstrap/stage2/lib/compiler/*.o' |
+Get-ChildItem '.fly/bootstrap/stage2/*.o', '.fly/bootstrap/stage2/lib/compiler/*.o' |
     Move-Item -Destination '.fly/bootstrap/stage2/obj' -Force
 exit 0

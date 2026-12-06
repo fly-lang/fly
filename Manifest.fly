@@ -23,17 +23,20 @@ class Manifest : fly.meta.Manifest {
     string homepage = "https://flylang.org"
     string repository = "https://github.com/fly-lang/fly"
 
-    // `fly build --profile dist` builds the toolchain, laid out as a release:
-    // bin/ (fly, the linker, the debugger and, on Windows, the mingw sysroot,
-    // the compiler library and the shared runtime) and lib/ (runtime, TLS and
-    // std archives with their headers, and on Linux and macOS the LLVM shared
-    // libraries, the compiler library and the shared runtime). This manifest
-    // builds, in order: runtime (one per OS) and the TLS archives, the standard
-    // library, then the LLVM pieces stage 0 fetched into .fly/bootstrap/ (copy
-    // targets). A library lands in lib/ with its headers, where the targets and
-    // packages after it find it (`@out/lib`). The executables find lib/ at run
-    // time through `$ORIGIN/../lib` (Linux and macOS; Windows looks next to the
-    // executable).
+    // `fly build --profile dist` builds the toolchain, laid out as a release.
+    // On Linux and macOS: bin/ (fly, the tools, the linker, the debugger) and
+    // lib/ (runtime, TLS and std archives with their headers, the LLVM shared
+    // libraries, the compiler library and the shared runtime). On Windows the
+    // programs and every DLL they load (the compiler library, the shared
+    // runtime, LLVM-C.dll, liblldb.dll) sit in the top directory, next to lib/
+    // (the archives and headers) and mingw/ (the sysroot): the loader looks for
+    // a DLL next to the executable, and the top directory is what goes on PATH
+    // (fly-lang/fly#365). This manifest builds, in order: runtime (one per OS)
+    // and the TLS archives, the standard library, then the LLVM pieces stage 0
+    // fetched into .fly/bootstrap/ (copy targets). A library lands in lib/ with
+    // its headers, where the targets and packages after it find it
+    // (`@out/lib`). The executables find lib/ at run time through
+    // `$ORIGIN/../lib` on Linux and macOS.
     //
     // The rest are packages of their own, the packages of the workspace next to
     // this manifest (Workspace.fly, fly-lang/fly#297), which the same `fly
@@ -93,7 +96,7 @@ class Manifest : fly.meta.Manifest {
           srcDirs = { "std/lib" }, libDirs = { "@out/lib" } },
         // The LLVM pieces a release ships, from .fly/bootstrap/ (stage 0). A `*` pattern
         // may match nothing (an optional file); a plain path must exist.
-        { name = "llvm-windows", os = "windows", dir = "bin",
+        { name = "llvm-windows", os = "windows",
           copy = { ".fly/bootstrap/llvm/bin/LLVM-C.dll", ".fly/bootstrap/llvm/bin/ld.lld.exe", ".fly/bootstrap/llvm/bin/lldb.exe",
                    ".fly/bootstrap/llvm/bin/liblldb.dll", ".fly/bootstrap/llvm/bin/lldb-dap.exe", ".fly/bootstrap/llvm/bin/lldb-argdumper.exe",
                    ".fly/bootstrap/mingw" } },

@@ -17,14 +17,14 @@
 # the compiler's two packages (fly-lang/fly#354), run by the stage-2 fly into
 # .fly\bootstrap\stage3:
 #
-#   (in compiler\) ..\.fly\bootstrap\stage2\bin\fly.exe build --profile dist[-debug] --out-dir <stage3> --target compiler --keep-objects
-#   (in driver\)   ..\.fly\bootstrap\stage2\bin\fly.exe build --profile dist[-debug] --out-dir <stage3> --target fly --keep-objects
+#   (in compiler\) ..\.fly\bootstrap\stage2\fly.exe build --profile dist[-debug] --out-dir <stage3> --target compiler --keep-objects
+#   (in driver\)   ..\.fly\bootstrap\stage2\fly.exe build --profile dist[-debug] --out-dir <stage3> --target fly-windows --keep-objects
 #
 # .fly\bootstrap\stage3\lib starts as a copy of .fly\bootstrap\stage2\lib, so the compiler links
 # and reads headers exactly as at stage 2. What is compared is the output of the
 # compile before any link - the compiler's own product: the OBJECTS of the
 # compiler library, lib\compiler\fly_compiler.o (fly-lang/fly#354), and of the
-# driver, bin\fly.o (stage 2 keeps its own in .fly\bootstrap\stage2\obj); the
+# driver, fly.o (stage 2 keeps its own in .fly\bootstrap\stage2\obj); the
 # fly program is the driver linked with that library (fly-lang/fly#306). A
 # linked file adds what the linker records (on Mach-O the path of the object).
 # The profile's
@@ -45,7 +45,7 @@ $ErrorActionPreference = 'Stop'
 $PSNativeCommandUseErrorActionPreference = $false
 Set-Location (Resolve-Path (Join-Path $PSScriptRoot '..\..'))
 
-$FLY2 = '.fly/bootstrap/stage2/bin/fly.exe'
+$FLY2 = '.fly/bootstrap/stage2/fly.exe'
 $OBJ2 = '.fly/bootstrap/stage2/obj/fly.o'
 $CLIB2 = '.fly/bootstrap/stage2/obj/fly_compiler.o'
 foreach ($need in $FLY2, $OBJ2, $CLIB2) {
@@ -71,17 +71,17 @@ function Build-Compiler([string]$dir) {
     Pop-Location
     if ($rc -eq 0) {
         Push-Location 'driver'
-        & $fly build --profile $FLY_PROFILE --out-dir $out --target fly --keep-objects >> "$out/build.log" 2>&1
+        & $fly build --profile $FLY_PROFILE --out-dir $out --target fly-windows --keep-objects >> "$out/build.log" 2>&1
         $rc = $LASTEXITCODE
         Pop-Location
     }
-    if (($rc -ne 0) -or -not (Test-Path "$dir/bin/fly.o") -or
+    if (($rc -ne 0) -or -not (Test-Path "$dir/fly.o") -or
             -not (Test-Path "$dir/lib/compiler/fly_compiler.o")) {
         Write-Host "error: stage3 compiler not built; see $dir\build.log:"
         Get-Content "$dir/build.log" | Select-String 'error' | Select-Object -First 5 | ForEach-Object { Write-Host "      $_" }
         exit 1
     }
-    return @("$dir/lib/compiler/fly_compiler.o", "$dir/bin/fly.o")
+    return @("$dir/lib/compiler/fly_compiler.o", "$dir/fly.o")
 }
 
 function Sha([string]$p) { (Get-FileHash -Algorithm SHA256 -LiteralPath $p).Hash.ToLowerInvariant() }

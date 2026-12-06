@@ -9,8 +9,8 @@
 #           runtime, TLS archives, std - then on the packages compiler (the
 #           compiler library) and driver (fly), one target at a time, into
 #           .fly\bootstrap\stage1. THEN the suites run with
-#           .fly\bootstrap\stage1\bin\fly.exe, the compiler this stage just produced.
-#   stage2  stage2.ps1: .fly\bootstrap\stage1\bin\fly.exe rebuilds the shipped artifacts
+#           .fly\bootstrap\stage1\fly.exe, the compiler this stage just produced.
+#   stage2  stage2.ps1: .fly\bootstrap\stage1\fly.exe rebuilds the shipped artifacts
 #           into .fly\bootstrap\stage2 (the self-hosting fixpoint check).
 #
 # The stage is the stage-2 command run by the seed, one target at a time, in
@@ -24,9 +24,11 @@
 # Profile `stage1` (`stage1-debug` with FLY_DEBUG_SYMBOLS=1): -O0 and no
 # --warnings-as-errors, since the seed's warnings are not the tree's contract;
 # see the profiles in Manifest.fly. Every target lands where its `dir` says
-# (bin\, lib\, lib\compiler), as stage 2 lays them out.
+# (the top directory for the programs and the DLLs, lib\, lib\compiler), as
+# stage 2 lays them out: the layout of a Windows release (fly-lang/fly#365).
 #
-# The seed runs from the hardlink .fly\bootstrap\stage1\bin\fly0.exe, so its
+# The seed runs from the hardlink .fly\bootstrap\stage1\bin\fly0.exe (the
+# 0.16.0 seed looks for its lib\ above its own directory), so its
 # <exe>\..\lib is .fly\bootstrap\stage1\lib - the output directory's lib\, never
 # the seed's own lib, whose std headers would clash with the in-tree std - and
 # every target finds there the headers of the ones before it: the runtime's for
@@ -87,15 +89,15 @@ foreach ($key in 'llvm-header', 'runtime-windows', 'tls-stub', 'tls-schannel', '
 foreach ($key in 'compiler', 'compiler-windows') {
     Invoke-FlyBuild $FLY0 $key -Package 'compiler'
 }
-Invoke-FlyBuild $FLY0 'fly' -Package 'driver'
-foreach ($need in "$BIN/fly.exe", "$BIN/fly_compiler.dll", "$BIN/fly_runtime.dll") {
+Invoke-FlyBuild $FLY0 'fly-windows' -Package 'driver'
+foreach ($need in "$OUT/fly.exe", "$OUT/fly_compiler.dll", "$OUT/fly_runtime.dll") {
     if (-not (Test-Path $need)) { Write-Host "error: $need was not built."; exit 1 }
 }
 # The `fly.meta.package` module the seed's Builder wrote for the compiler is in
-# $OUT\.state\gen\fly, where stage 2 keeps its own: test_compiler and test_tools
-# compile the compiler sources with the stage's copy.
-if (-not (Test-Path "$OUT/.state/gen/fly/package.fly")) {
-    Write-Host "error: $OUT\.state\gen\fly\package.fly was not written."; exit 1
+# $OUT\.state\gen\fly-windows (the target's name), where stage 2 keeps its own:
+# test_compiler and test_tools compile the compiler sources with the stage's copy.
+if (-not (Test-Path "$OUT/.state/gen/fly-windows/package.fly")) {
+    Write-Host "error: $OUT\.state\gen\fly-windows\package.fly was not written."; exit 1
 }
 # SEED (v0.16.0): the seed knows no workspace (fly-lang/fly#297), so the driver
 # package, which writes no version, gets an empty one in that module. The suites
@@ -104,7 +106,7 @@ if (-not (Test-Path "$OUT/.state/gen/fly/package.fly")) {
 # version; nothing reads it.
 $rootVersion = (Select-String -Path 'Manifest.fly' -Pattern '^\s*string\s+version\s*=\s*"([0-9.]+)"' |
     Select-Object -First 1).Matches[0].Groups[1].Value
-$pkgFile = "$OUT/.state/gen/fly/package.fly"
+$pkgFile = "$OUT/.state/gen/fly-windows/package.fly"
 (Get-Content -Raw $pkgFile) -replace '(public string version\(\) \{\s*return )""', "`$1`"$rootVersion`"" |
     Set-Content -NoNewline $pkgFile
 if (-not (Select-String -Path $pkgFile -Pattern "return `"$rootVersion`"" -Quiet)) {
@@ -113,17 +115,18 @@ if (-not (Select-String -Path $pkgFile -Pattern "return `"$rootVersion`"" -Quiet
 
 # -- the LLVM bundle (FLY_BUNDLE_LLVM=1) -------------------------------------------
 # The Manifest's copy target llvm-windows: LLVM-C.dll, ld.lld.exe, the debugger and
-# the mingw sysroot into .fly\bootstrap\stage1\bin, as stage 2 lays them out.
+# the mingw sysroot into .fly\bootstrap\stage1, as stage 2 lays them out. Without
+# it the stage-1 fly finds the sysroot at .fly\bootstrap\mingw (<exe>\..\mingw).
 if ($env:FLY_BUNDLE_LLVM -eq '1') {
     Invoke-FlyBuild $FLY0 'llvm-windows'
 }
 
 # -- the std again, built by the stage-1 fly ---------------------------------------
-Invoke-FlyBuild "$BIN/fly.exe" 'std' -Force
+Invoke-FlyBuild "$OUT/fly.exe" 'std' -Force
 
 # -- the stage-1 suites, bottom-up (runtime -> std -> compiler) ---------------------
 # No $env:FLY override: at STAGE=1 the test scripts default to
-# .fly\bootstrap\stage1\bin\fly.exe. test_compiler is the largest set and the one most
+# .fly\bootstrap\stage1\fly.exe. test_compiler is the largest set and the one most
 # likely to catch a stage-1 codegen defect.
 if ($stage1Tests -ne '0') {
     foreach ($step in 'test_runtime', 'test_std', 'test_compiler') {
@@ -132,5 +135,5 @@ if ($stage1Tests -ne '0') {
     }
 }
 
-Write-Host "stage1: done - .fly\bootstrap\stage1\bin\fly.exe"
+Write-Host "stage1: done - .fly\bootstrap\stage1\fly.exe"
 exit 0

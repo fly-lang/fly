@@ -13,11 +13,13 @@
 case "$(uname -s)" in
     Darwin)
         HOST_PLATFORM="macos-arm64"
+        OSKEY="macos"                       # the os of a manifest target (runtime-macos, fly-macos)
         DYLIB_EXT="dylib"
         LOADER_PATH_VAR="DYLD_LIBRARY_PATH"   # the dynamic loader's search path
         ;;
     *)
         HOST_PLATFORM="linux-x86_64"
+        OSKEY="linux"
         DYLIB_EXT="so"
         LOADER_PATH_VAR="LD_LIBRARY_PATH"
         ;;

@@ -34,9 +34,9 @@ Set-Location (Resolve-Path (Join-Path $PSScriptRoot '..\..'))
 $STAGE = if ($env:STAGE) { $env:STAGE } else { '2' }
 # $BIN is the directory holding the debugger under test - lldb.exe AND
 # lldb-dap.exe (check 3) - so the two always come from the same layout.
-$BIN = ".fly/bootstrap/stage$STAGE/bin"
+$BIN = ".fly/bootstrap/stage$STAGE"
 $DBG = "$BIN/lldb.exe"
-$FLY = ".fly/bootstrap/stage$STAGE/bin/fly.exe"
+$FLY = ".fly/bootstrap/stage$STAGE/fly.exe"
 
 if (-not (Test-Path $DBG -PathType Leaf)) {
     if ($env:FLY_BUNDLE_LLVM -eq '1') {

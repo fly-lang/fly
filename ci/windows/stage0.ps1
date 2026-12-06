@@ -307,6 +307,15 @@ if ($have -ne $FLY_VERSION) {
     }
     Expand-Archive $zipPath -DestinationPath "$flyDir.new" -Force
     Remove-Item $zipPath
+    # A Windows release after 0.16.0 has no bin\: fly.exe and its DLLs sit in the
+    # top directory (fly-lang/fly#365). The stages run the seed from
+    # .fly\bootstrap\stage0\bin\fly.exe whatever its layout, so move them there:
+    # from bin\ a seed finds its lib\ and mingw\ one level up (<exe>\..\lib).
+    if ((Test-Path "$flyDir.new\fly.exe") -and -not (Test-Path "$flyDir.new\bin")) {
+        New-Item -ItemType Directory -Force "$flyDir.new\bin" | Out-Null
+        Get-ChildItem -Path "$flyDir.new\*" -File -Include '*.exe', '*.dll' |
+            Move-Item -Destination "$flyDir.new\bin"
+    }
     Remove-Item $flyDir -Recurse -Force -ErrorAction SilentlyContinue
     Move-Item "$flyDir.new" $flyDir
 }

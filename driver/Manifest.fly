@@ -13,10 +13,13 @@ import fly.meta.*
 // manifest are its own, and `fly build` writes them into the `fly.meta.package`
 // module that answers `fly --version` (<out>/.state/gen/fly/package.fly).
 //
-// fly lands in bin/ and finds lib/ at run time through `$ORIGIN/../lib`: the
-// runtime and std archives it links programs with, and on Linux and macOS the
-// compiler library, the shared runtime and LLVM. On Windows the compiler
-// library and the shared runtime sit next to fly.exe.
+// One target per system, each naming its program `fly` (artifact): a manifest
+// declares a name once. On Windows fly.exe lands in the top directory of the
+// output, next to lib/ and to the DLLs it loads, the compiler library and the
+// shared runtime (fly-lang/fly#365). On Linux and macOS fly lands in bin/ and
+// finds lib/ at run time through `$ORIGIN/../lib`: the compiler library, the
+// shared runtime and LLVM. Either way fly finds the runtime and std archives it
+// links programs with in its installation's lib/ (<exe>/lib, else <exe>/../lib).
 //
 // Stage 1 (ci/*/stage1) builds it with the seed through the `stage1` profile.
 //
@@ -42,7 +45,13 @@ class Manifest : fly.meta.Manifest {
     }
 
     Target[] targets = {
-        { name = "fly", dir = "bin", srcDirs = { "lib" },
+        { name = "fly-windows", os = "windows", artifact = "fly", srcDirs = { "lib" },
+          libDirs = { "@out/lib", "@out/lib/compiler" },
+          flags = { "--runtime-lib-dir", "@out/lib" } },
+        { name = "fly-linux", os = "linux", artifact = "fly", dir = "bin", srcDirs = { "lib" },
+          libDirs = { "@out/lib", "@out/lib/compiler" }, rpaths = { "$ORIGIN/../lib" },
+          flags = { "--runtime-lib-dir", "@out/lib" } },
+        { name = "fly-macos", os = "macos", artifact = "fly", dir = "bin", srcDirs = { "lib" },
           libDirs = { "@out/lib", "@out/lib/compiler" }, rpaths = { "$ORIGIN/../lib" },
           flags = { "--runtime-lib-dir", "@out/lib" } }
     }

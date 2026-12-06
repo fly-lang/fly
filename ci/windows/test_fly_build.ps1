@@ -4,11 +4,13 @@
 # From 0.16 stage 2 IS `fly build --profile dist --out-dir .fly\bootstrap\stage2` on the
 # root Manifest.fly (runtime, TLS archives, std, compiler, tools and the LLVM
 # pieces a release ships), so .fly\bootstrap\stage<N> must be a complete release laid
-# out as bin\ and lib\. Then, with nothing on PATH but the system directory (no
-# .fly\bootstrap\llvm\bin, no option pointing into .fly\bootstrap\):
+# out as a Windows release: the programs and their DLLs in the top directory,
+# next to lib\ and mingw\, and no bin\ (fly-lang/fly#365). Then, with nothing on
+# PATH but the system directory (no .fly\bootstrap\llvm\bin, no option pointing
+# into .fly\bootstrap\):
 #   1. the stage's fly starts and reports the version Manifest.fly declares;
 #   2. that fly compiles and runs a program with what lies next to it alone:
-#      the std and runtime in lib\, the linker and the mingw sysroot in bin\;
+#      the std and runtime in lib\, the linker and the mingw sysroot beside it;
 #      at -O3 the optimization pipeline runs (fly-lang/fly#313);
 #   3. a scratch project built with `fly build` reads its own manifest through
 #      the generated fly.meta.package module (name() and version());
@@ -29,7 +31,7 @@ $PSNativeCommandUseErrorActionPreference = $false
 Set-Location (Resolve-Path (Join-Path $PSScriptRoot '..\..'))
 
 $STAGE = if ($env:STAGE) { $env:STAGE } else { '2' }
-$FLY = (Resolve-Path ".fly/bootstrap/stage$STAGE/bin/fly.exe").Path
+$FLY = (Resolve-Path ".fly/bootstrap/stage$STAGE/fly.exe").Path
 $OUT = '.fly/bootstrap/test/fly_build'
 Remove-Item $OUT -Recurse -Force -ErrorAction SilentlyContinue
 New-Item -ItemType Directory -Force $OUT | Out-Null
@@ -50,14 +52,15 @@ Write-Host "  ok    the packages' manifests write no version: they take the one 
 
 # -- the layout of the release ----------------------------------------------------
 $R = ".fly/bootstrap/stage$STAGE"
-$want = @('bin/fly.exe', 'bin/fly-lsp.exe', 'bin/fly-registry.exe', 'bin/fly_compiler.dll', 'bin/fly_runtime.dll',
-          'bin/LLVM-C.dll', 'bin/ld.lld.exe', 'bin/lldb.exe',
-          'bin/lldb-dap.exe', 'bin/mingw/lib/crt2.o', 'lib/fly_std_lib.lib', 'lib/fly_runtime_lib.lib',
+$want = @('fly.exe', 'fly-lsp.exe', 'fly-registry.exe', 'fly_compiler.dll', 'fly_runtime.dll',
+          'LLVM-C.dll', 'ld.lld.exe', 'lldb.exe', 'liblldb.dll',
+          'lldb-dap.exe', 'mingw/lib/crt2.o', 'lib/fly_std_lib.lib', 'lib/fly_runtime_lib.lib',
           'lib/fly_tls_stub.lib', 'lib/fly_tls_lib.lib', 'lib/llvm.fly.h', 'lib/str.fly.h')
 foreach ($a in $want) {
     if (-not (Test-Path "$R/$a")) { Write-Host "  FAIL  $R/$a missing"; exit 1 }
 }
-Write-Host "  ok    $R holds bin\ (fly, tools, the compiler library, LLVM, mingw) and lib\ (archives, headers)"
+if (Test-Path "$R/bin") { Write-Host "  FAIL  $R/bin exists: a Windows release has its programs in the top directory"; exit 1 }
+Write-Host "  ok    $R holds fly, the tools, the compiler library, LLVM, lld and lldb in its top directory, mingw\ and lib\ (archives, headers), no bin\"
 
 # Invoke-Bare COMMAND - run a command in a fresh pwsh whose PATH is the system
 # directory only, so nothing is found through .fly\bootstrap\llvm\bin; returns its output
@@ -70,7 +73,7 @@ function Invoke-Bare([string]$cmd) {
 # -- 1. it starts on its own and reports its version -------------------------------
 $v = Invoke-Bare "& '$FLY' --version"
 if ($v -notmatch [regex]::Escape("fly version $version ")) {
-    Write-Host "  FAIL  $R/bin/fly.exe --version with a bare PATH: $v (want $version)"; exit 1
+    Write-Host "  FAIL  $R/fly.exe --version with a bare PATH: $v (want $version)"; exit 1
 }
 Write-Host "  ok    the stage's fly starts with a bare PATH and reports $version (Manifest.fly)"
 
@@ -477,13 +480,14 @@ public int fromA() {
 $uni = "$([char]0xE9)$([char]0x65E5)"
 $TC = Join-Path (Resolve-Path $OUT).Path "Fly Tool $uni"
 $REL = ".fly/bootstrap/stage$STAGE"
-New-Item -ItemType Directory -Force "$TC/bin", "$TC/lib" | Out-Null
-foreach ($f in 'fly.exe', 'fly_compiler.dll', 'fly_runtime.dll', 'LLVM-C.dll', 'ld.lld.exe') {
-    Copy-Item "$REL/bin/$f" "$TC/bin/$f"
+$TOOLS = @('fly.exe', 'fly_compiler.dll', 'fly_runtime.dll', 'LLVM-C.dll', 'ld.lld.exe')
+New-Item -ItemType Directory -Force "$TC/lib" | Out-Null
+foreach ($f in $TOOLS) {
+    Copy-Item "$REL/$f" "$TC/$f"
 }
-Copy-Item "$REL/bin/mingw" "$TC/bin/mingw" -Recurse
+Copy-Item "$REL/mingw" "$TC/mingw" -Recurse
 Copy-Item "$REL/lib/*" "$TC/lib" -Recurse
-$TFLY = "$TC/bin/fly.exe"
+$TFLY = "$TC/fly.exe"
 $U = Join-Path (Resolve-Path $OUT).Path "my proj $([char]0xF6)"
 New-Item -ItemType Directory -Force $U | Out-Null
 $ui = Invoke-Bare ("Set-Location -LiteralPath '$U'; & '$TFLY' init --name uproj; if (`$LASTEXITCODE) { exit 1 }; " +
@@ -499,6 +503,48 @@ if ($uo -notmatch 'rc=0' -or $uo -notmatch 'Hello, world!') {
 }
 Write-Host '  ok    a toolchain and a project under paths with spaces and non-ASCII letters: init, build, run, -o'
 Remove-Item $TC, $U -Recurse -Force -ErrorAction SilentlyContinue
+
+# -- 6b. where fly finds its lib\ (fly-lang/fly#365) ---------------------------------
+# <exe>\lib (the Windows release, checked above), then <exe>\..\lib (fly in a bin\
+# beside lib\, the Linux and macOS layout), then --runtime-lib-dir, which also gives
+# the std headers when fly has no lib\ of its own.
+$H = (New-Item -ItemType Directory -Force "$OUT/libdir/hello").FullName
+@'
+import fly.os.io
+import fly.str
+
+void main() {
+    io.printLn(str.concat("hello ", str.convertD(0.25)))
+}
+'@ | Set-Content "$H/main.fly" -Encoding UTF8
+$TB = (New-Item -ItemType Directory -Force "$OUT/libdir/inbin").FullName
+New-Item -ItemType Directory -Force "$TB/bin", "$TB/lib" | Out-Null
+foreach ($f in $TOOLS) {
+    Copy-Item "$REL/$f" "$TB/bin/$f"
+}
+Copy-Item "$REL/mingw" "$TB/bin/mingw" -Recurse
+Copy-Item "$REL/lib/*" "$TB/lib" -Recurse
+$hb = Invoke-Bare "& '$TB/bin/fly.exe' --src-dir '$H' -o hb --out-dir '$H'; if (`$LASTEXITCODE) { exit 1 }; & '$H/hb.exe'"
+if ($hb -notmatch 'rc=0' -or $hb -notmatch '(?m)^hello 0\.25\s*$') {
+    Write-Host "  FAIL  fly in bin\ with lib\ beside bin\ (<exe>\..\lib):"; Write-Host $hb; exit 1
+}
+$TN = (New-Item -ItemType Directory -Force "$OUT/libdir/nolib").FullName
+foreach ($f in $TOOLS) {
+    Copy-Item "$REL/$f" "$TN/$f"
+}
+Copy-Item "$REL/mingw" "$TN/mingw" -Recurse
+$RLIB = (Resolve-Path "$REL/lib").Path
+$hn = Invoke-Bare "& '$TN/fly.exe' --src-dir '$H' -o hn --out-dir '$H'"
+if ($hn -match 'rc=0') {
+    Write-Host "  FAIL  fly with no lib\ and no --runtime-lib-dir compiled a program that imports the std:"; Write-Host $hn; exit 1
+}
+$hn = Invoke-Bare ("& '$TN/fly.exe' --src-dir '$H' -o hn --out-dir '$H' --runtime-lib-dir '$RLIB'; " +
+    "if (`$LASTEXITCODE) { exit 1 }; & '$H/hn.exe'")
+if ($hn -notmatch 'rc=0' -or $hn -notmatch '(?m)^hello 0\.25\s*$') {
+    Write-Host "  FAIL  fly with no lib\ and --runtime-lib-dir (headers and archives from there):"; Write-Host $hn; exit 1
+}
+Write-Host '  ok    fly finds lib\ next to itself, beside its bin\, or through --runtime-lib-dir (the std headers too)'
+Remove-Item "$OUT/libdir" -Recurse -Force -ErrorAction SilentlyContinue
 
 # -- 7. the command line is strict (fly-lang/fly#346) --------------------------------
 # An unknown option, a missing or invalid value, an argument too many and an
