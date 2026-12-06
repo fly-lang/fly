@@ -3546,6 +3546,23 @@ public void err_print(const int code, const pointer msg) {
     wrNl(2)
 }
 
+// err_print_at — "error <code>: <what> at <file>:<line>:<col>": the report of a
+// trap that knows its position (`@__fly_trap_at`, fly-lang/fly#318). The pieces
+// arrive apart so that the program keeps one copy of each text and file name.
+public void err_print_at(const int code, const pointer what, const pointer file, const int line, const int col) {
+    wrLit(2, "error ")
+    wrDec(2, code)
+    wrLit(2, ": ")
+    wrCStr(2, what)
+    wrLit(2, " at ")
+    wrCStr(2, file)
+    wrLit(2, ":")
+    wrDec(2, line)
+    wrLit(2, ":")
+    wrDec(2, col)
+    wrNl(2)
+}
+
 // err_print_also — a failure attached to the one just reported (fly-lang/fly#260).
 public void err_print_also(const int code, const pointer msg) {
     wrLit(2, "  also: ")

@@ -14,6 +14,7 @@ import fly.compiler.codegen.CodeGenTrace
 import fly.compiler.codegen.CodeGenStmt
 import llvm.api.*
 import fly.data.List
+import fly.data.Map
 import fly.str
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -42,6 +43,9 @@ public class CodeGenModule {
     pointer itableFnTy     // its function type
     pointer nullTrapFn     // `@__fly_null_trap`, the null-reference trap; null until first use
     pointer nullTrapFnTy   // its function type
+    pointer trapAtFn       // `@__fly_trap_at`, the trap with a position; null until first use
+    pointer trapAtFnTy     // its function type
+    Map<string, pointer> trapStrs  // the texts and file names of the traps, one global each
     List<string> dropNames // `@__fly_drop.<class>` helpers built so far (delete bodies), by name
     List<pointer> dropFns
     pointer dropFnTyV      // their common type: void (ptr err, ptr slot)
@@ -84,6 +88,9 @@ public class CodeGenModule {
         this.itableFnTy = 0
         this.nullTrapFn = 0
         this.nullTrapFnTy = 0
+        this.trapAtFn = 0
+        this.trapAtFnTy = 0
+        this.trapStrs = new Map<string, pointer>()
         this.dropNames = new List<string>()
         this.dropFns = new List<pointer>()
         this.dropFnTyV = 0
@@ -2308,6 +2315,130 @@ public class CodeGenModule {
         delete args
     }
 
+    // emitTrapAt — `call @__fly_trap_at(what, file, line, col)` + unreachable at
+    // the current insert point: a trap that knows its position. The text and the
+    // file name are globals shared by every trap of the module (trapStr), so a
+    // trap costs a call with four arguments instead of a string of its own
+    // (fly-lang/fly#318: those strings were a tenth of `fly`).
+    public void emitTrapAt(const string what, const string file, const int line, const int col) {
+        LLVM llvm = this.cg.getLLVM()
+        pointer fn = this.trapAtFnGet()
+        pointer i32Ty
+        llvm.int32TypeInContext(this.ctx, i32Ty)
+        pointer lineV
+        llvm.constInt(i32Ty, line, false, lineV)
+        pointer colV
+        llvm.constInt(i32Ty, col, false, colV)
+        List<pointer> args = new List<pointer>()
+        args.add(this.trapStr(what))
+        args.add(this.trapStr(file))
+        args.add(lineV)
+        args.add(colV)
+        pointer cv
+        this.cg.buildCallN(this.builder, this.trapAtFnTy, fn, args, "", cv)
+        pointer u
+        llvm.buildUnreachable(this.builder, u)
+        delete args
+    }
+
+    // trapStr — the module's one constant for `text`, made the first time a trap
+    // asks for it. unnamed_addr: the linker may also merge it with the same
+    // text of another object.
+    public pointer trapStr(const string text) {
+        pointer g = this.trapStrs.get(text)
+        if g == 0 {
+            g = this.cstr(text)
+            this.cg.getLLVM().setUnnamedAddress(g, 2)
+            this.trapStrs.put(text, g)
+        }
+        return g
+    }
+
+    // trapAtFnGet — `void @__fly_trap_at(ptr what, ptr file, i32 line, i32 col)`:
+    // print "error 134: <what> at <file>:<line>:<col>" to stderr (the runtime's
+    // err_print_at) and end the process with 134 (proc_abort). One per module,
+    // WeakODR + COMDAT like `@__fly_null_trap`.
+    public pointer trapAtFnGet() {
+        if this.trapAtFn != 0 {
+            return this.trapAtFn
+        }
+        LLVM llvm = this.cg.getLLVM()
+        pointer b = this.builder
+        pointer ptrTy = this.types.ptrType()
+        pointer voidTy
+        llvm.voidTypeInContext(this.ctx, voidTy)
+        pointer i32Ty
+        llvm.int32TypeInContext(this.ctx, i32Ty)
+        List<pointer> ps = new List<pointer>()
+        ps.add(ptrTy)
+        ps.add(ptrTy)
+        ps.add(i32Ty)
+        ps.add(i32Ty)
+        pointer fty
+        this.cg.functionTypeN(voidTy, ps, false, fty)
+        string name = "__fly_trap_at"
+        pointer fn
+        llvm.getNamedFunction(this.module, name, fn)
+        if fn == 0 {
+            llvm.addFunction(this.module, name, fty, fn)
+        }
+        this.trapAtFn = fn
+        this.trapAtFnTy = fty
+        llvm.setLinkage(fn, 6)
+        this.setWeakComdat(fn, name)
+
+        // built away from the caller's block, without its debug location
+        pointer savedLoc = 0
+        if this.dbg != null {
+            savedLoc = this.dbg.suspend()
+        }
+        pointer callerBB
+        llvm.getInsertBlock(b, callerBB)
+        pointer entryBB
+        llvm.appendBasicBlockInContext(this.ctx, fn, "entry", entryBB)
+        llvm.positionBuilderAtEnd(b, entryBB)
+
+        pointer code
+        llvm.constInt(i32Ty, this.nullTrapCode(), false, code)
+        List<pointer> epTys = new List<pointer>()
+        epTys.add(i32Ty)
+        epTys.add(ptrTy)
+        epTys.add(ptrTy)
+        epTys.add(i32Ty)
+        epTys.add(i32Ty)
+        List<pointer> epArgs = new List<pointer>()
+        epArgs.add(code)
+        int k = 0
+        while k < 4 {
+            pointer pv
+            llvm.getParam(fn, k, pv)
+            epArgs.add(pv)
+            k = k + 1
+        }
+        this.callVoidRt("err_print_at", epTys, epArgs)
+        List<pointer> exTys = new List<pointer>()
+        exTys.add(i32Ty)
+        List<pointer> exArgs = new List<pointer>()
+        exArgs.add(code)
+        // not proc_exit: the atexit teardown must not run after a trap
+        this.callVoidRt("proc_abort", exTys, exArgs)
+        pointer u
+        llvm.buildUnreachable(b, u)
+
+        if callerBB != 0 {
+            llvm.positionBuilderAtEnd(b, callerBB)
+        }
+        if this.dbg != null {
+            this.dbg.resume(savedLoc)
+        }
+        delete exArgs
+        delete exTys
+        delete epArgs
+        delete epTys
+        delete ps
+        return fn
+    }
+
     // nullTrapFnGet — `void @__fly_null_trap(ptr msg)`: print "error 134: <msg>" to
     // stderr and exit with 134. One per module, WeakODR + COMDAT like
     // `@__fly_itable`, so separately compiled objects share it. It calls the
@@ -3735,6 +3866,7 @@ public class CodeGenModule {
 
     // delete() — the objects this one owns go with it.
     delete() {
+        delete this.trapStrs
         delete this.cg
         delete this.types
         delete this.dropNames

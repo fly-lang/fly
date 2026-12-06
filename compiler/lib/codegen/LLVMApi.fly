@@ -1114,6 +1114,16 @@ public class LLVM {
         delete lib
     }
 
+    // setUnnamedAddress — 0 none, 1 local, 2 global (LLVMUnnamedAddr)
+    public void setUnnamedAddress(const pointer val, const int kind) {
+        PtrIntArgs a = new PtrIntArgs()
+        a.a = val
+        a.n = kind
+        CLang lib = new CLang("libLLVM-20.so")
+        lib.call("LLVMSetUnnamedAddress", a)
+        delete lib
+    }
+
     public void setLinkage(const pointer val, const int linkage) {
         PtrIntArgs a = new PtrIntArgs()
         a.a = val

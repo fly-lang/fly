@@ -284,12 +284,17 @@ public class CodeGenExpr : SemaVisitor {
         pointer br
         this.llvm.buildCondBr(this.builder, cond, trapBB, okBB, br)
         this.position(trapBB)
-        string where = this.stmtWhere()
-        if str.isEmpty(where) {
+        // the position goes as file, line and column, not inside the text: the
+        // texts and file names are then shared by every trap of the module
+        // (fly-lang/fly#318)
+        string file = ""
+        int line = 0
+        int col = 0
+        file, line, col = this.stmtPlace()
+        if str.isEmpty(file) {
             this.cgm.emitNullTrap(what)
         } else {
-            string full = str.concat(what, str.concat(" at ", where))
-            this.cgm.emitNullTrap(full)
+            this.cgm.emitTrapAt(what, file, line, col)
         }
         this.position(okBB)
     }
@@ -297,23 +302,37 @@ public class CodeGenExpr : SemaVisitor {
     // stmtWhere — "<file>:<line>:<col>" of the statement being generated, or ""
     // when it has no usable location.
     public string stmtWhere() {
-        if this.curStmt == null {
+        string file = ""
+        int line = 0
+        int col = 0
+        file, line, col = this.stmtPlace()
+        if str.isEmpty(file) {
             return ""
+        }
+        string fl = str.concat(str.concat(file, ":"), str.concat(str.convert(line), ":"))
+        return str.concat(fl, str.convert(col))
+    }
+
+    // stmtPlace — file, line and column of the statement being generated; the
+    // file is "" when it has no usable location.
+    public string, int, int stmtPlace() {
+        if this.curStmt == null {
+            return "", 0, 0
         }
         ASTStmt ast = this.curStmt.getAST()
         if ast == null {
-            return ""
+            return "", 0, 0
         }
         SourceLocation loc = ast.getLoc()
         if loc == null {
-            return ""
+            return "", 0, 0
         }
         if loc.isInvalid() {
-            return ""
+            return "", 0, 0
         }
         SourceManager sm = loc.getSourceManager()
         if sm == null {
-            return ""
+            return "", 0, 0
         }
         // the same --debug-prefix-map as the DWARF: a std header read from the
         // compiler's own lib directory reads "lib/map.fly.h", not a machine path
@@ -322,10 +341,7 @@ public class CodeGenExpr : SemaVisitor {
         if o != null {
             path = remapPath(path, o.getDebugPrefixMap())
         }
-        string file = str.concat(path, ":")
-        string line = str.concat(str.convert(sm.getLineNumber(loc)), ":")
-        string fileLine = str.concat(file, line)
-        return str.concat(fileLine, str.convert(sm.getColumnNumber(loc)))
+        return path, sm.getLineNumber(loc), sm.getColumnNumber(loc)
     }
 
     // newBlock — append a fresh basic block to the current function.
