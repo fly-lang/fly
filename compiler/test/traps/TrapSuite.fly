@@ -29,6 +29,10 @@ private void trapFailBuilt(const int code, const string what) {
     fail code, m
 }
 
+private int trapGaugeV(const Gauge g) {
+    return g.v
+}
+
 private void trapFail(const int c) {
     fail c
 }
@@ -157,25 +161,54 @@ suite TrapSuite {
         case "a field of a null reference": {
             Gauge g = null
             g.v = 3
-        } expect fail 134, "accessing field 'v' of a null 'Gauge' at compiler/test/traps/TrapSuite.fly:159:13"
+        } expect fail 2993, "accessing field 'v' of a null 'Gauge' at compiler/test/traps/TrapSuite.fly:163:13"
         case "a method of a null reference": {
             Gauge g = null
             int n = g.size()
             n = n + 1
-        } expect fail 134, "calling 'size' on a null 'Gauge' at compiler/test/traps/TrapSuite.fly:163:13"
+        } expect fail 2993, "calling 'size' on a null 'Gauge' at compiler/test/traps/TrapSuite.fly:167:13"
         case "a method of a null interface": {
             Shape s = null
             int a = s.area()
             a = a + 1
-        } expect fail 134, "calling 'area' on a null 'Shape' at compiler/test/traps/TrapSuite.fly:168:13"
-        // after `delete g` the variable is null: a later use stops on the null
+        } expect fail 2993, "calling 'area' on a null 'Shape' at compiler/test/traps/TrapSuite.fly:172:13"
+        // after `delete g` the variable is null: a later use fails on the null
         // check instead of reading freed memory
         case "a variable used after its delete": {
             Gauge g = new Gauge()
             delete g
             int n = g.size()
             n = n + 1
-        } expect fail 134, "calling 'size' on a null 'Gauge' at compiler/test/traps/TrapSuite.fly:176:13"
+        } expect fail 2993, "calling 'size' on a null 'Gauge' at compiler/test/traps/TrapSuite.fly:180:13"
+        // a null reference is a failure (fly-lang/fly#367): a handle catches it,
+        // in the function that reads through it or in a caller
+        case "a handle catches a null reference": {
+            Gauge g = null
+            bool caught = false
+            handle {
+                int n = g.size()
+                n = n + 1
+            }
+            if error {
+                caught = true
+            }
+            if caught == false {
+                fail 1, "no failure for a null reference"
+            }
+        }
+        case "a null read in a called function": {
+            bool caught = false
+            handle {
+                int n = trapGaugeV(null)
+                n = n + 1
+            }
+            if error {
+                caught = true
+            }
+            if caught == false {
+                fail 1, "no failure from the called function"
+            }
+        }
         // a valid reference runs untouched: the check costs a comparison, never a
         // different result; calls through `this` are not checked at all
         case "a valid reference": {
@@ -196,21 +229,21 @@ suite TrapSuite {
             Cell b = a
             delete a
             delete b
-        } expect fail 134, "double delete of a 'Cell' at compiler/test/traps/TrapSuite.fly:198:13"
+        } expect fail 134, "double delete of a 'Cell' at compiler/test/traps/TrapSuite.fly:231:13"
         // a destructor that deletes a field referring to the object being deleted
         // (fly-lang/fly#334): it used to run again until the stack overflowed
         case "a destructor deleting its own object": {
             Ring a = new Ring()
             a.next = a
             delete a
-        } expect fail 134, "double delete of a 'Ring' at compiler/test/traps/TrapSuite.fly:58:9"
+        } expect fail 134, "double delete of a 'Ring' at compiler/test/traps/TrapSuite.fly:62:9"
         case "two destructors deleting each other": {
             Ring a = new Ring()
             Ring b = new Ring()
             a.next = b
             b.next = a
             delete a
-        } expect fail 134, "double delete of a 'Ring' at compiler/test/traps/TrapSuite.fly:58:9"
+        } expect fail 134, "double delete of a 'Ring' at compiler/test/traps/TrapSuite.fly:62:9"
         // the limit of the double-delete check (fly-lang/fly#334, documented): the
         // next `new Reused()` takes the freed slot at once, so `delete y` deletes
         // `z`, and the call on `z` stops on the dead method table

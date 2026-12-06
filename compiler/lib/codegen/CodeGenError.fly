@@ -105,6 +105,7 @@ public class CodeGenError {
         // terminator (the block itself gets closed by the surrounding flow).
         pointer deadBB = cge.newBlock("afterfail")
         cge.position(deadBB)
+        cge.getNull().setDead()
         delete vals
         delete ops
     }
@@ -149,7 +150,13 @@ public class CodeGenError {
             llvm.buildStructGEP2(b, errTy, errPtr, 1, "estr", sp)
             llvm.buildStore(b, buf, sp)
         }
+        CodeGenError.failExit(cge)
+    }
 
+    // failExit — the way out of a failure the compiler raised, its code and
+    // message already in the error: the enclosing handle's safe block, the suite
+    // case's end, or a return.
+    public static void failExit(const CodeGenExpr cge) {
         cge.noteFailSource()
         pointer safe = cge.getHandleSafe()
         if safe != 0 {
@@ -163,6 +170,64 @@ public class CodeGenError {
         } else {
             CodeGenError.returnFailing(cge)
         }
+    }
+
+    // nullCode — the failure code of a method call or a field access on a null
+    // reference (fly-lang/fly#367), after the array size's 2992. Up to 0.16.0 a
+    // null reference stopped the program with 134.
+    public static int nullCode() {
+        return 2993
+    }
+
+    // failNullAt — a null reference fails with nullCode() and the message
+    // "<what> at <file>:<line>:<col>". The runtime puts the message together
+    // (err_msg_at) only when the failure happens, from the module's one copy of
+    // each text and file name, so a check costs no string of its own
+    // (fly-lang/fly#318). Like failWithCode it leaves the builder in the
+    // failing block, terminated.
+    public static void failNullAt(const CodeGenExpr cge, const string what) {
+        string file = ""
+        int line = 0
+        int col = 0
+        file, line, col = cge.stmtPlace()
+        if str.isEmpty(file) {
+            CodeGenError.failWithCode(cge, CodeGenError.nullCode(), what)
+            return
+        }
+        LLVM llvm = cge.getLLVM()
+        pointer b = cge.getBuilder()
+        CodeGenModule cgm = cge.getCgm()
+        pointer errTy = cgm.getErrorTy()
+        pointer errPtr = cge.getErrPtr()
+        pointer i32
+        llvm.int32TypeInContext(cgm.getCtx(), i32)
+        pointer ptrTy = cge.ptrType()
+        pointer cv
+        llvm.constInt(i32, (long)CodeGenError.nullCode(), true, cv)
+        pointer cp
+        llvm.buildStructGEP2(b, errTy, errPtr, 0, "ecode", cp)
+        llvm.buildStore(b, cv, cp)
+        pointer lineV
+        llvm.constInt(i32, line, false, lineV)
+        pointer colV
+        llvm.constInt(i32, col, false, colV)
+        List<pointer> tys = new List<pointer>()
+        tys.add(ptrTy)
+        tys.add(ptrTy)
+        tys.add(i32)
+        tys.add(i32)
+        List<pointer> args = new List<pointer>()
+        args.add(cgm.trapStr(what))
+        args.add(cgm.trapStr(file))
+        args.add(lineV)
+        args.add(colV)
+        pointer msg = cgm.callRt("err_msg_at", ptrTy, tys, args)
+        delete args
+        delete tys
+        pointer sp
+        llvm.buildStructGEP2(b, errTy, errPtr, 1, "estr", sp)
+        llvm.buildStore(b, msg, sp)
+        CodeGenError.failExit(cge)
     }
 
     // propagate — emitted right after every call to a Fly function (plain, method,

@@ -65,6 +65,7 @@ public class CodeGenExpr : SemaVisitor {
                            // its checks and exits are recorded (fly-lang/fly#317)
     bool relayReturns      // handleSafe is a relay (a half-built object released, then on
                            // to the outer exit) and that exit returns from the function
+    NullFacts nn           // the references known not null here (fly-lang/fly#367)
 
     public CodeGenExpr(const CodeGenModule cgm) {
         this.cgm = cgm
@@ -91,6 +92,11 @@ public class CodeGenExpr : SemaVisitor {
         this.traceName = ""
         this.staticInitOf = ""
         this.staticInitAt = 0
+        this.nn = new NullFacts()
+    }
+
+    public NullFacts getNull() {
+        return this.nn
     }
 
     // The body of a class's lazy static initializers (CodeGenClass.
@@ -194,8 +200,32 @@ public class CodeGenExpr : SemaVisitor {
     public void noteFailSource() {
         if this.fn != null {
             if this.failReturns() {
-                this.fn.setFailsHere(true)
+                if this.nn.capturing {
+                    // a pending null check: its loop decides (CodeGenNull)
+                    this.nn.captured = true
+                } else {
+                    this.fn.setFailsHere(true)
+                }
             }
+        }
+    }
+
+    // acceptRegion — a block a failure may leave from anywhere in it (a suite
+    // case, a test): after it, only what held before and it never wrote is
+    // known (CodeGenNull).
+    public void acceptRegion(const SemaStmt body) {
+        NullState before = this.nn.save(this.terminated)
+        pointer mark = this.nn.mark()
+        body.accept(this)
+        this.nn.since(before, mark)
+        delete before
+    }
+
+    // markFailsHere — a failure leaves this function (a pending null check its
+    // loop kept, CodeGenNull).
+    public void markFailsHere() {
+        if this.fn != null {
+            this.fn.setFailsHere(true)
         }
     }
 
@@ -256,19 +286,43 @@ public class CodeGenExpr : SemaVisitor {
         this.terminated = false
     }
 
-    // nullCheck — stop the program with a diagnostic when the object reference
-    // `obj` is null, before anything reads through it. Always emitted, in every
-    // build (maintainer's decision for phase 2): a null reference ends with
-    // "error 134: null reference: <what> at <file>:<line>:<col>", never a crash.
-    // `what` says what was attempted ("calling 'size' on a null 'Box'"). The
-    // position is the statement's: expressions carry no location of their own.
-    public void nullCheck(const pointer obj, const string what) {
+    // nullCheck — fail with CodeGenError.nullCode() when the object reference
+    // `obj`, the value of `recv`, is null, before anything reads through it
+    // (fly-lang/fly#367; up to 0.16.0 the program stopped with 134). The failure
+    // says "null reference: <what> at <file>:<line>:<col>"; `what` says what was
+    // attempted ("calling 'size' on a null 'Box'"), the position is the
+    // statement's: expressions carry no location of their own.
+    //
+    // No check where `recv` is known not to be null (CodeGenNull); a check that
+    // relies on what was known before the loop around it waits for the end of
+    // the loop. After the check `recv` is known: the failing path leaves.
+    public void nullCheck(const SemaExpr recv, const pointer obj, const string what) {
+        if this.nn.safe(recv) {
+            return
+        }
+        bool pending = this.nn.knows(recv)
         pointer ptrTy = this.ptrType()
         pointer nul
         this.llvm.constPointerNull(ptrTy, nul)
         pointer isNull
         this.llvm.buildICmp(this.builder, 32, obj, nul, "isnull", isNull)
-        this.trapIf(isNull, str.concat("null reference: ", what), "null")
+        pointer failBB = this.newBlock("null.fail")
+        pointer okBB = this.newBlock("null.ok")
+        pointer br
+        this.llvm.buildCondBr(this.builder, isNull, failBB, okBB, br)
+        this.terminated = true
+        this.position(failBB)
+        if pending {
+            this.nn.capturing = true
+            this.nn.captured = false
+        }
+        CodeGenError.failNullAt(this, str.concat("null reference: ", what))
+        if pending {
+            this.nn.capturing = false
+            this.nn.pend(br, recv, this.nn.captured)
+        }
+        this.position(okBB)
+        this.nn.add(recv)
     }
 
     // trapIf — stop the program with "error 134: <what> at <file>:<line>:<col>" when
@@ -759,6 +813,7 @@ public class CodeGenExpr : SemaVisitor {
     }
     public void visit(const SemaDeclStmt node) {
         CodeGenStmt.decl(this, node)
+        this.nn.assigned(node.getVar(), node.getExpr())
         CodeGenDebug dbg = this.cgm.getDebug()
         if dbg != null {
             SemaLocalVar dv = node.getVar()
@@ -852,6 +907,8 @@ public class CodeGenExpr : SemaVisitor {
     public void genVarAccess(const SemaVar v) {
         pointer addr = v.getLlvmAlloca()
         if this.addrMode {
+            // whoever takes its address may write it (CodeGenNull)
+            this.nn.kill(v)
             v.setLlvmValue(addr)
         } else {
             pointer ty = this.lowerType(v.getType())
@@ -921,6 +978,7 @@ public class CodeGenExpr : SemaVisitor {
         ASTBinaryKind k = ba.getBinaryKind()
         if k == ASTBinaryKind.OP_BINARY_ASSIGN {
             CodeGenExprOps.assign(this, node)
+            this.nn.assigned(node.getLeft(), node.getRight())
         } elsif ba.isCompoundAssign() {
             CodeGenExprOps.compoundAssign(this, node, k)
         } elsif k == ASTBinaryKind.OP_BINARY_LOGIC_AND {
@@ -1034,7 +1092,12 @@ public class CodeGenExpr : SemaVisitor {
         CodeGenError.emitFail(this, node)
     }
     public void visit(const SemaHandleStmt node) {
+        // a failure leaves the block from anywhere in it
+        NullState before = this.nn.save(this.terminated)
+        pointer mark = this.nn.mark()
         CodeGenError.emitHandle(this, node)
+        this.nn.since(before, mark)
+        delete before
     }
 
     // ── stubbed (later stages) ────────────────────────────────────────────────
@@ -1068,7 +1131,11 @@ public class CodeGenExpr : SemaVisitor {
         CodeGenClass.structValue(this, node)
     }
     public void visit(const SemaLoopInStmt node) {
+        this.nn.loopBegin()
+        // the item is written at every turn
+        this.nn.kill(node.getItem())
         CodeGenArray.loopIn(this, node)
+        this.nn.loopEnd(this)
     }
     public void visit(const SemaDeleteStmt node) {
         CodeGenStmt.deleteStmt(this, node)
@@ -1174,7 +1241,7 @@ public class CodeGenExpr : SemaVisitor {
         this.caseDepth = this.frames.size()
         SemaBlockStmt body = node.getBody()
         if body != null {
-            body.accept(this)
+            this.acceptRegion(body)
         }
         this.caseEndBB = savedEnd
         this.caseDepth = savedCaseDepth
@@ -1302,7 +1369,7 @@ public class CodeGenExpr : SemaVisitor {
         this.caseDepth = this.frames.size()
         SemaBlockStmt body = node.getBody()
         if body != null {
-            body.accept(this)
+            this.acceptRegion(body)
         }
         this.caseEndBB = savedEnd
         this.caseDepth = savedCaseDepth
@@ -1356,7 +1423,7 @@ public class CodeGenExpr : SemaVisitor {
         this.position(bodyBB)
         SemaBlockStmt body = node.getBody()
         if body != null {
-            body.accept(this)
+            this.acceptRegion(body)
         }
         this.br(mergeBB)
         this.position(mergeBB)
@@ -1365,6 +1432,7 @@ public class CodeGenExpr : SemaVisitor {
     // delete() — the objects this one owns go with it.
     delete() {
         delete this.frames
+        delete this.nn
     }
 }
 

@@ -1,0 +1,98 @@
+namespace probe.rect
+
+// The library side of the probe (see compiler/test/probes/LibProbeSuite.fly):
+// a null reference is a failure (fly-lang/fly#367), so a function that may read
+// through one can fail and its header does not say `nofail`. A function whose
+// every access is known not to be null cannot fail through them: its header
+// says `nofail` (fly-lang/fly#317).
+
+public class Rect {
+
+    int w
+    Rect other
+
+    public Rect(const int w, const Rect other) {
+        this.w = w
+        this.other = other
+    }
+}
+
+// the checks the function writes itself
+public int area(const Rect ra) {
+    if ra == null {
+        return 0
+    }
+    return ra.w * ra.w
+}
+
+public int widthOr(const Rect rb, const int d) {
+    if rb != null {
+        return rb.w
+    }
+    return d
+}
+
+public bool wide(const Rect rc) {
+    return rc != null && rc.w > 10
+}
+
+public int elseSide(const Rect rd) {
+    if rd == null {
+        return 0
+    } else {
+        return rd.w
+    }
+}
+
+// a reference just made, and one copied from it
+public int made(const int width) {
+    const Rect re = new Rect(width, null)
+    const Rect rf = re
+    return rf.w + re.w
+}
+
+// known before a loop that does not write it
+public int sumW(const Rect rh, const int n) {
+    if rh == null {
+        return 0
+    }
+    int s = 0
+    int i = 0
+    while i < n {
+        s = s + rh.w
+        i = i + 1
+    }
+    return s
+}
+
+// proven by the loop's own condition
+public int walk(const Rect rj) {
+    Rect cur = rj
+    int s = 0
+    while cur != null {
+        s = s + cur.w
+        cur = cur.other
+    }
+    return s
+}
+
+// known before a loop that writes it: the check stays
+public int chain(const Rect ri, const int n) {
+    if ri == null {
+        return 0
+    }
+    Rect cur = ri
+    int s = 0
+    int i = 0
+    while i < n {
+        s = s + cur.w
+        cur = cur.other
+        i = i + 1
+    }
+    return s
+}
+
+// may read through a null
+public int width(const Rect rk) {
+    return rk.w
+}

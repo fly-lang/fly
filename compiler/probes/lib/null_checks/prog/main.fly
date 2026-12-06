@@ -1,0 +1,48 @@
+namespace probe.prog
+
+// The program side: the library's functions on valid and on null references; a
+// null read fails, and the caller catches it (fly-lang/fly#367).
+import probe.rect
+
+void main() {
+    rect.Rect b = new rect.Rect(12, null)
+    rect.Rect a = new rect.Rect(4, b)
+    if rect.area(null) != 0 || rect.area(a) != 16 {
+        fail 1
+    }
+    if rect.widthOr(null, 7) != 7 || rect.widthOr(a, 7) != 4 {
+        fail 2
+    }
+    if rect.wide(null) || rect.wide(a) || rect.wide(b) == false {
+        fail 3
+    }
+    if rect.elseSide(null) != 0 || rect.elseSide(b) != 12 {
+        fail 4
+    }
+    if rect.sumW(a, 3) != 12 {
+        fail 5
+    }
+    if rect.walk(a) != 16 {
+        fail 6
+    }
+    if rect.chain(a, 2) != 16 {
+        fail 7
+    }
+    // the third turn reads through a null
+    handle {
+        int c = rect.chain(a, 3)
+        c = c + 1
+    }
+    if error == false {
+        fail 8
+    }
+    handle {
+        int k = rect.width(null)
+        k = k + 1
+    }
+    if error == false {
+        fail 9
+    }
+    delete a
+    delete b
+}

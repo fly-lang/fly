@@ -56,6 +56,32 @@ private int trapGuarded(const int c) nofail {
     return c
 }
 
+// trapChain — reads `first` and then null: `cur` is known before the loop, but
+// the loop writes it, so the check inside the loop stays (fly-lang/fly#367).
+private int trapChain(const CallBox first, const int n) {
+    if first == null {
+        return 0
+    }
+    CallBox cur = first
+    int s = 0
+    int i = 0
+    while i < n {
+        s = s + cur.v
+        cur = null
+        i = i + 1
+    }
+    return s
+}
+
+// trapNoBox — null, through a call the optimizer does not see into at -O0.
+private CallBox trapNoBox() {
+    return null
+}
+
+private int trapBoxV(const CallBox b) nofail {
+    return b.v
+}
+
 // trapDown — n frames deep; a, b and c stay live across the call and the result
 // is combined after it, so no optimization level turns the recursion into a loop.
 private int trapDown(const int n, const int a, const int b, const int c) {
@@ -139,7 +165,7 @@ suite OptimizedTrapSuite {
             int n = trapCount(2)
             int[n] a
             a[0] = 1
-        } expect fail 2992, "negative array size at compiler/test/traps/OptimizedTrapSuite.fly:140:13"
+        } expect fail 2992, "negative array size at compiler/test/traps/OptimizedTrapSuite.fly:166:13"
         case "an array size that wraps": {
             long n = trapHugeSize(4)
             long[n] a
@@ -188,12 +214,12 @@ suite OptimizedTrapSuite {
             int m1 = -1
             int q = min / m1
             q = q + 1
-        } expect fail 134, "the minimum value divided by -1 at compiler/test/traps/OptimizedTrapSuite.fly:189:13"
+        } expect fail 134, "the minimum value divided by -1 at compiler/test/traps/OptimizedTrapSuite.fly:215:13"
         case "a remainder by zero": {
             long x = 17
             long d = 0
             x %= d
-        } expect fail 134, "division by zero at compiler/test/traps/OptimizedTrapSuite.fly:195:13"
+        } expect fail 134, "division by zero at compiler/test/traps/OptimizedTrapSuite.fly:221:13"
         case "an int sum that does not fit": {
             int n = trapTotal(2147483647, 1)
             n = n + 1
@@ -201,17 +227,17 @@ suite OptimizedTrapSuite {
         case "an increment past the maximum": {
             long n = 9223372036854775807
             n++
-        } expect fail 134, "integer overflow in '++' at compiler/test/traps/OptimizedTrapSuite.fly:203:13"
+        } expect fail 134, "integer overflow in '++' at compiler/test/traps/OptimizedTrapSuite.fly:229:13"
         case "a compound assignment that does not fit the variable": {
             short s = 32000
             s += 1000
-        } expect fail 134, "the result does not fit in 'short' at compiler/test/traps/OptimizedTrapSuite.fly:207:13"
+        } expect fail 134, "the result does not fit in 'short' at compiler/test/traps/OptimizedTrapSuite.fly:233:13"
         case "an unsigned subtraction below zero": {
             uint have = 3
             uint take = 5
             uint left = have - take
             left = left + 1
-        } expect fail 134, "integer overflow in '-' at compiler/test/traps/OptimizedTrapSuite.fly:212:13"
+        } expect fail 134, "integer overflow in '-' at compiler/test/traps/OptimizedTrapSuite.fly:238:13"
     }
 
     void nofailTest() {
@@ -226,6 +252,35 @@ suite OptimizedTrapSuite {
             int r = trapGuarded(6)
             r = r + 1
         } expect fail 134, "error 134: a failure cannot leave the nofail function 'trapGuarded'"
+    }
+
+    void nullTest() {
+        // a null reference is a failure (fly-lang/fly#367); a loop that writes the
+        // variable keeps the check that relies on what was known before it
+        case "a loop that writes the variable keeps its check": {
+            CallBox b = new CallBox()
+            int s = trapChain(b, 3)
+            s = s + 1
+        } expect fail 2993, "accessing field 'v' of a null 'CallBox' at compiler/test/traps/OptimizedTrapSuite.fly:69:9"
+        case "a handle catches a null reference": {
+            CallBox b = trapNoBox()
+            bool caught = false
+            handle {
+                int n = b.size()
+                n = n + 1
+            }
+            if error {
+                caught = true
+            }
+            if caught == false {
+                fail 1, "no failure for a null reference"
+            }
+        }
+        // like any failure, a null read stops at the edge of a nofail function
+        case "a null read in a nofail function": {
+            int v = trapBoxV(trapNoBox())
+            v = v + 1
+        } expect fail 134, "error 134: a failure cannot leave the nofail function 'trapBoxV'"
     }
 
     void deletedTest() {

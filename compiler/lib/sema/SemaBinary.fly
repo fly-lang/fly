@@ -31,6 +31,9 @@ public class SemaBinary : SemaExpr {
     public SemaExpr getRight() {
         return this.right
     }
+    public SemaBinary asBinary() {
+        return this
+    }
     public void accept(const SemaVisitor v) {
         v.visit(this)
     }

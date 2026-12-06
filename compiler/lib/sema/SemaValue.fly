@@ -193,6 +193,9 @@ public class SemaNullValue : SemaValue {
     public SemaNullValue(const ASTNullValue ast, const SemaType type) {
         super(ast, type)
     }
+    public bool isNullLiteral() {
+        return true
+    }
     public void accept(const SemaVisitor v) {
         v.visit(this)
     }

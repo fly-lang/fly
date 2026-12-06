@@ -955,11 +955,20 @@ public class CodeGenExprOps {
         }
         cge.setTerminated(true)
 
+        // the right operand knows what the left proves (`x != null && x.ok()`);
+        // after the operator, what the left left and the right did not write
+        // (CodeGenNull)
+        NullFacts nn = cge.getNull()
+        NullState afterLeft = nn.save(false)
+        pointer rmark = nn.mark()
         cge.position(rhsBB)
+        nn.restore(afterLeft, left, k == ASTBinaryKind.OP_BINARY_LOGIC_AND)
         pointer rv = cge.gen(right)
         rv = cge.coerce(rv, right.getType(), bt)
         llvm.buildStore(cge.getBuilder(), rv, slot)
         cge.br(mergeBB)
+        nn.since(afterLeft, rmark)
+        delete afterLeft
 
         cge.position(mergeBB)
         pointer loaded
@@ -1488,20 +1497,33 @@ public class CodeGenExprOps {
         pointer cbr
         llvm.buildCondBr(b, cv, thenBB, elseBB, cbr)
         cge.setTerminated(true)
+        // like an `if`: each side knows what the condition proves for it
+        // (CodeGenNull)
+        NullFacts nn = cge.getNull()
+        SemaExpr cond = node.getCond()
+        NullState base = nn.save(false)
 
         cge.position(thenBB)
+        nn.restore(base, cond, true)
         SemaExpr te = node.getTrueExpr()
         pointer tv = cge.gen(te)
         tv = cge.coerce(tv, te.getType(), node.getType())
         llvm.buildStore(cge.getBuilder(), tv, slot)
         cge.br(mergeBB)
+        NullState thenEnd = nn.save(false)
 
         cge.position(elseBB)
+        nn.restore(base, cond, false)
         SemaExpr fe = node.getFalseExpr()
         pointer fv = cge.gen(fe)
         fv = cge.coerce(fv, fe.getType(), node.getType())
         llvm.buildStore(cge.getBuilder(), fv, slot)
         cge.br(mergeBB)
+        NullState elseEnd = nn.save(false)
+        nn.meet(thenEnd, elseEnd)
+        delete base
+        delete thenEnd
+        delete elseEnd
 
         cge.position(mergeBB)
         pointer loaded

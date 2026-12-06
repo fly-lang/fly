@@ -2011,7 +2011,7 @@ public class CodeGenClass {
         pointer structTy = cls.getLlvmStructType()
         if needsNullCheck(parent, cls) {
             string onWhat = str.concat("' on a null '", str.concat(cls.getName(), "'"))
-            cge.nullCheck(objPtr, str.concat(str.concat("calling '", fn.getName()), onWhat))
+            cge.nullCheck(parent, objPtr, str.concat(str.concat("calling '", fn.getName()), onWhat))
         }
 
         // super calls dispatch DIRECT to the resolved base function — loading the
@@ -2228,7 +2228,7 @@ public class CodeGenClass {
         string fname = mast.getName()
         if needsNullCheck(parent, cls) {
             string ofWhat = str.concat("' of a null '", str.concat(cls.getName(), "'"))
-            cge.nullCheck(objPtr, str.concat(str.concat("accessing field '", fname), ofWhat))
+            cge.nullCheck(parent, objPtr, str.concat(str.concat("accessing field '", fname), ofWhat))
         }
         int idx = fieldIndex(cls, fname)
         pointer fldPtr

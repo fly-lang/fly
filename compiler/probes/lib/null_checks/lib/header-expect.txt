@@ -1,0 +1,9 @@
+Rect ra) nofail
+Rect rb, const int d) nofail
+Rect rc) nofail
+Rect rd) nofail
+made(const int width) nofail
+Rect rh, const int n) nofail
+Rect rj) nofail
+!Rect ri, const int n) nofail
+!Rect rk) nofail

@@ -512,6 +512,7 @@ public class CodeGenStmt {
         pointer r
         llvm.buildRetVoid(cge.getBuilder(), r)
         cge.setTerminated(true)
+        cge.getNull().setDead()
     }
 
     // ifStmt — cond/then, an elsif chain, and an optional else, merging at ifcont.
@@ -534,14 +535,22 @@ public class CodeGenStmt {
         pointer cbr
         llvm.buildCondBr(b, cv, thenBB, nextBB, cbr)
         cge.setTerminated(true)
+        // each branch knows what the condition proves for it; after the `if`,
+        // what every branch that reaches its end knows (CodeGenNull)
+        NullFacts nn = cge.getNull()
+        NullState base = nn.save(false)
 
         cge.position(thenBB)
+        nn.restore(base, cond, true)
         if thenS != null {
             thenS.accept(cge)
         }
+        NullState thenEnd = nn.save(cge.isTerminated())
         cge.br(mergeBB)
 
         cge.position(nextBB)
+        nn.restore(base, cond, false)
+        NullState restEnd = null
         if idx < elsifs.size() {
             SemaRuleStmt r = elsifs.get(idx)
             // The elsif condition belongs to the elsif's own line; its block
@@ -551,12 +560,19 @@ public class CodeGenStmt {
                 dbg.atStmt(r.getStmt())
             }
             emitIfChain(cge, r.getExpr(), r.getStmt(), elsifs, idx + 1, elseS, mergeBB)
+            // the rest of the chain has met its branches already
+            restEnd = nn.save(false)
         } else {
             if elseS != null {
                 elseS.accept(cge)
             }
+            restEnd = nn.save(cge.isTerminated())
             cge.br(mergeBB)
         }
+        nn.meet(thenEnd, restEnd)
+        delete base
+        delete thenEnd
+        delete restEnd
     }
 
     // loopStmt — while/for: init → cond → body → post → cond, exit on false cond.
@@ -585,6 +601,11 @@ public class CodeGenStmt {
         } else {
             cge.br(condBB)
         }
+        // what was known before the loop holds in it only if the loop does not
+        // write it (CodeGenNull)
+        NullFacts nn = cge.getNull()
+        nn.loopBegin()
+        NullState atHead = nn.save(false)
 
         // cond — reached again from the end of the body, so give it back the
         // loop's own line rather than the last body statement's.
@@ -602,6 +623,9 @@ public class CodeGenStmt {
         } else {
             cge.br(bodyBB)
         }
+        // the body knows what the condition proves; a do/while body runs once
+        // before it
+        NullState atCond = nn.save(false)
 
         // body (save/restore enclosing break/continue targets)
         pointer savedBreak = cge.getBreakTarget()
@@ -613,6 +637,13 @@ public class CodeGenStmt {
         cge.setBreakDepth(cge.getFrameDepth())
         cge.setContinueDepth(cge.getFrameDepth())
         cge.position(bodyBB)
+        if atEnd {
+            nn.restore(atHead, null, true)
+        } else {
+            nn.restore(atCond, cond, true)
+        }
+        NullState atBody = nn.save(false)
+        pointer bodyMark = nn.mark()
         SemaStmt body = node.getBody()
         if body != null {
             body.accept(cge)
@@ -623,8 +654,10 @@ public class CodeGenStmt {
         cge.setBreakDepth(savedBreakDepth)
         cge.setContinueDepth(savedContDepth)
 
-        // post
+        // post — reached from the end of the body and from every `continue`:
+        // what the body started with and never wrote
         cge.position(postBB)
+        nn.since(atBody, bodyMark)
         List<SemaStmt> post = node.getPost()
         int j = 0
         while j < post.size() {
@@ -633,6 +666,10 @@ public class CodeGenStmt {
             j = j + 1
         }
         cge.br(condBB)
+        nn.loopEnd(cge)
+        delete atHead
+        delete atCond
+        delete atBody
 
         cge.position(exitBB)
     }
@@ -649,6 +686,11 @@ public class CodeGenStmt {
         pointer b = cge.getBuilder()
 
         pointer sel = cge.gen(node.getExpr())
+        // every case starts from what the selector left; after the switch,
+        // what held before and no case wrote (CodeGenNull)
+        NullFacts nn = cge.getNull()
+        NullState atSel = nn.save(false)
+        pointer swMark = nn.mark()
         List<SemaRuleStmt> cases = node.getCases()
         int n = (int)cases.size()
 
@@ -702,6 +744,7 @@ public class CodeGenStmt {
             SemaRuleStmt r = cases.get(i)
             pointer caseBB = caseBBs.get(i)
             cge.position(caseBB)
+            nn.restore(atSel, null, true)
             SemaStmt cs = r.getStmt()
             // a shared value (null block) runs the next case's body; a body leaves
             // the switch. br() is a no-op when the body already terminated
@@ -721,9 +764,12 @@ public class CodeGenStmt {
 
         if defS != null {
             cge.position(defaultBB)
+            nn.restore(atSel, null, true)
             defS.accept(cge)
             cge.br(exitBB)
         }
+        nn.since(atSel, swMark)
+        delete atSel
 
         cge.setBreakTarget(savedBreak)
         cge.setBreakDepth(savedBreakDepth)
@@ -740,6 +786,7 @@ public class CodeGenStmt {
         }
         cge.emitCleanup(cge.getFrameDepth() - cge.getBreakDepth())
         cge.br(cge.getBreakTarget())
+        cge.getNull().setDead()
     }
     public static void continueStmt(const CodeGenExpr cge, const SemaContinueStmt node) {
         if cge.isTerminated() {
@@ -747,5 +794,6 @@ public class CodeGenStmt {
         }
         cge.emitCleanup(cge.getFrameDepth() - cge.getContinueDepth())
         cge.br(cge.getContinueTarget())
+        cge.getNull().setDead()
     }
 }
