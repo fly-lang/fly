@@ -1,5 +1,6 @@
 import fly.assert
 import fly.str
+import fly.data.List
 import fly.data.Map
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -28,6 +29,7 @@ import fly.data.Map
 //
 // Assert codes: 1xx empty, 2xx basics, 3xx collisions, 4xx tombstones,
 // 5xx rehash, 6xx string keys, 7xx string values, 8xx mixed kinds, 9xx clear,
+// 10xx keys()/values() (fly-lang/fly#213),
 // 95x seeded hash (spread of keys spaced by a power of two, churn).
 // ─────────────────────────────────────────────────────────────────────────────
 
@@ -683,6 +685,92 @@ suite MapSuite {
                 i = i + 1
             }
             assert.assertEqI(bad, 0, 967)
+            delete m
+        }
+    }
+
+    // ── keys() / values() ────────────────────────────────────────────────────
+    void keysValuesTest() {
+        case "an empty map gives empty lists": {
+            Map<int, int> m = new Map<int, int>()
+            List<int> ks = m.keys()
+            List<int> vs = m.values()
+            assert.assertEqI((int)ks.size(), 0, 1001)
+            assert.assertEqI((int)vs.size(), 0, 1002)
+            delete ks
+            delete vs
+            delete m
+        }
+        case "every key once, values paired with their keys": {
+            Map<int, int> m = new Map<int, int>()
+            int i = 0
+            while i < 200 {
+                m.put(i, i * 10)
+                i = i + 1
+            }
+            i = 0
+            while i < 200 {
+                m.remove(i)                                    // tombstones are skipped
+                i = i + 3
+            }
+            m.put(5, 555)                                      // an update
+            List<int> ks = m.keys()
+            List<int> vs = m.values()
+            assert.assertEqI((int)ks.size(), (int)m.size(), 1003)
+            assert.assertEqI((int)vs.size(), (int)m.size(), 1004)
+            long sum = 0
+            pointer j = 0
+            while j < ks.size() {
+                int k = ks.get(j)
+                assert.assertTrue(k % 3 != 0, 1005)
+                assert.assertEqI(vs.get(j), m.get(k), 1006)
+                sum = sum + k
+                j = j + 1
+            }
+            long expected = 0
+            i = 0
+            while i < 200 {
+                if i % 3 != 0 {
+                    expected = expected + i
+                }
+                i = i + 1
+            }
+            assert.assertEqL(sum, expected, 1007)
+            assert.assertTrue(vs.has(555), 1008)
+            assert.assertFalse(vs.has(50), 1009)
+            delete ks
+            delete vs
+            delete m
+        }
+        case "the lists are copies the map does not own": {
+            Map<string, string> m = new Map<string, string>()
+            m.put("a", "one")
+            m.put("b", "two")
+            List<string> ks = m.keys()
+            List<string> vs = m.values()
+            m.clear()
+            assert.assertEqI((int)ks.size(), 2, 1010)
+            ks.sort()
+            assert.assertStr(ks.get(0), "a", 1011)
+            assert.assertStr(ks.get(1), "b", 1012)
+            assert.assertTrue(vs.has("one"), 1013)
+            assert.assertTrue(vs.has("two"), 1014)
+            delete ks
+            delete vs
+            delete m
+        }
+        case "for-in over the keys": {
+            Map<string, int> m = new Map<string, int>()
+            m.put("x", 1)
+            m.put("y", 2)
+            m.put("z", 3)
+            List<string> ks = m.keys()
+            int total = 0
+            for k in ks {
+                total = total + m.get(k)
+            }
+            assert.assertEqI(total, 6, 1015)
+            delete ks
             delete m
         }
     }

@@ -199,6 +199,24 @@ public class Set<T> {
         return this.count
     }
 
+    // values — the elements, in a new List the caller deletes (fly-lang/fly#213),
+    // in an unspecified order (it follows the buckets, see above).
+    public List<T> values() {
+        List<T> out = new List<T>()
+        T k
+        pointer i = 0
+        while i < this.cap {
+            byte fl = 0
+            fly.llvm.ptrByteAt(this.flags, i, fl)
+            if fl == 1 {
+                fly.llvm.slotReadT(this.keys, i * this.stride, k)
+                out.add(k)
+            }
+            i = i + 1
+        }
+        return out
+    }
+
     // clear — release every element and the storage: the container is empty, as a
     // new one, and may be filled again.
     public void clear() {

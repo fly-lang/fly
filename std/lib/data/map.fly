@@ -263,6 +263,44 @@ public class Map<K, V> {
         return this.count
     }
 
+    // keys — the keys, in a new List the caller deletes (fly-lang/fly#213). Their
+    // order is unspecified (it follows the buckets, see above) but matches
+    // values(): the i-th value belongs to the i-th key while the map does not
+    // change.
+    public List<K> keys() {
+        List<K> out = new List<K>()
+        K k
+        pointer i = 0
+        while i < this.cap {
+            byte fl = 0
+            fly.llvm.ptrByteAt(this.flags, i, fl)
+            if fl == 1 {
+                fly.llvm.slotReadT(this.keys, i * this.kstride, k)
+                out.add(k)
+            }
+            i = i + 1
+        }
+        return out
+    }
+
+    // values — the values, in a new List the caller deletes, in the order of
+    // keys() (fly-lang/fly#213).
+    public List<V> values() {
+        List<V> out = new List<V>()
+        V v
+        pointer i = 0
+        while i < this.cap {
+            byte fl = 0
+            fly.llvm.ptrByteAt(this.flags, i, fl)
+            if fl == 1 {
+                fly.llvm.slotReadT(this.vals, i * this.vstride, v)
+                out.add(v)
+            }
+            i = i + 1
+        }
+        return out
+    }
+
     // clear — release every element and the storage: the container is empty, as a
     // new one, and may be filled again.
     public void clear() {

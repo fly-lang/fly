@@ -21,7 +21,7 @@ import fly.data.Deque
 // two copies of the grow block are distinct code paths.
 //
 // Assert codes: 1xx empty, 2xx both ends, 3xx wraparound, 4xx growth,
-// 5xx strings, 6xx element kinds.
+// 5xx strings, 6xx element kinds, 7xx has() (fly-lang/fly#213).
 // ─────────────────────────────────────────────────────────────────────────────
 
 suite DequeSuite {
@@ -369,6 +369,48 @@ suite DequeSuite {
             assert.assertEqP(d.popFront(), 2048, 611)
             assert.assertEqP(d.popFront(), 1024, 612)
             assert.assertNull(d.popFront(), 613)
+            delete d
+        }
+    }
+
+    // ── has() ────────────────────────────────────────────────────────────────
+    void hasTest() {
+        case "both ends and a miss": {
+            Deque<int> d = new Deque<int>()
+            assert.assertFalse(d.has(1), 701)
+            d.pushBack(2)
+            d.pushFront(1)
+            d.pushBack(3)
+            assert.assertTrue(d.has(1), 702)
+            assert.assertTrue(d.has(2), 703)
+            assert.assertTrue(d.has(3), 704)
+            assert.assertFalse(d.has(4), 705)
+            delete d
+        }
+        case "across the wraparound": {
+            Deque<int> d = new Deque<int>()
+            int i = 0
+            while i < 6 {
+                d.pushBack(i)
+                i = i + 1
+            }
+            int _a = d.popFront()
+            int _b = d.popFront()
+            d.pushBack(6)
+            d.pushBack(7)
+            d.pushBack(8)                                  // tail wraps past cap 8
+            assert.assertTrue(d.has(8), 706)
+            assert.assertTrue(d.has(2), 707)
+            assert.assertFalse(d.has(0), 708)              // popped
+            assert.assertFalse(d.has(1), 709)
+            delete d
+        }
+        case "strings by content": {
+            Deque<string> d = new Deque<string>()
+            d.pushBack("left")
+            d.pushFront("right")
+            assert.assertTrue(d.has(str.concat("le", "ft")), 710)
+            assert.assertFalse(d.has("lef"), 711)
             delete d
         }
     }

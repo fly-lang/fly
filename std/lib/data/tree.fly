@@ -101,6 +101,70 @@ public class Tree<K, V> {
         return this.count
     }
 
+    // keys — the keys in ascending order, in a new List the caller deletes
+    // (fly-lang/fly#213). An in-order walk with an explicit stack as deep as the
+    // tree.
+    public List<K> keys() {
+        List<K> out = new List<K>()
+        if this.root == 0 {
+            return out
+        }
+        pointer leftOff = this.kstride + this.vstride
+        pointer rightOff = leftOff + 8
+        pointer stkCap = (pointer)this.heightOf(this.root)
+        pointer stk = 0
+        fly.runtime.mem_alloc(stkCap * 8, stk)
+        pointer top = 0
+        pointer cur = this.root
+        K k
+        while cur != 0 || top > 0 {
+            while cur != 0 {
+                fly.llvm.ptrPokeLong(stk, top * 8, (long)cur)
+                top = top + 1
+                fly.llvm.ptrReadLong(cur, leftOff, cur)
+            }
+            top = top - 1
+            fly.llvm.ptrReadLong(stk, top * 8, cur)
+            fly.llvm.slotReadT(cur, 0, k)
+            out.add(k)
+            fly.llvm.ptrReadLong(cur, rightOff, cur)
+        }
+        fly.runtime.mem_free(stk, stkCap * 8)
+        return out
+    }
+
+    // values — the values in the order of their keys, ascending, in a new List
+    // the caller deletes (fly-lang/fly#213). The walk of keys().
+    public List<V> values() {
+        List<V> out = new List<V>()
+        if this.root == 0 {
+            return out
+        }
+        pointer valOff = this.kstride
+        pointer leftOff = this.kstride + this.vstride
+        pointer rightOff = leftOff + 8
+        pointer stkCap = (pointer)this.heightOf(this.root)
+        pointer stk = 0
+        fly.runtime.mem_alloc(stkCap * 8, stk)
+        pointer top = 0
+        pointer cur = this.root
+        V v
+        while cur != 0 || top > 0 {
+            while cur != 0 {
+                fly.llvm.ptrPokeLong(stk, top * 8, (long)cur)
+                top = top + 1
+                fly.llvm.ptrReadLong(cur, leftOff, cur)
+            }
+            top = top - 1
+            fly.llvm.ptrReadLong(stk, top * 8, cur)
+            fly.llvm.slotReadT(cur, valOff, v)
+            out.add(v)
+            fly.llvm.ptrReadLong(cur, rightOff, cur)
+        }
+        fly.runtime.mem_free(stk, stkCap * 8)
+        return out
+    }
+
     // clear — release every element and the storage: the container is empty, as a
     // new one, and may be filled again.
     public void clear() {

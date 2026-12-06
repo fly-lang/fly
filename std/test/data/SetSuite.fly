@@ -1,5 +1,6 @@
 import fly.assert
 import fly.str
+import fly.data.List
 import fly.data.Set
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -24,7 +25,8 @@ import fly.data.Set
 // and the spread and churn cases (9xx) make chains and tombstone reuse certain.
 //
 // Assert codes: 1xx empty, 2xx basics, 3xx collisions, 4xx tombstones,
-// 5xx rehash, 6xx strings, 7xx element kinds, 9xx seeded hash.
+// 5xx rehash, 6xx strings, 7xx element kinds, 8xx values() (fly-lang/fly#213),
+// 9xx seeded hash.
 // ─────────────────────────────────────────────────────────────────────────────
 
 suite SetSuite {
@@ -510,6 +512,53 @@ suite SetSuite {
                 i = i + 1
             }
             assert.assertEqI(bad, 0, 908)
+            delete s
+        }
+    }
+
+    // ── values() ─────────────────────────────────────────────────────────────
+    void valuesTest() {
+        case "an empty set gives an empty list": {
+            Set<int> s = new Set<int>()
+            List<int> vs = s.values()
+            assert.assertEqI((int)vs.size(), 0, 801)
+            delete vs
+            delete s
+        }
+        case "every element once": {
+            Set<int> s = new Set<int>()
+            int i = 0
+            while i < 100 {
+                s.add(i % 40)                                  // repeats are stored once
+                i = i + 1
+            }
+            s.remove(7)
+            List<int> vs = s.values()
+            assert.assertEqI((int)vs.size(), 39, 802)
+            vs.sort()
+            pointer j = 0
+            int want = 0
+            while j < vs.size() {
+                if want == 7 {
+                    want = 8
+                }
+                assert.assertEqI(vs.get(j), want, 803)
+                want = want + 1
+                j = j + 1
+            }
+            delete vs
+            delete s
+        }
+        case "strings, a copy the set does not own": {
+            Set<string> s = new Set<string>()
+            s.add("pear")
+            s.add("fig")
+            List<string> vs = s.values()
+            s.clear()
+            vs.sort()
+            assert.assertStr(vs.get(0), "fig", 804)
+            assert.assertStr(vs.get(1), "pear", 805)
+            delete vs
             delete s
         }
     }

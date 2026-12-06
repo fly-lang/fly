@@ -150,6 +150,23 @@ public class Deque<T> {
         return res
     }
 
+    // has — an element equal to `val` is in the deque (fly-lang/fly#213), in the
+    // natural order of List.sort: strings by content, structs member by member.
+    // A walk from the front.
+    public bool has(const T val) {
+        pointer i = 0
+        while i < this.len {
+            pointer idx = (this.head + i) & (this.cap - 1)
+            int c = 0
+            fly.llvm.slotCmpT(this.items, idx * this.stride, val, c)
+            if c == 0 {
+                return true
+            }
+            i = i + 1
+        }
+        return false
+    }
+
     public bool isEmpty() {
         return this.len == 0
     }

@@ -1,5 +1,6 @@
 import fly.assert
 import fly.str
+import fly.data.List
 import fly.data.Tree
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -23,7 +24,8 @@ import fly.data.Tree
 // subtrees of every node within one level, size() nodes).
 //
 // Assert codes: 1xx empty, 2xx put/get, 3xx remove shapes, 4xx root removal,
-// 5xx bulk, 6xx string keys, 7xx string values, 8xx kinds, 9xx balance.
+// 5xx bulk, 6xx string keys, 7xx string values, 8xx kinds, 9xx balance,
+// 10xx keys()/values() in ascending order (fly-lang/fly#213).
 // ─────────────────────────────────────────────────────────────────────────────
 
 suite TreeSuite {
@@ -752,6 +754,97 @@ suite TreeSuite {
             assert.assertTrue(t.height() <= 16, 922)   // 1.44·log2(2002) < 16
             assert.assertTrue(t.balanced(), 923)
             assert.assertEqI(t.get("key-01999"), 1999, 924)
+            delete t
+        }
+    }
+
+    // ── keys() / values(), ascending ─────────────────────────────────────────
+    void keysValuesTest() {
+        case "an empty tree gives empty lists": {
+            Tree<int, int> t = new Tree<int, int>()
+            List<int> ks = t.keys()
+            List<int> vs = t.values()
+            assert.assertEqI((int)ks.size(), 0, 1001)
+            assert.assertEqI((int)vs.size(), 0, 1002)
+            delete ks
+            delete vs
+            delete t
+        }
+        case "ascending keys, values in key order": {
+            Tree<int, int> t = new Tree<int, int>()
+            int i = 0
+            while i < 1000 {
+                int k = (i * 389) % 1000 - 500                 // a permutation of -500..499
+                t.put(k, k * 2)
+                i = i + 1
+            }
+            i = 0
+            while i < 1000 {
+                t.remove(i - 500)                              // keep the odd keys
+                i = i + 2
+            }
+            List<int> ks = t.keys()
+            List<int> vs = t.values()
+            assert.assertEqI((int)ks.size(), 500, 1003)
+            assert.assertEqI((int)vs.size(), 500, 1004)
+            pointer j = 0
+            int want = -499
+            while j < ks.size() {
+                assert.assertEqI(ks.get(j), want, 1005)
+                assert.assertEqI(vs.get(j), want * 2, 1006)
+                want = want + 2
+                j = j + 1
+            }
+            delete ks
+            delete vs
+            delete t
+        }
+        case "a single node and a right spine": {
+            Tree<int, string> t = new Tree<int, string>()
+            t.put(1, "a")
+            List<string> v1 = t.values()
+            assert.assertEqI((int)v1.size(), 1, 1007)
+            assert.assertStr(v1.get(0), "a", 1008)
+            int i = 2
+            while i <= 64 {
+                t.put(i, str.convert(i))
+                i = i + 1
+            }
+            List<int> ks = t.keys()
+            assert.assertEqI((int)ks.size(), 64, 1009)
+            assert.assertEqI(ks.get(63), 64, 1010)
+            delete v1
+            delete ks
+            delete t
+        }
+        case "string keys byte by byte, a copy the tree does not own": {
+            Tree<string, int> t = new Tree<string, int>()
+            t.put("banana", 2)
+            t.put("Apple", 1)
+            t.put("cherry", 3)
+            t.put("apple", 4)
+            List<string> ks = t.keys()
+            List<int> vs = t.values()
+            t.clear()
+            assert.assertStr(ks.get(0), "Apple", 1011)
+            assert.assertStr(ks.get(1), "apple", 1012)
+            assert.assertStr(ks.get(2), "banana", 1013)
+            assert.assertStr(ks.get(3), "cherry", 1014)
+            assert.assertEqI(vs.get(1), 4, 1015)
+            delete ks
+            delete vs
+            delete t
+        }
+        case "unsigned keys in unsigned order": {
+            Tree<uint, int> t = new Tree<uint, int>()
+            t.put(3000000000, 1)
+            t.put(5, 2)
+            t.put(2147483648, 3)
+            List<uint> ks = t.keys()
+            assert.assertTrue(ks.get(0) == 5, 1016)
+            assert.assertTrue(ks.get(1) == 2147483648, 1017)
+            assert.assertTrue(ks.get(2) == 3000000000, 1018)
+            delete ks
             delete t
         }
     }
