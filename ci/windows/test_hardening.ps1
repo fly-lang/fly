@@ -3,7 +3,8 @@
 # operating system (fly-lang/fly#320). Mirror of ci/linux/test_hardening.sh.
 #
 # Reads the PE header of a program built by the compiler under test and of the
-# executables it ships (fly, fly-lsp, fly-registry), and asserts:
+# executables and libraries it ships (fly, fly-lsp, fly-registry, fly_compiler,
+# fly_runtime: fly-lang/fly#354), and asserts:
 #   DYNAMIC_BASE + HIGH_ENTROPY_VA  ASLR, with the 64-bit range;
 #   a base relocation table        without it the loader cannot move the image;
 #   NX_COMPAT                      data and stack never executable;
@@ -87,7 +88,7 @@ Set-Content -NoNewline -Path (Join-Path $OUT 'src/main.fly') -Value "import fly.
 if ($LASTEXITCODE -ne 0) { Write-Host "error: the probe program does not compile"; exit 1 }
 
 $targets = @((Join-Path $OUT 'hello.exe'))
-foreach ($t in 'fly.exe', 'fly-lsp.exe', 'fly-registry.exe') {
+foreach ($t in 'fly.exe', 'fly-lsp.exe', 'fly-registry.exe', 'fly_compiler.dll', 'fly_runtime.dll') {
     $p = Join-Path $BIN $t
     if (Test-Path $p) { $targets += $p }
 }

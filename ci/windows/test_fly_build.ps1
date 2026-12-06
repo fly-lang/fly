@@ -38,25 +38,26 @@ New-Item -ItemType Directory -Force $OUT | Out-Null
 $m = Select-String -Path 'Manifest.fly' -Pattern '^\s*string\s+version\s*=\s*"([0-9]+\.[0-9]+\.[0-9]+)"' | Select-Object -First 1
 if (-not $m) { Write-Host '  FAIL  Manifest.fly has no `string version = "x.y.z"` line'; exit 1 }
 $version = $m.Matches[0].Groups[1].Value
-# The tools are packages of the root's workspace (Workspace.fly) and ship in the
-# release of Fly: their manifests write no version, and take the root's
-# (fly-lang/fly#297).
-foreach ($tm in 'tools/lsp/Manifest.fly', 'tools/registry/Manifest.fly') {
+# The compiler, the driver and the tools are packages of the root's workspace
+# (Workspace.fly) and ship in the release of Fly: their manifests write no
+# version, and take the root's (fly-lang/fly#297, fly-lang/fly#354).
+foreach ($tm in 'compiler/Manifest.fly', 'driver/Manifest.fly', 'tools/lsp/Manifest.fly', 'tools/registry/Manifest.fly') {
     if (Select-String -Path $tm -Pattern '^\s*string\s+(version|flyVersion)\s*=' -Quiet) {
         Write-Host "  FAIL  $tm writes a version: a package of the workspace takes the root's"; exit 1
     }
 }
-Write-Host "  ok    the tools' manifests write no version: they take the one of Manifest.fly ($version)"
+Write-Host "  ok    the packages' manifests write no version: they take the one of Manifest.fly ($version)"
 
 # -- the layout of the release ----------------------------------------------------
 $R = ".fly/bootstrap/stage$STAGE"
-$want = @('bin/fly.exe', 'bin/fly-lsp.exe', 'bin/fly-registry.exe', 'bin/LLVM-C.dll', 'bin/ld.lld.exe', 'bin/lldb.exe',
+$want = @('bin/fly.exe', 'bin/fly-lsp.exe', 'bin/fly-registry.exe', 'bin/fly_compiler.dll', 'bin/fly_runtime.dll',
+          'bin/LLVM-C.dll', 'bin/ld.lld.exe', 'bin/lldb.exe',
           'bin/lldb-dap.exe', 'bin/mingw/lib/crt2.o', 'lib/fly_std_lib.lib', 'lib/fly_runtime_lib.lib',
           'lib/fly_tls_stub.lib', 'lib/fly_tls_lib.lib', 'lib/llvm.fly.h', 'lib/str.fly.h')
 foreach ($a in $want) {
     if (-not (Test-Path "$R/$a")) { Write-Host "  FAIL  $R/$a missing"; exit 1 }
 }
-Write-Host "  ok    $R holds bin\ (fly, tools, LLVM, mingw) and lib\ (archives, headers)"
+Write-Host "  ok    $R holds bin\ (fly, tools, the compiler library, LLVM, mingw) and lib\ (archives, headers)"
 
 # Invoke-Bare COMMAND - run a command in a fresh pwsh whose PATH is the system
 # directory only, so nothing is found through .fly\bootstrap\llvm\bin; returns its output
@@ -477,7 +478,9 @@ $uni = "$([char]0xE9)$([char]0x65E5)"
 $TC = Join-Path (Resolve-Path $OUT).Path "Fly Tool $uni"
 $REL = ".fly/bootstrap/stage$STAGE"
 New-Item -ItemType Directory -Force "$TC/bin", "$TC/lib" | Out-Null
-foreach ($f in 'fly.exe', 'LLVM-C.dll', 'ld.lld.exe') { Copy-Item "$REL/bin/$f" "$TC/bin/$f" }
+foreach ($f in 'fly.exe', 'fly_compiler.dll', 'fly_runtime.dll', 'LLVM-C.dll', 'ld.lld.exe') {
+    Copy-Item "$REL/bin/$f" "$TC/bin/$f"
+}
 Copy-Item "$REL/bin/mingw" "$TC/bin/mingw" -Recurse
 Copy-Item "$REL/lib/*" "$TC/lib" -Recurse
 $TFLY = "$TC/bin/fly.exe"

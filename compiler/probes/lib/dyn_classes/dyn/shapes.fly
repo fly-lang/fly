@@ -1,0 +1,62 @@
+namespace probe.shapes
+
+// The library side of the probe (compiler/test/probes/LibProbeSuite.fly): class
+// checks on objects that cross a dynamic library (fly-lang/fly#354), as the
+// compiler library's AST and sema nodes cross into fly and fly-lsp. The
+// library builds a Circle and hands it out as a Shape; the program narrows it
+// with asCircle() and deletes it through the base, which runs the destructors
+// of the dynamic class. `dropped` counts them.
+public class Shape {
+    public static int dropped = 0
+
+    public Circle asCircle() {
+        return null
+    }
+
+    public int sides() {
+        return 0
+    }
+
+    delete() {
+        Shape.dropped = Shape.dropped + 1
+    }
+}
+
+public class Circle : Shape {
+    public int r = 0
+
+    public Circle(const int r) {
+        this.r = r
+    }
+
+    public Circle asCircle() {
+        return this
+    }
+
+    public int sides() {
+        return 1
+    }
+
+    delete() {
+        Shape.dropped = Shape.dropped + 10
+    }
+}
+
+// make — a Circle, handed out as a Shape.
+public Shape make(const int r) {
+    return new Circle(r)
+}
+
+// radius — narrow a Shape the program may have built: -1 when not a Circle.
+public int radius(const Shape s) {
+    Circle c = s.asCircle()
+    if c == null {
+        return -1
+    }
+    return c.r
+}
+
+// droppedHere — the destructor count as this library sees it.
+public int droppedHere() {
+    return Shape.dropped
+}

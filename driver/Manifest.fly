@@ -1,0 +1,49 @@
+import fly.meta.*
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Manifest.fly — the package manifest of the fly program: the driver (lib/:
+// Driver.fly the entry, the commands, the package manager) linked with the
+// compiler library the `compiler` package built (fly-lang/fly#306,
+// fly-lang/fly#354). It links the library through its -L directory,
+// lib/compiler, and names no LLVM: the library carries it.
+//
+// A package of the root's workspace (Workspace.fly): `fly build` at the root
+// builds it after the compiler, into the same output directory, which `@out`
+// below names. It writes no `version` or `flyVersion`: those of the root
+// manifest are its own, and `fly build` writes them into the `fly.meta.package`
+// module that answers `fly --version` (<out>/.state/gen/fly/package.fly).
+//
+// fly lands in bin/ and finds lib/ at run time through `$ORIGIN/../lib`: the
+// runtime and std archives it links programs with, and on Linux and macOS the
+// compiler library, the shared runtime and LLVM. On Windows the compiler
+// library and the shared runtime sit next to fly.exe.
+//
+// Stage 1 (ci/*/stage1) builds it with the seed through the `stage1` profile.
+//
+// No `namespace`: a manifest with none is never taken for a source of the tree.
+// ─────────────────────────────────────────────────────────────────────────────
+
+class Manifest : fly.meta.Manifest {
+    string name = "fly"
+    string description = "The fly program: the driver of the Fly compiler"
+    string license = "Apache-2.0"
+    string homepage = "https://flylang.org"
+    string repository = "https://github.com/fly-lang/fly"
+
+    // The profiles of the root manifest. `@root` is this directory, written
+    // `driver` as the root manifest's builds wrote it.
+    Profile[] profiles = {
+        { name = "dist", optLevel = 2, debugInfo = false, warningsAsErrors = true,
+          debugPrefixMap = "@root=driver;@fly/lib=lib;@out=out" },
+        { name = "dist-debug", optLevel = 2, debugInfo = true, warningsAsErrors = true,
+          debugPrefixMap = "@root=driver;@fly/lib=lib;@out=out" },
+        { name = "stage1", optLevel = 0, debugInfo = false, warningsAsErrors = false },
+        { name = "stage1-debug", optLevel = 0, debugInfo = true, warningsAsErrors = false }
+    }
+
+    Target[] targets = {
+        { name = "fly", dir = "bin", srcDirs = { "lib" },
+          libDirs = { "@out/lib", "@out/lib/compiler" }, rpaths = { "$ORIGIN/../lib" },
+          flags = { "--runtime-lib-dir", "@out/lib" } }
+    }
+}

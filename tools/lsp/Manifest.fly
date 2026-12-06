@@ -3,9 +3,10 @@ import fly.meta.*
 // ─────────────────────────────────────────────────────────────────────────────
 // Manifest.fly — the package manifest of fly-lsp, the Fly language server. A
 // package of its own inside the Fly tree (fly-lang/fly#296): it compiles its own
-// sources (lib/) and links what the root Manifest.fly built - the standard
-// library (lib/) and the compiler's front end (lib/compiler, the `compiler`
-// target) - instead of compiling the compiler's sources again.
+// sources (lib/) and links what the workspace built before it - the standard
+// library (lib/) and the compiler, the dynamic library of the `compiler`
+// package (lib/compiler, fly-lang/fly#354), which carries LLVM - instead of
+// compiling the compiler's sources again.
 //
 // A package of the root's workspace (Workspace.fly, fly-lang/fly#297): `fly
 // build` at the root builds it after the root, into the same output directory,
@@ -25,11 +26,6 @@ class Manifest : fly.meta.Manifest {
     string homepage = "https://flylang.org"
     string repository = "https://github.com/fly-lang/fly"
 
-    // The front end reaches LLVM through its C API (compiler/lib/codegen), and a
-    // library does not carry the native libraries its code asks for: the program
-    // that links it names them.
-    string[] linkLibs = { "LLVM-20" }
-
     // The profiles of the root manifest: the tools are built with the toolchain,
     // by the same stage, and a release carries no path of the machine that built
     // it (`@root` is this directory).
@@ -43,6 +39,6 @@ class Manifest : fly.meta.Manifest {
     Target[] targets = {
         { name = "fly-lsp", dir = "bin", srcDirs = { "lib" }, entry = "lib/FlyLsp.fly",
           libDirs = { "@out/lib", "@out/lib/compiler" }, rpaths = { "$ORIGIN/../lib" },
-          flags = { "--runtime-lib-dir", "@out/lib", "--llvm-lib-dir", "../../.fly/bootstrap/llvm/lib" } }
+          flags = { "--runtime-lib-dir", "@out/lib" } }
     }
 }

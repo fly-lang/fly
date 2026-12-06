@@ -4,7 +4,8 @@
 # operating system (fly-lang/fly#320). Mirror of ci/windows/test_hardening.ps1.
 #
 # Reads the headers of a program built by the compiler under test and of the
-# executables it ships (fly, fly-lsp, fly-registry).
+# executables and libraries it ships (fly, fly-lsp, fly-registry, and in lib/
+# the compiler library and the shared runtime: fly-lang/fly#354).
 #   Linux (readelf):
 #     ELF type DYN        position independent (PIE): ASLR moves the program too;
 #     GNU_RELRO + BIND_NOW full RELRO: every symbol bound at start-up, the GOT
@@ -42,13 +43,20 @@ targets="$OUT/hello"
 for t in fly fly-lsp fly-registry; do
     [ -x "$BIN/$t" ] && targets="$targets $BIN/$t"
 done
+for t in "$BIN"/../lib/fly_compiler.* "$BIN"/../lib/libfly_runtime.*; do
+    [ -f "$t" ] && targets="$targets $t"
+done
 
 for t in $targets; do
     name="$(basename "$t")"
     miss=""
     if is_macos; then
         hdr="$(otool -hv "$t")"
-        echo "$hdr" | grep -q ' PIE' || miss="$miss PIE"
+        # a dylib is position independent by its type: MH_PIE is an executable's flag
+        case "$name" in
+            *.dylib) ;;
+            *) echo "$hdr" | grep -q ' PIE' || miss="$miss PIE" ;;
+        esac
         echo "$hdr" | grep -q 'ALLOW_STACK_EXECUTION' && miss="$miss non-executable-stack"
     else
         readelf -hW "$t" | grep -q 'Type:[[:space:]]*DYN' || miss="$miss PIE"

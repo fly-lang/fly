@@ -1,0 +1,29 @@
+namespace probe.native
+
+import fly.bridge.*
+
+// The library side of the probe (compiler/test/probes/LibProbeSuite.fly): a
+// dynamic library whose code calls a native library through CLang, as the
+// compiler library calls LLVM (fly-lang/fly#354). The `new CLang(…)` below adds
+// LLVM to the link of THIS library; the program links the library alone and
+// never names LLVM.
+
+struct NoArgs : Args {}
+
+struct PtrArg : Args {
+    pointer a
+}
+
+// contextRoundTrip — create an LLVM context and dispose of it: true when LLVM
+// handed back a context.
+public bool contextRoundTrip() {
+    pointer ctx = 0
+    CLang lib = new CLang("libLLVM-20.so")
+    lib.call("LLVMContextCreate", new NoArgs(), ctx)
+    bool made = ctx != 0
+    PtrArg a = new PtrArg()
+    a.a = ctx
+    lib.call("LLVMContextDispose", a)
+    delete lib
+    return made
+}

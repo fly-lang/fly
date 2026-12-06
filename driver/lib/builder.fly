@@ -32,7 +32,7 @@ public class Builder {
     string flyBinary
     bool force
     string outRoot          // --out-dir: the output directory instead of .fly/<profile>
-    bool keepObjects        // --keep-objects: executables keep their object (--keep-object)
+    bool keepObjects        // --keep-objects: executables and dynamic libraries keep their object
     List<string> depLibDirs // the libraries of the project's dependencies, one -L each (DepBuilder)
     string depStamp         // a hash of what those directories hold, for the fingerprints
     BuildProfile fallback   // the built-in profile activeProfile hands out, when the manifest has none
@@ -417,7 +417,9 @@ public class Builder {
                 pi = pi + 1
             }
         }
-        if this.keepObjects && (t == null || t.isBin()) {
+        // an executable and a dynamic library keep their object: stage 3 compares
+        // those of fly and of the compiler library (fly-lang/fly#354)
+        if this.keepObjects && (t == null || t.isBin() || str.equals(t.getLib(), "dynamic")) {
             proc.argsAdd(h, "--keep-object")
         }
         proc.argsAdd(h, "-o")

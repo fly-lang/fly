@@ -6,15 +6,20 @@
 #           stage0.ps1 - which also fetches LLVM). From 0.17 the seed is the
 #           0.16.0 self-host release.
 #   stage1  THIS SCRIPT: the seed runs `fly build` on the root Manifest.fly -
-#           runtime, TLS archives, std, the compiler library, fly, one target
-#           at a time - into .fly\bootstrap\stage1. THEN the suites run with
+#           runtime, TLS archives, std - then on the packages compiler (the
+#           compiler library) and driver (fly), one target at a time, into
+#           .fly\bootstrap\stage1. THEN the suites run with
 #           .fly\bootstrap\stage1\bin\fly.exe, the compiler this stage just produced.
 #   stage2  stage2.ps1: .fly\bootstrap\stage1\bin\fly.exe rebuilds the shipped artifacts
 #           into .fly\bootstrap\stage2 (the self-hosting fixpoint check).
 #
-# The stage is the stage-2 command run by the seed, one target at a time:
+# The stage is the stage-2 command run by the seed, one target at a time, in
+# the package's directory (the seed knows no Workspace.fly):
 #
 #   fly0 build --profile stage1[-debug] --target <name> --out-dir .fly\bootstrap\stage1
+#
+# The compiler is the dynamic library fly_compiler.dll (fly-lang/fly#354),
+# copied next to fly.exe by the compiler package's copy target, as in stage 2.
 #
 # Profile `stage1` (`stage1-debug` with FLY_DEBUG_SYMBOLS=1): -O0 and no
 # --warnings-as-errors, since the seed's warnings are not the tree's contract;
@@ -61,24 +66,49 @@ $FLY0 = "$BIN/fly0.exe"
 try { New-Item -ItemType HardLink -Path $FLY0 -Target (Resolve-Path '.fly/bootstrap/stage0/bin/fly.exe').Path -ErrorAction Stop | Out-Null }
 catch { Copy-Item '.fly/bootstrap/stage0/bin/fly.exe' $FLY0 -Force }
 
-# Invoke-FlyBuild FLY KEY [-Force] - `fly build` one Manifest target into $OUT.
-function Invoke-FlyBuild([string]$fly, [string]$key, [switch]$Force) {
+# Invoke-FlyBuild FLY KEY [-Package DIR] [-Force] - `fly build` one target of the
+# root Manifest (or of the package in DIR) into $OUT.
+function Invoke-FlyBuild([string]$fly, [string]$key, [string]$Package = '.', [switch]$Force) {
     $extra = @(); if ($Force) { $extra += '--force' }
-    Write-Host "stage1: fly build --profile $FLY_PROFILE --target $key --out-dir $OUT ($(Split-Path $fly -Leaf))"
-    & (Resolve-Path $fly).Path build --profile $FLY_PROFILE --target $key --out-dir $OUT @extra
-    if ($LASTEXITCODE -ne 0) { Write-Host "error: fly build --target $key failed (exit $LASTEXITCODE)"; exit 1 }
+    $exe = (Resolve-Path $fly).Path
+    $out = (Resolve-Path $OUT).Path
+    Write-Host "stage1: fly build --profile $FLY_PROFILE --target $key --out-dir $OUT in $Package ($(Split-Path $fly -Leaf))"
+    Push-Location $Package
+    & $exe build --profile $FLY_PROFILE --target $key --out-dir $out @extra
+    $rc = $LASTEXITCODE
+    Pop-Location
+    if ($rc -ne 0) { Write-Host "error: fly build --target $key in $Package failed (exit $rc)"; exit 1 }
 }
 
 # -- by the seed: the LLVM C API declarations, runtime, TLS, std, compiler, fly ----
-foreach ($key in 'llvm-header', 'runtime-windows', 'tls-stub', 'tls-schannel', 'std', 'compiler', 'fly') {
+foreach ($key in 'llvm-header', 'runtime-windows', 'tls-stub', 'tls-schannel', 'std') {
     Invoke-FlyBuild $FLY0 $key
 }
-if (-not (Test-Path "$BIN/fly.exe")) { Write-Host "error: $BIN\fly.exe was not linked."; exit 1 }
+foreach ($key in 'compiler', 'compiler-windows') {
+    Invoke-FlyBuild $FLY0 $key -Package 'compiler'
+}
+Invoke-FlyBuild $FLY0 'fly' -Package 'driver'
+foreach ($need in "$BIN/fly.exe", "$BIN/fly_compiler.dll", "$BIN/fly_runtime.dll") {
+    if (-not (Test-Path $need)) { Write-Host "error: $need was not built."; exit 1 }
+}
 # The `fly.meta.package` module the seed's Builder wrote for the compiler is in
 # $OUT\.state\gen\fly, where stage 2 keeps its own: test_compiler and test_tools
 # compile the compiler sources with the stage's copy.
 if (-not (Test-Path "$OUT/.state/gen/fly/package.fly")) {
     Write-Host "error: $OUT\.state\gen\fly\package.fly was not written."; exit 1
+}
+# SEED (v0.16.0): the seed knows no workspace (fly-lang/fly#297), so the driver
+# package, which writes no version, gets an empty one in that module. The suites
+# compile the compiler sources with it and check it against the root manifest:
+# write the root manifest's version in. The stage-1 fly itself reports an empty
+# version; nothing reads it.
+$rootVersion = (Select-String -Path 'Manifest.fly' -Pattern '^\s*string\s+version\s*=\s*"([0-9.]+)"' |
+    Select-Object -First 1).Matches[0].Groups[1].Value
+$pkgFile = "$OUT/.state/gen/fly/package.fly"
+(Get-Content -Raw $pkgFile) -replace '(public string version\(\) \{\s*return )""', "`$1`"$rootVersion`"" |
+    Set-Content -NoNewline $pkgFile
+if (-not (Select-String -Path $pkgFile -Pattern "return `"$rootVersion`"" -Quiet)) {
+    Write-Host "error: $pkgFile does not carry the version $rootVersion."; exit 1
 }
 
 # -- the LLVM bundle (FLY_BUNDLE_LLVM=1) -------------------------------------------

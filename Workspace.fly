@@ -2,22 +2,24 @@ import fly.meta.*
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Workspace.fly — the packages built with Fly's own (fly-lang/fly#297). `fly
-// build` here builds the root Manifest.fly (runtime, TLS, std, the compiler
-// library, fly, the LLVM pieces), then each package below in the order written,
-// from its own directory and into the same output directory: fly-lsp links the
-// standard library and the compiler library the root built (`@out/lib`,
-// `@out/lib/compiler`), fly-registry the standard library. `fly test` and `fly
-// clean` here go through them the same way.
+// build` here builds the root Manifest.fly (runtime, TLS, std, the LLVM
+// pieces), then each package below in the order written, from its own
+// directory and into the same output directory: compiler (the compiler as a
+// dynamic library linked with LLVM, fly-lang/fly#354), driver (fly, linking
+// it), tools/lsp (fly-lsp, linking it too: `@out/lib/compiler`) and
+// tools/registry (the standard library alone). `fly test` and `fly clean` here
+// go through them the same way.
 //
 // A package writes no `version` or `flyVersion`: it takes the root manifest's,
 // the version of the release it ships in.
 //
 // Read by the self-host alone: the stage-0 seed builds the root's targets one by
-// one (`fly build --target`, ci/*/stage1), which names no package.
+// one (`fly build --target`, ci/*/stage1), then compiler and driver from their
+// directories.
 //
 // No `namespace`: a file with none is never taken for a source of the tree.
 // ─────────────────────────────────────────────────────────────────────────────
 
 class Workspace : fly.meta.Workspace {
-    string[] packages = { "tools/lsp", "tools/registry" }
+    string[] packages = { "compiler", "driver", "tools/lsp", "tools/registry" }
 }

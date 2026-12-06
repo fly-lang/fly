@@ -114,8 +114,10 @@ jobs:
           # leaves out unless told (fly-lang/fly#303)
           include-hidden-files: true
           name: ${{ steps.artifact.outputs.artifact_name }}
-          # lib/compiler (the compiler as a library, for the tools) is left out:
-          # a release does not ship it.
+          # lib/compiler (the compiler library with its headers, the -L directory
+          # of fly and fly-lsp) is left out: a release ships the library alone,
+          # copied where the loader finds it (bin/ on Windows, lib/ elsewhere,
+          # fly-lang/fly#354), and not the compiler's headers.
           path: |
             .fly/bootstrap/stage2/bin
             .fly/bootstrap/stage2/lib

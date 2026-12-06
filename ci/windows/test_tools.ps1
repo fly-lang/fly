@@ -13,9 +13,11 @@
 #   fly test --out-dir .fly\bootstrap\stage<N>
 #
 # compiled like the tool itself, with its target's settings: fly-lsp's suites
-# link the compiler library the stage built (`@out/lib/compiler`) and LLVM, as
-# fly-lsp does, and need LLVM-C.dll on PATH; the suites land in
-# .fly\bootstrap\stage<N>\test\<tool>.
+# link the compiler library the stage built (`@out/lib/compiler`, the dynamic
+# library fly_compiler.dll, which carries LLVM: fly-lang/fly#354), as fly-lsp
+# does; the suites land in .fly\bootstrap\stage<N>\test\<tool>. They run from
+# there, not from bin\: PATH gets the stage's bin\, which holds the compiler
+# library, and LLVM-C.dll.
 #
 # Optional SELECTOR (first argument, or $env:FLY_TEST_SUITE): a tool directory,
 # lsp or registry. Empty = both.
@@ -32,12 +34,13 @@ $FLY = if ($env:FLY) { $env:FLY } else { ".fly/bootstrap/stage$STAGE/bin/fly.exe
 if (-not (Test-Path $FLY -PathType Leaf)) { Write-Host "error: compiler '$FLY' not found."; exit 1 }
 $FLY = (Resolve-Path $FLY).Path
 $OUTDIR = Join-Path $ROOT ".fly\bootstrap\stage$STAGE"
-if (-not (Test-Path "$OUTDIR/lib/compiler/fly_compiler_lib.lib" -PathType Leaf)) {
-    Write-Host "error: $OUTDIR\lib\compiler\fly_compiler_lib.lib missing - run ci\windows\stage$STAGE.ps1 first."; exit 1
+if (-not (Test-Path "$OUTDIR/lib/compiler/fly_compiler.dll" -PathType Leaf)) {
+    Write-Host "error: $OUTDIR\lib\compiler\fly_compiler.dll missing - run ci\windows\stage$STAGE.ps1 first."; exit 1
 }
 
-# The compiler library reaches CodeGen, so the LSP suites import LLVM-C.dll;
-# they run from the stage's test\ directory, not next to it.
+# The LSP suites import fly_compiler.dll, which imports LLVM-C.dll; they run
+# from the stage's test\ directory, not next to them.
+$env:PATH = "$OUTDIR\bin;$env:PATH"
 $llvmBin = Join-Path $ROOT '.fly\bootstrap\llvm\bin'
 if (Test-Path (Join-Path $llvmBin 'LLVM-C.dll')) { $env:PATH = "$llvmBin;$env:PATH" }
 

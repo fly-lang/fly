@@ -1,0 +1,12 @@
+namespace probe.nativeprog
+
+// The program side: it links the dynamic library through -L and names no
+// native library. It links only if the library carries LLVM itself, and runs
+// only if the library finds LLVM when it is loaded.
+import probe.native
+
+void main() {
+    if probe.native.contextRoundTrip() == false {
+        fail 1, "contextRoundTrip(), LLVM called by the library"
+    }
+}

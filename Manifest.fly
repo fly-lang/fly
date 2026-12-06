@@ -24,36 +24,38 @@ class Manifest : fly.meta.Manifest {
     string repository = "https://github.com/fly-lang/fly"
 
     // `fly build --profile dist` builds the toolchain, laid out as a release:
-    // bin/ (fly, the linker, the debugger and, on Windows, the mingw sysroot) and
-    // lib/ (runtime, TLS and std archives with their headers, the LLVM shared
-    // libraries). In order: runtime (one per OS) and the TLS archives, the
-    // standard library, the compiler library, the fly program (the driver
-    // linked with it), then the LLVM pieces stage 0 fetched into
-    // .fly/bootstrap/ (copy targets). A library lands in lib/ with its headers, where the
-    // targets after it find it (`@out/lib`). The executables find lib/ at run
+    // bin/ (fly, the linker, the debugger and, on Windows, the mingw sysroot,
+    // the compiler library and the shared runtime) and lib/ (runtime, TLS and
+    // std archives with their headers, and on Linux and macOS the LLVM shared
+    // libraries, the compiler library and the shared runtime). This manifest
+    // builds, in order: runtime (one per OS) and the TLS archives, the standard
+    // library, then the LLVM pieces stage 0 fetched into .fly/bootstrap/ (copy
+    // targets). A library lands in lib/ with its headers, where the targets and
+    // packages after it find it (`@out/lib`). The executables find lib/ at run
     // time through `$ORIGIN/../lib` (Linux and macOS; Windows looks next to the
     // executable).
     //
-    // The tools are packages of their own (fly-lang/fly#296): tools/lsp and
-    // tools/registry, each with its Manifest.fly, are the packages of the
-    // workspace next to this manifest (Workspace.fly, fly-lang/fly#297), which
-    // the same `fly build` builds after this one, into the same output
-    // directory. They link what this manifest built - the standard library and,
-    // for fly-lsp, the `compiler` library of lib/compiler - land in the same
-    // bin/, and take their version from this manifest.
+    // The rest are packages of their own, the packages of the workspace next to
+    // this manifest (Workspace.fly, fly-lang/fly#297), which the same `fly
+    // build` builds after this one, into the same output directory, in this
+    // order: compiler/ (the compiler as the dynamic library fly_compiler, linked
+    // with LLVM, fly-lang/fly#354), driver/ (the fly program, the driver linked
+    // with that library), tools/lsp and tools/registry (fly-lang/fly#296). They
+    // link what was built before them and take their version from this
+    // manifest.
     //
     // Stage 2 (ci/*/stage2) is `fly build --profile dist --out-dir .fly/bootstrap/stage2`
     // run by the stage-1 fly (`dist-debug` when CI embeds DWARF), and stage 3 the
     // compiler again, by the stage-2 fly: the prefix map writes the package root,
     // the compiling fly's lib/ and the output directory the same way whichever fly
-    // builds where, so the two objects can be compared byte for byte - and a
+    // builds where, so the two builds can be compared byte for byte - and a
     // release carries no path of the machine that built it. The toolchain is
     // optimized at -O2 (fly-lang/fly#313).
     //
-    // Stage 1 (ci/*/stage1) builds the same targets with the seed, one at a
-    // time, through the `stage1` profile (`stage1-debug` when CI embeds DWARF):
-    // no --warnings-as-errors, since the seed's warnings are not the tree's
-    // contract, and the same output layout as stage 2.
+    // Stage 1 (ci/*/stage1) builds the same targets and packages with the seed,
+    // one at a time, through the `stage1` profile (`stage1-debug` when CI embeds
+    // DWARF): no --warnings-as-errors, since the seed's warnings are not the
+    // tree's contract, and the same output layout as stage 2.
     Profile[] profiles = {
         { name = "dist", optLevel = 2, debugInfo = false, warningsAsErrors = true,
           debugPrefixMap = "@root=.;@fly/lib=lib;@out=out" },
@@ -86,21 +88,6 @@ class Manifest : fly.meta.Manifest {
           files = { "runtime/lib/TlsSchannel.fly" }, libDirs = { "@out/lib" } },
         { name = "std", lib = "static", artifact = "fly_std_lib", dir = "lib",
           srcDirs = { "std/lib" }, libDirs = { "@out/lib" } },
-        // The compiler (compiler/lib: front end and code generation, no entry) as
-        // a library, for the programs that link it: fly, just below, and
-        // tools/lsp. In a directory of its own, which no build reads unless it
-        // names it (`-L`), and which a release leaves out.
-        { name = "compiler", lib = "static", artifact = "fly_compiler_lib", dir = "lib/compiler",
-          srcDirs = { "compiler/lib" }, libDirs = { "@out/lib" } },
-        // The fly program: the driver (driver/lib: Driver.fly the entry, the
-        // commands, the package manager) linked with the compiler library
-        // (fly-lang/fly#306). The library's header does not carry the LLVM it
-        // calls, so the target names it.
-        { name = "fly", dir = "bin",
-          srcDirs = { "driver/lib" }, libDirs = { "@out/lib", "@out/lib/compiler" }, linkLibs = { "LLVM-20" },
-          rpaths = { "$ORIGIN/../lib" },
-          flags = { "--runtime-lib-dir", "@out/lib", "--llvm-lib-dir", ".fly/bootstrap/llvm/lib" } },
-
         // The LLVM pieces a release ships, from .fly/bootstrap/ (stage 0). A `*` pattern
         // may match nothing (an optional file); a plain path must exist.
         { name = "llvm-windows", os = "windows", dir = "bin",

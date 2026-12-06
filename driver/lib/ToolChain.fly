@@ -395,7 +395,7 @@ public class ToolChain {
         if this.requireFlyArchives() == false {
             return false
         }
-        string dir = path.dirname(outFile)
+        string dir = this.sharedRuntimeDir(outFile)
         string rt = this.sharedRuntimePath(dir)
         if this.runtimeStale(rt) {
             bool wasShared = this.codeGenOpts.getShared()
@@ -423,6 +423,33 @@ public class ToolChain {
         }
         this.sharedRt = rt
         return true
+    }
+
+    // sharedRuntimeDir — the directory of the shared runtime `outFile` links:
+    // next to the output, except for a program on Linux or macOS that links a
+    // dynamic library whose directory already holds one. That program uses the
+    // runtime there and writes no copy of its own: at run time the loader finds
+    // the runtime where it finds the library, by the program's run-time search
+    // path (fly-lang/fly#354: bin/fly links lib/fly_compiler.so and
+    // lib/libfly_runtime.so, and bin/ holds no runtime). A dynamic library, and
+    // any program on Windows, which looks for DLLs next to the executable, keeps
+    // the runtime next to itself.
+    public string sharedRuntimeDir(const string outFile) {
+        string own = path.dirname(outFile)
+        if this.codeGenOpts.getShared() || this.t.isOSWindows() {
+            return own
+        }
+        string dl = this.codeGenOpts.getDynLibs()
+        int n = segCount(dl)
+        int i = 0
+        while i < n {
+            string d = path.dirname(segAt(dl, i))
+            if fs.exists(this.sharedRuntimePath(d)) {
+                return d
+            }
+            i = i + 1
+        }
+        return own
     }
 
     // runtimeStale — must the shared runtime at `rt` be linked: missing, or
@@ -685,7 +712,7 @@ public class ToolChain {
         proc.argsAdd(h, "-lm")
 
         // CLang-bridge libs
-        string lo = this.codeGenOpts.getLinkerOptions()
+        string lo = this.linkerOptions()
         int nl = segCount(lo)
         int li = 0
         while li < nl {
@@ -797,7 +824,7 @@ public class ToolChain {
         }
         this.addDynLibs(h)
 
-        string lo = this.codeGenOpts.getLinkerOptions()
+        string lo = this.linkerOptions()
         int nl = segCount(lo)
         int li = 0
         while li < nl {
@@ -879,7 +906,7 @@ public class ToolChain {
         this.addTlsArchives(h, "secur32.lib", "crypt32.lib")
 
         // -lNAME → NAME.lib
-        string lo = this.codeGenOpts.getLinkerOptions()
+        string lo = this.linkerOptions()
         int nl = segCount(lo)
         int li = 0
         while li < nl {
@@ -1008,7 +1035,7 @@ public class ToolChain {
         // -lc / -lm: those are POSIX, the mingw/UCRT CRT ships no libc.a/libm.a, and
         // their symbols (strlen, sin, …) come from -lmsvcrt/-lmingwex linked below.
         // A C-bridge program that names libc.so.6 (→ -lc) must still link on Windows.
-        string lo = this.codeGenOpts.getLinkerOptions()
+        string lo = this.linkerOptions()
         int nl = segCount(lo)
         int li = 0
         while li < nl {
@@ -1537,6 +1564,19 @@ public class ToolChain {
             proc.argsAdd(h, str.concat(prefix, segAt(ld, i)))
             i = i + 1
         }
+    }
+
+    // linkerOptions — the `-l` libraries of the link (";"-list): those the
+    // command line and the manifest name, and those the code asks for through
+    // `new CLang(…)`. None for the shared runtime: it is linked from the
+    // toolchain's archives alone, and a native library a dynamic library needs
+    // (LLVM for the compiler library, fly-lang/fly#354) goes into that
+    // library's link, never into the runtime every program loads.
+    public string linkerOptions() {
+        if this.linkingRt {
+            return ";"
+        }
+        return this.codeGenOpts.getLinkerOptions()
     }
 
     // addDynLibs — the dynamic libraries of the -L dirs, each by its path. They

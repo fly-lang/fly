@@ -13,8 +13,11 @@
 #   fly test --out-dir .fly/bootstrap/stage<N>
 #
 # compiled like the tool itself, with its target's settings: fly-lsp's suites
-# link the compiler library the stage built (`@out/lib/compiler`) and LLVM, as
-# fly-lsp does; the suites land in .fly/bootstrap/stage<N>/test/<tool>.
+# link the compiler library the stage built (`@out/lib/compiler`, the dynamic
+# library fly_compiler.so/.dylib, which carries LLVM: fly-lang/fly#354), as
+# fly-lsp does; the suites land in .fly/bootstrap/stage<N>/test/<tool>. They run
+# from there, not from bin/, where `$ORIGIN/../lib` would find the library: the
+# loader path gets the stage's lib/, which holds it.
 #
 # Optional SELECTOR ($1 or $FLY_TEST_SUITE): a tool directory, lsp or registry.
 # Empty = both.
@@ -29,8 +32,10 @@ FLY="${FLY:-.fly/bootstrap/stage$STAGE/bin/fly}"
 [ -x "$FLY" ] || { echo "error: compiler '$FLY' not found."; exit 1; }
 FLY="$(cd "$(dirname "$FLY")" && pwd)/$(basename "$FLY")"
 OUTDIR="$ROOT/.fly/bootstrap/stage$STAGE"
-[ -f "$OUTDIR/lib/compiler/fly_compiler_lib.a" ] \
-    || { echo "error: $OUTDIR/lib/compiler/fly_compiler_lib.a missing — run ci/linux/stage$STAGE.sh first."; exit 1; }
+ls "$OUTDIR"/lib/compiler/fly_compiler.* > /dev/null 2>&1 \
+    || { echo "error: $OUTDIR/lib/compiler/fly_compiler.* missing — run ci/linux/stage$STAGE.sh first."; exit 1; }
+export LD_LIBRARY_PATH="$OUTDIR/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
+export DYLD_LIBRARY_PATH="$OUTDIR/lib${DYLD_LIBRARY_PATH:+:$DYLD_LIBRARY_PATH}"
 
 LOGS="$ROOT/.fly/bootstrap/test"
 mkdir -p "$LOGS"

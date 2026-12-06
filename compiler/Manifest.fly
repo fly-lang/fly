@@ -1,0 +1,62 @@
+import fly.meta.*
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Manifest.fly — the package manifest of the Fly compiler: the front end and
+// the code generation (lib/, no entry) as a dynamic library, `fly_compiler`
+// (fly-lang/fly#354). The programs that compile Fly - fly (driver/) and fly-lsp
+// (tools/lsp) - link it. It is linked with LLVM once, here: its code reaches
+// LLVM through `new CLang("libLLVM-20.so")`, which adds LLVM to this link, so a
+// program that links the library never names LLVM.
+//
+// A package of the root's workspace (Workspace.fly): `fly build` at the root
+// builds it after the root (runtime, TLS, std), into the same output directory,
+// which `@out` below names. It writes no `version` or `flyVersion`: those of the
+// root manifest are its own, the release it ships in.
+//
+// The library is built into lib/compiler with its headers, the -L directory of
+// the programs that link it. A release leaves that directory out: the
+// compiler's API is internal (fly-lang/fly#297). The copy targets then put the
+// library where the programs find it at run time: on Windows next to fly.exe
+// in bin/, the only place the loader looks; on Linux and macOS in lib/, with
+// the shared runtime it was linked with (fly-lang/fly#290), found from bin/
+// through `$ORIGIN/../lib`. Its own run-time search path, `$ORIGIN`, finds LLVM
+// and the runtime next to it: on Linux a program's search path does not reach
+// the libraries a library loads.
+//
+// Stage 1 (ci/*/stage1) builds it with the seed through the `stage1` profile.
+//
+// No `namespace`: a manifest with none is never taken for a source of the tree.
+// ─────────────────────────────────────────────────────────────────────────────
+
+class Manifest : fly.meta.Manifest {
+    string name = "fly-compiler"
+    string description = "The Fly compiler: front end and code generation, as a library"
+    string license = "Apache-2.0"
+    string homepage = "https://flylang.org"
+    string repository = "https://github.com/fly-lang/fly"
+
+    // The profiles of the root manifest. `@root` is this directory, written
+    // `compiler` as the root manifest's builds wrote it.
+    Profile[] profiles = {
+        { name = "dist", optLevel = 2, debugInfo = false, warningsAsErrors = true,
+          debugPrefixMap = "@root=compiler;@fly/lib=lib;@out=out" },
+        { name = "dist-debug", optLevel = 2, debugInfo = true, warningsAsErrors = true,
+          debugPrefixMap = "@root=compiler;@fly/lib=lib;@out=out" },
+        { name = "stage1", optLevel = 0, debugInfo = false, warningsAsErrors = false },
+        { name = "stage1-debug", optLevel = 0, debugInfo = true, warningsAsErrors = false }
+    }
+
+    Target[] targets = {
+        { name = "compiler", lib = "dynamic", artifact = "fly_compiler", dir = "lib/compiler",
+          srcDirs = { "lib" }, libDirs = { "@out/lib" }, rpaths = { "$ORIGIN" },
+          flags = { "--runtime-lib-dir", "@out/lib", "--llvm-lib-dir", "../.fly/bootstrap/llvm/lib" } },
+
+        // Where the programs find the library at run time.
+        { name = "compiler-windows", os = "windows", dir = "bin",
+          copy = { "@out/lib/compiler/fly_compiler.dll" } },
+        { name = "compiler-linux", os = "linux", dir = "lib",
+          copy = { "@out/lib/compiler/fly_compiler.so", "@out/lib/compiler/libfly_runtime.so" } },
+        { name = "compiler-macos", os = "macos", dir = "lib",
+          copy = { "@out/lib/compiler/fly_compiler.dylib", "@out/lib/compiler/libfly_runtime.dylib" } }
+    }
+}

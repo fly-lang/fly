@@ -224,7 +224,8 @@ public bool initManifestOk(const string man, const string name, const string ver
 // cmdBuild — read the manifest, build all targets (or one with `targetKey`).
 // `force` bypasses the incremental fingerprint cache (see Builder); `outDir`
 // (--out-dir) replaces .fly/<profile> as the output directory; `keepObjects`
-// (--keep-objects) keeps every executable's object next to it.
+// (--keep-objects) keeps the object of every executable and dynamic library
+// next to it.
 //
 // In a workspace (Workspace.fly next to the manifest, fly-lang/fly#297) the
 // directory's package is built, then each package of the workspace from its own

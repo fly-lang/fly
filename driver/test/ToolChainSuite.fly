@@ -5,6 +5,9 @@ import fly.driver.*
 import fly.compiler.basic.*
 import fly.compiler.target.*
 import fly.assert
+import fly.os.env
+import fly.os.fs
+import fly.os.path
 import fly.str
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -33,6 +36,19 @@ class TestChain {
         delete this.o
         delete this.t
     }
+}
+
+// scratchDir — the OS temp dir (TMPDIR/TEMP, /tmp fallback), for the cases
+// that need files on disk.
+string scratchDir() {
+    string tmp = env.get("TMPDIR")
+    if str.isEmpty(tmp) {
+        tmp = env.get("TEMP")
+    }
+    if str.isEmpty(tmp) {
+        tmp = "/tmp"
+    }
+    return tmp
 }
 
 suite ToolChainSuite {
@@ -276,6 +292,53 @@ suite ToolChainSuite {
             // Mach-O spells it @loader_path
             assert.assertStr(tc.rpathFor("$ORIGIN", true), "@loader_path", 114)
             delete tcChain
+        }
+        case "a program takes the shared runtime of the dynamic library it links": {
+            // fly-lang/fly#354: bin/fly links lib/fly_compiler.so, whose
+            // directory holds the runtime; the program uses that one and writes
+            // no copy next to itself, on Linux and macOS
+            string root = path.join(scratchDir(), "fly_tc_shared_rt")
+            if fs.exists(root) {
+                fs.dirDeleteAll(root)
+            }
+            string lib = path.join(root, "lib")
+            string bin = path.join(root, "bin")
+            fs.dirCreateAll(lib, 493)
+            fs.dirCreateAll(bin, 493)
+            fs.writeStr(path.join(lib, "libfly_runtime.so"), "", 420)
+            TestChain linux = new TestChain("x86_64-unknown-linux-gnu")
+            // no dynamic library: next to the output
+            assert.assertStr(linux.tc.sharedRuntimeDir(path.join(bin, "fly")), bin, 115)
+            // a dynamic library whose directory holds a runtime: there
+            linux.o.addDynLib(path.join(lib, "fly_compiler.so"))
+            assert.assertStr(linux.tc.sharedRuntimeDir(path.join(bin, "fly")), lib, 116)
+            // a dynamic library keeps its own, next to itself
+            linux.o.setShared(true)
+            assert.assertStr(linux.tc.sharedRuntimeDir(path.join(lib, "libother")), lib, 117)
+            assert.assertStr(linux.tc.sharedRuntimeDir(path.join(bin, "libother")), bin, 118)
+            delete linux
+            // a directory without a runtime: next to the output
+            TestChain none = new TestChain("x86_64-unknown-linux-gnu")
+            none.o.addDynLib(path.join(bin, "libdyn.so"))
+            assert.assertStr(none.tc.sharedRuntimeDir(path.join(root, "prog")), root, 119)
+            delete none
+            // Windows looks for a DLL next to the executable alone
+            fs.writeStr(path.join(lib, "fly_runtime.dll"), "", 420)
+            TestChain win = new TestChain("x86_64-w64-windows-gnu")
+            win.o.addDynLib(path.join(lib, "fly_compiler.dll"))
+            assert.assertStr(win.tc.sharedRuntimeDir(path.join(bin, "fly")), bin, 120)
+            delete win
+            fs.dirDeleteAll(root)
+        }
+        case "the shared runtime is linked without the libraries of the code": {
+            // fly-lang/fly#354: the -lLLVM-20 of the compiler library's
+            // `new CLang(...)` stays out of the runtime every program loads
+            TestChain c = new TestChain("x86_64-unknown-linux-gnu")
+            c.o.addLinkerOption("-lLLVM-20")
+            assert.assertEqI(segCount(c.tc.linkerOptions()), 1, 121)
+            c.tc.linkingRt = true
+            assert.assertEqI(segCount(c.tc.linkerOptions()), 0, 122)
+            delete c
         }
     }
 }

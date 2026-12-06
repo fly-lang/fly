@@ -40,29 +40,30 @@ mkdir -p "$OUT"
 # The version Manifest.fly declares (`string version = "x.y.z"`, its single source).
 VERSION="$(sed -n 's/^[[:space:]]*string[[:space:]]\{1,\}version[[:space:]]*=[[:space:]]*"\([0-9]*\.[0-9]*\.[0-9]*\)".*/\1/p' Manifest.fly | head -1)"
 [ -n "$VERSION" ] || { echo '  FAIL  Manifest.fly has no `string version = "x.y.z"` line'; exit 1; }
-# The tools are packages of the root's workspace (Workspace.fly) and ship in the
-# release of Fly: their manifests write no version, and take the root's
-# (fly-lang/fly#297).
-for tm in tools/lsp/Manifest.fly tools/registry/Manifest.fly; do
+# The compiler, the driver and the tools are packages of the root's workspace
+# (Workspace.fly) and ship in the release of Fly: their manifests write no
+# version, and take the root's (fly-lang/fly#297, fly-lang/fly#354).
+for tm in compiler/Manifest.fly driver/Manifest.fly tools/lsp/Manifest.fly tools/registry/Manifest.fly; do
     if grep -Eq '^[[:space:]]*string[[:space:]]+(version|flyVersion)[[:space:]]*=' "$tm"; then
         echo "  FAIL  $tm writes a version: a package of the workspace takes the root's"; exit 1
     fi
 done
-echo "  ok    the tools' manifests write no version: they take the one of Manifest.fly ($VERSION)"
+echo "  ok    the packages' manifests write no version: they take the one of Manifest.fly ($VERSION)"
 
 # -- the layout of the release ----------------------------------------------------
 R=".fly/bootstrap/stage$STAGE"
 WANT="bin/fly bin/fly-lsp bin/fly-registry bin/lldb bin/lldb-dap lib/fly_std_lib.a lib/fly_runtime_lib.a"
 WANT="$WANT lib/fly_tls_stub.a lib/fly_tls_lib.a lib/llvm.fly.h lib/str.fly.h"
 if is_macos; then
-    WANT="$WANT bin/ld64.lld lib/libLLVM.dylib"
+    WANT="$WANT bin/ld64.lld lib/libLLVM.dylib lib/fly_compiler.dylib lib/libfly_runtime.dylib"
 else
     WANT="$WANT bin/ld.lld lib/libLLVM.so.20.1 lib/clang/20/lib/x86_64-unknown-linux-gnu/libclang_rt.builtins.a"
+    WANT="$WANT lib/fly_compiler.so lib/libfly_runtime.so"
 fi
 for a in $WANT; do
     [ -f "$R/$a" ] || { echo "  FAIL  $R/$a missing"; exit 1; }
 done
-echo "  ok    $R holds bin/ (fly, tools, linker, debugger) and lib/ (archives, headers, LLVM)"
+echo "  ok    $R holds bin/ (fly, tools, linker, debugger) and lib/ (archives, headers, LLVM, the compiler library)"
 
 # bare COMMAND... — run it with nothing found through .fly/bootstrap/ or a loader path.
 bare() {
