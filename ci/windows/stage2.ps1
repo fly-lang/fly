@@ -48,7 +48,8 @@ if ($LASTEXITCODE -ne 0) { Write-Host "error: build_stage2.ps1 failed (exit $LAS
 # seed's (a library and a program compiled by different releases link together).
 # test_leaks: programs that free their temporaries stay under a memory ceiling.
 # test_hardening: the headers of a built program and of the shipped tools carry
-# the system's protections - ASLR, NX, CET compatibility (fly-lang/fly#320).
+# the system's protections - ASLR, NX, CET compatibility (fly-lang/fly#320) and
+# Control Flow Guard (fly-lang/fly#357).
 # test_oom: a program that runs out of memory (string, objects, a container, the
 # TLS backend, in a Job object with a memory limit) stops with "fatal error: out
 # of memory" (fly-lang/fly#359, fly-lang/fly#363).

@@ -3988,6 +3988,7 @@ public class CodeGenModule {
             return ""
         }
         this.addStackProbes(ti)
+        this.addControlFlowGuard()
         int optLevel = this.codeGenOpts.getOptLevel()
         if optLevel <= 0 {
             return ""
@@ -4005,6 +4006,26 @@ public class CodeGenModule {
         string msg = llvm.runPasses(this.module, pipeline, tm)
         llvm.disposeTargetMachine(tm)
         return msg
+    }
+
+    // addControlFlowGuard — Control Flow Guard on Windows (fly-lang/fly#357): the
+    // `cfguard` module flag at 2 makes LLVM's backend check every indirect call
+    // (a virtual or interface method, a function pointer) through the loader's
+    // __guard_dispatch_icall_fptr, and list the functions whose address is taken
+    // in the object's .gfids table; the linker (--guard-cf) builds the image's
+    // table from them. Off with --no-guard-cf, and on the other targets.
+    public void addControlFlowGuard() {
+        if this.windowsTarget == false || this.codeGenOpts.getCfGuard() == false {
+            return
+        }
+        LLVM llvm = this.cg.getLLVM()
+        pointer i32
+        llvm.int32TypeInContext(this.ctx, i32)
+        pointer two
+        llvm.constInt(i32, 2, false, two)
+        pointer md
+        llvm.valueAsMetadata(two, md)
+        llvm.addModuleFlag(this.module, 1, "cfguard", md)
     }
 
     // addStackProbes — every function defined in the module touches each page of

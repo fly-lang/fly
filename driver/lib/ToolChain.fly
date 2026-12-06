@@ -872,6 +872,11 @@ public class ToolChain {
         proc.argsAdd(h, "/highentropyva")
         proc.argsAdd(h, "/nxcompat")
         proc.argsAdd(h, "/cetcompat")
+        // Control Flow Guard (fly-lang/fly#357): the table of valid indirect-call
+        // targets, built from the objects' .gfids sections.
+        if this.codeGenOpts.getCfGuard() {
+            proc.argsAdd(h, "/guard:cf")
+        }
 
         this.addLibDirs(h, "/libpath:")
         proc.argsAdd(h, "/defaultlib:libcmt")
@@ -982,6 +987,14 @@ public class ToolChain {
         proc.argsAdd(h, "--high-entropy-va")
         proc.argsAdd(h, "--nxcompat")
         proc.argsAdd(h, "--Xlink=-cetcompat")
+        // Control Flow Guard (fly-lang/fly#357): the image's table of valid
+        // indirect-call targets, built from the objects' .gfids sections (an object
+        // without one, as the mingw CRT's, has every address it takes listed), and
+        // GUARD_CF in its header. The CRT's load configuration (_load_config_used,
+        // libmingwex) carries the pointers the loader fills in.
+        if this.codeGenOpts.getCfGuard() {
+            proc.argsAdd(h, "--guard-cf")
+        }
         // The main thread's stack: 8 MiB reserved, as on Linux and macOS (the PE
         // default is 1 MiB). Reserved only: pages are committed as they are used.
         // A DLL's value is ignored, the executable's applies.

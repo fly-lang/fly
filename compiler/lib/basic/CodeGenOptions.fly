@@ -41,6 +41,11 @@ public class CodeGenOptions {
     // symlink, so making it unconditional would break every link on a machine that
     // has only the runtime package.
     bool enableTls
+    // cfGuard (on unless --no-guard-cf) — Control Flow Guard on Windows
+    // (fly-lang/fly#357): every indirect call is checked against the table of the
+    // functions whose address is taken, and the image is marked for it. Ignored on
+    // the other targets.
+    bool cfGuard
 
     // ── scalars / strings ──
     int optLevel              // OptimizationLevel (-O)
@@ -120,6 +125,7 @@ public class CodeGenOptions {
         this.debugSymbols = false
         this.traceCalls = false
         this.enableTls = false
+        this.cfGuard = true
         this.optLevel = 0
         this.jobs = 0
         this.bbSections = ""
@@ -248,6 +254,12 @@ public class CodeGenOptions {
     }
     public void setEnableTls(const bool b) {
         this.enableTls = b
+    }
+    public bool getCfGuard() {
+        return this.cfGuard
+    }
+    public void setCfGuard(const bool b) {
+        this.cfGuard = b
     }
 
     // ── scalar / string accessors ──
