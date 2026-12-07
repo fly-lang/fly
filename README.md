@@ -93,7 +93,7 @@ The seed version is pinned in `ci/linux/stage0.sh` and `ci/windows/stage0.ps1`.
 Requires `gcc` and `libc6-dev` (for the C start-up objects), `ar` and `objcopy`.
 
 ```bash
-git clone --branch release/0.16.X https://github.com/fly-lang/fly.git
+git clone --branch release/0.17.X https://github.com/fly-lang/fly.git
 cd fly
 . ./ci/linux/stage0.sh        # sourced: it exports PATH and the library paths
 ./ci/linux/stage1.sh
@@ -112,7 +112,7 @@ that programs link against. The same POSIX scripts as Linux are used; Homebrew i
 not needed.
 
 ```bash
-git clone --branch release/0.16.X https://github.com/fly-lang/fly.git
+git clone --branch release/0.17.X https://github.com/fly-lang/fly.git
 cd fly
 . ./ci/linux/stage0.sh
 ./ci/linux/stage1.sh
@@ -126,14 +126,14 @@ No Visual Studio is needed, to build Fly or to use it: programs link against a b
 llvm-mingw / UCRT sysroot.
 
 ```powershell
-git clone --branch release/0.16.X --config core.autocrlf=false https://github.com/fly-lang/fly.git
+git clone --branch release/0.17.X --config core.autocrlf=false https://github.com/fly-lang/fly.git
 cd fly
 . .\ci\windows\stage0.ps1
 .\ci\windows\stage1.ps1
 .\ci\windows\stage2.ps1
 ```
 
-The result is `.fly/bootstrap/stage2/bin/fly` (`fly.exe` on Windows).
+The result is `.fly/bootstrap/stage2/bin/fly` on Linux and macOS, `.fly\bootstrap\stage2\fly.exe` on Windows (a Windows build has no `bin/`).
 
 #### Useful switches
 
