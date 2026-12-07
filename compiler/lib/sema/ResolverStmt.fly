@@ -277,6 +277,14 @@ public class ResolverStmt {
                     ASTExpr lhs = ASTBuilder.CreateIdentifier(node.getLoc(), slot.getName(), null)
                     ASTExpr assign = ASTBuilder.CreateBinary(node.getLoc(), ASTBinaryKind.OP_BINARY_ASSIGN, lhs, value)
                     assign.accept(r)
+                    // one value: nothing runs between this store and the
+                    // return, so a local may move into the slot (fly-lang/fly#369)
+                    if values.size() == 1 {
+                        SemaBinary ab = r.getCurrentExpr().asBinary()
+                        if ab != null {
+                            ab.setReturnMove(true)
+                        }
+                    }
                     SemaExprStmt es = SemaBuilder.CreateExprStmt(node, r.getCurrentExpr())
                     blk.addContent(es)
                 }

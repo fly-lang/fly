@@ -66,6 +66,27 @@ string sharedBuild(const string s) {
     return t
 }
 
+// sharedPick — two locals returned on two paths (no return slot of their own):
+// the one returned moves out, the other is released (fly-lang/fly#369).
+string sharedPick(const bool first) {
+    string a = "one" + "!"
+    string b = "two" + "!"
+    if first {
+        return a
+    }
+    return b
+}
+
+// sharedRows — the same for arrays.
+int[] sharedRows(const bool first) {
+    int[] a = {1, 2}
+    int[] b = {3}
+    if first {
+        return a
+    }
+    return b
+}
+
 suite SharedStringsSuite {
 
     void localTest() {
@@ -276,6 +297,103 @@ suite SharedStringsSuite {
             assert.assertStr(s, "fly", 711)
             assert.assertEqL(countOf(s), 1, 712)
             assert.assertEmpty(str.fromBytes(0, 0), 713)
+        }
+    }
+
+    // fly-lang/fly#369: an append takes over the reference of its left side and
+    // grows the buffer in place when that reference is the only one; `return x`
+    // moves x out.
+    void appendTest() {
+        case "an append keeps one owner": {
+            string s = "a" + "b"
+            int i = 0
+            while i < 1000 {
+                s += "x"
+                i = i + 1
+            }
+            assert.assertEqI(str.len(s), 1002, 801)
+            assert.assertEqL(countOf(s), 1, 802)
+            string t = "c" + "d"
+            i = 0
+            while i < 1000 {
+                t = t + "y"
+                i = i + 1
+            }
+            assert.assertEqI(str.len(t), 1002, 803)
+            assert.assertEqL(countOf(t), 1, 804)
+            assert.assertTrue(str.startsWith(t, "cdyy"), 805)
+        }
+        case "an append never changes a sharer": {
+            string a = "base" + "1"
+            string b = a
+            a += "2"
+            assert.assertStr(b, "base1", 806)
+            assert.assertStr(a, "base12", 807)
+            assert.assertEqL(countOf(b), 1, 808)
+            string c = b
+            b = b + "3"
+            assert.assertStr(c, "base1", 809)
+            assert.assertStr(b, "base13", 810)
+            assert.assertEqL(countOf(c), 1, 811)
+            assert.assertEqL(countOf(b), 1, 812)
+        }
+        case "an append to itself reads its own bytes": {
+            string s = "ab" + "c"
+            s += s
+            assert.assertStr(s, "abcabc", 813)
+            s = s + s
+            assert.assertStr(s, "abcabcabcabc", 814)
+            assert.assertEqL(countOf(s), 1, 815)
+        }
+        case "an empty side shares the other": {
+            string t = "sha" + "red"
+            string e = ""
+            string u = e + t
+            assert.assertEqL(countOf(t), 2, 816)
+            string v = t + e
+            assert.assertEqL(countOf(t), 3, 817)
+            assert.assertStr(u, "shared", 818)
+            assert.assertStr(v, "shared", 819)
+            string w = "lit"
+            w += ""
+            assert.assertEqL(countOf(w), immortal(), 820)
+            w += "!"
+            assert.assertStr(w, "lit!", 821)
+            assert.assertEqL(countOf(w), 1, 822)
+            assert.assertEqL(countOf("lit"), immortal(), 823)
+        }
+        case "a chain appends to its own temporaries": {
+            string a = "x" + "1"
+            string r = a + "-" + "z" + a
+            assert.assertStr(r, "x1-zx1", 824)
+            assert.assertEqL(countOf(r), 1, 825)
+            assert.assertEqL(countOf(a), 1, 826)
+            string q = sharedEcho(a) + "!"
+            assert.assertStr(q, "x1!", 827)
+            assert.assertEqL(countOf(a), 1, 828)
+        }
+        case "a field appends in place": {
+            SharedBox box = new SharedBox()
+            box.name = "n" + "1"
+            string keep = box.name
+            box.name += "2"
+            assert.assertStr(keep, "n1", 829)
+            assert.assertStr(box.name, "n12", 830)
+            assert.assertEqL(countOf(keep), 1, 831)
+            assert.assertEqL(countOf(box.name), 1, 832)
+            delete box
+        }
+        case "return of a local moves it out": {
+            string p = sharedPick(true)
+            string q = sharedPick(false)
+            assert.assertStr(p, "one!", 833)
+            assert.assertStr(q, "two!", 834)
+            assert.assertEqL(countOf(p), 1, 835)
+            assert.assertEqL(countOf(q), 1, 836)
+            int[] r = sharedRows(true)
+            int[] s = sharedRows(false)
+            assert.assertEqI(r[1], 2, 837)
+            assert.assertEqI(s[0], 3, 838)
         }
     }
 }

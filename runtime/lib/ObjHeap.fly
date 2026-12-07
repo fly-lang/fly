@@ -802,6 +802,79 @@ public void str_release(const pointer p) {
     }
 }
 
+// str_retain — one more reference to the string whose bytes are at `p`. The
+// compiler emits its retains inline; the concatenations below share an operand
+// through this one. Nothing for the empty string (null).
+public void str_retain(const pointer p) {
+    if p == 0 {
+        return
+    }
+    pointer h = p - 8
+    long c = 0
+    llvm.ptrReadLong(h, 0, c)
+    llvm.ptrPokeLong(h, 0, c + 1)
+}
+
+// str_concat — the bytes of a string to give `a + b`, the left operand `p1`
+// (`n1` bytes) and the right `p2` (`n2` bytes) borrowed (fly-lang/fly#369): a
+// buffer `[count 1 | p1 bytes | p2 bytes]`, or, when one side is empty, the
+// other side shared (strings never change in place). The caller builds the
+// value with length n1 + n2. Never null unless both are empty. Raw pointers
+// only, as str_release.
+public void str_concat(const pointer p1, const ulong n1, const pointer p2, const ulong n2, pointer out) {
+    if n2 == 0 {
+        str_retain(p1)
+        out = p1
+        return
+    }
+    if n1 == 0 {
+        str_retain(p2)
+        out = p2
+        return
+    }
+    pointer h = 0
+    fly.runtime.mem_alloc(n1 + n2 + 8, h)
+    llvm.ptrPokeLong(h, 0, 1)
+    pointer d = h + 8
+    llvm.memcpy(d, p1, n1)
+    llvm.memcpy(d + n1, p2, n2)
+    out = d
+}
+
+// str_append — str_concat that takes over the reference the left operand holds
+// (`s += t`, `s = s + t`, `a + b + c`): when it is the only one (count 1) the
+// buffer grows in place, realloc() keeping its bytes, instead of being copied
+// into a new one; otherwise the bytes are copied and the reference given back.
+// `p2` may be `p1` itself (`s += s`): its bytes are read from where the buffer
+// went. A literal's count is 2^62, never 1: it is copied.
+public void str_append(const pointer p1, const ulong n1, const pointer p2, const ulong n2, pointer out) {
+    if n2 == 0 {
+        out = p1
+        return
+    }
+    if p1 != 0 {
+        pointer h = p1 - 8
+        long c = 0
+        llvm.ptrReadLong(h, 0, c)
+        if c == 1 {
+            pointer nh = 0
+            fly.runtime.mem_realloc(h, n1 + n2 + 8, nh)
+            pointer d = nh + 8
+            pointer src = p2
+            if p2 == p1 {
+                src = d
+            }
+            llvm.memcpy(d + n1, src, n2)
+            out = d
+            return
+        }
+    }
+    pointer r = 0
+    str_concat(p1, n1, p2, n2, r)
+    str_release(p1)
+    out = r
+}
+
 // str_alloc, str_realloc, str_free — the buffer of a string the std builds by
 // hand and hands to strMake, which takes it without a copy (fly-lang/fly#368).
 // The compiler under build never calls these bodies: it lowers every call, in
