@@ -191,8 +191,8 @@ public class StoringDiagnosticConsumer : DiagnosticConsumer {
         return this.warnings
     }
 
-    // free — the objects this one owns go with it.
-    public void free() {
+    // delete() — the objects this one owns go with it.
+    delete() {
         delete this.messages
         delete this.levels
         delete this.files
@@ -249,8 +249,8 @@ public class DiagnosticBuilder {
         this.engine.emitDiagnostic(this)
     }
 
-    // free — the objects this one owns go with it.
-    public void free() {
+    // delete() — the objects this one owns go with it.
+    delete() {
         delete this.args
         delete this.fixits
     }

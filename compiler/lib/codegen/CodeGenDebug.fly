@@ -508,8 +508,8 @@ public class CodeGenDebug {
         this.llvm.diBuilderFinalize(this.db)
     }
 
-    // free — the objects this one owns go with it.
-    public void free() {
+    // delete() — the objects this one owns go with it.
+    delete() {
         delete this.fileNames
         delete this.fileRefs
         delete this.typeNames

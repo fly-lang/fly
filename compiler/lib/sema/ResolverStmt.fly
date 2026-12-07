@@ -930,6 +930,11 @@ public class ResolverStmt {
         }
         if r.getHandleDepth() == 0 {
             fn.setFallible(true)
+            // a `fail` no handle catches leaves the function for sure: in a
+            // `nofail` one it is a contradiction written down (fly-lang/fly#317)
+            if fn.isNofail() {
+                r.diagStr(node.getLoc(), DiagID.err_sema_fail_in_nofail, fn.getName())
+            }
         }
         SemaFailStmt sf = SemaBuilder.CreateFailStmt(node)
         ASTExpr first = node.getFirstExpr()
@@ -1161,8 +1166,8 @@ public class ResolverStmt {
         }
     }
 
-    // delete — `delete x` frees the object x refers to (calling its `free()` first
-    // when the class declares one) and sets x to null. The target must therefore
+    // delete — `delete x` frees the object x refers to (running its destructors
+    // first) and sets x to null. The target must therefore
     // be something that can be set: a local, a parameter or a field, holding a
     // class or interface reference.
     public static void deleteStmt(const Resolver r, const ASTDeleteStmt node) {

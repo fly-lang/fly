@@ -25,6 +25,9 @@ public class SemaUnary : SemaExpr {
     public SemaExpr getExpr() {
         return this.expr
     }
+    public SemaUnary asUnary() {
+        return this
+    }
     public void accept(const SemaVisitor v) {
         v.visit(this)
     }

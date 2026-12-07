@@ -1,10 +1,18 @@
 namespace fly.lsp
 
+import fly.str
+import fly.mem
 import fly.os.io
 import fly.os.env
 import fly.lsp.LspServer
 
 // fly-lsp — the Fly language server. Speaks LSP over stdio.
+//
+//   fly-lsp [--lib-dir DIR]
+//
+// --lib-dir names the lib/ of a Fly installation (the std headers), read only
+// when fly-lsp finds none of its own: <exe>/lib, then <exe>/../lib
+// (fly-lang/fly#365). An editor passes it when fly-lsp runs outside a release.
 //
 // The two setBinaryMode calls are load-bearing on Windows: a text-mode fd 0
 // collapses \r\n and stops at 0x1A, a text-mode fd 1 rewrites the frame
@@ -16,10 +24,48 @@ void main() {
     io.setBinaryMode(0)
     io.setBinaryMode(1)
     LspServer server = new LspServer()
+    string libDir = argValue("--lib-dir")
+    if str.isEmpty(libDir) == false {
+        server.setFallbackLibDir(libDir)
+    }
     server.run()
     int code = server.getExitCode()
     delete server
     if code != 0 {
         env.exit(code)
     }
+}
+
+// argAt — argv[i] as a string of its own: str.fromBytes copies the bytes (the
+// argv slot stays the StringArray's).
+string argAt(const fly.os.env.StringArray args, const int i) {
+    pointer base = args.items
+    pointer ptr = mem.readPtr(base, i * 16)
+    int len = mem.readInt(base, i * 16 + 8)
+    if len <= 0 {
+        return ""
+    }
+    return str.fromBytes(ptr, len)
+}
+
+// argValue — the value of `--name` ("--name V" or "--name=V"), "" when absent.
+string argValue(const string name) {
+    fly.os.env.StringArray args = env.argsGet()
+    int n = (int)args.count
+    string eq = str.concat(name, "=")
+    string res = ""
+    int i = 1
+    while i < n {
+        string a = argAt(args, i)
+        if str.equals(a, name) && i + 1 < n {
+            res = argAt(args, i + 1)
+            i = n
+        } elsif str.startsWith(a, eq) {
+            res = str.substring(a, str.len(eq), str.len(a))
+            i = n
+        }
+        i = i + 1
+    }
+    env.stringArrayFree(args)
+    return res
 }

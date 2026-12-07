@@ -8,7 +8,7 @@ import fly.str
 // file carry its name (fly-lang/fly#262); they used to carry an empty
 // namespace: the two files shared one vtable, one initializer, one release
 // helper and one enum name table, so an object was released as the other
-// file's class. This file's Pair is a plain class whose free() counts.
+// file's class. This file's Pair is a plain class whose destructor counts.
 
 class ClashLog {
     public static string order = ""
@@ -25,7 +25,7 @@ private class Pair {
         return this.tag
     }
 
-    public void free() {
+    delete() {
         ClashLog.order = str.concat(ClashLog.order, this.tag)
     }
 }
@@ -41,7 +41,7 @@ private int clashValue() {
 suite ASuite {
 
     void ownTest() {
-        case "its own class, initializer and free()": {
+        case "its own class, initializer and destructor": {
             if true {
                 Pair p = new Pair()
                 assert.assertStr(p.get(), "a", 1)

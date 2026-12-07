@@ -1,1 +1,0 @@
-The v0.15.2 seed accepts it: it checks neither the type nor the range of a case label (fly-lang/fly#336).

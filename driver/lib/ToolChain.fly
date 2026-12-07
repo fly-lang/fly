@@ -395,7 +395,7 @@ public class ToolChain {
         if this.requireFlyArchives() == false {
             return false
         }
-        string dir = path.dirname(outFile)
+        string dir = this.sharedRuntimeDir(outFile)
         string rt = this.sharedRuntimePath(dir)
         if this.runtimeStale(rt) {
             bool wasShared = this.codeGenOpts.getShared()
@@ -423,6 +423,33 @@ public class ToolChain {
         }
         this.sharedRt = rt
         return true
+    }
+
+    // sharedRuntimeDir — the directory of the shared runtime `outFile` links:
+    // next to the output, except for a program on Linux or macOS that links a
+    // dynamic library whose directory already holds one. That program uses the
+    // runtime there and writes no copy of its own: at run time the loader finds
+    // the runtime where it finds the library, by the program's run-time search
+    // path (fly-lang/fly#354: bin/fly links lib/fly_compiler.so and
+    // lib/libfly_runtime.so, and bin/ holds no runtime). A dynamic library, and
+    // any program on Windows, which looks for DLLs next to the executable, keeps
+    // the runtime next to itself.
+    public string sharedRuntimeDir(const string outFile) {
+        string own = path.dirname(outFile)
+        if this.codeGenOpts.getShared() || this.t.isOSWindows() {
+            return own
+        }
+        string dl = this.codeGenOpts.getDynLibs()
+        int n = segCount(dl)
+        int i = 0
+        while i < n {
+            string d = path.dirname(segAt(dl, i))
+            if fs.exists(this.sharedRuntimePath(d)) {
+                return d
+            }
+            i = i + 1
+        }
+        return own
     }
 
     // runtimeStale — must the shared runtime at `rt` be linked: missing, or
@@ -685,7 +712,7 @@ public class ToolChain {
         proc.argsAdd(h, "-lm")
 
         // CLang-bridge libs
-        string lo = this.codeGenOpts.getLinkerOptions()
+        string lo = this.linkerOptions()
         int nl = segCount(lo)
         int li = 0
         while li < nl {
@@ -797,7 +824,7 @@ public class ToolChain {
         }
         this.addDynLibs(h)
 
-        string lo = this.codeGenOpts.getLinkerOptions()
+        string lo = this.linkerOptions()
         int nl = segCount(lo)
         int li = 0
         while li < nl {
@@ -845,6 +872,11 @@ public class ToolChain {
         proc.argsAdd(h, "/highentropyva")
         proc.argsAdd(h, "/nxcompat")
         proc.argsAdd(h, "/cetcompat")
+        // Control Flow Guard (fly-lang/fly#357): the table of valid indirect-call
+        // targets, built from the objects' .gfids sections.
+        if this.codeGenOpts.getCfGuard() {
+            proc.argsAdd(h, "/guard:cf")
+        }
 
         this.addLibDirs(h, "/libpath:")
         proc.argsAdd(h, "/defaultlib:libcmt")
@@ -879,7 +911,7 @@ public class ToolChain {
         this.addTlsArchives(h, "secur32.lib", "crypt32.lib")
 
         // -lNAME → NAME.lib
-        string lo = this.codeGenOpts.getLinkerOptions()
+        string lo = this.linkerOptions()
         int nl = segCount(lo)
         int li = 0
         while li < nl {
@@ -955,6 +987,14 @@ public class ToolChain {
         proc.argsAdd(h, "--high-entropy-va")
         proc.argsAdd(h, "--nxcompat")
         proc.argsAdd(h, "--Xlink=-cetcompat")
+        // Control Flow Guard (fly-lang/fly#357): the image's table of valid
+        // indirect-call targets, built from the objects' .gfids sections (an object
+        // without one, as the mingw CRT's, has every address it takes listed), and
+        // GUARD_CF in its header. The CRT's load configuration (_load_config_used,
+        // libmingwex) carries the pointers the loader fills in.
+        if this.codeGenOpts.getCfGuard() {
+            proc.argsAdd(h, "--guard-cf")
+        }
         // The main thread's stack: 8 MiB reserved, as on Linux and macOS (the PE
         // default is 1 MiB). Reserved only: pages are committed as they are used.
         // A DLL's value is ignored, the executable's applies.
@@ -1008,7 +1048,7 @@ public class ToolChain {
         // -lc / -lm: those are POSIX, the mingw/UCRT CRT ships no libc.a/libm.a, and
         // their symbols (strlen, sin, …) come from -lmsvcrt/-lmingwex linked below.
         // A C-bridge program that names libc.so.6 (→ -lc) must still link on Windows.
-        string lo = this.codeGenOpts.getLinkerOptions()
+        string lo = this.linkerOptions()
         int nl = segCount(lo)
         int li = 0
         while li < nl {
@@ -1028,6 +1068,7 @@ public class ToolChain {
         proc.argsAdd(h, "-lmingwex")
         proc.argsAdd(h, "-lmsvcrt")
         proc.argsAdd(h, "-ladvapi32")
+        proc.argsAdd(h, "-lbcrypt")             // BCryptGenRandom, from the 0.17.0 seed on (fly-lang/fly#216)
         proc.argsAdd(h, "-lshell32")
         proc.argsAdd(h, "-luser32")
         proc.argsAdd(h, "-lkernel32")
@@ -1052,9 +1093,11 @@ public class ToolChain {
     }
 
     // getMingwSysrootDir — locate the bundled mingw/UCRT sysroot: the --mingw-sysroot
-    // override, else <exe_dir>/mingw (release layout), else <exe_dir>/../../mingw (dev
-    // build: .fly/bootstrap/stage$STAGE/bin → .fly/bootstrap/mingw). "" if none found. The compiler is
-    // driven only by CLI flags — no env var here; the ci scripts pass the flag.
+    // override, else <exe_dir>/mingw (a release and a stage of the bootstrap: fly.exe
+    // in the top directory next to mingw/, fly-lang/fly#365), else <exe_dir>/../mingw
+    // (a stage built without its copy: .fly/bootstrap/stage$STAGE → .fly/bootstrap/mingw).
+    // "" if none found. The compiler is driven only by CLI flags — no env var here;
+    // the ci scripts pass the flag.
     public string getMingwSysrootDir() {
         string ovr = this.codeGenOpts.getMingwSysrootDir()
         if str.isEmpty(ovr) == false {
@@ -1069,8 +1112,7 @@ public class ToolChain {
             if fs.exists(s1) {
                 return s1
             }
-            string build = path.dirname(path.dirname(dir))
-            string s2 = path.join(build, "mingw")
+            string s2 = path.join(path.dirname(dir), "mingw")
             if fs.exists(s2) {
                 return s2
             }
@@ -1537,6 +1579,19 @@ public class ToolChain {
             proc.argsAdd(h, str.concat(prefix, segAt(ld, i)))
             i = i + 1
         }
+    }
+
+    // linkerOptions — the `-l` libraries of the link (";"-list): those the
+    // command line and the manifest name, and those the code asks for through
+    // `new CLang(…)`. None for the shared runtime: it is linked from the
+    // toolchain's archives alone, and a native library a dynamic library needs
+    // (LLVM for the compiler library, fly-lang/fly#354) goes into that
+    // library's link, never into the runtime every program loads.
+    public string linkerOptions() {
+        if this.linkingRt {
+            return ";"
+        }
+        return this.codeGenOpts.getLinkerOptions()
     }
 
     // addDynLibs — the dynamic libraries of the -L dirs, each by its path. They

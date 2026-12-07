@@ -1,1 +1,0 @@
-The v0.15.2 seed crashes on this literal (error 134: integer overflow in its own literal parser) instead of diagnosing it (fly-lang/fly#332).

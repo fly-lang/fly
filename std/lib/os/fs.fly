@@ -60,24 +60,24 @@ public struct DirEntries {
 // Copy a Fly string into a fresh null-terminated C-string buffer.
 private pointer strToCstr(const string src) {
     int size = 0
-    fly.llvm.strSize(src, size)
+    llvm.strSize(src, size)
     int cap = size + 1
     pointer buf = 0
-    fly.runtime.mem_alloc((ulong)cap, buf)
+    runtime.mem_alloc((ulong)cap, buf)
     int i = 0
     while i < size {
         byte b = 0
-        fly.llvm.strByteAt(src, i, b)
-        fly.llvm.strPoke(buf, i, b)
+        llvm.strByteAt(src, i, b)
+        llvm.strPoke(buf, i, b)
         i = i + 1
     }
-    fly.llvm.strPoke(buf, size, 0)
+    llvm.strPoke(buf, size, 0)
     return buf
 }
 
 // cstrFree — release a buffer from strToCstr once the syscall is done with it.
 private void cstrFree(const pointer p) {
-    fly.runtime.mem_free(p, 0)
+    runtime.mem_free(p, 0)
 }
 
 // Concatenate base and comp with exactly one '/' separator (inlined from path.join).
@@ -85,12 +85,12 @@ private string pathJoin(const string base, const string comp) {
     string res = ""
     int bs = 0
     int cs = 0
-    fly.llvm.strSize(base, bs)
-    fly.llvm.strSize(comp, cs)
+    llvm.strSize(base, bs)
+    llvm.strSize(comp, cs)
     int need_sep = 0
     if bs > 0 {
         byte last = 0
-        fly.llvm.strByteAt(base, bs - 1, last)
+        llvm.strByteAt(base, bs - 1, last)
         if last != 47 {
             need_sep = 1
         }
@@ -98,7 +98,7 @@ private string pathJoin(const string base, const string comp) {
     if need_sep != 0 {
         if cs > 0 {
             byte first = 0
-            fly.llvm.strByteAt(comp, 0, first)
+            llvm.strByteAt(comp, 0, first)
             if first == 47 {
                 need_sep = 0
             }
@@ -106,26 +106,26 @@ private string pathJoin(const string base, const string comp) {
     }
     int total = bs + need_sep + cs
     pointer buf = 0
-    fly.runtime.mem_alloc((ulong)(total + 1), buf)
+    runtime.str_alloc((ulong)(total + 1), buf)
     int i = 0
     while i < bs {
         byte b = 0
-        fly.llvm.strByteAt(base, i, b)
-        fly.llvm.strPoke(buf, i, b)
+        llvm.strByteAt(base, i, b)
+        llvm.strPoke(buf, i, b)
         i = i + 1
     }
     if need_sep != 0 {
-        fly.llvm.strPoke(buf, bs, 47)
+        llvm.strPoke(buf, bs, 47)
     }
     int off = bs + need_sep
     i = 0
     while i < cs {
         byte b = 0
-        fly.llvm.strByteAt(comp, i, b)
-        fly.llvm.strPoke(buf, off + i, b)
+        llvm.strByteAt(comp, i, b)
+        llvm.strPoke(buf, off + i, b)
         i = i + 1
     }
-    fly.llvm.strMake(buf, total, res)
+    llvm.strMake(buf, total, res)
     return res
 }
 
@@ -174,7 +174,7 @@ public File open(const string path) {
     int oflags = 0
     int operm = 0
     int fd = 0
-    fly.runtime.fs_open(cpath, oflags, operm, fd)
+    runtime.fs_open(cpath, oflags, operm, fd)
     cstrFree(cpath)
     res.fd = fd
     res.flags = 1
@@ -189,7 +189,7 @@ public File create(const string path) {
     int oflags = 577
     int operm = 420
     int fd = 0
-    fly.runtime.fs_open(cpath, oflags, operm, fd)
+    runtime.fs_open(cpath, oflags, operm, fd)
     cstrFree(cpath)
     res.fd = fd
     res.flags = 2
@@ -202,7 +202,7 @@ public File openOpts(const string path, const int flags, const int perm) {
     File res = new File()
     pointer cpath = strToCstr(path)
     int fd = 0
-    fly.runtime.fs_open(cpath, flags, perm, fd)
+    runtime.fs_open(cpath, flags, perm, fd)
     cstrFree(cpath)
     res.fd = fd
     res.flags = 0
@@ -211,7 +211,7 @@ public File openOpts(const string path, const int flags, const int perm) {
 
 // close closes the file descriptor of f.
 public void close(const File f) {
-    fly.runtime.fs_close(f.fd)
+    runtime.fs_close(f.fd)
 }
 
 // read reads the entire file at path into a newly allocated Buf.
@@ -224,7 +224,7 @@ public fly.os.io.Buf read(const string path) {
         cap = 1
     }
     pointer buf = 0
-    fly.runtime.mem_alloc(cap, buf)
+    runtime.mem_alloc(cap, buf)
     res.ptr = buf
     res.size = 0
     res.cap = cap
@@ -234,15 +234,15 @@ public fly.os.io.Buf read(const string path) {
 
     pointer cpath = strToCstr(path)
     int fd = 0
-    fly.runtime.fs_open(cpath, 0, 0, fd)
+    runtime.fs_open(cpath, 0, 0, fd)
     cstrFree(cpath)
     if fd < 0 {
         return res
     }
 
     long nread = 0
-    fly.runtime.fs_read(fd, buf, fsize, nread)
-    fly.runtime.fs_close(fd)
+    runtime.fs_read(fd, buf, fsize, nread)
+    runtime.fs_close(fd)
     if nread > 0 {
         res.size = (ulong)nread
     }
@@ -255,14 +255,14 @@ public void write(const string path, const fly.os.io.Buf data, const int perm) {
     pointer cpath = strToCstr(path)
     int flags = 577
     int fd = 0
-    fly.runtime.fs_open(cpath, flags, perm, fd)
+    runtime.fs_open(cpath, flags, perm, fd)
     cstrFree(cpath)
     if fd < 0 {
         return
     }
     long nwritten = 0
-    fly.runtime.fs_write(fd, data.ptr, data.size, nwritten)
-    fly.runtime.fs_close(fd)
+    runtime.fs_write(fd, data.ptr, data.size, nwritten)
+    runtime.fs_close(fd)
 }
 
 // append appends the bytes of data to path, creating the file if needed.
@@ -271,21 +271,21 @@ public void append(const string path, const fly.os.io.Buf data, const int perm) 
     pointer cpath = strToCstr(path)
     int flags = 1089
     int fd = 0
-    fly.runtime.fs_open(cpath, flags, perm, fd)
+    runtime.fs_open(cpath, flags, perm, fd)
     cstrFree(cpath)
     if fd < 0 {
         return
     }
     long nwritten = 0
-    fly.runtime.fs_write(fd, data.ptr, data.size, nwritten)
-    fly.runtime.fs_close(fd)
+    runtime.fs_write(fd, data.ptr, data.size, nwritten)
+    runtime.fs_close(fd)
 }
 
 // seekTo moves the file offset of f to offset using the whence strategy.
 // whence: 0=SEEK_SET, 1=SEEK_CUR, 2=SEEK_END.  Returns new offset in out.
 public long seekTo(const File f, const long offset, const int whence) {
     long res
-    fly.runtime.fs_seek(f.fd, offset, whence, res)
+    runtime.fs_seek(f.fd, offset, whence, res)
     return res
 }
 
@@ -294,7 +294,7 @@ public long seekPos(const File f) {
     long res
     long zero = 0
     int cur = 1
-    fly.runtime.fs_seek(f.fd, zero, cur, res)
+    runtime.fs_seek(f.fd, zero, cur, res)
     return res
 }
 
@@ -303,16 +303,16 @@ public Stat stat(const string path) {
     Stat res = new Stat()
     pointer cpath = strToCstr(path)
     int fmode = 0
-    fly.runtime.fs_mode(cpath, fmode)
+    runtime.fs_mode(cpath, fmode)
     if fmode < 0 {
         cstrFree(cpath)
         res.size = 0
         return res
     }
     long fsize = 0
-    fly.runtime.fs_size(cpath, fsize)
+    runtime.fs_size(cpath, fsize)
     long fmtime = 0
-    fly.runtime.fs_mtime(cpath, fmtime)
+    runtime.fs_mtime(cpath, fmtime)
     cstrFree(cpath)
     res = fillStatMode(fmode, fsize, fmtime)
     return res
@@ -324,16 +324,16 @@ public Stat lstat(const string path) {
     Stat res = new Stat()
     pointer cpath = strToCstr(path)
     int fmode = 0
-    fly.runtime.fs_lmode(cpath, fmode)
+    runtime.fs_lmode(cpath, fmode)
     if fmode < 0 {
         cstrFree(cpath)
         res.size = 0
         return res
     }
     long fsize = 0
-    fly.runtime.fs_lsize(cpath, fsize)
+    runtime.fs_lsize(cpath, fsize)
     long fmtime = 0
-    fly.runtime.fs_lmtime(cpath, fmtime)
+    runtime.fs_lmtime(cpath, fmtime)
     cstrFree(cpath)
     res = fillStatMode(fmode, fsize, fmtime)
     return res
@@ -344,7 +344,7 @@ public Stat lstat(const string path) {
 public ulong size(const string path) {
     pointer cpath = strToCstr(path)
     long fsize = 0
-    fly.runtime.fs_size(cpath, fsize)
+    runtime.fs_size(cpath, fsize)
     cstrFree(cpath)
     if fsize < 0 {
         fsize = 0
@@ -356,7 +356,7 @@ public ulong size(const string path) {
 public bool exists(const string path) {
     pointer cpath = strToCstr(path)
     int fmode = 0
-    fly.runtime.fs_mode(cpath, fmode)
+    runtime.fs_mode(cpath, fmode)
     cstrFree(cpath)
     return fmode >= 0
 }
@@ -364,7 +364,7 @@ public bool exists(const string path) {
 // sync calls fsync on f, flushing OS buffers to persistent storage.
 public void sync(const File f) {
     int ret = 0
-    fly.runtime.fs_fsync(f.fd, ret)
+    runtime.fs_fsync(f.fd, ret)
 }
 
 // truncate truncates the file at path to exactly size bytes.
@@ -372,7 +372,7 @@ public void sync(const File f) {
 public void truncate(const string path, const long size) {
     pointer cpath = strToCstr(path)
     int ret = 0
-    fly.runtime.fs_truncate(cpath, size, ret)
+    runtime.fs_truncate(cpath, size, ret)
     cstrFree(cpath)
 }
 
@@ -381,7 +381,7 @@ public void truncate(const string path, const long size) {
 public void chmod(const string path, const int mode) {
     pointer cpath = strToCstr(path)
     int ret = 0
-    fly.runtime.fs_chmod(cpath, mode, ret)
+    runtime.fs_chmod(cpath, mode, ret)
     cstrFree(cpath)
 }
 
@@ -390,7 +390,7 @@ public void chmod(const string path, const int mode) {
 public void del(const string path) {
     pointer cpath = strToCstr(path)
     int ret = 0
-    fly.runtime.fs_unlink(cpath, ret)
+    runtime.fs_unlink(cpath, ret)
     cstrFree(cpath)
 }
 
@@ -406,7 +406,7 @@ public void move(const string src, const string dst) {
     pointer csrc = strToCstr(src)
     pointer cdst = strToCstr(dst)
     int ret = 0
-    fly.runtime.fs_rename(csrc, cdst, ret)
+    runtime.fs_rename(csrc, cdst, ret)
     cstrFree(csrc)
     cstrFree(cdst)
 }
@@ -416,7 +416,7 @@ public void rename(const string src, const string dst) {
     pointer csrc = strToCstr(src)
     pointer cdst = strToCstr(dst)
     int ret = 0
-    fly.runtime.fs_rename(csrc, cdst, ret)
+    runtime.fs_rename(csrc, cdst, ret)
     cstrFree(csrc)
     cstrFree(cdst)
 }
@@ -426,7 +426,7 @@ public void rename(const string src, const string dst) {
 public void dirCreate(const string path, const int perm) {
     pointer cpath = strToCstr(path)
     int ret = 0
-    fly.runtime.fs_mkdir(cpath, perm, ret)
+    runtime.fs_mkdir(cpath, perm, ret)
     cstrFree(cpath)
 }
 
@@ -434,27 +434,27 @@ public void dirCreate(const string path, const int perm) {
 // Each existing component is silently skipped (mkdir returns -EEXIST).
 public void dirCreateAll(const string path, const int perm) {
     int plen = 0
-    fly.llvm.strSize(path, plen)
+    llvm.strSize(path, plen)
     if plen == 0 {
         return
     }
 
     pointer buf = 0
-    fly.runtime.mem_alloc((ulong)(plen + 2), buf)
+    runtime.mem_alloc((ulong)(plen + 2), buf)
     int k = 0
     while k < plen {
         byte bk = 0
-        fly.llvm.strByteAt(path, k, bk)
-        fly.llvm.strPoke(buf, k, bk)
+        llvm.strByteAt(path, k, bk)
+        llvm.strPoke(buf, k, bk)
         k = k + 1
     }
-    fly.llvm.strPoke(buf, plen, 0)
+    llvm.strPoke(buf, plen, 0)
 
     int i = 1
     while i <= plen {
         byte b = 0
         if i < plen {
-            fly.llvm.ptrByteAt(buf, i, b)
+            llvm.ptrByteAt(buf, i, b)
         }
         bool at_bound = false
         if b == 47 {
@@ -464,21 +464,21 @@ public void dirCreateAll(const string path, const int perm) {
             at_bound = true
         }
         if at_bound {
-            fly.llvm.strPoke(buf, i, 0)
+            llvm.strPoke(buf, i, 0)
             int ret = 0
-            fly.runtime.fs_mkdir(buf, perm, ret)
-            fly.llvm.strPoke(buf, i, b)
+            runtime.fs_mkdir(buf, perm, ret)
+            llvm.strPoke(buf, i, b)
         }
         i = i + 1
     }
-    fly.runtime.mem_free(buf, (ulong)(plen + 2))
+    runtime.mem_free(buf, (ulong)(plen + 2))
 }
 
 // dirDelete removes an empty directory at path (rmdir).
 public void dirDelete(const string path) {
     pointer cpath = strToCstr(path)
     int ret = 0
-    fly.runtime.fs_rmdir(cpath, ret)
+    runtime.fs_rmdir(cpath, ret)
     cstrFree(cpath)
 }
 
@@ -487,7 +487,7 @@ public void dirDelete(const string path) {
 public void dirDeleteAll(const string path) {
     pointer cpath = strToCstr(path)
     pointer dh = 0
-    fly.runtime.dir_open(cpath, dh)
+    runtime.dir_open(cpath, dh)
     if dh == 0 {
         cstrFree(cpath)
         return
@@ -495,12 +495,12 @@ public void dirDeleteAll(const string path) {
 
     int bufsize = 4096
     pointer dbuf = 0
-    fly.runtime.mem_alloc((ulong)bufsize, dbuf)
+    runtime.mem_alloc((ulong)bufsize, dbuf)
 
     bool done = false
     while done == false {
         int nbytes = 0
-        fly.runtime.dir_read(dh, dbuf, (ulong)bufsize, nbytes)
+        runtime.dir_read(dh, dbuf, (ulong)bufsize, nbytes)
         if nbytes <= 0 {
             done = true
         } else {
@@ -508,8 +508,8 @@ public void dirDeleteAll(const string path) {
             while pos < nbytes {
                 byte rlen_lo = 0
                 byte rlen_hi = 0
-                fly.llvm.ptrByteAt(dbuf, pos + 16, rlen_lo)
-                fly.llvm.ptrByteAt(dbuf, pos + 17, rlen_hi)
+                llvm.ptrByteAt(dbuf, pos + 16, rlen_lo)
+                llvm.ptrByteAt(dbuf, pos + 17, rlen_hi)
                 // & 255: a byte widens WITH SIGN on Linux x86-64, and a record
                 // whose length has its low byte >= 128 came out negative.
                 int rlo = rlen_lo & 255
@@ -522,12 +522,12 @@ public void dirDeleteAll(const string path) {
                 }
 
                 byte dtype = 0
-                fly.llvm.ptrByteAt(dbuf, pos + 18, dtype)
+                llvm.ptrByteAt(dbuf, pos + 18, dtype)
 
                 int name_len = 0
                 byte nb = 1
                 while nb != 0 {
-                    fly.llvm.ptrByteAt(dbuf, pos + 19 + name_len, nb)
+                    llvm.ptrByteAt(dbuf, pos + 19 + name_len, nb)
                     if nb != 0 {
                         name_len = name_len + 1
                     }
@@ -536,7 +536,7 @@ public void dirDeleteAll(const string path) {
                 bool skip = false
                 if name_len == 1 {
                     byte n0 = 0
-                    fly.llvm.ptrByteAt(dbuf, pos + 19, n0)
+                    llvm.ptrByteAt(dbuf, pos + 19, n0)
                     if n0 == 46 {
                         skip = true
                     }
@@ -544,8 +544,8 @@ public void dirDeleteAll(const string path) {
                 if name_len == 2 {
                     byte n0 = 0
                     byte n1 = 0
-                    fly.llvm.ptrByteAt(dbuf, pos + 19, n0)
-                    fly.llvm.ptrByteAt(dbuf, pos + 20, n1)
+                    llvm.ptrByteAt(dbuf, pos + 19, n0)
+                    llvm.ptrByteAt(dbuf, pos + 20, n1)
                     if n0 == 46 {
                         if n1 == 46 {
                             skip = true
@@ -556,35 +556,35 @@ public void dirDeleteAll(const string path) {
                 if skip == false {
                     if reclen > 0 {
                         int path_len = 0
-                        fly.llvm.strSize(path, path_len)
+                        llvm.strSize(path, path_len)
                         int ep_total = path_len + 1 + name_len
                         pointer ep_buf = 0
-                        fly.runtime.mem_alloc((ulong)(ep_total + 1), ep_buf)
+                        runtime.str_alloc((ulong)(ep_total + 1), ep_buf)
                         int ki = 0
                         while ki < path_len {
                             byte pb = 0
-                            fly.llvm.strByteAt(path, ki, pb)
-                            fly.llvm.strPoke(ep_buf, ki, pb)
+                            llvm.strByteAt(path, ki, pb)
+                            llvm.strPoke(ep_buf, ki, pb)
                             ki = ki + 1
                         }
-                        fly.llvm.strPoke(ep_buf, path_len, 47)
+                        llvm.strPoke(ep_buf, path_len, 47)
                         int ni2 = 0
                         while ni2 < name_len {
                             byte nb2 = 0
-                            fly.llvm.ptrByteAt(dbuf, pos + 19 + ni2, nb2)
-                            fly.llvm.strPoke(ep_buf, path_len + 1 + ni2, nb2)
+                            llvm.ptrByteAt(dbuf, pos + 19 + ni2, nb2)
+                            llvm.strPoke(ep_buf, path_len + 1 + ni2, nb2)
                             ni2 = ni2 + 1
                         }
-                        fly.llvm.strPoke(ep_buf, ep_total, 0)
+                        llvm.strPoke(ep_buf, ep_total, 0)
                         string entry_path = ""
-                        fly.llvm.strMake(ep_buf, ep_total, entry_path)
+                        llvm.strMake(ep_buf, ep_total, entry_path)
 
                         if dtype == 4 {
                             dirDeleteAll(entry_path)
                         } else {
                             pointer centry = strToCstr(entry_path)
                             int ret = 0
-                            fly.runtime.fs_unlink(centry, ret)
+                            runtime.fs_unlink(centry, ret)
                             cstrFree(centry)
                         }
                     }
@@ -595,10 +595,10 @@ public void dirDeleteAll(const string path) {
         }
     }
 
-    fly.runtime.dir_close(dh)
-    fly.runtime.mem_free(dbuf, (ulong)bufsize)
+    runtime.dir_close(dh)
+    runtime.mem_free(dbuf, (ulong)bufsize)
     int ret2 = 0
-    fly.runtime.fs_rmdir(cpath, ret2)
+    runtime.fs_rmdir(cpath, ret2)
     cstrFree(cpath)
 }
 
@@ -612,11 +612,11 @@ public void dirEntriesFree(const DirEntries d) {
             pointer slot = d.items + off
             pointer name = mem.readPtr(slot, 0)
             if name != 0 {
-                fly.runtime.mem_free(name, 0)
+                runtime.mem_free(name, 0)
             }
             i = i + 1
         }
-        fly.runtime.mem_free(d.items, 0)
+        runtime.mem_free(d.items, 0)
     }
     d.items = 0
     d.len = 0
@@ -687,7 +687,7 @@ void dirEntriesSort(const pointer items, const ulong count) {
         return
     }
     pointer tmp = 0
-    fly.runtime.mem_alloc(56, tmp)
+    runtime.mem_alloc(56, tmp)
     ulong i = count / 2
     while i > 0 {
         i = i - 1
@@ -703,7 +703,7 @@ void dirEntriesSort(const pointer items, const ulong count) {
         mem.copy(last, tmp, 56)
         dirEntriesSift(items, 0, end, tmp)
     }
-    fly.runtime.mem_free(tmp, 56)
+    runtime.mem_free(tmp, 56)
 }
 // dirRead lists the entries in path (excluding "." and ".."), sorted by name
 // byte by byte: the same directory always comes back in the same order, on every
@@ -727,7 +727,7 @@ public DirEntries dirRead(const string path) {
 
     pointer cpath = strToCstr(path)
     pointer dh = 0
-    fly.runtime.dir_open(cpath, dh)
+    runtime.dir_open(cpath, dh)
     cstrFree(cpath)
     if dh == 0 {
         return res
@@ -736,17 +736,17 @@ public DirEntries dirRead(const string path) {
     ulong cap = 16
     ulong stride = 56
     pointer items = 0
-    fly.runtime.mem_alloc(cap * stride, items)
+    runtime.mem_alloc(cap * stride, items)
 
     int bufsize = 4096
     pointer dbuf = 0
-    fly.runtime.mem_alloc((ulong)bufsize, dbuf)
+    runtime.mem_alloc((ulong)bufsize, dbuf)
     ulong count = 0
 
     bool done = false
     while done == false {
         int nbytes = 0
-        fly.runtime.dir_read(dh, dbuf, (ulong)bufsize, nbytes)
+        runtime.dir_read(dh, dbuf, (ulong)bufsize, nbytes)
         if nbytes <= 0 {
             done = true
         } else {
@@ -754,8 +754,8 @@ public DirEntries dirRead(const string path) {
             while pos < nbytes {
                 byte rlen_lo = 0
                 byte rlen_hi = 0
-                fly.llvm.ptrByteAt(dbuf, pos + 16, rlen_lo)
-                fly.llvm.ptrByteAt(dbuf, pos + 17, rlen_hi)
+                llvm.ptrByteAt(dbuf, pos + 16, rlen_lo)
+                llvm.ptrByteAt(dbuf, pos + 17, rlen_hi)
                 // & 255: a byte widens WITH SIGN on Linux x86-64, and a record
                 // whose length has its low byte >= 128 came out negative.
                 int rlo = rlen_lo & 255
@@ -769,13 +769,13 @@ public DirEntries dirRead(const string path) {
 
                 // Read d_type (byte at offset 18 in linux_dirent64)
                 byte dtype = 0
-                fly.llvm.ptrByteAt(dbuf, pos + 18, dtype)
+                llvm.ptrByteAt(dbuf, pos + 18, dtype)
 
                 // Read null-terminated name starting at offset 19
                 int name_len = 0
                 byte nb = 1
                 while nb != 0 {
-                    fly.llvm.ptrByteAt(dbuf, pos + 19 + name_len, nb)
+                    llvm.ptrByteAt(dbuf, pos + 19 + name_len, nb)
                     if nb != 0 {
                         name_len = name_len + 1
                     }
@@ -785,7 +785,7 @@ public DirEntries dirRead(const string path) {
                 bool skip = false
                 if name_len == 1 {
                     byte n0 = 0
-                    fly.llvm.ptrByteAt(dbuf, pos + 19, n0)
+                    llvm.ptrByteAt(dbuf, pos + 19, n0)
                     if n0 == 46 {
                         skip = true
                     }
@@ -793,8 +793,8 @@ public DirEntries dirRead(const string path) {
                 if name_len == 2 {
                     byte n0 = 0
                     byte n1 = 0
-                    fly.llvm.ptrByteAt(dbuf, pos + 19, n0)
-                    fly.llvm.ptrByteAt(dbuf, pos + 20, n1)
+                    llvm.ptrByteAt(dbuf, pos + 19, n0)
+                    llvm.ptrByteAt(dbuf, pos + 20, n1)
                     if n0 == 46 {
                         if n1 == 46 {
                             skip = true
@@ -806,37 +806,37 @@ public DirEntries dirRead(const string path) {
                     if reclen > 0 {
                         // Build the full entry path for stat
                         int path_len = 0
-                        fly.llvm.strSize(path, path_len)
+                        llvm.strSize(path, path_len)
                         int ep_total = path_len + 1 + name_len
                         pointer ep_buf = 0
-                        fly.runtime.mem_alloc((ulong)(ep_total + 1), ep_buf)
+                        runtime.str_alloc((ulong)(ep_total + 1), ep_buf)
                         int ki = 0
                         while ki < path_len {
                             byte pb = 0
-                            fly.llvm.strByteAt(path, ki, pb)
-                            fly.llvm.strPoke(ep_buf, ki, pb)
+                            llvm.strByteAt(path, ki, pb)
+                            llvm.strPoke(ep_buf, ki, pb)
                             ki = ki + 1
                         }
-                        fly.llvm.strPoke(ep_buf, path_len, 47)
+                        llvm.strPoke(ep_buf, path_len, 47)
                         int ni2 = 0
                         while ni2 < name_len {
                             byte nb2 = 0
-                            fly.llvm.ptrByteAt(dbuf, pos + 19 + ni2, nb2)
-                            fly.llvm.strPoke(ep_buf, path_len + 1 + ni2, nb2)
+                            llvm.ptrByteAt(dbuf, pos + 19 + ni2, nb2)
+                            llvm.strPoke(ep_buf, path_len + 1 + ni2, nb2)
                             ni2 = ni2 + 1
                         }
-                        fly.llvm.strPoke(ep_buf, ep_total, 0)
+                        llvm.strPoke(ep_buf, ep_total, 0)
                         string entry_path = ""
-                        fly.llvm.strMake(ep_buf, ep_total, entry_path)
+                        llvm.strMake(ep_buf, ep_total, entry_path)
 
                         // Copy just the basename into a separate buffer for DirEntry.name
                         pointer name_buf = 0
-                        fly.runtime.mem_alloc((ulong)name_len, name_buf)
+                        runtime.mem_alloc((ulong)name_len, name_buf)
                         int nk = 0
                         while nk < name_len {
                             byte nb3 = 0
-                            fly.llvm.ptrByteAt(dbuf, pos + 19 + nk, nb3)
-                            fly.llvm.strPoke(name_buf, nk, nb3)
+                            llvm.ptrByteAt(dbuf, pos + 19 + nk, nb3)
+                            llvm.strPoke(name_buf, nk, nb3)
                             nk = nk + 1
                         }
 
@@ -847,10 +847,10 @@ public DirEntries dirRead(const string path) {
                         if count >= cap {
                             ulong newcap = cap * 2
                             pointer newbuf = 0
-                            fly.runtime.mem_alloc(newcap * stride, newbuf)
+                            runtime.mem_alloc(newcap * stride, newbuf)
                             ulong copied = count * stride
-                            fly.llvm.memcpy(newbuf, items, copied)
-                            fly.runtime.mem_free(items, cap * stride)
+                            llvm.memcpy(newbuf, items, copied)
+                            runtime.mem_free(items, cap * stride)
                             items = newbuf
                             cap = newcap
                         }
@@ -860,17 +860,17 @@ public DirEntries dirRead(const string path) {
                         pointer slot = items + slot_u
 
                         // string name: ptr at offset 0, size at offset 8
-                        fly.llvm.ptrPokeLong(slot, 0, (long)name_buf)
-                        fly.llvm.ptrPokeInt(slot, 8, name_len)
+                        llvm.ptrPokeLong(slot, 0, (long)name_buf)
+                        llvm.ptrPokeInt(slot, 8, name_len)
 
                         // Stat fields (offset 16..55)
-                        fly.llvm.ptrPokeLong(slot, 16, (long)st.size)
-                        fly.llvm.ptrPokeLong(slot, 24, (long)st.mtime_sec)
-                        fly.llvm.ptrPokeLong(slot, 32, (long)st.mtime_nsec)
-                        fly.llvm.ptrPokeInt(slot, 40, (int)st.mode)
-                        fly.llvm.ptrPokeInt(slot, 44, st.is_file)
-                        fly.llvm.ptrPokeInt(slot, 48, st.is_dir)
-                        fly.llvm.ptrPokeInt(slot, 52, st.is_symlink)
+                        llvm.ptrPokeLong(slot, 16, (long)st.size)
+                        llvm.ptrPokeLong(slot, 24, (long)st.mtime_sec)
+                        llvm.ptrPokeLong(slot, 32, (long)st.mtime_nsec)
+                        llvm.ptrPokeInt(slot, 40, (int)st.mode)
+                        llvm.ptrPokeInt(slot, 44, st.is_file)
+                        llvm.ptrPokeInt(slot, 48, st.is_dir)
+                        llvm.ptrPokeInt(slot, 52, st.is_symlink)
 
                         count = count + 1
                     }
@@ -881,8 +881,8 @@ public DirEntries dirRead(const string path) {
         }
     }
 
-    fly.runtime.dir_close(dh)
-    fly.runtime.mem_free(dbuf, (ulong)bufsize)
+    runtime.dir_close(dh)
+    runtime.mem_free(dbuf, (ulong)bufsize)
     dirEntriesSort(items, count)
     res.items = items
     res.len = count
@@ -895,7 +895,7 @@ public void symlinkCreate(const string target, const string link) {
     pointer ctarget = strToCstr(target)
     pointer clink = strToCstr(link)
     int ret = 0
-    fly.runtime.fs_symlink(ctarget, clink, ret)
+    runtime.fs_symlink(ctarget, clink, ret)
     cstrFree(ctarget)
     cstrFree(clink)
 }
@@ -907,15 +907,18 @@ public string symlinkRead(const string path) {
     pointer cpath = strToCstr(path)
     int cap = 4096
     pointer buf = 0
-    fly.runtime.mem_alloc((ulong)cap, buf)
+    runtime.str_alloc((ulong)cap, buf)
     int nread = 0
-    fly.runtime.fs_readlink(cpath, buf, (ulong)cap, nread)
+    runtime.fs_readlink(cpath, buf, (ulong)cap, nread)
     cstrFree(cpath)
     if nread <= 0 {
-        fly.llvm.strMake(buf, 0, res)
+        runtime.str_free(buf)
         return res
     }
-    fly.llvm.strMake(buf, nread, res)
+    if nread < cap {
+        runtime.str_realloc(buf, (ulong)nread, buf)
+    }
+    llvm.strMake(buf, nread, res)
     return res
 }
 
@@ -924,20 +927,20 @@ public string symlinkRead(const string path) {
 // and the open File (out[1]).  Tries up to 10 000 unique names.
 public string, File tempFile(const string dir, const string pattern) {
     long base_ns = 0
-    fly.runtime.time_mono_ns(base_ns)
+    runtime.time_mono_ns(base_ns)
 
     int plen = 0
-    fly.llvm.strSize(pattern, plen)
+    llvm.strSize(pattern, plen)
 
     int counter = 0
     while counter < 10000 {
         pointer name_buf = 0
-        fly.runtime.mem_alloc((ulong)(plen + 32), name_buf)
+        runtime.str_alloc((ulong)(plen + 32), name_buf)
         int k = 0
         while k < plen {
             byte bk = 0
-            fly.llvm.strByteAt(pattern, k, bk)
-            fly.llvm.strPoke(name_buf, k, bk)
+            llvm.strByteAt(pattern, k, bk)
+            llvm.strPoke(name_buf, k, bk)
             k = k + 1
         }
         int npos = plen
@@ -945,11 +948,11 @@ public string, File tempFile(const string dir, const string pattern) {
         // Append the decimal unique suffix in-place.
         // (appendDecimal is not available here; inline the logic.)
         pointer tmp_d = 0
-        fly.runtime.mem_alloc(24, tmp_d)
+        runtime.mem_alloc(24, tmp_d)
         int nd = 0
         long v = unique
         if v == 0 {
-            fly.llvm.strPoke(name_buf, npos, 48)
+            llvm.strPoke(name_buf, npos, 48)
             npos = npos + 1
         } else {
             while v > 0 {
@@ -974,26 +977,26 @@ public string, File tempFile(const string dir, const string pattern) {
                 } elsif digit == 9 {
                     db = 57
                 }
-                fly.llvm.strPoke(tmp_d, nd, db)
+                llvm.strPoke(tmp_d, nd, db)
                 v = v / 10
                 nd = nd + 1
             }
             int di = 0
             while di < nd {
                 byte db = 0
-                fly.llvm.ptrByteAt(tmp_d, nd - 1 - di, db)
-                fly.llvm.strPoke(name_buf, npos + di, db)
+                llvm.ptrByteAt(tmp_d, nd - 1 - di, db)
+                llvm.strPoke(name_buf, npos + di, db)
                 di = di + 1
             }
             npos = npos + nd
         }
-        fly.runtime.mem_free(tmp_d, 24)
+        runtime.mem_free(tmp_d, 24)
         string name_str = ""
-        fly.llvm.strMake(name_buf, npos, name_str)
+        llvm.strMake(name_buf, npos, name_str)
         string full_path = pathJoin(dir, name_str)
         pointer cpath = strToCstr(full_path)
         int fd = 0
-        fly.runtime.fs_open(cpath, 193, 384, fd)
+        runtime.fs_open(cpath, 193, 384, fd)
         cstrFree(cpath)
         if fd >= 0 {
             File tmp_f = new File()
@@ -1016,30 +1019,30 @@ public string, File tempFile(const string dir, const string pattern) {
 public string tempDir(const string dir, const string pattern) {
     string res = ""
     long base_ns = 0
-    fly.runtime.time_mono_ns(base_ns)
+    runtime.time_mono_ns(base_ns)
 
     int plen = 0
-    fly.llvm.strSize(pattern, plen)
+    llvm.strSize(pattern, plen)
 
     int counter = 0
     while counter < 10000 {
         pointer name_buf = 0
-        fly.runtime.mem_alloc((ulong)(plen + 32), name_buf)
+        runtime.str_alloc((ulong)(plen + 32), name_buf)
         int k = 0
         while k < plen {
             byte bk = 0
-            fly.llvm.strByteAt(pattern, k, bk)
-            fly.llvm.strPoke(name_buf, k, bk)
+            llvm.strByteAt(pattern, k, bk)
+            llvm.strPoke(name_buf, k, bk)
             k = k + 1
         }
         int npos = plen
         long unique = base_ns + counter
         pointer tmp_d = 0
-        fly.runtime.mem_alloc(24, tmp_d)
+        runtime.mem_alloc(24, tmp_d)
         int nd = 0
         long v = unique
         if v == 0 {
-            fly.llvm.strPoke(name_buf, npos, 48)
+            llvm.strPoke(name_buf, npos, 48)
             npos = npos + 1
         } else {
             while v > 0 {
@@ -1064,27 +1067,27 @@ public string tempDir(const string dir, const string pattern) {
                 } elsif digit == 9 {
                     db = 57
                 }
-                fly.llvm.strPoke(tmp_d, nd, db)
+                llvm.strPoke(tmp_d, nd, db)
                 v = v / 10
                 nd = nd + 1
             }
             int di = 0
             while di < nd {
                 byte db = 0
-                fly.llvm.ptrByteAt(tmp_d, nd - 1 - di, db)
-                fly.llvm.strPoke(name_buf, npos + di, db)
+                llvm.ptrByteAt(tmp_d, nd - 1 - di, db)
+                llvm.strPoke(name_buf, npos + di, db)
                 di = di + 1
             }
             npos = npos + nd
         }
-        fly.runtime.mem_free(tmp_d, 24)
+        runtime.mem_free(tmp_d, 24)
         // one name per attempt: strMake over a live string would leak the old one
         string name_str = ""
-        fly.llvm.strMake(name_buf, npos, name_str)
+        llvm.strMake(name_buf, npos, name_str)
         res = pathJoin(dir, name_str)
         pointer cpath = strToCstr(res)
         int ret = 0
-        fly.runtime.fs_mkdir(cpath, 448, ret)
+        runtime.fs_mkdir(cpath, 448, ret)
         cstrFree(cpath)
         if ret >= 0 {
             return res
@@ -1100,18 +1103,18 @@ public void writeStr(const string path, const string content, const int perm) {
     pointer cpath = strToCstr(path)
     pointer ptr = 0
     int sz = 0
-    fly.llvm.strGetPtr(content, ptr)
-    fly.llvm.strSize(content, sz)
+    llvm.strGetPtr(content, ptr)
+    llvm.strSize(content, sz)
     int flags = 577
     int fd = 0
-    fly.runtime.fs_open(cpath, flags, perm, fd)
+    runtime.fs_open(cpath, flags, perm, fd)
     cstrFree(cpath)
     if fd < 0 {
         return
     }
     long nwritten = 0
-    fly.runtime.fs_write(fd, ptr, (ulong)sz, nwritten)
-    fly.runtime.fs_close(fd)
+    runtime.fs_write(fd, ptr, (ulong)sz, nwritten)
+    runtime.fs_close(fd)
 }
 
 // ── Binary-safe file I/O ──────────────────────────────────────────────────────
@@ -1137,20 +1140,20 @@ public void writeBytes(const string path, const string content, const int perm) 
     pointer cpath = strToCstr(path)
     pointer ptr = 0
     int sz = 0
-    fly.llvm.strGetPtr(content, ptr)
-    fly.llvm.strSize(content, sz)
+    llvm.strGetPtr(content, ptr)
+    llvm.strSize(content, sz)
     int flags = 577
     int fd = 0
-    fly.runtime.fs_open(cpath, flags, perm, fd)
+    runtime.fs_open(cpath, flags, perm, fd)
     cstrFree(cpath)
     if fd < 0 {
         return
     }
     int bm = 0
-    fly.runtime.io_set_binary(fd, bm)
+    runtime.io_set_binary(fd, bm)
     long nwritten = 0
-    fly.runtime.fs_write(fd, ptr, (ulong)sz, nwritten)
-    fly.runtime.fs_close(fd)
+    runtime.fs_write(fd, ptr, (ulong)sz, nwritten)
+    runtime.fs_close(fd)
 }
 
 // readBytes reads the whole file VERBATIM, with no newline translation and no
@@ -1159,23 +1162,20 @@ public string readBytes(const string path) {
     string res = ""
     ulong fsize = size(path)
     if fsize == 0 {
-        pointer empty = 0
-        fly.runtime.mem_alloc(1, empty)
-        fly.llvm.strMake(empty, 0, res)
         return res
     }
     pointer buf = 0
-    fly.runtime.mem_alloc(fsize, buf)
+    runtime.str_alloc(fsize, buf)
     pointer cpath = strToCstr(path)
     int fd = 0
-    fly.runtime.fs_open(cpath, 0, 0, fd)
+    runtime.fs_open(cpath, 0, 0, fd)
     cstrFree(cpath)
     if fd < 0 {
-        fly.llvm.strMake(buf, 0, res)
+        runtime.str_free(buf)
         return res
     }
     int bm = 0
-    fly.runtime.io_set_binary(fd, bm)
+    runtime.io_set_binary(fd, bm)
     // A binary read still may come back short, so loop until the file is drained.
     int total = 0
     bool go = true
@@ -1186,18 +1186,25 @@ public string readBytes(const string path) {
         } else {
             pointer at = buf + total
             long n = 0
-            fly.runtime.fs_read(fd, at, want, n)
+            runtime.fs_read(fd, at, want, n)
             if n <= 0 {
                 go = false
             } else {
                 int adv = 0
-                fly.llvm.longToInt(n, adv)
+                llvm.longToInt(n, adv)
                 total = total + adv
             }
         }
     }
-    fly.runtime.fs_close(fd)
-    fly.llvm.strMake(buf, total, res)
+    runtime.fs_close(fd)
+    if total == 0 {
+        runtime.str_free(buf)
+        return res
+    }
+    if (ulong)total < fsize {
+        runtime.str_realloc(buf, (ulong)total, buf)
+    }
+    llvm.strMake(buf, total, res)
     return res
 }
 
@@ -1207,32 +1214,32 @@ public string readStr(const string path) {
     string res = ""
     ulong fsize = size(path)
     if fsize == 0 {
-        pointer empty = 0
-        fly.runtime.mem_alloc(1, empty)
-        fly.llvm.strMake(empty, 0, res)
         return res
     }
     ulong cap = fsize
     pointer buf = 0
-    fly.runtime.mem_alloc(cap, buf)
+    runtime.str_alloc(cap, buf)
     pointer cpath = strToCstr(path)
     int fd = 0
-    fly.runtime.fs_open(cpath, 0, 0, fd)
+    runtime.fs_open(cpath, 0, 0, fd)
     cstrFree(cpath)
     if fd < 0 {
-        fly.llvm.strMake(buf, 0, res)
+        runtime.str_free(buf)
         return res
     }
     long nread = 0
-    fly.runtime.fs_read(fd, buf, fsize, nread)
-    fly.runtime.fs_close(fd)
-    if nread > 0 {
-        int nread_int = 0
-        fly.llvm.longToInt(nread, nread_int)
-        fly.llvm.strMake(buf, nread_int, res)
-    } else {
-        fly.llvm.strMake(buf, 0, res)
+    runtime.fs_read(fd, buf, fsize, nread)
+    runtime.fs_close(fd)
+    if nread <= 0 {
+        runtime.str_free(buf)
+        return res
     }
+    int nread_int = 0
+    llvm.longToInt(nread, nread_int)
+    if (ulong)nread < fsize {
+        runtime.str_realloc(buf, (ulong)nread, buf)
+    }
+    llvm.strMake(buf, nread_int, res)
     return res
 }
 
@@ -1242,18 +1249,18 @@ public void appendStr(const string path, const string content, const int perm) {
     pointer cpath = strToCstr(path)
     pointer ptr = 0
     int sz = 0
-    fly.llvm.strGetPtr(content, ptr)
-    fly.llvm.strSize(content, sz)
+    llvm.strGetPtr(content, ptr)
+    llvm.strSize(content, sz)
     int flags = 1089
     int fd = 0
-    fly.runtime.fs_open(cpath, flags, perm, fd)
+    runtime.fs_open(cpath, flags, perm, fd)
     cstrFree(cpath)
     if fd < 0 {
         return
     }
     long nwritten = 0
-    fly.runtime.fs_write(fd, ptr, (ulong)sz, nwritten)
-    fly.runtime.fs_close(fd)
+    runtime.fs_write(fd, ptr, (ulong)sz, nwritten)
+    runtime.fs_close(fd)
 }
 
 // isFile returns true if path exists and is a regular file (follows symlinks).
@@ -1261,7 +1268,7 @@ public void appendStr(const string path, const string content, const int perm) {
 public bool isFile(const string path) {
     pointer cpath = strToCstr(path)
     int fmode = 0
-    fly.runtime.fs_mode(cpath, fmode)
+    runtime.fs_mode(cpath, fmode)
     cstrFree(cpath)
     if fmode < 0 {
         return false
@@ -1280,7 +1287,7 @@ public bool isFile(const string path) {
 public bool isDir(const string path) {
     pointer cpath = strToCstr(path)
     int fmode = 0
-    fly.runtime.fs_mode(cpath, fmode)
+    runtime.fs_mode(cpath, fmode)
     cstrFree(cpath)
     if fmode < 0 {
         return false

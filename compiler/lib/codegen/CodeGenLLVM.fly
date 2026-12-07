@@ -129,6 +129,52 @@ public class CodeGenLLVM {
         return g
     }
 
+    // flyStringBytes — a string literal's storage (fly-lang/fly#319): a private
+    // global `{ i64 count, [N+1 x i8] bytes }` whose count is `immortal`, and the
+    // constant address of its bytes, which is what a %string value points at. The
+    // global is writable: taking and giving back references to a literal writes
+    // its count, which never comes near zero, so it is never freed. The bytes keep
+    // a NUL after them, for the C helpers that read a literal until one.
+    public pointer flyStringBytes(const pointer mod, const pointer ctx, const string bytes, const long immortal) {
+        int n = str.len(bytes)
+        pointer strConst
+        this.llvm.constStringInContext(ctx, bytes, n, true, strConst)
+        pointer i64t
+        this.llvm.int64TypeInContext(ctx, i64t)
+        pointer cnt
+        this.llvm.constInt(i64t, immortal, false, cnt)
+        List<pointer> fields = new List<pointer>()
+        fields.add(cnt)
+        fields.add(strConst)
+        int nf = (int)fields.size()
+        pointer buf = this.packAddrs(fields)
+        pointer arr = buf
+        pointer init
+        this.llvm.constStructInContext(ctx, arr, nf, false, init)
+        this.freeBuf(buf, nf)
+        delete fields
+        pointer gty
+        this.llvm.typeOf(init, gty)
+        pointer g
+        this.llvm.addGlobal(mod, gty, ".str", g)
+        this.llvm.setInitializer(g, init)
+        this.llvm.setLinkage(g, 9)
+        this.llvm.setAlignment(g, 8)
+        pointer i32t
+        this.llvm.int32TypeInContext(ctx, i32t)
+        pointer z
+        this.llvm.constInt(i32t, 0, false, z)
+        pointer one
+        this.llvm.constInt(i32t, 1, false, one)
+        List<pointer> idx = new List<pointer>()
+        idx.add(z)
+        idx.add(one)
+        pointer data
+        this.constInBoundsGEP2N(gty, g, idx, data)
+        delete idx
+        return data
+    }
+
     // buildGEP2N — LLVMBuildGEP2 over a marshalled index-value array.
     public void buildGEP2N(const pointer b, const pointer ty, const pointer ptr, const List<pointer> idxAddrs,
             const string name, pointer v) {
@@ -149,8 +195,8 @@ public class CodeGenLLVM {
         this.freeBuf(buf, n)
     }
 
-    // free — the objects this one owns go with it.
-    public void free() {
+    // delete() — the objects this one owns go with it.
+    delete() {
         delete this.llvm
     }
 }

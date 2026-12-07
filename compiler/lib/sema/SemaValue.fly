@@ -148,8 +148,8 @@ public class SemaArrayValue : SemaValue {
         v.visit(this)
     }
 
-    // free — the objects this one owns go with it.
-    public void free() {
+    // delete() — the objects this one owns go with it.
+    delete() {
         delete this.values
     }
 }
@@ -182,8 +182,8 @@ public class SemaStructValue : SemaValue {
         v.visit(this)
     }
 
-    // free — the objects this one owns go with it.
-    public void free() {
+    // delete() — the objects this one owns go with it.
+    delete() {
         delete this.names
         delete this.exprs
     }
@@ -192,6 +192,9 @@ public class SemaStructValue : SemaValue {
 public class SemaNullValue : SemaValue {
     public SemaNullValue(const ASTNullValue ast, const SemaType type) {
         super(ast, type)
+    }
+    public bool isNullLiteral() {
+        return true
     }
     public void accept(const SemaVisitor v) {
         v.visit(this)

@@ -1,1 +1,0 @@
-The v0.15.2 seed takes a second definition of a name in one namespace without a word (fly-lang/fly#239). From 0.16 a `private` function is kept apart from the private functions of other files (fly-lang/fly#265), but not from a function of the same name and parameter types that the whole namespace sees: in its own file a call could mean either.

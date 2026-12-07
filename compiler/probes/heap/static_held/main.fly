@@ -2,7 +2,7 @@
 // (fly-lang/fly#256): the object a static field refers to, and what that object
 // owns or holds, is not in the report of the objects not deleted, whether an
 // initializer or the code stored it. The release at the end of main still
-// reaches it: free() runs, the owner before what it owns. An object nothing
+// reaches it: the destructor runs, the owner before what it owns. An object nothing
 // holds is reported as before.
 namespace probe.heap
 
@@ -16,7 +16,7 @@ public class Part {
         this.tag = tag
     }
 
-    public void free() {
+    delete() {
         io.printLn(this.tag)
     }
 }
@@ -31,7 +31,7 @@ public class Whole {
         this.mine = new Part("its part")
     }
 
-    public void free() {
+    delete() {
         io.printLn(this.tag)
         delete this.mine
     }

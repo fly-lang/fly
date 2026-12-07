@@ -347,8 +347,8 @@ public class PresumedLoc {
         this.includeLoc = il
     }
 
-    // free — the FileID is the PresumedLoc's own (fly-lang/fly#238).
-    public void free() {
+    // delete() — the FileID is the PresumedLoc's own (fly-lang/fly#238).
+    delete() {
         if this.id != null {
             delete this.id
         }

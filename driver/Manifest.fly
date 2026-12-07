@@ -1,0 +1,58 @@
+import fly.meta.*
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Manifest.fly — the package manifest of the fly program: the driver (lib/:
+// Driver.fly the entry, the commands, the package manager) linked with the
+// compiler library the `compiler` package built (fly-lang/fly#306,
+// fly-lang/fly#354). It links the library through its -L directory,
+// lib/compiler, and names no LLVM: the library carries it.
+//
+// A package of the root's workspace (Workspace.fly): `fly build` at the root
+// builds it after the compiler, into the same output directory, which `@out`
+// below names. It writes no `version` or `flyVersion`: those of the root
+// manifest are its own, and `fly build` writes them into the `fly.meta.package`
+// module that answers `fly --version` (<out>/.state/gen/fly/package.fly).
+//
+// One target per system, each naming its program `fly` (artifact): a manifest
+// declares a name once. On Windows fly.exe lands in the top directory of the
+// output, next to lib/ and to the DLLs it loads, the compiler library and the
+// shared runtime (fly-lang/fly#365). On Linux and macOS fly lands in bin/ and
+// finds lib/ at run time through `$ORIGIN/../lib`: the compiler library, the
+// shared runtime and LLVM. Either way fly finds the runtime and std archives it
+// links programs with in its installation's lib/ (<exe>/lib, else <exe>/../lib).
+//
+// Stage 1 (ci/*/stage1) builds it with the seed through the `stage1` profile.
+//
+// No `namespace`: a manifest with none is never taken for a source of the tree.
+// ─────────────────────────────────────────────────────────────────────────────
+
+class Manifest : fly.meta.Manifest {
+    string name = "fly"
+    string description = "The fly program: the driver of the Fly compiler"
+    string license = "Apache-2.0"
+    string homepage = "https://flylang.org"
+    string repository = "https://github.com/fly-lang/fly"
+
+    // The profiles of the root manifest. `@root` is this directory, written
+    // `driver` as the root manifest's builds wrote it.
+    Profile[] profiles = {
+        { name = "dist", optLevel = 2, debugInfo = false, warningsAsErrors = true,
+          debugPrefixMap = "@root=driver;@fly/lib=lib;@out=out" },
+        { name = "dist-debug", optLevel = 2, debugInfo = true, warningsAsErrors = true,
+          debugPrefixMap = "@root=driver;@fly/lib=lib;@out=out" },
+        { name = "stage1", optLevel = 0, debugInfo = false, warningsAsErrors = false },
+        { name = "stage1-debug", optLevel = 0, debugInfo = true, warningsAsErrors = false }
+    }
+
+    Target[] targets = {
+        { name = "fly-windows", os = "windows", artifact = "fly", srcDirs = { "lib" },
+          libDirs = { "@out/lib", "@out/lib/compiler" },
+          flags = { "--runtime-lib-dir", "@out/lib" } },
+        { name = "fly-linux", os = "linux", artifact = "fly", dir = "bin", srcDirs = { "lib" },
+          libDirs = { "@out/lib", "@out/lib/compiler" }, rpaths = { "$ORIGIN/../lib" },
+          flags = { "--runtime-lib-dir", "@out/lib" } },
+        { name = "fly-macos", os = "macos", artifact = "fly", dir = "bin", srcDirs = { "lib" },
+          libDirs = { "@out/lib", "@out/lib/compiler" }, rpaths = { "$ORIGIN/../lib" },
+          flags = { "--runtime-lib-dir", "@out/lib" } }
+    }
+}

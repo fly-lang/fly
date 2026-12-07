@@ -1,6 +1,8 @@
 namespace fly.driver.test.cli
 
 import fly.os.env
+import fly.os.fs
+import fly.os.path
 import fly.driver.*
 
 import fly.compiler.basic.*
@@ -364,6 +366,38 @@ suite DriverCliSuite {
             assert.assertStr(d.rootStem("a/proj/"), "proj", 159)
             assert.assertStr(d.rootStem(hostPath("a\\proj")), "proj", 160)
             delete d
+        }
+    }
+
+    void toolchainLibDirTest() {
+        case "the toolchain's lib dir links no dynamic library by being there": {
+            // fly-lang/fly#354: on Linux and macOS lib/ holds the compiler
+            // library next to LLVM and the shared runtime; a program that reads
+            // lib/ through -L (fly-registry, a user's program) links none of them
+            string tmp = env.get("TMPDIR")
+            if str.isEmpty(tmp) {
+                tmp = env.get("TEMP")
+            }
+            if str.isEmpty(tmp) {
+                tmp = "/tmp"
+            }
+            string root = path.join(tmp, "fly_cli_tc_lib")
+            if fs.exists(root) {
+                fs.dirDeleteAll(root)
+            }
+            fs.dirCreateAll(root, 493)
+            fs.writeStr(path.join(root, "fly_compiler.so"), "", 420)
+            fs.writeStr(path.join(root, "libmine.so"), "", 420)
+            Driver d = new Driver()
+            // a package's dir: its dynamic libraries are linked
+            assert.assertFalse(d.isToolchainLibDir(root), 195)
+            assert.assertEqI(segCount(d.scanLibDirDynLibs(root, ".so", ";", "")), 2, 196)
+            // the dir that holds the standard library's archive: none
+            fs.writeStr(path.join(root, "fly_std_lib.a"), "", 420)
+            assert.assertTrue(d.isToolchainLibDir(root), 197)
+            assert.assertEqI(segCount(d.scanLibDirDynLibs(root, ".so", ";", "")), 0, 198)
+            delete d
+            fs.dirDeleteAll(root)
         }
     }
 }

@@ -1,0 +1,281 @@
+namespace fly.test.lang
+
+import fly.assert
+import fly.json
+import fly.llvm
+import fly.mem
+import fly.str
+import fly.os.env
+import fly.os.path
+import fly.data.List
+import fly.data.Map
+
+// ─────────────────────────────────────────────────────────────────────────────
+// SharedStringsSuite — strings are shared by reference count (fly-lang/fly#319).
+//
+// A string's buffer carries a count in the 8 bytes before its bytes. Storing a
+// string in a second place takes one more reference instead of copying the
+// bytes; giving a place up (the end of a scope, an overwrite, `delete` of the
+// object that held it, the last reference to an array) gives one back, and the
+// last one frees the buffer. A literal's count is immortal (2^62): it is never
+// freed. Strings never change in place, so the sharing is never seen.
+//
+// The cases read the count itself (countOf) and check that no value changes
+// through a sharer. The memory is guarded by the probes under ci/leak_probes.
+//
+// Assert codes: 1xx locals, 2xx fields and objects, 3xx arrays and struct
+// members, 4xx fly.data containers, 5xx calls and returns, 6xx literals,
+// 7xx strings the std builds.
+// ─────────────────────────────────────────────────────────────────────────────
+
+// countOf — the count of the buffer `s` points at; 0 for the empty {null, 0}.
+// `s` is borrowed: reading it takes no reference.
+long countOf(const string s) {
+    pointer p = 0
+    llvm.strGetPtr(s, p)
+    if p == 0 {
+        return 0
+    }
+    return mem.readLong(p - 8, 0)
+}
+
+// immortal — a literal's count.
+long immortal() {
+    return 4611686018427387904
+}
+
+class SharedBox {
+    string name
+
+    void rename(const string n) {
+        name = n
+    }
+}
+
+struct SharedTag {
+    string name
+    int id
+}
+
+string sharedEcho(const string s) {
+    return s
+}
+
+string sharedBuild(const string s) {
+    string t = s + "!"
+    return t
+}
+
+suite SharedStringsSuite {
+
+    void localTest() {
+        case "an assignment shares the buffer": {
+            string a = str.concat("ab", "cd")
+            assert.assertEqL(countOf(a), 1, 101)
+            string b = a
+            assert.assertEqL(countOf(a), 2, 102)
+            string c = ""
+            c = b
+            assert.assertEqL(countOf(a), 3, 103)
+            assert.assertStr(c, "abcd", 104)
+        }
+        case "an overwrite gives the reference back": {
+            string a = "x" + "y"
+            string b = a
+            b = "other" + "!"
+            assert.assertEqL(countOf(a), 1, 105)
+            assert.assertEqL(countOf(b), 1, 106)
+            assert.assertStr(a, "xy", 107)
+        }
+        case "a scope gives its references back": {
+            string a = "in" + "ner"
+            if true {
+                string b = a
+                string c = b
+                assert.assertEqL(countOf(a), 3, 108)
+                assert.assertStr(c, "inner", 109)
+            }
+            assert.assertEqL(countOf(a), 1, 110)
+        }
+        case "a sharer never sees a change": {
+            string a = "base" + "1"
+            string b = a
+            b = b + "2"
+            a += "3"
+            assert.assertStr(a, "base13", 111)
+            assert.assertStr(b, "base12", 112)
+            assert.assertEqL(countOf(a), 1, 113)
+            assert.assertEqL(countOf(b), 1, 114)
+        }
+        case "a self-assignment keeps the value": {
+            string a = "self" + "!"
+            a = a
+            assert.assertEqL(countOf(a), 1, 115)
+            assert.assertStr(a, "self!", 116)
+            a += a
+            assert.assertStr(a, "self!self!", 117)
+        }
+    }
+
+    void fieldTest() {
+        case "a field shares with the local it is given": {
+            string a = "fi" + "eld"
+            SharedBox b = new SharedBox()
+            b.name = a
+            assert.assertEqL(countOf(a), 2, 201)
+            b.rename(a)
+            assert.assertEqL(countOf(a), 2, 202)
+            delete b
+            assert.assertEqL(countOf(a), 1, 203)
+        }
+        case "a field read outlives the object": {
+            SharedBox b = new SharedBox()
+            b.name = "kept" + "!"
+            string k = b.name
+            assert.assertEqL(countOf(k), 2, 204)
+            delete b
+            assert.assertEqL(countOf(k), 1, 205)
+            assert.assertStr(k, "kept!", 206)
+        }
+    }
+
+    void containerTest() {
+        case "array elements share and release": {
+            string a = "el" + "em"
+            if true {
+                string[] xs = {a, a, "lit"}
+                assert.assertEqL(countOf(a), 3, 301)
+                string[] ys = xs
+                assert.assertEqL(countOf(a), 3, 302)
+                xs[0] = "other"
+                assert.assertEqL(countOf(a), 2, 303)
+                assert.assertStr(ys[1], "elem", 304)
+            }
+            assert.assertEqL(countOf(a), 1, 305)
+        }
+        case "struct members share and release": {
+            string a = "tag" + "!"
+            if true {
+                SharedTag t = {name = a, id = 1}
+                SharedTag u = t
+                assert.assertEqL(countOf(a), 3, 306)
+                u.name = "u"
+                assert.assertEqL(countOf(a), 2, 307)
+                assert.assertStr(t.name, "tag!", 308)
+            }
+            assert.assertEqL(countOf(a), 1, 309)
+        }
+        case "a List shares its strings": {
+            string a = "li" + "st"
+            List<string> xs = new List<string>()
+            xs.add(a)
+            xs.add(a)
+            assert.assertEqL(countOf(a), 3, 401)
+            string g = xs.get(1)
+            assert.assertEqL(countOf(a), 4, 402)
+            assert.assertStr(g, "list", 403)
+            delete xs
+            assert.assertEqL(countOf(a), 2, 404)
+        }
+        case "a Map shares its keys and values": {
+            string k = "ke" + "y"
+            string v = "va" + "lue"
+            Map<string, string> m = new Map<string, string>()
+            m.put(k, v)
+            assert.assertEqL(countOf(k), 2, 405)
+            assert.assertEqL(countOf(v), 2, 406)
+            assert.assertStr(m.get(k), "value", 407)
+            delete m
+            assert.assertEqL(countOf(k), 1, 408)
+            assert.assertEqL(countOf(v), 1, 409)
+        }
+    }
+
+    void callTest() {
+        case "a returned parameter is a reference, not a copy": {
+            string a = "ret" + "urn"
+            string r = sharedEcho(a)
+            assert.assertEqL(countOf(a), 2, 501)
+            assert.assertStr(r, "return", 502)
+        }
+        case "a built result has one owner": {
+            string r = sharedBuild("x")
+            assert.assertEqL(countOf(r), 1, 503)
+            assert.assertStr(r, "x!", 504)
+        }
+        case "an argument is borrowed": {
+            string a = "arg" + "!"
+            assert.assertEqI(str.len(sharedEcho(a)), 4, 505)
+            assert.assertEqL(countOf(a), 1, 506)
+        }
+    }
+
+    void literalTest() {
+        case "a literal is immortal": {
+            string a = "literal"
+            assert.assertEqL(countOf(a), immortal(), 601)
+            string b = a
+            SharedBox box = new SharedBox()
+            box.name = b
+            delete box
+            assert.assertStr(a, "literal", 602)
+            assert.assertStr(b, "literal", 603)
+        }
+        case "a literal survives every release": {
+            int i = 0
+            while i < 1000 {
+                string s = "again"
+                string t = s
+                assert.assertStr(t, "again", 604)
+                i++
+            }
+            assert.assertStr("again", "again", 605)
+        }
+        case "the empty string owns nothing": {
+            string e
+            assert.assertEqL(countOf(e), 0, 606)
+            string f = e
+            assert.assertEqI(str.len(f), 0, 607)
+        }
+    }
+
+    void stdTest() {
+        case "a string the std builds is a counted buffer": {
+            string s = str.substring("abcdef", 1, 4)
+            assert.assertEqL(countOf(s), 1, 701)
+            string t = s
+            assert.assertEqL(countOf(s), 2, 702)
+            assert.assertStr(t, "bcd", 703)
+            string n = str.convert(-42)
+            assert.assertEqL(countOf(n), 1, 704)
+            assert.assertStr(n, "-42", 705)
+        }
+        case "every kind of std builder gives one counted buffer": {
+            // the buffer the std writes is the string's own (fly-lang/fly#368):
+            // grown (json), cut to its length (a fixed buffer, env), joined (path)
+            int perr = 0
+            pointer v = json.parse("{\"k\": [1, 2]}", perr)
+            string j = json.write(v)
+            json.freeValue(v)
+            assert.assertEqL(countOf(j), 1, 706)
+            string c = env.cwdGet()
+            assert.assertEqL(countOf(c), 1, 707)
+            assert.assertTrue(str.len(c) > 0, 708)
+            string p = path.join("/dir", "file.txt")
+            assert.assertEqL(countOf(p), 1, 709)
+            assert.assertStr(p, "/dir/file.txt", 710)
+        }
+        case "fromBytes copies: the caller keeps its memory": {
+            pointer b = mem.alloc(3)
+            mem.writeByte(b, 0, 102)
+            mem.writeByte(b, 1, 108)
+            mem.writeByte(b, 2, 121)
+            string s = str.fromBytes(b, 3)
+            mem.writeByte(b, 0, 88)
+            mem.free(b, 3)
+            assert.assertStr(s, "fly", 711)
+            assert.assertEqL(countOf(s), 1, 712)
+            assert.assertEmpty(str.fromBytes(0, 0), 713)
+        }
+    }
+}

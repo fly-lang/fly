@@ -52,6 +52,7 @@ string withByte(const string s, const int idx, const int val) {
     int m = val & 255
     mem.writeByte(b, idx, (byte)m)
     string r = str.fromBytes(b, n)
+    mem.free(b, 0)
     return r
 }
 
@@ -114,6 +115,7 @@ private string bombDeflate(const int matches) {
     }
     at = putCode(buf, at, 0, 7)                 // end of block
     string r = str.fromBytes(buf, n)
+    mem.free(buf, 0)
     return r
 }
 
@@ -190,6 +192,7 @@ string tarBlock(const string name, const string sizeOct, const int ty) {
     mem.writeByte(b, 154, (byte)0)
     mem.writeByte(b, 155, (byte)32)
     string r = str.fromBytes(b, 512)
+    mem.free(b, 0)
     return r
 }
 
@@ -203,6 +206,7 @@ string dataBlock(const string payload) {
         i = i + 1
     }
     string r = str.fromBytes(b, 512)
+    mem.free(b, 0)
     return r
 }
 

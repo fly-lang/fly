@@ -5,6 +5,8 @@ import fly.compiler.sema.SemaKind
 import fly.compiler.sema.SemaNode
 import fly.compiler.sema.SemaType
 import fly.compiler.sema.SemaCall
+import fly.compiler.sema.SemaBinary
+import fly.compiler.sema.SemaUnary
 
 // ─────────────────────────────────────────────────────────────────────────────
 // SemaExpr — base of every resolved expression. Carries the resolved Type, a
@@ -86,6 +88,21 @@ public class SemaExpr : SemaNode {
     // overrides to return `this`). Used to spot `new` initializers for alloc tracking.
     public SemaCall asCall() {
         return null
+    }
+
+    // asBinary, asUnary — narrow without a downcast, like asCall (null on the
+    // base). Codegen reads a condition's shape with them: which variables a
+    // `x != null` proves non-null (fly-lang/fly#367).
+    public SemaBinary asBinary() {
+        return null
+    }
+    public SemaUnary asUnary() {
+        return null
+    }
+
+    // isNullLiteral — is this expression the `null` literal? (SemaNullValue says yes.)
+    public bool isNullLiteral() {
+        return false
     }
 
     // isVarExpr — variable-kind test WITHOUT a narrowing virtual: adding a new

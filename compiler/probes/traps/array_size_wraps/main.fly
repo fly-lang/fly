@@ -1,9 +1,0 @@
-long size(const long k) {
-    return k * 1024 * 1024 * 1024 * 1024 * 1024 * 512
-}
-
-void main() {
-    long n = size(4)
-    long[n] a
-    a[1000000] = 5
-}

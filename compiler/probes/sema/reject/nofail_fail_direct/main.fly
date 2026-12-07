@@ -1,0 +1,13 @@
+// A `fail` no handle catches, written in a nofail function: the contradiction
+// is certain, so it is a compile error, not a stop at run time (fly-lang/fly#317).
+int check(const int n) nofail {
+    if n < 0 {
+        fail 1
+    }
+    return n
+}
+
+void main() {
+    int r = check(1)
+    r = r + 1
+}

@@ -1,0 +1,34 @@
+namespace probe.shapesprog
+
+// The program side: virtual calls, asCircle() and delete on objects built on
+// the other side of the boundary, in both directions.
+import probe.shapes
+
+void main() {
+    probe.shapes.Shape s = probe.shapes.make(3)
+    if s.sides() != 1 {
+        fail 1, "a virtual call on a Circle the library built"
+    }
+    probe.shapes.Circle c = s.asCircle()
+    if c == null || c.r != 3 {
+        fail 2, "asCircle() on a Circle the library built"
+    }
+    // the dynamic class's destructor (10), then the base's (1)
+    delete s
+    if probe.shapes.Shape.dropped != 11 || probe.shapes.droppedHere() != 11 {
+        fail 3, "delete through the base of a Circle the library built"
+    }
+    probe.shapes.Shape mine = new probe.shapes.Circle(5)
+    if probe.shapes.radius(mine) != 5 {
+        fail 4, "asCircle() in the library on a Circle the program built"
+    }
+    probe.shapes.Shape plain = new probe.shapes.Shape()
+    if probe.shapes.radius(plain) != -1 {
+        fail 5, "asCircle() in the library on a plain Shape"
+    }
+    delete mine
+    delete plain
+    if probe.shapes.droppedHere() != 23 {
+        fail 6, "destructors of objects the program built, as the library counts them"
+    }
+}

@@ -12,7 +12,6 @@ import fly.os.io
 import fly.os.fs
 import fly.os.path
 import fly.mem
-import fly.llvm
 import fly.str
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -51,7 +50,7 @@ public class Frontend {
     bool walkFailed       // a directory or an entry of a walk could not be read (reportUnreadable)
     List<Pool> pools      // the pools of the files this compile parsed and no cache keeps
     TextDiagnosticPrinter printer    // the Sema diagnostics on stderr
-    TargetInfo target                // the target of this compile (targetInfoCreate), deleted by free()
+    TargetInfo target                // the target of this compile (targetInfoCreate), deleted by the destructor
     ChainedDiagnosticConsumer chain  // --log-file: the printer and the log, both told every diagnostic
 
     public Frontend(const CompilerInstance ci) {
@@ -170,7 +169,7 @@ public class Frontend {
         return rc
     }
 
-    public void free() {
+    delete() {
         // what a caller of the steps (a language server) left: no cache took it
         this.releasePools()
         if this.target != null {
@@ -409,34 +408,6 @@ public class Frontend {
             }
         }
 
-        // 2c) headers (--lib / --header): emit a `.fly.h` per ENTRY module now that
-        // resolution has run (return/field/param types are known). HeaderGen writes
-        // them; the archive is built by the ci script over the object.
-        if fo.getCreateHeader() {
-            List<string> hpaths = new List<string>()
-            if this.headerPaths(entryMods, fo.getOutDir(), hpaths) == false {
-                delete hpaths
-                delete ctx
-                delete mods
-                delete entryNs
-                delete diags
-                delete opts
-                delete entryMods
-                return 1
-            }
-            // the non-public types the headers name, over the whole library: a
-            // header declares the ones its file holds (fly-lang/fly#295)
-            List<string> needed = new List<string>()
-            HeaderGen.neededTypes(entryMods, needed)
-            int hgi = 0
-            while hgi < entryMods.size() {
-                HeaderGen.generateAt(entryMods.get(hgi), hpaths.get(hgi), diags, needed)
-                hgi = hgi + 1
-            }
-            delete needed
-            delete hpaths
-        }
-
         // 3) codegen + verify
         this.trace("generating code")
         CodeGenModule cgm = new CodeGenModule(name)
@@ -460,6 +431,37 @@ public class Frontend {
             delete opts
             delete entryMods
             return 1
+        }
+
+        // 3b) headers (--lib / --header): emit a `.fly.h` per ENTRY module now that
+        // resolution has run (return/field/param types are known) and codegen has
+        // found which functions no failure can leave (their `nofail`,
+        // fly-lang/fly#317). HeaderGen writes them; the archive is built by the ci
+        // script over the object.
+        if fo.getCreateHeader() {
+            List<string> hpaths = new List<string>()
+            if this.headerPaths(entryMods, fo.getOutDir(), hpaths) == false {
+                delete hpaths
+                delete cgm
+                delete ctx
+                delete mods
+                delete entryNs
+                delete diags
+                delete opts
+                delete entryMods
+                return 1
+            }
+            // the non-public types the headers name, over the whole library: a
+            // header declares the ones its file holds (fly-lang/fly#295)
+            List<string> needed = new List<string>()
+            HeaderGen.neededTypes(entryMods, needed)
+            int hgi = 0
+            while hgi < entryMods.size() {
+                HeaderGen.generateAt(entryMods.get(hgi), hpaths.get(hgi), diags, needed)
+                hgi = hgi + 1
+            }
+            delete needed
+            delete hpaths
         }
 
         // 4) emit — for link mode (action 3) write an object to objPath and record it
@@ -692,11 +694,13 @@ public class Frontend {
                 // A cache hit was parsed successfully when it was stored, so
                 // only a miss checks isSuccess — and only a miss reads the file.
                 ASTModule hm = null
+                bool older = false
                 if this.modCache != null {
                     hm = this.modCache.lookup(full)
                 }
                 if hm == null {
                     string src = fs.readStr(full)
+                    older = HeaderGen.olderAbi(src)
                     if str.isEmpty(src) == false {
                         Parser hp = new Parser(src)
                         // The FULL path, not the bare entry name: a module's
@@ -735,6 +739,16 @@ public class Frontend {
                     if skip && this.entryDefs != null && this.declaresAny(hm, this.entryDefs) == false {
                         skip = false
                     }
+                    // A header written before strings carried a count (fly-lang/fly#319)
+                    // that passes strings, and is used: refused. The runtime's and the
+                    // intrinsics' are exempt: the runtime never builds a string (it only
+                    // reads the bytes), and at stage 1 it is always the seed's.
+                    if skip == false && older && HeaderGen.abiExempt(hnsStr) == false {
+                        io.printErrLn(str.concat(str.concat("error: '", full),
+                                "' was written by an older Fly, whose strings have another layout: rebuild the library"))
+                        this.walkFailed = true
+                        skip = true
+                    }
                     if skip == false {
                         hm.setHeader(true)
                         mods.add(hm)
@@ -744,9 +758,8 @@ public class Frontend {
             }
             i = i + 1
         }
-        // every name went to a string (str.fromBytes takes its buffer): the
-        // entry array is what is left of the listing
-        mem.free(items, 0)
+        // str.fromBytes copied every name it used: the listing goes back whole
+        fs.dirEntriesFree(de)
     }
 
     // ── resolveSourceDeps — import-based source discovery.
@@ -1155,9 +1168,8 @@ public class Frontend {
             }
             i = i + 1
         }
-        // every name went to a string (str.fromBytes takes its buffer): the
-        // entry array is what is left of the listing
-        mem.free(items, 0)
+        // str.fromBytes copied every name it used: the listing goes back whole
+        fs.dirEntriesFree(de)
     }
 
     // inDefaultNsDirs — is `file` under a directory of the default namespace?

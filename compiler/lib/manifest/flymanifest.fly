@@ -70,9 +70,9 @@ public class FlyManifestReader {
         this.pool = null
     }
 
-    // free — the issues and the tree of the last manifest go with the reader
+    // delete() — the issues and the tree of the last manifest go with the reader
     // (fly-lang/fly#238).
-    public void free() {
+    delete() {
         this.dropLast()
         delete this.issues
         delete this.depRegistries
@@ -114,28 +114,14 @@ public class FlyManifestReader {
         this.depLocs.clear()
         this.defaultRegistryLoc = null
         Parser p = new Parser(src)
-        ASTModule mod = p.parseModule("Manifest")
-        p.takeTree(mod)
-        this.pool = mod.getPool()
-        if p.isSuccess() == false {
-            // where it does not parse, as an issue each: a syntax error used to
-            // be reported with no line or column (fly-lang/fly#347)
-            StoringDiagnosticConsumer sink = p.getSink()
-            int di = 0
-            while di < sink.count() {
-                int le = 0
-                int ce = 0
-                int line = str.toInt(sink.getLine(di), le)
-                int col = str.toInt(sink.getCol(di), ce)
-                this.issues.add(new ManifestIssue(line, col, sink.getText(di)))
-                di = di + 1
-            }
+        ASTModule mod = this.parsed(p)
+        if mod == null {
             errOut = 210
             Manifest result = new Manifest()
             delete p
             return result
         }
-        ASTClass mc = this.findManifestClass(mod)
+        ASTClass mc = this.findClass(mod, "Manifest")
         if mc == null {
             errOut = 211
             Manifest result = new Manifest()
@@ -184,14 +170,122 @@ public class FlyManifestReader {
         return false
     }
 
-    // findManifestClass — the first top-level class whose base list names `Manifest`.
-    ASTClass findManifestClass(const ASTModule mod) {
+    // readWorkspace — parse `src` (a Workspace.fly) into its packages, as
+    // written (fly-lang/fly#297). errOut: 0 = ok, 210 = parse error, 211 = no
+    // class extends fly.meta.Workspace, 212 = the file does not respect the
+    // schema (see issueCount/issueAt): its one field is `packages`, a list of
+    // directories below the workspace, each written once, with '/' between the
+    // names and no '.' or '..'.
+    public List<string> readWorkspace(const string src, int errOut) {
+        this.dropLast()
+        List<string> packages = new List<string>()
+        Parser p = new Parser(src)
+        ASTModule mod = this.parsed(p)
+        if mod == null {
+            errOut = 210
+            delete p
+            return packages
+        }
+        ASTClass wc = this.findClass(mod, "Workspace")
+        if wc == null {
+            errOut = 211
+            delete p
+            return packages
+        }
+        List<ASTNode> members = wc.getNodes()
+        List<string> written = new List<string>()
+        int i = 0
+        while i < members.size() {
+            ASTVar v = members.get(i).asVar()
+            if v != null {
+                if this.seen(written, v.getName()) {
+                    this.issue(v.getNameLoc(), this.msg3("field '", v.getName(), "' is written twice"))
+                } elsif str.equals(v.getName(), "packages") == false {
+                    this.issue(v.getNameLoc(), this.msg3("unknown field '", v.getName(), "' in the workspace"))
+                } elsif v.getExpr() != null {
+                    this.readPackages(v.getExpr(), packages)
+                }
+            }
+            i = i + 1
+        }
+        delete written
+        errOut = 0
+        if this.issues.size() > 0 {
+            errOut = 212
+        }
+        delete p
+        return packages
+    }
+
+    // readPackages — the `packages` of a workspace, into `out`.
+    void readPackages(const ASTExpr e, const List<string> out) {
+        if this.wantStrs(e, "packages", "the workspace") == false {
+            return
+        }
+        List<ASTExpr> vals = e.asArrayValue().getValues()
+        int i = 0
+        while i < vals.size() {
+            string dir = this.strOf(vals.get(i))
+            string bad = this.packageDirError(dir)
+            if str.isEmpty(bad) == false {
+                this.issue(vals.get(i).getLoc(), bad)
+            } elsif this.seen(out, dir) {
+                this.issue(vals.get(i).getLoc(), this.msg3("package '", dir, "' is written twice"))
+            }
+            i = i + 1
+        }
+    }
+
+    // packageDirError — what is wrong with a directory of `packages`, "" when
+    // nothing is: it is relative, below the workspace, and written with '/'.
+    string packageDirError(const string dir) {
+        string quoted = this.msg3("package '", dir, "'")
+        if str.isEmpty(dir) {
+            return "a package is a directory, not ''"
+        }
+        if str.contains(dir, "\\") {
+            return str.concat(quoted, ": write the directory with '/'")
+        }
+        string padded = this.msg3("/", dir, "/")
+        bool outside = str.startsWith(dir, "/") || str.contains(dir, ":")
+        if outside || str.contains(padded, "/../") || str.contains(padded, "/./") || str.contains(padded, "//") {
+            return str.concat(quoted, " is not a directory below the workspace")
+        }
+        return ""
+    }
+
+    // parsed — `p`'s module, its tree kept by the reader; null when it does not
+    // parse, with an issue for each syntax error: one used to be reported with no
+    // line or column (fly-lang/fly#347).
+    ASTModule parsed(const Parser p) {
+        ASTModule mod = p.parseModule("Manifest")
+        p.takeTree(mod)
+        this.pool = mod.getPool()
+        if p.isSuccess() {
+            return mod
+        }
+        StoringDiagnosticConsumer sink = p.getSink()
+        int di = 0
+        while di < sink.count() {
+            int le = 0
+            int ce = 0
+            int line = str.toInt(sink.getLine(di), le)
+            int col = str.toInt(sink.getCol(di), ce)
+            this.issues.add(new ManifestIssue(line, col, sink.getText(di)))
+            di = di + 1
+        }
+        return null
+    }
+
+    // findClass — the first top-level class whose base list names `base`
+    // (`Manifest`, `Workspace`).
+    ASTClass findClass(const ASTModule mod, const string base) {
         List<ASTNode> nodes = mod.getNodes()
         int i = 0
         while i < nodes.size() {
             ASTClass c = nodes.get(i).asClass()
             if c != null {
-                if this.extendsManifest(c) {
+                if this.extendsBase(c, base) {
                     return c
                 }
             }
@@ -200,7 +294,7 @@ public class FlyManifestReader {
         return null
     }
 
-    bool extendsManifest(const ASTClass c) {
+    bool extendsBase(const ASTClass c, const string base) {
         List<ASTType> bases = c.getBases()
         int i = 0
         while i < bases.size() {
@@ -209,7 +303,7 @@ public class FlyManifestReader {
                 List<ASTName> names = nt.getNames()
                 if names.size() > 0 {
                     string last = names.get(names.size() - 1).getName()
-                    if str.equals(last, "Manifest") {
+                    if str.equals(last, base) {
                         return true
                     }
                 }

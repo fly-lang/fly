@@ -1,5 +1,7 @@
 namespace fly.runtime
 
+import fly.llvm
+
 // ─────────────────────────────────────────────────────────────────────────────
 // HashSeed.fly — the key of the hash Map and Set use (fly-lang/fly#327).
 //
@@ -33,11 +35,14 @@ public void hash_set_seed(const ulong seed) {
 public void hash_init() {
     pointer buf = 0
     fly.runtime.malloc(8, buf)
+    if buf == 0 {
+        fly.runtime.mem_oom()
+    }
     int ok = 0
     fly.runtime.rand_fill(buf, 8, ok)
     long bits = 0
     if ok != 0 {
-        fly.llvm.ptrReadLong(buf, 0, bits)
+        llvm.ptrReadLong(buf, 0, bits)
     } else {
         fly.runtime.time_now_ns(bits)
     }

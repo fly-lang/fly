@@ -6,14 +6,14 @@ import fly.str
 //
 // When a field initializer, a constructor argument or the constructor itself
 // fails, the half-built object's memory is released before the failure goes on.
-// The class's free() does not run: the object was never built. Nothing releases
+// The class's destructor does not run: the object was never built. Nothing releases
 // its fields: a constructor that fails after it set one deletes it itself
 // (fly-lang/fly#321). Each case leaves nothing behind (a leaking case gets a
 // warning line under its result).
 //
 // A sized array whose element fails to build stops the declaration: the
 // failing element is released as above, the elements built before it are
-// deleted last first (their free() runs), and the buffer goes
+// deleted last first (their destructors runs), and the buffer goes
 // (fly-lang/fly#257).
 //
 // Assert codes: 1xx failing constructor, 2xx failing initializer,
@@ -35,7 +35,7 @@ class Part {
     public Part() {
     }
 
-    public void free() {
+    delete() {
         Tally.parts = Tally.parts + 1
     }
 }
@@ -52,7 +52,7 @@ class Whole {
         }
     }
 
-    public void free() {
+    delete() {
         Tally.wholes = Tally.wholes + 1
         delete this.part
     }
@@ -73,7 +73,7 @@ class BadInit {
     public BadInit() {
     }
 
-    public void free() {
+    delete() {
         Tally.wholes = Tally.wholes + 1
     }
 }
@@ -88,7 +88,7 @@ class Selfish {
         fail 34, this
     }
 
-    public void free() {
+    delete() {
         Tally.selves = Tally.selves + 1
     }
 }
@@ -119,7 +119,7 @@ class Brick {
         this.part = new Part()
     }
 
-    public void free() {
+    delete() {
         Tally.wholes = Tally.wholes + 1
         Tally.order = str.concat(Tally.order, str.convert(this.idx))
         delete this.part
@@ -134,7 +134,7 @@ class LateBrick {
     public LateBrick() {
     }
 
-    public void free() {
+    delete() {
         Tally.wholes = Tally.wholes + 1
         Tally.order = str.concat(Tally.order, str.convert(this.idx))
     }
@@ -163,7 +163,7 @@ void failedNewReset() {
 suite FailedNewSuite {
 
     void ctorTest() {
-        case "a failing constructor releases its memory, not free()": {
+        case "a failing constructor releases its memory, not the destructor": {
             failedNewReset()
             handle {
                 Whole w = new Whole(true)

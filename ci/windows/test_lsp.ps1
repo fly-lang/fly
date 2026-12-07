@@ -1,7 +1,7 @@
 # -----------------------------------------------------------------------------
 # test_lsp.ps1 - end-to-end smoke test of fly-lsp over a scripted stdio session.
 #
-# Drives .fly\bootstrap\stage$STAGE\bin\fly-lsp.exe through a real LSP conversation and
+# Drives .fly\bootstrap\stage$STAGE\fly-lsp.exe through a real LSP conversation and
 # asserts on the raw framed output:
 #   1. initialize        -> capabilities + serverInfo, id echoed
 #   2. didOpen broken    -> publishDiagnostics carrying the REAL sema error
@@ -22,7 +22,7 @@ $ErrorActionPreference = 'Stop'
 Set-Location (Resolve-Path (Join-Path $PSScriptRoot '..\..'))
 
 $STAGE = if ($env:STAGE) { $env:STAGE } else { '2' }
-$EXE = ".fly/bootstrap/stage$STAGE/bin/fly-lsp.exe"
+$EXE = ".fly/bootstrap/stage$STAGE/fly-lsp.exe"
 if (-not (Test-Path $EXE)) { Write-Host "error: '$EXE' not found - run ci/windows/stage2.ps1 first."; exit 1 }
 
 $D = ".fly/bootstrap/stage$STAGE/lsp_test"

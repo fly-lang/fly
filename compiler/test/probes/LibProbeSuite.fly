@@ -20,6 +20,8 @@ import fly.data.List
 //   lib/       compiled with --lib -> object + .fly.h; lib_<x>/ when there are
 //              several, each in a directory of its own with its own -L
 //              (fly-lang/fly#287);
+//              lib/header-expect.txt, when present: fragments its .fly.h must hold
+//              (`!fragment`: must not), fly-lang/fly#317;
 //   dyn/       (or dyn_<x>/) compiled with --lib-dyn instead: a dynamic library
 //              and its .fly.h, written next to the program, where a program
 //              looks for its dynamic libraries on every system (fly-lang/fly#289);
@@ -62,6 +64,46 @@ bool hasHeader(const string dir) {
     }
     delete files
     return found
+}
+
+// headerExpect — <lib source>/header-expect.txt, when present: fragments the
+// headers written into `libDir` must hold, one per line; a line starting with `!`
+// must not appear (fly-lang/fly#317: the `nofail` a header says). Returns "" or
+// what is wrong.
+string headerExpect(const string srcDir, const string libDir, const string sub) {
+    string want = path.join(srcDir, "header-expect.txt")
+    if fs.exists(want) == false {
+        return ""
+    }
+    string text = ""
+    List<string> files = entryNames(libDir, false)
+    int i = 0
+    while i < files.size() {
+        if str.endsWith(files.get(i), ".fly.h") {
+            text = str.concat(text, readText(path.join(libDir, files.get(i))))
+        }
+        i = i + 1
+    }
+    delete files
+    string why = ""
+    List<string> lines = fileLines(want)
+    int j = 0
+    while j < lines.size() && str.isEmpty(why) {
+        string l = lines.get(j)
+        if str.startsWith(l, "!") {
+            string no = str.substring(l, 1, str.len(l))
+            if str.contains(text, no) {
+                why = str.concat(str.concat(str.concat(sub, ": the header holds '"), no), "'")
+            }
+        } elsif str.isEmpty(l) == false {
+            if str.contains(text, l) == false {
+                why = str.concat(str.concat(str.concat(sub, ": the header lacks '"), l), "'")
+            }
+        }
+        j = j + 1
+    }
+    delete lines
+    return why
 }
 
 // dynName — the file of a dynamic library called `stem` on this host.
@@ -143,6 +185,7 @@ string buildLibs(const string fly, const string src, const string dir, const str
                     if fs.exists(archive) == false || hasHeader(libDir) == false {
                         why = str.concat(str.concat("--lib ", sub), " produced no archive or no header")
                     } else {
+                        why = headerExpect(path.join(src, sub), libDir, sub)
                         libArgs.add("-L")
                         libArgs.add(libDir)
                     }
@@ -301,7 +344,7 @@ string libProbes() {
     string fly = flyUnderTest()
     // The standard library's headers, for a probe that imports it: the lib
     // directory next to the compiler under test.
-    string stdLib = path.join(path.dirname(path.dirname(fly)), "lib")
+    string stdLib = flyLib(fly)
     string root = probeRoot("lib")
     List<string> names = entryNames(root, true)
     string failed = ""

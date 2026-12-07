@@ -1,3 +1,0 @@
-The v0.15.2 seed folds constant integer expressions without checking them: an overflow wraps,
-and a division by the constant 0 or a constant shift out of range stops only at run time. From
-0.16.0 each is a compile-time error (fly-lang/fly#200).

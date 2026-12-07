@@ -1,0 +1,11 @@
+// fly-lang/fly#366: a static field of a generic class is one variable for all
+// its instances, so its type cannot name a type parameter (`Last<int>` and
+// `Last<string>` would write an int and a string into one variable).
+class Last<T> {
+    static T last
+    static T[] all
+    static int count = 0
+}
+
+void main() {
+}

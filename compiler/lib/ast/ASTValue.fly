@@ -144,8 +144,8 @@ public class ASTArrayValue : ASTValue {
         v.visit(this)
     }
 
-    // free — the objects this one owns go with it.
-    public void free() {
+    // delete() — the objects this one owns go with it.
+    delete() {
         delete this.values
     }
 }
@@ -188,8 +188,8 @@ public class ASTStructValue : ASTValue {
         v.visit(this)
     }
 
-    // free — the objects this one owns go with it.
-    public void free() {
+    // delete() — the objects this one owns go with it.
+    delete() {
         delete this.names
         delete this.exprs
         delete this.nameLocs

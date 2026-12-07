@@ -1,0 +1,14 @@
+// fly-lang/fly#309: what a crash prints differs from one system to another, so
+// `expect crash` takes no message.
+suite ExpectCrashSuite {
+
+    void oneTest() {
+        case "x": {
+            int n = 1
+            n = n + 1
+        } expect crash, "stack overflow"
+    }
+}
+
+void main() {
+}

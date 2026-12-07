@@ -31,8 +31,8 @@ public class SymbolTable : Pooled {
         this.lists = new List<List<Symbol> >()
     }
 
-    // free — the per-name lists go with the table (the symbols are in a pool).
-    public void free() {
+    // delete() — the per-name lists go with the table (the symbols are in a pool).
+    delete() {
         int i = (int)this.lists.size() - 1
         while i >= 0 {
             List<Symbol> l = this.lists.get(i)

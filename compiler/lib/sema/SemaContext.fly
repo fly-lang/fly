@@ -41,9 +41,9 @@ public class SemaContext {
         this.pool.deactivate()
     }
 
-    // free — the pool stops taking members; deleting it (after this) deletes
+    // delete() — the pool stops taking members; deleting it (after this) deletes
     // them.
-    public void free() {
+    delete() {
         this.pool.deactivate()
         delete this.reg
         delete this.pool

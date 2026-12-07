@@ -2,11 +2,11 @@ import fly.assert
 import fly.str
 
 // ─────────────────────────────────────────────────────────────────────────────
-// FreeFailSuite — a free() that fails is an ordinary failure (fly-lang/fly#260).
+// FreeFailSuite — a destructor that fails is an ordinary failure (fly-lang/fly#260).
 //
-// A failure that leaves free() is checked like any other: a `delete` whose
-// free() fails is a failing statement, and a `handle` catches it. The object is
-// released all the same and the variable set to null. A free() that fails while
+// A failure that leaves a destructor is checked like any other: a `delete` whose
+// destructor fails is a failing statement, and a `handle` catches it. The object is
+// released all the same and the variable set to null. A destructor that fails while
 // another failure is in flight (the deletion of the error's object by a handle,
 // the release at the end of main) does not replace it: it is attached to it, and
 // the handle consumes both.
@@ -21,7 +21,7 @@ class FreeLog {
     public static string order = ""
 }
 
-// FreeFlaky — its free() logs its tag, then fails with its code (0: it does not).
+// FreeFlaky — its destructor logs its tag, then fails with its code (0: it does not).
 class FreeFlaky {
 
     string tag
@@ -32,7 +32,7 @@ class FreeFlaky {
         this.code = code
     }
 
-    public void free() {
+    delete() {
         FreeLog.count = FreeLog.count + 1
         FreeLog.order = str.concat(FreeLog.order, this.tag)
         if this.code != 0 {
@@ -41,7 +41,7 @@ class FreeFlaky {
     }
 }
 
-// FreePair — owns two FreeFlaky; its free() deletes them, then fails.
+// FreePair — owns two FreeFlaky; its destructor deletes them, then fails.
 class FreePair {
 
     FreeFlaky left
@@ -52,7 +52,7 @@ class FreePair {
         this.right = new FreeFlaky("r", 0)
     }
 
-    public void free() {
+    delete() {
         delete this.left
         delete this.right
         FreeLog.order = str.concat(FreeLog.order, "p")
@@ -73,7 +73,7 @@ void freeFailThrowObject() {
 suite FreeFailSuite {
 
     void deleteTest() {
-        case "a delete whose free() fails goes to the handle": {
+        case "a delete whose destructor fails goes to the handle": {
             freeFailReset()
             FreeFlaky f = new FreeFlaky("d", 11)
             bool after = false
@@ -87,7 +87,7 @@ suite FreeFailSuite {
             assert.assertEqI(FreeLog.count, 1, 103)
             assert.assertTrue(f == null, 104)
         }
-        case "a delete whose free() succeeds goes on": {
+        case "a delete whose destructor succeeds goes on": {
             freeFailReset()
             FreeFlaky f = new FreeFlaky("d", 0)
             bool after = false
@@ -99,7 +99,7 @@ suite FreeFailSuite {
             assert.assertFalse(caught, 111)
             assert.assertTrue(after, 112)
         }
-        case "a free() that releases the fields, then fails": {
+        case "a destructor that releases the fields, then fails": {
             freeFailReset()
             FreePair p = new FreePair()
             handle {
@@ -169,7 +169,7 @@ suite FreeFailSuite {
     }
 
     void errorObjectTest() {
-        case "the handle deletes the error's object, whose free() fails": {
+        case "the handle deletes the error's object, whose destructor fails": {
             freeFailReset()
             bool innerCaught = false
             bool after = false

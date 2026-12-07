@@ -1,0 +1,7 @@
+add(const int a, const int b) nofail
+twice(const int n) nofail
+size() nofail
+tag() nofail
+unit() nofail
+!pick(int[] xs, int i) nofail
+!weight() nofail

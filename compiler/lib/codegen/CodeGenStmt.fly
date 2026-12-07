@@ -134,7 +134,7 @@ public class CodeGenStmt {
                     pointer siv = cge.gen(sInit)
                     siv = cge.coerce(siv, sInit.getType(), v.getType())
                     if sInit.isOwnedStrTemp() == false {
-                        siv = CodeGenIntrinsics.cloneIfString(cge, siv, v.getType())
+                        siv = CodeGenIntrinsics.retainIfString(cge, siv, v.getType())
                     }
                     llvm.buildStore(b, siv, slotArg)
                 } else {
@@ -156,12 +156,13 @@ public class CodeGenStmt {
             if init != null {
                 pointer iv = cge.gen(init)
                 iv = cge.coerce(iv, init.getType(), v.getType())
-                // clone-on-store: a borrowed string RHS is deep-copied so this local owns
-                // an independent buffer (the invariant that lets each owner free exactly
-                // once); an owned temp (concat, flagged ownedStrTemp) is MOVED as-is —
-                // cloning it would double-allocate. cloneIfString no-ops for non-strings.
+                // retain-on-store (fly-lang/fly#319): a borrowed string RHS gives this
+                // local a reference of its own (the invariant that lets each owner give
+                // its reference back exactly once); an owned temp (a concat or a call
+                // result, flagged ownedStrTemp) is MOVED as-is — it already holds one.
+                // retainIfString no-ops for non-strings.
                 if init.isOwnedStrTemp() == false {
-                    iv = CodeGenIntrinsics.cloneIfString(cge, iv, v.getType())
+                    iv = CodeGenIntrinsics.retainIfString(cge, iv, v.getType())
                 }
                 // Same clone-on-store rule for STRUCTs: they are value types, so the
                 // local must get its own aggregate rather than a pointer into the
@@ -233,13 +234,14 @@ public class CodeGenStmt {
         }
     }
 
-    // deleteStmt — `delete x`: when x is not null, call its class's `free()` (if
-    // it declares one), release the object, then store null into x. Deleting a
-    // null reference does nothing, and the null store makes a second `delete` a
-    // no-op instead of a double free. A free() that fails (fly-lang/fly#260) still
-    // leaves the object released and x null; then the failure goes on from the
-    // `delete`, as from a failing call. The object's fields are not released: its
-    // free() or the caller does that (fly-lang/fly#321).
+    // deleteStmt — `delete x`: when x is not null, run the destructors of its
+    // class (fly-lang/fly#322), release the object, then store null into x.
+    // Deleting a null reference does nothing, and the null store makes a second
+    // `delete` a no-op instead of a double free. A destructor that fails
+    // (fly-lang/fly#260) still leaves the object released and x null; then the
+    // failure goes on from the `delete`, as from a failing call. The objects its
+    // fields refer to are not released: its destructor or the caller does that
+    // (fly-lang/fly#321).
     public static void deleteStmt(const CodeGenExpr cge, const SemaDeleteStmt node) {
         SemaExpr target = node.getExpr()
         SemaClassType cls = target.getType().asClass()
@@ -275,7 +277,7 @@ public class CodeGenStmt {
     // emitDeleteSlot — the body of `delete`, for the reference stored at `slot`.
     public static void emitDeleteSlot(const CodeGenExpr cge, const SemaClassType cls, const pointer slot) {
         // One `@__fly_drop.<class>` per class holds the body (emitDeleteBody), so a
-        // free() deleting a field of its own type (a list node deleting the next
+        // destructor deleting a field of its own type (a list node deleting the next
         // one) recurses at run time, over real objects, not in the compiler.
         CodeGenModule cgm = cge.getCgm()
         pointer fn = cgm.dropFn(cls)
@@ -288,7 +290,7 @@ public class CodeGenStmt {
     }
 
     // emitDeleteBody — what `@__fly_drop.<class>` does with the reference at `slot`:
-    // nothing when it is null; otherwise free() (if the class declares one), the
+    // nothing when it is null; otherwise the destructors (if the class has any), the
     // object itself (back to the object heap), and null into the slot. An object
     // the heap does not count as live is left alone: the end-of-main teardown
     // releasing it already (a cycle, an object reached twice), or one already
@@ -338,12 +340,12 @@ public class CodeGenStmt {
     // emitDestroyDynamic — destroy `obj` (not null) as its DYNAMIC class: a class or
     // interface object calls the release entry its vtable holds at slot -1
     // (CodeGenModule.destroyFn), so deleting through a base or interface type
-    // still runs the free() of the real class (fly-lang/fly#202). A struct has no
+    // still runs the destructors of the real class (fly-lang/fly#202). A struct has no
     // vtable and no subclass of its own: it is destroyed as its static type. The
     // caller frees the memory.
     public static void emitDestroyDynamic(const CodeGenExpr cge, const SemaClassType cls, const pointer obj) {
         if cls.getClassKind() == SemaClassKind.STRUCT {
-            CodeGenStmt.emitDestroy(cge, cls, obj, 0)
+            CodeGenStmt.emitDestroy(cge, cls, obj)
             return
         }
         CodeGenModule cgm = cge.getCgm()
@@ -377,50 +379,20 @@ public class CodeGenStmt {
     }
 
     // emitDestroy — what an object of exactly class `cls` does before its memory
-    // goes. With a destructor in its hierarchy (fly-lang/fly#322): the chain of
-    // destructors, the class's own first and its bases' after, each run once —
-    // except in the release at the end of `main` (`mode` 1), which frees the
-    // memory only. Otherwise the class's free(), when it declares or inherits one
-    // (the tree keeps free() while the v0.15.2 seed builds it). Nothing releases
-    // the fields: the destructor or free() does. The body of the class's release
-    // entry (CodeGenModule.destroyFn), `mode` its parameter; a struct runs it
-    // inline with 0.
+    // goes: the chain of destructors (fly-lang/fly#322), the class's own first and
+    // its bases' after, each run once — on `delete` and in the release at the end
+    // of `main` alike (fly-lang/fly#325). Nothing else releases the objects its
+    // fields refer to: the destructor does. The body of the class's release entry
+    // (CodeGenModule.destroyFn); a struct runs it inline.
     //
     // A release may run while a failure is in flight (a `handle` deleting the
     // error's object, the release at the end of a `main` that failed), and a
-    // destructor or free() that fails must not replace it (fly-lang/fly#260): each
-    // runs into a slot of its own, and what it fails with joins the caller's slot
-    // (errMerge) — the failure there when it had none, else attached to the one in
-    // flight. So the base destructors still run after one that failed.
-    public static void emitDestroy(const CodeGenExpr cge, const SemaClassType cls, const pointer obj,
-            const pointer mode) {
-        if CodeGenStmt.hasDestructor(cls) {
-            if mode == 0 {
-                CodeGenStmt.emitDestructorChain(cge, cls, obj)
-                return
-            }
-            LLVM llvm = cge.getLLVM()
-            CodeGenModule cgm = cge.getCgm()
-            pointer i32Ty
-            llvm.int32TypeInContext(cgm.getCtx(), i32Ty)
-            pointer one
-            llvm.constInt(i32Ty, 1, false, one)
-            pointer atEnd
-            llvm.buildICmp(cge.getBuilder(), 32, mode, one, "atend", atEnd)
-            pointer runBB = cge.newBlock("dtor.run")
-            pointer doneBB = cge.newBlock("dtor.done")
-            pointer cbr
-            llvm.buildCondBr(cge.getBuilder(), atEnd, doneBB, runBB, cbr)
-            cge.position(runBB)
-            CodeGenStmt.emitDestructorChain(cge, cls, obj)
-            cge.br(doneBB)
-            cge.position(doneBB)
-            return
-        }
-        SemaClassMethod freeM = CodeGenClass.findFreeMethod(cls)
-        if freeM != null {
-            CodeGenStmt.emitOwnSlotCall(cge, cls, freeM, obj)
-        }
+    // destructor that fails must not replace it (fly-lang/fly#260): each runs into
+    // a slot of its own, and what it fails with joins the caller's slot (errMerge)
+    // — the failure there when it had none, else attached to the one in flight.
+    // So the base destructors still run after one that failed.
+    public static void emitDestroy(const CodeGenExpr cge, const SemaClassType cls, const pointer obj) {
+        CodeGenStmt.emitDestructorChain(cge, cls, obj)
     }
 
     // hasDestructor — does `cls` or a base class declare a destructor?
@@ -480,7 +452,7 @@ public class CodeGenStmt {
 
     // emitMarkFields — the teardown's mark pass (release entry mode 2): tell the
     // object heap which objects `obj` refers to through its fields
-    // (obj_mark_child), so they are released after it — its free() may delete
+    // (obj_mark_child), so they are released after it — its destructor may delete
     // them — and what a static field reaches through them is not reported.
     // Nothing is released here.
     public static void emitMarkFields(const CodeGenExpr cge, const SemaClassType cls, const pointer obj) {
@@ -541,6 +513,7 @@ public class CodeGenStmt {
         pointer r
         llvm.buildRetVoid(cge.getBuilder(), r)
         cge.setTerminated(true)
+        cge.getNull().setDead()
     }
 
     // ifStmt — cond/then, an elsif chain, and an optional else, merging at ifcont.
@@ -563,14 +536,22 @@ public class CodeGenStmt {
         pointer cbr
         llvm.buildCondBr(b, cv, thenBB, nextBB, cbr)
         cge.setTerminated(true)
+        // each branch knows what the condition proves for it; after the `if`,
+        // what every branch that reaches its end knows (CodeGenNull)
+        NullFacts nn = cge.getNull()
+        NullState base = nn.save(false)
 
         cge.position(thenBB)
+        nn.restore(base, cond, true)
         if thenS != null {
             thenS.accept(cge)
         }
+        NullState thenEnd = nn.save(cge.isTerminated())
         cge.br(mergeBB)
 
         cge.position(nextBB)
+        nn.restore(base, cond, false)
+        NullState restEnd = null
         if idx < elsifs.size() {
             SemaRuleStmt r = elsifs.get(idx)
             // The elsif condition belongs to the elsif's own line; its block
@@ -580,12 +561,19 @@ public class CodeGenStmt {
                 dbg.atStmt(r.getStmt())
             }
             emitIfChain(cge, r.getExpr(), r.getStmt(), elsifs, idx + 1, elseS, mergeBB)
+            // the rest of the chain has met its branches already
+            restEnd = nn.save(false)
         } else {
             if elseS != null {
                 elseS.accept(cge)
             }
+            restEnd = nn.save(cge.isTerminated())
             cge.br(mergeBB)
         }
+        nn.meet(thenEnd, restEnd)
+        delete base
+        delete thenEnd
+        delete restEnd
     }
 
     // loopStmt — while/for: init → cond → body → post → cond, exit on false cond.
@@ -614,6 +602,11 @@ public class CodeGenStmt {
         } else {
             cge.br(condBB)
         }
+        // what was known before the loop holds in it only if the loop does not
+        // write it (CodeGenNull)
+        NullFacts nn = cge.getNull()
+        nn.loopBegin()
+        NullState atHead = nn.save(false)
 
         // cond — reached again from the end of the body, so give it back the
         // loop's own line rather than the last body statement's.
@@ -631,6 +624,9 @@ public class CodeGenStmt {
         } else {
             cge.br(bodyBB)
         }
+        // the body knows what the condition proves; a do/while body runs once
+        // before it
+        NullState atCond = nn.save(false)
 
         // body (save/restore enclosing break/continue targets)
         pointer savedBreak = cge.getBreakTarget()
@@ -642,6 +638,13 @@ public class CodeGenStmt {
         cge.setBreakDepth(cge.getFrameDepth())
         cge.setContinueDepth(cge.getFrameDepth())
         cge.position(bodyBB)
+        if atEnd {
+            nn.restore(atHead, null, true)
+        } else {
+            nn.restore(atCond, cond, true)
+        }
+        NullState atBody = nn.save(false)
+        pointer bodyMark = nn.mark()
         SemaStmt body = node.getBody()
         if body != null {
             body.accept(cge)
@@ -652,8 +655,10 @@ public class CodeGenStmt {
         cge.setBreakDepth(savedBreakDepth)
         cge.setContinueDepth(savedContDepth)
 
-        // post
+        // post — reached from the end of the body and from every `continue`:
+        // what the body started with and never wrote
         cge.position(postBB)
+        nn.since(atBody, bodyMark)
         List<SemaStmt> post = node.getPost()
         int j = 0
         while j < post.size() {
@@ -662,6 +667,10 @@ public class CodeGenStmt {
             j = j + 1
         }
         cge.br(condBB)
+        nn.loopEnd(cge)
+        delete atHead
+        delete atCond
+        delete atBody
 
         cge.position(exitBB)
     }
@@ -678,6 +687,11 @@ public class CodeGenStmt {
         pointer b = cge.getBuilder()
 
         pointer sel = cge.gen(node.getExpr())
+        // every case starts from what the selector left; after the switch,
+        // what held before and no case wrote (CodeGenNull)
+        NullFacts nn = cge.getNull()
+        NullState atSel = nn.save(false)
+        pointer swMark = nn.mark()
         List<SemaRuleStmt> cases = node.getCases()
         int n = (int)cases.size()
 
@@ -731,6 +745,7 @@ public class CodeGenStmt {
             SemaRuleStmt r = cases.get(i)
             pointer caseBB = caseBBs.get(i)
             cge.position(caseBB)
+            nn.restore(atSel, null, true)
             SemaStmt cs = r.getStmt()
             // a shared value (null block) runs the next case's body; a body leaves
             // the switch. br() is a no-op when the body already terminated
@@ -750,9 +765,12 @@ public class CodeGenStmt {
 
         if defS != null {
             cge.position(defaultBB)
+            nn.restore(atSel, null, true)
             defS.accept(cge)
             cge.br(exitBB)
         }
+        nn.since(atSel, swMark)
+        delete atSel
 
         cge.setBreakTarget(savedBreak)
         cge.setBreakDepth(savedBreakDepth)
@@ -769,6 +787,7 @@ public class CodeGenStmt {
         }
         cge.emitCleanup(cge.getFrameDepth() - cge.getBreakDepth())
         cge.br(cge.getBreakTarget())
+        cge.getNull().setDead()
     }
     public static void continueStmt(const CodeGenExpr cge, const SemaContinueStmt node) {
         if cge.isTerminated() {
@@ -776,5 +795,6 @@ public class CodeGenStmt {
         }
         cge.emitCleanup(cge.getFrameDepth() - cge.getContinueDepth())
         cge.br(cge.getContinueTarget())
+        cge.getNull().setDead()
     }
 }

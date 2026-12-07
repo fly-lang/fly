@@ -1,1 +1,0 @@
-The v0.15.2 seed does not compare const between an override and the method it overrides: the call through the method table then reads the argument one indirection off. From 0.16 (fly-lang/fly#304) a parameter of an override declares const as the overridden method does.

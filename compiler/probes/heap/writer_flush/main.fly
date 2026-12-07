@@ -1,5 +1,5 @@
 // A buffered writer nobody closed or deleted: the end-of-main teardown releases
-// it, and its free() writes the buffered bytes out (fly-lang/fly#235).
+// it, and its destructor writes the buffered bytes out (fly-lang/fly#235).
 import fly.mem
 import fly.str
 import fly.os.io

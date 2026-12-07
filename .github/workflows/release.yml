@@ -41,7 +41,7 @@ jobs:
         id: version
         shell: bash
         run: |
-          # The root Manifest.fly is the single source of the version (0.16.0):
+          # The root Manifest.fly is the single source of the version (0.17.0):
           # its `string version = "x.y.z"` line, the pattern test_fly_build reads too.
           VERSION=$(sed -n 's/^[[:space:]]*string[[:space:]]\{1,\}version[[:space:]]*=[[:space:]]*"\([0-9]*\.[0-9]*\.[0-9]*\)".*/\1/p' Manifest.fly | head -1)
           [ -n "$VERSION" ] || { echo "ERROR: no version input and Manifest.fly has no 'string version = \"x.y.z\"' line"; exit 1; }
@@ -87,9 +87,17 @@ jobs:
           chmod +x bin/*
           tar -czvf "$GITHUB_WORKSPACE/fly-${{ steps.version.outputs.version }}-${{ env.MACOS_FILE }}" *
 
+      # A Windows release has no bin/: fly.exe, the tools and every DLL they load
+      # sit in the top directory, next to lib/ and mingw/, and that directory is
+      # what a user puts on PATH (fly-lang/fly#365).
       - name: Package Windows
         run: |
           cd .fly/bootstrap/windows
+          for f in fly.exe fly-lsp.exe fly-registry.exe fly_compiler.dll fly_runtime.dll LLVM-C.dll \
+                   ld.lld.exe lldb.exe liblldb.dll lldb-dap.exe mingw/lib/crt2.o lib/fly_std_lib.lib; do
+            [ -e "$f" ] || { echo "ERROR: the Windows artifact has no $f in its top directory"; exit 1; }
+          done
+          [ ! -e bin ] || { echo "ERROR: the Windows artifact has a bin/ directory"; exit 1; }
           zip -r "$GITHUB_WORKSPACE/fly-${{ steps.version.outputs.version }}-${{ env.WIN_FILE }}" *
 
       - name: Verify artifacts

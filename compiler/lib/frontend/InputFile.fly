@@ -54,8 +54,8 @@ public class InputFile {
         this.loaded = false
     }
 
-    // free — the FileID is this file's (fly-lang/fly#238)
-    public void free() {
+    // delete() — the FileID is this file's (fly-lang/fly#238)
+    delete() {
         delete this.fid
         delete this.buffer
     }

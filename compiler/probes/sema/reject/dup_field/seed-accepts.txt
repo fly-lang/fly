@@ -1,1 +1,0 @@
-The v0.15.2 seed does not report a member declared twice (a field, a method or a constructor with the same parameter types, an enum constant, a parameter): from 0.16.0 each is an error (fly-lang/fly#340).

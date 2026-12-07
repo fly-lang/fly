@@ -1,6 +1,6 @@
 // Everything this program creates is deleted or released before main ends, so
 // the end-of-main report prints nothing (fly-lang/fly#235): `new` + `delete`,
-// a class whose free() deletes its fields, a second plain reference to an
+// a class whose destructor deletes its fields, a second plain reference to an
 // object, an object big enough for a span of its own, and a million
 // allocations reusing the same slots.
 public class Leaf {
@@ -22,7 +22,7 @@ public class Branch {
         this.right = new Leaf(2)
     }
 
-    public void free() {
+    delete() {
         delete this.left
         delete this.right
     }

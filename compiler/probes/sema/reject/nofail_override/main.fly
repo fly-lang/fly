@@ -1,0 +1,38 @@
+// An override of a nofail method repeats `nofail`: a call through the base does
+// not check for a failure (fly-lang/fly#317). The same for an interface method.
+class Shape {
+    public Shape() { }
+
+    public int area() nofail {
+        return 0
+    }
+}
+
+class Square : Shape {
+    public Square() { }
+
+    public int area() {
+        return 4
+    }
+}
+
+interface Named {
+    string name() nofail
+}
+
+class Dog : Named {
+    public Dog() { }
+
+    public string name() {
+        return "dog"
+    }
+}
+
+void main() {
+    Square s = new Square()
+    Dog d = new Dog()
+    int a = s.area()
+    a = a + 1
+    delete d
+    delete s
+}

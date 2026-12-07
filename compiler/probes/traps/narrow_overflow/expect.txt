@@ -1,3 +1,0 @@
-134
-integer overflow: the result does not fit in 'short' at 
-main.fly:4:5

@@ -15,10 +15,11 @@ import fly.data.List
 // A probe is a whole program under compiler/probes/<family>/<name>/: it is
 // compiled by the fly under test, as a process of its own, and the program it
 // makes is run the same way. The suites check what only shows from outside: a
-// program the compiler must refuse, its diagnostics and warnings, the exit code
-// and the messages of a run-time trap, the object report after main, a library
-// and a program compiled apart. compiler/probes is reached by no build: the
-// compiler's suites are discovered under compiler/test.
+// program the compiler must refuse, its diagnostics and warnings, the object
+// report after main, a library and a program compiled apart. compiler/probes is
+// reached by no build: the compiler's suites are discovered under compiler/test.
+// The run-time errors a program stops on are suite cases with an `expect`
+// (compiler/test/traps, fly-lang/fly#309).
 //
 // The fly under test is $FLY, or the one of $STAGE (default 2) under
 // .fly/bootstrap; the suites run from the repository root, as test_compiler
@@ -38,10 +39,25 @@ string exeName(const string stem) {
     return stem
 }
 
-// stageFly — the fly of a bootstrap stage, as an absolute path.
+// stageFly — the fly of a bootstrap stage, as an absolute path: in the stage's
+// top directory on Windows, in its bin/ elsewhere (fly-lang/fly#365). The seed
+// of stage 0 is always in bin/ (stage0.ps1 puts it there).
 string stageFly(const string stage) {
-    string bin = str.concat(str.concat(".fly/bootstrap/stage", stage), "/bin")
-    return path.absolute(path.join(bin, exeName("fly")))
+    string dir = str.concat(".fly/bootstrap/stage", stage)
+    if onWindows() == false || str.equals(stage, "0") {
+        dir = str.concat(dir, "/bin")
+    }
+    return path.absolute(path.join(dir, exeName("fly")))
+}
+
+// flyLib — the lib/ of the installation `fly` belongs to: next to it (a Windows
+// stage or release), else beside its bin/ (fly-lang/fly#365).
+string flyLib(const string fly) {
+    string next = path.join(path.dirname(fly), "lib")
+    if path.isDir(next) {
+        return next
+    }
+    return path.join(path.dirname(path.dirname(fly)), "lib")
 }
 
 // flyUnderTest — $FLY, or the fly of $STAGE (default 2).
@@ -89,8 +105,7 @@ string freshOut(const string family, const string name) {
 }
 
 // entryNames — the names in `dir`, in name order; directories only when
-// `dirs`, files only otherwise. The bytes of a name are copied before
-// fromBytes, which takes ownership of its buffer.
+// `dirs`, files only otherwise (str.fromBytes copies each name).
 List<string> entryNames(const string dir, const bool dirs) {
     List<string> names = new List<string>()
     fly.os.fs.DirEntries de = fs.dirRead(dir)
@@ -107,9 +122,7 @@ List<string> entryNames(const string dir, const bool dirs) {
         pointer namePtr = mem.readPtr(items, off)
         int nameLen = mem.readInt(items, off + 8)
         if nameLen > 0 {
-            pointer cp = mem.alloc(nameLen)
-            mem.copy(cp, namePtr, nameLen)
-            string name = str.fromBytes(cp, nameLen)
+            string name = str.fromBytes(namePtr, nameLen)
             if path.isDir(path.join(dir, name)) == dirs {
                 names.add(name)
             }

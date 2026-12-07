@@ -23,7 +23,8 @@
 #   6. the command line is strict: unknown options, missing or invalid values and
 #      extra arguments are errors, and --target-cpu / --mcmodel reach LLVM.
 #   7. fly init, the target paths of fly build, --entry, fly test and fly fmt
-#      do what they say (fly-lang/fly#347).
+#      do what they say (fly-lang/fly#347), and a workspace (Workspace.fly)
+#      builds, tests and cleans its packages with its own (fly-lang/fly#297).
 # Run from stage2.sh (STAGE=2 by default). Exit 0 = all checks passed.
 # -----------------------------------------------------------------------------
 set -euo pipefail
@@ -39,27 +40,30 @@ mkdir -p "$OUT"
 # The version Manifest.fly declares (`string version = "x.y.z"`, its single source).
 VERSION="$(sed -n 's/^[[:space:]]*string[[:space:]]\{1,\}version[[:space:]]*=[[:space:]]*"\([0-9]*\.[0-9]*\.[0-9]*\)".*/\1/p' Manifest.fly | head -1)"
 [ -n "$VERSION" ] || { echo '  FAIL  Manifest.fly has no `string version = "x.y.z"` line'; exit 1; }
-# The tools are packages of their own (fly-lang/fly#296) and ship in the release
-# of Fly: their manifests carry its version, and must say the same.
-for tm in tools/lsp/Manifest.fly tools/registry/Manifest.fly; do
-    tv="$(sed -n 's/^[[:space:]]*string[[:space:]]\{1,\}version[[:space:]]*=[[:space:]]*"\([0-9]*\.[0-9]*\.[0-9]*\)".*/\1/p' "$tm" | head -1)"
-    [ "$tv" = "$VERSION" ] || { echo "  FAIL  $tm does not declare the version of Manifest.fly ($VERSION)"; exit 1; }
+# The compiler, the driver and the tools are packages of the root's workspace
+# (Workspace.fly) and ship in the release of Fly: their manifests write no
+# version, and take the root's (fly-lang/fly#297, fly-lang/fly#354).
+for tm in compiler/Manifest.fly driver/Manifest.fly tools/lsp/Manifest.fly tools/registry/Manifest.fly; do
+    if grep -Eq '^[[:space:]]*string[[:space:]]+(version|flyVersion)[[:space:]]*=' "$tm"; then
+        echo "  FAIL  $tm writes a version: a package of the workspace takes the root's"; exit 1
+    fi
 done
-echo "  ok    the tools' manifests declare the version of Manifest.fly ($VERSION)"
+echo "  ok    the packages' manifests write no version: they take the one of Manifest.fly ($VERSION)"
 
 # -- the layout of the release ----------------------------------------------------
 R=".fly/bootstrap/stage$STAGE"
 WANT="bin/fly bin/fly-lsp bin/fly-registry bin/lldb bin/lldb-dap lib/fly_std_lib.a lib/fly_runtime_lib.a"
 WANT="$WANT lib/fly_tls_stub.a lib/fly_tls_lib.a lib/llvm.fly.h lib/str.fly.h"
 if is_macos; then
-    WANT="$WANT bin/ld64.lld lib/libLLVM.dylib"
+    WANT="$WANT bin/ld64.lld lib/libLLVM.dylib lib/fly_compiler.dylib lib/libfly_runtime.dylib"
 else
     WANT="$WANT bin/ld.lld lib/libLLVM.so.20.1 lib/clang/20/lib/x86_64-unknown-linux-gnu/libclang_rt.builtins.a"
+    WANT="$WANT lib/fly_compiler.so lib/libfly_runtime.so"
 fi
 for a in $WANT; do
     [ -f "$R/$a" ] || { echo "  FAIL  $R/$a missing"; exit 1; }
 done
-echo "  ok    $R holds bin/ (fly, tools, linker, debugger) and lib/ (archives, headers, LLVM)"
+echo "  ok    $R holds bin/ (fly, tools, linker, debugger) and lib/ (archives, headers, LLVM, the compiler library)"
 
 # bare COMMAND... — run it with nothing found through .fly/bootstrap/ or a loader path.
 bare() {
@@ -741,5 +745,118 @@ fi
 fo="$(run_in "$F" fmt --check .)"
 has "$fo" 'rc=0' || { echo '  FAIL  fly fmt is not stable on its own output:'; echo "$fo"; exit 1; }
 echo '  ok    fly fmt: errors for what it cannot format, no dot-directories, switch layout, comments in place, stable'
+
+# A workspace (fly-lang/fly#297): Workspace.fly lists the packages built with
+# the root's. One `fly build` at the root builds the root's library, then the
+# package below it from its own directory, into the same output directory: the
+# package links the library through `@out/lib` and takes its version from the
+# root manifest, writing none. `fly build` in the package alone writes there
+# too; `fly test` there compiles its suite with the target's settings, so it
+# links the library; `fly test` at the root runs the root's suites and the
+# package's, each from its own directory. `fly clean` at the root cleans both.
+W="$(cd "$OUT" && pwd)/workspace"
+rm -rf "$W"
+mkdir -p "$W/greet" "$W/test" "$W/apps/hello/src" "$W/apps/hello/test"
+cat > "$W/Workspace.fly" <<'EOT'
+import fly.meta.*
+
+class Workspace : fly.meta.Workspace {
+    string[] packages = { "apps/hello" }
+}
+EOT
+cat > "$W/Manifest.fly" <<'EOT'
+import fly.meta.*
+
+class Manifest : fly.meta.Manifest {
+    string name = "ws"
+    string version = "2.3.4"
+    Target[] targets = { { name = "greet", lib = "static", artifact = "greet", dir = "lib", srcDirs = { "greet" } } }
+}
+EOT
+cat > "$W/greet/greet.fly" <<'EOT'
+namespace demo.greet
+
+public string hello() {
+    return "hello from greet"
+}
+EOT
+cat > "$W/test/RootSuite.fly" <<'EOT'
+import fly.assert
+
+suite RootSuite {
+
+    void rootTest() {
+        case "root": {
+            assert.assertTrue(true, 1)
+        }
+    }
+}
+EOT
+cat > "$W/apps/hello/Manifest.fly" <<'EOT'
+import fly.meta.*
+
+class Manifest : fly.meta.Manifest {
+    string name = "hello"
+    Target[] targets = { { name = "hello", dir = "bin", srcDirs = { "src" }, libDirs = { "@out/lib" } } }
+}
+EOT
+cat > "$W/apps/hello/src/main.fly" <<'EOT'
+import fly.os.io
+import fly.str
+import fly.meta.package
+import demo.greet
+
+void main() {
+    io.printLn(str.concat(greet.hello(), str.concat(" ", package.version())))
+}
+EOT
+cat > "$W/apps/hello/test/HelloSuite.fly" <<'EOT'
+import fly.assert
+import demo.greet
+
+suite HelloSuite {
+
+    void helloTest() {
+        case "the library of the root": {
+            assert.assertStr(greet.hello(), "hello from greet", 1)
+        }
+    }
+}
+EOT
+wo="$(run_in "$W" build)"
+wr="$("$W/.fly/debug/bin/hello" 2>&1 || true)"
+if ! has "$wo" 'rc=0' || ! has "$wo" 'package apps/hello' || [ "$wr" != "hello from greet 2.3.4" ]; then
+    echo "  FAIL  fly build of a workspace (the package printed '$wr'):"; echo "$wo"; exit 1
+fi
+echo "  ok    fly build at a workspace's root builds its packages, which link the root's library and take its version"
+wo="$(run_in "$W/apps/hello" build)"
+if ! has "$wo" 'rc=0' || ! has "$wo" 'up-to-date hello' || [ -e "$W/apps/hello/.fly/debug" ]; then
+    echo "  FAIL  fly build in a package of a workspace:"; echo "$wo"; exit 1
+fi
+wo="$(run_in "$W/apps/hello" test)"
+if ! has "$wo" 'rc=0' || ! printf '%s\n' "$wo" | grep -qx '  PASS  test/HelloSuite'; then
+    echo "  FAIL  fly test in a package of a workspace:"; echo "$wo"; exit 1
+fi
+wo="$(run_in "$W" test)"
+if ! has "$wo" 'rc=0' || ! printf '%s\n' "$wo" | grep -qx '  PASS  test/RootSuite' \
+        || ! printf '%s\n' "$wo" | grep -qx '  PASS  test/HelloSuite' || has "$wo" 'apps/hello/test/HelloSuite'; then
+    echo "  FAIL  fly test at a workspace's root:"; echo "$wo"; exit 1
+fi
+wo="$(run_in "$W" clean)"
+if ! has "$wo" 'rc=0' || [ -e "$W/.fly" ] || [ -e "$W/apps/hello/.fly" ]; then
+    echo "  FAIL  fly clean at a workspace's root:"; echo "$wo"; exit 1
+fi
+echo "  ok    a package of a workspace builds into the workspace's output alone; fly test and fly clean go through it"
+printf 'class Workspace : fly.meta.Workspace {\n    string[] packages = { "../out" }\n}\n' > "$W/Workspace.fly"
+wo="$(run_in "$W" build)"
+if has "$wo" 'rc=0' || ! has "$wo" "Workspace.fly:2:27: error: package '../out' is not a directory below the workspace"; then
+    echo "  FAIL  a package above the workspace:"; echo "$wo"; exit 1
+fi
+printf 'class Workspace : fly.meta.Workspace {\n    string[] packages = { "none" }\n}\n' > "$W/Workspace.fly"
+wo="$(run_in "$W" build)"
+if has "$wo" 'rc=0' || ! has "$wo" "error: package 'none' of Workspace.fly has no Manifest.fly"; then
+    echo "  FAIL  a package with no manifest:"; echo "$wo"; exit 1
+fi
+echo "  ok    a workspace names directories below it, each with its Manifest.fly"
 
 echo "test_fly_build: all checks passed"

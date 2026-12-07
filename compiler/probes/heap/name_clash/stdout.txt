@@ -1,6 +1,6 @@
 suite ASuite
   ownTest
-    its own class, initializer and free() ... ok
+    its own class, initializer and destructor ... ok
     its own function ... ok
     its own enum ... ok
 suite ASuite: 3 cases, 3 passed, 0 failed

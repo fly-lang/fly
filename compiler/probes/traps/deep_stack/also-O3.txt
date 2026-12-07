@@ -1,1 +1,0 @@
-fly-lang/fly#350: the recursion must still need more than 1 MB of stack once optimized.

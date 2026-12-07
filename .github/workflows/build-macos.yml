@@ -3,8 +3,8 @@ name: Build macOS
 # The staged bootstrap on Apple Silicon (macos-latest is arm64). The same scripts
 # as Linux — ci/linux/*.sh branch on the host through ci/linux/platform.sh — and
 # the same order: stage 0 (seed + fork LLVM for macOS arm64), stage 1, the stage-1
-# suites, stage 2, the stage-2 suites, stage 3. The seed is the 0.15.2 self-host
-# release (from release/0.16.X); 0.13.19 was the first seed with a macOS archive.
+# suites, stage 2, the stage-2 suites, stage 3. The seed is the 0.16.0 self-host
+# release (from release/0.17.X); 0.13.19 was the first seed with a macOS archive.
 
 on:
   workflow_call:
@@ -114,8 +114,10 @@ jobs:
           # leaves out unless told (fly-lang/fly#303)
           include-hidden-files: true
           name: ${{ steps.artifact.outputs.artifact_name }}
-          # lib/compiler (the compiler as a library, for the tools) is left out:
-          # a release does not ship it.
+          # lib/compiler (the compiler library with its headers, the -L directory
+          # of fly and fly-lsp) is left out: a release ships the library alone,
+          # copied where the loader finds it (bin/ on Windows, lib/ elsewhere,
+          # fly-lang/fly#354), and not the compiler's headers.
           path: |
             .fly/bootstrap/stage2/bin
             .fly/bootstrap/stage2/lib

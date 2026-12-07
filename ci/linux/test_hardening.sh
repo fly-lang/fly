@@ -4,13 +4,24 @@
 # operating system (fly-lang/fly#320). Mirror of ci/windows/test_hardening.ps1.
 #
 # Reads the headers of a program built by the compiler under test and of the
-# executables it ships (fly, fly-lsp, fly-registry).
+# executables and libraries it ships (fly, fly-lsp, fly-registry, and in lib/
+# the compiler library and the shared runtime: fly-lang/fly#354).
 #   Linux (readelf):
 #     ELF type DYN        position independent (PIE): ASLR moves the program too;
 #     GNU_RELRO + BIND_NOW full RELRO: every symbol bound at start-up, the GOT
 #                         then read-only;
 #     GNU_STACK not E     the stack is never executable;
-#     no TEXTREL          no relocation writes into the code.
+#     no TEXTREL          no relocation writes into the code;
+#     x86 feature: IBT, SHSTK
+#                         x86-64 only: the GNU property note of Intel CET
+#                         (fly-lang/fly#358). The linker keeps it only when every
+#                         input object carries it, so its presence proves the
+#                         whole program was built for the shadow stack and with
+#                         an endbr64 at every indirect target.
+#     shadow stack run    x86-64 only, when the CPU, kernel and glibc support it:
+#                         the probe program and `fly` itself run with the shadow
+#                         stack enforced (glibc tunable). Elsewhere it is skipped
+#                         with a note: it cannot be observed there.
 #   macOS (otool):
 #     PIE                 the Mach-O flag;
 #     no ALLOW_STACK_EXECUTION.
@@ -42,13 +53,20 @@ targets="$OUT/hello"
 for t in fly fly-lsp fly-registry; do
     [ -x "$BIN/$t" ] && targets="$targets $BIN/$t"
 done
+for t in "$BIN"/../lib/fly_compiler.* "$BIN"/../lib/libfly_runtime.*; do
+    [ -f "$t" ] && targets="$targets $t"
+done
 
 for t in $targets; do
     name="$(basename "$t")"
     miss=""
     if is_macos; then
         hdr="$(otool -hv "$t")"
-        echo "$hdr" | grep -q ' PIE' || miss="$miss PIE"
+        # a dylib is position independent by its type: MH_PIE is an executable's flag
+        case "$name" in
+            *.dylib) ;;
+            *) echo "$hdr" | grep -q ' PIE' || miss="$miss PIE" ;;
+        esac
         echo "$hdr" | grep -q 'ALLOW_STACK_EXECUTION' && miss="$miss non-executable-stack"
     else
         readelf -hW "$t" | grep -q 'Type:[[:space:]]*DYN' || miss="$miss PIE"
@@ -61,6 +79,9 @@ for t in $targets; do
         dyn="$(readelf -dW "$t")"
         echo "$dyn" | grep -Eq 'BIND_NOW|FLAGS_1.*NOW' || miss="$miss BIND_NOW"
         echo "$dyn" | grep -q 'TEXTREL' && miss="$miss no-TEXTREL"
+        if [ "$(uname -m)" = "x86_64" ]; then
+            readelf -nW "$t" | grep -q 'x86 feature: IBT, SHSTK' || miss="$miss CET(IBT,SHSTK)"
+        fi
     fi
     if [ -z "$miss" ]; then
         echo "  ok    $name"
@@ -75,6 +96,55 @@ if grep -q '"probe-stack"="inline-asm"' "$OUT/hello.ll"; then
 else
     echo "  FAIL  no \"probe-stack\"=\"inline-asm\" in the generated code"
     failed=$((failed + 1))
+fi
+
+if ! is_macos && [ "$(uname -m)" = "x86_64" ]; then
+    if grep -q '"cf-protection-branch"' "$OUT/hello.ll" && grep -q '"cf-protection-return"' "$OUT/hello.ll"; then
+        echo "  ok    cf-protection-branch and cf-protection-return in the generated code"
+    else
+        echo "  FAIL  no cf-protection module flags in the generated code"
+        failed=$((failed + 1))
+    fi
+    "$FLY" --src-dir "$OUT/src" --no-cet -o hello_nocet --out-dir "$OUT" || { echo "error: the probe program does not compile with --no-cet"; exit 1; }
+    if readelf -nW "$OUT/hello_nocet" | grep -q 'x86 feature: IBT'; then
+        echo "  FAIL  --no-cet still marks the program for IBT"
+        failed=$((failed + 1))
+    else
+        echo "  ok    --no-cet builds a program without the CET property"
+    fi
+fi
+
+# The shadow stack at run time. The probe sleeps long enough for the kernel's
+# view of it to be read: x86_Thread_features lists "shstk" once glibc turned the
+# shadow stack on for the process. x86_shstk=on makes glibc refuse to load a
+# library without the property instead of quietly running unprotected.
+if ! is_macos && [ "$(uname -m)" = "x86_64" ]; then
+    CET_TUNABLES="glibc.cpu.hwcaps=SHSTK:glibc.cpu.x86_shstk=on"
+    mkdir -p "$OUT/cetsrc"
+    printf 'import fly.os.io\nimport fly.os.time\nimport fly.os.time.Duration\n\nvoid main() {\n    Duration d = new Duration()\n    d.nsec = 1000000000\n    time.sleep(d)\n    io.printLn("shadow stack")\n}\n' > "$OUT/cetsrc/main.fly"
+    "$FLY" --src-dir "$OUT/cetsrc" -o cet --out-dir "$OUT" || { echo "error: the shadow stack probe does not compile"; exit 1; }
+    GLIBC_TUNABLES="$CET_TUNABLES" "$OUT/cet" > "$OUT/cet.out" 2>&1 &
+    pid=$!
+    sleep 0.5
+    feats="$(grep '^x86_Thread_features:' "/proc/$pid/status" 2>/dev/null)"
+    wait "$pid"
+    rc=$?
+    if echo "$feats" | grep -qw shstk; then
+        if [ "$rc" -eq 0 ] && grep -q 'shadow stack' "$OUT/cet.out"; then
+            echo "  ok    a program runs with the shadow stack enforced"
+        else
+            echo "  FAIL  a program stops with the shadow stack enforced (exit $rc)"
+            failed=$((failed + 1))
+        fi
+        if GLIBC_TUNABLES="$CET_TUNABLES" "$FLY" --src-dir "$OUT/src" -o hello2 --out-dir "$OUT" >/dev/null 2>&1; then
+            echo "  ok    fly compiles and links with the shadow stack enforced"
+        else
+            echo "  FAIL  fly stops with the shadow stack enforced"
+            failed=$((failed + 1))
+        fi
+    else
+        echo "  skip  shadow stack run: not supported by this CPU, kernel or glibc (${feats:-no x86_Thread_features})"
+    fi
 fi
 
 if [ "$failed" -ne 0 ]; then

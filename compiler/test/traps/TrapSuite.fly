@@ -1,0 +1,274 @@
+namespace fly.compiler.test.traps
+
+import fly.mem
+import fly.str
+
+// ─────────────────────────────────────────────────────────────────────────────
+// TrapSuite — a run-time error, an unhandled failure or a crash ends the
+// process the case runs in (fly-lang/fly#309): each case with an `expect` runs
+// in a process of its own, which must end with that failure and that message on
+// stderr (`expect fail <code>, "<message>"`) or with a crash (`expect crash`).
+// The run-time errors that must survive the optimizer are in OptimizedTrapSuite.
+// ─────────────────────────────────────────────────────────────────────────────
+
+private int trapSmall(const int k) {
+    return k - 5
+}
+
+private void trapBuild(const int n) {
+    int[n] a
+    a[0] = 1
+}
+
+private void trapFailWith(const int code, const string what) {
+    fail code, str.concat(what, ": x")
+}
+
+private void trapFailBuilt(const int code, const string what) {
+    string m = str.concat(what, ": y")
+    fail code, m
+}
+
+private int trapGaugeV(const Gauge g) {
+    return g.v
+}
+
+private void trapFail(const int c) {
+    fail c
+}
+
+// trapStep — a failure from a call followed by `return` inside an `if`
+// (fly-lang/fly#201: that shape once crashed the compiler's backend).
+private void trapStep(const int a) {
+    if a == 1 {
+        trapFail(5)
+        return
+    }
+    trapFail(9)
+}
+
+private int trapForever(const int n) {
+    return trapForever(n + 1) + 1
+}
+
+public class Ring {
+
+    Ring next
+
+    public Ring() {
+    }
+
+    delete() {
+        delete this.next
+    }
+}
+
+public class Cell {
+
+    int v
+
+    public Cell() {
+    }
+}
+
+public class Reused {
+
+    int v
+
+    public Reused() {
+        this.v = 1
+    }
+
+    public int get() {
+        return this.v
+    }
+}
+
+public class Gauge {
+
+    public int v
+
+    public Gauge() {
+        this.v = 7
+    }
+
+    public int size() {
+        return this.v
+    }
+
+    public int twice() {
+        return this.size() * 2
+    }
+}
+
+public interface Shape {
+    int area()
+}
+
+public class Square : Shape {
+
+    public Square() {
+    }
+
+    public int area() {
+        return 4
+    }
+}
+
+suite TrapSuite {
+
+    void failureTest() {
+        case "fail directly in the case": {
+            fail 42
+        } expect fail 42, "error 42"
+        case "a failure from a callee": {
+            trapStep(1)
+        } expect fail 5, "error 5"
+        // a message built by a call: the check after the call used to leave before
+        // the message was stored (fly-lang/fly#237)
+        case "a message built by an expression": {
+            trapFailWith(1, "a")
+        } expect fail 1, "error 1: a: x"
+        // a handled failure must not leave its message for a later one
+        // (fly-lang/fly#237)
+        case "a message after a handled failure": {
+            handle {
+                trapFailBuilt(2, "b")
+            }
+            trapFailWith(1, "a")
+        } expect fail 1, "error 1: a: x"
+        case "no message after a handled failure with one": {
+            handle {
+                trapFailBuilt(2, "b")
+            }
+            fail 3
+        } expect fail 3, "error 3"
+        case "a negative array size is a failure a handle catches": {
+            bool caught = false
+            handle {
+                trapBuild(trapSmall(2))
+            }
+            if error {
+                caught = true
+            }
+            if caught == false {
+                fail 1, "no failure for a negative size"
+            }
+        }
+    }
+
+    void nullTest() {
+        case "a field of a null reference": {
+            Gauge g = null
+            g.v = 3
+        } expect fail 2993, "accessing field 'v' of a null 'Gauge' at compiler/test/traps/TrapSuite.fly:163:13"
+        case "a method of a null reference": {
+            Gauge g = null
+            int n = g.size()
+            n = n + 1
+        } expect fail 2993, "calling 'size' on a null 'Gauge' at compiler/test/traps/TrapSuite.fly:167:13"
+        case "a method of a null interface": {
+            Shape s = null
+            int a = s.area()
+            a = a + 1
+        } expect fail 2993, "calling 'area' on a null 'Shape' at compiler/test/traps/TrapSuite.fly:172:13"
+        // after `delete g` the variable is null: a later use fails on the null
+        // check instead of reading freed memory
+        case "a variable used after its delete": {
+            Gauge g = new Gauge()
+            delete g
+            int n = g.size()
+            n = n + 1
+        } expect fail 2993, "calling 'size' on a null 'Gauge' at compiler/test/traps/TrapSuite.fly:180:13"
+        // a null reference is a failure (fly-lang/fly#367): a handle catches it,
+        // in the function that reads through it or in a caller
+        case "a handle catches a null reference": {
+            Gauge g = null
+            bool caught = false
+            handle {
+                int n = g.size()
+                n = n + 1
+            }
+            if error {
+                caught = true
+            }
+            if caught == false {
+                fail 1, "no failure for a null reference"
+            }
+        }
+        case "a null read in a called function": {
+            bool caught = false
+            handle {
+                int n = trapGaugeV(null)
+                n = n + 1
+            }
+            if error {
+                caught = true
+            }
+            if caught == false {
+                fail 1, "no failure from the called function"
+            }
+        }
+        // a valid reference runs untouched: the check costs a comparison, never a
+        // different result; calls through `this` are not checked at all
+        case "a valid reference": {
+            Gauge g = new Gauge()
+            int n = g.twice()
+            delete g
+            if n != 14 {
+                fail 1, "wrong value through a checked reference"
+            }
+        }
+    }
+
+    void deleteTest() {
+        // the second `delete` finds a slot the object heap no longer counts as
+        // live (fly-lang/fly#235)
+        case "an object deleted twice": {
+            Cell a = new Cell()
+            Cell b = a
+            delete a
+            delete b
+        } expect fail 134, "double delete of a 'Cell' at compiler/test/traps/TrapSuite.fly:231:13"
+        // a destructor that deletes a field referring to the object being deleted
+        // (fly-lang/fly#334): it used to run again until the stack overflowed
+        case "a destructor deleting its own object": {
+            Ring a = new Ring()
+            a.next = a
+            delete a
+        } expect fail 134, "double delete of a 'Ring' at compiler/test/traps/TrapSuite.fly:62:9"
+        case "two destructors deleting each other": {
+            Ring a = new Ring()
+            Ring b = new Ring()
+            a.next = b
+            b.next = a
+            delete a
+        } expect fail 134, "double delete of a 'Ring' at compiler/test/traps/TrapSuite.fly:62:9"
+        // the limit of the double-delete check (fly-lang/fly#334, documented): the
+        // next `new Reused()` takes the freed slot at once, so `delete y` deletes
+        // `z`, and the call on `z` stops on the dead method table
+        case "a second delete after the slot was reused": {
+            Reused x = new Reused()
+            Reused y = x
+            delete x
+            Reused z = new Reused()
+            delete y
+            int n = z.get()
+            n = n + 1
+        } expect fail 134, "error 134: use of a deleted 'fly.compiler.test.traps.Reused'"
+    }
+
+    // faults the language does not check: the system ends the process, after the
+    // crash report (what it prints differs between systems)
+    void crashTest() {
+        case "a read through a pointer that points nowhere": {
+            pointer p = 0
+            int v = mem.readInt(p, 0)
+            v = v + 1
+        } expect crash
+        case "a stack overflow": {
+            int r = trapForever(0)
+            r = r + 1
+        } expect crash
+    }
+}

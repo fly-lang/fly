@@ -31,7 +31,7 @@ public class LeafFetcher : ManifestFetcher {
         this.fetched = new List<Manifest>()
     }
 
-    public void free() {
+    delete() {
         dropManifests(this.fetched)
         delete this.fetched
     }
@@ -53,7 +53,7 @@ public class MaxVerFetcher : ManifestFetcher {
         this.fetched = new List<Manifest>()
     }
 
-    public void free() {
+    delete() {
         dropManifests(this.fetched)
         delete this.fetched
     }
@@ -78,7 +78,7 @@ public class ConflictFetcher : ManifestFetcher {
         this.fetched = new List<Manifest>()
     }
 
-    public void free() {
+    delete() {
         dropManifests(this.fetched)
         delete this.fetched
     }

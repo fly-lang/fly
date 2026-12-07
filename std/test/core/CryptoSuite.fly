@@ -1,0 +1,142 @@
+import fly.crypto
+import fly.str
+import fly.mem
+import fly.assert
+
+// highBytes — a byte string 0x80, 0x81, ... of length n (n <= 128).
+string highBytes(const int n) {
+    string res
+    pointer p = mem.alloc(n)
+    int i = 0
+    while i < n {
+        mem.writeByte(p, i, (byte)(128 + i))
+        i = i + 1
+    }
+    res = str.fromBytes(p, n)
+    mem.free(p, 0)
+    return res
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// CryptoSuite — fly.crypto (std/lib/crypto.fly, fly-lang/fly#216): random bytes
+// from the system's generator, a uniform random long, the constant-time
+// comparison.
+//
+// Random output cannot be checked against a vector. The cases check what holds
+// for any honest generator with an overwhelming probability: the length, that
+// two 32-byte draws differ (equal with probability 2^-256), that 4096 bytes show
+// more than 200 of the 256 values, that 2000 draws in [0, 9] hit every value and
+// never leave the range.
+//
+// Assert codes: 1xx randomBytes, 2xx randomLong, 3xx equalsConstantTime.
+// ─────────────────────────────────────────────────────────────────────────────
+
+suite CryptoSuite {
+
+    // ── randomBytes ──────────────────────────────────────────────────────────
+    void randomBytesTest() {
+        case "the length asked, nothing for zero or less": {
+            assert.assertEqI(str.len(crypto.randomBytes(32)), 32, 101)
+            assert.assertEqI(str.len(crypto.randomBytes(1)), 1, 102)
+            assert.assertStr(crypto.randomBytes(0), "", 103)
+            assert.assertStr(crypto.randomBytes(-5), "", 104)
+        }
+        case "more than one 256-byte chunk": {
+            assert.assertEqI(str.len(crypto.randomBytes(1000)), 1000, 105)
+        }
+        case "two draws differ": {
+            assert.assertStrNe(crypto.randomBytes(32), crypto.randomBytes(32), 106)
+        }
+        case "4096 bytes cover most byte values": {
+            string r = crypto.randomBytes(4096)
+            bool[256] seen
+            int i = 0
+            while i < 4096 {
+                int b = str.byteAt(r, i)
+                seen[b & 255] = true
+                i = i + 1
+            }
+            int distinct = 0
+            i = 0
+            while i < 256 {
+                if seen[i] {
+                    distinct = distinct + 1
+                }
+                i = i + 1
+            }
+            assert.assertGtI(distinct, 200, 107)
+        }
+    }
+
+    // ── randomLong ───────────────────────────────────────────────────────────
+    void randomLongTest() {
+        case "a range of one value, and a > b": {
+            assert.assertEqL(crypto.randomLong(5, 5), 5, 201)
+            assert.assertEqL(crypto.randomLong(7, 3), 7, 202)
+        }
+        case "every value of [0, 9], never outside": {
+            bool[10] seen
+            int i = 0
+            while i < 2000 {
+                long v = crypto.randomLong(0, 9)
+                assert.assertTrue(v >= 0 && v <= 9, 203)
+                seen[(int)v] = true
+                i = i + 1
+            }
+            i = 0
+            while i < 10 {
+                assert.assertTrue(seen[i], 204)
+                i = i + 1
+            }
+        }
+        case "a range around zero": {
+            int i = 0
+            while i < 200 {
+                long v = crypto.randomLong(-3, 3)
+                assert.assertTrue(v >= -3 && v <= 3, 205)
+                i = i + 1
+            }
+        }
+        case "the widest ranges do not overflow": {
+            long lo = -9223372036854775807 - 1
+            long hi = 9223372036854775807
+            int i = 0
+            while i < 50 {
+                long v = crypto.randomLong(lo, hi)
+                assert.assertTrue(v >= lo, 208)
+                long w = crypto.randomLong(0, hi)
+                assert.assertTrue(w >= 0, 206)
+                long u = crypto.randomLong(lo, 0)
+                assert.assertTrue(u <= 0, 207)
+                i = i + 1
+            }
+        }
+    }
+
+    // ── equalsConstantTime ───────────────────────────────────────────────────
+    void equalsTest() {
+        case "equal strings": {
+            assert.assertTrue(crypto.equalsConstantTime("token-123", "token-123"), 301)
+            assert.assertTrue(crypto.equalsConstantTime("", ""), 302)
+        }
+        case "a difference at the start, in the middle, at the end": {
+            assert.assertFalse(crypto.equalsConstantTime("xoken-123", "token-123"), 303)
+            assert.assertFalse(crypto.equalsConstantTime("tokXn-123", "token-123"), 304)
+            assert.assertFalse(crypto.equalsConstantTime("token-124", "token-123"), 305)
+        }
+        case "different lengths are unequal": {
+            assert.assertFalse(crypto.equalsConstantTime("token-12", "token-123"), 306)
+            assert.assertFalse(crypto.equalsConstantTime("", "a"), 307)
+        }
+        case "high bytes are compared whole": {
+            string a = highBytes(64)
+            assert.assertTrue(crypto.equalsConstantTime(a, highBytes(64)), 308)
+            assert.assertFalse(crypto.equalsConstantTime(a, str.concat(highBytes(63), "\x7f")), 309)
+        }
+        case "random secrets": {
+            string s = crypto.randomBytes(32)
+            assert.assertTrue(crypto.equalsConstantTime(s, s), 310)
+            assert.assertFalse(crypto.equalsConstantTime(s, crypto.randomBytes(32)), 311)
+        }
+    }
+}

@@ -74,7 +74,11 @@ public class CodeGenIntrinsics {
         }
         if str.equals(bn, "strMake") {
             // build a %string {ptr, i32} from (pointer, size) and store it whole
-            // (the size arg is already int/i32 — the width of the %string size field)
+            // (the size arg is already int/i32 — the width of the %string size field).
+            // strMake takes the buffer as it is: a buffer of the runtime's
+            // str_alloc, its count (1) already in front of the bytes
+            // (fly-lang/fly#368). A plain block from mem_alloc has no count: never
+            // hand one to strMake.
             CodeGenModule cgm2 = cge.getCgm()
             pointer pval = cge.gen(args.get(0))
             pointer ptrTy = cge.ptrType()
@@ -206,7 +210,7 @@ public class CodeGenIntrinsics {
 
         // slot*T — the generic raw-buffer element intrinsics behind fly.data
         // containers. Calls arrive as monomorphized SPECIALIZATIONS, so the arg
-        // and out types are concrete. Owned values (string) are deep-cloned on
+        // and out types are concrete. Owned values (string) are retained on
         // poke/read and freed on slotFreeT.
         if str.equals(bn, "slotSizeT") {
             SemaExpr sample = args.get(0)
@@ -239,7 +243,7 @@ public class CodeGenIntrinsics {
                 CodeGenOwn.copyStruct(cge, psc, bp, vv, false)
                 return
             }
-            pointer cv = CodeGenIntrinsics.cloneIfString(cge, vv, ve.getType())
+            pointer cv = CodeGenIntrinsics.retainIfString(cge, vv, ve.getType())
             llvm.buildStore(b, cv, bp)
             // an array: the slot holds a reference of its own
             SemaType pvt = ve.getType()
@@ -263,7 +267,7 @@ public class CodeGenIntrinsics {
             pointer ety2 = cge.lowerType(oe.getType())
             pointer lv2
             llvm.buildLoad2(b, ety2, bp2, "slrd", lv2)
-            pointer cv2 = CodeGenIntrinsics.cloneIfString(cge, lv2, oe.getType())
+            pointer cv2 = CodeGenIntrinsics.retainIfString(cge, lv2, oe.getType())
             pointer ao = cge.genAddr(oe)
             // an array: the out local drops what it held and takes a reference
             // of its own to the element
@@ -304,15 +308,22 @@ public class CodeGenIntrinsics {
         if str.equals(bn, "slotCmpT") {
             // slotCmpT(const pointer buf, const int off, const T key, int out):
             // 3-WAY compare of the stored element vs key, 0 = EQUAL (memcmp-style
-            // — map.fly/tree.fly probe with `if c == 0`). Strings lexicographic
-            // (memcmp + length tiebreak), other types signed -1/0/1.
+            // — map.fly/tree.fly probe with `if c == 0`), the natural order of
+            // valueCmp; a struct (inline in the slot, its value the address of its
+            // storage) member by member.
             pointer cp = CodeGenIntrinsics.slotAddr(cge, args.get(0), args.get(1))
             SemaExpr cke = args.get(2)
-            pointer ckty = cge.lowerType(cke.getType())
-            pointer clv
-            llvm.buildLoad2(b, ckty, cp, "scl", clv)
             pointer ckv = cge.gen(cke)
-            pointer cmpv = CodeGenIntrinsics.valueCmp(cge, clv, ckv, cke.getType())
+            pointer cmpv = 0
+            SemaClassType csc = CodeGenOwn.structOf(cke.getType())
+            if csc != null {
+                cmpv = CodeGenIntrinsics.structCmp(cge, csc, cp, ckv)
+            } else {
+                pointer ckty = cge.lowerType(cke.getType())
+                pointer clv
+                llvm.buildLoad2(b, ckty, cp, "scl", clv)
+                cmpv = CodeGenIntrinsics.valueCmp(cge, clv, ckv, cke.getType())
+            }
             SemaExpr co = args.get(3)
             pointer ca = cge.genAddr(co)
             llvm.buildStore(b, cmpv, ca)
@@ -340,7 +351,7 @@ public class CodeGenIntrinsics {
                 llvm.buildLoad2(b, strTy3, bp3, "slfr", sv3)
                 pointer sp3
                 llvm.buildExtractValue(b, sv3, 0, "slfp", sp3)
-                cgm3.freeHandle(sp3)
+                cgm3.emitStrRelease(sp3)
             }
             return
         }
@@ -485,6 +496,9 @@ public class CodeGenIntrinsics {
         if CodeGenIntrinsics.genAtomicBuiltin(cge, node) {
             return
         }
+        if CodeGenIntrinsics.genStrBuffer(cge, node) {
+            return
+        }
         LLVM llvm = cge.getLLVM()
         pointer b = cge.getBuilder()
         CodeGenModule cgm = cge.getCgm()
@@ -549,6 +563,62 @@ public class CodeGenIntrinsics {
         }
         delete cargs
         delete cptys
+    }
+
+    // genStrBuffer — the runtime's string buffers (fly-lang/fly#368): a call to
+    // str_alloc, str_realloc or str_free is lowered here, in the caller, to a
+    // buffer with this compiler's 8-byte count in front of the bytes. Their
+    // bodies in the runtime are plain blocks, the strings of the seed, which
+    // compiles them and the std at stage 1; the stage-1 std is then rebuilt by
+    // this compiler against that runtime, so the CALLER's compiler must decide
+    // the layout, never the runtime's. Returns false for any other function.
+    //   str_alloc(size, out)          emitStrAlloc: count 1, out = the bytes
+    //   str_realloc(p, size, out)     realloc of the block, out = the bytes
+    //   str_free(p)                   free of the block; nothing for null
+    public static bool genStrBuffer(const CodeGenExpr cge, const SemaCall node) {
+        SemaFunctionBase fn = node.getFunction()
+        string fname = fn.getName()
+        bool isAlloc = str.equals(fname, "str_alloc")
+        bool isRealloc = str.equals(fname, "str_realloc")
+        bool isFree = str.equals(fname, "str_free")
+        if isAlloc == false && isRealloc == false && isFree == false {
+            return false
+        }
+        LLVM llvm = cge.getLLVM()
+        pointer b = cge.getBuilder()
+        CodeGenModule cgm = cge.getCgm()
+        List<SemaExpr> args = node.getArgs()
+        List<SemaParam> params = fn.getParams()
+        pointer i64t
+        llvm.int64TypeInContext(cgm.getCtx(), i64t)
+        pointer ptrTy = cge.ptrType()
+        if isAlloc {
+            SemaExpr se = args.get(0)
+            SemaParam sp = params.get(0)
+            pointer sv = cge.coerce(cge.gen(se), se.getType(), sp.getType())
+            pointer data = cgm.emitStrAlloc(sv)
+            pointer di
+            llvm.buildPtrToInt(b, data, i64t, "salloc.i", di)
+            CodeGenIntrinsics.storeIntOut(cge, di, 64, args.get(1))
+            return true
+        }
+        // str_realloc / str_free: the bytes' address, a Fly `pointer` (an integer)
+        SemaExpr pe = args.get(0)
+        pointer pv = cge.gen(pe)
+        pointer dp
+        llvm.buildIntToPtr(b, pv, ptrTy, "sbuf.p", dp)
+        if isFree {
+            cgm.emitStrFree(dp)
+            return true
+        }
+        SemaExpr se2 = args.get(1)
+        SemaParam sp2 = params.get(1)
+        pointer sv2 = cge.coerce(cge.gen(se2), se2.getType(), sp2.getType())
+        pointer nd = cgm.emitStrRealloc(dp, sv2)
+        pointer ni
+        llvm.buildPtrToInt(b, nd, i64t, "srea.i", ni)
+        CodeGenIntrinsics.storeIntOut(cge, ni, 64, args.get(2))
+        return true
     }
 
     // genAtomicBuiltin — the runtime's four 4-byte atomics, declared in
@@ -949,10 +1019,14 @@ public class CodeGenIntrinsics {
         return r
     }
 
-    // valueCmp — i32 3-way compare (-1/0/+1, 0 = equal) of stored vs key, the
-    // slotCmpT contract: strings are
-    // lexicographic via memcmp on the shared prefix with a length tiebreak;
-    // everything else signed select. `stored` and `key` are both of type `t`.
+    // valueCmp — i32 3-way compare (<0 / 0 / >0, 0 = equal) of stored vs key, the
+    // slotCmpT contract and the natural order of the fly.data containers
+    // (List.sort, Tree): strings lexicographic via memcmp on the shared prefix
+    // with a length tiebreak; signed integers and enums signed; unsigned
+    // integers, pointer, bool (false < true) and object handles unsigned; an
+    // array by its reference; float and double by value, -0.0 equal to 0.0 and
+    // every NaN equal to every other and after every number (a total order a
+    // sort can follow). `stored` and `key` are both of type `t`.
     public static pointer valueCmp(const CodeGenExpr cge, const pointer stored, const pointer key, const SemaType t) {
         LLVM llvm = cge.getLLVM()
         pointer b = cge.getBuilder()
@@ -998,16 +1072,124 @@ public class CodeGenIntrinsics {
             return r
         }
 
-        // integers / pointer-sized / enums: signed -1/0/1
+        if t != null && t.isFloat() {
+            return CodeGenIntrinsics.floatCmp(cge, stored, key)
+        }
+        // integers, enums, bool, object handles, arrays: -1/0/1, unsigned
+        // unless the type is a signed integer or an enum
+        pointer sv = stored
+        pointer kv = key
+        int ltPred = 36                                         // ULT
+        int gtPred = 34                                         // UGT
+        if t != null {
+            if t.isArray() {
+                llvm.buildExtractValue(b, stored, 0, "cas", sv)
+                llvm.buildExtractValue(b, key, 0, "cak", kv)
+            } elsif t.isEnum() || (t.isInteger() && cge.isUnsignedInt(t) == false) {
+                ltPred = 40                                     // SLT
+                gtPred = 38                                     // SGT
+            }
+        }
         pointer lt
-        llvm.buildICmp(b, 40, stored, key, "clt", lt)          // SLT
+        llvm.buildICmp(b, ltPred, sv, kv, "clt", lt)
         pointer gt
-        llvm.buildICmp(b, 38, stored, key, "cgt", gt)          // SGT
+        llvm.buildICmp(b, gtPred, sv, kv, "cgt", gt)
         pointer inner
         llvm.buildSelect(b, gt, one, zero, "cgi", inner)
         pointer r2
         llvm.buildSelect(b, lt, negOne, inner, "c3i", r2)
         return r2
+    }
+
+    // floatCmp — valueCmp of two float or double values: -1/0/+1 by value
+    // (ordered compares, so -0.0 == 0.0); a NaN is after every number and equal
+    // to another NaN.
+    public static pointer floatCmp(const CodeGenExpr cge, const pointer a, const pointer k) {
+        LLVM llvm = cge.getLLVM()
+        pointer b = cge.getBuilder()
+        pointer ctx = cge.getCgm().getCtx()
+        pointer i32t
+        llvm.int32TypeInContext(ctx, i32t)
+        pointer i1t
+        llvm.int1TypeInContext(ctx, i1t)
+        pointer no
+        llvm.constInt(i1t, 0, false, no)
+        pointer zero
+        llvm.constInt(i32t, 0, false, zero)
+        pointer one
+        llvm.constInt(i32t, 1, false, one)
+        pointer negOne
+        llvm.constInt(i32t, 4294967295, true, negOne)
+        pointer olt
+        llvm.buildFCmp(b, 4, a, k, "fol", olt)                 // OLT
+        pointer ogt
+        llvm.buildFCmp(b, 2, a, k, "fog", ogt)                 // OGT
+        pointer aNan
+        llvm.buildFCmp(b, 8, a, a, "fan", aNan)                // UNO
+        pointer kNan
+        llvm.buildFCmp(b, 8, k, k, "fkn", kNan)                // UNO
+        // a number is before a NaN: a < k also when only k is NaN, a > k when only a is
+        pointer ltNan
+        llvm.buildSelect(b, aNan, no, kNan, "fln", ltNan)
+        pointer gtNan
+        llvm.buildSelect(b, kNan, no, aNan, "fgn", gtNan)
+        pointer lt
+        llvm.buildOr(b, olt, ltNan, "flt", lt)
+        pointer gt
+        llvm.buildOr(b, ogt, gtNan, "fgt", gt)
+        pointer inner
+        llvm.buildSelect(b, gt, one, zero, "fgi", inner)
+        pointer r
+        llvm.buildSelect(b, lt, negOne, inner, "f3w", r)
+        return r
+    }
+
+    // structCmp — valueCmp of the structs of class `sc` at `a` and `k`: member
+    // by member in declaration order (base members first), the first that
+    // differs decides; 0 when all are equal. Every member is compared (no
+    // branches): the result is a select chain.
+    public static pointer structCmp(const CodeGenExpr cge, const SemaClassType sc, const pointer a, const pointer k) {
+        LLVM llvm = cge.getLLVM()
+        pointer b = cge.getBuilder()
+        pointer i32t
+        llvm.int32TypeInContext(cge.getCgm().getCtx(), i32t)
+        pointer zero
+        llvm.constInt(i32t, 0, false, zero)
+        pointer r = zero
+        pointer sty = CodeGenIntrinsics.structTy(cge, sc)
+        List<SemaClassAttribute> attrs = CodeGenClass.allAttributes(sc)
+        int i = 0
+        while i < attrs.size() {
+            SemaClassAttribute at = attrs.get(i)
+            if at.isStatic() == false {
+                SemaType ft = at.getType()
+                int idx = CodeGenClass.fieldIndex(sc, at.getName())
+                pointer fa
+                llvm.buildStructGEP2(b, sty, a, idx, "csa", fa)
+                pointer fk
+                llvm.buildStructGEP2(b, sty, k, idx, "csk", fk)
+                pointer c = 0
+                SemaClassType fsc = CodeGenOwn.structOf(ft)
+                if fsc != null {
+                    c = CodeGenIntrinsics.structCmp(cge, fsc, fa, fk)
+                } else {
+                    pointer fty = cge.lowerType(ft)
+                    pointer va
+                    llvm.buildLoad2(b, fty, fa, "cva", va)
+                    pointer vk
+                    llvm.buildLoad2(b, fty, fk, "cvk", vk)
+                    c = CodeGenIntrinsics.valueCmp(cge, va, vk, ft)
+                }
+                pointer decided
+                llvm.buildICmp(b, 33, r, zero, "csd", decided)          // NE
+                pointer nr
+                llvm.buildSelect(b, decided, r, c, "csr", nr)
+                r = nr
+            }
+            i = i + 1
+        }
+        delete attrs
+        return r
     }
 
     // emitMemcmp — `call i32 @memcmp(ptr, ptr, i64)` (libc), declared on first use.
@@ -1187,76 +1369,20 @@ public class CodeGenIntrinsics {
         return sc.getLlvmStructType()
     }
 
-    // cloneIfString — deep-clone a %string value into a fresh malloc'd buffer so
-    // each owner frees independently (no aliasing). No-op for other types.
-    public static pointer cloneIfString(const CodeGenExpr cge, const pointer val, const SemaType t) {
+    // retainIfString — a %string value about to be stored in a second place
+    // takes one more reference to its buffer (fly-lang/fly#319): strings are
+    // shared, never copied. Returns the value unchanged. No-op for other types.
+    public static pointer retainIfString(const CodeGenExpr cge, const pointer val, const SemaType t) {
         if t == null {
             return val
         }
         if t.isString() == false {
             return val
         }
-        LLVM llvm = cge.getLLVM()
-        pointer b = cge.getBuilder()
-        CodeGenModule cgm = cge.getCgm()
         pointer srcP
-        llvm.buildExtractValue(b, val, 0, "csp", srcP)
-        pointer szV
-        llvm.buildExtractValue(b, val, 1, "css", szV)
-        pointer strTy = cgm.getStringTy()
-        pointer slot
-        llvm.buildAlloca(b, strTy, "cslt", slot)
-
-        // Empty string owns no heap: store {null, 0} and skip malloc entirely, so
-        // an empty clone never allocates. This is the
-        // "empty = {null,0}, no heap" model (free(null) is a no-op).
-        pointer i32t
-        llvm.int32TypeInContext(cgm.getCtx(), i32t)
-        pointer zero32
-        llvm.constInt(i32t, 0, false, zero32)
-        pointer isEmpty
-        llvm.buildICmp(b, 32, szV, zero32, "cempty", isEmpty)   // 32 = EQ
-        pointer emptyBB = cge.newBlock("clone.empty")
-        pointer allocBB = cge.newBlock("clone.alloc")
-        pointer mergeBB = cge.newBlock("clone.merge")
-        pointer cbr
-        llvm.buildCondBr(b, isEmpty, emptyBB, allocBB, cbr)
-        cge.setTerminated(true)
-
-        // empty → {null, 0}
-        cge.position(emptyBB)
-        pointer pty = cge.ptrType()
-        pointer nullP
-        llvm.constPointerNull(pty, nullP)
-        pointer f0e
-        llvm.buildStructGEP2(b, strTy, slot, 0, "cf0e", f0e)
-        llvm.buildStore(b, nullP, f0e)
-        pointer f1e
-        llvm.buildStructGEP2(b, strTy, slot, 1, "cf1e", f1e)
-        llvm.buildStore(b, szV, f1e)
-        cge.br(mergeBB)
-
-        // non-empty → malloc + memcpy
-        cge.position(allocBB)
-        pointer i64c
-        llvm.int64TypeInContext(cgm.getCtx(), i64c)
-        pointer szW
-        llvm.buildZExt(b, szV, i64c, "csw", szW)
-        pointer heapP = cgm.emitMalloc(szW)
-        pointer msv
-        llvm.buildMemCpy(b, heapP, srcP, szW, msv)
-        pointer f0
-        llvm.buildStructGEP2(b, strTy, slot, 0, "cf0", f0)
-        llvm.buildStore(b, heapP, f0)
-        pointer f1
-        llvm.buildStructGEP2(b, strTy, slot, 1, "cf1", f1)
-        llvm.buildStore(b, szV, f1)
-        cge.br(mergeBB)
-
-        cge.position(mergeBB)
-        pointer res
-        llvm.buildLoad2(b, strTy, slot, "cres", res)
-        return res
+        cge.getLLVM().buildExtractValue(cge.getBuilder(), val, 0, "srp", srcP)
+        cge.getCgm().emitStrRetain(srcP)
+        return val
     }
 
     // storeIntOut — store an integer value through an out-param expr's address,

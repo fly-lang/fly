@@ -1,0 +1,410 @@
+namespace fly.runtime
+
+import fly.llvm
+
+// ─────────────────────────────────────────────────────────────────────────────
+// A suite case in a process of its own (fly-lang/fly#309) — shared by the three
+// runtimes.
+//
+// A case written `case "label": { … } expect fail <code>[, "<message>"]` or
+// `… expect crash` must end the process it runs in: a run-time error, a failure
+// that leaves it, a crash. The suite's process cannot watch that from inside, so
+// the generated code calls suite_case_child, which starts the same program again
+// with FLY_SUITE_CASE set to the case's number, waits for it, and says whether it
+// ended as the `expect` says. In that second process the generated main asks
+// suite_case_selected for the number, runs the suite's setup and that case
+// alone, and suite_case_exit ends it at the case's end, the way main ends: with
+// the failure that left the case, printed on stderr, or with 0.
+// ─────────────────────────────────────────────────────────────────────────────
+
+// scCStr — `s` as a fresh NUL-terminated C string the caller frees.
+private void scCStr(const string s, pointer out) {
+    pointer p = 0
+    llvm.strGetPtr(s, p)
+    int n = 0
+    llvm.strSize(s, n)
+    fly.runtime.malloc((ulong)(n + 1), out)
+    if out == 0 {
+        fly.runtime.mem_oom()
+    }
+    int i = 0
+    while i < n {
+        byte b = 0
+        llvm.ptrByteAt(p, i, b)
+        llvm.ptrPokeByte(out, i, b)
+        i = i + 1
+    }
+    llvm.ptrPokeByte(out, n, 0)
+}
+
+// scLen — the length of the NUL-terminated `s` (0 for a null one).
+private void scLen(const pointer s, int out) {
+    out = 0
+    if s == 0 {
+        return
+    }
+    bool go = true
+    while go {
+        byte b = 0
+        llvm.ptrByteAt(s, out, b)
+        if b == 0 {
+            go = false
+        } else {
+            out = out + 1
+        }
+    }
+}
+
+// scDec — `v` in decimal into `buf` (at least 12 bytes), NUL-terminated.
+private void scDec(const int v, const pointer buf) {
+    int t = v
+    bool neg = t < 0
+    if neg {
+        t = 0 - t
+    }
+    int n = 0
+    int k = t
+    while k > 0 || n == 0 {
+        n = n + 1
+        k = k / 10
+    }
+    if neg {
+        n = n + 1
+        llvm.ptrPokeByte(buf, 0, 45)
+    }
+    llvm.ptrPokeByte(buf, n, 0)
+    int i = n - 1
+    k = t
+    while k > 0 || i == n - 1 {
+        llvm.ptrPokeByte(buf, i, (byte)(48 + k % 10))
+        i = i - 1
+        k = k / 10
+    }
+}
+
+// scOut — the NUL-terminated `s` on stdout, where the suite reports its cases.
+private void scOut(const pointer s) {
+    int n = 0
+    scLen(s, n)
+    if n == 0 {
+        return
+    }
+    long w = 0
+    fly.runtime.io_write(1, s, (ulong)n, w)
+}
+
+private void scLit(const string s) {
+    pointer p = 0
+    llvm.strGetPtr(s, p)
+    int n = 0
+    llvm.strSize(s, n)
+    long w = 0
+    fly.runtime.io_write(1, p, (ulong)n, w)
+}
+
+private void scNum(const int v) {
+    pointer buf = 0
+    fly.runtime.malloc(16, buf)
+    if buf == 0 {
+        fly.runtime.mem_oom()
+    }
+    scDec(v, buf)
+    scOut(buf)
+    fly.runtime.free(buf)
+}
+
+// scFail — " FAIL(<code>): ", the start of a mismatch's line: the code the
+// case's process ended with, where a case reports the code of its failure.
+private void scFail(const int code) {
+    scLit(" FAIL(")
+    scNum(code)
+    scLit("): ")
+}
+
+// scJoin — `a` + `b` (NUL-terminated) as a fresh C string the caller frees.
+private void scJoin(const pointer a, const pointer b, pointer out) {
+    int na = 0
+    scLen(a, na)
+    int nb = 0
+    scLen(b, nb)
+    fly.runtime.malloc((ulong)(na + nb + 1), out)
+    if out == 0 {
+        fly.runtime.mem_oom()
+    }
+    int i = 0
+    while i < na {
+        byte c = 0
+        llvm.ptrByteAt(a, i, c)
+        llvm.ptrPokeByte(out, i, c)
+        i = i + 1
+    }
+    int j = 0
+    while j < nb {
+        byte c = 0
+        llvm.ptrByteAt(b, j, c)
+        llvm.ptrPokeByte(out, na + j, c)
+        j = j + 1
+    }
+    llvm.ptrPokeByte(out, na + nb, 0)
+}
+
+// scReadFile — the first 64 KiB of the file at `path`, NUL-terminated, in a
+// fresh buffer the caller frees ("" when it cannot be read).
+private void scReadFile(const pointer path, pointer out) {
+    int cap = 65536
+    fly.runtime.malloc((ulong)(cap + 1), out)
+    if out == 0 {
+        fly.runtime.mem_oom()
+    }
+    llvm.ptrPokeByte(out, 0, 0)
+    int fd = 0
+    fly.runtime.fs_open(path, 0, 0, fd)
+    if fd < 0 {
+        return
+    }
+    int n = 0
+    bool go = true
+    while go && n < cap {
+        long r = 0
+        fly.runtime.fs_read(fd, out + n, (ulong)(cap - n), r)
+        if r <= 0 {
+            go = false
+        } else {
+            int ri = 0
+            llvm.longToInt(r, ri)
+            n = n + ri
+        }
+    }
+    fly.runtime.fs_close(fd)
+    llvm.ptrPokeByte(out, n, 0)
+}
+
+// scContains — whether the NUL-terminated `text` holds `part` (an empty `part`
+// is in every text).
+private void scContains(const pointer text, const pointer part, bool out) {
+    int nt = 0
+    scLen(text, nt)
+    int np = 0
+    scLen(part, np)
+    out = np == 0
+    int i = 0
+    while out == false && i + np <= nt {
+        int k = 0
+        bool same = true
+        while same && k < np {
+            byte a = 0
+            llvm.ptrByteAt(text, i + k, a)
+            byte b = 0
+            llvm.ptrByteAt(part, k, b)
+            same = a == b
+            k = k + 1
+        }
+        out = same
+        i = i + 1
+    }
+}
+
+// scShowErr — the first lines of the case's stderr under its result line, so a
+// mismatch shows what the process said.
+private void scShowErr(const pointer text) {
+    int n = 0
+    scLen(text, n)
+    int i = 0
+    int lines = 0
+    bool lineStart = true
+    while i < n && lines < 8 {
+        byte b = 0
+        llvm.ptrByteAt(text, i, b)
+        if lineStart {
+            scLit("      ")
+            lineStart = false
+        }
+        if b == 10 {
+            scLit("\n")
+            lines = lines + 1
+            lineStart = true
+        } elsif b != 13 {
+            long w = 0
+            fly.runtime.io_write(1, text + i, 1, w)
+        }
+        i = i + 1
+    }
+    if lineStart == false {
+        scLit("\n")
+    }
+}
+
+// suite_case_selected — in the process suite_case_child starts, the number of the
+// case to run, taken out of the environment so that a program the case starts
+// does not see it; 0 in any other process.
+public void suite_case_selected(int out) {
+    out = 0
+    pointer key = 0
+    scCStr("FLY_SUITE_CASE", key)
+    pointer buf = 0
+    fly.runtime.malloc(32, buf)
+    if buf == 0 {
+        fly.runtime.mem_oom()
+    }
+    int n = 0
+    fly.runtime.env_get(key, buf, 32, n)
+    if n > 0 {
+        int i = 0
+        int v = 0
+        bool digits = true
+        while i < n && digits {
+            byte b = 0
+            llvm.ptrByteAt(buf, i, b)
+            if b >= 48 && b <= 57 && v < 100000000 {
+                v = v * 10 + (b - 48)
+            } else {
+                digits = false
+            }
+            i = i + 1
+        }
+        if digits {
+            out = v
+        }
+        int dr = 0
+        fly.runtime.env_delete(key, dr)
+    }
+    fly.runtime.free(buf)
+    fly.runtime.free(key)
+}
+
+// suite_case_child — case number `id`, with its `expect` (`kind` 1: fail with
+// `code` and, when not empty, stderr holding `msg`; 2: a crash), run in a new
+// process of this program. Completes the case's line ("    <label> ..." is
+// printed already) with " ok" or " FAIL(<exit code>): <why>" and the first
+// lines of the process's stderr. 0 when it ended as expected, 1 otherwise.
+public void suite_case_child(const int id, const int kind, const int code, const pointer msg, int out) {
+    out = 1
+    pointer exe = 0
+    fly.runtime.malloc(32768, exe)
+    if exe == 0 {
+        fly.runtime.mem_oom()
+    }
+    int en = 0
+    fly.runtime.env_exe_path(exe, 32768, en)
+    if en <= 0 {
+        scLit(" FAIL(1): the path of this program is not known: the case cannot run in a process of its own\n")
+        fly.runtime.free(exe)
+        return
+    }
+    pointer num = 0
+    fly.runtime.malloc(16, num)
+    if num == 0 {
+        fly.runtime.mem_oom()
+    }
+    scDec(id, num)
+    pointer tag = 0
+    pointer dotCase = 0
+    scCStr(".case", dotCase)
+    scJoin(dotCase, num, tag)
+    pointer stem = 0
+    scJoin(exe, tag, stem)
+    pointer sfxOut = 0
+    scCStr(".out", sfxOut)
+    pointer sfxErr = 0
+    scCStr(".err", sfxErr)
+    pointer outPath = 0
+    scJoin(stem, sfxOut, outPath)
+    pointer errPath = 0
+    scJoin(stem, sfxErr, errPath)
+
+    // argv = { exe, null }; the case's number goes through the environment
+    pointer argv = 0
+    fly.runtime.malloc(16, argv)
+    if argv == 0 {
+        fly.runtime.mem_oom()
+    }
+    llvm.ptrPokeLong(argv, 0, (long)exe)
+    llvm.ptrPokeLong(argv, 8, 0)
+    pointer key = 0
+    scCStr("FLY_SUITE_CASE", key)
+    int sr = 0
+    fly.runtime.env_set(key, num, sr)
+    pointer crashedAt = 0
+    fly.runtime.malloc(4, crashedAt)
+    if crashedAt == 0 {
+        fly.runtime.mem_oom()
+    }
+    int got = 0
+    fly.runtime.proc_exec_capture(exe, argv, outPath, errPath, crashedAt, got)
+    int crashed = 0
+    llvm.ptrReadInt(crashedAt, 0, crashed)
+    fly.runtime.free(crashedAt)
+    int dr = 0
+    fly.runtime.env_delete(key, dr)
+    pointer errText = 0
+    scReadFile(errPath, errText)
+    int u1 = 0
+    fly.runtime.fs_unlink(outPath, u1)
+    int u2 = 0
+    fly.runtime.fs_unlink(errPath, u2)
+
+    if kind == 2 {
+        if crashed != 0 {
+            scLit(" ok\n")
+            out = 0
+        } else {
+            scFail(got)
+            scLit("expected a crash, the case ended with ")
+            scNum(got)
+            scLit("\n")
+            scShowErr(errText)
+        }
+    } else {
+        int want = 0
+        fly.runtime.proc_exit_status(code, want)
+        bool has = false
+        scContains(errText, msg, has)
+        if crashed != 0 {
+            scFail(got)
+            scLit("expected fail ")
+            scNum(code)
+            scLit(", the case crashed\n")
+            scShowErr(errText)
+        } elsif got != want {
+            scFail(got)
+            scLit("expected fail ")
+            scNum(code)
+            scLit(", the case ended with ")
+            scNum(got)
+            scLit("\n")
+            scShowErr(errText)
+        } elsif has == false {
+            scFail(got)
+            scLit("stderr does not hold \"")
+            scOut(msg)
+            scLit("\"\n")
+            scShowErr(errText)
+        } else {
+            scLit(" ok\n")
+            out = 0
+        }
+    }
+
+    fly.runtime.free(errText)
+    fly.runtime.free(key)
+    fly.runtime.free(argv)
+    fly.runtime.free(errPath)
+    fly.runtime.free(outPath)
+    fly.runtime.free(sfxErr)
+    fly.runtime.free(sfxOut)
+    fly.runtime.free(stem)
+    fly.runtime.free(dotCase)
+    fly.runtime.free(tag)
+    fly.runtime.free(num)
+    fly.runtime.free(exe)
+}
+
+// suite_case_exit — the end of a case in its own process: the failure that left
+// it (`code` not 0) is printed as main prints one, and the process ends with its
+// code; a case that ended normally ends it with 0.
+public void suite_case_exit(const int code, const pointer msg) {
+    if code != 0 {
+        fly.runtime.err_print(code, msg)
+    }
+    fly.runtime.proc_exit(code)
+}

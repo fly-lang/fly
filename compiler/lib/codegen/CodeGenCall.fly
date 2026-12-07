@@ -190,7 +190,7 @@ public class CodeGenCall {
         pointer callV
         cg.buildCallN(b, fnTy, fnVal, argAddrs, "", callV)
         CodeGenExprOps.freeArgTemps(cge, argTemps)
-        CodeGenError.propagate(cge)
+        CodeGenError.propagateCall(cge, fn)
         CodeGenExprOps.moveToReceivers(cge, recvCells, recvExprs)
         delete recvCells
         delete recvExprs

@@ -1,1 +1,0 @@
-The v0.15.2 seed does not check the operands of `fail`. From 0.16 (fly-lang/fly#338) they are an integer code that fits an `int`, a string message and an object, at most one of each.

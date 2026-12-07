@@ -31,6 +31,12 @@ public class ASTFunction : ASTNode {
     // name of every local it declares.
     List<ASTReturnStmt> returnStmts
     List<string> localNames
+    // `nofail` written after the parameters (fly-lang/fly#317): a failure never
+    // leaves the function — it stops the program instead — so its callers do not
+    // check for one. inferredNofail: the compiler found no way for it to fail,
+    // and its header says `nofail` (set after codegen, read by HeaderGen).
+    bool nofailFlag
+    bool inferredNofail
 
     public ASTFunction(const SourceLocation loc, const List<ASTModifier> modifiers, const string name,
             const List<ASTParam> params, const ASTFunctionKind functionKind) {
@@ -43,10 +49,25 @@ public class ASTFunction : ASTNode {
         this.typeParams = new List<ASTType>()
         this.returnStmts = new List<ASTReturnStmt>()
         this.localNames = new List<string>()
+        this.nofailFlag = false
+        this.inferredNofail = false
     }
 
-    // free — the lists the parser handed over are this node's (fly-lang/fly#238)
-    public void free() {
+    public bool isNofail() {
+        return this.nofailFlag
+    }
+    public void setNofail(const bool v) {
+        this.nofailFlag = v
+    }
+    public bool isInferredNofail() {
+        return this.inferredNofail
+    }
+    public void setInferredNofail(const bool v) {
+        this.inferredNofail = v
+    }
+
+    // delete() — the lists the parser handed over are this node's (fly-lang/fly#238)
+    delete() {
         if this.modifiers != null {
             delete this.modifiers
         }

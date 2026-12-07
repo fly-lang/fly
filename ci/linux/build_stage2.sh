@@ -4,15 +4,16 @@
 #
 #   fly build --profile dist[-debug] --out-dir .fly/bootstrap/stage2 --keep-objects
 #
-# on the root Manifest.fly: runtime, TLS archives, std, compiler, plus the LLVM
-# pieces stage 0 fetched, laid out as the release (bin/ and lib/), and the
-# compiler's front end as a library (lib/compiler, which a release leaves out).
-# Then the same command in each tool's directory - tools/lsp and
-# tools/registry, packages of their own with their Manifest.fly
-# (fly-lang/fly#296) - with the same output directory: fly-lsp and fly-registry
-# link the libraries just built and land in the same bin/.
-# `dist-debug` when FLY_DEBUG_SYMBOLS=1. The executables' objects
-# (--keep-objects) are moved to .fly/bootstrap/stage2/obj, outside what the release
+# on the root Manifest.fly: runtime, TLS archives, std, plus the LLVM pieces
+# stage 0 fetched, laid out as the release (bin/ and lib/), then the packages
+# of the workspace (Workspace.fly, fly-lang/fly#297) from their directories,
+# into the same output directory: compiler (the compiler as the dynamic
+# library fly_compiler.so/.dylib, linked with LLVM and built into
+# lib/compiler, which a release leaves out, then copied into lib/ with its
+# shared runtime, fly-lang/fly#354), driver (fly, linking it), tools/lsp and
+# tools/registry (fly-lang/fly#296). One command builds it all.
+# `dist-debug` when FLY_DEBUG_SYMBOLS=1. The objects of the executables and of
+# the compiler library (--keep-objects) are moved to .fly/bootstrap/stage2/obj, outside what the release
 # packages: stage3.sh compares obj/fly.o with its own.
 #
 # Shared by stage2.sh and repro_check.sh (which builds stage 2 twice). Linux
@@ -23,6 +24,7 @@ set -euo pipefail
 cd "$(dirname "$0")/../.."
 
 FLY1=.fly/bootstrap/stage1/bin/fly
+DYLIB_EXT=so; [ "$(uname -s)" = "Darwin" ] && DYLIB_EXT=dylib
 [ -x "$FLY1" ] || { echo "error: stage1 fly missing — run ci/linux/stage1.sh first." >&2; exit 1; }
 PROFILE=dist; [ "${FLY_DEBUG_SYMBOLS:-0}" = "1" ] && PROFILE=dist-debug
 
@@ -31,20 +33,19 @@ echo "stage2: fly build --profile $PROFILE --out-dir .fly/bootstrap/stage2 (the 
 start=$SECONDS
 "$FLY1" build --profile "$PROFILE" --out-dir .fly/bootstrap/stage2 --keep-objects \
     || { echo "error: stage2 fly build failed" >&2; exit 1; }
-# The tools, each from its own directory and manifest, into the same .fly/bootstrap/stage2.
-ROOT="$(pwd)"
-for tool in tools/lsp tools/registry; do
-    echo "stage2: fly build --profile $PROFILE --out-dir .fly/bootstrap/stage2 in $tool (the stage-1 fly) ..."
-    ( cd "$tool" && "$ROOT/$FLY1" build --profile "$PROFILE" --out-dir "$ROOT/.fly/bootstrap/stage2" --keep-objects ) \
-        || { echo "error: stage2 fly build failed in $tool" >&2; exit 1; }
-done
 echo "stage2: built in $((SECONDS - start))s"
 
 # The stage is only meaningful if it produced ITS OWN compiler.
 for need in .fly/bootstrap/stage2/bin/fly .fly/bootstrap/stage2/bin/fly-lsp .fly/bootstrap/stage2/bin/fly-registry \
-            .fly/bootstrap/stage2/bin/fly.o .fly/bootstrap/stage2/lib/fly_std_lib.a \
-            .fly/bootstrap/stage2/lib/compiler/fly_compiler_lib.a; do
+            .fly/bootstrap/stage2/bin/fly.o .fly/bootstrap/stage2/lib/compiler/fly_compiler.o \
+            .fly/bootstrap/stage2/lib/fly_std_lib.a \
+            ".fly/bootstrap/stage2/lib/compiler/fly_compiler.$DYLIB_EXT" \
+            ".fly/bootstrap/stage2/lib/fly_compiler.$DYLIB_EXT" ".fly/bootstrap/stage2/lib/libfly_runtime.$DYLIB_EXT"; do
     [ -f "$need" ] || { echo "error: stage2 build reported success but $need is missing." >&2; exit 1; }
 done
+# One shared runtime, next to the compiler library in lib/: fly finds both there
+# through `$ORIGIN/../lib` and bin/ holds none (fly-lang/fly#354).
+[ ! -e ".fly/bootstrap/stage2/bin/libfly_runtime.$DYLIB_EXT" ] \
+    || { echo "error: bin/libfly_runtime.$DYLIB_EXT was written: the shared runtime belongs in lib/ alone." >&2; exit 1; }
 mkdir -p .fly/bootstrap/stage2/obj
-mv -f .fly/bootstrap/stage2/bin/*.o .fly/bootstrap/stage2/obj/
+mv -f .fly/bootstrap/stage2/bin/*.o .fly/bootstrap/stage2/lib/compiler/*.o .fly/bootstrap/stage2/obj/

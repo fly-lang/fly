@@ -18,8 +18,8 @@ import fly.data.List
 //
 // The rule is the one locals already follow, extended to fields, elements and
 // struct members:
-//   - every store gives the container a value of its own (a string is cloned, an
-//     array retained, a struct copied member by member);
+//   - every store gives the container a value of its own (a string or an array
+//     retained — fly-lang/fly#319 —, a struct copied member by member);
 //   - an assignment releases what the slot held, after the new value is ready;
 //   - the container releases what it holds when it goes: an object at `delete`,
 //     an array when its last reference goes, a struct local at the end of its
@@ -118,7 +118,7 @@ public class CodeGenOwn {
             llvm.buildLoad2(b, cgm.getStringTy(), addr, "own.s", sv)
             pointer sp
             llvm.buildExtractValue(b, sv, 0, "own.sp", sp)
-            cgm.freeHandle(sp)
+            cgm.emitStrRelease(sp)
             return
         }
         SemaArrayType at = t.asArray()
@@ -281,7 +281,7 @@ public class CodeGenOwn {
         if t.isString() {
             pointer sv
             llvm.buildLoad2(b, cgm.getStringTy(), addr, "own.ds", sv)
-            pointer cv = CodeGenIntrinsics.cloneIfString(cge, sv, t)
+            pointer cv = CodeGenIntrinsics.retainIfString(cge, sv, t)
             llvm.buildStore(b, cv, addr)
             return
         }
@@ -311,7 +311,7 @@ public class CodeGenOwn {
             if e.isOwnedStrTemp() {
                 return v
             }
-            return CodeGenIntrinsics.cloneIfString(cge, v, t)
+            return CodeGenIntrinsics.retainIfString(cge, v, t)
         }
         if t.isArray() {
             CodeGenArray.retainValueIfLValue(cge, v, e)

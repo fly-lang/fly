@@ -1,0 +1,31 @@
+// A method named free() is an ordinary method (fly-lang/fly#325): `delete` and
+// the end-of-main release run only destructors, so a class with a free() and no
+// destructor releases its own object and nothing else. Its child stays and is
+// reported at the end of main; free() never prints.
+import fly.os.io
+
+public class Child {
+
+    public Child() {
+    }
+}
+
+public class Box {
+
+    Child child
+
+    public Box() {
+        this.child = new Child()
+    }
+
+    public void free() {
+        io.printLn("free ran")
+        delete this.child
+    }
+}
+
+void main() {
+    Box b = new Box()
+    delete b
+    io.printLn("deleted")
+}

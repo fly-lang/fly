@@ -14,18 +14,20 @@
 # bug that the suites - which only ever run one compiler - cannot see.
 #
 # From 0.16 stage 3 is the same `fly build` as stage 2 (build_stage2.ps1), for
-# the compiler's two targets, run by the stage-2 fly into .fly\bootstrap\stage3:
+# the compiler's two packages (fly-lang/fly#354), run by the stage-2 fly into
+# .fly\bootstrap\stage3:
 #
-#   .fly\bootstrap\stage2\bin\fly.exe build --profile dist[-debug] --out-dir .fly\bootstrap\stage3 --target compiler
-#   .fly\bootstrap\stage2\bin\fly.exe build --profile dist[-debug] --out-dir .fly\bootstrap\stage3 --target fly --keep-objects
+#   (in compiler\) ..\.fly\bootstrap\stage2\fly.exe build --profile dist[-debug] --out-dir <stage3> --target compiler --keep-objects
+#   (in driver\)   ..\.fly\bootstrap\stage2\fly.exe build --profile dist[-debug] --out-dir <stage3> --target fly-windows --keep-objects
 #
 # .fly\bootstrap\stage3\lib starts as a copy of .fly\bootstrap\stage2\lib, so the compiler links
 # and reads headers exactly as at stage 2. What is compared is the output of the
-# compile before any link - the compiler's own product: the compiler library,
-# lib\compiler\fly_compiler_lib.lib, and the driver's OBJECT, bin\fly.o (stage 2
-# keeps its own in .fly\bootstrap\stage2\obj); the fly program is the driver linked
-# with that library (fly-lang/fly#306). The linked exe adds what the linker
-# records (on Mach-O the path of that object). The profile's
+# compile before any link - the compiler's own product: the OBJECTS of the
+# compiler library, lib\compiler\fly_compiler.o (fly-lang/fly#354), and of the
+# driver, fly.o (stage 2 keeps its own in .fly\bootstrap\stage2\obj); the
+# fly program is the driver linked with that library (fly-lang/fly#306). A
+# linked file adds what the linker records (on Mach-O the path of the object).
+# The profile's
 # prefix map writes the package root, the compiling fly's lib\ and the output
 # directory the same way at both stages, so the two can be compared at all.
 #
@@ -43,9 +45,9 @@ $ErrorActionPreference = 'Stop'
 $PSNativeCommandUseErrorActionPreference = $false
 Set-Location (Resolve-Path (Join-Path $PSScriptRoot '..\..'))
 
-$FLY2 = '.fly/bootstrap/stage2/bin/fly.exe'
+$FLY2 = '.fly/bootstrap/stage2/fly.exe'
 $OBJ2 = '.fly/bootstrap/stage2/obj/fly.o'
-$CLIB2 = '.fly/bootstrap/stage2/lib/compiler/fly_compiler_lib.lib'
+$CLIB2 = '.fly/bootstrap/stage2/obj/fly_compiler.o'
 foreach ($need in $FLY2, $OBJ2, $CLIB2) {
     if (-not (Test-Path $need -PathType Leaf)) {
         Write-Host "error: '$need' missing - run ci\windows\stage2.ps1 first."; exit 1
@@ -61,17 +63,25 @@ function Build-Compiler([string]$dir) {
     New-Item -ItemType Directory -Force $dir | Out-Null
     Copy-Item '.fly/bootstrap/stage2/lib' "$dir/lib" -Recurse -Force
     Remove-Item "$dir/lib/compiler" -Recurse -Force
-    & $FLY2 build --profile $FLY_PROFILE --out-dir $dir --target compiler > "$dir/build.log" 2>&1
-    if ($LASTEXITCODE -eq 0) {
-        & $FLY2 build --profile $FLY_PROFILE --out-dir $dir --target fly --keep-objects >> "$dir/build.log" 2>&1
+    $fly = (Resolve-Path $FLY2).Path
+    $out = (Resolve-Path $dir).Path
+    Push-Location 'compiler'
+    & $fly build --profile $FLY_PROFILE --out-dir $out --target compiler --keep-objects > "$out/build.log" 2>&1
+    $rc = $LASTEXITCODE
+    Pop-Location
+    if ($rc -eq 0) {
+        Push-Location 'driver'
+        & $fly build --profile $FLY_PROFILE --out-dir $out --target fly-windows --keep-objects >> "$out/build.log" 2>&1
+        $rc = $LASTEXITCODE
+        Pop-Location
     }
-    if (($LASTEXITCODE -ne 0) -or -not (Test-Path "$dir/bin/fly.o") -or
-            -not (Test-Path "$dir/lib/compiler/fly_compiler_lib.lib")) {
+    if (($rc -ne 0) -or -not (Test-Path "$dir/fly.o") -or
+            -not (Test-Path "$dir/lib/compiler/fly_compiler.o")) {
         Write-Host "error: stage3 compiler not built; see $dir\build.log:"
         Get-Content "$dir/build.log" | Select-String 'error' | Select-Object -First 5 | ForEach-Object { Write-Host "      $_" }
         exit 1
     }
-    return @("$dir/lib/compiler/fly_compiler_lib.lib", "$dir/bin/fly.o")
+    return @("$dir/lib/compiler/fly_compiler.o", "$dir/fly.o")
 }
 
 function Sha([string]$p) { (Get-FileHash -Algorithm SHA256 -LiteralPath $p).Hash.ToLowerInvariant() }
@@ -81,7 +91,7 @@ $sw = [Diagnostics.Stopwatch]::StartNew()
 $out3 = Build-Compiler '.fly/bootstrap/stage3'
 Write-Host ("stage3: built in {0:n0}s" -f $sw.Elapsed.TotalSeconds)
 # The pairs compared, stage 2's product and stage 3's: the library, then the driver.
-$pairs = @(, @($CLIB2, $out3[0], 'fly_compiler_lib') ) + @(, @($OBJ2, $out3[1], 'fly.o'))
+$pairs = @(, @($CLIB2, $out3[0], 'fly_compiler.o') ) + @(, @($OBJ2, $out3[1], 'fly.o'))
 $differ = @()
 foreach ($p in $pairs) {
     $h2 = Sha $p[0]
@@ -91,7 +101,7 @@ foreach ($p in $pairs) {
     if ($h2 -ne $h3) { $differ += , $p }
 }
 if ($differ.Count -eq 0) {
-    Write-Host "stage3: OK - fixpoint holds (stage2 == stage3, byte-identical library and object)."
+    Write-Host "stage3: OK - fixpoint holds (stage2 == stage3, byte-identical objects of the library and of fly)."
     exit 0
 }
 

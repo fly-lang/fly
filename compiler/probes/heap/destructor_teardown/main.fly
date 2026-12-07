@@ -1,7 +1,8 @@
-// An object left undeleted at the end of main runs no destructor
-// (fly-lang/fly#322): the end-of-main release reports it and frees its memory
-// only, so the destructor prints nothing and the child it would have deleted is
-// reported too. A deleted object runs its destructor as usual.
+// An object left undeleted at the end of main runs its destructor there too
+// (fly-lang/fly#325): the end-of-main release reports it and its child, then
+// releases them, the parent first, so its destructor prints and deletes the
+// child, which the release then skips. A deleted object runs its destructor as
+// usual.
 import fly.os.io
 
 public class Child {

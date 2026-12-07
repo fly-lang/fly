@@ -1,0 +1,43 @@
+// fly-lang/fly#366: a static field of a generic class is one variable for the
+// generic, shared by all its instances, however it is named: `Tally.made`
+// inside or outside the class, or bare inside it. An initializer that is not a
+// constant runs once, on the first use, whichever instance uses it first.
+class Tally<T> {
+    static int made = 0
+    static const int STEP = 1
+    static int base = start()
+
+    T value
+
+    Tally(const T v) {
+        this.value = v
+        Tally.made = Tally.made + STEP
+        base = base + 1
+    }
+
+    int seen() {
+        return made
+    }
+}
+
+int start() {
+    return 100
+}
+
+void main() {
+    Tally<int> a = new Tally<int>(1)
+    Tally<string> b = new Tally<string>("x")
+    Tally<int> c = new Tally<int>(2)
+    if Tally.made != 3 {
+        fail 1, "the instances count in one field"
+    }
+    if a.seen() != 3 || b.seen() != 3 {
+        fail 2, "every instance reads the same field"
+    }
+    if Tally.base != 103 {
+        fail 3, "the initializer ran once, before the first use"
+    }
+    delete a
+    delete b
+    delete c
+}

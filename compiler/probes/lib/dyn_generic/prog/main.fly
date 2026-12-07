@@ -1,0 +1,29 @@
+namespace probe.genprog
+
+// The program side: it instantiates the library's generic itself, takes
+// instances the library built, and hands its own to the library.
+import fly.data.List
+import fly.str
+import probe.gen
+
+void main() {
+    probe.gen.Pair<int> a = probe.gen.makePair(1, 2)
+    probe.gen.Pair<int> b = new probe.gen.Pair<int>(3, 4)
+    if a.sum() != 3 || b.sum() != 7 {
+        fail 1, "Pair<int> built on both sides, summed by the program"
+    }
+    if probe.gen.sumHere(a) != 3 || probe.gen.sumHere(b) != 7 {
+        fail 2, "Pair<int> built on both sides, summed by the library"
+    }
+    delete a
+    delete b
+    List<string> l = probe.gen.names()
+    if l.size() != 2 || probe.gen.count(l) != 2 {
+        fail 3, "a List<string> built by the library"
+    }
+    l.add("c")
+    if probe.gen.count(l) != 3 || str.equals(l.get(2), "c") == false {
+        fail 4, "a List<string> grown by the program, read by the library"
+    }
+    delete l
+}

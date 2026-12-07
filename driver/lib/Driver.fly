@@ -220,6 +220,8 @@ public class Driver {
         string debugPrefixMap = ";"     // --debug-prefix-map=OLD=NEW pairs, ";OLD=NEW;"
         bool traceCalls = false         // --trace-calls: fly.log enter/exit instrumentation
         bool enableTls = false          // --tls: link the real TLS backend + -lssl
+        bool cfGuard = true             // --no-guard-cf turns Control Flow Guard off
+        bool cet = true                 // --no-cet turns Intel CET off (x86-64 Linux)
         bool createLibrary = false      // --lib
         bool createHeader = false       // --header / --lib
         bool showStats = false          // --print-stats
@@ -399,6 +401,12 @@ public class Driver {
                 // every program on a machine carrying only the runtime package.
                 // fly.net.tls.tlsAvailable() reports which one was linked.
                 enableTls = true
+            } elsif str.equals(a, "--no-guard-cf") {
+                // Control Flow Guard (fly-lang/fly#357) is on by default on Windows.
+                cfGuard = false
+            } elsif str.equals(a, "--no-cet") {
+                // Intel CET (fly-lang/fly#358) is on by default on x86-64 Linux.
+                cet = false
             } elsif str.equals(a, "--header") {
                 createHeader = true
             } elsif str.equals(a, "--lib") || str.equals(a, "--lib-static") {
@@ -674,26 +682,26 @@ public class Driver {
         srcInputs = discovered
         input = segAt(discovered, 0)
 
-        // Auto-discover the stdlib/runtime dir relative to the running compiler
-        // binary (<install>/bin/fly → <install>/lib), for both the std sources
-        // (stdLibDir) and the archives (runtimeLibDir). Resolves the
+        // Auto-discover the lib/ of the installation the running fly belongs to,
+        // for both the std headers (stdLibDir) and the archives (runtimeLibDir):
+        // <exe>/lib (Windows: fly.exe sits in the top directory, fly-lang/fly#365),
+        // then <exe>/../lib (Linux and macOS: fly sits in bin/). Resolves the
         // real executable path (not argv[0]) via fly.os.env.exePath(), so a
         // bare-name PATH invocation still works. An explicit --runtime-lib-dir
-        // takes precedence for the archives.
+        // takes precedence for the archives (the builds of Fly link the runtime
+        // they just built), and is where the std headers are read from when
+        // the installation has no lib/.
         if str.isEmpty(runtimeLibDir) || str.isEmpty(stdLibDir) {
-            string exe = env.exePath()
-            if str.isEmpty(exe) == false {
-                string binDir = path.dirname(exe)
-                string instDir = path.dirname(binDir)
-                string cand = path.join(instDir, "lib")
-                if path.isDir(cand) {
-                    if str.isEmpty(runtimeLibDir) {
-                        runtimeLibDir = cand
-                    }
-                    if str.isEmpty(stdLibDir) {
-                        stdLibDir = cand
-                    }
+            string cand = installLibDir(env.exePath())
+            if str.isEmpty(cand) == false {
+                if str.isEmpty(runtimeLibDir) {
+                    runtimeLibDir = cand
                 }
+                if str.isEmpty(stdLibDir) {
+                    stdLibDir = cand
+                }
+            } elsif str.isEmpty(stdLibDir) {
+                stdLibDir = runtimeLibDir
             }
         }
 
@@ -776,6 +784,8 @@ public class Driver {
         cgo.setDebugPrefixMap(debugPrefixMap)
         cgo.setTraceCalls(traceCalls)
         cgo.setEnableTls(enableTls)
+        cgo.setCfGuard(cfGuard)
+        cgo.setCet(cet)
         cgo.setOptLevel(optLevel)
         cgo.setJobs(jobs)
         if str.isEmpty(codeModel) == false {
@@ -1172,6 +1182,7 @@ public class Driver {
             }
             i = i + 1
         }
+        fs.dirEntriesFree(de)
     }
 
     // isFlyInternalArchive — an archive ToolChain adds ITSELF and that must not be
@@ -1233,6 +1244,7 @@ public class Driver {
             }
             i = i + 1
         }
+        fs.dirEntriesFree(de)
         return acc
     }
 
@@ -1275,15 +1287,29 @@ public class Driver {
         return str.startsWith(entry, "LLVM-C.")
     }
 
+    // isToolchainLibDir — does `dir` hold the standard library's archive, which
+    // only the toolchain's lib dir does.
+    public bool isToolchainLibDir(const string dir) {
+        return fs.exists(path.join(dir, "fly_std_lib.a")) || fs.exists(path.join(dir, "fly_std_lib.lib"))
+    }
+
     // scanLibDirDynLibs — every dynamic library (`ext`: .dll, .so or .dylib) at
     // the top level of the -L dir, as link inputs (";"-list). Left out: the
     // toolchain's own, the file being written (`self`, a path key — a library
     // built into the directory it reads does not link its previous build), and
     // a library the directory also holds as an archive of the same name: the
     // archive is linked (it is in `archives`) and the program stays in one piece.
+    // Left out as a whole: the toolchain's own lib dir, the one holding the
+    // standard library's archive. Its dynamic libraries are the toolchain's (LLVM,
+    // lldb, the shared runtime and, on Linux and macOS, the compiler library,
+    // fly-lang/fly#354); a program that links the compiler reads its -L
+    // directory, lib/compiler.
     public string scanLibDirDynLibs(const string dir, const string ext, const string archives, const string self) {
         string acc = ";"
         if str.isEmpty(dir) || path.isDir(dir) == false {
+            return acc
+        }
+        if this.isToolchainLibDir(dir) {
             return acc
         }
         fly.os.fs.DirEntries de = fs.dirRead(dir)
@@ -1315,6 +1341,7 @@ public class Driver {
             }
             i = i + 1
         }
+        fs.dirEntriesFree(de)
         return acc
     }
 
@@ -1744,6 +1771,8 @@ public class Driver {
         io.printErrLn("  --debug-symbols emit DWARF: source lines, parameters and local variables")
         io.printErrLn("  --debug-prefix-map=OLD=NEW  write NEW for the directory prefix OLD (DWARF, trap positions)")
         io.printErrLn("  --trace-calls   log every function entry/exit via fly.log (visible at FLY_LOG_LEVEL=trace)")
+        io.printErrLn("  --no-guard-cf   build without Control Flow Guard (Windows; on by default)")
+        io.printErrLn("  --no-cet        build without Intel CET: IBT and shadow stack (x86-64 Linux; on by default)")
         io.printErrLn("  --print-stats   print compilation statistics to stderr")
         io.printErrLn("  --ftime-report  phase timers (no effect yet: a warning says so)")
         io.printErrLn("  --stats-file <f>  write compilation statistics (JSON) to <f>")
@@ -1811,7 +1840,7 @@ public class Driver {
         // `clean` read after the arg loop comes back ";clea" (";"+"clea", last byte
         // dropped) and `why` → ";wh". Owning our own copy makes every read safe.
         pointer buf = 0
-        fly.runtime.mem_alloc((ulong)len, buf)
+        fly.runtime.str_alloc((ulong)len, buf)
         int j = 0
         while j < len {
             byte b = 0
@@ -1843,7 +1872,7 @@ public class Driver {
             return "fly run [--release | --profile <name>] [--bin <key>] [--force]"
         }
         if str.equals(cmd, "test") {
-            return "fly test [--release | --profile <name>] [--force]"
+            return "fly test [--release | --profile <name>] [--target <key>] [--force] [--out-dir <dir>]"
         }
         if str.equals(cmd, "clean") {
             return "fly clean [--release | --profile <name>]"
@@ -2004,7 +2033,7 @@ public class Driver {
         } elsif str.equals(cmd, "run") {
             pr = this.parsePackageArgs(args, n, cmd, ";--profile;--bin;", ";--release;--force;", 0)
         } elsif str.equals(cmd, "test") {
-            pr = this.parsePackageArgs(args, n, cmd, profOpts, ";--release;--force;", 0)
+            pr = this.parsePackageArgs(args, n, cmd, ";--profile;--target;--out-dir;", ";--release;--force;", 0)
         } elsif str.equals(cmd, "clean") {
             pr = this.parsePackageArgs(args, n, cmd, profOpts, ";--release;", 0)
         } elsif str.equals(cmd, "lock") {
@@ -2035,7 +2064,8 @@ public class Driver {
             return fly.driver.cmdRun(this.pkgProfile(), this.pkgValue("--bin"), this.pkgFlag("--force"))
         }
         if str.equals(cmd, "test") {
-            return fly.driver.cmdTest(this.pkgProfile(), this.pkgFlag("--force"))
+            return fly.driver.cmdTest(this.pkgProfile(), this.pkgFlag("--force"), this.pkgValue("--target"),
+                    this.pkgValue("--out-dir"))
         }
         if str.equals(cmd, "clean") {
             return fly.driver.cmdClean(this.pkgProfile())

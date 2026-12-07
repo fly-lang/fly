@@ -11,10 +11,10 @@ import fly.data.Stack
 //   pop()     non-empty (reads, frees the slot, decrements) and empty → default T
 //   peek()    non-empty (no ownership transfer) and empty → default T
 //   isEmpty() / size() across every transition
-//   free()    on a populated stack and on a never-used one (items == 0)
+//   clear()   on a never-used stack (items == 0); delete on a populated one
 //
 // Ownership: push deep-clones owned values (string); pop transfers ownership to
-// the caller; free releases whatever is still live.
+// the caller; delete releases whatever is still live.
 //
 // Assert codes: 1xx empty, 2xx LIFO, 3xx growth, 4xx string ownership, 5xx kinds.
 // ─────────────────────────────────────────────────────────────────────────────
@@ -27,7 +27,6 @@ suite StackSuite {
             Stack<long> s = new Stack<long>()
             assert.assertEqI((int)s.size(), 0, 101)
             assert.assertTrue(s.isEmpty(), 102)
-            s.free()
             delete s
         }
         case "pop / peek on empty yield default T": {
@@ -36,12 +35,11 @@ suite StackSuite {
             assert.assertEqL(s.pop(), 0, 103)
             assert.assertEqL(s.peek(), 0, 104)
             assert.assertEqI((int)s.size(), 0, 105)
-            s.free()
             delete s
         }
-        case "free on a never-used stack": {
+        case "clear on a never-used stack": {
             Stack<long> s = new Stack<long>()
-            s.free()
+            s.clear()
             assert.assertEqI((int)s.size(), 0, 106)
             delete s
         }
@@ -52,7 +50,6 @@ suite StackSuite {
             assert.assertTrue(s.isEmpty(), 108)
             assert.assertEqL(s.pop(), 0, 109)
             assert.assertEqL(s.peek(), 0, 110)
-            s.free()
             delete s
         }
     }
@@ -68,7 +65,6 @@ suite StackSuite {
             assert.assertEqL(s.peek(), 3, 202)
             assert.assertEqL(s.peek(), 3, 203)      // peek is idempotent
             assert.assertEqI((int)s.size(), 3, 204)
-            s.free()
             delete s
         }
         case "pop returns in reverse push order": {
@@ -81,7 +77,6 @@ suite StackSuite {
             assert.assertFalse(s.isEmpty(), 207)
             assert.assertEqL(s.pop(), 1, 208)
             assert.assertTrue(s.isEmpty(), 209)
-            s.free()
             delete s
         }
         case "interleaved push and pop": {
@@ -94,7 +89,6 @@ suite StackSuite {
             assert.assertEqL(s.pop(), 30, 212)
             assert.assertEqL(s.pop(), 10, 213)
             assert.assertEqI((int)s.size(), 0, 214)
-            s.free()
             delete s
         }
         case "reuse after full drain": {
@@ -104,7 +98,6 @@ suite StackSuite {
             s.push(2)
             assert.assertEqI((int)s.size(), 1, 215)
             assert.assertEqL(s.peek(), 2, 216)
-            s.free()
             delete s
         }
     }
@@ -121,7 +114,6 @@ suite StackSuite {
             }
             assert.assertEqI((int)s.size(), 40, 301)
             assert.assertEqL(s.peek(), 39, 302)
-            s.free()
             delete s
         }
         case "every grown element pops back in order": {
@@ -141,7 +133,6 @@ suite StackSuite {
             }
             assert.assertEqI(bad, 0 - 1, 303)
             assert.assertTrue(s.isEmpty(), 304)
-            s.free()
             delete s
         }
         case "grow, drain, grow again": {
@@ -162,7 +153,6 @@ suite StackSuite {
             }
             assert.assertEqI((int)s.size(), 20, 306)
             assert.assertEqI(s.peek(), 38, 307)
-            s.free()
             delete s
         }
     }
@@ -177,7 +167,6 @@ suite StackSuite {
             assert.assertEqI((int)s.size(), 2, 401)
             assert.assertStr(s.peek(), "baz", 402)
             assert.assertStr(built, "foobar", 403)
-            s.free()
             delete s
         }
         case "pop transfers ownership to the caller": {
@@ -186,7 +175,7 @@ suite StackSuite {
             s.push("second")
             string top = s.pop()
             assert.assertStr(top, "second", 404)
-            s.free()                                  // must not invalidate `top`
+            s.clear()                                  // must not invalidate `top`
             assert.assertStr(top, "second", 405)
             delete s
         }
@@ -198,7 +187,7 @@ suite StackSuite {
             assert.assertStr(a, "only", 406)
             assert.assertStr(b, "only", 407)
             assert.assertEqI((int)s.size(), 1, 408)
-            s.free()
+            s.clear()
             assert.assertStr(a, "only", 409)
             delete s
         }
@@ -206,7 +195,6 @@ suite StackSuite {
             Stack<string> s = new Stack<string>()
             assert.assertEmpty(s.pop(), 410)
             assert.assertEmpty(s.peek(), 411)
-            s.free()
             delete s
         }
         case "string stack grows and frees the remainder": {
@@ -219,7 +207,6 @@ suite StackSuite {
             assert.assertEqI((int)s.size(), 20, 412)
             assert.assertStr(s.pop(), "s19", 413)
             assert.assertStr(s.peek(), "s18", 414)
-            s.free()                                  // frees the 19 still live
             delete s
         }
     }
@@ -233,7 +220,6 @@ suite StackSuite {
             assert.assertFalse(s.pop(), 501)
             assert.assertTrue(s.pop(), 502)
             assert.assertFalse(s.pop(), 503)          // default T
-            s.free()
             delete s
         }
         case "Stack<double>": {
@@ -243,7 +229,6 @@ suite StackSuite {
             assert.assertApprox(s.pop(), 0.0 - 1.25, 504)
             assert.assertApprox(s.pop(), 2.5, 505)
             assert.assertApprox(s.pop(), 0.0, 506)    // default T
-            s.free()
             delete s
         }
         case "Stack<pointer>": {
@@ -252,7 +237,6 @@ suite StackSuite {
             assert.assertEqP(s.peek(), 4096, 507)
             assert.assertEqP(s.pop(), 4096, 508)
             assert.assertNull(s.pop(), 509)           // default T
-            s.free()
             delete s
         }
     }

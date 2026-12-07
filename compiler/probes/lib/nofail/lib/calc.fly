@@ -1,0 +1,44 @@
+namespace probe.calc
+
+// The library side of the probe (see compiler/test/probes/LibProbeSuite.fly):
+// what its header says about failures (fly-lang/fly#317). `nofail` written,
+// or found by the compiler on a function no failure can leave and no override
+// can stand for; never on one that may fail, nor on a method a subclass in
+// another library can override.
+public int add(const int a, const int b) {
+    return a + b
+}
+
+public int pick(int[] xs, int i) {
+    return xs[i]
+}
+
+public int twice(const int n) nofail {
+    return n * 2
+}
+
+public interface Sized {
+    int size() nofail
+}
+
+public class Bag : Sized {
+
+    public Bag() {
+    }
+
+    public int size() nofail {
+        return 3
+    }
+
+    public int weight() {
+        return 7
+    }
+
+    public final int tag() {
+        return 9
+    }
+
+    public static int unit() {
+        return 1
+    }
+}

@@ -1,0 +1,49 @@
+namespace probe.prog
+
+// The program side: calls through the header, with and without the check, and
+// an implementation of the library's nofail interface method.
+import probe.calc
+
+class Box : calc.Sized {
+
+    public Box() {
+    }
+
+    public int size() nofail {
+        return 5
+    }
+}
+
+int sizeOf(const calc.Sized s) {
+    return s.size()
+}
+
+void main() {
+    if calc.add(2, 3) != 5 {
+        fail 1
+    }
+    if calc.twice(4) != 8 {
+        fail 2
+    }
+    int[] xs = {4, 5, 6}
+    if calc.pick(xs, 1) != 5 {
+        fail 3
+    }
+    calc.Bag b = new calc.Bag()
+    if sizeOf(b) != 3 || b.weight() != 7 || b.tag() != 9 || calc.Bag.unit() != 1 {
+        fail 4
+    }
+    Box x = new Box()
+    if sizeOf(x) != 5 {
+        fail 5
+    }
+    handle {
+        int bad = calc.pick(xs, 9)
+        bad = bad + 1
+    }
+    if error == false {
+        fail 6
+    }
+    delete x
+    delete b
+}

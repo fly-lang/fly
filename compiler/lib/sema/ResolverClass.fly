@@ -110,7 +110,50 @@ public class ResolverClass {
         }
 
         ResolverClass.checkAbstractMethods(r, cls)
+        ResolverClass.checkNofailOverrides(r, cls)
+        ResolverClass.checkFreeNotDestructor(r, cls)
         r.setCurrentClass(null)
+    }
+
+    // checkFreeNotDestructor — a class that declares `free()` with no parameters
+    // and has no destructor in its hierarchy: up to 0.16 `delete` ran that free(),
+    // now it is an ordinary method that nothing calls by itself (fly-lang/fly#325).
+    // Warned, so code written for the old release hook does not leak silently.
+    public static void checkFreeNotDestructor(const Resolver r, const SemaClassType cls) {
+        if cls.getClassKind() != SemaClassKind.CLASS || cls.isFromHeader() {
+            return
+        }
+        if ResolverClass.hierarchyHasDestructor(cls) {
+            return
+        }
+        List<SemaType> none = new List<SemaType>()
+        SemaClassMethod m = ResolverClass.ownMethod(cls, "free", none)
+        delete none
+        if m == null || m.isStatic() {
+            return
+        }
+        ASTFunction fa = m.getAST()
+        if fa != null {
+            r.diagStr(fa.getNameLoc(), DiagID.warn_sema_free_not_destructor, cls.getName())
+        }
+    }
+
+    // hierarchyHasDestructor — does `cls` or one of its base classes declare a
+    // destructor?
+    public static bool hierarchyHasDestructor(const SemaClassType cls) {
+        if cls.getDestructor() != null {
+            return true
+        }
+        List<SemaClassType> bases = cls.getBaseClasses()
+        int i = 0
+        while i < bases.size() {
+            SemaClassType b = bases.get(i)
+            if b.getClassKind() == SemaClassKind.CLASS && ResolverClass.hierarchyHasDestructor(b) {
+                return true
+            }
+            i = i + 1
+        }
+        return false
     }
 
     // templateHasNoBodies — does this generic class declare methods and define none
@@ -174,6 +217,133 @@ public class ResolverClass {
             j = j + 1
         }
         delete required
+    }
+
+    // checkNofailOverrides — a method that stands for a `nofail` method of a base
+    // or an interface is `nofail` too, written out (fly-lang/fly#317): a call
+    // through the base does not check for a failure, so none may come back from
+    // the method the call reaches. That method is the class's own one, or — when
+    // the class declares none — the one it inherits from a base class.
+    public static void checkNofailOverrides(const Resolver r, const SemaClassType cls) {
+        List<SemaClassMethod> promised = new List<SemaClassMethod>()
+        List<SemaClassMethod> reported = new List<SemaClassMethod>()
+        List<SemaClassType> bases = cls.getBaseClasses()
+        int i = 0
+        while i < bases.size() {
+            ResolverClass.collectNofail(bases.get(i), promised)
+            i = i + 1
+        }
+        int j = 0
+        while j < promised.size() {
+            SemaClassMethod nm = promised.get(j)
+            List<SemaType> ptypes = nm.getParamTypes()
+            SemaClassMethod impl = ResolverClass.ownMethod(cls, nm.getName(), ptypes)
+            SourceLocation loc = null
+            if impl != null {
+                ASTFunction ia = impl.getAST()
+                if ia != null {
+                    loc = ia.getNameLoc()
+                }
+            } else {
+                impl = ResolverClass.concreteInherited(cls, nm.getName(), ptypes)
+                ASTClass ac = cls.getAST()
+                if ac != null {
+                    loc = ac.getLoc()
+                }
+            }
+            bool bad = impl != null && impl != nm && loc != null
+            if bad {
+                bad = impl.isNofail() == false && ResolverClass.methodListed(reported, impl) == false
+            }
+            if bad {
+                reported.add(impl)
+                string owner = "?"
+                SemaClassType oc = nm.getClass()
+                if oc != null {
+                    owner = oc.getName()
+                }
+                r.diagStr2(loc, DiagID.err_sema_override_nofail, nm.getName(), owner)
+            }
+            j = j + 1
+        }
+        delete reported
+        delete promised
+    }
+
+    // methodListed — is `m` one of `ms`?
+    public static bool methodListed(const List<SemaClassMethod> ms, const SemaClassMethod m) {
+        int i = 0
+        while i < ms.size() {
+            if ms.get(i) == m {
+                return true
+            }
+            i = i + 1
+        }
+        return false
+    }
+
+    // collectNofail — the `nofail` methods anywhere in `base`'s chain.
+    public static void collectNofail(const SemaClassType base, const List<SemaClassMethod> out) {
+        List<SemaClassType> supers = base.getBaseClasses()
+        int i = 0
+        while i < supers.size() {
+            ResolverClass.collectNofail(supers.get(i), out)
+            i = i + 1
+        }
+        List<SemaClassMethod> ms = base.getMethodList()
+        int j = 0
+        while j < ms.size() {
+            SemaClassMethod m = ms.get(j)
+            if m.isNofail() && m.isConstructor() == false && m.isStatic() == false {
+                if m.getVisibility() != SemaVisibilityKind.PRIVATE {
+                    out.add(m)
+                }
+            }
+            j = j + 1
+        }
+    }
+
+    // ownMethod — the method `cls` itself declares with this name and these
+    // parameter types, or null.
+    public static SemaClassMethod ownMethod(const SemaClassType cls, const string name,
+            const List<SemaType> ptypes) {
+        List<SemaClassMethod> ms = cls.getMethodList()
+        int j = 0
+        while j < ms.size() {
+            SemaClassMethod m = ms.get(j)
+            if m.isConstructor() == false && str.equals(m.getName(), name) {
+                if ResolverClass.typesMatch(m.getParamTypes(), ptypes) {
+                    return m
+                }
+            }
+            j = j + 1
+        }
+        return null
+    }
+
+    // concreteInherited — the method with a body that `cls` inherits from its base
+    // classes (not interfaces) for this name and parameter types, or null.
+    public static SemaClassMethod concreteInherited(const SemaClassType cls, const string name,
+            const List<SemaType> ptypes) {
+        List<SemaClassType> bases = cls.getBaseClasses()
+        int i = 0
+        while i < bases.size() {
+            SemaClassType b = bases.get(i)
+            if b.getClassKind() != SemaClassKind.INTERFACE {
+                SemaClassMethod m = ResolverClass.ownMethod(b, name, ptypes)
+                if m != null {
+                    if m.isAbstract() == false && m.getVisibility() != SemaVisibilityKind.PRIVATE {
+                        return m
+                    }
+                }
+                SemaClassMethod up = ResolverClass.concreteInherited(b, name, ptypes)
+                if up != null {
+                    return up
+                }
+            }
+            i = i + 1
+        }
+        return null
     }
 
     // collectAbstract — gather the names of abstract methods declared anywhere in a
@@ -258,7 +428,7 @@ public class ResolverClass {
     }
 
     // noteFieldSpec — a field whose type is a CLASS specialization: the owner's
-    // code (its free(), the teardown's mark of its fields) may call into it, so the field's
+    // code (its destructor, the teardown's mark of its fields) may call into it, so the field's
     // specialization is used whenever the owner is — now, or at the owner's own
     // first use when the owner is an unused specialization itself.
     public static void noteFieldSpec(const SemaClassType cls, const SemaType t) {
@@ -794,6 +964,34 @@ public class ResolverClass {
         }
     }
 
+    // typeParamNamed — the name of a type parameter `t` mentions (`T`, `T[]`,
+    // `List<T>`), or "" when it mentions none.
+    public static string typeParamNamed(const SemaType t) {
+        if t == null {
+            return ""
+        }
+        if t.getKind() == SemaKind.TYPE_PARAM {
+            return t.getName()
+        }
+        SemaArrayType at = t.asArray()
+        if at != null {
+            return ResolverClass.typeParamNamed(at.getElementType())
+        }
+        SemaClassType ct = t.asClass()
+        if ct != null {
+            List<SemaType> args = ct.getTypeArgs()
+            int i = 0
+            while i < args.size() {
+                string n = ResolverClass.typeParamNamed(args.get(i))
+                if str.isEmpty(n) == false {
+                    return n
+                }
+                i = i + 1
+            }
+        }
+        return ""
+    }
+
     // attribute — visit(ASTAttribute): resolve the field type + optional initializer
     // and register the field on the class and in the class scope.
     public static void attribute(const Resolver r, const ASTAttribute node) {
@@ -817,13 +1015,31 @@ public class ResolverClass {
         }
         cls.addAttribute(attr)
         ResolverClass.noteFieldSpec(cls, t)
+        // A static field of a generic class is one variable for the generic,
+        // shared by all its instances (fly-lang/fly#366): its type cannot depend
+        // on the instance.
+        if attr.isStatic() && cls.isGeneric() {
+            string tp = ResolverClass.typeParamNamed(t)
+            if str.isEmpty(tp) == false {
+                string why = "a static field of a generic class is one for all its instances: its type cannot name '"
+                r.diagStr2(node.getNameLoc(), DiagID.err_sema_declaration, node.getName(),
+                    str.concat(str.concat(why, tp), "'"))
+            }
+        }
 
         // The initializer is resolved by resolveInit: at once for a class resolved
         // on its first use, otherwise once every class has its members.
         // A HEADER field's `= 0` only says that the archive's routine sets it
         // (HeaderGen): never resolved, as the real initializer stays out of sight.
+        // A generic class travels whole in its header, its static fields with
+        // their real initializers: resolved like source, so a constant one is
+        // known to be constant and only one that is not runs the archive's
+        // static initializer (fly-lang/fly#366). A static field of an instance
+        // is the generic's (CodeGenClass.staticOwner): its initializer is
+        // resolved for its constant only, and never run.
         ASTExpr ie = node.getExpr()
-        if ie != null && cls.isFromHeader() {
+        bool genericStatic = attr.isStatic() && cls.isGeneric()
+        if ie != null && cls.isFromHeader() && genericStatic == false {
             attr.setHeaderInit(true)
         } elsif ie != null {
             attr.setInitPending(true)

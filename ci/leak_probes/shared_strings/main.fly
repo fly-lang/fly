@@ -1,0 +1,45 @@
+import fly.str
+import fly.data.List
+
+// Strings shared by reference count (fly-lang/fly#319): every way a string is
+// shared and given back — assignment, overwrite, a field, an element, a struct
+// member, a List, a returned parameter, a string the std builds (strMake), a
+// discarded result — must bring the count back to zero and free the buffer.
+class SharedBox {
+    string name
+}
+
+struct SharedTag {
+    string name
+    int id
+}
+
+string echo(const string s) {
+    return s
+}
+
+void main() {
+    SharedBox b = new SharedBox()
+    List<string> xs = new List<string>()
+    int i = 0
+    while i < 1000000 {
+        string a = "abcdefghij" + str.convert(i)
+        string c = a
+        c = a + "!"
+        b.name = a
+        string[] arr = {a, c, "lit"}
+        SharedTag t = {name = a, id = i}
+        SharedTag u = t
+        u.name = arr[1]
+        xs.add(a)
+        string r = echo(a)
+        string s = str.substring(r, 2, 8)
+        echo(s)
+        if xs.size() > 8 {
+            xs.clear()
+        }
+        i = i + 1
+    }
+    delete xs
+    delete b
+}

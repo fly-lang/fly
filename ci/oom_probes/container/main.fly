@@ -1,0 +1,15 @@
+// A List that grows until the memory runs out (fly-lang/fly#359): its buffer
+// cannot be reallocated and the program stops. Bounded at about 2.4 GiB.
+import fly.os.io
+import fly.data.List
+
+void main() {
+    List<long> xs = new List<long>()
+    long i = 0
+    while i < 300000000 {
+        xs.add(i)
+        i = i + 1
+    }
+    io.printLn("not stopped")
+    delete xs
+}

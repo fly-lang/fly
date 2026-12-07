@@ -103,6 +103,18 @@ public class Manifest {
     string[]     linkLibs         // [link].libs
 }
 
+// Workspace — the packages built with the one next to it (fly-lang/fly#297). A
+// directory's `Workspace.fly` declares a class extending fly.meta.Workspace;
+// `fly build` and `fly test` run there go through the directory's own package
+// (its Manifest.fly, if any), then through each of `packages` in the order
+// written, into the same output directory. A package of a workspace that
+// writes no `version` or `flyVersion` takes them from the workspace's
+// Manifest.fly, and its builds, run in its own directory too, write into the
+// workspace's output directory.
+public class Workspace {
+    string[] packages       // directories below this one, each holding a Manifest.fly
+}
+
 // LockedPackage — one resolved dependency in a Lock.fly (machine-generated).
 public class LockedPackage {
     string   name

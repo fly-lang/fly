@@ -225,7 +225,7 @@ public class CodeGenArray {
         llvm.buildUDiv(b, maxBytes, elemSz, "arr.maxlen", maxLen)
         pointer tooBig
         llvm.buildICmp(b, 34, lenV, maxLen, "arr.toobig", tooBig)      // 34 = LLVMIntUGT
-        cge.trapIf(tooBig, "out of memory", "arr.oom")
+        cgm.emitOomIf(tooBig)
         pointer total
         llvm.buildMul(b, lenV, elemSz, "arrbytes", total)
         // emitRCBufferAlloc zeroes the WHOLE block, header included, so the explicit
@@ -233,7 +233,7 @@ public class CodeGenArray {
         // observable before anything stores to them (a for-in reads all N straight
         // away), the zeroing has simply moved into the allocator. A block the
         // system cannot give stops the program as out of memory.
-        pointer dataPtr = cgm.emitRCBufferAllocChecked(total, cge)
+        pointer dataPtr = cgm.emitRCBufferAlloc(total)
 
         // An array of CLASSES is born FULL: one `new C()` per index, built with the
         // no-argument constructor. The buffer alone would be a row of nulls and the
@@ -393,10 +393,12 @@ public class CodeGenArray {
         // arow.fail leaves no scope: the exit it then takes frees what that exit leaves
         pointer savedSafe = cge.getHandleSafe()
         pointer savedDepth = cge.getHandleDepth()
+        bool savedRelay = cge.getRelayReturns()
         pointer failBB = 0
         if cge.getErrPtr() != 0 {
             if CodeGenArray.rowsCanFail(rowT) {
                 failBB = cge.newBlock("arow.fail")
+                cge.setRelayReturns(cge.failReturns())
                 cge.setHandleSafe(failBB)
                 cge.setHandleDepth(cge.getFrameDepth())
             }
@@ -418,6 +420,7 @@ public class CodeGenArray {
         cge.br(condBB)
 
         cge.setHandleSafe(savedSafe)
+        cge.setRelayReturns(savedRelay)
         cge.setHandleDepth(savedDepth)
         if failBB != 0 {
             CodeGenArray.emitFailedFill(cge, dataPtr, idxA, rowT, failBB)
@@ -533,9 +536,11 @@ public class CodeGenArray {
         // anew.fail leaves no scope: the exit it then takes frees what that exit leaves
         pointer savedSafe = cge.getHandleSafe()
         pointer savedDepth = cge.getHandleDepth()
+        bool savedRelay = cge.getRelayReturns()
         pointer failBB = 0
         if cge.getErrPtr() != 0 {
             failBB = cge.newBlock("anew.fail")
+            cge.setRelayReturns(cge.failReturns())
             cge.setHandleSafe(failBB)
             cge.setHandleDepth(cge.getFrameDepth())
         }
@@ -563,6 +568,7 @@ public class CodeGenArray {
         cge.br(condBB)
 
         cge.setHandleSafe(savedSafe)
+        cge.setRelayReturns(savedRelay)
         cge.setHandleDepth(savedDepth)
         if failBB != 0 {
             CodeGenArray.emitFailedFill(cge, dataPtr, idxA, cls, failBB)
@@ -614,7 +620,7 @@ public class CodeGenArray {
 
     // emitDestroyBuilt — release the elements `start` down to 0 of a buffer whose
     // declaration failed, the last built first, as `delete` releases them: a
-    // class element's free() runs (the slot of the element that failed is still
+    // class element's destructors run (the slot of the element that failed is still
     // null — it released itself as a failed `new` does), a row releases its own
     // elements and then its buffer (emitDestroyRow). Elements of any other type,
     // structs included, hold nothing to release, and no loop is emitted for them.

@@ -20,6 +20,7 @@ import fly.compiler.frontend.Frontend
 import fly.compiler.frontend.FrontendOptions
 import fly.compiler.frontend.CompilerInstance
 import fly.compiler.frontend.ASTModuleCache
+import fly.compiler.frontend.installLibDir
 import fly.compiler.manifest.*
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -121,8 +122,8 @@ public class LspSignature {
         this.active = 0
     }
 
-    // free — the objects this one owns go with it.
-    public void free() {
+    // delete() — the objects this one owns go with it.
+    delete() {
         delete this.params
     }
 }
@@ -153,8 +154,8 @@ public class LspDiagnosticConsumer : DiagnosticConsumer {
         return this.diags
     }
 
-    // free — the objects this one owns go with it.
-    public void free() {
+    // delete() — the objects this one owns go with it.
+    delete() {
         delete this.diags
     }
 }
@@ -188,9 +189,9 @@ public class LspRun {
         this.ci = new CompilerInstance(this.diags, this.fo, this.cgo, this.topts)
     }
 
-    // free — the Sema context first (its nodes refer to the trees), then the
+    // delete() — the Sema context first (its nodes refer to the trees), then the
     // open file's tree, then what they were built with.
-    public void free() {
+    delete() {
         if this.ctx != null {
             delete this.ctx
         }
@@ -393,6 +394,7 @@ public List<string> declarationKeywords() {
     k.add("const")
     k.add("abstract")
     k.add("final")
+    k.add("nofail")
     return k
 }
 
@@ -491,19 +493,11 @@ public class LspAnalyzer {
     ASTModuleCache modCache
 
     public LspAnalyzer() {
-        // Auto-discover <install>/lib next to the running fly-lsp binary, the
-        // same walk Driver.fly does for fly itself: bin/fly-lsp → ../lib.
-        this.stdLibDir = ""
+        // Auto-discover the lib/ of the installation the running fly-lsp belongs
+        // to, the same walk Driver.fly does for fly itself: <exe>/lib (Windows),
+        // then <exe>/../lib (bin/fly-lsp on Linux and macOS), fly-lang/fly#365.
         this.projectRoot = ""
-        string exe = env.exePath()
-        if str.isEmpty(exe) == false {
-            string binDir = path.dirname(exe)
-            string instDir = path.dirname(binDir)
-            string cand = path.join(instDir, "lib")
-            if path.isDir(cand) {
-                this.stdLibDir = cand
-            }
-        }
+        this.stdLibDir = installLibDir(env.exePath())
         this.navValid = false
         this.navPath = ""
         this.navSm = null
@@ -516,8 +510,8 @@ public class LspAnalyzer {
         this.modCache = new ASTModuleCache()
     }
 
-    // free — the last analysis before the cache: it refers to the cached trees.
-    public void free() {
+    // delete() — the last analysis before the cache: it refers to the cached trees.
+    delete() {
         this.dropNav()
         this.dropSmCache()
         delete this.smFiles
@@ -567,6 +561,14 @@ public class LspAnalyzer {
     // useless in a test: a suite binary lives somewhere else entirely.
     public void setStdLibDir(const string dir) {
         this.stdLibDir = dir
+    }
+
+    // setFallbackLibDir — the lib/ read when the installation has none
+    // (`fly-lsp --lib-dir`): the auto-discovered one wins.
+    public void setFallbackLibDir(const string dir) {
+        if str.isEmpty(this.stdLibDir) {
+            this.stdLibDir = dir
+        }
     }
 
     // isProjectManifest — is this Manifest.fly a PROJECT manifest?
@@ -765,8 +767,6 @@ public class LspAnalyzer {
         }
         // DirEntry stride is 56 bytes: name.ptr at +0, name.size at +8 (the walk
         // of Frontend.scanSrcDir).
-        // Every entry is visited, past the one found: str.fromBytes takes the
-        // buffer of each name, and the entry array is freed after them.
         int n = (int)de.len
         bool found = false
         int i = 0
@@ -780,7 +780,7 @@ public class LspAnalyzer {
             }
             i = i + 1
         }
-        mem.free(items, 0)
+        fs.dirEntriesFree(de)
         return found
     }
 

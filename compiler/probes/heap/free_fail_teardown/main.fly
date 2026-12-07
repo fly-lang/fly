@@ -1,9 +1,9 @@
 // main ends cleanly, but the release of an object it never deleted fails in its
-// free() (fly-lang/fly#260): that failure is reported like an unhandled one and
+// destructor (fly-lang/fly#260): that failure is reported like an unhandled one and
 // sets the exit code; the release of the other objects goes on.
 import fly.os.io
 
-// Flaky — its free() prints its tag, then fails with its code (0: it does not).
+// Flaky — its destructor prints its tag, then fails with its code (0: it does not).
 public class Flaky {
 
     string tag
@@ -14,7 +14,7 @@ public class Flaky {
         this.code = code
     }
 
-    public void free() {
+    delete() {
         io.printLn(this.tag)
         if this.code != 0 {
             fail this.code, "free"

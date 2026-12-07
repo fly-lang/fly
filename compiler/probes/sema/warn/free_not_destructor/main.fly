@@ -1,0 +1,62 @@
+// A class that declares `free()` with no parameters and has no destructor in
+// its hierarchy is warned (fly-lang/fly#325): `delete` no longer calls free(),
+// so the objects it would release stay. A class with a destructor, a class
+// whose base has one, and a free() that takes parameters keep it quiet.
+public class Old {
+
+    public Old() {
+    }
+
+    public void free() {
+    }
+}
+
+public class WithDtor {
+
+    public WithDtor() {
+    }
+
+    public void free() {
+    }
+
+    delete() {
+    }
+}
+
+public class Base {
+
+    public Base() {
+    }
+
+    delete() {
+    }
+}
+
+public class Derived : Base {
+
+    public Derived() {
+    }
+
+    public void free() {
+    }
+}
+
+public class Sized {
+
+    public Sized() {
+    }
+
+    public void free(const int n) {
+    }
+}
+
+void main() {
+    Old a = new Old()
+    WithDtor b = new WithDtor()
+    Derived c = new Derived()
+    Sized d = new Sized()
+    delete a
+    delete b
+    delete c
+    delete d
+}

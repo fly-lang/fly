@@ -1,0 +1,6 @@
+import fly.llvm
+
+void main() {
+    int n = 0
+    llvm.strSize("abc", n)
+}

@@ -1,0 +1,422 @@
+namespace fly.compiler.test.traps
+
+import fly.mem
+
+// ─────────────────────────────────────────────────────────────────────────────
+// OptimizedTrapSuite — the run-time errors a program stops on, at every
+// optimization level: test_compiler builds this suite at -O0 with the others and
+// again, on its own, at -O3 (fly-lang/fly#315: a check the optimizer cannot
+// remove). Each case with an `expect` runs in a process of its own, which must
+// end with that failure and that message (fly-lang/fly#309); the other cases
+// hold values the optimizer must not change. The checks that need no optimized
+// build are in TrapSuite.
+//
+// The values go through functions so that no operand is a constant: with
+// constant operands the same faults are compile errors (fly-lang/fly#200).
+// ─────────────────────────────────────────────────────────────────────────────
+
+private int trapCount(const int k) {
+    return k - 5
+}
+
+private long trapHugeSize(const long k) {
+    return k * 1024 * 1024 * 1024 * 1024 * 1024 * 512
+}
+
+private int trapToInt(const double d) {
+    return (int)d
+}
+
+private int trapSplit(const int total, const int parts) {
+    return total / parts
+}
+
+private int trapTotal(const int a, const int b) {
+    return a + b
+}
+
+private int trapPick(const int[] k, const int i) {
+    return k[i]
+}
+
+private int trapShl(const int a, const int n) {
+    return a << n
+}
+
+private int trapAt(const int[] xs, const int i) nofail {
+    return xs[i]
+}
+
+private void trapBoom(const int c) {
+    fail c, "boom"
+}
+
+private int trapGuarded(const int c) nofail {
+    trapBoom(c)
+    return c
+}
+
+// trapChain — reads `first` and then null: `cur` is known before the loop, but
+// the loop writes it, so the check inside the loop stays (fly-lang/fly#367).
+private int trapChain(const CallBox first, const int n) {
+    if first == null {
+        return 0
+    }
+    CallBox cur = first
+    int s = 0
+    int i = 0
+    while i < n {
+        s = s + cur.v
+        cur = null
+        i = i + 1
+    }
+    return s
+}
+
+// trapNoBox — null, through a call the optimizer does not see into at -O0.
+private CallBox trapNoBox() {
+    return null
+}
+
+private int trapBoxV(const CallBox b) nofail {
+    return b.v
+}
+
+// trapDown — n frames deep; a, b and c stay live across the call and the result
+// is combined after it, so no optimization level turns the recursion into a loop.
+private int trapDown(const int n, const int a, const int b, const int c) {
+    if n == 0 {
+        return a + b + c
+    }
+    int r = trapDown(n - 1, a + 1, b + 2, c + 3)
+    return (r + n + a + b + c) % 1000
+}
+
+private double trapOpaqueD(const double x) {
+    return x
+}
+
+private bool trapOpaqueB(const bool b) {
+    return b
+}
+
+private string trapOpaqueS(const string s) {
+    return s
+}
+
+public class CallBox {
+
+    int v
+
+    public CallBox() {
+        this.v = 1
+    }
+
+    public int size() {
+        return this.v
+    }
+}
+
+public interface Sized {
+    int size()
+}
+
+public class SizedBox : Sized {
+
+    int v
+
+    public SizedBox() {
+        this.v = 1
+    }
+
+    public int size() {
+        return this.v
+    }
+}
+
+public class SlotBox {
+
+    public long v
+
+    public SlotBox() {
+        this.v = 5
+    }
+}
+
+public class Account {
+
+    public long balance
+
+    public Account() {
+        this.balance = 0
+    }
+}
+
+suite OptimizedTrapSuite {
+
+    void memoryTest() {
+        // fly.mem.alloc never returns null: a block the system cannot give (4 EiB)
+        // stops the program as out of memory (fly-lang/fly#359)
+        case "an allocation the system cannot give": {
+            pointer p = mem.alloc(4611686018427387904)
+            mem.writeByte(p, 0, 1)
+        } expect fail 134, "fatal error: out of memory"
+        case "a negative array size": {
+            int n = trapCount(2)
+            int[n] a
+            a[0] = 1
+        } expect fail 2992, "negative array size at compiler/test/traps/OptimizedTrapSuite.fly:166:13"
+        case "an array size that wraps": {
+            long n = trapHugeSize(4)
+            long[n] a
+            a[1000000] = 5
+        } expect fail 134, "fatal error: out of memory"
+        // a recursion 20,000 calls deep: about 2.6 MB of stack at -O3 and 2.9 MB
+        // at -O0, within the 8 MB every Fly program reserves for its main thread
+        // (fly-lang/fly#350)
+        case "a deep recursion": {
+            int r = trapDown(20000, 1, 2, 3)
+            if r < 0 {
+                fail 1, "a negative result"
+            }
+        }
+    }
+
+    void conversionTest() {
+        // a floating-point value that does not fit the integer type fails with its
+        // position (fly-lang/fly#315): it gave the minimum int at -O0, 0 at -O3
+        case "a double out of the range of int": {
+            int v = trapToInt(1.0e20)
+            v = v + 1
+        } expect fail 2991, "conversion out of range at compiler/test/traps/OptimizedTrapSuite.fly:27:5"
+        // a shift count negative or not less than the width fails with its
+        // position (fly-lang/fly#315)
+        case "a shift count past the width": {
+            int v = trapShl(1, 40)
+            v = v + 1
+        } expect fail 2990, "shift count out of range at compiler/test/traps/OptimizedTrapSuite.fly:43:5"
+        case "an index out of range": {
+            int[] k = {5, 6, 7}
+            int v = trapPick(k, 3)
+            v = v + 1
+        } expect fail 2989, "index out of range at compiler/test/traps/OptimizedTrapSuite.fly:39:5"
+    }
+
+    void arithmeticTest() {
+        // an integer division by zero stops the program with the position of the
+        // statement instead of a hardware exception
+        case "a division by zero": {
+            int n = trapSplit(10, 0)
+            n = n + 1
+        } expect fail 134, "division by zero at compiler/test/traps/OptimizedTrapSuite.fly:31:5"
+        case "the minimum int divided by -1": {
+            int min = -2147483647 - 1
+            int m1 = -1
+            int q = min / m1
+            q = q + 1
+        } expect fail 134, "the minimum value divided by -1 at compiler/test/traps/OptimizedTrapSuite.fly:215:13"
+        case "a remainder by zero": {
+            long x = 17
+            long d = 0
+            x %= d
+        } expect fail 134, "division by zero at compiler/test/traps/OptimizedTrapSuite.fly:221:13"
+        case "an int sum that does not fit": {
+            int n = trapTotal(2147483647, 1)
+            n = n + 1
+        } expect fail 134, "integer overflow in '+' at compiler/test/traps/OptimizedTrapSuite.fly:35:5"
+        case "an increment past the maximum": {
+            long n = 9223372036854775807
+            n++
+        } expect fail 134, "integer overflow in '++' at compiler/test/traps/OptimizedTrapSuite.fly:229:13"
+        case "a compound assignment that does not fit the variable": {
+            short s = 32000
+            s += 1000
+        } expect fail 134, "the result does not fit in 'short' at compiler/test/traps/OptimizedTrapSuite.fly:233:13"
+        case "an unsigned subtraction below zero": {
+            uint have = 3
+            uint take = 5
+            uint left = have - take
+            left = left + 1
+        } expect fail 134, "integer overflow in '-' at compiler/test/traps/OptimizedTrapSuite.fly:238:13"
+    }
+
+    void nofailTest() {
+        // a failure that reaches the edge of a nofail function is reported, then
+        // the program stops (fly-lang/fly#317)
+        case "an index out of range in a nofail function": {
+            int[] xs = {1, 2, 3}
+            int v = trapAt(xs, 7)
+            v = v + 1
+        } expect fail 134, "error 134: a failure cannot leave the nofail function 'trapAt'"
+        case "a failure from a call in a nofail function": {
+            int r = trapGuarded(6)
+            r = r + 1
+        } expect fail 134, "error 134: a failure cannot leave the nofail function 'trapGuarded'"
+    }
+
+    void nullTest() {
+        // a null reference is a failure (fly-lang/fly#367); a loop that writes the
+        // variable keeps the check that relies on what was known before it
+        case "a loop that writes the variable keeps its check": {
+            CallBox b = new CallBox()
+            int s = trapChain(b, 3)
+            s = s + 1
+        } expect fail 2993, "accessing field 'v' of a null 'CallBox' at compiler/test/traps/OptimizedTrapSuite.fly:69:9"
+        case "a handle catches a null reference": {
+            CallBox b = trapNoBox()
+            bool caught = false
+            handle {
+                int n = b.size()
+                n = n + 1
+            }
+            if error {
+                caught = true
+            }
+            if caught == false {
+                fail 1, "no failure for a null reference"
+            }
+        }
+        // like any failure, a null read stops at the edge of a nofail function
+        case "a null read in a nofail function": {
+            int v = trapBoxV(trapNoBox())
+            v = v + 1
+        } expect fail 134, "error 134: a failure cannot leave the nofail function 'trapBoxV'"
+    }
+
+    void deletedTest() {
+        // a method called through another reference to a deleted object stops with
+        // the object's class: `delete` gave it its class's dead method table
+        // (fly-lang/fly#314)
+        case "a call through another reference to a deleted object": {
+            CallBox b = new CallBox()
+            CallBox alias = b
+            delete b
+            int n = alias.size()
+            n = n + 1
+        } expect fail 134, "error 134: use of a deleted 'fly.compiler.test.traps.CallBox'"
+        case "the same through an interface": {
+            SizedBox b = new SizedBox()
+            Sized s = b
+            delete b
+            int n = s.size()
+            n = n + 1
+        } expect fail 134, "error 134: use of a deleted 'fly.compiler.test.traps.SizedBox'"
+        // a slot freed by a SlotBox is only reused by a SlotBox (fly-lang/fly#314):
+        // a write through a reference left to it cannot reach the Account of the
+        // same size created next
+        case "a deleted object's slot is not given to another class": {
+            SlotBox b = new SlotBox()
+            SlotBox alias = b
+            delete b
+            Account acc = new Account()
+            alias.v = 1000000
+            long balance = acc.balance
+            delete acc
+            if balance != 0 {
+                fail 1, "a deleted SlotBox's slot was given to an Account"
+            }
+        }
+    }
+
+    // fly-lang/fly#331: the values of conversions and comparisons hold after the
+    // optimizer too: a float is 32-bit, a bool is 0 or 1, NaN != NaN, strings
+    // order byte by byte
+    void valuesTest() {
+        case "a float keeps 24 bits": {
+            float f = (float)trapOpaqueD(16777217.0)
+            double d = f
+            if d != 16777216.0 {
+                fail 1, "a float kept more than 24 bits"
+            }
+        }
+        case "a bool is 0 or 1": {
+            bool t = trapOpaqueB(true)
+            int ti = (int)t
+            long tl = (long)t
+            if ti != 1 || tl != 1 {
+                fail 2, "true did not convert to 1"
+            }
+            bool ordered = t > trapOpaqueB(false)
+            if ordered == false {
+                fail 3, "true did not order after false"
+            }
+        }
+        case "NaN is not equal to itself": {
+            double n = trapOpaqueD(0.0) / trapOpaqueD(0.0)
+            bool unequal = n != n
+            if unequal == false {
+                fail 4, "NaN compared equal to itself"
+            }
+        }
+        case "strings order byte by byte": {
+            bool before = trapOpaqueS("abc") < trapOpaqueS("abd")
+            if before == false || trapOpaqueS("abc") < trapOpaqueS("abc") {
+                fail 5, "strings did not order byte by byte"
+            }
+            bool prefix = trapOpaqueS("ab") < trapOpaqueS("abc")
+            if prefix == false || trapOpaqueS("\xC3") < trapOpaqueS("z") {
+                fail 6, "a prefix or a high byte ordered wrongly"
+            }
+        }
+    }
+
+    // fly-lang/fly#371: a read guarded by an `if` in a loop stays under its guard
+    // after the optimizer: a key with no data at all, and a one-byte key
+    void guardedReadTest() {
+        case "a key with no data is never read": {
+            string none
+            if trapPadSum(trapOpaqueS(none), 256) != 64 * 54 {
+                fail 7, "the pad of the empty key is wrong"
+            }
+            if trapPadSum(trapOpaqueS(none), 512) != 128 * 54 {
+                fail 8, "the 128-byte pad of the empty key is wrong"
+            }
+        }
+        case "a one-byte key is read once": {
+            if trapPadSum(trapOpaqueS("a"), 256) != (97 ^ 54) + 63 * 54 {
+                fail 9, "the pad of a one-byte key is wrong"
+            }
+        }
+    }
+}
+
+// trapPadSum — the HMAC key pad (fly-lang/fly#371): a block of 64 or 128 bytes,
+// the key's byte where the key has one and 0 past its end, each xor 54. The key's
+// byte is read only under `i < klen`, and the block size is not a constant: LLVM
+// 20 vectorized that read into unguarded 16-byte reads, from null for a key with
+// no data. Returns the sum of the padded bytes.
+private int trapPadSum(const string key, const int bits) {
+    int block = 64
+    if bits == 512 {
+        block = 128
+    }
+    string k = key
+    int klen = 0
+    fly.llvm.strSize(k, klen)
+    if klen > block {
+        k = ""
+        klen = 0
+    }
+    pointer ip = mem.alloc(block)
+    int i = 0
+    while i < block {
+        int kb = 0
+        if i < klen {
+            byte b = 0
+            fly.llvm.strByteAt(k, i, b)
+            kb = b
+            kb = kb & 255
+        }
+        fly.llvm.ptrPokeByte(ip, i, (byte)(kb ^ 54))
+        i = i + 1
+    }
+    int sum = 0
+    i = 0
+    while i < block {
+        int pb = mem.readByte(ip, i)
+        sum = sum + (pb & 255)
+        i = i + 1
+    }
+    mem.free(ip, block)
+    return sum
+}

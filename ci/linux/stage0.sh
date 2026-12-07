@@ -71,8 +71,15 @@ ROOT="$(cd "$SCRIPT_DIR/../.." && pwd)"
 # that can build Fly with `fly build` (named-form targets and profiles in the
 # root Manifest.fly, the generated fly.meta.package module). Chain from scratch:
 # 0.13.19 → release/0.14.X → 0.14.9 → release/0.15.X → 0.15.2 → this branch.
-# What the tree may use is bounded by what 0.15.2 can compile.
-FLY_VERSION="${FLY_VERSION:-0.15.2}"
+# What the tree could use was bounded by what 0.15.2 could compile.
+#
+# From release/0.17.X the seed is the 0.16.0 self-host release (fly-lang/fly#308):
+# it knows the 0.16 language (destructors, owned values, `return expr` only),
+# writes symbols with the namespace and type in full, and links a program
+# against the compiler library. Chain from scratch: 0.13.19 → release/0.14.X →
+# 0.14.9 → release/0.15.X → 0.15.2 → release/0.16.X → 0.16.0 → this branch.
+# What the tree may use is bounded by what 0.16.0 can compile.
+FLY_VERSION="${FLY_VERSION:-0.16.0}"
 
 BUILD_DIR="$ROOT/.fly/bootstrap"
 STAGE0_DIR="$BUILD_DIR/stage0"
@@ -220,6 +227,9 @@ fi
 #   0.15.2   fly-0.15.2-{linux-x86_64,macos-arm64}.tar.gz, the self-host release of
 #            2026-11-24 (tag v0.15.2, release/0.15.X 37f78e069, main dbe6f1734):
 #            the seed of release/0.16.X (SHA256SUMS of the release)
+#   0.16.0   fly-0.16.0-{linux-x86_64,macos-arm64}.tar.gz, the self-host release of
+#            2026-12-05 (tag v0.16.0, release/0.16.X 0a8f59c6a, main 5c705e1cc):
+#            the seed of release/0.17.X (SHA256SUMS of the release)
 seed_sha256() {
     case "$1/$2" in
         0.13.18/linux-x86_64) echo "f328c4d081de52140e3e704c6f73d71792f21b34b7039be8dc4470b7fb1bbf50" ;;
@@ -229,6 +239,8 @@ seed_sha256() {
         0.14.9/macos-arm64)   echo "445afdd27c797a525d456fd21e84bcac38125b5a115c7101f4a338e185632489" ;;
         0.15.2/linux-x86_64)  echo "cc8097e6b00641369f502aa22a4f2b2c44221ca130599fdb0327032d4bfe388e" ;;
         0.15.2/macos-arm64)   echo "4235ce886c8eacff1943fb737ce9953f93e9a7940e12386edb5620ea8aad6cce" ;;
+        0.16.0/linux-x86_64)  echo "97e00712b078b788e4ec4cfafeed076e97e597c2fbf1fc1e11ad3e62495678bd" ;;
+        0.16.0/macos-arm64)   echo "6357968ec35385efad4ec7acd92e5b3f17858470ac6c84df250c15bff8ab3882" ;;
         *)                    echo "" ;;
     esac
 }

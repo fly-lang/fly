@@ -1,0 +1,427 @@
+namespace fly.compiler.codegen
+
+import fly.compiler.sema.*
+import fly.compiler.ast.*
+import fly.compiler.codegen.CodeGenExpr
+import llvm.api.*
+import fly.data.List
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Which references cannot be null here (fly-lang/fly#367).
+//
+// A method call or a field access on a null reference fails with nullCode().
+// A check is emitted only where the reference may be null, so that a function
+// whose accesses are all safe cannot fail through them (fly-lang/fly#317). The
+// compiler knows a reference is not null when it is `this` (CodeGenClass.
+// needsNullCheck), and, for a local variable or a parameter:
+//   - after `x = new T(…)`, `T x = new T(…)`, or `x = y` with `y` known;
+//   - after a check of its own (`x.f`): the failing path leaves;
+//   - where a condition proves it: in `if x != null { … }`, `while x != null { … }`,
+//     the right of `x != null && …`, the `else` of `if x == null`, and after an
+//     `if x == null { return }` whose block cannot reach the end of the `if`.
+// Anything that writes the variable (an assignment, `delete x`, an output
+// argument: whatever takes its address) forgets it.
+//
+// The facts follow code generation, which walks the statements in order. Where
+// two paths meet (after an `if`, a `?:`) only what both know is kept; after a
+// region that may be left from inside (a loop, a `switch`, a `handle`, a suite
+// case) only what held before it and was never written in it.
+//
+// A loop is generated once but runs again: what was known at its start holds in
+// it only if nothing in the loop writes the variable, and the loop has not been
+// generated yet when its first access asks. So a check that relies on what was
+// known BEFORE the loop is emitted all the same and stays pending: at the end
+// of the loop, if nothing in it wrote the variable, the check becomes a branch
+// never taken (the optimizer deletes it) and the function does not fail through
+// it; otherwise it stays, and counts. `fresh` holds what was learned inside the
+// innermost loop on the way to here, which needs no waiting.
+// ─────────────────────────────────────────────────────────────────────────────
+
+// NullState — the facts at one point, saved to come back to.
+public class NullState {
+    List<SemaExpr> known
+    List<SemaExpr> fresh
+    bool dead
+
+    public NullState(const List<SemaExpr> known, const List<SemaExpr> fresh, const bool dead) {
+        this.known = NullFacts.copyOf(known)
+        this.fresh = NullFacts.copyOf(fresh)
+        this.dead = dead
+    }
+
+    delete() {
+        delete this.known
+        delete this.fresh
+    }
+}
+
+// NullLoop — a loop being generated: where its writes start in the log, what
+// held when it started, and its pending checks.
+public class NullLoop {
+    pointer killMark
+    List<SemaExpr> entry        // known at its start
+    List<SemaExpr> outerFresh   // the enclosing loop's fresh at its start
+    List<pointer> pendBr        // the branch of each pending check
+    List<SemaExpr> pendVar      // the variable it checks
+    List<pointer> pendFails     // 1 when its failure leaves the function
+
+    public NullLoop(const pointer killMark, const List<SemaExpr> entry, const List<SemaExpr> outerFresh) {
+        this.killMark = killMark
+        this.entry = NullFacts.copyOf(entry)
+        this.outerFresh = NullFacts.copyOf(outerFresh)
+        this.pendBr = new List<pointer>()
+        this.pendVar = new List<SemaExpr>()
+        this.pendFails = new List<pointer>()
+    }
+
+    delete() {
+        delete this.entry
+        delete this.outerFresh
+        delete this.pendBr
+        delete this.pendVar
+        delete this.pendFails
+    }
+}
+
+public class NullFacts {
+    List<SemaExpr> known       // not null here
+    List<SemaExpr> fresh       // of those, learned inside the innermost loop
+    bool dead                  // no path reaches here (after return/fail/break/continue)
+    List<SemaExpr> kills       // every write, in order: a mark is a position in it
+    List<NullLoop> loops       // the loops being generated, innermost last
+    bool capturing             // a pending check is being emitted: its failure is
+    bool captured              // noted here (CodeGenExpr.noteFailSource), not on the function
+
+    public NullFacts() {
+        this.known = new List<SemaExpr>()
+        this.fresh = new List<SemaExpr>()
+        this.dead = false
+        this.kills = new List<SemaExpr>()
+        this.loops = new List<NullLoop>()
+        this.capturing = false
+        this.captured = false
+    }
+
+    delete() {
+        delete this.known
+        delete this.fresh
+        delete this.kills
+        int i = 0
+        while i < this.loops.size() {
+            NullLoop l = this.loops.get(i)
+            delete l
+            i = i + 1
+        }
+        delete this.loops
+    }
+
+    // ── the lists ─────────────────────────────────────────────────────────────
+    public static List<SemaExpr> copyOf(const List<SemaExpr> l) {
+        List<SemaExpr> c = new List<SemaExpr>()
+        int i = 0
+        while i < l.size() {
+            c.add(l.get(i))
+            i = i + 1
+        }
+        return c
+    }
+
+    public static bool has(const List<SemaExpr> l, const SemaExpr e) {
+        int i = 0
+        while i < l.size() {
+            if l.get(i) == e {
+                return true
+            }
+            i = i + 1
+        }
+        return false
+    }
+
+    public static void addTo(const List<SemaExpr> l, const SemaExpr e) {
+        if NullFacts.has(l, e) == false {
+            l.add(e)
+        }
+    }
+
+    public static void removeFrom(const List<SemaExpr> l, const SemaExpr e) {
+        int i = 0
+        while i < l.size() {
+            if l.get(i) == e {
+                l.remove(i)
+            } else {
+                i = i + 1
+            }
+        }
+    }
+
+    // ── the variables ─────────────────────────────────────────────────────────
+    // tracked — a local variable or a parameter: nothing but its own writes
+    // changes it (a field may change in any call).
+    public static bool tracked(const SemaExpr e) {
+        if e == null {
+            return false
+        }
+        SemaKind k = e.getKind()
+        return k == SemaKind.LOCAL_VAR || k == SemaKind.PARAM_VAR
+    }
+
+    public bool knows(const SemaExpr e) {
+        return NullFacts.has(this.known, e)
+    }
+
+    // safe — known not null without waiting for the loop around it: no loop, or
+    // learned inside the innermost one.
+    public bool safe(const SemaExpr e) {
+        if this.knows(e) == false {
+            return false
+        }
+        if this.loops.size() == 0 {
+            return true
+        }
+        return NullFacts.has(this.fresh, e)
+    }
+
+    public void add(const SemaExpr e) {
+        if NullFacts.tracked(e) {
+            NullFacts.addTo(this.known, e)
+            NullFacts.addTo(this.fresh, e)
+        }
+    }
+
+    // kill — `e` is written: what was known of it is gone.
+    public void kill(const SemaExpr e) {
+        if NullFacts.tracked(e) {
+            NullFacts.removeFrom(this.known, e)
+            NullFacts.removeFrom(this.fresh, e)
+            this.kills.add(e)
+        }
+    }
+
+    // assigned — `target = value` (or a declaration with `value`): the target
+    // is written, then known when the value cannot be null — a `new`, or a
+    // variable known here.
+    public void assigned(const SemaExpr target, const SemaExpr value) {
+        this.kill(target)
+        if value == null {
+            return
+        }
+        SemaCall c = value.asCall()
+        if c != null {
+            if c.isNew() {
+                this.add(target)
+            }
+            return
+        }
+        if NullFacts.tracked(value) && this.knows(value) {
+            this.add(target)
+        }
+    }
+
+    public void setDead() {
+        this.dead = true
+    }
+
+    // ── what a condition proves ───────────────────────────────────────────────
+    // proven — the variables `cond` proves not null when it evaluates to `when`:
+    // `x != null` true, `x == null` false, `a && b` true (both), `a || b` false
+    // (both), `!a` the other way.
+    public static void proven(const SemaExpr cond, const bool when, const List<SemaExpr> out) {
+        if cond == null {
+            return
+        }
+        SemaUnary u = cond.asUnary()
+        if u != null {
+            ASTUnary ua = u.getAST()
+            if ua.getOpKind() == ASTUnaryKind.OP_UNARY_NOT_LOG {
+                NullFacts.proven(u.getExpr(), when == false, out)
+            }
+            return
+        }
+        SemaBinary bn = cond.asBinary()
+        if bn == null {
+            return
+        }
+        ASTBinary ba = bn.getAST()
+        ASTBinaryKind k = ba.getBinaryKind()
+        if k == ASTBinaryKind.OP_BINARY_LOGIC_AND {
+            if when {
+                NullFacts.proven(bn.getLeft(), true, out)
+                NullFacts.proven(bn.getRight(), true, out)
+            }
+            return
+        }
+        if k == ASTBinaryKind.OP_BINARY_LOGIC_OR {
+            if when == false {
+                NullFacts.proven(bn.getLeft(), false, out)
+                NullFacts.proven(bn.getRight(), false, out)
+            }
+            return
+        }
+        bool ne = k == ASTBinaryKind.OP_BINARY_COMPARE_NE
+        bool eq = k == ASTBinaryKind.OP_BINARY_COMPARE_EQ
+        if ne == false && eq == false {
+            return
+        }
+        // `x != null` proves x when true, `x == null` when false
+        if ne != when {
+            return
+        }
+        SemaExpr l = bn.getLeft()
+        SemaExpr r = bn.getRight()
+        if NullFacts.tracked(l) && r != null {
+            if r.isNullLiteral() {
+                NullFacts.addTo(out, l)
+            }
+        }
+        if NullFacts.tracked(r) && l != null {
+            if l.isNullLiteral() {
+                NullFacts.addTo(out, r)
+            }
+        }
+    }
+
+    // ── saving and meeting ────────────────────────────────────────────────────
+    public NullState save(const bool terminated) {
+        return new NullState(this.known, this.fresh, this.dead || terminated)
+    }
+
+    public pointer mark() {
+        return this.kills.size()
+    }
+
+    // restore — the facts of `st`, then what `cond` proves when it is `when`
+    // (no condition: null).
+    public void restore(const NullState st, const SemaExpr cond, const bool when) {
+        delete this.known
+        delete this.fresh
+        this.known = NullFacts.copyOf(st.known)
+        this.fresh = NullFacts.copyOf(st.fresh)
+        this.dead = st.dead
+        if cond != null {
+            List<SemaExpr> p = new List<SemaExpr>()
+            NullFacts.proven(cond, when, p)
+            int i = 0
+            while i < p.size() {
+                this.add(p.get(i))
+                i = i + 1
+            }
+            delete p
+        }
+    }
+
+    // meet — two paths join: what both know, unless one of them never arrives.
+    public void meet(const NullState a, const NullState b) {
+        if a.dead {
+            this.restore(b, null, true)
+            return
+        }
+        if b.dead {
+            this.restore(a, null, true)
+            return
+        }
+        List<SemaExpr> k = new List<SemaExpr>()
+        List<SemaExpr> f = new List<SemaExpr>()
+        int i = 0
+        while i < a.known.size() {
+            SemaExpr e = a.known.get(i)
+            if NullFacts.has(b.known, e) {
+                k.add(e)
+                if NullFacts.has(a.fresh, e) && NullFacts.has(b.fresh, e) {
+                    f.add(e)
+                }
+            }
+            i = i + 1
+        }
+        delete this.known
+        delete this.fresh
+        this.known = k
+        this.fresh = f
+        this.dead = false
+    }
+
+    // since — after a region that may be left from inside: what `st` knew and
+    // nothing since `mark` wrote.
+    public void since(const NullState st, const pointer mark) {
+        this.restore(st, null, true)
+        this.dropWritten(mark)
+        this.dead = false
+    }
+
+    public bool writtenSince(const SemaExpr e, const pointer mark) {
+        pointer i = mark
+        while i < this.kills.size() {
+            if this.kills.get(i) == e {
+                return true
+            }
+            i = i + 1
+        }
+        return false
+    }
+
+    public void dropWritten(const pointer mark) {
+        pointer i = mark
+        while i < this.kills.size() {
+            SemaExpr e = this.kills.get(i)
+            NullFacts.removeFrom(this.known, e)
+            NullFacts.removeFrom(this.fresh, e)
+            i = i + 1
+        }
+    }
+
+    // ── loops ─────────────────────────────────────────────────────────────────
+    // loopBegin — a loop starts: nothing in it is fresh yet.
+    public void loopBegin() {
+        NullLoop l = new NullLoop(this.mark(), this.known, this.fresh)
+        this.loops.add(l)
+        delete this.fresh
+        this.fresh = new List<SemaExpr>()
+    }
+
+    // pend — a check emitted on what was known before the innermost loop.
+    public void pend(const pointer br, const SemaExpr e, const bool failsOut) {
+        NullLoop l = this.loops.get(this.loops.size() - 1)
+        l.pendBr.add(br)
+        l.pendVar.add(e)
+        if failsOut {
+            l.pendFails.add(1)
+        } else {
+            l.pendFails.add(0)
+        }
+    }
+
+    // loopEnd — the loop is generated: settle its pending checks, and go on with
+    // what held at its start and nothing in it wrote.
+    public void loopEnd(const CodeGenExpr cge) {
+        NullLoop l = this.loops.get(this.loops.size() - 1)
+        this.loops.remove(this.loops.size() - 1)
+        LLVM llvm = cge.getLLVM()
+        pointer i1
+        llvm.int1TypeInContext(cge.getCgm().getCtx(), i1)
+        pointer never
+        llvm.constInt(i1, 0, false, never)
+        int i = 0
+        while i < l.pendBr.size() {
+            SemaExpr e = l.pendVar.get(i)
+            bool failsOut = l.pendFails.get(i) == 1
+            if this.writtenSince(e, l.killMark) {
+                // the loop writes it: the check is needed, and counts
+                if failsOut {
+                    cge.markFailsHere()
+                }
+            } elsif this.loops.size() > 0 && NullFacts.has(l.outerFresh, e) == false {
+                // known before the enclosing loop too: that loop decides
+                this.pend(l.pendBr.get(i), e, failsOut)
+            } else {
+                llvm.setCondition(l.pendBr.get(i), never)
+            }
+            i = i + 1
+        }
+        delete this.known
+        delete this.fresh
+        this.known = NullFacts.copyOf(l.entry)
+        this.fresh = NullFacts.copyOf(l.outerFresh)
+        this.dropWritten(l.killMark)
+        this.dead = false
+        delete l
+    }
+}

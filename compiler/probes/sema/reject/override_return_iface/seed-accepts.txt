@@ -1,1 +1,0 @@
-The v0.15.2 seed does not compare the return types of an override with the method it overrides (or the interface method it implements): from 0.16.0 an override has the same signature, return types included (fly-lang/fly#340).

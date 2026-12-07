@@ -4,7 +4,7 @@
 // the handle and deletes them after it, and a function that must release its
 // locals on a failure catches it with `handle`, deletes, and fails again. That
 // holds for a failing call, a `fail`, a failing `new` and an index out of range.
-// free() prints, so the output shows what ran; nothing is left for the
+// The destructor prints, so the output shows what ran; nothing is left for the
 // end-of-main report.
 import fly.os.io
 import fly.str
@@ -17,7 +17,7 @@ public class Res {
         this.name = name
     }
 
-    public void free() {
+    delete() {
         io.printLn(str.concat("free ", this.name))
     }
 }

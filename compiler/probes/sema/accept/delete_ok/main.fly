@@ -1,7 +1,7 @@
 import fly.os.io
 
 public interface Closer {
-    void free()
+    void close()
 }
 
 public class Res : Closer {
@@ -9,7 +9,10 @@ public class Res : Closer {
     public Res() {
     }
 
-    public void free() {
+    public void close() {
+    }
+
+    delete() {
         io.printLn("freed")
     }
 }
@@ -23,7 +26,7 @@ public class Holder {
     }
 }
 
-// delete calls free(), releases the object and leaves the reference null; a second
+// delete runs the destructor, releases the object and leaves the reference null; a second
 // delete of the same reference does nothing. Through a field and an interface too.
 void main() {
     Res a = new Res()

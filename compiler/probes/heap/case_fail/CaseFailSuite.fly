@@ -22,7 +22,7 @@ class CaseFailRes {
         this.tag = tag
     }
 
-    public void free() {
+    delete() {
         CaseFailTally.freed = CaseFailTally.freed + 1
         CaseFailTally.order = str.concat(CaseFailTally.order, this.tag)
     }

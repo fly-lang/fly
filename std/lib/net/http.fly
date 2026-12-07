@@ -362,7 +362,7 @@ public string dechunk(const string body) {
         return res
     }
     pointer buf = 0
-    fly.runtime.mem_alloc((ulong)want, buf)
+    runtime.str_alloc((ulong)want, buf)
     int n = str.len(body)
     int o = 0
     int i = 0
@@ -380,7 +380,7 @@ public string dechunk(const string body) {
                 int k = 0
                 while k < sz {
                     byte b = str.byteAt(body, dataStart + k)
-                    fly.llvm.strPoke(buf, o + k, b)
+                    llvm.strPoke(buf, o + k, b)
                     k = k + 1
                 }
                 o = o + sz
@@ -388,7 +388,7 @@ public string dechunk(const string body) {
             }
         }
     }
-    fly.llvm.strMake(buf, o, res)
+    llvm.strMake(buf, o, res)
     return res
 }
 
@@ -904,7 +904,7 @@ public string redirectTarget(const string resp, const string baseUrl) {
 //     [24..27] int bndLen
 //     [28..31] (padding)
 //
-// The body grows by doubling and is handed to strMake once, at mpFinish.
+// The body grows by doubling and is copied into a string once, at mpFinish.
 
 private void mpRoom(const pointer h, const int need) {
     int len = mem.readInt(h, 8)
@@ -918,7 +918,7 @@ private void mpRoom(const pointer h, const int need) {
     }
     pointer data = mem.readPtr(h, 0)
     pointer bigger = 0
-    fly.runtime.mem_realloc(data, (ulong)want, bigger)
+    runtime.mem_realloc(data, (ulong)want, bigger)
     mem.writePtr(h, 0, bigger)
     mem.writeInt(h, 12, want)
 }
@@ -934,7 +934,7 @@ private void mpPut(const pointer h, const string s) {
     int i = 0
     while i < n {
         byte b = str.byteAt(s, i)
-        fly.llvm.strPoke(data, len + i, b)
+        llvm.strPoke(data, len + i, b)
         i = i + 1
     }
     mem.writeInt(h, 8, len + n)
@@ -947,10 +947,7 @@ private string mpBoundary(const pointer h) {
     if bnd == 0 || bl <= 0 {
         return res
     }
-    pointer copy = 0
-    fly.runtime.mem_alloc((ulong)bl, copy)
-    mem.copy(copy, bnd, bl)
-    fly.llvm.strMake(copy, bl, res)
+    res = str.fromBytes(bnd, bl)
     return res
 }
 
@@ -963,21 +960,21 @@ public pointer mpNew(const string boundary) {
         b = "FlyBoundary7MA4YWxkTrZu0gW"
     }
     pointer h = 0
-    fly.runtime.mem_alloc(32, h)
+    runtime.mem_alloc(32, h)
     mem.zero(h, 32)
     int cap = 256
     pointer data = 0
-    fly.runtime.mem_alloc((ulong)cap, data)
+    runtime.mem_alloc((ulong)cap, data)
     mem.writePtr(h, 0, data)
     mem.writeInt(h, 8, 0)
     mem.writeInt(h, 12, cap)
     int bl = str.len(b)
     pointer bnd = 0
-    fly.runtime.mem_alloc((ulong)bl, bnd)
+    runtime.mem_alloc((ulong)bl, bnd)
     int i = 0
     while i < bl {
         byte c = str.byteAt(b, i)
-        fly.llvm.strPoke(bnd, i, c)
+        llvm.strPoke(bnd, i, c)
         i = i + 1
     }
     mem.writePtr(h, 16, bnd)
@@ -1062,10 +1059,7 @@ public string mpFinish(const pointer h) {
     if len <= 0 {
         return res
     }
-    pointer copy = 0
-    fly.runtime.mem_alloc((ulong)len, copy)
-    mem.copy(copy, data, len)
-    fly.llvm.strMake(copy, len, res)
+    res = str.fromBytes(data, len)
     return res
 }
 
@@ -1076,13 +1070,13 @@ public void mpFree(const pointer h) {
     }
     pointer data = mem.readPtr(h, 0)
     if data != 0 {
-        fly.runtime.mem_free(data, 0)
+        runtime.mem_free(data, 0)
     }
     pointer bnd = mem.readPtr(h, 16)
     if bnd != 0 {
-        fly.runtime.mem_free(bnd, 0)
+        runtime.mem_free(bnd, 0)
     }
-    fly.runtime.mem_free(h, 32)
+    runtime.mem_free(h, 32)
 }
 
 // ── Client (these touch the network) ─────────────────────────────────────────
@@ -1203,7 +1197,7 @@ public void connClose(const long s) {
 // httpsAvailable — the runtime has a whole-client HTTPS backend (WinHTTP).
 public bool httpsAvailable() {
     int v = 0
-    fly.runtime.net_https_available(v)
+    runtime.net_https_available(v)
     return v != 0
 }
 
@@ -1236,14 +1230,14 @@ private pointer cstr(const string s) {
         return 0
     }
     pointer buf = 0
-    fly.runtime.mem_alloc((ulong)(n + 1), buf)
+    runtime.mem_alloc((ulong)(n + 1), buf)
     int i = 0
     while i < n {
         byte b = str.byteAt(s, i)
-        fly.llvm.strPoke(buf, i, b)
+        llvm.strPoke(buf, i, b)
         i = i + 1
     }
-    fly.llvm.strPoke(buf, n, 0)
+    llvm.strPoke(buf, n, 0)
     return buf
 }
 
@@ -1260,24 +1254,24 @@ private int httpsRequest(const string verb, const string host, const int port,
     pointer cOut = cstr(outPath)
     int blen = str.len(bodyIn)
     int st = 0
-    fly.runtime.net_https_request(cVerb, cHost, port, cPath, cHdrs, cBody, blen, cOut, st)
+    runtime.net_https_request(cVerb, cHost, port, cPath, cHdrs, cBody, blen, cOut, st)
     if cVerb != 0 {
-        fly.runtime.mem_free(cVerb, 0)
+        runtime.mem_free(cVerb, 0)
     }
     if cHost != 0 {
-        fly.runtime.mem_free(cHost, 0)
+        runtime.mem_free(cHost, 0)
     }
     if cPath != 0 {
-        fly.runtime.mem_free(cPath, 0)
+        runtime.mem_free(cPath, 0)
     }
     if cHdrs != 0 {
-        fly.runtime.mem_free(cHdrs, 0)
+        runtime.mem_free(cHdrs, 0)
     }
     if cBody != 0 {
-        fly.runtime.mem_free(cBody, 0)
+        runtime.mem_free(cBody, 0)
     }
     if cOut != 0 {
-        fly.runtime.mem_free(cOut, 0)
+        runtime.mem_free(cOut, 0)
     }
     return st
 }

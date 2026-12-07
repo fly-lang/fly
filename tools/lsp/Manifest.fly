@@ -3,21 +3,17 @@ import fly.meta.*
 // ─────────────────────────────────────────────────────────────────────────────
 // Manifest.fly — the package manifest of fly-lsp, the Fly language server. A
 // package of its own inside the Fly tree (fly-lang/fly#296): it compiles its own
-// sources (lib/) and links what the root Manifest.fly built - the standard
-// library (lib/) and the compiler's front end (lib/compiler, the `compiler`
-// target) - instead of compiling the compiler's sources again.
+// sources (lib/) and links what the workspace built before it - the standard
+// library (lib/) and the compiler, the dynamic library of the `compiler`
+// package (lib/compiler, fly-lang/fly#354), which carries LLVM - instead of
+// compiling the compiler's sources again.
 //
-// Built after the root, into the same output directory, from this directory:
-//
-//     fly build --profile dist --out-dir <root>/.fly/bootstrap/stage2
-//
-// which is what ci/*/build_stage2 runs (`@out` below is that directory). The
-// suites of test/ are run by ci/*/test_tools.
-//
-// `version` is the version of Fly, the release this tool ships in: the root
-// Manifest.fly holds it, and ci/*/test_fly_build fails when the two differ.
-// Keep the line's shape (`string version = "x.y.z"`): the guard reads it with a
-// pattern.
+// A package of the root's workspace (Workspace.fly, fly-lang/fly#297): `fly
+// build` at the root builds it after the root, into the same output directory,
+// which `@out` below names; built here alone it writes there too. Its suites
+// (test/) run with `fly test` here, compiled with this target's settings, once
+// the root is built (ci/*/test_tools). It writes no `version` or `flyVersion`:
+// those of the root manifest are its own, the release it ships in.
 //
 // No `namespace`: a manifest with none is never taken for a source of the tree
 // (the root manifest declares one, and a second file of it would be read with it).
@@ -25,17 +21,10 @@ import fly.meta.*
 
 class Manifest : fly.meta.Manifest {
     string name = "fly-lsp"
-    string version = "0.16.0"
     string description = "The Fly language server"
     string license = "Apache-2.0"
-    string flyVersion = "0.15.2"
     string homepage = "https://flylang.org"
     string repository = "https://github.com/fly-lang/fly"
-
-    // The front end reaches LLVM through its C API (compiler/lib/codegen), and a
-    // library does not carry the native libraries its code asks for: the program
-    // that links it names them.
-    string[] linkLibs = { "LLVM-20" }
 
     // The profiles of the root manifest: the tools are built with the toolchain,
     // by the same stage, and a release carries no path of the machine that built
@@ -48,8 +37,17 @@ class Manifest : fly.meta.Manifest {
     }
 
     Target[] targets = {
-        { name = "fly-lsp", dir = "bin", srcDirs = { "lib" }, entry = "lib/FlyLsp.fly",
-          libDirs = { "@out/lib", "@out/lib/compiler" }, rpaths = { "$ORIGIN/../lib" },
-          flags = { "--runtime-lib-dir", "@out/lib", "--llvm-lib-dir", "../../.fly/bootstrap/llvm/lib" } }
+        // One per system, each naming its program `fly-lsp`: on Windows in the top
+        // directory next to fly.exe and the DLLs, on Linux and macOS in bin/
+        // (fly-lang/fly#365).
+        { name = "fly-lsp-windows", os = "windows", artifact = "fly-lsp", srcDirs = { "lib" },
+          entry = "lib/FlyLsp.fly", libDirs = { "@out/lib", "@out/lib/compiler" },
+          flags = { "--runtime-lib-dir", "@out/lib" } },
+        { name = "fly-lsp-linux", os = "linux", artifact = "fly-lsp", dir = "bin", srcDirs = { "lib" },
+          entry = "lib/FlyLsp.fly", libDirs = { "@out/lib", "@out/lib/compiler" }, rpaths = { "$ORIGIN/../lib" },
+          flags = { "--runtime-lib-dir", "@out/lib" } },
+        { name = "fly-lsp-macos", os = "macos", artifact = "fly-lsp", dir = "bin", srcDirs = { "lib" },
+          entry = "lib/FlyLsp.fly", libDirs = { "@out/lib", "@out/lib/compiler" }, rpaths = { "$ORIGIN/../lib" },
+          flags = { "--runtime-lib-dir", "@out/lib" } }
     }
 }

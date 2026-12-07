@@ -79,8 +79,8 @@ public class LockedPackage : Pooled {
         return this.deps.get(i)
     }
 
-    // free — the objects this one owns go with it.
-    public void free() {
+    // delete() — the objects this one owns go with it.
+    delete() {
         delete this.deps
     }
 }
@@ -210,8 +210,8 @@ public class Lockfile : Pooled {
         fs.writeStr(path, this.serialize(), 420)
     }
 
-    // free — the objects this one owns go with it.
-    public void free() {
+    // delete() — the objects this one owns go with it.
+    delete() {
         delete this.packages
     }
 }

@@ -1,1 +1,0 @@
-fly-lang/fly#315: the check must survive the optimizer.

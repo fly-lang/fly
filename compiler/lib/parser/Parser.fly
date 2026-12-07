@@ -543,7 +543,8 @@ public class Parser {
         if str.indexOf(text, bs) < 0 {
             return text
         }
-        pointer buf = mem.alloc(n + 1)
+        pointer buf = 0
+        fly.runtime.str_alloc((ulong)(n + 1), buf)
         int o = 0
         int i = 0
         while i < n {
@@ -581,6 +582,7 @@ public class Parser {
                         xe = n
                     }
                     this.reportErrStr(DiagID.err_parser_bad_escape, str.substring(text, i, xe))
+                    fly.runtime.str_free(buf)
                     return text
                 }
                 v = h1 * 16 + h2
@@ -611,6 +613,7 @@ public class Parser {
                         ue = n
                     }
                     this.reportErrStr(DiagID.err_parser_bad_escape, str.substring(text, i, ue))
+                    fly.runtime.str_free(buf)
                     return text
                 }
                 o = o + utf8Encode(buf, o, cp)
@@ -618,13 +621,16 @@ public class Parser {
                 continue
             } else {
                 this.reportErrStr(DiagID.err_parser_bad_escape, str.substring(text, i, i + 2))
+                fly.runtime.str_free(buf)
                 return text
             }
             mem.writeByte(buf, o, (byte)v)
             o = o + 1
             i = i + used
         }
-        return str.fromBytes(buf, o)
+        string res = ""
+        fly.llvm.strMake(buf, o, res)
+        return res
     }    public string curText() {
         return this.lx.tokenText(this.cur)
     }
@@ -1083,9 +1089,9 @@ public class Parser {
         }
     }
 
-    // free — a pool no module took (parseModule never ran), or the tree of the
+    // delete() — a pool no module took (parseModule never ran), or the tree of the
     // module parsed when no caller took it, goes with the parser.
-    public void free() {
+    delete() {
         if this.pool != null {
             delete this.pool
         }
@@ -1431,6 +1437,14 @@ public class Parser {
     public List<ASTParam> parseParams() {
         return ParserFunction.parseParams(this)
     }
+    // parseNofail — the `nofail` written after a parameter list (fly-lang/fly#317).
+    public bool parseNofail() {
+        if this.curIsKw("nofail") {
+            this.bump()
+            return true
+        }
+        return false
+    }
 
     // ── ParseFunction ─────────────────────────────────────────────────────────
     public ASTFunction parseFunction(const List<ASTModifier> mods) {
@@ -1460,12 +1474,14 @@ public class Parser {
                     htp = this.parseTypeParams()
                 }
                 List<ASTParam> hparams = this.parseParams()
+                bool hnf = this.parseNofail()
                 ASTBlockStmt hbody = null
                 if this.curIsPunct("{") {
                     hbody = this.parseBlock()
                 }
                 ASTFunction hf = ASTBuilder.CreateFunction(this.module, loc, hn, mods, hparams, hbody)
                 hf.setNameLoc(hnloc)
+                hf.setNofail(hnf)
                 hf.setReturnType(ASTBuilder.CreateVoidType(loc))
                 List<ASTType> hftp = hf.getTypeParams()
                 int hti = 0
@@ -1516,6 +1532,7 @@ public class Parser {
             typeParams = this.parseTypeParams()
         }
         List<ASTParam> params = this.parseParams()
+        bool fnf = this.parseNofail()
         ASTBlockStmt body = null
         this.beginBody()
         if this.curIsPunct("{") {
@@ -1524,6 +1541,7 @@ public class Parser {
         ASTFunction f = ASTBuilder.CreateFunction(this.module, loc, nm, mods, params, body)
         this.endBody(f)
         f.setNameLoc(nloc)
+        f.setNofail(fnf)
         // A function ends where its body ends; a bodiless declaration keeps the
         // default (its own start), which yields an empty range rather than a wrong one.
         if body != null {
@@ -1934,10 +1952,66 @@ public class Parser {
         }
         ASTCaseStmt c = ASTBuilder.CreateCaseStmt(block, loc, labelExpr, body)
         c.setLabel(label)
+        // `expect` on the line the body ends on (fly-lang/fly#309); on the next
+        // line it would begin a statement of its own
+        if this.curIsIdent() && str.equals(this.curText(), "expect") && this.curLine() == this.prevTokenLine() {
+            this.parseCaseExpect(c)
+        }
     }
 
-    // parseDelete — `delete x`: free the object x refers to (calling its `free()`
-    // first when the class declares one) and set x to null. The target must sit on
+    // parseCaseExpect — after a case's body: `expect fail <code>`,
+    // `expect fail <code>, "<message>"` or `expect crash` (fly-lang/fly#309). The
+    // case then runs in a process of its own, which must end that way: with the
+    // exit code (and, when given, stderr holding the message), or by a crash. The
+    // code is a number from 1 up; a crash takes no message, since what it prints
+    // differs between systems.
+    public void parseCaseExpect(const ASTCaseStmt c) {
+        int line = this.curLine()
+        this.bump()                                     // expect
+        if this.curLine() != line {
+            this.reportErr(DiagID.err_parser_case_expect)
+            return
+        }
+        if this.curIsIdent() && str.equals(this.curText(), "crash") {
+            this.bump()
+            if this.curLine() == line && this.curIsPunct(",") {
+                this.reportErr(DiagID.err_parser_case_expect_crash_message)
+                return
+            }
+            c.setExpect(2, 0, "")
+            return
+        }
+        if this.curIsKw("fail") == false {
+            this.reportErr(DiagID.err_parser_case_expect)
+            return
+        }
+        this.bump()                                     // fail
+        if this.curLine() != line || this.curIsNumber() == false {
+            this.reportErr(DiagID.err_parser_case_expect_code)
+            return
+        }
+        int perr = 0
+        int code = str.toInt(this.curText(), perr)
+        if perr != 0 || code <= 0 {
+            this.reportErr(DiagID.err_parser_case_expect_code)
+            return
+        }
+        this.bump()
+        string message = ""
+        if this.curLine() == line && this.curIsPunct(",") {
+            this.bump()
+            if this.curLine() != line || this.curIsStringLit() == false {
+                this.reportErr(DiagID.err_parser_case_expect)
+                return
+            }
+            message = this.curStringValue()
+            this.bump()
+        }
+        c.setExpect(1, code, message)
+    }
+
+    // parseDelete — `delete x`: free the object x refers to (running its
+    // destructors first) and set x to null. The target must sit on
     // the keyword's line, like a `return` value; what it may be (a variable or a
     // field holding a class reference) is checked by the resolver.
     public void parseDelete(const ASTBlockStmt block) {

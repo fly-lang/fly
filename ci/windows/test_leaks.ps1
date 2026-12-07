@@ -12,7 +12,7 @@
 # probe stays at the process baseline (~4 MB). The ceiling sits well between.
 # The suites cannot see this: a leak changes no value, it only grows the heap.
 #
-# The probes are compiled by .fly/bootstrap/stage$STAGE/bin/fly.exe (default STAGE=2,
+# The probes are compiled by .fly/bootstrap/stage$STAGE/fly.exe (default STAGE=2,
 # the compiler that ships and that compiles user programs). The seed is not
 # involved: these are self-host codegen properties.
 # -----------------------------------------------------------------------------
@@ -23,7 +23,7 @@ Set-Location (Resolve-Path (Join-Path $PSScriptRoot '..\..'))
 
 $STAGE = if ($env:STAGE) { $env:STAGE } else { '2' }
 $env:STAGE = $STAGE
-$FLY = if ($env:FLY) { $env:FLY } else { ".fly/bootstrap/stage$STAGE/bin/fly.exe" }
+$FLY = if ($env:FLY) { $env:FLY } else { ".fly/bootstrap/stage$STAGE/fly.exe" }
 if (-not (Test-Path $FLY -PathType Leaf)) { Write-Host "error: compiler '$FLY' not found."; exit 1 }
 $FLY = (Resolve-Path $FLY).Path
 

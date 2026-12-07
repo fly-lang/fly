@@ -32,20 +32,15 @@
 # only a script can build: a library compiled by the seed.
 #
 # ci/abi_probes/<name>/  lib/ by .fly/bootstrap/stage0 (the seed, the previous release):
-#   the calling convention across releases. SUSPENDED on this series
-#   (SEED_NAMES_AGREE): from 0.16 a parameter of class, struct or enum type is
-#   spelled with its namespace in a symbol (`_C9probe.Rec`, fly-lang/fly#288;
-#   `_CRec` in the 0.15.2 seed), and a namespace with its dots
-#   (fly-lang/fly#283), so a library built by the seed does not link into a
-#   program built by this tree. The probes come back when the seed is a release
-#   that spells the symbols the same way: set SEED_NAMES_AGREE to 1 then.
+#   the calling convention across releases. Suspended on the 0.16 line, whose
+#   seed (0.15.2) spelled a symbol without its namespace (fly-lang/fly#283,
+#   fly-lang/fly#288); back from 0.17, whose seed spells them as the tree does
+#   (fly-lang/fly#308).
 #
 # STAGE selects the self-host under test (default 2, the compiler that ships).
 # -----------------------------------------------------------------------------
 set -u
 cd "$(dirname "$0")/../.."
-
-SEED_NAMES_AGREE=0
 
 STAGE="${STAGE:-2}"
 FLY="${FLY:-.fly/bootstrap/stage$STAGE/bin/fly}"
@@ -55,10 +50,8 @@ FLY="$(cd "$(dirname "$FLY")" && pwd)/$(basename "$FLY")"
 # The seed. Deliberately NOT overridable by $FLY - the point of its probes is
 # that the two sides are DIFFERENT compilers.
 SEED='.fly/bootstrap/stage0/bin/fly'
-if [ "$SEED_NAMES_AGREE" -eq 1 ]; then
-    [ -x "$SEED" ] || { echo "error: seed compiler '$SEED' not found - run ci/linux/stage0.sh first."; exit 1; }
-    SEED="$(cd "$(dirname "$SEED")" && pwd)/$(basename "$SEED")"
-fi
+[ -x "$SEED" ] || { echo "error: seed compiler '$SEED' not found - run ci/linux/stage0.sh first."; exit 1; }
+SEED="$(cd "$(dirname "$SEED")" && pwd)/$(basename "$SEED")"
 
 # The standard library's headers, for a probe that imports it: the lib dir next
 # to the compiler under test (its LLVM and lldb libraries are not linked).
@@ -69,7 +62,6 @@ mkdir -p "$OUT"
 
 failed=0
 passed=0
-skipped=0
 for probe in ci/abi_probes/*/; do
     [ -d "$probe" ] || continue
     base="$(basename "$probe")"
@@ -77,10 +69,6 @@ for probe in ci/abi_probes/*/; do
         ci/abi_probes/*) seedSide=1; name="seed/$base" ;;
         *) seedSide=0; name="lib/$base" ;;
     esac
-    if [ "$seedSide" -eq 1 ] && [ "$SEED_NAMES_AGREE" -ne 1 ]; then
-        echo "  skip  $name - suspended: the seed spells the symbols differently (see the header)"
-        skipped=$((skipped + 1)); continue
-    fi
     if [ "$seedSide" -eq 1 ]; then libFly="$SEED"; else libFly="$FLY"; fi
     stem="abi_$base"
     dir="$OUT/$(echo "$name" | tr '/' '_')"
@@ -191,7 +179,7 @@ for probe in ci/abi_probes/*/; do
     passed=$((passed + 1))
 done
 
-if [ "$passed" -eq 0 ] && [ "$failed" -eq 0 ] && [ "$skipped" -eq 0 ]; then echo 'error: no probe under ci/abi_probes'; exit 1; fi
+if [ "$passed" -eq 0 ] && [ "$failed" -eq 0 ]; then echo 'error: no probe under ci/abi_probes'; exit 1; fi
 if [ "$failed" -gt 0 ]; then echo "test_abi: $failed probe(s) failed"; exit 1; fi
-echo "test_abi: all checks passed ($passed probe(s), $skipped suspended)"
+echo "test_abi: all checks passed ($passed probe(s))"
 exit 0

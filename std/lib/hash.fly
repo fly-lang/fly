@@ -1,7 +1,9 @@
 namespace fly.hash
 
+import fly.codec
 import fly.llvm
 import fly.mem
+import fly.runtime
 import fly.str
 import fly.os.fs
 import fly.math
@@ -14,6 +16,11 @@ import fly.math
 // auth, build fingerprints and any user program all want it. fly.driver now
 // forwards to this module in one line each, so every existing caller is
 // untouched.
+//
+// SHA-256, SHA-512 (FIPS 180-4), HMAC over both (RFC 2104, fly-lang/fly#216) and
+// CRC-32. Each digest has a hex form and a byte form (`…Bytes`: the raw digest,
+// for keys and for feeding another hash). Random bytes and the constant-time
+// comparison of a MAC are in fly.crypto.
 //
 // Errors follow the std sentinel convention: a digest is "" only when the input
 // could not be read.
@@ -39,11 +46,11 @@ uint sha256Rotr(const uint x, const uint n) {
 
 uint sha256LoadU(const pointer p, const int off) {
     int v = 0
-    fly.llvm.ptrReadInt(p, off, v)
+    llvm.ptrReadInt(p, off, v)
     return (uint)v
 }
 void sha256StoreU(const pointer p, const int off, const uint v) {
-    fly.llvm.ptrPokeInt(p, off, (int)v)
+    llvm.ptrPokeInt(p, off, (int)v)
 }
 
 // sha256FillK — the 64 round constants (frac parts of cube roots of the first 64
@@ -117,7 +124,8 @@ void sha256FillK(const pointer K) {
 
 // sha256HexU — a uint as 8 lowercase hex digits, big-endian.
 string sha256HexU(const uint v) {
-    pointer buf = mem.alloc(8)
+    pointer buf = 0
+    runtime.str_alloc(8, buf)
     int i = 0
     while i < 8 {
         uint shift = (uint)((7 - i) * 4)
@@ -128,16 +136,29 @@ string sha256HexU(const uint v) {
         } else {
             c = (byte)(87 + nib)
         }
-        fly.llvm.strPoke(buf, i, c)
+        llvm.strPoke(buf, i, c)
         i = i + 1
     }
     string s = ""
-    fly.llvm.strMake(buf, 8, s)
+    llvm.strMake(buf, 8, s)
     return s
+}
+
+// sha256PutU — v as 4 big-endian bytes at out[off].
+void sha256PutU(const pointer out, const int off, const uint v) {
+    llvm.ptrPokeByte(out, off, (byte)((v >> 24) & 255))
+    llvm.ptrPokeByte(out, off + 1, (byte)((v >> 16) & 255))
+    llvm.ptrPokeByte(out, off + 2, (byte)((v >> 8) & 255))
+    llvm.ptrPokeByte(out, off + 3, (byte)(v & 255))
 }
 
 // sha256Digest — the 64-char lowercase hex digest of `data` (no "sha256:" prefix).
 string sha256Digest(const string data) {
+    return codec.hexEncode(sha256Raw(data))
+}
+
+// sha256Raw — the 32 bytes of the SHA-256 digest of `data`.
+string sha256Raw(const string data) {
     int msgLen = str.len(data)
     int padLen = msgLen + 1
     while padLen % 64 != 56 {
@@ -149,13 +170,13 @@ string sha256Digest(const string data) {
     int i = 0
     while i < msgLen {
         byte b = str.byteAt(data, i)
-        fly.llvm.ptrPokeByte(m, i, b)
+        llvm.ptrPokeByte(m, i, b)
         i = i + 1
     }
-    fly.llvm.ptrPokeByte(m, msgLen, 128)
+    llvm.ptrPokeByte(m, msgLen, 128)
     i = msgLen + 1
     while i < padLen {
-        fly.llvm.ptrPokeByte(m, i, 0)
+        llvm.ptrPokeByte(m, i, 0)
         i = i + 1
     }
     long bitLen = (long)msgLen * 8
@@ -163,7 +184,7 @@ string sha256Digest(const string data) {
     while i < 8 {
         long sh = (long)((7 - i) * 8)
         long bv = (bitLen >> sh) & 255
-        fly.llvm.ptrPokeByte(m, padLen + i, (byte)bv)
+        llvm.ptrPokeByte(m, padLen + i, (byte)bv)
         i = i + 1
     }
 
@@ -193,10 +214,10 @@ string sha256Digest(const string data) {
             byte b1 = 0
             byte b2 = 0
             byte b3 = 0
-            fly.llvm.ptrReadByte(m, o, b0)
-            fly.llvm.ptrReadByte(m, o + 1, b1)
-            fly.llvm.ptrReadByte(m, o + 2, b2)
-            fly.llvm.ptrReadByte(m, o + 3, b3)
+            llvm.ptrReadByte(m, o, b0)
+            llvm.ptrReadByte(m, o + 1, b1)
+            llvm.ptrReadByte(m, o + 2, b2)
+            llvm.ptrReadByte(m, o + 3, b3)
             uint w = (((uint)b0 & 255) << 24) | (((uint)b1 & 255) << 16) | (((uint)b2 & 255) << 8) | ((uint)b3 & 255)
             sha256StoreU(W, t * 4, w)
             t = t + 1
@@ -260,15 +281,320 @@ string sha256Digest(const string data) {
     mem.free(K, 256)
     mem.free(W, 256)
 
-    string r = sha256HexU(h0)
-    r = str.concat(r, sha256HexU(h1))
-    r = str.concat(r, sha256HexU(h2))
-    r = str.concat(r, sha256HexU(h3))
-    r = str.concat(r, sha256HexU(h4))
-    r = str.concat(r, sha256HexU(h5))
-    r = str.concat(r, sha256HexU(h6))
-    r = str.concat(r, sha256HexU(h7))
-    return r
+    pointer out = 0
+    runtime.str_alloc(32, out)
+    sha256PutU(out, 0, h0)
+    sha256PutU(out, 4, h1)
+    sha256PutU(out, 8, h2)
+    sha256PutU(out, 12, h3)
+    sha256PutU(out, 16, h4)
+    sha256PutU(out, 20, h5)
+    sha256PutU(out, 24, h6)
+    sha256PutU(out, 28, h7)
+    string res = ""
+    llvm.strMake(out, 32, res)
+    return res
+}
+
+// ── SHA-512 ───────────────────────────────────────────────────────────────────
+// FIPS 180-4 §6.4: 128-byte blocks, 80 rounds over 64-bit words. Every addition
+// wraps (math.wrapAddUL): ulong `+` stops the program on overflow, and the hash
+// is defined modulo 2^64. The constants are decimal, Fly has no hex literals.
+
+ulong sha512Rotr(const ulong x, const ulong n) {
+    return (x >> n) | (x << (64 - n))
+}
+
+ulong sha512LoadUL(const pointer p, const int off) {
+    long v = 0
+    llvm.ptrReadLong(p, off, v)
+    return (ulong)v
+}
+
+void sha512StoreUL(const pointer p, const int off, const ulong v) {
+    llvm.ptrPokeLong(p, off, (long)v)
+}
+
+// sha512PutUL — v as 8 big-endian bytes at out[off].
+void sha512PutUL(const pointer out, const int off, const ulong v) {
+    int i = 0
+    while i < 8 {
+        ulong sh = (ulong)((7 - i) * 8)
+        llvm.ptrPokeByte(out, off + i, (byte)((v >> sh) & 255))
+        i = i + 1
+    }
+}
+
+// sha512FillK — the 80 round constants (first 64 bits of the fractional parts of
+// the cube roots of the first 80 primes).
+void sha512FillK(const pointer K) {
+    sha512StoreUL(K, 0, 4794697086780616226)
+    sha512StoreUL(K, 8, 8158064640168781261)
+    sha512StoreUL(K, 16, 13096744586834688815)
+    sha512StoreUL(K, 24, 16840607885511220156)
+    sha512StoreUL(K, 32, 4131703408338449720)
+    sha512StoreUL(K, 40, 6480981068601479193)
+    sha512StoreUL(K, 48, 10538285296894168987)
+    sha512StoreUL(K, 56, 12329834152419229976)
+    sha512StoreUL(K, 64, 15566598209576043074)
+    sha512StoreUL(K, 72, 1334009975649890238)
+    sha512StoreUL(K, 80, 2608012711638119052)
+    sha512StoreUL(K, 88, 6128411473006802146)
+    sha512StoreUL(K, 96, 8268148722764581231)
+    sha512StoreUL(K, 104, 9286055187155687089)
+    sha512StoreUL(K, 112, 11230858885718282805)
+    sha512StoreUL(K, 120, 13951009754708518548)
+    sha512StoreUL(K, 128, 16472876342353939154)
+    sha512StoreUL(K, 136, 17275323862435702243)
+    sha512StoreUL(K, 144, 1135362057144423861)
+    sha512StoreUL(K, 152, 2597628984639134821)
+    sha512StoreUL(K, 160, 3308224258029322869)
+    sha512StoreUL(K, 168, 5365058923640841347)
+    sha512StoreUL(K, 176, 6679025012923562964)
+    sha512StoreUL(K, 184, 8573033837759648693)
+    sha512StoreUL(K, 192, 10970295158949994411)
+    sha512StoreUL(K, 200, 12119686244451234320)
+    sha512StoreUL(K, 208, 12683024718118986047)
+    sha512StoreUL(K, 216, 13788192230050041572)
+    sha512StoreUL(K, 224, 14330467153632333762)
+    sha512StoreUL(K, 232, 15395433587784984357)
+    sha512StoreUL(K, 240, 489312712824947311)
+    sha512StoreUL(K, 248, 1452737877330783856)
+    sha512StoreUL(K, 256, 2861767655752347644)
+    sha512StoreUL(K, 264, 3322285676063803686)
+    sha512StoreUL(K, 272, 5560940570517711597)
+    sha512StoreUL(K, 280, 5996557281743188959)
+    sha512StoreUL(K, 288, 7280758554555802590)
+    sha512StoreUL(K, 296, 8532644243296465576)
+    sha512StoreUL(K, 304, 9350256976987008742)
+    sha512StoreUL(K, 312, 10552545826968843579)
+    sha512StoreUL(K, 320, 11727347734174303076)
+    sha512StoreUL(K, 328, 12113106623233404929)
+    sha512StoreUL(K, 336, 14000437183269869457)
+    sha512StoreUL(K, 344, 14369950271660146224)
+    sha512StoreUL(K, 352, 15101387698204529176)
+    sha512StoreUL(K, 360, 15463397548674623760)
+    sha512StoreUL(K, 368, 17586052441742319658)
+    sha512StoreUL(K, 376, 1182934255886127544)
+    sha512StoreUL(K, 384, 1847814050463011016)
+    sha512StoreUL(K, 392, 2177327727835720531)
+    sha512StoreUL(K, 400, 2830643537854262169)
+    sha512StoreUL(K, 408, 3796741975233480872)
+    sha512StoreUL(K, 416, 4115178125766777443)
+    sha512StoreUL(K, 424, 5681478168544905931)
+    sha512StoreUL(K, 432, 6601373596472566643)
+    sha512StoreUL(K, 440, 7507060721942968483)
+    sha512StoreUL(K, 448, 8399075790359081724)
+    sha512StoreUL(K, 456, 8693463985226723168)
+    sha512StoreUL(K, 464, 9568029438360202098)
+    sha512StoreUL(K, 472, 10144078919501101548)
+    sha512StoreUL(K, 480, 10430055236837252648)
+    sha512StoreUL(K, 488, 11840083180663258601)
+    sha512StoreUL(K, 496, 13761210420658862357)
+    sha512StoreUL(K, 504, 14299343276471374635)
+    sha512StoreUL(K, 512, 14566680578165727644)
+    sha512StoreUL(K, 520, 15097957966210449927)
+    sha512StoreUL(K, 528, 16922976911328602910)
+    sha512StoreUL(K, 536, 17689382322260857208)
+    sha512StoreUL(K, 544, 500013540394364858)
+    sha512StoreUL(K, 552, 748580250866718886)
+    sha512StoreUL(K, 560, 1242879168328830382)
+    sha512StoreUL(K, 568, 1977374033974150939)
+    sha512StoreUL(K, 576, 2944078676154940804)
+    sha512StoreUL(K, 584, 3659926193048069267)
+    sha512StoreUL(K, 592, 4368137639120453308)
+    sha512StoreUL(K, 600, 4836135668995329356)
+    sha512StoreUL(K, 608, 5532061633213252278)
+    sha512StoreUL(K, 616, 6448918945643986474)
+    sha512StoreUL(K, 624, 6902733635092675308)
+    sha512StoreUL(K, 632, 7801388544844847127)
+}
+
+// sha512Raw — the 64 bytes of the SHA-512 digest of `data`.
+string sha512Raw(const string data) {
+    int msgLen = str.len(data)
+    int padLen = msgLen + 1
+    while padLen % 128 != 112 {
+        padLen = padLen + 1
+    }
+    int totalLen = padLen + 16
+
+    pointer m = mem.alloc(totalLen)
+    int i = 0
+    while i < msgLen {
+        byte b = 0
+        llvm.strByteAt(data, i, b)
+        llvm.ptrPokeByte(m, i, b)
+        i = i + 1
+    }
+    llvm.ptrPokeByte(m, msgLen, 128)
+    i = msgLen + 1
+    while i < padLen + 8 {
+        llvm.ptrPokeByte(m, i, 0)
+        i = i + 1
+    }
+    // the length in bits, 128 bits big-endian: a string is shorter than 2^61
+    // bytes, so the high 64 bits are the zeros written above
+    ulong bitLen = (ulong)msgLen * 8
+    sha512PutUL(m, padLen + 8, bitLen)
+
+    pointer K = mem.alloc(640)
+    sha512FillK(K)
+    pointer W = mem.alloc(640)
+
+    ulong h0 = 7640891576956012808
+    ulong h1 = 13503953896175478587
+    ulong h2 = 4354685564936845355
+    ulong h3 = 11912009170470909681
+    ulong h4 = 5840696475078001361
+    ulong h5 = 11170449401992604703
+    ulong h6 = 2270897969802886507
+    ulong h7 = 6620516959819538809
+    ulong ones = 18446744073709551615
+
+    int nblk = totalLen / 128
+    int blk = 0
+    while blk < nblk {
+        int base = blk * 128
+        int t = 0
+        while t < 16 {
+            ulong w = 0
+            int k = 0
+            while k < 8 {
+                byte bk = 0
+                llvm.ptrReadByte(m, base + t * 8 + k, bk)
+                int bi = bk
+                w = (w << 8) | (ulong)(bi & 255)
+                k = k + 1
+            }
+            sha512StoreUL(W, t * 8, w)
+            t = t + 1
+        }
+        t = 16
+        while t < 80 {
+            ulong w15 = sha512LoadUL(W, (t - 15) * 8)
+            ulong w2 = sha512LoadUL(W, (t - 2) * 8)
+            ulong w16 = sha512LoadUL(W, (t - 16) * 8)
+            ulong w7 = sha512LoadUL(W, (t - 7) * 8)
+            ulong s0 = sha512Rotr(w15, 1) ^ sha512Rotr(w15, 8) ^ (w15 >> 7)
+            ulong s1 = sha512Rotr(w2, 19) ^ sha512Rotr(w2, 61) ^ (w2 >> 6)
+            ulong wt = math.wrapAddUL(math.wrapAddUL(w16, s0), math.wrapAddUL(w7, s1))
+            sha512StoreUL(W, t * 8, wt)
+            t = t + 1
+        }
+
+        ulong a = h0
+        ulong b = h1
+        ulong c = h2
+        ulong d = h3
+        ulong e = h4
+        ulong f = h5
+        ulong g = h6
+        ulong hh = h7
+
+        t = 0
+        while t < 80 {
+            ulong bigS1 = sha512Rotr(e, 14) ^ sha512Rotr(e, 18) ^ sha512Rotr(e, 41)
+            ulong ch = (e & f) ^ ((e ^ ones) & g)
+            ulong kt = sha512LoadUL(K, t * 8)
+            ulong wv = sha512LoadUL(W, t * 8)
+            ulong temp1 = math.wrapAddUL(math.wrapAddUL(math.wrapAddUL(hh, bigS1), math.wrapAddUL(ch, kt)), wv)
+            ulong bigS0 = sha512Rotr(a, 28) ^ sha512Rotr(a, 34) ^ sha512Rotr(a, 39)
+            ulong maj = (a & b) ^ (a & c) ^ (b & c)
+            ulong temp2 = math.wrapAddUL(bigS0, maj)
+            hh = g
+            g = f
+            f = e
+            e = math.wrapAddUL(d, temp1)
+            d = c
+            c = b
+            b = a
+            a = math.wrapAddUL(temp1, temp2)
+            t = t + 1
+        }
+
+        h0 = math.wrapAddUL(h0, a)
+        h1 = math.wrapAddUL(h1, b)
+        h2 = math.wrapAddUL(h2, c)
+        h3 = math.wrapAddUL(h3, d)
+        h4 = math.wrapAddUL(h4, e)
+        h5 = math.wrapAddUL(h5, f)
+        h6 = math.wrapAddUL(h6, g)
+        h7 = math.wrapAddUL(h7, hh)
+        blk = blk + 1
+    }
+    mem.free(m, totalLen)
+    mem.free(K, 640)
+    mem.free(W, 640)
+
+    pointer out = 0
+    runtime.str_alloc(64, out)
+    sha512PutUL(out, 0, h0)
+    sha512PutUL(out, 8, h1)
+    sha512PutUL(out, 16, h2)
+    sha512PutUL(out, 24, h3)
+    sha512PutUL(out, 32, h4)
+    sha512PutUL(out, 40, h5)
+    sha512PutUL(out, 48, h6)
+    sha512PutUL(out, 56, h7)
+    string res = ""
+    llvm.strMake(out, 64, res)
+    return res
+}
+
+// ── HMAC ──────────────────────────────────────────────────────────────────────
+// RFC 2104: H((K ^ opad) || H((K ^ ipad) || data)), K the key padded with zeros
+// to the hash's block (64 bytes for SHA-256, 128 for SHA-512), or the key's own
+// digest first when it is longer than a block. `bits` picks the hash: 256 or 512
+// (Fly has no function values to pass the hash itself).
+
+string hmacDigest(const string key, const string data, const int bits) {
+    int block = 64
+    if bits == 512 {
+        block = 128
+    }
+    string k = key
+    if str.len(k) > block {
+        if bits == 512 {
+            k = sha512Raw(key)
+        } else {
+            k = sha256Raw(key)
+        }
+    }
+    int klen = str.len(k)
+    pointer ip = 0
+    runtime.str_alloc((ulong)block, ip)
+    pointer op = 0
+    runtime.str_alloc((ulong)block, op)
+    // Two loops, the key's bytes and then the zero padding: a read of the key
+    // under `if i < klen` in one loop is vectorized at -O2 into 16-byte reads
+    // past the key's end, a crash for the empty key (see fly-lang/fly#216).
+    int i = 0
+    while i < klen {
+        byte b = 0
+        llvm.strByteAt(k, i, b)
+        int kb = b
+        kb = kb & 255
+        llvm.ptrPokeByte(ip, i, (byte)(kb ^ 54))
+        llvm.ptrPokeByte(op, i, (byte)(kb ^ 92))
+        i = i + 1
+    }
+    while i < block {
+        llvm.ptrPokeByte(ip, i, 54)
+        llvm.ptrPokeByte(op, i, 92)
+        i = i + 1
+    }
+    string inner = ""
+    llvm.strMake(ip, block, inner)
+    string outer = ""
+    llvm.strMake(op, block, outer)
+    string res = ""
+    if bits == 512 {
+        res = sha512Raw(str.concat(outer, sha512Raw(str.concat(inner, data))))
+    } else {
+        res = sha256Raw(str.concat(outer, sha256Raw(str.concat(inner, data))))
+    }
+    return res
 }
 
 // ── Public entry points ───────────────────────────────────────────────────────
@@ -303,6 +629,43 @@ public string sha256File(const string path) {
 // missing file hashes to "" and therefore never matches.
 public bool sha256Verify(const string path, const string expected) {
     return str.equals(sha256File(path), expected)
+}
+
+// sha256Bytes — the 32 bytes of the SHA-256 digest (not hex): for keys and for
+// digests fed to another hash. codec.hexEncode gives the hex form.
+public string sha256Bytes(const string data) {
+    return sha256Raw(data)
+}
+
+// sha512Bytes — the 64 bytes of the SHA-512 digest of a string's bytes.
+public string sha512Bytes(const string data) {
+    return sha512Raw(data)
+}
+
+// sha512Hex — the 128-character lowercase hex digest of a string's bytes.
+public string sha512Hex(const string data) {
+    return codec.hexEncode(sha512Raw(data))
+}
+
+// hmacSha256Bytes — the 32 bytes of HMAC-SHA-256 of `data` under `key` (RFC 2104;
+// any key length). Compare a received MAC with crypto.equalsConstantTime.
+public string hmacSha256Bytes(const string key, const string data) {
+    return hmacDigest(key, data, 256)
+}
+
+// hmacSha256Hex — HMAC-SHA-256 as 64 lowercase hex characters.
+public string hmacSha256Hex(const string key, const string data) {
+    return codec.hexEncode(hmacDigest(key, data, 256))
+}
+
+// hmacSha512Bytes — the 64 bytes of HMAC-SHA-512 of `data` under `key`.
+public string hmacSha512Bytes(const string key, const string data) {
+    return hmacDigest(key, data, 512)
+}
+
+// hmacSha512Hex — HMAC-SHA-512 as 128 lowercase hex characters.
+public string hmacSha512Hex(const string key, const string data) {
+    return codec.hexEncode(hmacDigest(key, data, 512))
 }
 
 // ── CRC-32 ────────────────────────────────────────────────────────────────────

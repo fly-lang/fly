@@ -4,11 +4,13 @@
 # From 0.16 stage 2 IS `fly build --profile dist --out-dir .fly\bootstrap\stage2` on the
 # root Manifest.fly (runtime, TLS archives, std, compiler, tools and the LLVM
 # pieces a release ships), so .fly\bootstrap\stage<N> must be a complete release laid
-# out as bin\ and lib\. Then, with nothing on PATH but the system directory (no
-# .fly\bootstrap\llvm\bin, no option pointing into .fly\bootstrap\):
+# out as a Windows release: the programs and their DLLs in the top directory,
+# next to lib\ and mingw\, and no bin\ (fly-lang/fly#365). Then, with nothing on
+# PATH but the system directory (no .fly\bootstrap\llvm\bin, no option pointing
+# into .fly\bootstrap\):
 #   1. the stage's fly starts and reports the version Manifest.fly declares;
 #   2. that fly compiles and runs a program with what lies next to it alone:
-#      the std and runtime in lib\, the linker and the mingw sysroot in bin\;
+#      the std and runtime in lib\, the linker and the mingw sysroot beside it;
 #      at -O3 the optimization pipeline runs (fly-lang/fly#313);
 #   3. a scratch project built with `fly build` reads its own manifest through
 #      the generated fly.meta.package module (name() and version());
@@ -20,7 +22,8 @@
 #      and an argument too many are errors, in every subcommand too, and
 #      --target-cpu / --mcmodel reach LLVM.
 #   8. fly init, the target paths of fly build, --entry, fly test and fly fmt
-#      do what they say (fly-lang/fly#347).
+#      do what they say (fly-lang/fly#347), and a workspace (Workspace.fly)
+#      builds, tests and cleans its packages with its own (fly-lang/fly#297).
 # Run from stage2.ps1 (STAGE=2 by default). Exit 0 = all checks passed.
 # -----------------------------------------------------------------------------
 $ErrorActionPreference = 'Stop'
@@ -28,7 +31,7 @@ $PSNativeCommandUseErrorActionPreference = $false
 Set-Location (Resolve-Path (Join-Path $PSScriptRoot '..\..'))
 
 $STAGE = if ($env:STAGE) { $env:STAGE } else { '2' }
-$FLY = (Resolve-Path ".fly/bootstrap/stage$STAGE/bin/fly.exe").Path
+$FLY = (Resolve-Path ".fly/bootstrap/stage$STAGE/fly.exe").Path
 $OUT = '.fly/bootstrap/test/fly_build'
 Remove-Item $OUT -Recurse -Force -ErrorAction SilentlyContinue
 New-Item -ItemType Directory -Force $OUT | Out-Null
@@ -37,25 +40,27 @@ New-Item -ItemType Directory -Force $OUT | Out-Null
 $m = Select-String -Path 'Manifest.fly' -Pattern '^\s*string\s+version\s*=\s*"([0-9]+\.[0-9]+\.[0-9]+)"' | Select-Object -First 1
 if (-not $m) { Write-Host '  FAIL  Manifest.fly has no `string version = "x.y.z"` line'; exit 1 }
 $version = $m.Matches[0].Groups[1].Value
-# The tools are packages of their own (fly-lang/fly#296) and ship in the release
-# of Fly: their manifests carry its version, and must say the same.
-foreach ($tm in 'tools/lsp/Manifest.fly', 'tools/registry/Manifest.fly') {
-    $tv = Select-String -Path $tm -Pattern '^\s*string\s+version\s*=\s*"([0-9]+\.[0-9]+\.[0-9]+)"' | Select-Object -First 1
-    if (-not $tv -or $tv.Matches[0].Groups[1].Value -ne $version) {
-        Write-Host "  FAIL  $tm does not declare the version of Manifest.fly ($version)"; exit 1
+# The compiler, the driver and the tools are packages of the root's workspace
+# (Workspace.fly) and ship in the release of Fly: their manifests write no
+# version, and take the root's (fly-lang/fly#297, fly-lang/fly#354).
+foreach ($tm in 'compiler/Manifest.fly', 'driver/Manifest.fly', 'tools/lsp/Manifest.fly', 'tools/registry/Manifest.fly') {
+    if (Select-String -Path $tm -Pattern '^\s*string\s+(version|flyVersion)\s*=' -Quiet) {
+        Write-Host "  FAIL  $tm writes a version: a package of the workspace takes the root's"; exit 1
     }
 }
-Write-Host "  ok    the tools' manifests declare the version of Manifest.fly ($version)"
+Write-Host "  ok    the packages' manifests write no version: they take the one of Manifest.fly ($version)"
 
 # -- the layout of the release ----------------------------------------------------
 $R = ".fly/bootstrap/stage$STAGE"
-$want = @('bin/fly.exe', 'bin/fly-lsp.exe', 'bin/fly-registry.exe', 'bin/LLVM-C.dll', 'bin/ld.lld.exe', 'bin/lldb.exe',
-          'bin/lldb-dap.exe', 'bin/mingw/lib/crt2.o', 'lib/fly_std_lib.lib', 'lib/fly_runtime_lib.lib',
+$want = @('fly.exe', 'fly-lsp.exe', 'fly-registry.exe', 'fly_compiler.dll', 'fly_runtime.dll',
+          'LLVM-C.dll', 'ld.lld.exe', 'lldb.exe', 'liblldb.dll',
+          'lldb-dap.exe', 'mingw/lib/crt2.o', 'lib/fly_std_lib.lib', 'lib/fly_runtime_lib.lib',
           'lib/fly_tls_stub.lib', 'lib/fly_tls_lib.lib', 'lib/llvm.fly.h', 'lib/str.fly.h')
 foreach ($a in $want) {
     if (-not (Test-Path "$R/$a")) { Write-Host "  FAIL  $R/$a missing"; exit 1 }
 }
-Write-Host "  ok    $R holds bin\ (fly, tools, LLVM, mingw) and lib\ (archives, headers)"
+if (Test-Path "$R/bin") { Write-Host "  FAIL  $R/bin exists: a Windows release has its programs in the top directory"; exit 1 }
+Write-Host "  ok    $R holds fly, the tools, the compiler library, LLVM, lld and lldb in its top directory, mingw\ and lib\ (archives, headers), no bin\"
 
 # Invoke-Bare COMMAND - run a command in a fresh pwsh whose PATH is the system
 # directory only, so nothing is found through .fly\bootstrap\llvm\bin; returns its output
@@ -68,7 +73,7 @@ function Invoke-Bare([string]$cmd) {
 # -- 1. it starts on its own and reports its version -------------------------------
 $v = Invoke-Bare "& '$FLY' --version"
 if ($v -notmatch [regex]::Escape("fly version $version ")) {
-    Write-Host "  FAIL  $R/bin/fly.exe --version with a bare PATH: $v (want $version)"; exit 1
+    Write-Host "  FAIL  $R/fly.exe --version with a bare PATH: $v (want $version)"; exit 1
 }
 Write-Host "  ok    the stage's fly starts with a bare PATH and reports $version (Manifest.fly)"
 
@@ -475,11 +480,14 @@ public int fromA() {
 $uni = "$([char]0xE9)$([char]0x65E5)"
 $TC = Join-Path (Resolve-Path $OUT).Path "Fly Tool $uni"
 $REL = ".fly/bootstrap/stage$STAGE"
-New-Item -ItemType Directory -Force "$TC/bin", "$TC/lib" | Out-Null
-foreach ($f in 'fly.exe', 'LLVM-C.dll', 'ld.lld.exe') { Copy-Item "$REL/bin/$f" "$TC/bin/$f" }
-Copy-Item "$REL/bin/mingw" "$TC/bin/mingw" -Recurse
+$TOOLS = @('fly.exe', 'fly_compiler.dll', 'fly_runtime.dll', 'LLVM-C.dll', 'ld.lld.exe')
+New-Item -ItemType Directory -Force "$TC/lib" | Out-Null
+foreach ($f in $TOOLS) {
+    Copy-Item "$REL/$f" "$TC/$f"
+}
+Copy-Item "$REL/mingw" "$TC/mingw" -Recurse
 Copy-Item "$REL/lib/*" "$TC/lib" -Recurse
-$TFLY = "$TC/bin/fly.exe"
+$TFLY = "$TC/fly.exe"
 $U = Join-Path (Resolve-Path $OUT).Path "my proj $([char]0xF6)"
 New-Item -ItemType Directory -Force $U | Out-Null
 $ui = Invoke-Bare ("Set-Location -LiteralPath '$U'; & '$TFLY' init --name uproj; if (`$LASTEXITCODE) { exit 1 }; " +
@@ -495,6 +503,48 @@ if ($uo -notmatch 'rc=0' -or $uo -notmatch 'Hello, world!') {
 }
 Write-Host '  ok    a toolchain and a project under paths with spaces and non-ASCII letters: init, build, run, -o'
 Remove-Item $TC, $U -Recurse -Force -ErrorAction SilentlyContinue
+
+# -- 6b. where fly finds its lib\ (fly-lang/fly#365) ---------------------------------
+# <exe>\lib (the Windows release, checked above), then <exe>\..\lib (fly in a bin\
+# beside lib\, the Linux and macOS layout), then --runtime-lib-dir, which also gives
+# the std headers when fly has no lib\ of its own.
+$H = (New-Item -ItemType Directory -Force "$OUT/libdir/hello").FullName
+@'
+import fly.os.io
+import fly.str
+
+void main() {
+    io.printLn(str.concat("hello ", str.convertD(0.25)))
+}
+'@ | Set-Content "$H/main.fly" -Encoding UTF8
+$TB = (New-Item -ItemType Directory -Force "$OUT/libdir/inbin").FullName
+New-Item -ItemType Directory -Force "$TB/bin", "$TB/lib" | Out-Null
+foreach ($f in $TOOLS) {
+    Copy-Item "$REL/$f" "$TB/bin/$f"
+}
+Copy-Item "$REL/mingw" "$TB/bin/mingw" -Recurse
+Copy-Item "$REL/lib/*" "$TB/lib" -Recurse
+$hb = Invoke-Bare "& '$TB/bin/fly.exe' --src-dir '$H' -o hb --out-dir '$H'; if (`$LASTEXITCODE) { exit 1 }; & '$H/hb.exe'"
+if ($hb -notmatch 'rc=0' -or $hb -notmatch '(?m)^hello 0\.25\s*$') {
+    Write-Host "  FAIL  fly in bin\ with lib\ beside bin\ (<exe>\..\lib):"; Write-Host $hb; exit 1
+}
+$TN = (New-Item -ItemType Directory -Force "$OUT/libdir/nolib").FullName
+foreach ($f in $TOOLS) {
+    Copy-Item "$REL/$f" "$TN/$f"
+}
+Copy-Item "$REL/mingw" "$TN/mingw" -Recurse
+$RLIB = (Resolve-Path "$REL/lib").Path
+$hn = Invoke-Bare "& '$TN/fly.exe' --src-dir '$H' -o hn --out-dir '$H'"
+if ($hn -match 'rc=0') {
+    Write-Host "  FAIL  fly with no lib\ and no --runtime-lib-dir compiled a program that imports the std:"; Write-Host $hn; exit 1
+}
+$hn = Invoke-Bare ("& '$TN/fly.exe' --src-dir '$H' -o hn --out-dir '$H' --runtime-lib-dir '$RLIB'; " +
+    "if (`$LASTEXITCODE) { exit 1 }; & '$H/hn.exe'")
+if ($hn -notmatch 'rc=0' -or $hn -notmatch '(?m)^hello 0\.25\s*$') {
+    Write-Host "  FAIL  fly with no lib\ and --runtime-lib-dir (headers and archives from there):"; Write-Host $hn; exit 1
+}
+Write-Host '  ok    fly finds lib\ next to itself, beside its bin\, or through --runtime-lib-dir (the std headers too)'
+Remove-Item "$OUT/libdir" -Recurse -Force -ErrorAction SilentlyContinue
 
 # -- 7. the command line is strict (fly-lang/fly#346) --------------------------------
 # An unknown option, a missing or invalid value, an argument too many and an
@@ -792,6 +842,121 @@ if ([IO.File]::ReadAllText("$F/.fly/gen/g.fly") -ne $oneLine) { Write-Host '  FA
 $fo = Invoke-In $F fmt --check .
 if ($fo -notmatch 'rc=0') { Write-Host '  FAIL  fly fmt is not stable on its own output:'; Write-Host $fo; exit 1 }
 Write-Host '  ok    fly fmt: errors for what it cannot format, no dot-directories, switch layout, comments in place, stable'
+
+# A workspace (fly-lang/fly#297): Workspace.fly lists the packages built with
+# the root's. One `fly build` at the root builds the root's library, then the
+# package below it from its own directory, into the same output directory: the
+# package links the library through `@out/lib` and takes its version from the
+# root manifest, writing none. `fly build` in the package alone writes there
+# too; `fly test` there compiles its suite with the target's settings, so it
+# links the library; `fly test` at the root runs the root's suites and the
+# package's, each from its own directory. `fly clean` at the root cleans both.
+$W = Join-Path (Resolve-Path $OUT).Path 'workspace'
+Remove-Item $W -Recurse -Force -ErrorAction SilentlyContinue
+foreach ($d in 'greet', 'test', 'apps/hello/src', 'apps/hello/test') {
+    New-Item -ItemType Directory -Force (Join-Path $W $d) | Out-Null
+}
+@'
+import fly.meta.*
+
+class Workspace : fly.meta.Workspace {
+    string[] packages = { "apps/hello" }
+}
+'@ | Set-Content "$W/Workspace.fly" -Encoding UTF8
+@'
+import fly.meta.*
+
+class Manifest : fly.meta.Manifest {
+    string name = "ws"
+    string version = "2.3.4"
+    Target[] targets = { { name = "greet", lib = "static", artifact = "greet", dir = "lib", srcDirs = { "greet" } } }
+}
+'@ | Set-Content "$W/Manifest.fly" -Encoding UTF8
+@'
+namespace demo.greet
+
+public string hello() {
+    return "hello from greet"
+}
+'@ | Set-Content "$W/greet/greet.fly" -Encoding UTF8
+@'
+import fly.assert
+
+suite RootSuite {
+
+    void rootTest() {
+        case "root": {
+            assert.assertTrue(true, 1)
+        }
+    }
+}
+'@ | Set-Content "$W/test/RootSuite.fly" -Encoding UTF8
+@'
+import fly.meta.*
+
+class Manifest : fly.meta.Manifest {
+    string name = "hello"
+    Target[] targets = { { name = "hello", dir = "bin", srcDirs = { "src" }, libDirs = { "@out/lib" } } }
+}
+'@ | Set-Content "$W/apps/hello/Manifest.fly" -Encoding UTF8
+@'
+import fly.os.io
+import fly.str
+import fly.meta.package
+import demo.greet
+
+void main() {
+    io.printLn(str.concat(greet.hello(), str.concat(" ", package.version())))
+}
+'@ | Set-Content "$W/apps/hello/src/main.fly" -Encoding UTF8
+@'
+import fly.assert
+import demo.greet
+
+suite HelloSuite {
+
+    void helloTest() {
+        case "the library of the root": {
+            assert.assertStr(greet.hello(), "hello from greet", 1)
+        }
+    }
+}
+'@ | Set-Content "$W/apps/hello/test/HelloSuite.fly" -Encoding UTF8
+$wo = Invoke-In $W build
+$wr = (& "$W/.fly/debug/bin/hello.exe" 2>&1 | Out-String).Trim()
+if ($wo -notmatch 'rc=0' -or $wo -notmatch '(?m)^package apps/hello\s*$' -or $wr -ne 'hello from greet 2.3.4') {
+    Write-Host "  FAIL  fly build of a workspace (the package printed '$wr'):"; Write-Host $wo; exit 1
+}
+Write-Host "  ok    fly build at a workspace's root builds its packages, which link the root's library and take its version"
+$wo = Invoke-In "$W/apps/hello" build
+if ($wo -notmatch 'rc=0' -or $wo -notmatch 'up-to-date hello' -or (Test-Path "$W/apps/hello/.fly/debug")) {
+    Write-Host '  FAIL  fly build in a package of a workspace:'; Write-Host $wo; exit 1
+}
+$wo = Invoke-In "$W/apps/hello" test
+if ($wo -notmatch 'rc=0' -or $wo -notmatch '(?m)^  PASS  test/HelloSuite\s*$') {
+    Write-Host '  FAIL  fly test in a package of a workspace:'; Write-Host $wo; exit 1
+}
+$wo = Invoke-In $W test
+if ($wo -notmatch 'rc=0' -or $wo -notmatch '(?m)^  PASS  test/RootSuite\s*$' -or
+        $wo -notmatch '(?m)^  PASS  test/HelloSuite\s*$' -or $wo.Contains('apps/hello/test/HelloSuite')) {
+    Write-Host "  FAIL  fly test at a workspace's root:"; Write-Host $wo; exit 1
+}
+$wo = Invoke-In $W clean
+if ($wo -notmatch 'rc=0' -or (Test-Path "$W/.fly") -or (Test-Path "$W/apps/hello/.fly")) {
+    Write-Host "  FAIL  fly clean at a workspace's root:"; Write-Host $wo; exit 1
+}
+Write-Host "  ok    a package of a workspace builds into the workspace's output alone; fly test and fly clean go through it"
+"class Workspace : fly.meta.Workspace {`n    string[] packages = { `"../out`" }`n}" | Set-Content "$W/Workspace.fly" -Encoding UTF8
+$wo = Invoke-In $W build
+if ($wo -match 'rc=0' -or -not $wo.Contains("Workspace.fly:2:27: error: package '../out' is not a directory below the workspace")) {
+    Write-Host '  FAIL  a package above the workspace:'; Write-Host $wo; exit 1
+}
+"class Workspace : fly.meta.Workspace {`n    string[] packages = { `"none`" }`n}" | Set-Content "$W/Workspace.fly" -Encoding UTF8
+$wo = Invoke-In $W build
+if ($wo -match 'rc=0' -or -not $wo.Contains("error: package 'none' of Workspace.fly has no Manifest.fly")) {
+    Write-Host '  FAIL  a package with no manifest:'; Write-Host $wo; exit 1
+}
+Write-Host '  ok    a workspace names directories below it, each with its Manifest.fly'
 
 Write-Host 'test_fly_build: all checks passed'
 exit 0

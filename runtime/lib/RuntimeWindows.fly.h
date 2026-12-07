@@ -193,6 +193,8 @@ public void str_slot_set(const pointer arr_base, const int idx, const pointer pt
 public void str_slot_ptr(const pointer arr_base, const int idx, pointer out)
 public void str_slot_size(const pointer arr_base, const int idx, int out)
 public void err_print(const int code, const pointer msg)
+public void err_print_at(const int code, const pointer what, const pointer file, const int line, const int col)
+public void err_msg_at(const pointer what, const pointer file, const int line, const int col, pointer out)
 public void suite_begin(const pointer name)
 public void suite_method(const pointer name)
 public void suite_case_begin(const pointer label)

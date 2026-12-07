@@ -9,6 +9,7 @@ import fly.os.fs
 import fly.os.env
 import fly.os.path
 import fly.assert
+import fly.data.List
 
 // ─────────────────────────────────────────────────────────────────────────────
 // ManifestSuite — exhaustive coverage of the Fly-native package manifest: the
@@ -1389,4 +1390,118 @@ suite ManifestSuite {
             delete m
         }
     }
+
+    // A Workspace.fly lists the packages built with the one next to it
+    // (fly-lang/fly#297): its one field, `packages`, is a list of directories
+    // below the workspace. wsRead gives `<error> <issues> [<line>:<col> <what> |
+    // <packages>]`; the field is on line 4.
+    void workspaceTest() {
+        case "the packages, in the order written": {
+            assert.assertStr(wsRead("    string[] packages = { \"tools/lsp\", \"compiler\" }"),
+                    "0 0 tools/lsp,compiler", 1180)
+            assert.assertStr(wsRead(""), "0 0 ", 1181)
+        }
+        case "what a workspace may not write": {
+            assert.assertStr(wsRead("    string[] members = { \"a\" }"),
+                    "212 1 4:14 unknown field 'members' in the workspace", 1182)
+            assert.assertStr(wsRead("    string[] packages = \"a\""),
+                    "212 1 4:25 field 'packages' of the workspace takes a list of strings", 1183)
+            assert.assertStr(wsRead("    string[] packages = { \"a\", \"a\" }"),
+                    "212 1 4:32 package 'a' is written twice", 1184)
+            assert.assertStr(wsRead("    string[] packages = { \"../a\" }"),
+                    "212 1 4:27 package '../a' is not a directory below the workspace", 1185)
+            assert.assertStr(wsRead("    string[] packages = { \"/a\" }"),
+                    "212 1 4:27 package '/a' is not a directory below the workspace", 1186)
+            assert.assertStr(wsRead("    string[] packages = { \".\" }"),
+                    "212 1 4:27 package '.' is not a directory below the workspace", 1187)
+            assert.assertStr(wsRead("    string[] packages = { \"a\\\\b\" }"),
+                    "212 1 4:27 package 'a\\b': write the directory with '/'", 1188)
+            assert.assertStr(wsRead("    string[] packages = { \"\" }"),
+                    "212 1 4:27 a package is a directory, not ''", 1189)
+        }
+        case "no workspace class, or no parse": {
+            int e = 0
+            FlyManifestReader r = new FlyManifestReader()
+            List<string> none = r.readWorkspace("class W : fly.meta.Manifest {\n}\n", e)
+            assert.assertEqI(e, 211, 1190)
+            delete none
+            List<string> bad = r.readWorkspace("class W : fly.meta.Workspace {\n", e)
+            assert.assertEqI(e, 210, 1191)
+            delete bad
+            delete r
+        }
+        case "a package takes its version from the workspace, and writes into its output": {
+            string repo = env.cwdGet()
+            string ws = path.join(tmpBase(), "man_suite_workspace")
+            fs.dirDeleteAll(ws)
+            fs.dirCreateAll(path.join(ws, "tools/one"), 493)
+            fs.dirCreateAll(path.join(ws, "other"), 493)
+            fs.writeStr(path.join(ws, "Workspace.fly"),
+                    "class W : fly.meta.Workspace {\n    string[] packages = { \"tools/one\" }\n}\n", 420)
+            string head = "class M : fly.meta.Manifest {\n    string name = \""
+            string rootBody = "root\"\n    string version = \"4.5.6\"\n    string flyVersion = \"0.17.0\"\n}\n"
+            fs.writeStr(path.join(ws, "Manifest.fly"), str.concat(head, rootBody), 420)
+            fs.writeStr(path.join(ws, "tools/one/Manifest.fly"), str.concat(head, "one\"\n}\n"), 420)
+            fs.writeStr(path.join(ws, "other/Manifest.fly"), str.concat(head, "other\"\n}\n"), 420)
+
+            // the workspace as the system names it once entered: on macOS the
+            // temporary directory is below a link (/var → /private/var)
+            env.cwdSet(ws)
+            string wsReal = path.absolute(env.cwdGet())
+            env.cwdSet(path.join(ws, "tools/one"))
+            string encl = driver.enclosingWorkspace()
+            int e1 = 0
+            Manifest one = driver.loadManifest(e1)
+            Builder b = new Builder(one, "debug", false)
+            b.setWorkspace(encl)
+            string out = b.outDir()
+            env.cwdSet(path.join(ws, "other"))
+            string encl2 = driver.enclosingWorkspace()
+            int e2 = 0
+            Manifest other = driver.loadManifest(e2)
+            env.cwdSet(repo)
+
+            assert.assertStr(encl, wsReal, 1192)
+            assert.assertEqI(e1, 0, 1193)
+            assert.assertStr(one.getVersion(), "4.5.6", 1194)
+            assert.assertStr(one.getFlyVersion(), "0.17.0", 1195)
+            assert.assertStr(out, path.join(wsReal, ".fly/debug"), 1196)
+            assert.assertStr(encl2, "", 1197)
+            assert.assertEqI(e2, 0, 1198)
+            assert.assertStr(other.getVersion(), "", 1199)
+            delete b
+            delete one
+            delete other
+            fs.dirDeleteAll(ws)
+        }
+    }
+}
+
+// wsRead — read a Workspace.fly whose class body is `body` (from line 4).
+string wsRead(const string body) {
+    string src = "namespace app\nimport fly.meta.*\nclass W : fly.meta.Workspace {\n"
+    src = str.concat(src, str.concat(body, "\n}\n"))
+    int e = 0
+    FlyManifestReader r = new FlyManifestReader()
+    List<string> pkgs = r.readWorkspace(src, e)
+    string res = str.concat(str.convert(e), str.concat(" ", str.convert(r.issueCount())))
+    if r.issueCount() > 0 {
+        ManifestIssue mi = r.issueAt(0)
+        string at = str.concat(str.convert(mi.getLine()), str.concat(":", str.convert(mi.getCol())))
+        res = str.concat(res, str.concat(" ", str.concat(at, str.concat(" ", mi.getMessage()))))
+    } else {
+        string joined = ""
+        int i = 0
+        while i < pkgs.size() {
+            if i > 0 {
+                joined = str.concat(joined, ",")
+            }
+            joined = str.concat(joined, pkgs.get(i))
+            i = i + 1
+        }
+        res = str.concat(res, str.concat(" ", joined))
+    }
+    delete pkgs
+    delete r
+    return res
 }

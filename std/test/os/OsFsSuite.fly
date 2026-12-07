@@ -16,16 +16,13 @@ int byteOfFile(const string s, const int i) {
     return v & 255
 }
 
-// entryNameAt — a copy of the name of the i-th entry of a directory listing.
-// str.fromBytes takes the buffer it is given, and the entry keeps its own
-// (dirEntriesFree releases it), so the string is built on a copy.
+// entryNameAt — a copy of the name of the i-th entry of a directory listing
+// (str.fromBytes copies; the entry keeps its own, dirEntriesFree releases it).
 string entryNameAt(const fly.os.fs.DirEntries es, const int i) {
     int off = i * 56
     pointer name = mem.readPtr(es.items, off)
     int len = mem.readInt(es.items, off + 8)
-    pointer own = mem.alloc(len)
-    mem.copy(own, name, len)
-    return str.fromBytes(own, len)
+    return str.fromBytes(name, len)
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -261,6 +258,7 @@ suite OsFsSuite {
             mem.writeByte(buf, 4, 26)
             mem.writeByte(buf, 5, 0)
             string payload = str.fromBytes(buf, 6)
+            mem.free(buf, 0)
             fs.writeBytes(src, payload, 420)
             fs.copy(src, dst)
             string back = fs.readBytes(dst)
@@ -600,6 +598,7 @@ suite OsFsSuite {
             mem.writeByte(buf, 6, 0)       // an embedded NUL, for good measure
             mem.writeByte(buf, 7, 65)
             string payload = str.fromBytes(buf, 8)
+            mem.free(buf, 0)
 
             fs.writeBytes(p, payload, 420)
             string back = fs.readBytes(p)
@@ -623,6 +622,7 @@ suite OsFsSuite {
             mem.writeByte(buf, 2, 10)
             mem.writeByte(buf, 3, 10)
             string nl4 = str.fromBytes(buf, 4)
+            mem.free(buf, 0)
             fs.writeBytes(p, nl4, 420)
             assert.assertEqL((long)fs.size(p), 4, 909)
             fs.del(p)
@@ -639,6 +639,7 @@ suite OsFsSuite {
                 i = i + 1
             }
             string big = str.fromBytes(buf, n)
+            mem.free(buf, 0)
             fs.writeBytes(p, big, 420)
             assert.assertEqL((long)fs.size(p), 70000, 910)
             string back = fs.readBytes(p)

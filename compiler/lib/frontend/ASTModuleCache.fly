@@ -71,7 +71,7 @@ public class ASTModuleCache {
         this.misses = 0
     }
 
-    public void free() {
+    delete() {
         this.dropRetired()
         int i = (int)this.entries.size() - 1
         while i >= 0 {

@@ -145,7 +145,6 @@ suite ExecLoopSuite {
                 sum = sum + v
             }
             assert.assertEqI(sum, 60, 401)
-            l.free()
             delete l
         }
     }

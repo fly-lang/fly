@@ -163,6 +163,7 @@ suite LspTransportSuite {
             pointer bq = mem.alloc(1)
             mem.writeByte(bq, 0, 34)
             string bqs = str.fromBytes(bq, 1)
+            mem.free(bq, 0)
             string body = str.concat("{", str.concat(bqs, str.concat("k", bqs)))
             string f = lsp.frameFor(body)
             assert.assertTrue(str.contains(f,
@@ -232,6 +233,7 @@ suite LspTransportSuite {
             pointer qp = mem.alloc(1)
             mem.writeByte(qp, 0, 34)
             string q = str.fromBytes(qp, 1)
+            mem.free(qp, 0)
             string idJson = str.concat(q, str.concat("abc", q))
             string s = lsp.resultJson(idJson, json.newNull())
             assert.assertStr(strField(s, "id"), "abc", 402)

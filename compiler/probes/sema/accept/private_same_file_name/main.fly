@@ -3,7 +3,7 @@
 // (fly-lang/fly#280): a private belongs to its file, so each file uses its own.
 // The symbols of a private carry its file, and the base name `p` named both
 // files: one function symbol was emitted twice, and the two classes shared one
-// type identity, one release helper (both objects ran the free() of a/p.fly) and
+// type identity, one release helper (both objects ran the destructor of a/p.fly) and
 // one initializer. Such files now carry the path that tells them apart.
 namespace app
 
@@ -26,10 +26,10 @@ void main() {
         fail 4, "b/p.fly did not use its own private class"
     }
     if Seen.a != 1 {
-        fail 5, "the free() of the private class of a/p.fly did not run once"
+        fail 5, "the destructor of the private class of a/p.fly did not run once"
     }
     if Seen.b != 1 {
-        fail 6, "the free() of the private class of b/p.fly did not run once"
+        fail 6, "the destructor of the private class of b/p.fly did not run once"
     }
     if enumA() != 1 {
         fail 7, "a/p.fly did not use its own private enum"

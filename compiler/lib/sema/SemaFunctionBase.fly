@@ -32,6 +32,10 @@ public class SemaFunctionBase : SemaNode {
     pointer llvmFn       // CodeGen back-pointer: the LLVM function (null until codegen'd)
     pointer llvmFnType   // CodeGen back-pointer: the LLVM function type
     int outParamCount    // synthetic trailing out params: 0 (void), 1, or N (multi-return)
+    // fly-lang/fly#317, set by codegen: the body was emitted in this module, and a
+    // failure can leave it (an exit of its own, or a call that may fail).
+    bool bodyEmitted
+    bool failsHere
 
     public SemaFunctionBase(const ASTFunction funcAst, const SemaKind kind, const SymbolTable scope) {
         super(kind)
@@ -46,6 +50,29 @@ public class SemaFunctionBase : SemaNode {
         this.llvmFn = 0
         this.llvmFnType = 0
         this.outParamCount = 0
+        this.bodyEmitted = false
+        this.failsHere = false
+    }
+
+    // isNofail — `nofail` written after the parameters, in source or in a header
+    // (fly-lang/fly#317): no failure leaves the function, its callers do not check.
+    public bool isNofail() {
+        if this.funcAst == null {
+            return false
+        }
+        return this.funcAst.isNofail()
+    }
+    public bool isBodyEmitted() {
+        return this.bodyEmitted
+    }
+    public void setBodyEmitted(const bool v) {
+        this.bodyEmitted = v
+    }
+    public bool isFailsHere() {
+        return this.failsHere
+    }
+    public void setFailsHere(const bool v) {
+        this.failsHere = v
     }
 
     // outParamCount — how many trailing params are the SYNTHETIC out slots of the
@@ -174,8 +201,8 @@ public class SemaFunctionBase : SemaNode {
         return r
     }
 
-    // free — the objects this one owns go with it.
-    public void free() {
+    // delete() — the objects this one owns go with it.
+    delete() {
         delete this.params
         delete this.paramTypes
         delete this.localVars

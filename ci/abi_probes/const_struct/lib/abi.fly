@@ -5,19 +5,21 @@ namespace probe
 // program under prog/ is compiled by the self-host and links it. So each call
 // below is one clause of the calling convention the two compilers must agree on.
 //
-// Fields of three different widths plus a string: a wrong INDIRECTION garbles
-// every field at once, a wrong OFFSET garbles exactly one.
+// Fields of three different widths: a wrong INDIRECTION garbles every field at
+// once, a wrong OFFSET garbles exactly one. No string crosses: the 0.16.0 seed
+// writes strings without the reference count they carry from fly-lang/fly#319,
+// and a header of its that passes one is refused.
 public struct Rec {
     int a
     long b
-    string tag
+    short tag
 }
 
 // A class taking a const STRUCT in its CONSTRUCTOR (the genNew arg path) and
 // offering it as a const CLASS handle param further down (sumVia).
 public class Box {
     long total
-    string label
+    short label
     public Box(const Rec r) {
         this.total = (long)r.a + r.b
         this.label = r.tag
@@ -25,7 +27,7 @@ public class Box {
     public long getTotal() {
         return this.total
     }
-    public string getLabel() {
+    public short getLabel() {
         return this.label
     }
     // const STRUCT param on a METHOD (the CodeGenClass.methodCall arg path)
@@ -36,7 +38,7 @@ public class Box {
 
 // make — the struct producer. A struct built field by field and handed back is
 // NRVO'd into the caller's slot, so this also pins the return convention.
-public Rec make(const int a, const long b, const string tag) {
+public Rec make(const int a, const long b, const short tag) {
     Rec r = new Rec()
     r.a = a
     r.b = b
@@ -50,7 +52,7 @@ public long sum2(const Rec r) {
 }
 
 // ...and the same struct reached for a non-first field, so an offset slip shows.
-public string tagOf(const Rec r) {
+public short tagOf(const Rec r) {
     return r.tag
 }
 

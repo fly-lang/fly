@@ -1,1 +1,0 @@
-The v0.15.2 seed accepts a signed and an unsigned of one width in arithmetic, which then stops with an overflow at run time. From 0.16 (fly-lang/fly#338) it is an error.

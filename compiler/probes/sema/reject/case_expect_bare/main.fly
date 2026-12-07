@@ -1,0 +1,13 @@
+// fly-lang/fly#309: `expect` after a case says how the case's process must end;
+// alone it says nothing.
+suite ExpectBareSuite {
+
+    void oneTest() {
+        case "x": {
+            fail 1
+        } expect
+    }
+}
+
+void main() {
+}

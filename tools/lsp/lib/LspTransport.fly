@@ -36,12 +36,7 @@ import fly.os.io.Buf
 
 // frameFor — the LSP frame for `body`: header, CRLFCRLF, then exactly len bytes.
 public string frameFor(const string body) {
-    pointer crlf2 = mem.alloc(4)
-    mem.writeByte(crlf2, 0, 13)
-    mem.writeByte(crlf2, 1, 10)
-    mem.writeByte(crlf2, 2, 13)
-    mem.writeByte(crlf2, 3, 10)
-    string sep = str.fromBytes(crlf2, 4)
+    string sep = "\r\n\r\n"
     return str.concat("Content-Length: ",
           str.concat(str.convert(str.len(body)),
           str.concat(sep, body)))
@@ -148,8 +143,8 @@ public class LspTransport {
         this.outW = io.fileWriter(1)
     }
 
-    // free — the reader and the writer only: the descriptors stay open.
-    public void free() {
+    // delete() — the reader and the writer only: the descriptors stay open.
+    delete() {
         delete this.inR
         delete this.outW
     }
@@ -206,10 +201,8 @@ public class LspTransport {
                     mem.free(acc, 256)
                     inHeaders = false                    // blank line → end of headers
                 } else {
-                    pointer cp = mem.alloc(accLen)
-                    mem.copy(cp, acc, accLen)
+                    string line = str.fromBytes(acc, accLen)     // a copy
                     mem.free(acc, 256)
-                    string line = str.fromBytes(cp, accLen)  // takes ownership of cp
                     int hl = headerLength(line)
                     if hl != 0 - 1 {
                         contentLength = hl
@@ -227,7 +220,8 @@ public class LspTransport {
                     return ""
                 }
                 string s = ""
-                s = str.fromBytes(body.ptr, contentLength)   // takes ownership
+                s = str.fromBytes(body.ptr, contentLength)   // a copy
+                mem.free(body.ptr, body.cap)
                 return s
             }
         }

@@ -1,1 +1,1 @@
-the compiler of stage 1 (built by the v0.15.2 seed at -O0) runs out of its 1 MB stack on Windows below the nesting limits this probe stands at (fly-lang/fly#341)
+the compiler of stage 1 (built by the seed at -O0) runs out of its 1 MB stack on Windows below the nesting limits this probe stands at (fly-lang/fly#341)

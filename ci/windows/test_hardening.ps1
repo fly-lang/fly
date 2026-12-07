@@ -3,15 +3,22 @@
 # operating system (fly-lang/fly#320). Mirror of ci/linux/test_hardening.sh.
 #
 # Reads the PE header of a program built by the compiler under test and of the
-# executables it ships (fly, fly-lsp, fly-registry), and asserts:
+# executables and libraries it ships (fly, fly-lsp, fly-registry, fly_compiler,
+# fly_runtime: fly-lang/fly#354), and asserts:
 #   DYNAMIC_BASE + HIGH_ENTROPY_VA  ASLR, with the 64-bit range;
 #   a base relocation table        without it the loader cannot move the image;
 #   NX_COMPAT                      data and stack never executable;
 #   CET_COMPAT                     the extended DLL characteristics of the debug
 #                                  directory: the CPU's shadow stack checks every
 #                                  return (on the CPUs that have one).
+#   GUARD_CF                       Control Flow Guard (fly-lang/fly#357): the
+#                                  header flag, and a load configuration whose
+#                                  GuardFlags say the indirect calls are
+#                                  instrumented (CF_INSTRUMENTED) with a table of
+#                                  valid targets (CF_FUNCTION_TABLE_PRESENT). Only
+#                                  the probe program and the images Fly builds:
+#                                  the bundled LLVM, lld and lldb are not.
 # The large-frame stack probe is __chkstk on Windows, always on: nothing to check.
-# Control Flow Guard is not turned on (fly-lang/fly#357).
 #
 # The header is parsed here, not with llvm-readobj: the toolchain does not ship
 # it and the runner's own may be of another LLVM.
@@ -23,7 +30,7 @@ $PSNativeCommandUseErrorActionPreference = $false
 Set-Location (Resolve-Path (Join-Path $PSScriptRoot '..\..'))
 
 $STAGE = if ($env:STAGE) { $env:STAGE } else { '2' }
-$FLY = if ($env:FLY) { $env:FLY } else { ".fly/bootstrap/stage$STAGE/bin/fly.exe" }
+$FLY = if ($env:FLY) { $env:FLY } else { ".fly/bootstrap/stage$STAGE/fly.exe" }
 if (-not (Test-Path $FLY -PathType Leaf)) { Write-Host "error: compiler '$FLY' not found."; exit 1 }
 $FLY = (Resolve-Path $FLY).Path
 $BIN = Split-Path $FLY -Parent
@@ -43,6 +50,7 @@ function Get-PeFlags([string]$file) {
     $relocSize = [BitConverter]::ToUInt32($b, $dirs + 5 * 8 + 4)
     $dbgRva = [BitConverter]::ToUInt32($b, $dirs + 6 * 8)
     $dbgSize = [BitConverter]::ToUInt32($b, $dirs + 6 * 8 + 4)
+    $lcRva = [BitConverter]::ToUInt32($b, $dirs + 10 * 8)
 
     # RVA -> file offset through the section table
     $secs = $opt + $optSize
@@ -70,7 +78,16 @@ function Get-PeFlags([string]$file) {
             }
         }
     }
+    # IMAGE_LOAD_CONFIG_DIRECTORY64: Size at 0, GuardFlags at 0x90.
+    $guardFlags = 0
+    if ($lcRva -ne 0) {
+        $off = & $toOff $lcRva
+        if ($off -ge 0 -and [BitConverter]::ToUInt32($b, $off) -ge 0x94) {
+            $guardFlags = [BitConverter]::ToUInt32($b, $off + 0x90)
+        }
+    }
     return @{
+        cfg         = ($dllChars -band 0x4000) -ne 0 -and ($guardFlags -band 0x500) -eq 0x500
         dynamicBase = ($dllChars -band 0x40) -ne 0
         highEntropy = ($dllChars -band 0x20) -ne 0
         nx          = ($dllChars -band 0x100) -ne 0
@@ -87,7 +104,7 @@ Set-Content -NoNewline -Path (Join-Path $OUT 'src/main.fly') -Value "import fly.
 if ($LASTEXITCODE -ne 0) { Write-Host "error: the probe program does not compile"; exit 1 }
 
 $targets = @((Join-Path $OUT 'hello.exe'))
-foreach ($t in 'fly.exe', 'fly-lsp.exe', 'fly-registry.exe') {
+foreach ($t in 'fly.exe', 'fly-lsp.exe', 'fly-registry.exe', 'fly_compiler.dll', 'fly_runtime.dll') {
     $p = Join-Path $BIN $t
     if (Test-Path $p) { $targets += $p }
 }
@@ -96,16 +113,26 @@ $failed = 0
 foreach ($t in $targets) {
     $f = Get-PeFlags $t
     $miss = @()
-    foreach ($k in 'dynamicBase', 'highEntropy', 'nx', 'relocs', 'cet') {
+    foreach ($k in 'dynamicBase', 'highEntropy', 'nx', 'relocs', 'cet', 'cfg') {
         if (-not $f[$k]) { $miss += $k }
     }
     $name = Split-Path $t -Leaf
     if ($miss.Count -eq 0) {
-        Write-Host "  ok    $name  ASLR (high entropy, relocations), NX, CET compatible"
+        Write-Host "  ok    $name  ASLR (high entropy, relocations), NX, CET compatible, CFG"
     } else {
         Write-Host "  FAIL  $name  missing: $($miss -join ', ')"
         $failed++
     }
+}
+
+# --no-guard-cf builds the same program without Control Flow Guard.
+& $FLY --src-dir (Join-Path $OUT 'src') -o hello_nocfg.exe --out-dir $OUT --no-guard-cf
+if ($LASTEXITCODE -ne 0) { Write-Host "error: the probe program does not compile with --no-guard-cf"; exit 1 }
+if ((Get-PeFlags (Join-Path $OUT 'hello_nocfg.exe'))['cfg']) {
+    Write-Host "  FAIL  hello_nocfg.exe  --no-guard-cf still carries CFG"
+    $failed++
+} else {
+    Write-Host "  ok    hello_nocfg.exe  no CFG with --no-guard-cf"
 }
 Remove-Item -Recurse -Force $OUT -ErrorAction SilentlyContinue
 if ($failed -ne 0) { Write-Host "test_hardening: $failed image(s) without their protections"; exit 1 }

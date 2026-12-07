@@ -1,0 +1,99 @@
+namespace fly.runtime
+
+import fly.llvm
+
+// ─────────────────────────────────────────────────────────────────────────────
+// The message of a failure raised at a known position — shared by the three
+// runtimes. A null reference fails with "null reference: … at <file>:<line>:<col>"
+// (fly-lang/fly#367): the program keeps one copy of each text and of each file
+// name, and the message is put together only when the failure happens.
+// ─────────────────────────────────────────────────────────────────────────────
+
+// err_msg_at — "<what> at <file>:<line>:<col>" as a fresh NUL-terminated C
+// string, owned by the failure that carries it (a handle frees it).
+public void err_msg_at(const pointer what, const pointer file, const int line, const int col, pointer out) {
+    int nw = 0
+    eaLen(what, nw)
+    int nf = 0
+    eaLen(file, nf)
+    // " at ", two ":", two numbers of at most 11 bytes each, the NUL
+    int cap = nw + nf + 4 + 2 + 22 + 1
+    fly.runtime.malloc((ulong)cap, out)
+    if out == 0 {
+        fly.runtime.mem_oom()
+    }
+    int at = 0
+    int nx = 0
+    eaCopy(out, at, what, nw, nx)
+    at = nx
+    llvm.ptrPokeByte(out, at, 32)
+    llvm.ptrPokeByte(out, at + 1, 97)
+    llvm.ptrPokeByte(out, at + 2, 116)
+    llvm.ptrPokeByte(out, at + 3, 32)
+    at = at + 4
+    eaCopy(out, at, file, nf, nx)
+    at = nx
+    llvm.ptrPokeByte(out, at, 58)
+    at = at + 1
+    eaDec(out, at, line, nx)
+    at = nx
+    llvm.ptrPokeByte(out, at, 58)
+    at = at + 1
+    eaDec(out, at, col, nx)
+    llvm.ptrPokeByte(out, nx, 0)
+}
+
+// eaLen — the length of the NUL-terminated `s` (0 for a null one).
+private void eaLen(const pointer s, int out) {
+    out = 0
+    if s == 0 {
+        return
+    }
+    bool go = true
+    while go {
+        byte b = 0
+        llvm.ptrByteAt(s, out, b)
+        if b == 0 {
+            go = false
+        } else {
+            out = out + 1
+        }
+    }
+}
+
+// eaCopy — the `n` bytes of `src` into `dst` at `at`; `out` is the position after them.
+private void eaCopy(const pointer dst, const int at, const pointer src, const int n, int out) {
+    int i = 0
+    while i < n {
+        byte b = 0
+        llvm.ptrByteAt(src, i, b)
+        llvm.ptrPokeByte(dst, at + i, b)
+        i = i + 1
+    }
+    out = at + n
+}
+
+// eaDec — `v` in decimal into `dst` at `at`; `out` is the position after it.
+private void eaDec(const pointer dst, const int at, const int v, int out) {
+    int t = v
+    int pos = at
+    if t < 0 {
+        llvm.ptrPokeByte(dst, pos, 45)
+        pos = pos + 1
+        t = 0 - t
+    }
+    int n = 0
+    int k = t
+    while k > 0 || n == 0 {
+        n = n + 1
+        k = k / 10
+    }
+    int i = pos + n - 1
+    k = t
+    while i >= pos {
+        llvm.ptrPokeByte(dst, i, (byte)(48 + k % 10))
+        i = i - 1
+        k = k / 10
+    }
+    out = pos + n
+}

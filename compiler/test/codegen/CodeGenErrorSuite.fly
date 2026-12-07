@@ -71,7 +71,7 @@ suite CodeGenErrorSuite {
             string ir = cgIR("void fetchData() { fail 42 }  void main() { fetchData() }")
             assert.assertTrue(str.contains(ir, "mainerr"), 41)            // ret error.code path
             assert.assertTrue(str.contains(ir, "teardown"), 42)           // release at the end, both paths
-            assert.assertTrue(str.contains(ir, "tdfail"), 44)             // a free() failing there, fly-lang/fly#260
+            assert.assertTrue(str.contains(ir, "tdfail"), 44)             // a destructor failing there, fly-lang/fly#260
             assert.assertTrue(str.contains(ir, "mfail"), 43)              // code != 0 check
         }
         case "fail with three operands writes code, str and obj slots": {
@@ -87,6 +87,75 @@ suite CodeGenErrorSuite {
             ")
             assert.assertTrue(str.contains(ir, "store i32 42"), 51)       // code slot
             assert.assertTrue(str.contains(ir, "efld"), 52)               // str/obj field stores
+        }
+    }
+
+    // fly-lang/fly#317: the check after a call stays only where a failure can
+    // come back. cgIR does not optimize, so a dropped check reads as a branch on
+    // `false` (the optimizer deletes it and its failing side).
+    void nofailTest() {
+        case "the check after a call no failure can come back from is never taken": {
+            string ir = cgIR("
+                int add(const int a, const int b) {
+                    return a + b
+                }
+                int pick(int[] xs, int i) {
+                    return xs[i]
+                }
+                void main() {
+                    int[] xs = {1, 2}
+                    int s = add(1, 0)
+                    s = pick(xs, s)
+                }
+            ")
+            assert.assertTrue(str.contains(ir, "br i1 false, label %call.fail"), 101)   // after add
+            assert.assertTrue(str.contains(ir, "br i1 %pfailed"), 102)                  // after pick
+        }
+        case "a call to a nofail function has no check; a failure at its edge stops": {
+            string ir = cgIR("
+                int one() nofail {
+                    return 1
+                }
+                int first(int[] xs) nofail {
+                    return xs[0]
+                }
+                void main() {
+                    int[] xs = {1, 2}
+                    int s = one() + first(xs)
+                }
+            ")
+            assert.assertTrue(str.contains(ir, "call.fail") == false, 111)
+            assert.assertTrue(str.contains(ir, "a failure cannot leave the nofail function 'first'"), 112)
+        }
+        case "a call an override can stand for keeps its check; a final one does not": {
+            string ir = cgIR("
+                class A {
+                    public A() { }
+                    public int v() {
+                        return 1
+                    }
+                }
+                void main() {
+                    A a = new A()
+                    int s = a.v()
+                    s = s + 1
+                }
+            ")
+            assert.assertTrue(str.contains(ir, "br i1 %pfailed"), 121)
+            string fir = cgIR("
+                class A {
+                    public A() { }
+                    public final int v() {
+                        return 1
+                    }
+                }
+                void main() {
+                    A a = new A()
+                    int s = a.v()
+                    s = s + 1
+                }
+            ")
+            assert.assertTrue(str.contains(fir, "br i1 %pfailed") == false, 122)
         }
     }
 }

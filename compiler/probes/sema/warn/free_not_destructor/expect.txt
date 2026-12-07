@@ -1,0 +1,4 @@
+main.fly:10:17: warning: 'delete' does not call 'free()': 'Old' has no destructor
+!'WithDtor' has no destructor
+!'Derived' has no destructor
+!'Sized' has no destructor

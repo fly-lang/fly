@@ -13,7 +13,7 @@ class Part {
     public Part() {
     }
 
-    public void free() {
+    delete() {
         ClashTally.freed = ClashTally.freed + 1
     }
 }
@@ -34,8 +34,8 @@ private class Pair<A, B> {
         return this.b
     }
 
-    // free — the objects this one owns go with it.
-    public void free() {
+    // delete() — the objects this one owns go with it.
+    delete() {
         delete this.part
     }
 }

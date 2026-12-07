@@ -9,9 +9,9 @@ import fly.os.io
 import fly.os.proc
 import fly.data.List
 import fly.mem
-import fly.llvm
 import fly.compiler.basic.segCount
 import fly.compiler.basic.segAt
+import fly.compiler.frontend.installDir
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Builder — invoke the fly compiler to build a manifest's targets, one after
@@ -33,10 +33,12 @@ public class Builder {
     string flyBinary
     bool force
     string outRoot          // --out-dir: the output directory instead of .fly/<profile>
-    bool keepObjects        // --keep-objects: executables keep their object (--keep-object)
+    bool keepObjects        // --keep-objects: executables and dynamic libraries keep their object
     List<string> depLibDirs // the libraries of the project's dependencies, one -L each (DepBuilder)
     string depStamp         // a hash of what those directories hold, for the fingerprints
     BuildProfile fallback   // the built-in profile activeProfile hands out, when the manifest has none
+    string wsRoot           // the workspace the package belongs to (absolute), "" when none
+    Target suiteTarget      // the target whose settings the suites of `fly test` are compiled with
 
     public Builder(const Manifest m, const string prof, const bool testMode) {
         this.fallback = null
@@ -50,6 +52,8 @@ public class Builder {
         this.keepObjects = false
         this.depLibDirs = new List<string>()
         this.depStamp = ""
+        this.wsRoot = ""
+        this.suiteTarget = null
     }
 
     // setDeps — the directories of the dependencies' libraries (headers and
@@ -122,6 +126,12 @@ public class Builder {
         this.outRoot = d
     }
 
+    // setWorkspace — the directory of the workspace the package belongs to
+    // (workspace.fly): its builds write into the workspace's output directory.
+    public void setWorkspace(const string dir) {
+        this.wsRoot = dir
+    }
+
     public void setKeepObjects(const bool k) {
         this.keepObjects = k
     }
@@ -159,18 +169,32 @@ public class Builder {
     // `.fly/` (fly-lang/fly#285): one directory to ignore, which the source walk
     // skips like every dot directory. Lock.fly alone stays next to Manifest.fly.
     // Absolute so the `cd out_dir` in invokeFly does not break relative paths.
+    //
+    // The suites of `fly test` go to .fly/test, or <out-dir>/test/<package name>
+    // under --out-dir; the libraries they link are in buildOut.
     public string outDir() {
+        if this.isTest == false {
+            return this.buildOut()
+        }
+        if str.isEmpty(this.outRoot) == false {
+            return path.join(path.join(path.absolute(this.outRoot), "test"), this.manifest.getName())
+        }
+        return path.absolute(path.join(".fly", "test"))
+    }
+
+    // buildOut — ABSOLUTE: the output directory of the package's builds, which
+    // `@out` names: --out-dir, else .fly/<profile>[/<triple>] of the package, or
+    // of its workspace (fly-lang/fly#297).
+    public string buildOut() {
         if str.isEmpty(this.outRoot) == false {
             return path.absolute(this.outRoot)
         }
-        string rel = ".fly"
-        if this.isTest {
-            rel = path.join(rel, "test")
-        } else {
-            rel = path.join(rel, this.profile)
-            if str.isEmpty(this.targetTriple) == false {
-                rel = path.join(rel, this.targetTriple)
-            }
+        string rel = path.join(".fly", this.profile)
+        if str.isEmpty(this.targetTriple) == false {
+            rel = path.join(rel, this.targetTriple)
+        }
+        if str.isEmpty(this.wsRoot) == false {
+            return path.absolute(path.join(this.wsRoot, rel))
         }
         return path.absolute(rel)
     }
@@ -189,8 +213,8 @@ public class Builder {
         return this.fallback
     }
 
-    // free — the built-in profile is the builder's own (fly-lang/fly#238).
-    public void free() {
+    // delete() — the built-in profile is the builder's own (fly-lang/fly#238).
+    delete() {
         if this.fallback != null {
             delete this.fallback
         }
@@ -253,16 +277,52 @@ public class Builder {
     // directory>` with no entry: every suite file below that directory was an
     // entry, so a suite's executable also held, and ran, its neighbours and the
     // suites of the directories below (fly-lang/fly#286). Both paths absolute.
+    //
+    // The suite is compiled like the package's program (fly-lang/fly#297): with
+    // the link libraries, -L directories, flags and rpaths of suiteTarget.
     public bool invokeSuite(const string suiteFile, const string output) {
-        // a target with nothing but its entry: runFly turns it into --entry
+        // a target with its entry and the settings of the package's program:
+        // runFly turns them into --entry, --link-lib, -L, flags and --rpath
         Target t = new Target("", "", "", "")
         t.setEntry(suiteFile)
+        if this.suiteTarget != null {
+            copyAll(this.suiteTarget.getLinkLibs(), t.getLinkLibs())
+            copyAll(this.suiteTarget.getLibDirs(), t.getLibDirs())
+            copyAll(this.suiteTarget.getFlags(), t.getFlags())
+            copyAll(this.suiteTarget.getRpaths(), t.getRpaths())
+        }
         List<string> roots = new List<string>()
         roots.add(path.absolute("."))
         bool result = this.runFly(t, roots, output, "", "--test", suiteFile)
         delete roots
         delete t
         return result
+    }
+
+    // chooseSuiteTarget — the target whose settings the suites are compiled with:
+    // the one `key` names, else the first executable target built on this system
+    // (none: the suites get no settings of a target). False, with the error
+    // printed, when `key` names no target of the manifest.
+    public bool chooseSuiteTarget(const string key) {
+        this.suiteTarget = null
+        int i = 0
+        while i < this.manifest.targetCount() {
+            Target t = this.manifest.targetAt(i)
+            if str.isEmpty(key) == false {
+                if str.equals(t.getKey(), key) {
+                    this.suiteTarget = t
+                    return true
+                }
+            } elsif this.suiteTarget == null && t.isBin() && this.copyOnly(t) == false && this.skipsHost(t) == false {
+                this.suiteTarget = t
+            }
+            i = i + 1
+        }
+        if str.isEmpty(key) {
+            return true
+        }
+        io.printErrLn(str.concat("error: no target '", str.concat(key, "' in Manifest.fly")))
+        return false
     }
 
     // suiteFp — the fingerprint of a suite of `fly test` (key = suiteKey): the
@@ -305,7 +365,7 @@ public class Builder {
             i = i + 1
         }
         // FLYLANG_LIB — directory holding fly_std_lib.a / fly_runtime_lib.a (else the
-        // compiler auto-detects <exe>/../lib).
+        // compiler auto-detects <exe>/lib or <exe>/../lib).
         string libDir = env.get("FLYLANG_LIB")
         if str.isEmpty(libDir) == false {
             proc.argsAdd(h, "--runtime-lib-dir")
@@ -358,7 +418,9 @@ public class Builder {
                 pi = pi + 1
             }
         }
-        if this.keepObjects && (t == null || t.isBin()) {
+        // an executable and a dynamic library keep their object: stage 3 compares
+        // those of fly and of the compiler library (fly-lang/fly#354)
+        if this.keepObjects && (t == null || t.isBin() || str.equals(t.getLib(), "dynamic")) {
             proc.argsAdd(h, "--keep-object")
         }
         proc.argsAdd(h, "-o")
@@ -511,16 +573,28 @@ public class Builder {
     // expandOut — the placeholders of a flag, -L dir, copy, rpath or prefix map:
     // `@out` is the output directory, `@root` the package root (the directory
     // fly build runs in), `@fly` the installation of the fly that compiles (the
-    // directory above its bin/, whose lib/ it reads headers from).
+    // directory whose lib/ it reads headers from: its own on Windows, the one
+    // above its bin/ on Linux and macOS, fly-lang/fly#365).
     public string expandOut(const string s) {
-        string r = str.replace(s, "@out", this.outDir())
+        string r = str.replace(s, "@out", this.buildOut())
         if str.contains(r, "@root") {
             r = str.replace(r, "@root", env.cwdGet())
         }
         if str.contains(r, "@fly") {
-            r = str.replace(r, "@fly", path.dirname(path.dirname(path.absolute(this.getFlyBinary()))))
+            r = str.replace(r, "@fly", this.flyInstallDir())
         }
         return r
+    }
+
+    // flyInstallDir — the installation of the fly that compiles (installDir), or
+    // the directory above its own when it has no lib/ at all.
+    public string flyInstallDir() {
+        string exe = path.absolute(this.getFlyBinary())
+        string inst = installDir(exe)
+        if str.isEmpty(inst) {
+            inst = path.dirname(path.dirname(exe))
+        }
+        return inst
     }
 
     // projectPath — a manifest path made absolute (`@out` expanded first).
@@ -789,8 +863,8 @@ public class Builder {
         return count
     }
 
-    // dirNames — the entry names of `dir`. The bytes are copied before fromBytes,
-    // which takes ownership of what it is given (the DirEntries array keeps its own).
+    // dirNames — the entry names of `dir`: str.fromBytes copies each name, and the
+    // listing is released after them.
     public List<string> dirNames(const string dir) {
         List<string> names = new List<string>()
         fly.os.fs.DirEntries de = fs.dirRead(dir)
@@ -807,12 +881,11 @@ public class Builder {
             pointer namePtr = mem.readPtr(items, off)
             int nameLen = mem.readInt(items, off + 8)
             if nameLen > 0 {
-                pointer cp = mem.alloc(nameLen)
-                mem.copy(cp, namePtr, nameLen)
-                names.add(str.fromBytes(cp, nameLen))
+                names.add(str.fromBytes(namePtr, nameLen))
             }
             i = i + 1
         }
+        fs.dirEntriesFree(de)
         return names
     }
 
@@ -1351,5 +1424,14 @@ public class Builder {
         // Direct spawn, not `sh -c`: the shell form is dead on Windows, and there
         // is nothing here a shell was needed for.
         return proc.run(bin)
+    }
+}
+
+// copyAll — append every string of `from` to `to`.
+void copyAll(const List<string> from, const List<string> to) {
+    int i = 0
+    while i < from.size() {
+        to.add(from.get(i))
+        i = i + 1
     }
 }

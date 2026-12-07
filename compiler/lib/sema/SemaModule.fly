@@ -54,8 +54,8 @@ public class SemaModule : Pooled {
         this.nodes.add(node)
     }
 
-    // free — the objects this one owns go with it.
-    public void free() {
+    // delete() — the objects this one owns go with it.
+    delete() {
         delete this.imports
         delete this.nodes
     }

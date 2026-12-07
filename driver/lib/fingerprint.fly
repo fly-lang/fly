@@ -4,7 +4,6 @@ import fly.os.fs
 import fly.os.path
 import fly.mem
 import fly.str
-import fly.llvm
 import fly.data.List
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -156,6 +155,7 @@ public class Fingerprint {
             }
             i = i + 1
         }
+        fs.dirEntriesFree(de)
     }
 
     // sortPaths — insertion sort, bytewise (fpStrCompare).

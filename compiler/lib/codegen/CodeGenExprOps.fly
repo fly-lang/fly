@@ -74,12 +74,12 @@ public class CodeGenExprOps {
                 return
             }
         }
-        // clone-on-store (see CodeGenStmt.decl): clone a borrowed string RHS so the LHS
-        // owns an independent buffer, MOVE an owned temp. The RHS is fully materialized
-        // (into its own buffer) HERE, before the old buffer is freed below — so even a
-        // self-referential `s = s + "x"` is safe (the concat already copied s's bytes).
+        // retain-on-store (see CodeGenStmt.decl, fly-lang/fly#319): a borrowed string
+        // RHS gives the LHS a reference of its own, an owned temp is MOVED. The RHS
+        // holds its reference HERE, before the old value is released below — so `s = s`
+        // and `s = s + "x"` never free what they store.
         if right.isOwnedStrTemp() == false {
-            rhs = CodeGenIntrinsics.cloneIfString(cge, rhs, left.getType())
+            rhs = CodeGenIntrinsics.retainIfString(cge, rhs, left.getType())
         }
         // A STRUCT written to a synthetic OUT param must be copied THROUGH the out
         // pointer, into the storage the caller pre-allocated — not stored over that
@@ -105,12 +105,11 @@ public class CodeGenExprOps {
         rhs = CodeGenIntrinsics.cloneIfStruct(cge, rhs, left.getType())
         pointer addr = cge.genAddr(left)
         LLVM llvm = cge.getLLVM()
-        // free-old-on-reassign: a string local or field owns its current buffer
-        // (clone-on-store gives it a unique owner), so free that buffer before
-        // overwriting — otherwise each reassignment leaks the previous value. Not a
-        // parameter: its initial buffer is BORROWED from the caller (freeing it would
-        // double-free); not a static field (CodeGenOwn.ownedSlot). free(null) covers
-        // the {null,0} default before the first real assignment.
+        // release-old-on-reassign: a string local or field holds one reference to
+        // its current value, given back before overwriting — otherwise each
+        // reassignment leaks the previous value. Not a parameter: its initial value
+        // is BORROWED from the caller; not a static field (CodeGenOwn.ownedSlot). The
+        // {null,0} default before the first real assignment holds nothing.
         SemaType lt = left.getType()
         if lt != null {
             if lt.isString() {
@@ -119,7 +118,7 @@ public class CodeGenExprOps {
                     llvm.buildLoad2(cge.getBuilder(), cge.getCgm().getStringTy(), addr, "oldstr", oldv)
                     pointer oldp
                     llvm.buildExtractValue(cge.getBuilder(), oldv, 0, "oldstrp", oldp)
-                    cge.getCgm().freeHandle(oldp)
+                    cge.getCgm().emitStrRelease(oldp)
                 }
             }
         }
@@ -279,7 +278,7 @@ public class CodeGenExprOps {
         if t != null {
             if t.isString() {
                 if right.isOwnedStrTemp() == false {
-                    v = CodeGenIntrinsics.cloneIfString(cge, val, t)
+                    v = CodeGenIntrinsics.retainIfString(cge, val, t)
                 }
                 CodeGenOwn.releaseAt(cge, addr, t)
             } elsif t.isArray() {
@@ -955,11 +954,20 @@ public class CodeGenExprOps {
         }
         cge.setTerminated(true)
 
+        // the right operand knows what the left proves (`x != null && x.ok()`);
+        // after the operator, what the left left and the right did not write
+        // (CodeGenNull)
+        NullFacts nn = cge.getNull()
+        NullState afterLeft = nn.save(false)
+        pointer rmark = nn.mark()
         cge.position(rhsBB)
+        nn.restore(afterLeft, left, k == ASTBinaryKind.OP_BINARY_LOGIC_AND)
         pointer rv = cge.gen(right)
         rv = cge.coerce(rv, right.getType(), bt)
         llvm.buildStore(cge.getBuilder(), rv, slot)
         cge.br(mergeBB)
+        nn.since(afterLeft, rmark)
+        delete afterLeft
 
         cge.position(mergeBB)
         pointer loaded
@@ -967,7 +975,7 @@ public class CodeGenExprOps {
         node.setLlvmValue(loaded)
     }
 
-    // stringConcat — `a + b` on two %string values → a fresh malloc'd buffer holding
+    // stringConcat — `a + b` on two %string values → a fresh string buffer holding
     // the concatenation, wrapped in a new %string {ptr, i32 size}.
     // Steps: extract (ptr,size) from each, total = s1+s2, malloc(total),
     // memcpy both halves, build the result struct. The buffer is owned (freed on scope
@@ -1000,7 +1008,7 @@ public class CodeGenExprOps {
         if CodeGenOwn.ownedSlot(left) {
             pointer oldp
             llvm.buildExtractValue(cge.getBuilder(), cur, 0, "appoldp", oldp)
-            cgm.freeHandle(oldp)
+            cgm.emitStrRelease(oldp)
         }
         llvm.buildStore(cge.getBuilder(), sval, addr)
         node.setLlvmValue(sval)
@@ -1036,7 +1044,7 @@ public class CodeGenExprOps {
         pointer sz2Ext
         llvm.buildZExt(b, sz2, i64t, "s2x", sz2Ext)
 
-        pointer buf = cgm.emitMalloc(totalExt)
+        pointer buf = cgm.emitStrAlloc(totalExt)
         pointer mc1
         llvm.buildMemCpy(b, buf, p1, sz1Ext, mc1)
         // The left operand's bytes are now copied into `buf`. If that operand was
@@ -1074,13 +1082,13 @@ public class CodeGenExprOps {
         return sval
     }
 
-    // freeOwnedConcatTemp — free a concat operand's buffer once its bytes have been
+    // freeOwnedConcatTemp — release a concat operand's buffer once its bytes have been
     // copied into the enclosing concat, so nested `a + b + c + …` does not leak one
     // heap buffer per intermediate. Frees ONLY an operand flagged ownedStrTemp — set
     // exclusively by stringConcat, i.e. a fresh emitMalloc'd, unnamed, non-aliased
     // rvalue. Everything else is BORROWED and left untouched:
     //   - var-refs / params  → someone else's live buffer,
-    //   - string literals     → {rodata, len} (non-owning),
+    //   - string literals     → an immortal global (fly-lang/fly#319),
     //   - getter call results → a field's buffer owned by the object,
     //   - a string ASSIGN operand `(a = b) + c` → the flag is off (assign copies the
     //     RHS struct, it is not a fresh buffer) so b's live buffer is never freed.
@@ -1121,7 +1129,7 @@ public class CodeGenExprOps {
         while i < temps.size() {
             pointer p
             cge.getLLVM().buildExtractValue(cge.getBuilder(), temps.get(i), 0, "argtmpp", p)
-            cge.getCgm().freeHandle(p)
+            cge.getCgm().emitStrRelease(p)
             i = i + 1
         }
     }
@@ -1133,7 +1141,7 @@ public class CodeGenExprOps {
         if e.isOwnedStrTemp() == false {
             return
         }
-        cgm.freeHandle(bufPtr)
+        cgm.emitStrRelease(bufPtr)
     }
 
     // compare — ==, !=, <, <=, >, >= → i1 via ICmp (int) or FCmp (float). The
@@ -1488,20 +1496,33 @@ public class CodeGenExprOps {
         pointer cbr
         llvm.buildCondBr(b, cv, thenBB, elseBB, cbr)
         cge.setTerminated(true)
+        // like an `if`: each side knows what the condition proves for it
+        // (CodeGenNull)
+        NullFacts nn = cge.getNull()
+        SemaExpr cond = node.getCond()
+        NullState base = nn.save(false)
 
         cge.position(thenBB)
+        nn.restore(base, cond, true)
         SemaExpr te = node.getTrueExpr()
         pointer tv = cge.gen(te)
         tv = cge.coerce(tv, te.getType(), node.getType())
         llvm.buildStore(cge.getBuilder(), tv, slot)
         cge.br(mergeBB)
+        NullState thenEnd = nn.save(false)
 
         cge.position(elseBB)
+        nn.restore(base, cond, false)
         SemaExpr fe = node.getFalseExpr()
         pointer fv = cge.gen(fe)
         fv = cge.coerce(fv, fe.getType(), node.getType())
         llvm.buildStore(cge.getBuilder(), fv, slot)
         cge.br(mergeBB)
+        NullState elseEnd = nn.save(false)
+        nn.meet(thenEnd, elseEnd)
+        delete base
+        delete thenEnd
+        delete elseEnd
 
         cge.position(mergeBB)
         pointer loaded

@@ -1,0 +1,13 @@
+// fly-lang/fly#309: the code follows `fail` (`expect fail 134`); a bare number
+// names no outcome.
+suite ExpectNoKindSuite {
+
+    void oneTest() {
+        case "x": {
+            fail 134
+        } expect 134, "x"
+    }
+}
+
+void main() {
+}

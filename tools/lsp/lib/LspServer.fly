@@ -70,6 +70,12 @@ public class LspServer {
         this.texts = new List<LspText>()
     }
 
+    // setFallbackLibDir — the lib/ to read the std headers from when fly-lsp
+    // has no installation of its own (`--lib-dir`).
+    public void setFallbackLibDir(const string dir) {
+        this.analyzer.setFallbackLibDir(dir)
+    }
+
     // getExitCode — what the process exits with: 0 after a shutdown, else 1.
     public int getExitCode() {
         return this.exitCode
@@ -1072,8 +1078,8 @@ public class LspServer {
         this.transport.sendResult(idJson, arr)
     }
 
-    // free — the objects this one owns go with it.
-    public void free() {
+    // delete() — the objects this one owns go with it.
+    delete() {
         delete this.transport
         delete this.analyzer
         delete this.openFiles

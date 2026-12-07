@@ -230,6 +230,13 @@ struct IntArgs : Args {
     int n
 }
 
+// LLVMParseCommandLineOptions(argc, argv, Overview).
+struct IntPtr2Args : Args {
+    int n
+    pointer a
+    pointer b
+}
+
 struct LongArgs : Args {
     long n
 }
@@ -485,6 +492,13 @@ struct ModuleFlagArgs : Args {
 }
 
 // ── LLVM wrapper ──────────────────────────────────────────────────────────────
+
+// LLVMOptions — whether this process already gave LLVM its options (setOptions):
+// LLVM's options are process-wide and a second parse of the same flag is an error.
+class LLVMOptions {
+    static int set = 0
+    public LLVMOptions() { }
+}
 
 public class LLVM {
 
@@ -866,23 +880,12 @@ public class LLVM {
                 len = len + 1
                 c = mem.readByte(mp, len)
             }
-            // COPY the message into a buffer the string OWNS: strMake is
-            // zero-copy, so wrapping `mp` directly makes the local alias LLVM's
-            // buffer — disposeMessage + the scope-exit string free then free the
-            // same block twice (the CodeGen suites aborted exactly there once
-            // the self-host started freeing local strings at scope exit). The
-            // copy also keeps dispose on LLVM's own allocator (Windows CRTs
-            // differ between LLVM-C.dll and the program).
+            // COPY the message into a string (str.fromBytes copies), then give
+            // LLVM's buffer back to LLVM's own allocator (Windows CRTs differ
+            // between LLVM-C.dll and the program).
             if len > 0 {
-                pointer copy = mem.alloc(len)
-                int i = 0
-                byte b = 0
-                while i < len {
-                    b = mem.readByte(mp, i)
-                    mem.writeByte(copy, i, b)
-                    i = i + 1
-                }
-                string result = str.fromBytes(copy, len)
+                string result = str.fromBytes(mp, len)
+                this.disposeMessage(mp)
                 delete lib
                 return result
             }
@@ -1111,6 +1114,16 @@ public class LLVM {
         a.c = cbuf(value)
         CLang lib = new CLang("libLLVM-20.so")
         lib.call("LLVMAddTargetDependentFunctionAttr", a)
+        delete lib
+    }
+
+    // setUnnamedAddress — 0 none, 1 local, 2 global (LLVMUnnamedAddr)
+    public void setUnnamedAddress(const pointer val, const int kind) {
+        PtrIntArgs a = new PtrIntArgs()
+        a.a = val
+        a.n = kind
+        CLang lib = new CLang("libLLVM-20.so")
+        lib.call("LLVMSetUnnamedAddress", a)
         delete lib
     }
 
@@ -1960,6 +1973,16 @@ public class LLVM {
         delete lib
     }
 
+    // setCondition — the condition of the conditional branch `br` becomes `cond`.
+    public void setCondition(const pointer br, const pointer cond) {
+        Ptr2Args a = new Ptr2Args()
+        a.a = br
+        a.b = cond
+        CLang lib = new CLang("libLLVM-20.so")
+        lib.call("LLVMSetCondition", a)
+        delete lib
+    }
+
     public void buildSwitch(const pointer b, const pointer val, const pointer defaultBB, const int numCases,
             pointer v) {
         // LLVMBuildSwitch(B, V, Else, NumCases) = (ptr, ptr, ptr, int)
@@ -2348,6 +2371,36 @@ public class LLVM {
         delete lib
     }
 
+    // setOptions — give LLVM the options Fly runs its pipeline with, once per
+    // process, before the first runPasses.
+    //
+    // -use-dereferenceable-at-point-semantics: a pointer that may be freed is not
+    // dereferenceable unless something says so at the point of use. In LLVM 20 the
+    // loop vectorizer sizes a loop's accesses from its maximum trip count; when
+    // that count may be zero the size wraps to 0 bytes, and "0 bytes" passed as
+    // dereferenceable for a pointer coming from a phi or an extractvalue (a
+    // string's data): a read guarded by an `if` in the loop became an unguarded
+    // 16-byte read past the end, or from null (fly-lang/fly#371). LLVM 21 fixed
+    // the size (llvm/llvm-project#128061); with this option the 0-byte answer is
+    // refused for every heap pointer. Fly emits no dereferenceable attribute, so
+    // nothing else changes. Remove it with the move to a fixed LLVM.
+    public void setOptions() {
+        if LLVMOptions.set != 0 {
+            return
+        }
+        LLVMOptions.set = 1
+        pointer argv = mem.alloc(16)
+        mem.writePtr(argv, 0, cbuf("fly"))
+        mem.writePtr(argv, 8, cbuf("-use-dereferenceable-at-point-semantics"))
+        IntPtr2Args a = new IntPtr2Args()
+        a.n = 2
+        a.a = argv
+        a.b = cbuf("")
+        CLang lib = new CLang("libLLVM-20.so")
+        lib.call("LLVMParseCommandLineOptions", a)
+        delete lib
+    }
+
     // runPasses — run the new pass manager's pipeline `passes` ("default<O2>") over
     // `mod` for the target machine `tm` (fly-lang/fly#313). "" on success, else
     // LLVM's message; the error is consumed either way.
@@ -2389,18 +2442,10 @@ public class LLVM {
             delete lib
             return "unknown error"
         }
-        pointer copy = mem.alloc(len)
-        int i = 0
-        byte bt = 0
-        while i < len {
-            bt = mem.readByte(mp, i)
-            mem.writeByte(copy, i, bt)
-            i = i + 1
-        }
+        string result = str.fromBytes(mp, len)
         Ptr1Args dm = new Ptr1Args()
         dm.a = mp
         lib.call("LLVMDisposeErrorMessage", dm)
-        string result = str.fromBytes(copy, len)
         delete lib
         return result
     }
@@ -2758,6 +2803,18 @@ public class LLVM {
         lib.call("LLVMConstIntGetZExtValue", a, z)
         delete lib
         return z == 0
+    }
+
+    // isConstantValue — is `val` a constant (LLVMIsAConstant): a literal's address,
+    // a null, a constant expression.
+    public bool isConstantValue(const pointer val) {
+        Ptr1Args a = new Ptr1Args()
+        a.a = val
+        pointer c
+        CLang lib = new CLang("libLLVM-20.so")
+        lib.call("LLVMIsAConstant", a, c)
+        delete lib
+        return c != 0
     }
 
     // isConstInt — is `val` an integer constant (LLVMIsAConstantInt)?

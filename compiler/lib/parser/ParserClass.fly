@@ -97,12 +97,14 @@ public class ParserClass {
         if p.curIsNamePart() && str.equals(p.curText(), className) && p.nxtIsPunct("(") {
             p.bump()  // class name
             List<ASTParam> params = p.parseParams()
+            bool cnf = p.parseNofail()
             ASTBlockStmt cbody = null
             p.beginBody()
             if p.curIsPunct("{") {
                 cbody = p.parseBlock()
             }
             ASTMethod ctor = ASTBuilder.CreateClassMethod(loc, c, className, mmods, params, cbody)
+            ctor.setNofail(cnf)
             p.endBody(ctor)
             return
         }
@@ -142,12 +144,14 @@ public class ParserClass {
         }
         if p.curIsPunct("(") {
             List<ASTParam> params = p.parseParams()
+            bool mnf = p.parseNofail()
             ASTBlockStmt mbody = null
             p.beginBody()
             if p.curIsPunct("{") {
                 mbody = p.parseBlock()
             }
             ASTMethod meth = ASTBuilder.CreateClassMethod(loc, c, nm, mmods, params, mbody)
+            meth.setNofail(mnf)
             p.endBody(meth)
             if retTypes.size() == 1 {
                 meth.setReturnType(ty)
@@ -178,12 +182,14 @@ public class ParserClass {
         string nm = str.concat("-", className)
         p.bump()  // delete
         List<ASTParam> params = p.parseParams()
+        bool dnf = p.parseNofail()
         ASTBlockStmt dbody = null
         p.beginBody()
         if p.curIsPunct("{") {
             dbody = p.parseBlock()
         }
         ASTMethod d = ASTBuilder.CreateClassMethod(loc, c, nm, mmods, params, dbody)
+        d.setNofail(dnf)
         p.endBody(d)
         d.setNameLoc(nloc)
         if ty != null {

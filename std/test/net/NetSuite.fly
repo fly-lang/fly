@@ -33,6 +33,7 @@ string blob(const int n) {
         i = i + 1
     }
     res = str.fromBytes(buf, n)
+    mem.free(buf, 0)
     return res
 }
 
@@ -577,8 +578,8 @@ suite NetSuite {
                     assert.assertTrue(net.sendStr(cli, payload), 636)
                     pointer buf = mem.alloc(1024)
                     assert.assertEqL(net.recvExact(acc, buf, 1024), 1024, 637)
-                    string got = ""
-                    fly.llvm.strMake(buf, 1024, got)
+                    string got = str.fromBytes(buf, 1024)
+                    mem.free(buf, 1024)
                     assert.assertStr(got, payload, 638)
                     net.close(acc)
                 }
@@ -769,11 +770,7 @@ suite NetSuite {
                         mem.writeByte(buf, i, (byte)(i % 256))
                         i = i + 1
                     }
-                    string expect = ""
-                    // fromBytes takes ownership, so the send buffer is a copy.
-                    pointer cp = mem.alloc(n)
-                    mem.copy(cp, buf, n)
-                    expect = str.fromBytes(cp, n)
+                    string expect = str.fromBytes(buf, n)
 
                     assert.assertTrue(net.sendAll(cli, buf, n), 802)
                     net.shutdownWrite(cli)

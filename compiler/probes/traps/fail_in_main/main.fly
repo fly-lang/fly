@@ -1,5 +1,0 @@
-// `fail` directly in main ends the program with the code (fly-lang/fly#201: it
-// once crashed the compiler's backend).
-void main() {
-    fail 42
-}

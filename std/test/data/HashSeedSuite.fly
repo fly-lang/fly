@@ -4,6 +4,7 @@ import fly.assert
 import fly.str
 import fly.data.Map
 import fly.data.Set
+import fly.runtime
 
 // ─────────────────────────────────────────────────────────────────────────────
 // HashSeedSuite — the spread of the seeded hash of Map and Set over MANY seeds
@@ -37,8 +38,8 @@ suite HashSeedSuite {
     // mapSpread — the longest probe of a Map<int, int> of 1000 keys i * step.
     pointer mapSpread(const ulong seed, const int step) {
         ulong old = 0
-        fly.runtime.hash_seed(old)
-        fly.runtime.hash_set_seed(seed)
+        runtime.hash_seed(old)
+        runtime.hash_set_seed(seed)
         Map<int, int> m = new Map<int, int>()
         int i = 0
         while i < 1000 {
@@ -46,17 +47,16 @@ suite HashSeedSuite {
             i = i + 1
         }
         pointer most = m.longestProbe()
-        m.free()
         delete m
-        fly.runtime.hash_set_seed(old)
+        runtime.hash_set_seed(old)
         return most
     }
 
     // stringSpread — the longest probe of a Map<string, int> of "0" … "999".
     pointer stringSpread(const ulong seed) {
         ulong old = 0
-        fly.runtime.hash_seed(old)
-        fly.runtime.hash_set_seed(seed)
+        runtime.hash_seed(old)
+        runtime.hash_set_seed(seed)
         Map<string, int> m = new Map<string, int>()
         int i = 0
         while i < 1000 {
@@ -64,17 +64,16 @@ suite HashSeedSuite {
             i = i + 1
         }
         pointer most = m.longestProbe()
-        m.free()
         delete m
-        fly.runtime.hash_set_seed(old)
+        runtime.hash_set_seed(old)
         return most
     }
 
     // setSpread — the longest probe of a Set<int> of 1000 keys i * 1024.
     pointer setSpread(const ulong seed) {
         ulong old = 0
-        fly.runtime.hash_seed(old)
-        fly.runtime.hash_set_seed(seed)
+        runtime.hash_seed(old)
+        runtime.hash_set_seed(seed)
         Set<int> s = new Set<int>()
         int i = 0
         while i < 1000 {
@@ -82,9 +81,8 @@ suite HashSeedSuite {
             i = i + 1
         }
         pointer most = s.longestProbe()
-        s.free()
         delete s
-        fly.runtime.hash_set_seed(old)
+        runtime.hash_set_seed(old)
         return most
     }
 

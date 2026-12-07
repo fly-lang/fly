@@ -1,10 +1,10 @@
 // A `new` that fails releases its half-built object before the failure goes
-// on (fly-lang/fly#254): its memory, but not the class's free(), since the
+// on (fly-lang/fly#254): its memory, but not the class's destructor, since the
 // object was never built, nor its fields: a constructor that fails after it set
 // one deletes it itself (fly-lang/fly#321). That holds for a failing
 // constructor, field initializer or constructor argument, and for a failure
 // that leaves by a return.
-// free() prints, so the output shows what ran; nothing is left for the
+// The destructor prints, so the output shows what ran; nothing is left for the
 // end-of-main report.
 import fly.os.io
 
@@ -24,7 +24,7 @@ public class Part {
         this.name = name
     }
 
-    public void free() {
+    delete() {
         io.printLn(this.name)
     }
 }
@@ -41,7 +41,7 @@ public class Whole {
         }
     }
 
-    public void free() {
+    delete() {
         io.printLn("whole free")
         delete this.part
     }
@@ -54,7 +54,7 @@ public class BadInit {
     public BadInit() {
     }
 
-    public void free() {
+    delete() {
         io.printLn("badinit free")
     }
 }
@@ -81,7 +81,7 @@ public class Selfish {
         fail 34, this
     }
 
-    public void free() {
+    delete() {
         io.printLn("selfish free")
     }
 }

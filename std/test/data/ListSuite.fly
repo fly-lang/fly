@@ -14,14 +14,23 @@ import fly.data.List
 //   remove()  first (memmove), middle (memmove), last (rest == 0, no memmove),
 //             idx >= len → no-op
 //   clear()   frees every live slot, keeps the buffer for reuse
-//   free()    on a populated list, and on a never-used one (items == 0)
+//   clear()   on a never-used list (items == 0); delete on a populated one
 //
 // plus the ownership model per element kind: `string` is deep-cloned on insert
-// and freed on set/remove/clear/free; trivial values are copied; class handles
+// and freed on set/remove/clear/delete; trivial values are copied; class handles
 // are borrowed (the pointee outlives the list).
 //
+//   has()     hit at the front / middle / back, miss, empty list, by content
+//             for strings, member by member for structs (fly-lang/fly#213)
+//   insert()  front / middle / end (== size, appends) / empty list, the grow
+//             path, string ownership; past size → fail 2989
+//   sort()    every introsort path (insertion sort under 17, quicksort,
+//             heapsort through sortWithin(0)) on ascending, descending, equal,
+//             organ-pipe and random input, checked sorted and a permutation;
+//             the natural order of every element kind
+//
 // Assert codes: 1xx access, 2xx mutate, 3xx grow, 4xx clear, 5xx string
-// ownership, 6xx element kinds.
+// ownership, 6xx element kinds, 7xx free, 8xx has, 9xx insert, 10xx-12xx sort.
 // ─────────────────────────────────────────────────────────────────────────────
 
 // Element used to prove class handles are stored as-is, not cloned: mutating
@@ -33,6 +42,19 @@ class Cell {
     }
 }
 
+// Elements for the natural order of a struct (member by member) and an enum
+// (by position).
+private struct SortPair {
+    int major
+    string minor
+}
+
+private enum SortLevel {
+    LOW,
+    MID,
+    HIGH
+}
+
 suite ListSuite {
 
     // ── construction + element access ────────────────────────────────────────
@@ -40,13 +62,12 @@ suite ListSuite {
         case "fresh list is empty": {
             List<long> l = new List<long>()
             assert.assertEqI((int)l.size(), 0, 101)
-            l.free()
             delete l
         }
-        case "free on a never-used list is a no-op": {
-            // items == 0 → free() must not call mem_free on a null buffer.
+        case "clear on a never-used list is a no-op": {
+            // items == 0 → clear() must not touch a null buffer.
             List<long> l = new List<long>()
-            l.free()
+            l.clear()
             assert.assertEqI((int)l.size(), 0, 102)
             delete l
         }
@@ -59,7 +80,6 @@ suite ListSuite {
             assert.assertEqL(l.get(0), 10, 104)
             assert.assertEqL(l.get(1), 20, 105)
             assert.assertEqL(l.get(2), 30, 106)
-            l.free()
             delete l
         }
         case "get out of bounds yields default T": {
@@ -69,7 +89,6 @@ suite ListSuite {
             assert.assertEqL(l.get(99), 0, 108)       // far past len
             int neg = 0 - 1                            // widens to pointer max
             assert.assertEqL(l.get(neg), 0, 109)
-            l.free()
             delete l
         }
         case "get out of bounds on an empty list": {
@@ -77,7 +96,6 @@ suite ListSuite {
             // any load from the null buffer.
             List<long> l = new List<long>()
             assert.assertEqL(l.get(0), 0, 110)
-            l.free()
             delete l
         }
     }
@@ -93,7 +111,6 @@ suite ListSuite {
             assert.assertEqL(l.get(0), 11, 201)
             assert.assertEqL(l.get(1), 21, 202)
             assert.assertEqI((int)l.size(), 2, 203)
-            l.free()
             delete l
         }
         case "set out of range is a no-op": {
@@ -103,7 +120,6 @@ suite ListSuite {
             l.set(500, 99)                             // far past len
             assert.assertEqI((int)l.size(), 1, 204)
             assert.assertEqL(l.get(0), 10, 205)
-            l.free()
             delete l
         }
         case "remove first shifts the tail": {
@@ -115,7 +131,6 @@ suite ListSuite {
             assert.assertEqI((int)l.size(), 2, 206)
             assert.assertEqL(l.get(0), 20, 207)
             assert.assertEqL(l.get(1), 30, 208)
-            l.free()
             delete l
         }
         case "remove middle shifts the tail": {
@@ -127,7 +142,6 @@ suite ListSuite {
             assert.assertEqI((int)l.size(), 2, 209)
             assert.assertEqL(l.get(0), 10, 210)
             assert.assertEqL(l.get(1), 30, 211)
-            l.free()
             delete l
         }
         case "remove last skips the memmove": {
@@ -139,7 +153,6 @@ suite ListSuite {
             assert.assertEqI((int)l.size(), 1, 212)
             assert.assertEqL(l.get(0), 10, 213)
             assert.assertEqL(l.get(1), 0, 214)
-            l.free()
             delete l
         }
         case "remove out of range is a no-op": {
@@ -149,7 +162,6 @@ suite ListSuite {
             l.remove(400)
             assert.assertEqI((int)l.size(), 1, 215)
             assert.assertEqL(l.get(0), 10, 216)
-            l.free()
             delete l
         }
         case "remove down to empty, then reuse": {
@@ -162,7 +174,6 @@ suite ListSuite {
             l.add(42)
             assert.assertEqI((int)l.size(), 1, 218)
             assert.assertEqL(l.get(0), 42, 219)
-            l.free()
             delete l
         }
     }
@@ -183,7 +194,6 @@ suite ListSuite {
             assert.assertEqL(l.get(7), 21, 303)        // last of the first block
             assert.assertEqL(l.get(8), 24, 304)        // first past it
             assert.assertEqL(l.get(39), 117, 305)
-            l.free()
             delete l
         }
         case "every grown element is intact": {
@@ -203,7 +213,6 @@ suite ListSuite {
                 i = i + 1
             }
             assert.assertEqI(bad, 0 - 1, 307)
-            l.free()
             delete l
         }
         case "remove after growth keeps order": {
@@ -217,7 +226,6 @@ suite ListSuite {
             assert.assertEqI((int)l.size(), 19, 308)
             assert.assertEqI(l.get(0), 1, 309)
             assert.assertEqI(l.get(18), 19, 310)
-            l.free()
             delete l
         }
     }
@@ -235,7 +243,6 @@ suite ListSuite {
             l.add(9)
             assert.assertEqI((int)l.size(), 1, 403)
             assert.assertEqL(l.get(0), 9, 404)
-            l.free()
             delete l
         }
         case "clear on an empty list": {
@@ -244,7 +251,6 @@ suite ListSuite {
             assert.assertEqI((int)l.size(), 0, 405)
             l.clear()
             assert.assertEqI((int)l.size(), 0, 406)
-            l.free()
             delete l
         }
         case "clear frees string elements": {
@@ -255,7 +261,6 @@ suite ListSuite {
             assert.assertEqI((int)ls.size(), 0, 407)
             ls.add("gamma")
             assert.assertStr(ls.get(0), "gamma", 408)
-            ls.free()
             delete ls
         }
     }
@@ -271,7 +276,6 @@ suite ListSuite {
             assert.assertStr(ls.get(0), "foobar", 502)
             assert.assertStr(ls.get(1), "baz", 503)
             assert.assertStr(built, "foobar", 504)     // source untouched
-            ls.free()
             delete ls
         }
         case "get returns a fresh clone each time": {
@@ -281,7 +285,7 @@ suite ListSuite {
             string b = ls.get(0)
             assert.assertStr(a, "shared", 505)
             assert.assertStr(b, "shared", 506)
-            ls.free()                                  // a and b must stay valid
+            ls.clear()                                  // a and b must stay valid
             assert.assertStr(a, "shared", 507)
             assert.assertStr(b, "shared", 508)
             delete ls
@@ -292,7 +296,6 @@ suite ListSuite {
             ls.set(0, "new")
             assert.assertStr(ls.get(0), "new", 509)
             assert.assertStrNe(ls.get(0), "old", 510)
-            ls.free()
             delete ls
         }
         case "remove frees the element and shifts": {
@@ -307,7 +310,6 @@ suite ListSuite {
             ls.remove(1)                               // last: no memmove
             assert.assertEqI((int)ls.size(), 1, 514)
             assert.assertStr(ls.get(0), "two", 515)
-            ls.free()
             delete ls
         }
         case "out-of-range get yields the empty string": {
@@ -315,7 +317,6 @@ suite ListSuite {
             ls.add("only")
             assert.assertEmpty(ls.get(1), 516)
             assert.assertEmpty(ls.get(77), 517)
-            ls.free()
             delete ls
         }
         case "string list grows across reallocs": {
@@ -328,7 +329,6 @@ suite ListSuite {
             assert.assertEqI((int)ls.size(), 20, 518)
             assert.assertStr(ls.get(0), "item0", 519)
             assert.assertStr(ls.get(19), "item19", 520)
-            ls.free()
             delete ls
         }
     }
@@ -341,7 +341,6 @@ suite ListSuite {
             li.add(src)
             src = 8                                    // copy, not a reference
             assert.assertEqI(li.get(0), 7, 601)
-            li.free()
             delete li
         }
         case "List<bool>": {
@@ -351,7 +350,6 @@ suite ListSuite {
             assert.assertTrue(lb.get(0), 602)
             assert.assertFalse(lb.get(1), 603)
             assert.assertFalse(lb.get(2), 604)         // default T is false
-            lb.free()
             delete lb
         }
         case "List<double>": {
@@ -361,7 +359,6 @@ suite ListSuite {
             assert.assertApprox(ld.get(0), 1.5, 605)
             assert.assertApprox(ld.get(1), 0.0 - 2.25, 606)
             assert.assertApprox(ld.get(2), 0.0, 607)   // default T is 0.0
-            ld.free()
             delete ld
         }
         case "class handles are borrowed, not cloned": {
@@ -372,29 +369,439 @@ suite ListSuite {
             Cell got = lc.get(0)
             assert.assertEqI(got.v, 99, 608)
             assert.assertEqI((int)lc.size(), 1, 609)
-            lc.free()
+            lc.clear()
             assert.assertEqI(c.v, 99, 610)             // pointee outlives the list
             delete c
             delete lc
         }
     }
 
-    // ── free() leaves an empty, reusable list ────────────────────────────────
+    // ── clear() leaves an empty, reusable list ───────────────────────────────
     void freeTest() {
-        case "free twice, then use the list again": {
-            // free() released the buffer but kept pointing at it: a second free
-            // was a double free and add() wrote into freed memory
+        case "clear twice, then use the list again": {
             List<string> l = new List<string>()
             l.add("a")
             l.add("b")
-            l.free()
+            l.clear()
             assert.assertEqI((int)l.size(), 0, 701)
-            l.free()
+            l.clear()
             l.add("c")
             assert.assertEqI((int)l.size(), 1, 702)
             assert.assertStr(l.get(0), "c", 703)
-            l.free()
             delete l
         }
+    }
+
+    // ── has() ────────────────────────────────────────────────────────────────
+    void hasTest() {
+        case "front, middle, back and a miss": {
+            List<int> l = new List<int>()
+            l.add(4)
+            l.add(-7)
+            l.add(9)
+            assert.assertTrue(l.has(4), 801)
+            assert.assertTrue(l.has(-7), 802)
+            assert.assertTrue(l.has(9), 803)
+            assert.assertFalse(l.has(5), 804)
+            delete l
+        }
+        case "an empty list has nothing": {
+            List<int> l = new List<int>()
+            assert.assertFalse(l.has(0), 805)
+            delete l
+        }
+        case "strings by content": {
+            List<string> l = new List<string>()
+            l.add("alpha")
+            l.add("beta")
+            string probe = str.concat("be", "ta")
+            assert.assertTrue(l.has(probe), 806)
+            assert.assertFalse(l.has("bet"), 807)
+            assert.assertFalse(l.has(""), 808)
+            delete l
+        }
+        case "structs member by member": {
+            List<SortPair> l = new List<SortPair>()
+            SortPair a = {major = 1, minor = "x"}
+            l.add(a)
+            SortPair same = {major = 1, minor = str.concat("", "x")}
+            SortPair other = {major = 1, minor = "y"}
+            assert.assertTrue(l.has(same), 809)
+            assert.assertFalse(l.has(other), 810)
+            delete l
+        }
+        case "a removed element is gone": {
+            List<int> l = new List<int>()
+            l.add(1)
+            l.add(2)
+            l.remove(0)
+            assert.assertFalse(l.has(1), 811)
+            assert.assertTrue(l.has(2), 812)
+            delete l
+        }
+    }
+
+    // ── insert() ─────────────────────────────────────────────────────────────
+    void insertTest() {
+        case "front, middle and end": {
+            List<int> l = new List<int>()
+            l.insert(0, 20)                                // empty list
+            l.insert(0, 10)                                // front
+            l.insert(2, 40)                                // == size: appends
+            l.insert(2, 30)                                // middle
+            assert.assertEqI((int)l.size(), 4, 901)
+            assert.assertEqI(l.get(0), 10, 902)
+            assert.assertEqI(l.get(1), 20, 903)
+            assert.assertEqI(l.get(2), 30, 904)
+            assert.assertEqI(l.get(3), 40, 905)
+            delete l
+        }
+        case "insert at the front past the first growth": {
+            List<int> l = new List<int>()
+            int i = 0
+            while i < 100 {
+                l.insert(0, i)
+                i = i + 1
+            }
+            assert.assertEqI((int)l.size(), 100, 906)
+            assert.assertEqI(l.get(0), 99, 907)
+            assert.assertEqI(l.get(99), 0, 908)
+            assert.assertEqI(l.get(50), 49, 909)
+            delete l
+        }
+        case "strings are owned by the list": {
+            List<string> l = new List<string>()
+            l.add("a")
+            l.add("c")
+            string b = str.concat("b", "")
+            l.insert(1, b)
+            b = "changed"
+            assert.assertStr(l.get(1), "b", 910)
+            assert.assertStr(l.get(2), "c", 911)
+            l.remove(1)
+            assert.assertStr(l.get(1), "c", 912)
+            delete l
+        }
+        case "insert past size fails with 2989": {
+            List<int> l = new List<int>()
+            l.add(1)
+            l.insert(2, 5)
+        } expect fail 2989, "index out of range"
+        case "the failed insert leaves the list alone": {
+            List<int> l = new List<int>()
+            l.add(1)
+            handle {
+                l.insert(3, 5)
+            }
+            assert.assertTrue(error, 913)
+            assert.assertEqI((int)l.size(), 1, 914)
+            assert.assertEqI(l.get(0), 1, 915)
+            delete l
+        }
+    }
+
+    // ── sort(): the introsort paths ──────────────────────────────────────────
+    void sortPathTest() {
+        case "empty and one element": {
+            List<int> l = new List<int>()
+            l.sort()
+            assert.assertEqI((int)l.size(), 0, 1001)
+            l.add(3)
+            l.sort()
+            assert.assertEqI(l.get(0), 3, 1002)
+            delete l
+        }
+        case "insertion sort alone (16 elements)": {
+            List<int> l = this.shaped(16, 4)
+            long sum = this.sumOf(l)
+            l.sort()
+            this.checkSorted(l, 16, 1003)
+            assert.assertEqL(this.sumOf(l), sum, 1013)
+            delete l
+        }
+        case "every shape and size through quicksort": {
+            int shape = 0
+            while shape < 5 {
+                int n = 17
+                while n <= 2000 {
+                    List<int> l = this.shaped(n, shape)
+                    long sum = this.sumOf(l)
+                    long sq = this.squaresOf(l)
+                    l.sort()
+                    this.checkSorted(l, n, 1004)
+                    assert.assertEqL(this.sumOf(l), sum, 1005)
+                    assert.assertEqL(this.squaresOf(l), sq, 1006)
+                    delete l
+                    n = n * 3
+                }
+                shape = shape + 1
+            }
+        }
+        case "heapsort alone (no quicksort level)": {
+            int shape = 0
+            while shape < 5 {
+                List<int> l = this.shaped(1000, shape)
+                long sum = this.sumOf(l)
+                long sq = this.squaresOf(l)
+                l.sortWithin(0)
+                this.checkSorted(l, 1000, 1007)
+                assert.assertEqL(this.sumOf(l), sum, 1008)
+                assert.assertEqL(this.squaresOf(l), sq, 1009)
+                delete l
+                shape = shape + 1
+            }
+        }
+        case "a few quicksort levels, then heapsort": {
+            List<int> l = this.shaped(5000, 4)
+            long sum = this.sumOf(l)
+            l.sortWithin(2)
+            this.checkSorted(l, 5000, 1010)
+            assert.assertEqL(this.sumOf(l), sum, 1011)
+            delete l
+        }
+        case "sorting a sorted list keeps it": {
+            List<int> l = this.shaped(300, 4)
+            l.sort()
+            l.sort()
+            this.checkSorted(l, 300, 1012)
+            delete l
+        }
+    }
+
+    // ── sort(): the natural order of each element kind ───────────────────────
+    void sortKindTest() {
+        case "negative and positive int": {
+            List<int> l = new List<int>()
+            l.add(5)
+            l.add(-2147483647 - 1)
+            l.add(0)
+            l.add(-3)
+            l.add(2147483647)
+            l.sort()
+            assert.assertEqI(l.get(0), -2147483647 - 1, 1101)
+            assert.assertEqI(l.get(1), -3, 1102)
+            assert.assertEqI(l.get(2), 0, 1103)
+            assert.assertEqI(l.get(3), 5, 1104)
+            assert.assertEqI(l.get(4), 2147483647, 1105)
+            delete l
+        }
+        case "uint and ulong as unsigned": {
+            List<uint> lu = new List<uint>()
+            lu.add(3000000000)
+            lu.add(1)
+            lu.add(2147483648)
+            lu.add(0)
+            lu.sort()
+            assert.assertTrue(lu.get(0) == 0, 1106)
+            assert.assertTrue(lu.get(1) == 1, 1107)
+            assert.assertTrue(lu.get(2) == 2147483648, 1108)
+            assert.assertTrue(lu.get(3) == 3000000000, 1109)
+            List<ulong> ll = new List<ulong>()
+            ll.add(18446744073709551615)
+            ll.add(9223372036854775808)
+            ll.add(7)
+            ll.sort()
+            assert.assertTrue(ll.get(0) == 7, 1110)
+            assert.assertTrue(ll.get(1) == 9223372036854775808, 1111)
+            assert.assertTrue(ll.get(2) == 18446744073709551615, 1112)
+            delete lu
+            delete ll
+        }
+        case "byte as unsigned, long as signed": {
+            List<byte> lb = new List<byte>()
+            lb.add(200)
+            lb.add(7)
+            lb.add(128)
+            lb.sort()
+            assert.assertTrue(lb.get(0) == 7, 1113)
+            assert.assertTrue(lb.get(1) == 128, 1114)
+            assert.assertTrue(lb.get(2) == 200, 1115)
+            List<long> ll = new List<long>()
+            ll.add(5000000000)
+            ll.add(-5000000000)
+            ll.add(0)
+            ll.sort()
+            assert.assertEqL(ll.get(0), -5000000000, 1116)
+            assert.assertEqL(ll.get(2), 5000000000, 1117)
+            delete lb
+            delete ll
+        }
+        case "double by value, NaN last": {
+            List<double> l = new List<double>()
+            double zero = 0.0
+            double nan = zero / zero
+            l.add(2.5)
+            l.add(nan)
+            l.add(-1.0)
+            l.add(0.25)
+            l.add(nan)
+            l.add(-1000000.5)
+            l.sort()
+            assert.assertApprox(l.get(0), -1000000.5, 1118)
+            assert.assertApprox(l.get(1), -1.0, 1119)
+            assert.assertApprox(l.get(2), 0.25, 1120)
+            assert.assertApprox(l.get(3), 2.5, 1121)
+            double n4 = l.get(4)
+            double n5 = l.get(5)
+            assert.assertTrue(n4 != n4, 1122)                // NaN
+            assert.assertTrue(n5 != n5, 1123)
+            assert.assertTrue(l.has(0.25), 1124)
+            assert.assertFalse(l.has(0.5), 1125)
+            delete l
+        }
+        case "float, and -0.0 equal to 0.0": {
+            List<float> l = new List<float>()
+            float a = 1.5
+            float b = (float)(-2.0)
+            float c = 0.0
+            l.add(a)
+            l.add(b)
+            l.add(c)
+            l.sort()
+            assert.assertTrue(l.get(0) == b, 1126)
+            assert.assertTrue(l.get(2) == a, 1127)
+            double nz = -0.0
+            List<double> ld = new List<double>()
+            ld.add(0.0)
+            assert.assertTrue(ld.has(nz), 1128)
+            delete l
+            delete ld
+        }
+        case "bool false first": {
+            List<bool> l = new List<bool>()
+            l.add(true)
+            l.add(false)
+            l.add(true)
+            l.sort()
+            assert.assertFalse(l.get(0), 1129)
+            assert.assertTrue(l.get(1), 1130)
+            assert.assertTrue(l.get(2), 1131)
+            delete l
+        }
+        case "strings byte by byte": {
+            List<string> l = new List<string>()
+            l.add("banana")
+            l.add("apple")
+            l.add("Zebra")
+            l.add("")
+            l.add("app")
+            l.add("apple")
+            l.sort()
+            assert.assertStr(l.get(0), "", 1132)
+            assert.assertStr(l.get(1), "Zebra", 1133)          // 'Z' < 'a'
+            assert.assertStr(l.get(2), "app", 1134)            // a prefix first
+            assert.assertStr(l.get(3), "apple", 1135)
+            assert.assertStr(l.get(4), "apple", 1136)
+            assert.assertStr(l.get(5), "banana", 1137)
+            delete l
+        }
+        case "many strings stay owned through the moves": {
+            List<string> l = new List<string>()
+            int i = 0
+            while i < 500 {
+                l.add(str.convert((i * 7919) % 500))
+                i = i + 1
+            }
+            l.sort()
+            i = 1
+            while i < 500 {
+                assert.assertTrue(str.compare(l.get(i - 1), l.get(i)) <= 0, 1138)
+                i = i + 1
+            }
+            assert.assertTrue(l.has("499"), 1139)
+            delete l
+        }
+        case "enums by position": {
+            List<SortLevel> l = new List<SortLevel>()
+            l.add(SortLevel.HIGH)
+            l.add(SortLevel.LOW)
+            l.add(SortLevel.MID)
+            l.sort()
+            assert.assertTrue(l.get(0) == SortLevel.LOW, 1140)
+            assert.assertTrue(l.get(1) == SortLevel.MID, 1141)
+            assert.assertTrue(l.get(2) == SortLevel.HIGH, 1142)
+            delete l
+        }
+        case "structs member by member": {
+            List<SortPair> l = new List<SortPair>()
+            SortPair p1 = {major = 2, minor = "a"}
+            SortPair p2 = {major = 1, minor = "z"}
+            SortPair p3 = {major = 2, minor = "B"}
+            SortPair p4 = {major = -1, minor = "m"}
+            l.add(p1)
+            l.add(p2)
+            l.add(p3)
+            l.add(p4)
+            l.sort()
+            SortPair g0 = l.get(0)
+            SortPair g1 = l.get(1)
+            SortPair g2 = l.get(2)
+            SortPair g3 = l.get(3)
+            assert.assertEqI(g0.major, -1, 1143)
+            assert.assertEqI(g1.major, 1, 1144)
+            assert.assertStr(g2.minor, "B", 1145)
+            assert.assertStr(g3.minor, "a", 1146)
+            delete l
+        }
+    }
+
+    // ── helpers ───────────────────────────────────────────────────────────────
+
+    // shaped — `n` ints: 0 ascending, 1 descending, 2 all equal, 3 organ pipe
+    // (up then down), 4 pseudo-random with repeats.
+    List<int> shaped(const int n, const int shape) {
+        List<int> l = new List<int>()
+        long x = 12345
+        int i = 0
+        while i < n {
+            int v = i
+            if shape == 1 {
+                v = n - i
+            } elsif shape == 2 {
+                v = 7
+            } elsif shape == 3 {
+                v = i
+                if i > n / 2 {
+                    v = n - i
+                }
+            } elsif shape == 4 {
+                x = (x * 1103 + 12345) % 1000003
+                v = (int)(x % 1000) - 500
+            }
+            l.add(v)
+            i = i + 1
+        }
+        return l
+    }
+
+    // checkSorted — `l` holds `n` ints in ascending order.
+    void checkSorted(const List<int> l, const int n, const int code) {
+        assert.assertEqI((int)l.size(), n, code)
+        pointer i = 1
+        while i < l.size() {
+            assert.assertTrue(l.get(i - 1) <= l.get(i), code)
+            i = i + 1
+        }
+    }
+
+    long sumOf(const List<int> l) {
+        long s = 0
+        pointer i = 0
+        while i < l.size() {
+            s = s + l.get(i)
+            i = i + 1
+        }
+        return s
+    }
+
+    long squaresOf(const List<int> l) {
+        long s = 0
+        pointer i = 0
+        while i < l.size() {
+            long v = l.get(i)
+            s = s + v * v
+            i = i + 1
+        }
+        return s
     }
 }

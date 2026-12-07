@@ -31,8 +31,8 @@ public class ASTReturnStmt : ASTStmt {
         v.visit(this)
     }
 
-    // free — the objects this one owns go with it.
-    public void free() {
+    // delete() — the objects this one owns go with it.
+    delete() {
         delete this.exprs
     }
 }
