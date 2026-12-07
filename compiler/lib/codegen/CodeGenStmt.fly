@@ -263,7 +263,14 @@ public class CodeGenStmt {
             cge.trapIf(twice, str.concat("double delete of a '", str.concat(cls.getName(), "'")), "ddel")
         }
         CodeGenStmt.emitDeleteSlot(cge, cls, slot)
-        CodeGenError.propagate(cge)
+        // a failure comes back only from a destructor: when every class the
+        // object can have is known, only from one of theirs (fly-lang/fly#364)
+        int dtors = cge.getCgm().destructorGroup(cls)
+        if dtors >= 0 {
+            CodeGenError.propagateGroup(cge, dtors)
+        } else {
+            CodeGenError.propagate(cge)
+        }
     }
 
     // emitNullStore — store null into a reference slot: what a move leaves behind.

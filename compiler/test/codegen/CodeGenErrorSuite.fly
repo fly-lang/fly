@@ -128,8 +128,8 @@ suite CodeGenErrorSuite {
             assert.assertTrue(str.contains(ir, "a failure cannot leave the nofail function 'first'"), 112)
         }
         case "a call an override can stand for keeps its check; a final one does not": {
-            string ir = cgIR("
-                class A {
+            string ir = cgIRLib("
+                public class A {
                     public A() { }
                     public int v() {
                         return 1
@@ -156,6 +156,192 @@ suite CodeGenErrorSuite {
                 }
             ")
             assert.assertTrue(str.contains(fir, "br i1 %pfailed") == false, 122)
+        }
+    }
+
+    // fly-lang/fly#364: in a program no other compilation extends its classes, so
+    // a virtual call reaches the method or one of its overrides defined here; the
+    // same in a library for a class no header declares. A `delete` runs only the
+    // destructors of the classes an object can have, and a field-initializer
+    // routine defined here is judged like a function.
+    void closedWorldTest() {
+        case "a virtual call in a program keeps its check only if an override can fail": {
+            string ir = cgIR("
+                class A {
+                    public A() { }
+                    public int v() {
+                        return 1
+                    }
+                }
+                class B : A {
+                    public B() { }
+                    public int v() {
+                        return 2
+                    }
+                }
+                void main() {
+                    A a = new B()
+                    int s = a.v()
+                    s = s + 1
+                }
+            ")
+            assert.assertTrue(str.contains(ir, "br i1 %pfailed") == false, 131)
+            string fir = cgIR("
+                class A {
+                    public A() { }
+                    public int v() {
+                        return 1
+                    }
+                }
+                class B : A {
+                    public B() { }
+                    public int v() {
+                        fail 3
+                    }
+                }
+                void main() {
+                    A a = new A()
+                    int s = a.v()
+                    s = s + 1
+                }
+            ")
+            assert.assertTrue(str.contains(fir, "br i1 %pfailed"), 132)
+        }
+        case "an interface call in a program reaches only the implementations defined there": {
+            string ir = cgIR("
+                interface Shape {
+                    int area()
+                }
+                class Sq : Shape {
+                    public Sq() { }
+                    public int area() {
+                        return 4
+                    }
+                }
+                void main() {
+                    Shape s = new Sq()
+                    int a = s.area()
+                    a = a + 1
+                }
+            ")
+            assert.assertTrue(str.contains(ir, "br i1 %pfailed") == false, 133)
+            string fir = cgIR("
+                interface Shape {
+                    int area()
+                }
+                class Sq : Shape {
+                    public Sq() { }
+                    public int area() {
+                        return 4
+                    }
+                }
+                class Bad : Shape {
+                    public Bad() { }
+                    public int area() {
+                        fail 5
+                    }
+                }
+                void main() {
+                    Shape s = new Sq()
+                    int a = s.area()
+                    a = a + 1
+                }
+            ")
+            assert.assertTrue(str.contains(fir, "br i1 %pfailed"), 134)
+        }
+        case "in a library a class no header declares is closed, a public one is not": {
+            string ir = cgIRLib("
+                class A {
+                    public A() { }
+                    public int v() {
+                        return 1
+                    }
+                }
+                public int run() {
+                    A a = new A()
+                    int s = a.v()
+                    delete a
+                    return s
+                }
+            ")
+            assert.assertTrue(str.contains(ir, "br i1 %pfailed") == false, 135)
+            string pir = cgIRLib("
+                class A {
+                    public A() { }
+                    public int v() {
+                        return 1
+                    }
+                }
+                public class P : A {
+                    public P() { }
+                }
+                public int run() {
+                    A a = new A()
+                    int s = a.v()
+                    delete a
+                    return s
+                }
+            ")
+            assert.assertTrue(str.contains(pir, "br i1 %pfailed"), 136)
+        }
+        case "a delete keeps its check only if a destructor it can run can fail": {
+            string ir = cgIR("
+                class A {
+                    public A() { }
+                    delete() { }
+                }
+                class B : A {
+                    public B() { }
+                }
+                void main() {
+                    A a = new B()
+                    delete a
+                }
+            ")
+            assert.assertTrue(str.contains(ir, "br i1 %pfailed") == false, 137)
+            string fir = cgIR("
+                class A {
+                    public A() { }
+                }
+                class B : A {
+                    public B() { }
+                    delete() {
+                        fail 4
+                    }
+                }
+                void main() {
+                    A a = new A()
+                    delete a
+                }
+            ")
+            assert.assertTrue(str.contains(fir, "br i1 %pfailed"), 138)
+        }
+        case "a field-initializer routine that cannot fail leaves no check": {
+            string ir = cgIR("
+                class C {
+                    int x = 3
+                    public C() { }
+                }
+                void main() {
+                    C c = new C()
+                    delete c
+                }
+            ")
+            assert.assertTrue(str.contains(ir, "br i1 %pfailed") == false, 139)
+            string fir = cgIR("
+                int three(int[] xs) {
+                    return xs[3]
+                }
+                class C {
+                    int x = three({1, 2})
+                    public C() { }
+                }
+                void main() {
+                    C c = new C()
+                    delete c
+                }
+            ")
+            assert.assertTrue(str.contains(fir, "br i1 %pfailed"), 140)
         }
     }
 }

@@ -307,6 +307,9 @@ public class CodeGenClass {
         llvm.appendBasicBlockInContext(cgm.getCtx(), fn, "entry", entry)
         llvm.positionBuilderAtEnd(b, entry)
         CodeGenExpr cge = new CodeGenExpr(cgm)
+        // what can fail in the routine is noted on its node (fly-lang/fly#364)
+        SemaFunctionBase node = cgm.fieldInitNode(cls)
+        cge.setFailNode(node)
         pointer errParam
         llvm.getParam(fn, 0, errParam)
         cge.setErrPtr(errParam)
@@ -326,6 +329,7 @@ public class CodeGenClass {
             pointer ret
             llvm.buildRetVoid(b, ret)
         }
+        node.setBodyEmitted(true)
         delete cge
     }
 
@@ -339,7 +343,13 @@ public class CodeGenClass {
         args.add(obj)
         pointer cv
         cgm.getCg().buildCallN(cge.getBuilder(), fieldInitFnType(cgm), fn, args, "", cv)
-        CodeGenError.propagate(cge)
+        // a routine defined here is judged like a function (fly-lang/fly#364); a
+        // header class's is in its library
+        if cls.isFromHeader() {
+            CodeGenError.propagate(cge)
+        } else {
+            CodeGenError.propagateCall(cge, cgm.fieldInitNode(cls))
+        }
         delete args
     }
 
@@ -2101,6 +2111,8 @@ public class CodeGenClass {
             }
         }
         pointer fnPtr
+        int vslot = 0 - 1      // the method's place: in the interface's own order, or in
+                               // the class's methods (CodeGenClass.vmethods); -1: none
         if direct {
             fnPtr = fn.getLlvmFn()
         } else {
@@ -2116,8 +2128,10 @@ public class CodeGenClass {
             if cls.getClassKind() == SemaClassKind.INTERFACE {
                 table = cgm.emitItableLookup(vt, ifaceId(cls))
                 slot = ifaceMethodIndex(cls, fn)
+                vslot = slot
             } else {
                 slot = methodSlot(cls, fn)
+                vslot = slot - 1
             }
             pointer i64Ty
             llvm.int64TypeInContext(cgm.getCtx(), i64Ty)
@@ -2233,17 +2247,26 @@ public class CodeGenClass {
         cg.buildCallN(b, fnTy, fnPtr, argAddrs, "", cv)
         CodeGenExprOps.freeArgTemps(cge, argTemps)
         // the method the call reaches: the one named, unless an override can
-        // stand for it — then only a `nofail` one promises no failure (fly-lang/fly#317)
+        // stand for it — then only a `nofail` one promises no failure (fly-lang/fly#317),
+        // or every override is known here: the call can fail only if one of them
+        // can (fly-lang/fly#364)
         SemaFunctionBase reached = fn
+        int overrides = 0 - 1
         if direct == false && asMeth != null {
             if CodeGenModule.overridable(asMeth) && cls.isFinal() == false {
                 reached = null
                 if fn.isNofail() {
                     reached = fn
+                } else {
+                    overrides = cgm.virtualGroup(cls, fn, vslot, cls.getClassKind() == SemaClassKind.INTERFACE)
                 }
             }
         }
-        CodeGenError.propagateCall(cge, reached)
+        if overrides >= 0 {
+            CodeGenError.propagateGroup(cge, overrides)
+        } else {
+            CodeGenError.propagateCall(cge, reached)
+        }
         CodeGenExprOps.moveToReceivers(cge, recvCells, recvExprs)
         delete recvCells
         delete recvExprs

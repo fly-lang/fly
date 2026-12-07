@@ -413,6 +413,15 @@ public class Frontend {
         CodeGenModule cgm = new CodeGenModule(name)
         cgm.setCodeGenOpts(this.ci.getCodeGenOptions())
         cgm.configureTarget(ti)
+        // a library or a header lets other compilations name its classes, and
+        // extend them (fly-lang/fly#364): the non-public types its headers
+        // declare count too
+        bool openWorld = fo.getCreateLibrary() || fo.getCreateShared() || fo.getCreateHeader()
+        List<string> needed = new List<string>()
+        if openWorld {
+            HeaderGen.neededTypes(entryMods, needed)
+        }
+        cgm.setOpenWorld(openWorld, needed)      // cgm owns `needed` now
         cgm.generate(reg)
         bool ok = false
         cgm.verify(ok)
@@ -452,15 +461,13 @@ public class Frontend {
                 return 1
             }
             // the non-public types the headers name, over the whole library: a
-            // header declares the ones its file holds (fly-lang/fly#295)
-            List<string> needed = new List<string>()
-            HeaderGen.neededTypes(entryMods, needed)
+            // header declares the ones its file holds (fly-lang/fly#295); found
+            // before the code (fly-lang/fly#364)
             int hgi = 0
             while hgi < entryMods.size() {
                 HeaderGen.generateAt(entryMods.get(hgi), hpaths.get(hgi), diags, needed)
                 hgi = hgi + 1
             }
-            delete needed
             delete hpaths
         }
 

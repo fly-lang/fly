@@ -2,6 +2,7 @@ namespace fly.compiler.codegen
 
 import fly.compiler.sema.*
 import fly.compiler.ast.ASTFunction
+import fly.compiler.ast.ASTModule
 import fly.compiler.target.*
 import fly.compiler.basic.CodeGenOptions
 import fly.compiler.codegen.CodeGenOwn
@@ -61,6 +62,35 @@ public class CodeGenModule {
     List<SemaFunctionBase> chkCallees
     List<pointer> chkBrs
     List<int> chkExits
+    // fly-lang/fly#364: a check after a call that may reach any of several
+    // functions (a virtual call, a `delete`, a field-initializer routine) names
+    // its group: grpOff/grpLen into grpFns; -1 = the one callee of chkCallees
+    List<int> chkGroup
+    List<int> grpOff
+    List<int> grpLen
+    List<int> grpNofail       // 1: every function of the group is `nofail`
+    List<SemaFunctionBase> grpFns
+    Map<string, int> grpMemo  // the group of a class's slot or destructors, -1 = open
+    Map<string, int> subMemo  // the dynamic classes below a class: subOff/subLen into subIdx, -1 = open
+    List<int> subOff
+    List<int> subLen
+    List<int> subIdx
+    // fly-lang/fly#364: another compilation may extend the classes of this one
+    // (a library, a header); the non-public types its headers declare all the
+    // same (HeaderGen.typeKey); the classes of this module while it is generated,
+    // and, once asked, those an object can have as its class, with their slots
+    // (dynOff/dynLen into dynFlat, CodeGenClass.vmethods)
+    bool openWorld
+    List<string> exportedTypes
+    List<SemaClassType> genClasses
+    List<SemaClassType> dynClasses
+    List<int> dynOff
+    List<int> dynLen
+    List<SemaClassMethod> dynFlat
+    // fly-lang/fly#364: the field-initializer routine of each class defined here,
+    // with the node that records whether a failure can leave it
+    List<SemaClassType> fiClasses
+    List<SemaFunctionBase> fiNodes
     // fly-lang/fly#309: the suite cases with an `expect` get the numbers 1, 2, …
     // in the order their bodies are emitted; per test method, the first and last
     // of its numbers, so the runner of a case's own process calls only the method
@@ -80,6 +110,25 @@ public class CodeGenModule {
         this.chkCallees = new List<SemaFunctionBase>()
         this.chkBrs = new List<pointer>()
         this.chkExits = new List<int>()
+        this.chkGroup = new List<int>()
+        this.grpOff = new List<int>()
+        this.grpLen = new List<int>()
+        this.grpFns = new List<SemaFunctionBase>()
+        this.grpNofail = new List<int>()
+        this.grpMemo = new Map<string, int>()
+        this.subMemo = new Map<string, int>()
+        this.subOff = new List<int>()
+        this.subLen = new List<int>()
+        this.subIdx = new List<int>()
+        this.openWorld = false
+        this.exportedTypes = null
+        this.genClasses = null
+        this.dynClasses = null
+        this.dynOff = null
+        this.dynLen = null
+        this.dynFlat = null
+        this.fiClasses = new List<SemaClassType>()
+        this.fiNodes = new List<SemaFunctionBase>()
         this.dbg = null
         this.machO = false
         this.windowsTarget = false
@@ -556,6 +605,7 @@ public class CodeGenModule {
     public void generate(const Registry reg) {
         List<SemaFunctionBase> bodies = reg.getBodies()
         List<SemaClassType> classes = this.concreteClasses(reg)
+        this.genClasses = classes
 
         // Interface dispatch needs no module-wide preparation: each class carries
         // its own itables (CodeGenClass.buildVTable) and a call looks its
@@ -718,6 +768,8 @@ public class CodeGenModule {
         if this.dbg != null {
             this.dbg.finalize()
         }
+        this.dropDynClasses()
+        this.genClasses = null
         delete suites
         delete classes
     }
@@ -730,11 +782,76 @@ public class CodeGenModule {
         this.chkCallers.add(caller)
         this.chkCallees.add(callee)
         this.chkBrs.add(br)
+        this.chkGroup.add(0 - 1)
         if exits {
             this.chkExits.add(1)
         } else {
             this.chkExits.add(0)
         }
+    }
+
+    // noteCheckGroup — record the failure check `br` after a call that reaches one
+    // of group `g` (fly-lang/fly#364, addGroup): a virtual call reaching an
+    // override, a `delete` running the destructors of the object's class. The
+    // check is dead when none of them can fail; an empty group never fails.
+    public void noteCheckGroup(const SemaFunctionBase caller, const int g, const pointer br, const bool exits) {
+        this.chkCallers.add(caller)
+        this.chkCallees.add(null)
+        this.chkBrs.add(br)
+        this.chkGroup.add(g)
+        if exits {
+            this.chkExits.add(1)
+        } else {
+            this.chkExits.add(0)
+        }
+    }
+
+    // addGroup — keep the functions of `l` as a group; its number.
+    public int addGroup(const List<SemaFunctionBase> l) {
+        int g = (int)this.grpOff.size()
+        this.grpOff.add((int)this.grpFns.size())
+        this.grpLen.add((int)l.size())
+        int allNofail = 1
+        int i = 0
+        while i < l.size() {
+            SemaFunctionBase f = l.get(i)
+            if f.isNofail() == false {
+                allNofail = 0
+            }
+            this.grpFns.add(f)
+            i = i + 1
+        }
+        this.grpNofail.add(allNofail)
+        return g
+    }
+
+    // groupNofail — is every function of group `g` `nofail` (or is it empty)?
+    public bool groupNofail(const int g) {
+        return this.grpNofail.get(g) == 1
+    }
+
+    // checkFails — can a failure come back through check `i`: from its callee,
+    // or from any function of its group.
+    public bool checkFails(const int i) {
+        int g = this.chkGroup.get(i)
+        if g < 0 {
+            return this.calleeFails(this.chkCallees.get(i))
+        }
+        return this.groupFails(g)
+    }
+
+    // groupFails — can a failure come back from a call reaching any function of
+    // group `g`?
+    public bool groupFails(const int g) {
+        int off = this.grpOff.get(g)
+        int end = off + this.grpLen.get(g)
+        while off < end {
+            if this.calleeFails(this.grpFns.get(off)) {
+                return true
+            }
+            off = off + 1
+        }
+        return false
     }
 
     // calleeFails — can a failure come back from a call to `fn`? Not from a
@@ -766,7 +883,7 @@ public class CodeGenModule {
                 SemaFunctionBase caller = this.chkCallers.get(i)
                 if caller != null && this.chkExits.get(i) == 1 {
                     if caller.isFailsHere() == false {
-                        if this.calleeFails(this.chkCallees.get(i)) {
+                        if this.checkFails(i) {
                             caller.setFailsHere(true)
                             changed = true
                         }
@@ -782,7 +899,7 @@ public class CodeGenModule {
         llvm.constInt(i1, 0, false, never)
         int j = 0
         while j < this.chkBrs.size() {
-            if this.calleeFails(this.chkCallees.get(j)) == false {
+            if this.checkFails(j) == false {
                 llvm.setCondition(this.chkBrs.get(j), never)
             }
             j = j + 1
@@ -826,6 +943,305 @@ public class CodeGenModule {
             }
         }
         return true
+    }
+
+    // setOpenWorld — set by the Frontend (fly-lang/fly#364): `open` when another
+    // compilation can see the classes of this one through a header (--lib,
+    // --lib-dyn, --header), with the typeKey of each non-public type the headers
+    // declare all the same (HeaderGen.neededTypes), which this module then owns.
+    // A program is a closed world: no compilation after it can name its
+    // classes, so none can extend them.
+    public void setOpenWorld(const bool open, const List<string> exported) {
+        this.openWorld = open
+        this.exportedTypes = exported
+    }
+
+    // exported — can another compilation name `cls`, and so extend it? In an open
+    // world, a public class and one a header declares.
+    public bool exported(const SemaClassType cls) {
+        if this.openWorld == false {
+            return false
+        }
+        if cls.getVisibility() == SemaVisibilityKind.PUBLIC {
+            return true
+        }
+        if this.exportedTypes == null {
+            return false
+        }
+        SemaModule m = cls.getModule()
+        if m == null {
+            return true
+        }
+        ASTModule am = m.getAST()
+        if am == null {
+            return true
+        }
+        string key = str.concat(am.getName(), str.concat("\n", cls.getName()))
+        int i = 0
+        while i < this.exportedTypes.size() {
+            if str.equals(this.exportedTypes.get(i), key) {
+                return true
+            }
+            i = i + 1
+        }
+        return false
+    }
+
+    // sealedHere — are all the classes below `cls` in this compilation? It is
+    // defined here, and no other compilation can name it: a program's class, a
+    // library's class no header declares. A specialization of a generic counts
+    // only in a program whose generic is its own: a header ships a template whole.
+    public bool sealedHere(const SemaClassType cls) {
+        if cls.isFromHeader() {
+            return false
+        }
+        SemaClassType tpl = cls.getGenericTemplate()
+        if tpl != null {
+            if tpl.isFromHeader() || this.openWorld {
+                return false
+            }
+        }
+        return this.exported(cls) == false
+    }
+
+    // buildDynClasses — the classes defined or used here that an object can have
+    // as its class (no interface, no abstract class, no struct), each with the
+    // method in every slot of its table.
+    public void buildDynClasses() {
+        if this.dynClasses != null {
+            return
+        }
+        this.dynClasses = new List<SemaClassType>()
+        this.dynOff = new List<int>()
+        this.dynLen = new List<int>()
+        this.dynFlat = new List<SemaClassMethod>()
+        int i = 0
+        while i < this.genClasses.size() {
+            SemaClassType d = this.genClasses.get(i)
+            SemaClassKind k = d.getClassKind()
+            if (k == SemaClassKind.CLASS || k == SemaClassKind.SUITE) && d.isAbstract() == false {
+                List<SemaClassMethod> ms = CodeGenClass.vmethods(d)
+                this.dynClasses.add(d)
+                this.dynOff.add((int)this.dynFlat.size())
+                this.dynLen.add((int)ms.size())
+                int j = 0
+                while j < ms.size() {
+                    this.dynFlat.add(ms.get(j))
+                    j = j + 1
+                }
+                delete ms
+            }
+            i = i + 1
+        }
+    }
+
+    // dropDynClasses — forget them: after the module is generated.
+    public void dropDynClasses() {
+        if this.dynClasses != null {
+            delete this.dynClasses
+            delete this.dynOff
+            delete this.dynLen
+            delete this.dynFlat
+        }
+        this.dynClasses = null
+        this.dynOff = null
+        this.dynLen = null
+        this.dynFlat = null
+    }
+
+    // dynamicBelow — the dynamic classes (their numbers, buildDynClasses) an
+    // object referred to as a `cls` can have, as subOff/subLen into subIdx: its
+    // entry in subMemo. -1 when another compilation may add one: `cls`, or a
+    // class below it, can be extended elsewhere.
+    public int dynamicBelow(const SemaClassType cls) {
+        string key = CodeGenClass.structName(cls)
+        if this.subMemo.has(key) {
+            return this.subMemo.get(key)
+        }
+        int r = this.findDynamicBelow(cls)
+        this.subMemo.put(key, r)
+        return r
+    }
+
+    public int findDynamicBelow(const SemaClassType cls) {
+        if this.genClasses == null {
+            return 0 - 1
+        }
+        if this.sealedHere(cls) == false {
+            return 0 - 1
+        }
+        int i = 0
+        while i < this.genClasses.size() {
+            SemaClassType d = this.genClasses.get(i)
+            if d.getClassKind() != SemaClassKind.STRUCT && d.isFinal() == false {
+                if this.sealedHere(d) == false && d.isDerivedOrEquals(cls) {
+                    return 0 - 1
+                }
+            }
+            i = i + 1
+        }
+        this.buildDynClasses()
+        int e = (int)this.subOff.size()
+        this.subOff.add((int)this.subIdx.size())
+        int n = 0
+        int k = 0
+        while k < this.dynClasses.size() {
+            if this.dynClasses.get(k).isDerivedOrEquals(cls) {
+                this.subIdx.add(k)
+                n = n + 1
+            }
+            k = k + 1
+        }
+        this.subLen.add(n)
+        return e
+    }
+
+    // virtualGroup — the group of the methods a virtual call of `fn` on a `cls`
+    // reference can reach (fly-lang/fly#364): the one in its slot of every
+    // dynamic class below `cls`. `slot` is its index in a class's method table,
+    // or in the interface's own order when `iface`. -1 when another compilation
+    // may add a class below `cls`, or one of them has no such method.
+    public int virtualGroup(const SemaClassType cls, const SemaFunctionBase fn, const int slot, const bool iface) {
+        string kind = "#c"
+        if iface {
+            kind = "#i"
+        }
+        string key = str.concat(CodeGenClass.structName(cls), str.concat(kind, str.convert(slot)))
+        if this.grpMemo.has(key) {
+            return this.grpMemo.get(key)
+        }
+        int g = 0 - 1
+        int e = this.dynamicBelow(cls)
+        if e >= 0 {
+            List<SemaFunctionBase> r = new List<SemaFunctionBase>()
+            bool known = true
+            int off = this.subOff.get(e)
+            int end = off + this.subLen.get(e)
+            while off < end && known {
+                SemaClassMethod m = null
+                if iface {
+                    m = this.slotMethod(this.subIdx.get(off), fn, 0 - 1)
+                } else {
+                    m = this.slotMethod(this.subIdx.get(off), fn, slot)
+                }
+                if m == null {
+                    known = false
+                } elsif CodeGenModule.listHasFn(r, m) == false {
+                    r.add(m)
+                }
+                off = off + 1
+            }
+            if known {
+                g = this.addGroup(r)
+            }
+            delete r
+        }
+        this.grpMemo.put(key, g)
+        return g
+    }
+
+    // slotMethod — the method dynamic class number `k` puts in the slot of `fn`:
+    // at `slot` when that is the same signature, else found by signature; null
+    // when it has none.
+    public SemaClassMethod slotMethod(const int k, const SemaFunctionBase fn, const int slot) {
+        int off = this.dynOff.get(k)
+        int len = this.dynLen.get(k)
+        if slot >= 0 && slot < len {
+            SemaClassMethod at = this.dynFlat.get(off + slot)
+            if CodeGenClass.sameSignature(at, fn) {
+                return at
+            }
+        }
+        int j = 0
+        while j < len {
+            SemaClassMethod m = this.dynFlat.get(off + j)
+            if CodeGenClass.sameSignature(m, fn) {
+                return m
+            }
+            j = j + 1
+        }
+        return null
+    }
+
+    // destructorGroup — the group of the destructors a `delete` of a `cls`
+    // reference can run (fly-lang/fly#364): the chain of every dynamic class
+    // below it, of `cls` itself for a struct. -1 when another compilation may
+    // add a class below `cls`.
+    public int destructorGroup(const SemaClassType cls) {
+        string key = str.concat(CodeGenClass.structName(cls), "#d")
+        if this.grpMemo.has(key) {
+            return this.grpMemo.get(key)
+        }
+        int g = 0 - 1
+        List<SemaFunctionBase> r = new List<SemaFunctionBase>()
+        if cls.getClassKind() == SemaClassKind.STRUCT {
+            CodeGenModule.addDestructorChain(cls, r)
+            g = this.addGroup(r)
+        } else {
+            int e = this.dynamicBelow(cls)
+            if e >= 0 {
+                int off = this.subOff.get(e)
+                int end = off + this.subLen.get(e)
+                while off < end {
+                    CodeGenModule.addDestructorChain(this.dynClasses.get(this.subIdx.get(off)), r)
+                    off = off + 1
+                }
+                g = this.addGroup(r)
+            }
+        }
+        delete r
+        this.grpMemo.put(key, g)
+        return g
+    }
+
+    // addDestructorChain — the destructor of `cls` and those of its base classes
+    // (CodeGenStmt.emitDestructorChain runs the same), each once in `r`.
+    public static void addDestructorChain(const SemaClassType cls, List<SemaFunctionBase> r) {
+        SemaClassMethod d = cls.getDestructor()
+        if d != null {
+            if CodeGenModule.listHasFn(r, d) == false {
+                r.add(d)
+            }
+        }
+        List<SemaClassType> bases = cls.getBaseClasses()
+        int i = 0
+        while i < bases.size() {
+            SemaClassType b = bases.get(i)
+            if b.getClassKind() == SemaClassKind.CLASS || b.getClassKind() == SemaClassKind.STRUCT {
+                CodeGenModule.addDestructorChain(b, r)
+            }
+            i = i + 1
+        }
+    }
+
+    // listHasFn — is `fn` (this very function) in `l`?
+    public static bool listHasFn(const List<SemaFunctionBase> l, const SemaFunctionBase fn) {
+        int i = 0
+        while i < l.size() {
+            if l.get(i) == fn {
+                return true
+            }
+            i = i + 1
+        }
+        return false
+    }
+
+    // fieldInitNode — the node that records whether a failure can leave the
+    // field-initializer routine of `cls` (fly-lang/fly#364), made on first use;
+    // like every Sema node it joins the active pool, which deletes it. Its body
+    // counts as emitted once emitFieldInitFn has run.
+    public SemaFunctionBase fieldInitNode(const SemaClassType cls) {
+        int i = 0
+        while i < this.fiClasses.size() {
+            if this.fiClasses.get(i) == cls {
+                return this.fiNodes.get(i)
+            }
+            i = i + 1
+        }
+        SemaFunctionBase node = new SemaFunctionBase(null, SemaKind.FUNCTION, null)
+        this.fiClasses.add(cls)
+        this.fiNodes.add(node)
+        return node
     }
 
     // suiteClasses — the SUITE classes this module defines (header-origin suites
@@ -4117,6 +4533,21 @@ public class CodeGenModule {
         delete this.chkCallees
         delete this.chkBrs
         delete this.chkExits
+        delete this.chkGroup
+        delete this.grpOff
+        delete this.grpLen
+        delete this.grpFns
+        delete this.grpNofail
+        delete this.grpMemo
+        delete this.subMemo
+        delete this.subOff
+        delete this.subLen
+        delete this.subIdx
+        this.dropDynClasses()
+        delete this.exportedTypes
+        delete this.fiClasses
+        // the nodes themselves belong to the active pool (Pooled), as every Sema node
+        delete this.fiNodes
         delete this.expectFns
         delete this.expectLo
         delete this.expectHi

@@ -63,6 +63,8 @@ public class CodeGenExpr : SemaVisitor {
     SemaStmt curStmt       // the statement being generated: where a null trap reports
     SemaFunctionBase fn    // the Fly function whose body this is, or null (a module helper):
                            // its checks and exits are recorded (fly-lang/fly#317)
+    SemaFunctionBase failNode  // where they are recorded in a module helper judged like a
+                               // function (a field-initializer routine, fly-lang/fly#364)
     bool relayReturns      // handleSafe is a relay (a half-built object released, then on
                            // to the outer exit) and that exit returns from the function
     NullFacts nn           // the references known not null here (fly-lang/fly#367)
@@ -84,6 +86,7 @@ public class CodeGenExpr : SemaVisitor {
         this.errPtr = 0
         this.caseEndBB = 0
         this.fn = null
+        this.failNode = null
         this.relayReturns = false
         this.caseDepth = 0
         this.lastErrPtr = 0
@@ -233,6 +236,17 @@ public class CodeGenExpr : SemaVisitor {
     public void setFunction(const SemaFunctionBase f) {
         this.fn = f
     }
+    // getFailNode — what records the checks and exits of this body: the
+    // function, or the node of a helper (setFailNode); null when nothing does.
+    public SemaFunctionBase getFailNode() {
+        if this.failNode != null {
+            return this.failNode
+        }
+        return this.fn
+    }
+    public void setFailNode(const SemaFunctionBase n) {
+        this.failNode = n
+    }
     public bool getRelayReturns() {
         return this.relayReturns
     }
@@ -255,13 +269,14 @@ public class CodeGenExpr : SemaVisitor {
     // call this module cannot judge): if it leaves the function, the function
     // can fail (fly-lang/fly#317).
     public void noteFailSource() {
-        if this.fn != null {
+        SemaFunctionBase node = this.getFailNode()
+        if node != null {
             if this.failReturns() {
                 if this.nn.capturing {
                     // a pending null check: its loop decides (CodeGenNull)
                     this.nn.captured = true
                 } else {
-                    this.fn.setFailsHere(true)
+                    node.setFailsHere(true)
                 }
             }
         }
@@ -281,8 +296,9 @@ public class CodeGenExpr : SemaVisitor {
     // markFailsHere — a failure leaves this function (a pending null check its
     // loop kept, CodeGenNull).
     public void markFailsHere() {
-        if this.fn != null {
-            this.fn.setFailsHere(true)
+        SemaFunctionBase node = this.getFailNode()
+        if node != null {
+            node.setFailsHere(true)
         }
     }
 
