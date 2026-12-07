@@ -10,7 +10,7 @@ suite AVRSuite {
             assert.assertTrue(archFromName("avr") == Arch.AVR, 1)
             TargetOptions aOpts = new TargetOptions("avr-unknown-unknown")
             TargetInfo a = targetInfoCreate(aOpts)
-            assert.assertStr(a.getDataLayout(), "e-P1-p:16:8-i8:8-i16:8-i32:8-i64:8-f32:8-f64:8-n8-a:8", 2)
+            assert.assertStr(a.getDataLayout(), "e-P1-p:16:8-i8:8-i16:8-i32:8-i64:8-f32:8-f64:8-n8:16-a:8", 2)
             assert.assertEqI(a.getPointerWidth(), 16, 3)
             assert.assertEqI(a.getIntWidth(), 16, 4)
             assert.assertFalse(a.isBigEndian(), 5)

@@ -10,7 +10,7 @@ import fly.str
 // CodeGenType — lower a resolved SemaType to an LLVM type handle. No downcast is
 // available, so integer/float widths come from getKind() + getRank() (both on the
 // SemaType base): rank encodes the bit width (byte=8, short=15, int=31, long=63,
-// and the unsigned siblings 16/32/64; float=32, double=64). LLVM 20 uses opaque
+// and the unsigned siblings 16/32/64; float=32, double=64). LLVM uses opaque
 // pointers, so strings/classes/enums/arrays/errors all lower to a single `ptr`.
 // The result is cached on the SemaType's llvmType slot.
 // ─────────────────────────────────────────────────────────────────────────────
@@ -114,7 +114,7 @@ public class CodeGenType {
         return r
     }
 
-    // ptrType — the opaque `ptr` type (LLVM 20). All Fly params are passed by
+    // ptrType — the opaque `ptr` type. All Fly params are passed by
     // pointer, and class/string handles are pointers, so this is used widely.
     public pointer ptrType() {
         LLVM llvm = this.cg.getLLVM()

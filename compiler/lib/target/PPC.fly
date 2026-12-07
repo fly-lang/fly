@@ -1,7 +1,7 @@
 namespace fly.compiler.target
 import fly.compiler.target.*
 
-// PPC — PowerPC 32 (BE) and 64 (BE/LE ELFv2). clang-verified LLVM-20 layouts.
+// PPC — PowerPC 32 (BE) and 64 (BE/LE ELFv2). Layouts of the LLVM 22 target machines.
 
 public void ppcPopulate(const TargetInfo ti) {
     ti.applyData("E-m:e-p:32:32-Fn32-i64:64-n32", 32, true, 32, 32)

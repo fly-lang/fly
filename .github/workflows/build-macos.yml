@@ -46,7 +46,7 @@ jobs:
         uses: actions/cache@v4
         with:
           path: .fly/bootstrap/llvm
-          key: fly-llvm-20.1.8-macos-arm64-v1
+          key: fly-llvm-22.1.8-macos-arm64-v1
 
       - name: Stage 0 (bootstrap fly + fork LLVM)
         env:

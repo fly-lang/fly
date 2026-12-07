@@ -5,7 +5,7 @@ import llvm.api.*
 // ─────────────────────────────────────────────────────────────────────────────
 // TargetInit — register the LLVM backend for a given arch before target lookup /
 // machine creation. A per-arch dispatch: only the backend the arch needs is
-// initialised. Arches whose backend is not built into libLLVM-20.so (ARC, Le64,
+// initialised. Arches whose backend is not built into libLLVM-22.so (ARC, Le64,
 // SPIR, TCE) are no-ops: lookup then returns null and the caller reports
 // "unsupported", never crashes.
 // ─────────────────────────────────────────────────────────────────────────────
@@ -48,7 +48,7 @@ public void initTargetForArch(const LLVM llvm, const Arch a) {
     } elsif a == Arch.VE {
         llvm.initVE()
     }
-    // ARC, LE64, SPIR, SPIR64, TCE, TCELE: no backend in libLLVM-20 → no-op.
+    // ARC, LE64, SPIR, SPIR64, TCE, TCELE: no backend in libLLVM-22 → no-op.
 }
 
 // targetMachineCheck — does the backend for `triple`/`a` build a TargetMachine?

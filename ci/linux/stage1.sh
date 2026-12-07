@@ -59,6 +59,14 @@ FLY0="$BIN/fly0"
 ln -f .fly/bootstrap/stage0/bin/fly "$FLY0" 2>/dev/null || cp -f .fly/bootstrap/stage0/bin/fly "$FLY0"
 ABS_OUT="$(pwd)/$OUT"
 SEED_LIB="$(pwd)/.fly/bootstrap/stage0/lib"
+# The seed links its programs with the compiler-rt builtins of ITS LLVM, which it
+# finds at <exe>/../lib/clang/<its major>/ — from the hardlink that is this
+# stage's lib/. From fly-lang/fly#372 the tree is on LLVM 22 and the seed (0.17.0)
+# on LLVM 20, so .fly/bootstrap/llvm no longer has them: the seed's own copy goes
+# there. The copy targets then add the tree's lib/clang/22 beside it.
+if [ -d "$SEED_LIB/clang" ]; then
+    cp -R "$SEED_LIB/clang" "$OUT/lib/"
+fi
 
 # ── by the seed: the whole workspace ──────────────────────────────────────────
 echo "stage1: fly build --profile $PROFILE --out-dir $OUT (the seed)"

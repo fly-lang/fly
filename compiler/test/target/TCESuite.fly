@@ -3,7 +3,7 @@ namespace fly.compiler.target.test.tce
 import fly.compiler.target.*
 import fly.assert
 
-// TCE has no backend in libLLVM-20, so machineTest skips.
+// TCE has no backend in libLLVM-22, so machineTest skips.
 suite TCESuite {
 
     void metadataTest() {

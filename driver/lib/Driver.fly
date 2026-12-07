@@ -169,7 +169,7 @@ public class Driver {
         string stdLibDir = ""           // auto-discovered <install>/lib: stdlib .fly source
         string toolchainLibDirs = ";"   // -L, repeatable (";a;b;"): package dirs, in the order given
         string mingwSysrootDir = ""     // --mingw-sysroot: mingw/UCRT sysroot (Windows link)
-        string llvmLibDir = ""          // --llvm-lib-dir: dir holding LLVM-20.lib (Windows LLVM-C link)
+        string llvmLibDir = ""          // --llvm-lib-dir: dir holding LLVM-22.lib (Windows LLVM-C link)
         string linkLibs = ";"           // ";-lfoo;" native [link] deps
         string rpaths = ";"             // ";dir;" --rpath run-time search paths
         string libInputs = ";"          // ";lib1.a;lib2.a;" — package archives from the -L dir
@@ -1273,7 +1273,7 @@ public class Driver {
 
     // isToolchainDynLib — a dynamic library the toolchain ships in its own lib
     // dir (LLVM, lldb). That directory is a -L dir of every build of the tree,
-    // and a program asks for LLVM by name (`-lLLVM-20`), never by being handed
+    // and a program asks for LLVM by name (`-lLLVM-22`), never by being handed
     // whatever lies there. Also the shared runtime the ToolChain links next to
     // a build and links itself (fly-lang/fly#290).
     public bool isToolchainDynLib(const string entry) {
@@ -1740,7 +1740,7 @@ public class Driver {
         io.printErrLn("  (these three axes are independent; combining them incompatibly is an error)")
         io.printErrLn("  --runtime-lib-dir <dir>  dir holding fly_std_lib.a / fly_runtime_lib.a")
         io.printErrLn("  --mingw-sysroot <dir>  mingw/UCRT sysroot for Windows linking (default: <exe>/mingw)")
-        io.printErrLn("  --llvm-lib-dir <dir>   dir holding LLVM-20.lib for LLVM-C programs (default: <exe>/llvm/lib)")
+        io.printErrLn("  --llvm-lib-dir <dir>   dir holding LLVM-22.lib for LLVM-C programs (default: <exe>/llvm/lib)")
         io.printErrLn("  -L <dir>             package dir: .fly.h headers resolve imports, its .a/.lib and its dynamic")
         io.printErrLn("                       libraries are linked; an archive wins over a dynamic library of")
         io.printErrLn("                       its name (repeatable)")

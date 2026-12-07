@@ -3,7 +3,7 @@ namespace fly.compiler.target.test.le64
 import fly.compiler.target.*
 import fly.assert
 
-// Le64 has no backend in libLLVM-20, so machineTest skips (targetMachineCheck=0).
+// Le64 has no backend in libLLVM-22, so machineTest skips (targetMachineCheck=0).
 suite Le64Suite {
 
     void metadataTest() {

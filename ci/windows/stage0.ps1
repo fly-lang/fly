@@ -28,7 +28,10 @@ $ErrorActionPreference = 'Stop'
 #
 # The literals below are the source of truth; CI may override via env so this
 # stays in sync with the cache key.
-$LLVM_VERSION = if ($env:LLVM_VERSION) { $env:LLVM_VERSION } else { "20.1.8" }
+# From release/0.18.X: LLVM 22.1.8 (fly-lang/fly#372). The 0.17.0 seed needs no
+# LLVM from here: its archive carries its own LLVM-C.dll (LLVM 20), which stage 1
+# hardlinks next to fly0.exe, so 20.1.8 is no longer downloaded.
+$LLVM_VERSION = if ($env:LLVM_VERSION) { $env:LLVM_VERSION } else { "22.1.8" }
 # 0.13.13 brought the array subscript `k[i]`, `C[N]` declarations and
 # reference-counted array buffers — the syntax the tree may use is bounded by
 # what the seed can parse, since it compiles everything at stage 1.
@@ -108,7 +111,8 @@ $flyExe   = Join-Path $flyBin 'fly.exe'
 # digests GitHub records for the release assets. When bumping LLVM_VERSION or
 # MINGW_VERSION, pin the new hash here (and the Linux LLVM one in stage0.sh).
 # FLY_LLVM_SHA256 / FLY_MINGW_SHA256 override; `none` skips (testing only).
-$LLVM_SHA256_TABLE  = @{ '20.1.8'   = '4681ffc5da525a3498ffc1acdfc7b95b8d1b8616759f624dd247ded537435a12' }
+$LLVM_SHA256_TABLE  = @{ '20.1.8'   = '4681ffc5da525a3498ffc1acdfc7b95b8d1b8616759f624dd247ded537435a12'
+                        '22.1.8'   = '3826e84009b839c983a3afbdc020ae5f4e645887ce12c2797b9f11b65c4fca81' }
 $MINGW_SHA256_TABLE = @{ '20260616' = 'b9b68a4d276e16fa25802aaba458e4638f64b3884c290aaccdc2d87083b6ca35' }
 
 # Assert-Archive - check a downloaded archive against its pinned hash; on any
@@ -146,6 +150,24 @@ function Assert-Archive([string]$what, [string]$path, [string]$expected) {
 # Skip the download when all are present (the local equivalent of a CI cache
 # hit — keep this list in sync with the extraction allowlist below AND the
 # fly-llvm cache key in .github/workflows/build-windows.yml).
+# The version the files below came from is written to llvm\fly-llvm-version:
+# present files of ANOTHER version (a checkout that ran with the previous pin,
+# or a worktree whose llvm is a junction to such a checkout's) are not reused.
+# A junction is only unlinked, never emptied: its target belongs to another
+# checkout, which may be building with it right now.
+$llvmDir   = Join-Path $buildDir 'llvm'
+$llvmStamp = Join-Path $llvmDir 'fly-llvm-version'
+$llvmHave  = if (Test-Path $llvmStamp) { (Get-Content -Raw $llvmStamp).Trim() } else { '' }
+if ((Test-Path $llvmDir) -and $llvmHave -ne $LLVM_VERSION) {
+    $item = Get-Item $llvmDir -Force
+    if ($item.LinkType) {
+        Write-Host "stage0: .fly\bootstrap\llvm links to LLVM '$llvmHave', pinned is $LLVM_VERSION - unlinking it."
+        $item.Delete()
+    } else {
+        Write-Host "stage0: .fly\bootstrap\llvm holds LLVM '$llvmHave', pinned is $LLVM_VERSION - replacing it."
+        Remove-Item -LiteralPath $llvmDir -Recurse -Force
+    }
+}
 if (-not (Test-Path "$llvmLib\LLVM-C.lib") -or -not (Test-Path "$llvmBin\LLVM-C.dll") -or
     -not (Test-Path "$llvmBin\lld-link.exe") -or -not (Test-Path "$llvmBin\ld.lld.exe") -or
     -not (Test-Path "$llvmBin\lldb.exe") -or -not (Test-Path "$llvmBin\liblldb.dll") -or
@@ -175,15 +197,17 @@ if (-not (Test-Path "$llvmLib\LLVM-C.lib") -or -not (Test-Path "$llvmBin\LLVM-C.
         }
     } finally { $zip.Dispose() }
     Remove-Item $zipPath
+    Set-Content -LiteralPath $llvmStamp -Value $LLVM_VERSION -NoNewline
 }
 
 # --- Configure LLVM for the linker -------------------------------------------
-# The self-host compiler declares its backend as `libLLVM-20.so` (see
+# The self-host compiler declares its backend as `libLLVM-22.so` (see
 # compiler/lib/codegen/LLVMApi.fly); on Windows the toolchain maps that to the link
-# name `LLVM-20.lib`. Alias LLVM-C.lib -> LLVM-20.lib: it is the import lib for
+# name `LLVM-22.lib`. Alias LLVM-C.lib -> LLVM-22.lib: it is the import lib for
 # LLVM-C.dll, which (in the fly-lang build) exports every symbol the generated
 # code references. A copy avoids symlink privilege gotchas.
-Copy-Item "$llvmLib\LLVM-C.lib" "$llvmLib\LLVM-20.lib" -Force
+$llvmMajor = $LLVM_VERSION.Split('.')[0]
+Copy-Item "$llvmLib\LLVM-C.lib" "$llvmLib\LLVM-$llvmMajor.lib" -Force
 
 # === mingw / UCRT sysroot (mstorsjo/llvm-mingw) ==============================
 # The self-contained Windows toolchain links user programs AND fly.exe itself

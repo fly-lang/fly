@@ -39,7 +39,7 @@ $FLY = if ($env:FLY) { $env:FLY } else { $STAGE_FLY }
 # Both stages link the SAME fork LLVM, so a difference between the runs is never
 # the LLVM underneath. stage0.ps1 exports LIB through $GITHUB_ENV in CI; a local
 # shell that did not dot-source it still needs the dir on LIB, or lld-link fails
-# with "could not open 'LLVM-20.lib'".
+# with "could not open 'LLVM-22.lib'".
 $llvmLib = Join-Path (Get-Location) '.fly\bootstrap\llvm\lib'
 if (Test-Path $llvmLib) {
     if ($env:LIB -notlike "*$llvmLib*") { $env:LIB = "$llvmLib;$env:LIB" }

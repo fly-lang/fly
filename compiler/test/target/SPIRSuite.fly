@@ -3,7 +3,7 @@ namespace fly.compiler.target.test.spir
 import fly.compiler.target.*
 import fly.assert
 
-// SPIR (the OpenCL IR) has no codegen backend in libLLVM-20, so machineTest skips.
+// SPIR (the OpenCL IR) has no codegen backend in libLLVM-22, so machineTest skips.
 suite SPIRSuite {
 
     void metadataTest() {

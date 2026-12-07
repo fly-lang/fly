@@ -56,8 +56,9 @@ jobs:
           # key in sync when bumping it so a new LLVM invalidates the cache, and
           # bump the -vN suffix whenever stage0's extracted file list changes: a
           # stale cache passes the script's completeness check and actions/cache
-          # never re-saves an existing key. (-v2: adds ld.lld.exe + the lldb set.)
-          key: fly-llvm-20.1.8-win-x64-v2
+          # never re-saves an existing key. (-v2: adds ld.lld.exe + the lldb set;
+          # LLVM 22.1.8 starts again at -v1, fly-lang/fly#372.)
+          key: fly-llvm-22.1.8-win-x64-v1
 
       # The mingw/UCRT sysroot (import libs + CRT startup + compiler-rt builtins)
       # that fly links against — no Visual Studio. stage0.ps1 fetches it from

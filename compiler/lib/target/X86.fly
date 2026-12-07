@@ -3,7 +3,7 @@ import fly.compiler.target.*
 
 // ─────────────────────────────────────────────────────────────────────────────
 // X86 — x86 / x86_64 target descriptions (Linux/ELF). Datalayout strings are
-// the canonical LLVM-20 ELF layouts (verified via clang --target=...).
+// the ELF layouts of the LLVM 22 target machines.
 // ─────────────────────────────────────────────────────────────────────────────
 
 // i386 (32-bit, ILP32, little-endian)

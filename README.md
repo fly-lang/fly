@@ -42,7 +42,7 @@ There is no garbage collector: structs live on the stack, strings are released
 automatically, class instances are released explicitly.
 
 ### Built with
-- [LLVM](https://llvm.org/) 20.1.8, upstream and unmodified, built by
+- [LLVM](https://llvm.org/) 22.1.8, upstream and unmodified, built by
   [fly-lang/llvm](https://github.com/fly-lang/llvm) and downloaded by the bootstrap —
   no system LLVM, no package manager.
 - A **seed compiler**: the previous Fly release, **0.17.0** — itself written in Fly. It is
