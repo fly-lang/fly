@@ -151,8 +151,10 @@ public void GetVersion(int out) {}
 // ntdll (-lntdll): the compat-shim-free version query — GetVersion lies (6.2/9200)
 // on modern Windows without a manifest. Takes RTL_OSVERSIONINFOW*, returns NTSTATUS.
 public void RtlGetVersion(const pointer info, int out) {}
-// advapi32 (-ladvapi32): RtlGenRandom, exported under this name; returns a BOOLEAN.
-public void SystemFunction036(const pointer buf, const uint len, byte out) {}
+// bcrypt (-lbcrypt): the system's random generator. A null algorithm handle with
+// flag 2 (BCRYPT_USE_SYSTEM_PREFERRED_RNG) uses the system-preferred one; returns an
+// NTSTATUS, 0 on success.
+public void BCryptGenRandom(const pointer alg, const pointer buf, const uint len, const uint flags, int out) {}
 public void GetModuleFileNameW(const pointer mod, const pointer buf, const int n, int out) {}
 public void GetCommandLineW(pointer out) {}
 public void strlen(const pointer s, ulong out) {}
@@ -1000,14 +1002,14 @@ public void dir_close(const pointer ctx) {
     fly.runtime.mem_free(ctx, 608)
 }
 
-// rand_fill — `len` bytes from the system's random source into buf (RtlGenRandom):
-// out 1 when they are all there, 0 otherwise.
+// rand_fill — `len` bytes from the system's random source into buf (BCryptGenRandom,
+// fly-lang/fly#370): out 1 when they are all there, 0 otherwise.
 public void rand_fill(const pointer buf, const ulong len, int out) {
     uint n = (uint)len
-    byte ok = 0
-    fly.runtime.SystemFunction036(buf, n, ok)
+    int status = 0
+    fly.runtime.BCryptGenRandom(0, buf, n, 2, status)
     out = 0
-    if ok != 0 {
+    if status == 0 {
         out = 1
     }
 }
