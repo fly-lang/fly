@@ -78,8 +78,17 @@ ROOT="$(cd "$SCRIPT_DIR/../.." && pwd)"
 # writes symbols with the namespace and type in full, and links a program
 # against the compiler library. Chain from scratch: 0.13.19 → release/0.14.X →
 # 0.14.9 → release/0.15.X → 0.15.2 → release/0.16.X → 0.16.0 → this branch.
-# What the tree may use is bounded by what 0.16.0 can compile.
-FLY_VERSION="${FLY_VERSION:-0.16.0}"
+# What the tree could use was bounded by what 0.16.0 could compile.
+#
+# From release/0.18.X the seed is the 0.17.0 self-host release (fly-lang/fly#375):
+# it knows the workspace (Workspace.fly, fly-lang/fly#297), so stage 1 is one
+# `fly build` like stage 2, and bin/fly links the compiler library
+# lib/fly_compiler.so|dylib and the shared runtime beside it (fly-lang/fly#354),
+# found through the RUNPATH $ORIGIN/../lib. Chain from scratch: 0.13.19 →
+# release/0.14.X → 0.14.9 → release/0.15.X → 0.15.2 → release/0.16.X → 0.16.0 →
+# release/0.17.X → 0.17.0 → this branch.
+# What the tree may use is bounded by what 0.17.0 can compile.
+FLY_VERSION="${FLY_VERSION:-0.17.0}"
 
 BUILD_DIR="$ROOT/.fly/bootstrap"
 STAGE0_DIR="$BUILD_DIR/stage0"
@@ -230,6 +239,9 @@ fi
 #   0.16.0   fly-0.16.0-{linux-x86_64,macos-arm64}.tar.gz, the self-host release of
 #            2026-12-05 (tag v0.16.0, release/0.16.X 0a8f59c6a, main 5c705e1cc):
 #            the seed of release/0.17.X (SHA256SUMS of the release)
+#   0.17.0   fly-0.17.0-{linux-x86_64,macos-arm64}.tar.gz, the self-host release of
+#            2026-12-07 (tag v0.17.0, release/0.17.X e0b45a989): the seed of
+#            release/0.18.X (SHA256SUMS of the release)
 seed_sha256() {
     case "$1/$2" in
         0.13.18/linux-x86_64) echo "f328c4d081de52140e3e704c6f73d71792f21b34b7039be8dc4470b7fb1bbf50" ;;
@@ -241,6 +253,8 @@ seed_sha256() {
         0.15.2/macos-arm64)   echo "4235ce886c8eacff1943fb737ce9953f93e9a7940e12386edb5620ea8aad6cce" ;;
         0.16.0/linux-x86_64)  echo "97e00712b078b788e4ec4cfafeed076e97e597c2fbf1fc1e11ad3e62495678bd" ;;
         0.16.0/macos-arm64)   echo "6357968ec35385efad4ec7acd92e5b3f17858470ac6c84df250c15bff8ab3882" ;;
+        0.17.0/linux-x86_64)  echo "96b495d71f655fb286a611a5c62e9e925ccd8ccb331b71639fb2ff7068d94220" ;;
+        0.17.0/macos-arm64)   echo "52544fe20e446e821214589e701a53293a1b6e28956884b8cf55befc6f7271c7" ;;
         *)                    echo "" ;;
     esac
 }

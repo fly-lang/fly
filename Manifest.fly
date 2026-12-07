@@ -19,7 +19,7 @@ class Manifest : fly.meta.Manifest {
     string version = "0.17.0"
     string description = "The Fly programming language: compiler, runtime, standard library and tools"
     string license = "Apache-2.0"
-    string flyVersion = "0.16.0"
+    string flyVersion = "0.17.0"
     string homepage = "https://flylang.org"
     string repository = "https://github.com/fly-lang/fly"
 
@@ -56,7 +56,7 @@ class Manifest : fly.meta.Manifest {
     // optimized at -O2 (fly-lang/fly#313).
     //
     // Stage 1 (ci/*/stage1) builds the same targets and packages with the seed,
-    // one at a time, through the `stage1` profile (`stage1-debug` when CI embeds
+    // one command too, through the `stage1` profile (`stage1-debug` when CI embeds
     // DWARF): no --warnings-as-errors, since the seed's warnings are not the
     // tree's contract, and the same output layout as stage 2.
     Profile[] profiles = {

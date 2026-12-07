@@ -6,9 +6,9 @@ namespace probe
 // below is one clause of the calling convention the two compilers must agree on.
 //
 // Fields of three different widths: a wrong INDIRECTION garbles every field at
-// once, a wrong OFFSET garbles exactly one. No string crosses: the 0.16.0 seed
-// writes strings without the reference count they carry from fly-lang/fly#319,
-// and a header of its that passes one is refused.
+// once, a wrong OFFSET garbles exactly one. No string crosses yet: up to the
+// 0.16.0 seed a string had no reference count (fly-lang/fly#319); the 0.17.0
+// seed writes them as the tree does, so a string clause may join the probe.
 public struct Rec {
     int a
     long b

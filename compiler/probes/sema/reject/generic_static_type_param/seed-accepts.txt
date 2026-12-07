@@ -1,1 +1,0 @@
-The v0.16.0 seed gives a static field of a generic class a type that names T: every instance writes its own type into the one variable (fly-lang/fly#366).

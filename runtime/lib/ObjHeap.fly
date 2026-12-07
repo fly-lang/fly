@@ -806,10 +806,11 @@ public void str_release(const pointer p) {
 // hand and hands to strMake, which takes it without a copy (fly-lang/fly#368).
 // The compiler under build never calls these bodies: it lowers every call, in
 // the caller, to a buffer with its 8-byte count (1) in front of the bytes
-// (CodeGenIntrinsics.genStrBuffer). The bodies are what the SEED compiles, whose
-// strings have no count: a plain block. The caller's compiler decides, never the
-// runtime's: at stage 1 the seed builds this runtime and the std is rebuilt by
-// the compiler under build against it.
+// (CodeGenIntrinsics.genStrBuffer), and so does the 0.17.0 seed that builds this
+// runtime at stage 1. The bodies, a plain block with no count, served the 0.16.0
+// seed, whose strings had none; no compiler of the chain calls them now, they are
+// what a call resolves to before it is lowered. The caller's compiler decides,
+// never the runtime's.
 
 // str_alloc — a buffer for a string of `size` bytes: the address of its bytes.
 // Never null (out of memory stops the program). The bytes are not zeroed.
