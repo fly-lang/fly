@@ -29,9 +29,23 @@ import fly.data.Map
 //
 // Assert codes: 1xx empty, 2xx basics, 3xx collisions, 4xx tombstones,
 // 5xx rehash, 6xx string keys, 7xx string values, 8xx mixed kinds, 9xx clear,
-// 10xx keys()/values() (fly-lang/fly#213),
+// 10xx keys()/values() (fly-lang/fly#213), 11xx float, double and struct keys by
+// value (fly-lang/fly#373),
 // 95x seeded hash (spread of keys spaced by a power of two, churn).
 // ─────────────────────────────────────────────────────────────────────────────
+
+// Keys hashed member by member (fly-lang/fly#373): a point, and a key with a
+// string, a double and a nested struct.
+private struct MapKeyPt {
+    int x
+    int y
+}
+
+private struct MapKeyTag {
+    string name
+    double w
+    MapKeyPt at
+}
 
 suite MapSuite {
 
@@ -771,6 +785,140 @@ suite MapSuite {
             }
             assert.assertEqI(total, 6, 1015)
             delete ks
+            delete m
+        }
+    }
+
+    // ── float, double and struct keys by value (fly-lang/fly#373) ────────────
+    void valueKeysTest() {
+        case "double keys": {
+            Map<double, int> m = new Map<double, int>()
+            int i = 0
+            while i < 300 {
+                m.put((double)i * 0.5, i)
+                i = i + 1
+            }
+            assert.assertEqI((int)m.size(), 300, 1101)
+            int bad = 0
+            i = 0
+            while i < 300 {
+                double k = (double)i / 2.0                     // computed apart from the stored key
+                if m.get(k) != i {
+                    bad = bad + 1
+                }
+                i = i + 1
+            }
+            assert.assertEqI(bad, 0, 1102)
+            assert.assertFalse(m.has(0.25), 1103)
+            m.remove(1.5)
+            assert.assertFalse(m.has(1.5), 1104)
+            assert.assertEqI((int)m.size(), 299, 1105)
+            delete m
+        }
+        case "-0.0 and 0.0 are one key": {
+            Map<double, int> m = new Map<double, int>()
+            double zero = 0.0
+            double nz = -zero
+            assert.assertTrue(1.0 / nz < 0.0, 1106)              // really -0.0
+            m.put(zero, 1)
+            m.put(nz, 2)
+            assert.assertEqI((int)m.size(), 1, 1107)
+            assert.assertEqI(m.get(zero), 2, 1108)
+            assert.assertTrue(m.has(nz), 1109)
+            m.remove(nz)
+            assert.assertFalse(m.has(zero), 1110)
+            delete m
+        }
+        case "every NaN is one key": {
+            Map<double, int> m = new Map<double, int>()
+            double zero = 0.0
+            double nan = zero / zero
+            double other = -nan                                // another bit pattern
+            m.put(nan, 1)
+            m.put(other, 2)
+            m.put(1.0, 3)
+            assert.assertEqI((int)m.size(), 2, 1111)
+            assert.assertEqI(m.get(nan), 2, 1112)
+            assert.assertTrue(m.has(other), 1113)
+            delete m
+        }
+        case "float keys": {
+            Map<float, string> m = new Map<float, string>()
+            float zero = 0.0
+            float nz = -zero
+            float nan = zero / zero
+            float a = 1.5
+            m.put(a, "a")
+            m.put(zero, "zero")
+            m.put(nz, "minus zero")
+            m.put(nan, "nan")
+            m.put(-nan, "other nan")
+            assert.assertEqI((int)m.size(), 3, 1114)
+            assert.assertStr(m.get(zero), "minus zero", 1115)
+            assert.assertStr(m.get(nan), "other nan", 1116)
+            float b = 3.0
+            float two = 2.0
+            assert.assertStr(m.get(b / two), "a", 1117)
+            delete m
+        }
+        case "struct keys by value": {
+            Map<MapKeyPt, int> m = new Map<MapKeyPt, int>()
+            int i = 0
+            while i < 200 {
+                MapKeyPt p = {x = i, y = i * 2}
+                m.put(p, i)
+                i = i + 1
+            }
+            assert.assertEqI((int)m.size(), 200, 1118)
+            int bad = 0
+            i = 0
+            while i < 200 {
+                MapKeyPt q = {x = i, y = i + i}                // an equal key stored elsewhere
+                if m.get(q) != i {
+                    bad = bad + 1
+                }
+                i = i + 1
+            }
+            assert.assertEqI(bad, 0, 1119)
+            MapKeyPt miss = {x = 7, y = 15}
+            assert.assertFalse(m.has(miss), 1120)
+            MapKeyPt seven = {x = 7, y = 14}
+            m.put(seven, 700)
+            assert.assertEqI((int)m.size(), 200, 1121)
+            assert.assertEqI(m.get(seven), 700, 1122)
+            m.remove(seven)
+            assert.assertFalse(m.has(seven), 1123)
+            delete m
+        }
+        case "struct keys with a string, a double and a struct": {
+            Map<MapKeyTag, int> m = new Map<MapKeyTag, int>()
+            int i = 0
+            while i < 50 {
+                MapKeyPt at = {x = i, y = 0 - i}
+                MapKeyTag t = {name = str.concat("key", str.convert(i)), w = (double)i * 0.25, at = at}
+                m.put(t, i)
+                i = i + 1
+            }
+            assert.assertEqI((int)m.size(), 50, 1124)
+            int bad = 0
+            i = 0
+            while i < 50 {
+                MapKeyPt at = {x = i, y = 0 - i}
+                string name = str.concat("ke", str.concat("y", str.convert(i)))
+                MapKeyTag t = {name = name, w = (double)i / 4.0, at = at}
+                if m.get(t) != i {
+                    bad = bad + 1
+                }
+                i = i + 1
+            }
+            assert.assertEqI(bad, 0, 1125)
+            double zero = 0.0
+            MapKeyPt origin = {x = 0, y = 0}
+            MapKeyTag nzKey = {name = "key0", w = -zero, at = origin}  // -0.0 member as 0.0
+            assert.assertEqI(m.get(nzKey), 0, 1126)
+            MapKeyPt off = {x = 0, y = 1}
+            MapKeyTag missKey = {name = "key0", w = 0.0, at = off}
+            assert.assertFalse(m.has(missKey), 1127)
             delete m
         }
     }
