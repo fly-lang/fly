@@ -23,6 +23,7 @@ public class SemaCall : SemaExpr {
     List<SemaExpr> args
     SemaLocalVar outVar
     List<SemaLocalVar> outVars   // every synthetic out slot (multi-return has N)
+    SemaExpr callee              // a call through a function value: the value (fly-lang/fly#376)
 
     public SemaCall(const ASTCall callAst, const SemaType type) {
         super(SemaKind.CALL, type)
@@ -30,6 +31,7 @@ public class SemaCall : SemaExpr {
         this.isSuperFlag = false
         this.args = new List<SemaExpr>()
         this.outVars = new List<SemaLocalVar>()
+        this.callee = null
     }
 
     // outVars — the synthetic out locals appended to getArgs(), in order. Empty for
@@ -45,6 +47,15 @@ public class SemaCall : SemaExpr {
 
     public SemaCall asCall() {
         return this
+    }
+    // callee — the function value a call goes through (`cmp(a, b)` with `cmp` a
+    // variable of a function type), or null for a call to a named function. The
+    // function of such a call is the signature of the value's type.
+    public SemaExpr getCallee() {
+        return this.callee
+    }
+    public void setCallee(const SemaExpr c) {
+        this.callee = c
     }
     public ASTCall getAST() {
         return this.callAst

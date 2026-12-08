@@ -403,6 +403,55 @@ public class Parser {
         return isDecl
     }
 
+    // fnTypeDeclAhead — cur is '(' at the start of a statement: a function type
+    // `(R…)(P…) nofail name` (or `…[2] name`) declares a variable, whereas a cast
+    // `(int)(x) + 1` or a parenthesized expression does not (fly-lang/fly#376).
+    // Two balanced groups, an optional `nofail`, optional brackets, then a name.
+    public bool fnTypeDeclAhead() {
+        int depth = 1
+        int groups = 0
+        bool isDecl = false
+        bool first = true
+        bool go = true
+        while go {
+            Token t = this.nxt
+            if first {
+                first = false
+            } else {
+                t = this.probeNext()
+            }
+            string tx = this.lx.tokenText(t)
+            if t.isEof() {
+                go = false
+            } elsif depth > 0 {
+                if t.kind == TokenKind.PUNCT && tx == "(" {
+                    depth = depth + 1
+                } elsif t.kind == TokenKind.PUNCT && tx == ")" {
+                    depth = depth - 1
+                    if depth == 0 {
+                        groups = groups + 1
+                    }
+                }
+            } elsif groups == 1 {
+                if t.kind == TokenKind.PUNCT && tx == "(" {
+                    depth = 1
+                } else {
+                    go = false
+                }
+            } elsif tx == "nofail" {
+                go = true
+            } elsif t.kind == TokenKind.PUNCT && tx == "[" {
+                isDecl = this.probeBracketRun()
+                go = false
+            } else {
+                isDecl = t.kind == TokenKind.IDENT
+                go = false
+            }
+        }
+        this.probeRestore()
+        return isDecl
+    }
+
     // bracketDeclAhead — cur is an identifier and nxt is '[', which is ambiguous:
     // it starts either a DECLARATION of an array of a named type (`Cell[3] cs`,
     // `Cell[] cs`) or an EXPRESSION statement subscripting a variable
@@ -1283,7 +1332,8 @@ public class Parser {
         }
         // Otherwise a function: <ReturnType> name ( params ) { body }. What
         // cannot begin a type does not begin one: say what the file holds there.
-        if this.curIsBuiltinType() == false && this.cur.kind != TokenKind.IDENT && this.curIsEof() == false {
+        if this.curIsBuiltinType() == false && this.cur.kind != TokenKind.IDENT && this.curIsEof() == false &&
+                this.curIsPunct("(") == false {
             this.reportErrStr(DiagID.err_parser_unexpected_top_level_token, this.curText())
             delete mods
             return
@@ -1372,6 +1422,11 @@ public class Parser {
         ASTType t = null
         if this.curIsBuiltinType() {
             t = this.parseBuiltinType()
+        } elsif this.curIsPunct("(") {
+            t = this.parseFunctionType()
+            if t == null {
+                return null
+            }
         } elsif this.curIsNamePart() {
             List<ASTName> names = this.parseNames()
             ASTNamedType nt = new ASTNamedType(loc, names)
@@ -1424,6 +1479,64 @@ public class Parser {
         delete dimSizes
         delete dimLocs
         return t
+    }
+
+    // parseFunctionType — `(R, …)(P, …) nofail` (fly-lang/fly#376), the current
+    // token the `(` of the return types: they are always in parentheses, `(void)`
+    // for none. The parameters are types with their modifiers (`const`) and no
+    // names. Kept as a function with no name and no body (ASTFunctionType),
+    // whose parameters are called `p0`, `p1`, … for the resolver.
+    public ASTType parseFunctionType() {
+        SourceLocation loc = this.curLoc()
+        this.expectPunct("(")
+        List<ASTType> rets = new List<ASTType>()
+        bool go = true
+        while go {
+            ASTType rt = this.parseType()
+            if rt == null {
+                delete rets
+                return null
+            }
+            rets.add(rt)
+            if this.curIsPunct(",") {
+                this.bump()
+            } else {
+                go = false
+            }
+        }
+        this.expectPunct(")")
+        this.expectPunct("(")
+        List<ASTParam> params = new List<ASTParam>()
+        bool more = this.curIsPunct(")") == false && this.hadErr() == false
+        while more {
+            List<ASTModifier> pmods = this.parseModifiers()
+            SourceLocation ploc = this.curLoc()
+            ASTType pt = this.parseType()
+            if pt == null {
+                delete pmods
+                delete params
+                delete rets
+                return null
+            }
+            string pn = str.concat("p", str.convert((int)params.size()))
+            params.add(ASTBuilder.CreateParam(ploc, pt, pn, pmods, null))
+            if this.curIsPunct(",") {
+                this.bump()
+            } else {
+                more = false
+            }
+        }
+        this.expectPunct(")")
+        bool nf = this.parseNofail()
+        ASTFunction sig = new ASTFunction(loc, new List<ASTModifier>(), "", params, ASTFunctionKind.F_FUNCTION)
+        sig.setNofail(nf)
+        if rets.size() == 1 {
+            sig.setReturnType(rets.get(0))
+        } else {
+            sig.setReturnTypes(rets)
+        }
+        delete rets
+        return new ASTFunctionType(loc, sig)
     }
 
     // ── ParseParams ───────────────────────────────────────────────────────────
@@ -2115,6 +2228,11 @@ public class Parser {
         }
         if this.curIsBuiltinType() {
             return true
+        }
+        // a function type `(int)(const int) f` (fly-lang/fly#376), not a cast
+        // `(int)(x)`: a name follows the parameter list
+        if this.curIsPunct("(") {
+            return this.fnTypeDeclAhead()
         }
         if this.curIsIdent() {
             if this.nxt.kind == TokenKind.IDENT {

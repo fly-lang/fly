@@ -1,0 +1,12 @@
+int inc(const int x) {
+    return x + 1
+}
+
+int run(const (int)(const int) nofail f) {
+    return f(1)
+}
+
+void main() {
+    int r = run(inc)
+    r = r + 1
+}

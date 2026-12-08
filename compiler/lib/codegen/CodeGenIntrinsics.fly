@@ -1192,7 +1192,7 @@ public class CodeGenIntrinsics {
         int ltPred = 36                                         // ULT
         int gtPred = 34                                         // UGT
         if t != null {
-            if t.isArray() {
+            if t.isArray() || t.isFunction() {
                 llvm.buildExtractValue(b, stored, 0, "cas", sv)
                 llvm.buildExtractValue(b, key, 0, "cak", kv)
             } elsif t.isEnum() || (t.isInteger() && cge.isUnsignedInt(t) == false) {

@@ -41,10 +41,77 @@ public class CodeGenCall {
             return
         }
 
+        CodeGenCall.emit(cge, node, fn, fn.getLlvmFnType(), fn.getLlvmFn(), false)
+    }
+
+    // funcRef — a named function as a value (fly-lang/fly#376): `{code, null}`,
+    // a constant. A named function has no environment.
+    public static void funcRef(const CodeGenExpr cge, const SemaFuncRef node) {
+        SemaFunction fn = node.getFunction()
+        if fn == null {
+            return
+        }
+        CodeGenModule cgm = cge.getCgm()
+        if fn.getLlvmFn() == 0 {
+            cgm.declareFunction(fn)
+        }
+        pointer ptrTy = cge.ptrType()
+        pointer env
+        cge.getLLVM().constPointerNull(ptrTy, env)
+        List<pointer> vals = new List<pointer>()
+        vals.add(fn.getLlvmFn())
+        vals.add(env)
+        pointer v
+        cgm.getCg().constNamedStructN(cgm.getFnValTy(), vals, v)
+        delete vals
+        node.setLlvmValue(v)
+    }
+
+    // valueCall — a call through a function value (fly-lang/fly#376): the value
+    // read, a value that holds no function is the null failure 2993, then an
+    // indirect call to its code under the uniform convention of the value's
+    // signature. The caller checks for a failure unless the type is `nofail`:
+    // which function the value holds is not known here.
+    public static void valueCall(const CodeGenExpr cge, const SemaCall node) {
+        SemaFunctionBase sig = node.getFunction()
+        SemaExpr callee = node.getCallee()
         LLVM llvm = cge.getLLVM()
         pointer b = cge.getBuilder()
-        pointer fnTy = fn.getLlvmFnType()
-        pointer fnVal = fn.getLlvmFn()
+        pointer fv = cge.gen(callee)
+        pointer code
+        llvm.buildExtractValue(b, fv, 0, "fncode", code)
+        string what = str.concat(str.concat("calling the function value '", node.getAST().getName()), "'")
+        cge.nullCheck(callee, code, what)
+        CodeGenCall.emit(cge, node, sig, CodeGenCall.sigType(cge, sig), code, true)
+    }
+
+    // sigType — the LLVM type of the code a value of signature `sig` holds:
+    // `void (errPtr, p1, …, pN, out…)`, every operand by pointer.
+    public static pointer sigType(const CodeGenExpr cge, const SemaFunctionBase sig) {
+        LLVM llvm = cge.getLLVM()
+        pointer voidTy
+        llvm.voidTypeInContext(cge.getCgm().getCtx(), voidTy)
+        List<pointer> ptypes = new List<pointer>()
+        ptypes.add(cge.ptrType())
+        List<SemaParam> params = sig.getParams()
+        int i = 0
+        while i < params.size() {
+            ptypes.add(cge.ptrType())
+            i = i + 1
+        }
+        pointer fnTy
+        cge.getCgm().getCg().functionTypeN(voidTy, ptypes, false, fnTy)
+        delete ptypes
+        return fnTy
+    }
+
+    // emit — the call itself, to `fnVal` of type `fnTy` with the arguments of
+    // `node` laid out for `fn`. `indirect`: through a function value, whose
+    // failure check cannot be dropped for a callee that turns out not to fail.
+    public static void emit(const CodeGenExpr cge, const SemaCall node, const SemaFunctionBase fn, const pointer fnTy,
+            const pointer fnVal, const bool indirect) {
+        LLVM llvm = cge.getLLVM()
+        pointer b = cge.getBuilder()
 
         List<pointer> argAddrs = new List<pointer>()
 
@@ -190,7 +257,13 @@ public class CodeGenCall {
         pointer callV
         cg.buildCallN(b, fnTy, fnVal, argAddrs, "", callV)
         CodeGenExprOps.freeArgTemps(cge, argTemps)
-        CodeGenError.propagateCall(cge, fn)
+        if indirect {
+            if fn.isNofail() == false {
+                CodeGenError.propagateTo(cge, null, 0 - 1)
+            }
+        } else {
+            CodeGenError.propagateCall(cge, fn)
+        }
         CodeGenExprOps.moveToReceivers(cge, recvCells, recvExprs)
         delete recvCells
         delete recvExprs

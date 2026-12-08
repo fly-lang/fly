@@ -38,6 +38,7 @@ public class CodeGenModule {
     pointer stringTy       // the `%string = { ptr, i32 size }` named struct (the string layout:
                            // archive strings carry an i32 length — reading i64 pulls garbage)
     pointer arrayTy        // the `%array = { ptr data, i64 len }` named struct (native arrays)
+    pointer fnValTy        // the `%fnval = { ptr code, ptr env }` named struct (function values, fly-lang/fly#376)
     pointer freeFn         // lazily-declared `void @free(ptr)` (libc); null until first use
     pointer freeFnTy       // its function type
     pointer itableFn       // `@__fly_itable`, the interface lookup helper; null until first use
@@ -201,6 +202,18 @@ public class CodeGenModule {
         this.cg.structSetBodyN(at, afields, false)
         this.types.setArrayTy(at)
 
+        // %fnval = { ptr code, ptr env } — a function value (fly-lang/fly#376):
+        // the code, and its environment (null for a named function).
+        pointer fvt
+        llvm.structCreateNamed(c, "fnval", fvt)
+        this.fnValTy = fvt
+        List<pointer> fvfields = new List<pointer>()
+        fvfields.add(this.types.ptrType())
+        fvfields.add(this.types.ptrType())
+        this.cg.structSetBodyN(fvt, fvfields, false)
+        this.types.setFnValTy(fvt)
+        delete fvfields
+
         this.freeFn = 0
         this.freeFnTy = 0
         delete afields
@@ -246,6 +259,9 @@ public class CodeGenModule {
     }
     public pointer getArrayTy() {
         return this.arrayTy
+    }
+    public pointer getFnValTy() {
+        return this.fnValTy
     }
 
     // setWeakComdat — attach a COMDAT (selection Any, name = `name`) to a weak
@@ -2860,6 +2876,10 @@ public class CodeGenModule {
         }
         if k == SemaKind.TYPE_CLASS {
             return this.namedCode("_C", t)
+        }
+        // a function type: `_Q<len><(R)(P)>` (fly-lang/fly#376)
+        if k == SemaKind.TYPE_FUNCTION {
+            return this.namedCode("_Q", t)
         }
         return this.builtinCode(t.getName())
     }

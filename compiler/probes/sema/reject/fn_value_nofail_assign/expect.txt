@@ -1,0 +1,1 @@
+a function of type '(int)(const int)' can fail: the type '(int)(const int) nofail' expects a nofail function

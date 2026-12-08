@@ -1,0 +1,67 @@
+namespace fly.compiler.sema
+import fly.compiler.sema.SemaVisitor
+
+import fly.compiler.sema.SemaKind
+import fly.compiler.sema.SemaExpr
+import fly.compiler.sema.SemaFunction
+import fly.compiler.sema.SemaFunctionType
+import fly.compiler.ast.ASTExpr
+import fly.data.List
+
+// SemaFuncRef — a named function used as a value (fly-lang/fly#376): `byAge` in
+// `people.sort(byAge)`. Its type is the function type of the function chosen,
+// and its value `{code, null}`: a named function has no environment.
+//
+// The name of an overloaded or generic function is chosen by the type the
+// value goes to. A call argument has none while the arguments are resolved
+// (the callee is chosen from them): such a reference stays PENDING, with no
+// function and no type, holding its candidates, until the callee's parameter
+// type picks one (ResolverFunctionValue.bindArgs).
+public class SemaFuncRef : SemaExpr {
+
+    ASTExpr refAst
+    string name
+    SemaFunction function
+    List<SemaFunction> candidates
+
+    public SemaFuncRef(const ASTExpr refAst, const string name, const List<SemaFunction> candidates) {
+        super(SemaKind.FUNC_REF, null)
+        this.refAst = refAst
+        this.name = name
+        this.candidates = candidates
+    }
+
+    public ASTExpr getAST() {
+        return this.refAst
+    }
+    // getName — the name written, without its namespace
+    public string getName() {
+        return this.name
+    }
+    public SemaFuncRef asFuncRef() {
+        return this
+    }
+    public SemaFunction getFunction() {
+        return this.function
+    }
+    // bind — the value is `fn`, its type `fn`'s function type.
+    public void bind(const SemaFunction fn) {
+        this.function = fn
+        this.setType(new SemaFunctionType(fn))
+    }
+    public bool isPending() {
+        return this.function == null
+    }
+    public List<SemaFunction> getCandidates() {
+        return this.candidates
+    }
+
+    public void accept(const SemaVisitor v) {
+        v.visit(this)
+    }
+
+    // delete() — the objects this one owns go with it.
+    delete() {
+        delete this.candidates
+    }
+}

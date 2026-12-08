@@ -764,6 +764,7 @@ public class LspNavVisitor : ASTVisitor {
     public void visit(const ASTBuiltinType node) { }
     public void visit(const ASTNamedType node) { }
     public void visit(const ASTArrayType node) { }
+    public void visit(const ASTFunctionType node) { }
     public void visit(const ASTTypeParam node) { }
     public void visit(const ASTBoolValue node) { }
     public void visit(const ASTNumberValue node) { }

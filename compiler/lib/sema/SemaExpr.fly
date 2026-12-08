@@ -7,6 +7,7 @@ import fly.compiler.sema.SemaType
 import fly.compiler.sema.SemaCall
 import fly.compiler.sema.SemaBinary
 import fly.compiler.sema.SemaUnary
+import fly.compiler.sema.SemaFuncRef
 
 // ─────────────────────────────────────────────────────────────────────────────
 // SemaExpr — base of every resolved expression. Carries the resolved Type, a
@@ -97,6 +98,10 @@ public class SemaExpr : SemaNode {
         return null
     }
     public SemaUnary asUnary() {
+        return null
+    }
+    // asFuncRef — a named function used as a value (fly-lang/fly#376)
+    public SemaFuncRef asFuncRef() {
         return null
     }
 

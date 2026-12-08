@@ -237,7 +237,7 @@ public class ParserExpr {
                     p.reportErr(DiagID.err_parser_identifier_expected)
                     go = false
                 }
-                if p.curIsPunct("(") {
+                if ParserExpr.callOpens(p) {
                     ASTCall call = ParserExpr.parseCallTail(p, loc, nm, ASTCallKind.CALL_DIRECT, e)
                     e = call
                 } else {
@@ -453,7 +453,7 @@ public class ParserExpr {
         if p.curIsNamePart() {
             string nm = p.curText()
             p.bump()
-            if p.curIsPunct("(") {
+            if ParserExpr.callOpens(p) {
                 return ParserExpr.parseCallTail(p, loc, nm, ASTCallKind.CALL_DIRECT, null)
             }
             return ASTBuilder.CreateIdentifier(loc, nm, null)
@@ -466,6 +466,20 @@ public class ParserExpr {
     // the empty `{}` are accepted. `{ ident = expr, ... }` is a STRUCT literal
     // (B029): ident + `=` can't begin an
     // array element (assignment isn't a value), so the shape is unambiguous.
+    // callOpens — the current `(` after a name opens its argument list. Not when
+    // it begins the next line with a function-type declaration
+    // (`(int)(const int) g = …`, fly-lang/fly#376): `f = h` then that line is
+    // two statements, not a call of `h`.
+    public static bool callOpens(const Parser p) {
+        if p.curIsPunct("(") == false {
+            return false
+        }
+        if p.curLine() == p.prevTokenLine() {
+            return true
+        }
+        return p.fnTypeDeclAhead() == false
+    }
+
     public static ASTExpr parseArrayLiteral(const Parser p) {
         SourceLocation loc = p.curLoc()
         p.expectPunct("{")

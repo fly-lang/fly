@@ -37,6 +37,73 @@ public class HeaderGen {
     // typeStr — a type printed as it appears in source: a builtin keyword, or a
     // qualified `A.B.C` name preserving generic args `<X, Y>`. Empty for void/complex/
     // error (callers emit an explicit `void` where a return type is required).
+    // fnTypeStr — a function type as written (fly-lang/fly#376): the return
+    // types in parentheses (`void` for none), the parameter types with their
+    // `const`, then `nofail`. "" when a part cannot be written.
+    public static string fnTypeStr(const ASTFunctionType ft) {
+        ASTFunction sig = ft.getSig()
+        List<ASTType> rts = new List<ASTType>()
+        ASTType rt1 = sig.getReturnType()
+        if rt1 != null {
+            rts.add(rt1)
+        } else {
+            List<ASTType> srts = sig.getReturnTypes()
+            int k = 0
+            while k < srts.size() {
+                rts.add(srts.get(k))
+                k = k + 1
+            }
+        }
+        string r = "("
+        bool ok = true
+        int i = 0
+        while i < rts.size() {
+            ASTType rt = rts.get(i)
+            string rs = HeaderGen.typeStr(rt)
+            ASTBuiltinType vb = rt.asBuiltinType()
+            if str.len(rs) == 0 && vb != null {
+                if vb.getBuiltinKind() == ASTBuiltinTypeKind.TYPE_VOID {
+                    rs = "void"
+                }
+            }
+            if str.len(rs) == 0 {
+                ok = false
+            }
+            if i > 0 {
+                r = str.concat(r, ", ")
+            }
+            r = str.concat(r, rs)
+            i = i + 1
+        }
+        delete rts
+        r = str.concat(r, ")(")
+        List<ASTParam> ps = sig.getParams()
+        int j = 0
+        while j < ps.size() {
+            ASTParam p = ps.get(j)
+            if j > 0 {
+                r = str.concat(r, ", ")
+            }
+            if HeaderGen.hasModifier(p.getModifiers(), ASTModifierKind.MOD_CONSTANT) {
+                r = str.concat(r, "const ")
+            }
+            string ps1 = HeaderGen.typeStr(p.getType())
+            if str.len(ps1) == 0 {
+                ok = false
+            }
+            r = str.concat(r, ps1)
+            j = j + 1
+        }
+        r = str.concat(r, ")")
+        if sig.isNofail() {
+            r = str.concat(r, " nofail")
+        }
+        if ok == false {
+            return ""
+        }
+        return r
+    }
+
     public static string typeStr(const ASTType t) {
         if t == null {
             return ""
@@ -81,6 +148,9 @@ public class HeaderGen {
                 return "string"
             }
             return ""
+        }
+        if t.getTypeKind() == ASTTypeKind.TYPE_FUNCTION {
+            return HeaderGen.fnTypeStr(t.asFunctionType())
         }
         // An ARRAY renders as `element[size]`, or `element[]` when the size is not
         // a literal. Without this case an array-typed parameter, field or return
@@ -1121,6 +1191,11 @@ public class HeaderGen {
         if t.getTypeKind() == ASTTypeKind.TYPE_ARRAY {
             ASTArrayType arr = t.asArrayType()
             HeaderGen.noteType(mods, at, arr.getElementType(), needed, workMods, workNodes)
+            return
+        }
+        if t.getTypeKind() == ASTTypeKind.TYPE_FUNCTION {
+            ASTFunctionType ft = t.asFunctionType()
+            HeaderGen.noteSignature(mods, at, ft.getSig(), needed, workMods, workNodes)
             return
         }
         if t.getTypeKind() != ASTTypeKind.TYPE_NAMED {

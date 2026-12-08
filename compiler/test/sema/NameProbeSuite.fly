@@ -81,6 +81,7 @@ public class NameProbe : ASTVisitor {
     public void visit(const ASTNullValue node) { }
     public void visit(const ASTEnumEntry node) { }
     public void visit(const ASTArrayAccess node) { }
+    public void visit(const ASTFunctionType node) { }
 }
 
 suite NameProbeSuite {

@@ -21,6 +21,7 @@ public class CodeGenType {
     pointer ctx
     pointer stringTy       // the module's `%string` named struct (set by CodeGenModule)
     pointer arrayTy        // the module's `%array { ptr, i64 }` named struct
+    pointer fnValTy        // the module's `%fnval { ptr, ptr }` named struct (fly-lang/fly#376)
     TargetInfo targetInfo      // set via configureTarget; null → default 64-bit pointers
 
     public CodeGenType(const CodeGenLLVM cg, const pointer ctx) {
@@ -28,6 +29,7 @@ public class CodeGenType {
         this.ctx = ctx
         this.stringTy = 0
         this.arrayTy = 0
+        this.fnValTy = 0
         this.targetInfo = null
     }
 
@@ -36,6 +38,9 @@ public class CodeGenType {
     }
     public void setArrayTy(const pointer t) {
         this.arrayTy = t
+    }
+    public void setFnValTy(const pointer t) {
+        this.fnValTy = t
     }
 
     // setTargetInfo — supply the active target so pointer lowers to its pointer
@@ -104,6 +109,9 @@ public class CodeGenType {
         } elsif t.isArray() {
             // T[] = the %array { ptr data, i64 len } value struct
             r = this.arrayTy
+        } elsif t.isFunction() {
+            // a function value = the %fnval { ptr code, ptr env } value struct
+            r = this.fnValTy
         } else {
             // class / error → opaque pointer
             r = this.ptrType()

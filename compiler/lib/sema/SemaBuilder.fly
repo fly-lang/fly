@@ -388,6 +388,10 @@ public class SemaBuilder {
             string eq = str.concat(SemaBuilder.enumSymbolNs(en), ".")
             return str.concat(eq, en.getName())
         }
+        SemaFunctionType ft = t.asFunctionType()
+        if ft != null {
+            return SemaFunctionType.symbolName(ft)
+        }
         return t.getName()
     }
 

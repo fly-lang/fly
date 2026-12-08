@@ -187,11 +187,19 @@ public class ResolverCall {
         if ade != null {
             argErrsBefore = ade.getNumErrors()
         }
+        // an argument has no target type of its own until the callee is chosen:
+        // one set around this call (a declaration's) is not the arguments', and an
+        // argument that is a function name may stay pending (fly-lang/fly#376)
+        SemaType savedExp = r.getExpectedType()
+        ASTExpr savedPending = r.getPendingRefArg()
+        r.setExpectedType(null)
         int i = 0
         while i < astArgs.size() {
             ASTArg a = astArgs.get(i)
             ASTNode ae = a.getExpr()
+            r.setPendingRefArg(ae.asExpr())
             ae.accept(r)
+            r.setPendingRefArg(savedPending)
             SemaExpr ax = r.getCurrentExpr()
             argExprs.add(ax)
             string lit = ""
@@ -237,6 +245,7 @@ public class ResolverCall {
             argTypes.add(at)
             i = i + 1
         }
+        r.setExpectedType(savedExp)
 
         // `x.equals(y)`, `x.compare(y)`, `x.hash()` on a number, bool,
         // pointer, string, enum or struct: the methods of fly.data's Equatable,
@@ -256,6 +265,7 @@ public class ResolverCall {
         }
 
         SemaCall sema = null
+        bool valueCalled = false
         if ck == ASTCallKind.CALL_NEW {
             sema = ResolverCall.resolveNew(r, node, savedScope, argTypes)
         } elsif superCtor || superRecv {
@@ -270,8 +280,28 @@ public class ResolverCall {
             sema = ResolverCall.resolveNamespaceCall(r, node, nsPath, argTypes)
         } elsif parentType != null {
             sema = ResolverCall.resolveMethodCall(r, node, parentType, argTypes)
+            // no method of that name: a field holding a function value
+            // (fly-lang/fly#376)
+            if sema == null {
+                SemaExpr mcal = ResolverFunctionValue.memberCallee(r, node, parentType)
+                if mcal != null {
+                    sema = ResolverFunctionValue.valueCall(r, node, mcal, argTypes)
+                    valueCalled = true
+                }
+            }
         } else {
-            sema = ResolverCall.resolveFunctionCall(r, node, savedScope, argTypes)
+            // a variable of a function type is called through its value
+            // (fly-lang/fly#376); a name that is none is a function's
+            SemaExpr vcal = null
+            if ck != ASTCallKind.CALL_NEW {
+                vcal = ResolverFunctionValue.valueCallee(r, node)
+            }
+            if vcal != null {
+                sema = ResolverFunctionValue.valueCall(r, node, vcal, argTypes)
+                valueCalled = true
+            } else {
+                sema = ResolverCall.resolveFunctionCall(r, node, savedScope, argTypes)
+            }
         }
 
         if sema == null {
@@ -326,7 +356,12 @@ public class ResolverCall {
         }
 
         // a function without a modifier belongs to its namespace
-        r.checkFunctionAccess(node.getLoc(), node.getName(), sema.getFunction())
+        if valueCalled == false {
+            r.checkFunctionAccess(node.getLoc(), node.getName(), sema.getFunction())
+        }
+        // function names chosen by their parameters, `nofail` parameters
+        // (fly-lang/fly#376)
+        ResolverFunctionValue.bindArgs(r, sema.getFunction(), astArgs, argExprs)
         ResolverCall.checkPrivileged(r, node, sema)
         ResolverCall.checkArgNarrowing(r, sema, astArgs, argExprs, argLits)
         // Multi-assignment verification (B027): the parser lowered `q, r = f(x)`
@@ -363,7 +398,7 @@ public class ResolverCall {
         // missing defaults BEFORE synthOutVar so the argument list stays in ABI
         // order (params…, out slots…) and codegen needs no change.
         ResolverCall.addDefaultArgs(r, sema, (int)argExprs.size())
-        if parentExpr != null {
+        if parentExpr != null && valueCalled == false {
             sema.setParent(parentExpr)
         }
 
@@ -873,12 +908,48 @@ public class ResolverCall {
             }
             return null
         }
+        // a function type binds through its parameters and its returns
+        // (fly-lang/fly#376)
+        SemaFunctionType pf = pt.asFunctionType()
+        SemaFunctionType af = at.asFunctionType()
+        if pf != null && af != null {
+            return ResolverCall.bindThroughFunction(r, pf, af, name)
+        }
         SemaArrayType pa = pt.asArray()
         SemaArrayType aa = at.asArray()
         if pa == null || aa == null {
             return null
         }
         return ResolverCall.bindTypeParam(r, pa.getElementType(), aa.getElementType(), name)
+    }
+
+    // bindThroughFunction — the type parameter `name` bound by the first
+    // parameter or return type of the function type `pf` that names it, from
+    // the same part of `af`. Null when the shapes differ or no part names it.
+    public static SemaType bindThroughFunction(const Resolver r, const SemaFunctionType pf,
+            const SemaFunctionType af, const string name) {
+        if pf.paramCount() != af.paramCount() || pf.returnCount() != af.returnCount() {
+            return null
+        }
+        int i = 0
+        while i < pf.paramCount() {
+            SemaParam pp = pf.param(i)
+            SemaParam ap = af.param(i)
+            SemaType b = ResolverCall.bindTypeParam(r, pp.getType(), ap.getType(), name)
+            if b != null {
+                return b
+            }
+            i = i + 1
+        }
+        int k = 0
+        while k < pf.returnCount() {
+            SemaType rb = ResolverCall.bindTypeParam(r, pf.returnType(k), af.returnType(k), name)
+            if rb != null {
+                return rb
+            }
+            k = k + 1
+        }
+        return null
     }
 
     // genericArgsFit — the call's arguments against the parameters of the

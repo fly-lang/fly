@@ -4,6 +4,7 @@ import fly.compiler.sema.SemaKind
 import fly.compiler.sema.SemaNode
 import fly.compiler.sema.SemaClassType
 import fly.compiler.sema.SemaEnumType
+import fly.compiler.sema.SemaFunctionType
 import fly.compiler.sema.SemaBuilder
 import fly.compiler.sema.semaIntRank
 import fly.compiler.sema.semaFloatRank
@@ -159,6 +160,15 @@ public class SemaType : SemaNode {
                 }
             }
         }
+        if r {
+            // two function types: the same parameters, returns and `nofail`
+            // (fly-lang/fly#376); their names spell a class short
+            SemaFunctionType fx = this.asFunctionType()
+            SemaFunctionType fy = other.asFunctionType()
+            if fx != null && fy != null {
+                r = SemaFunctionType.sameShape(fx, fy, false)
+            }
+        }
         return r
     }
 
@@ -180,6 +190,15 @@ public class SemaType : SemaNode {
 
     public string str() {
         return this.typeName
+    }
+
+    // asFunctionType — narrow to SemaFunctionType (null on the base; overridden
+    // there). Appended last: a new virtual in the middle shifts the vtable.
+    public SemaFunctionType asFunctionType() {
+        return null
+    }
+    public bool isFunction() {
+        return this.getKind() == SemaKind.TYPE_FUNCTION
     }
 }
 

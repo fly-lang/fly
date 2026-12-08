@@ -1,0 +1,14 @@
+namespace probe.prog
+
+// A function that can fail, given to a library parameter that takes only a
+// nofail function (fly-lang/fly#376).
+import probe.ops
+
+int square(const int x) {
+    return x * x
+}
+
+void main() {
+    int r = ops.safely(square, 3)
+    r = r + 1
+}

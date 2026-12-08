@@ -1,0 +1,1 @@
+the arguments do not fit the function value 'f' of type '(int)(const int)'

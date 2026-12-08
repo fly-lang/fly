@@ -6,13 +6,15 @@ import fly.compiler.ast.ASTKind
 import fly.compiler.ast.ASTNode
 import fly.compiler.ast.ASTName
 import fly.compiler.ast.ASTVisitor
+import fly.compiler.ast.ASTFunction
 import fly.data.List
 
 public enum ASTTypeKind {
     TYPE_NAMED,
     TYPE_BUILTIN,
     TYPE_ARRAY,
-    TYPE_PARAM
+    TYPE_PARAM,
+    TYPE_FUNCTION
 }
 
 public enum ASTBuiltinTypeKind {
@@ -61,6 +63,9 @@ public class ASTType : ASTNode {
     }
     // Appended LAST so existing vtable slots do not shift.
     public ASTArrayType asArrayType() {
+        return null
+    }
+    public ASTFunctionType asFunctionType() {
         return null
     }
 }
@@ -177,6 +182,33 @@ public class ASTArrayType : ASTType {
         return this.size
     }
     public ASTArrayType asArrayType() {
+        return this
+    }
+
+    public void accept(const ASTVisitor v) {
+        v.visit(this)
+    }
+}
+
+// ASTFunctionType — a function type, `(R…)(P…) nofail` (fly-lang/fly#376): the
+// return types in parentheses, then the parameter types, then an optional
+// `nofail`. The parser keeps it as a function with no name and no body
+// (`sig`): its parameters (`p0`, `p1`, …, with their `const`), its return type
+// or types and its `nofail` — the shape the resolver already reads in a
+// declaration.
+public class ASTFunctionType : ASTType {
+
+    ASTFunction sig
+
+    public ASTFunctionType(const SourceLocation loc, const ASTFunction sig) {
+        super(loc, ASTTypeKind.TYPE_FUNCTION)
+        this.sig = sig
+    }
+
+    public ASTFunction getSig() {
+        return this.sig
+    }
+    public ASTFunctionType asFunctionType() {
         return this
     }
 

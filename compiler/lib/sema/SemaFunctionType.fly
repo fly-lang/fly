@@ -1,0 +1,184 @@
+namespace fly.compiler.sema
+
+import fly.compiler.sema.SemaKind
+import fly.compiler.sema.SemaType
+import fly.compiler.sema.SemaParam
+import fly.compiler.sema.SemaFunctionBase
+import fly.compiler.sema.SemaBuilder
+import fly.data.List
+import fly.str
+
+// ─────────────────────────────────────────────────────────────────────────────
+// SemaFunctionType — the type of a function value, `(R…)(P…) nofail`
+// (fly-lang/fly#376). Its signature is a function: the one a written type was
+// turned into (ResolverType.function: a function with no name and no body), or
+// the named function a value was taken from. Either way its parameters are the
+// ABI of the code the value holds — the explicit ones, then one synthetic out
+// slot per return value — and its `nofail` says whether a call through the
+// value is checked for a failure.
+//
+// A value of this type is `{code, environment}`, 16 bytes; a named function's
+// environment is null.
+// ─────────────────────────────────────────────────────────────────────────────
+
+public class SemaFunctionType : SemaType {
+
+    SemaFunctionBase sig
+
+    public SemaFunctionType(const SemaFunctionBase sig) {
+        super(SemaKind.TYPE_FUNCTION, SemaFunctionType.label(sig))
+        this.sig = sig
+    }
+
+    public SemaFunctionType asFunctionType() {
+        return this
+    }
+    public SemaFunctionBase getSig() {
+        return this.sig
+    }
+    public bool isNofail() {
+        return this.sig.isNofail()
+    }
+
+    // paramCount — the explicit parameters, without the out slots.
+    public int paramCount() {
+        List<SemaParam> ps = this.sig.getParams()
+        return (int)ps.size() - this.sig.getOutParamCount()
+    }
+    public int returnCount() {
+        return this.sig.getOutParamCount()
+    }
+    // param — explicit parameter `i`.
+    public SemaParam param(const int i) {
+        List<SemaParam> ps = this.sig.getParams()
+        return ps.get(i)
+    }
+    // returnType — return value `i` (its out slot's type).
+    public SemaType returnType(const int i) {
+        List<SemaParam> ps = this.sig.getParams()
+        SemaParam op = ps.get(this.paramCount() + i)
+        return op.getType()
+    }
+
+    // label — how the type is written: `(int)(const int, string) nofail`.
+    public static string label(const SemaFunctionBase sig) {
+        return SemaFunctionType.spell(sig, false)
+    }
+
+    // symbolName — the type as symbols spell it (SemaBuilder.typeSymbolName):
+    // no spaces, each part as the symbols spell it.
+    public static string symbolName(const SemaFunctionType t) {
+        return SemaFunctionType.spell(t.getSig(), true)
+    }
+
+    // spell — the returns in parentheses, then the parameters, then `nofail`;
+    // for a symbol (`sym`) every part is its symbol name and no space is written.
+    public static string spell(const SemaFunctionBase sig, const bool sym) {
+        List<SemaParam> ps = sig.getParams()
+        int outs = sig.getOutParamCount()
+        int np = (int)ps.size() - outs
+        string sep = ", "
+        string cst = "const "
+        string nf = " nofail"
+        if sym {
+            sep = ","
+            cst = "const:"
+            nf = "nofail"
+        }
+        string r = "("
+        if outs == 0 {
+            r = "(void"
+        }
+        int i = 0
+        while i < outs {
+            SemaParam op = ps.get(np + i)
+            if i > 0 {
+                r = str.concat(r, sep)
+            }
+            r = str.concat(r, SemaFunctionType.partName(op.getType(), sym))
+            i = i + 1
+        }
+        r = str.concat(r, ")(")
+        int j = 0
+        while j < np {
+            SemaParam p = ps.get(j)
+            if j > 0 {
+                r = str.concat(r, sep)
+            }
+            if p.isConstant() {
+                r = str.concat(r, cst)
+            }
+            r = str.concat(r, SemaFunctionType.partName(p.getType(), sym))
+            j = j + 1
+        }
+        r = str.concat(r, ")")
+        if sig.isNofail() {
+            r = str.concat(r, nf)
+        }
+        return r
+    }
+
+    // partName — one parameter or return type inside a function type's name.
+    public static string partName(const SemaType t, const bool sym) {
+        if t == null {
+            return "?"
+        }
+        if sym {
+            return SemaBuilder.typeSymbolName(t)
+        }
+        return typeLabel(t, t)
+    }
+
+    // sameShape — the same parameters (types and `const`), the same return
+    // types, and, unless `anyNofail`, the same `nofail`.
+    public static bool sameShape(const SemaFunctionType a, const SemaFunctionType b, const bool anyNofail) {
+        if a.paramCount() != b.paramCount() || a.returnCount() != b.returnCount() {
+            return false
+        }
+        if anyNofail == false && a.isNofail() != b.isNofail() {
+            return false
+        }
+        int i = 0
+        while i < a.paramCount() {
+            SemaParam pa = a.param(i)
+            SemaParam pb = b.param(i)
+            if pa.isConstant() != pb.isConstant() {
+                return false
+            }
+            if SemaFunctionType.partEquals(pa.getType(), pb.getType()) == false {
+                return false
+            }
+            i = i + 1
+        }
+        int k = 0
+        while k < a.returnCount() {
+            if SemaFunctionType.partEquals(a.returnType(k), b.returnType(k)) == false {
+                return false
+            }
+            k = k + 1
+        }
+        return true
+    }
+
+    // partEquals — two parameter or return types: equal, a type that did not
+    // resolve being equal only to itself.
+    public static bool partEquals(const SemaType x, const SemaType y) {
+        if x == null || y == null {
+            return x == y
+        }
+        return x.isEquals(y)
+    }
+
+    // fits — a value of type `v` may be stored where `t` is expected: the same
+    // shape, and a `nofail` target takes only a `nofail` value. A `nofail`
+    // function fits a type that may fail.
+    public static bool fits(const SemaFunctionType t, const SemaFunctionType v) {
+        if SemaFunctionType.sameShape(t, v, true) == false {
+            return false
+        }
+        if t.isNofail() {
+            return v.isNofail()
+        }
+        return true
+    }
+}

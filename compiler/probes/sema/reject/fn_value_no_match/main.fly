@@ -1,0 +1,13 @@
+int size(const int x) {
+    return x
+}
+
+int size(const string s) {
+    return 1
+}
+
+void main() {
+    (int)(const bool) f = size
+    int r = f(true)
+    r = r + 1
+}

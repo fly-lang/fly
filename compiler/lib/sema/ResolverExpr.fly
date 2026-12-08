@@ -51,7 +51,9 @@ public class ResolverExpr {
                 if sk == SymbolKind.NAMESPACE {
                     r.diagStr(node.getLoc(), DiagID.err_sema_not_a_value, node.getName())
                 } elsif sk == SymbolKind.FUNCTION {
-                    r.diagStr(node.getLoc(), DiagID.err_sema_function_not_a_value, node.getName())
+                    // a named function as a value (fly-lang/fly#376)
+                    ResolverFunctionValue.reference(r, node)
+                    return
                 } elsif sk == SymbolKind.TYPE || sk == SymbolKind.CLASS || sk == SymbolKind.ENUM ||
                         sk == SymbolKind.BUILTIN_TYPE {
                     r.diagStr(node.getLoc(), DiagID.err_sema_type_not_a_value, node.getName())
@@ -78,7 +80,17 @@ public class ResolverExpr {
         bool lLit = left != null && left == r.getLitExpr()
         bool lNeg = r.isLitNeg()
         ASTExpr rt = node.getRightExpr()
+        // a function value assigned: its target type chooses among the overloads
+        // of a name (fly-lang/fly#376)
+        SemaType savedExp = r.getExpectedType()
+        if node.getBinaryKind() == ASTBinaryKind.OP_BINARY_ASSIGN && left != null {
+            SemaType alt = left.getType()
+            if alt != null && alt.isFunction() {
+                r.setExpectedType(alt)
+            }
+        }
         rt.accept(r)
+        r.setExpectedType(savedExp)
         SemaExpr right = r.getCurrentExpr()
         bool rLit = right != null && right == r.getLitExpr()
         bool rNeg = r.isLitNeg()
@@ -88,6 +100,17 @@ public class ResolverExpr {
                     lLit, lNeg, rLit, rNeg)
             checkArrayCompare(r, node.getOpLocation(), left.getType(), right.getType())
             checkStructCompare(r, node.getOpLocation(), left.getType(), right.getType())
+        }
+        if left != null && right != null && node.isCompare() == false &&
+                node.getBinaryKind() != ASTBinaryKind.OP_BINARY_ASSIGN {
+            checkFunctionOperands(r, node.getOpLocation(), left.getType(), right.getType())
+        }
+        if node.isCompare() && left != null {
+            SemaType crt = null
+            if right != null {
+                crt = right.getType()
+            }
+            checkFunctionOperands(r, node.getOpLocation(), left.getType(), crt)
         }
         // Numeric promotion: an arithmetic op over two numbers yields the wider type
         // (Stage 7). Comparisons/logic (bool) and assignments (assignee type) keep the
@@ -423,6 +446,11 @@ public class ResolverExpr {
                     return
                 }
             }
+        }
+
+        // `ops.inc`: a function of a namespace, as a value (fly-lang/fly#376)
+        if ResolverFunctionValue.qualifiedReference(r, node) {
+            return
         }
 
         // Enum entry access `EnumName.ENTRY` and static field access
@@ -861,6 +889,21 @@ public void checkAssignTypes(const Resolver r, const SourceLocation loc, const S
         if ok && rhs.isEnum() {
             ok = lhs.isEquals(rhs)
         }
+    } elsif lhs.isFunction() {
+        // a function value of the same shape; a `nofail` one fits a type that
+        // may fail, never the reverse (fly-lang/fly#376)
+        SemaFunctionType lf = lhs.asFunctionType()
+        SemaFunctionType rf = rhs.asFunctionType()
+        ok = rf != null
+        if ok {
+            ok = SemaFunctionType.sameShape(lf, rf, true)
+        }
+        if ok && SemaFunctionType.fits(lf, rf) == false {
+            r.diagStr2(loc, DiagID.err_sema_fn_value_can_fail, rhs.getName(), lhs.getName())
+            return
+        }
+    } elsif rhs.isFunction() {
+        ok = false
     }
     if ok == false {
         r.diagStr2(loc, DiagID.err_sema_type_mismatch, typeLabel(rhs, lhs), typeLabel(lhs, rhs))
@@ -1581,4 +1624,24 @@ public bool isStructType(const SemaType t) {
         return false
     }
     return c.getClassKind() == SemaClassKind.STRUCT
+}
+
+// checkFunctionOperands — a function value is no operand of an operator other
+// than `=`: it is not compared (`==`, `<`) and computes nothing (fly-lang/fly#376).
+// `null` is named as such next to it.
+public void checkFunctionOperands(const Resolver r, const SourceLocation loc, const SemaType lt, const SemaType rt) {
+    bool lf = lt != null && lt.isFunction()
+    bool rf = rt != null && rt.isFunction()
+    if lf == false && rf == false {
+        return
+    }
+    string ln = "null"
+    if lt != null {
+        ln = lt.getName()
+    }
+    string rn = "null"
+    if rt != null {
+        rn = rt.getName()
+    }
+    r.diagStr2(loc, DiagID.err_sema_types_operation, ln, rn)
 }

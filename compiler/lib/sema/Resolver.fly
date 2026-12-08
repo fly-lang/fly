@@ -92,6 +92,10 @@ public class Resolver : ASTVisitor {
     // literal `{...}` can take its element type from the declared `T[]` (and so an
     // empty `{}` gets a type). Set around the RHS resolution and reset to null.
     SemaType currentExpectedType
+    // The expression that is a call argument being resolved: the one place a
+    // named function with several candidates may stay pending until the
+    // callee is chosen (fly-lang/fly#376, SemaFuncRef).
+    ASTExpr pendingRefArg
 
     // The most recent INTEGER LITERAL resolved, with its source digits. The
     // narrowing check needs the literal's VALUE ("does 300 fit a byte?"), but an
@@ -160,6 +164,7 @@ public class Resolver : ASTVisitor {
         this.blockJumps = false
         this.forInCounter = 0
         this.currentExpectedType = null
+        this.pendingRefArg = null
         this.litExpr = null
         this.litRaw = ""
         this.litNeg = false
@@ -419,6 +424,12 @@ public class Resolver : ASTVisitor {
     }
     public void setExpectedType(const SemaType t) {
         this.currentExpectedType = t
+    }
+    public ASTExpr getPendingRefArg() {
+        return this.pendingRefArg
+    }
+    public void setPendingRefArg(const ASTExpr a) {
+        this.pendingRefArg = a
     }
     public SemaType getCurrentType() {
         return this.currentType
@@ -1357,6 +1368,9 @@ public class Resolver : ASTVisitor {
         ResolverType.array(this, node)
     }
     public void visit(const ASTTypeParam node) { }
+    public void visit(const ASTFunctionType node) {
+        ResolverType.function(this, node)
+    }
 
     // ── statements ─────────────────────────────────────────────────────────
     public void visit(const ASTBlockStmt node) {

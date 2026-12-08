@@ -121,7 +121,9 @@ suite DiagnosticsSuite {
             delete modules
             delete p
         }
-        case "a function name used as a bare value is rejected": {
+        // a function name is a value of a function type (fly-lang/fly#376): into
+        // an int it is a type mismatch, not a silent null
+        case "a function value stored in an int is rejected": {
             Parser p = new Parser("int g() { return 1 }  int f() { int y = g  return y }")
             ASTModule m = p.parseModule("t")
             assert.assertTrue(p.isSuccess(), 39)
@@ -133,7 +135,7 @@ suite DiagnosticsSuite {
             List<SemaModule> resolved = ctx.Resolve(modules, false)
             assert.assertTrue(diags.hasErrorOccurred(), 44)
             StoringDiagnosticConsumer sink = p.getSink()
-            assert.assertTrue(str.contains(sink.getMessage(0), "function"), 45)
+            assert.assertTrue(str.contains(sink.getMessage(0), "'(int)()' to a variable of type 'int'"), 45)
             delete ctx
             delete modules
             delete p
