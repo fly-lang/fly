@@ -1,0 +1,278 @@
+import fly.assert
+import fly.data.*
+import fly.str
+
+// ─────────────────────────────────────────────────────────────────────────────
+// ExecConstraintsSuite — EXECUTED generic constraints (fly-lang/fly#382):
+// `T : Bound`, several joined with `&`, fly.data's Equatable, Comparable and
+// Hashable through the builtin types, enums and structs, a class implementing
+// them, a generic interface called through, a class constraint. The refused
+// instances are the sema probes compiler/probes/sema/reject/bound_*, the
+// library boundary the probe compiler/probes/lib/generic_iface.
+//
+// Assert codes: 1xx Comparable, 2xx Equatable and Hashable, 3xx classes and
+// generic interfaces, 4xx constrained generic classes.
+// ─────────────────────────────────────────────────────────────────────────────
+
+struct ConPoint {
+    int x
+    int y
+}
+
+struct ConNamed {
+    string name
+    double weight
+}
+
+struct ConTagged : ConPoint {
+    ConColor color
+}
+
+enum ConColor {
+    RED,
+    GREEN,
+    BLUE
+}
+
+class ConPerson : Comparable<ConPerson>, Equatable<ConPerson>, Hashable<ConPerson> {
+    public int age
+    public string name
+
+    public ConPerson(const int age, const string name) {
+        this.age = age
+        this.name = name
+    }
+
+    public int compare(const ConPerson o) {
+        return this.age - o.age
+    }
+
+    public bool equals(const ConPerson o) {
+        return this.age == o.age && str.equals(this.name, o.name)
+    }
+
+    public int hash() {
+        return this.age
+    }
+}
+
+// a generic interface of its own, implemented by a class and called through
+public interface ConShape<T> {
+    T scale(const int k)
+    int area()
+}
+
+class ConSquare : ConShape<ConSquare> {
+    public int side
+
+    public ConSquare(const int side) {
+        this.side = side
+    }
+
+    public ConSquare scale(const int k) {
+        return new ConSquare(this.side * k)
+    }
+
+    public int area() {
+        return this.side * this.side
+    }
+}
+
+class ConAnimal {
+    public ConAnimal() { }
+
+    public int legs() {
+        return 4
+    }
+}
+
+class ConBird : ConAnimal {
+    public ConBird() {
+        super()
+    }
+
+    public int legs() {
+        return 2
+    }
+}
+
+T conMax<T : Comparable<T>>(const T a, const T b) {
+    if a.compare(b) >= 0 {
+        return a
+    }
+    return b
+}
+
+bool conSame<T : Equatable<T> & Hashable<T>>(const T a, const T b) {
+    if a.equals(b) {
+        return a.hash() == b.hash()
+    }
+    return false
+}
+
+T conGrown<T : ConShape<T>>(const T s, const int k) {
+    T big = s.scale(k)
+    if big.area() < s.area() {
+        fail 1, "a shape grown smaller"
+    }
+    return big
+}
+
+int conLegs<T : ConAnimal>(const T a) {
+    return a.legs()
+}
+
+// a constrained generic class: its methods compare the T they hold
+class ConBest<T : Comparable<T>> {
+    T best
+    int seen
+
+    public ConBest(const T first) {
+        this.best = first
+        this.seen = 1
+    }
+
+    public void offer(const T v) {
+        if v.compare(this.best) > 0 {
+            this.best = v
+        }
+        this.seen = this.seen + 1
+    }
+
+    public T get() {
+        return this.best
+    }
+}
+
+string conBang(const string s) {
+    return str.concat(s, "!")
+}
+
+suite ExecConstraintsSuite {
+
+    void comparableTest() {
+        case "numbers in their natural order": {
+            assert.assertEqI(conMax(3, 7), 7, 101)
+            assert.assertEqI(conMax(-3, -7), -3, 102)
+            assert.assertEqL(conMax(4294967296, 2), 4294967296, 103)
+            uint big = 4000000000
+            uint small = 1
+            assert.assertTrue(conMax(big, small) == big, 104)
+            assert.assertApprox(conMax(2.5, -1.5), 2.5, 105)
+            assert.assertTrue(conMax(true, false), 106)
+        }
+        case "strings byte by byte, the shorter first": {
+            assert.assertStr(conMax("abc", "abd"), "abd", 111)
+            assert.assertStr(conMax("ab", "abc"), "abc", 112)
+            assert.assertStr(conMax(conBang("a"), "a"), "a!", 113)
+        }
+        case "enums by their value": {
+            assert.assertTrue(conMax(ConColor.BLUE, ConColor.GREEN) == ConColor.BLUE, 121)
+        }
+        case "structs member by member": {
+            ConPoint a = {x = 1, y = 9}
+            ConPoint b = {x = 2, y = 0}
+            ConPoint m = conMax(a, b)
+            assert.assertEqI(m.x, 2, 131)
+            ConPoint c = {x = 2, y = 5}
+            ConPoint m2 = conMax(b, c)
+            assert.assertEqI(m2.y, 5, 132)
+        }
+        case "compare on a value directly": {
+            int i = 3
+            assert.assertTrue(i.compare(4) < 0, 141)
+            assert.assertEqI(i.compare(3), 0, 142)
+            string s = "b"
+            assert.assertTrue(s.compare("a") > 0, 143)
+        }
+    }
+
+    void equatableTest() {
+        case "builtin values": {
+            assert.assertTrue(conSame(5, 5), 201)
+            assert.assertFalse(conSame(5, 6), 202)
+            assert.assertTrue(conSame(conBang("a"), conBang("a")), 203)
+            assert.assertFalse(conSame("a", conBang("a")), 204)
+            assert.assertTrue(conSame(0.0, -0.0), 205)
+            pointer p = 16
+            assert.assertTrue(conSame(p, p), 206)
+        }
+        case "structs, strings and inherited members included": {
+            ConNamed a = {name = "x", weight = 1.5}
+            ConNamed b = {name = "x", weight = 1.5}
+            ConNamed c = {name = "y", weight = 1.5}
+            assert.assertTrue(conSame(a, b), 211)
+            assert.assertFalse(conSame(a, c), 212)
+            ConTagged t1 = {x = 1, y = 2, color = ConColor.RED}
+            ConTagged t2 = {x = 1, y = 2, color = ConColor.RED}
+            ConTagged t3 = {x = 1, y = 3, color = ConColor.RED}
+            assert.assertTrue(conSame(t1, t2), 213)
+            assert.assertFalse(conSame(t1, t3), 214)
+        }
+        case "hash on a value directly": {
+            int h = 42
+            assert.assertEqI(h.hash(), h.hash(), 221)
+            string s1 = conBang("k")
+            assert.assertEqI(s1.hash(), conBang("k").hash(), 222)
+            assert.assertTrue(s1.equals("k!"), 223)
+        }
+    }
+
+    void classTest() {
+        case "a class implementing the three interfaces": {
+            ConPerson a = new ConPerson(30, "ann")
+            ConPerson b = new ConPerson(40, "bob")
+            ConPerson c = new ConPerson(30, "ann")
+            assert.assertTrue(conMax(a, b) == b, 301)
+            assert.assertTrue(conSame(a, c), 302)
+            assert.assertFalse(conSame(a, b), 303)
+            delete a
+            delete b
+            delete c
+        }
+        case "a generic interface implemented and called through": {
+            ConSquare s = new ConSquare(3)
+            ConSquare g = conGrown(s, 2)
+            assert.assertEqI(g.area(), 36, 311)
+            delete g
+            ConShape<ConSquare> sh = s
+            assert.assertEqI(sh.area(), 9, 312)
+            delete s
+        }
+        case "a class constraint takes the class and its subclasses": {
+            ConAnimal a = new ConAnimal()
+            ConBird b = new ConBird()
+            assert.assertEqI(conLegs(a), 4, 321)
+            assert.assertEqI(conLegs(b), 2, 322)
+            delete a
+            delete b
+        }
+    }
+
+    void genericClassTest() {
+        case "a constrained class instantiated with a number": {
+            ConBest<int> bi = new ConBest<int>(1)
+            bi.offer(9)
+            bi.offer(4)
+            assert.assertEqI(bi.get(), 9, 401)
+            delete bi
+        }
+        case "a constrained class instantiated with a string": {
+            ConBest<string> bs = new ConBest<string>("m")
+            bs.offer("z")
+            bs.offer("a")
+            assert.assertStr(bs.get(), "z", 411)
+            delete bs
+        }
+        case "a constrained class instantiated with a class": {
+            ConPerson a = new ConPerson(30, "ann")
+            ConPerson b = new ConPerson(40, "bob")
+            ConBest<ConPerson> bp = new ConBest<ConPerson>(a)
+            bp.offer(b)
+            assert.assertTrue(bp.get() == b, 421)
+            delete bp
+            delete a
+            delete b
+        }
+    }
+}

@@ -7,6 +7,7 @@ import fly.compiler.sema.SemaEnumType
 import fly.compiler.sema.SemaBuilder
 import fly.compiler.sema.semaIntRank
 import fly.compiler.sema.semaFloatRank
+import fly.data.List
 import fly.str as s   // aliased: this class defines a str() method
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -61,6 +62,10 @@ public class SemaType : SemaNode {
     // asClass — narrow to SemaClassType without a downcast (Fly has none): the base
     // returns null; SemaClassType overrides it to return `this`.
     public SemaClassType asClass() {
+        return null
+    }
+    // asTypeParam — narrow to SemaTypeParam: null here, `this` there.
+    public SemaTypeParam asTypeParam() {
         return null
     }
 
@@ -290,21 +295,31 @@ public class SemaArrayType : SemaType {
     }
 }
 
-// SemaTypeParam — a generic type variable (T, U) with an optional upper bound.
-// Substituted away during monomorphization; never reaches CodeGen.
+// SemaTypeParam — a generic type variable (T, U) and its constraints, each an
+// interface or a class (fly-lang/fly#382): in the template's body a method
+// called on a T is looked up in them. Substituted away during
+// monomorphization; never reaches CodeGen.
 public class SemaTypeParam : SemaType {
 
-    SemaType bound   // null = unconstrained
+    List<SemaType> bounds   // empty = unconstrained
 
     public SemaTypeParam(const string typeName) {
         super(SemaKind.TYPE_PARAM, typeName)
+        this.bounds = new List<SemaType>()
     }
 
-    public SemaType getBound() {
-        return this.bound
+    delete() {
+        delete this.bounds
     }
-    public void setBound(const SemaType bound) {
-        this.bound = bound
+
+    public List<SemaType> getBounds() {
+        return this.bounds
+    }
+    public SemaTypeParam asTypeParam() {
+        return this
+    }
+    public void addBound(const SemaType bound) {
+        this.bounds.add(bound)
     }
     public bool isClass() {
         return false

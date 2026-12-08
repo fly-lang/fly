@@ -13,6 +13,7 @@ import fly.compiler.codegen.CodeGenType
 import fly.compiler.codegen.CodeGenExprOps
 import fly.compiler.codegen.CodeGenStmt
 import fly.compiler.codegen.CodeGenCall
+import fly.compiler.codegen.CodeGenIntrinsics
 import fly.compiler.codegen.CodeGenClass
 import fly.compiler.codegen.CodeGenError
 import llvm.api.*
@@ -1090,6 +1091,45 @@ public class CodeGenExpr : SemaVisitor {
     }
     public void visit(const SemaMember node) {
         CodeGenClass.member(this, node)
+    }
+    // `x.equals(y)`, `x.compare(y)`, `x.hash()` on a value type (fly-lang/fly#382):
+    // the code of the slot intrinsics. compare is the natural order of valueCmp
+    // (a struct member by member), equals that order's 0, hash the seeded hash
+    // of hashValue. An owned string temporary is given back once read.
+    public void visit(const SemaValueOp node) {
+        SemaExpr re = node.getReceiver()
+        SemaType t = re.getType()
+        pointer rv = this.gen(re)
+        List<pointer> temps = new List<pointer>()
+        CodeGenExprOps.noteArgTemp(temps, re, rv)
+        pointer res = 0
+        if node.getOp() == 3 {
+            res = CodeGenIntrinsics.hashValue(this, rv, t)
+        } else {
+            SemaExpr ae = node.getArg()
+            pointer av = this.gen(ae)
+            CodeGenExprOps.noteArgTemp(temps, ae, av)
+            pointer cmp = 0
+            SemaClassType sc = CodeGenOwn.structOf(t)
+            if sc != null {
+                cmp = CodeGenIntrinsics.structCmp(this, sc, rv, av)
+            } else {
+                cmp = CodeGenIntrinsics.valueCmp(this, rv, av, t)
+            }
+            res = cmp
+            if node.getOp() == 1 {
+                pointer i32t
+                this.llvm.int32TypeInContext(this.cgm.getCtx(), i32t)
+                pointer zero
+                this.llvm.constInt(i32t, 0, false, zero)
+                pointer eq
+                this.llvm.buildICmp(this.builder, 32, cmp, zero, "veq", eq)       // EQ
+                res = eq
+            }
+        }
+        CodeGenExprOps.freeArgTemps(this, temps)
+        delete temps
+        node.setLlvmValue(res)
     }
 
     // ── enums (each entry is its integer index, lowered to i32) ───────────────

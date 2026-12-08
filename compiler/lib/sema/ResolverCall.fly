@@ -238,6 +238,23 @@ public class ResolverCall {
             i = i + 1
         }
 
+        // `x.equals(y)`, `x.compare(y)`, `x.hash()` on a number, bool,
+        // pointer, string, enum or struct: the methods of fly.data's Equatable,
+        // Comparable and Hashable these types have on their own
+        // (fly-lang/fly#382)
+        if parentType != null && ck != ASTCallKind.CALL_NEW && superRecv == false && staticCls == null &&
+                nsPath == null {
+            SemaExpr vop = ResolverBound.valueMethod(r, node, parentExpr, parentType, argExprs, argTypes)
+            if vop != null {
+                r.setCurrentScope(savedScope)
+                r.setCurrentExpr(vop)
+                delete argLits
+                delete argTypes
+                delete argExprs
+                return
+            }
+        }
+
         SemaCall sema = null
         if ck == ASTCallKind.CALL_NEW {
             sema = ResolverCall.resolveNew(r, node, savedScope, argTypes)
@@ -760,6 +777,19 @@ public class ResolverCall {
             pi = pi + 1
         }
 
+        // every inferred type satisfies the constraints of its parameter, or
+        // the call is refused here, at the line that makes the instance
+        // (fly-lang/fly#382)
+        ASTFunction cast = tpl.getAST()
+        if cast != null {
+            SymbolTable tplScope = tpl.getSymbols()
+            if ResolverBound.checkInstance(r, node.getLoc(), cast.getTypeParams(), inferred, tplScope.getParent(),
+                    tpl.getModule()) == false {
+                delete inferred
+                return null
+            }
+        }
+
         // Same rule as a generic class (ResolverType.instantiate): with no body to
         // re-walk, the specialization would be emitted as an empty weak definition.
         //
@@ -1128,6 +1158,13 @@ public class ResolverCall {
     // and then up the inheritance chain (so inherited methods resolve too).
     public static SemaCall resolveMethodCall(const Resolver r, const ASTCall node, const SemaType parentType,
             const List<SemaType> argTypes) {
+        // a T in the body of a generic function: what its constraints declare
+        // (fly-lang/fly#382)
+        SemaTypeParam ptp = parentType.asTypeParam()
+        if ptp != null {
+            Symbol bsym = ResolverBound.lookupInBounds(r.getReg(), ptp, node.getName(), argTypes)
+            return ResolverCall.makeCall(node, bsym)
+        }
         SemaClassType cls = parentType.asClass()
         if cls == null {
             return null

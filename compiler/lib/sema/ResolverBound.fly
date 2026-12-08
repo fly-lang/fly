@@ -1,0 +1,457 @@
+namespace fly.compiler.sema
+
+import fly.compiler.sema.*
+import fly.compiler.ast.*
+import fly.compiler.basic.*
+import fly.data.List
+import fly.str
+
+// ─────────────────────────────────────────────────────────────────────────────
+// ResolverBound — the constraints of generic type parameters
+// (fly-lang/fly#382): `T : Bound`, several joined with `&`, each an interface,
+// generic or not, or a class.
+//
+// - An instance checks that each type argument satisfies the constraints of
+//   its parameter, with the error at the line that names the instance. The
+//   constraint is resolved with T bound to the argument (`Comparable<T>` with
+//   T = Person is `Comparable<Person>`), in the file of the template.
+// - A class satisfies an interface by implementing it, a class constraint by
+//   being that class or a subclass.
+// - fly.data's Equatable, Comparable and Hashable are known to the compiler:
+//   numbers, bool, pointer, string and enums satisfy them on their own, a
+//   struct when every member does. Their methods on such a value are a
+//   SemaValueOp (valueMethod).
+// - In the body of a generic function a method called on a T is looked up in
+//   its constraints (lookupInBounds).
+// ─────────────────────────────────────────────────────────────────────────────
+
+// BoundCheck — an instance named before the bodies are resolved (a field, a
+// signature, a base): its check waits until every class has its members.
+public class BoundCheck {
+
+    public SourceLocation loc
+    public List<ASTType> params
+    public List<SemaType> args
+    public SymbolTable parent
+    public SemaModule module
+
+    public BoundCheck(const SourceLocation loc, const List<ASTType> params, const List<SemaType> args,
+            const SymbolTable parent, const SemaModule module) {
+        this.loc = loc
+        this.params = params
+        this.args = args
+        this.parent = parent
+        this.module = module
+    }
+
+    delete() {
+        delete this.args
+    }
+}
+
+public class ResolverBound {
+
+    public ResolverBound() { }
+
+    // hasBounds — does any of the type parameters declare a constraint?
+    public static bool hasBounds(const List<ASTType> params) {
+        int i = 0
+        while i < params.size() {
+            ASTType t = params.get(i)
+            ASTTypeParam tp = t.asTypeParam()
+            if tp != null {
+                List<ASTType> bs = tp.getBounds()
+                if bs.size() > 0 {
+                    return true
+                }
+            }
+            i = i + 1
+        }
+        return false
+    }
+
+    // boundClass — the interface or class a constraint names, null for any
+    // other type (a struct, a number, …).
+    public static SemaClassType boundClass(const SemaType t) {
+        if t == null {
+            return null
+        }
+        SemaClassType c = t.asClass()
+        if c == null {
+            return null
+        }
+        SemaClassKind k = c.getClassKind()
+        if k == SemaClassKind.CLASS || k == SemaClassKind.INTERFACE {
+            return c
+        }
+        return null
+    }
+
+    // resolveBounds — the constraints of a template's type parameters, resolved
+    // in the current scope (the template's, where every T is a SemaTypeParam),
+    // once per template.
+    public static void resolveBounds(const Resolver r, const List<ASTType> astParams,
+            const List<SemaTypeParam> params) {
+        int i = 0
+        while i < astParams.size() && i < params.size() {
+            ASTType at = astParams.get(i)
+            ASTTypeParam ap = at.asTypeParam()
+            SemaTypeParam sp = params.get(i)
+            List<SemaType> have = sp.getBounds()
+            if ap != null && have.size() == 0 {
+                List<ASTType> bs = ap.getBounds()
+                int j = 0
+                while j < bs.size() {
+                    ASTType bt = bs.get(j)
+                    r.setCurrentType(null)
+                    bt.accept(r)
+                    SemaType st = r.getCurrentType()
+                    if st != null {
+                        if ResolverBound.boundClass(st) == null {
+                            r.diagStr(bt.getLoc(), DiagID.err_sema_bound_not_type, ResolverBound.display(st))
+                        } else {
+                            sp.addBound(st)
+                        }
+                    }
+                    j = j + 1
+                }
+            }
+            i = i + 1
+        }
+    }
+
+    // checkInstance — the type arguments `args` of an instance of the template
+    // whose parameters are `params`, named at `loc`. `parent` is the scope the
+    // template's own scope hangs from and `module` its file: a constraint is
+    // resolved there with each T bound to its argument. Before the bodies the
+    // check waits (BoundCheck, `args` copied). False when an argument fails.
+    public static bool checkInstance(const Resolver r, const SourceLocation loc, const List<ASTType> params,
+            const List<SemaType> args, const SymbolTable parent, const SemaModule module) {
+        if ResolverBound.hasBounds(params) == false {
+            return true
+        }
+        List<SemaType> own = new List<SemaType>()
+        int i = 0
+        while i < args.size() {
+            own.add(args.get(i))
+            i = i + 1
+        }
+        BoundCheck bc = new BoundCheck(loc, params, own, parent, module)
+        if r.isInBodies() {
+            bool ok = ResolverBound.check(r, bc)
+            delete bc
+            return ok
+        }
+        r.deferBoundCheck(bc)
+        return true
+    }
+
+    // check — one instance: every argument against every constraint of its
+    // parameter. An argument that is, or holds, a type parameter (an instance
+    // named inside a template) is checked when the template is instantiated.
+    public static bool check(const Resolver r, const BoundCheck bc) {
+        bool ok = true
+        SymbolTable tmp = new SymbolTable(bc.parent)
+        List<ASTType> params = bc.params
+        List<SemaType> args = bc.args
+        int i = 0
+        while i < params.size() && i < args.size() {
+            ASTType pt = params.get(i)
+            ASTTypeParam tp = pt.asTypeParam()
+            SemaType a = args.get(i)
+            if tp != null && a != null {
+                Symbol psym = new Symbol(tp.getName(), SymbolKind.CLASS, a)
+                psym.setTypeRef(a)
+                bool _ok = tmp.insert(psym)
+            }
+            i = i + 1
+        }
+
+        SymbolTable savedScope = r.getCurrentScope()
+        SemaModule savedMod = r.getCurrentModule()
+        SemaType savedType = r.getCurrentType()
+        i = 0
+        while i < params.size() && i < args.size() {
+            ASTType pt2 = params.get(i)
+            ASTTypeParam tp2 = pt2.asTypeParam()
+            SemaType arg = args.get(i)
+            if tp2 != null && arg != null && ResolverBound.mentionsTypeParam(arg) == false {
+                List<ASTType> bs = tp2.getBounds()
+                int j = 0
+                while j < bs.size() {
+                    ASTType bt = bs.get(j)
+                    r.setCurrentScope(tmp)
+                    if bc.module != null {
+                        r.setCurrentModule(bc.module)
+                    }
+                    r.setCurrentType(null)
+                    bt.accept(r)
+                    SemaClassType bcls = ResolverBound.boundClass(r.getCurrentType())
+                    if bcls != null && ResolverBound.satisfies(arg, bcls) == false {
+                        ok = false
+                        string an = ResolverBound.display(arg)
+                        string bn = ResolverBound.display(bcls)
+                        // a signature resolved twice names its instance twice: one error
+                        string key = str.concat(str.concat(str.concat(str.convert(bc.loc.getRawEncoding()), ":"),
+                            an), bn)
+                        if r.firstBoundReport(key) {
+                            if bcls.getClassKind() == SemaClassKind.INTERFACE {
+                                r.diagStr2(bc.loc, DiagID.err_sema_bound_unsatisfied, an, bn)
+                            } else {
+                                r.diagStr2(bc.loc, DiagID.err_sema_bound_not_subclass, an, bn)
+                            }
+                        }
+                    }
+                    j = j + 1
+                }
+            }
+            i = i + 1
+        }
+        r.setCurrentScope(savedScope)
+        r.setCurrentModule(savedMod)
+        r.setCurrentType(savedType)
+        // tmp is pooled: the pool deletes it with the compilation
+        return ok
+    }
+
+    // runPending — the checks that waited for the bodies.
+    public static void runPending(const Resolver r, const List<BoundCheck> pending) {
+        int i = 0
+        while i < pending.size() {
+            BoundCheck bc = pending.get(i)
+            bool _ok = ResolverBound.check(r, bc)
+            delete bc
+            i = i + 1
+        }
+        pending.clear()
+    }
+
+    // mentionsTypeParam — is `t` a type parameter, or an instance or array
+    // built on one?
+    public static bool mentionsTypeParam(const SemaType t) {
+        if t == null {
+            return false
+        }
+        if t.getKind() == SemaKind.TYPE_PARAM {
+            return true
+        }
+        SemaArrayType at = t.asArray()
+        if at != null {
+            return ResolverBound.mentionsTypeParam(at.getElementType())
+        }
+        SemaClassType c = t.asClass()
+        if c != null {
+            List<SemaType> targs = c.getTypeArgs()
+            if targs != null {
+                int i = 0
+                while i < targs.size() {
+                    if ResolverBound.mentionsTypeParam(targs.get(i)) {
+                        return true
+                    }
+                    i = i + 1
+                }
+            }
+        }
+        return false
+    }
+
+    // knownKind — 1 Equatable, 2 Comparable, 3 Hashable when `b` is an instance
+    // of one of the three interfaces of fly.data; 0 otherwise.
+    public static int knownKind(const SemaClassType b) {
+        if b == null {
+            return 0
+        }
+        SemaClassType tpl = b.getGenericTemplate()
+        if tpl == null {
+            return 0
+        }
+        if str.equals(SemaBuilder.classNsFlat(tpl), "fly.data") == false {
+            return 0
+        }
+        string n = tpl.getName()
+        if str.equals(n, "Equatable") {
+            return 1
+        }
+        if str.equals(n, "Comparable") {
+            return 2
+        }
+        if str.equals(n, "Hashable") {
+            return 3
+        }
+        return 0
+    }
+
+    // satisfies — does `t` satisfy the constraint `b`?
+    public static bool satisfies(const SemaType t, const SemaClassType b) {
+        SemaClassType c = t.asClass()
+        bool isStruct = c != null && c.getClassKind() == SemaClassKind.STRUCT
+        if c != null && isStruct == false {
+            return c.isDerivedOrEquals(b)
+        }
+        int k = ResolverBound.knownKind(b)
+        if k == 0 {
+            return false
+        }
+        // a value type satisfies Comparable<X> for X = itself only
+        List<SemaType> targs = b.getTypeArgs()
+        if targs == null {
+            return false
+        }
+        if targs.size() != 1 {
+            return false
+        }
+        SemaType x = targs.get(0)
+        if x == null {
+            return false
+        }
+        if x.isEquals(t) == false {
+            return false
+        }
+        return ResolverBound.valueSatisfies(t)
+    }
+
+    // valueSatisfies — does the value type `t` have equals, compare and hash of
+    // its own: a number, bool, pointer, string or enum, or a struct whose every
+    // member (its bases' included) does. A member that is an object, an array or
+    // an interface leaves the struct out: the code the intrinsics emit would
+    // compare and hash its reference.
+    public static bool valueSatisfies(const SemaType t) {
+        if t == null {
+            return false
+        }
+        if t.isNumber() || t.isBool() || t.isString() || t.isEnum() {
+            return true
+        }
+        SemaClassType c = t.asClass()
+        if c == null {
+            return false
+        }
+        if c.getClassKind() != SemaClassKind.STRUCT {
+            return false
+        }
+        List<SemaClassAttribute> attrs = c.getAttributeList()
+        int i = 0
+        while i < attrs.size() {
+            SemaClassAttribute a = attrs.get(i)
+            if a.isStatic() == false {
+                if ResolverBound.valueSatisfies(a.getType()) == false {
+                    return false
+                }
+            }
+            i = i + 1
+        }
+        List<SemaClassType> bases = c.getBaseClasses()
+        int bi = 0
+        while bi < bases.size() {
+            if ResolverBound.valueSatisfies(bases.get(bi)) == false {
+                return false
+            }
+            bi = bi + 1
+        }
+        return true
+    }
+
+    // display — a type as a diagnostic names it: an instance with its
+    // arguments (`Comparable<Person>`), an array with its element (`int[]`).
+    public static string display(const SemaType t) {
+        if t == null {
+            return "?"
+        }
+        SemaArrayType at = t.asArray()
+        if at != null {
+            return str.concat(ResolverBound.display(at.getElementType()), "[]")
+        }
+        SemaClassType c = t.asClass()
+        if c != null {
+            List<SemaType> targs = c.getTypeArgs()
+            if targs != null && targs.size() > 0 {
+                string d = str.concat(c.getName(), "<")
+                int i = 0
+                while i < targs.size() {
+                    if i > 0 {
+                        d = str.concat(d, ", ")
+                    }
+                    d = str.concat(d, ResolverBound.display(targs.get(i)))
+                    i = i + 1
+                }
+                return str.concat(d, ">")
+            }
+        }
+        return t.getName()
+    }
+
+    // lookupInBounds — the method `name` called on a value of the type
+    // parameter `tp`, looked up in its constraints in declaration order.
+    public static Symbol lookupInBounds(const Registry reg, const SemaTypeParam tp, const string name,
+            const List<SemaType> argTypes) {
+        List<SemaType> bs = tp.getBounds()
+        int i = 0
+        while i < bs.size() {
+            SemaClassType bc = ResolverBound.boundClass(bs.get(i))
+            if bc != null {
+                Symbol s = ResolverCall.lookupMethodInHierarchy(reg, bc, name, argTypes)
+                if s != null {
+                    return s
+                }
+            }
+            i = i + 1
+        }
+        return null
+    }
+
+    // valueMethod — `x.equals(y)`, `x.compare(y)` or `x.hash()` on a value type
+    // that has them on its own (valueSatisfies), y of the type of x: a
+    // SemaValueOp. Null for anything else, and for a struct that declares the
+    // method itself.
+    public static SemaExpr valueMethod(const Resolver r, const ASTCall node, const SemaExpr recv,
+            const SemaType recvType, const List<SemaExpr> args, const List<SemaType> argTypes) {
+        if recv == null || recvType == null {
+            return null
+        }
+        if node.getMultiRecvCount() > 0 {
+            return null
+        }
+        string n = node.getName()
+        int op = 0
+        int want = 1
+        if str.equals(n, "equals") {
+            op = 1
+        } elsif str.equals(n, "compare") {
+            op = 2
+        } elsif str.equals(n, "hash") {
+            op = 3
+            want = 0
+        }
+        if op == 0 || args.size() != want {
+            return null
+        }
+        if ResolverBound.valueSatisfies(recvType) == false {
+            return null
+        }
+        SemaClassType sc = recvType.asClass()
+        if sc != null {
+            Symbol own = ResolverCall.lookupMethodInHierarchy(r.getReg(), sc, n, argTypes)
+            if own != null {
+                return null
+            }
+        }
+        SemaExpr arg = null
+        if want == 1 {
+            SemaType at = argTypes.get(0)
+            if at == null {
+                return null
+            }
+            if at.isEquals(recvType) == false {
+                return null
+            }
+            arg = args.get(0)
+        }
+        SemaType rt = null
+        if op == 1 {
+            rt = SemaBuiltin.getBoolType()
+        } else {
+            rt = SemaBuiltin.getIntType()
+        }
+        return new SemaValueOp(op, recv, arg, rt)
+    }
+}

@@ -100,6 +100,12 @@ public class ResolverDecl {
         // "unknown type 'T'" (audit V4 fase 2). Call-site monomorphization is a
         // separate step.
         List<ASTType> ftps = node.getTypeParams()
+        SemaFunction ffn = fb.asFunction()
+        List<SemaTypeParam> ownTps = null
+        if ffn != null {
+            ownTps = ffn.getTypeParams()
+        }
+        bool isTemplate = false
         int fti = 0
         while fti < ftps.size() {
             ASTType ftt = ftps.get(fti)
@@ -117,13 +123,27 @@ public class ResolverDecl {
                     }
                 }
                 if have == false {
-                    SemaTypeParam fsp = new SemaTypeParam(ftp.getName())
+                    // the template's own type parameter (ResolverDecl.function),
+                    // which carries the constraints a call checks
+                    SemaTypeParam fsp = null
+                    if ownTps != null && fti < ownTps.size() {
+                        fsp = ownTps.get(fti)
+                    }
+                    if fsp == null {
+                        fsp = new SemaTypeParam(ftp.getName())
+                    }
+                    isTemplate = true
                     Symbol fpsym = new Symbol(ftp.getName(), SymbolKind.CLASS, fsp)
                     fpsym.setTypeRef(fsp)
                     bool _fok = fscope.insert(fpsym)
                 }
             }
             fti = fti + 1
+        }
+        // their constraints, now that every T of the template is in scope
+        // (`T : Comparable<T>`, fly-lang/fly#382)
+        if isTemplate && ownTps != null {
+            ResolverBound.resolveBounds(r, ftps, ownTps)
         }
 
         // explicit params

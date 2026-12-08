@@ -1,0 +1,75 @@
+namespace probe.rankprog
+
+// The program side: the library's generic interface implemented by a class of
+// the library and by one of the program, called through on both sides, and
+// the library's constrained generics instantiated with the program's types.
+import fly.str
+import probe.ranked
+
+class Team : ranked.Ranked<Team> {
+    public int wins
+
+    public Team(const int wins) {
+        this.wins = wins
+    }
+
+    public int rank() {
+        return this.wins
+    }
+
+    public Team better(const Team o) {
+        if o.wins > this.wins {
+            return o
+        }
+        return this
+    }
+}
+
+class Squad : ranked.Unit {
+    public Squad() {
+        super()
+    }
+
+    public int size() {
+        return 11
+    }
+}
+
+void main() {
+    ranked.Player a = new ranked.Player(3)
+    ranked.Player b = new ranked.Player(8)
+    if ranked.best(a, b) != b {
+        fail 1, "best through the library's interface, a class of the library"
+    }
+    ranked.Ranked<ranked.Player> r = a
+    if r.rank() != 3 || ranked.rankOf(b) != 8 {
+        fail 2, "a call through the generic interface on both sides"
+    }
+    if ranked.top(a, b) != b || ranked.top(4, 9) != 9 || str.equals(ranked.top("x", "y"), "y") == false {
+        fail 3, "top through Comparable: a class, an int, a string"
+    }
+    Team t1 = new Team(2)
+    Team t2 = new Team(1)
+    if ranked.best(t1, t2) != t1 {
+        fail 4, "best through the library's interface, a class of the program"
+    }
+    Squad s = new Squad()
+    if ranked.sizeOf(s) != 11 {
+        fail 5, "a class constraint, a subclass of the program"
+    }
+    ranked.Board<int> bi = new ranked.Board<int>(5)
+    bi.offer(2)
+    bi.offer(7)
+    ranked.Board<ranked.Player> bp = new ranked.Board<ranked.Player>(a)
+    bp.offer(b)
+    if bi.lead() != 7 || bp.lead() != b {
+        fail 6, "the library's constrained class instantiated by the program"
+    }
+    delete bi
+    delete bp
+    delete s
+    delete t1
+    delete t2
+    delete a
+    delete b
+}

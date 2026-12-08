@@ -1,0 +1,7 @@
+// fly-lang/fly#382: a constraint names an interface or a class.
+T same<T : int>(const T a) {
+    return a
+}
+
+void main() {
+}

@@ -1,0 +1,39 @@
+namespace fly.compiler.sema
+
+import fly.compiler.sema.SemaVisitor
+import fly.compiler.sema.SemaKind
+import fly.compiler.sema.SemaExpr
+import fly.compiler.sema.SemaType
+
+// SemaValueOp — `x.equals(y)`, `x.compare(y)` or `x.hash()` on a number, bool,
+// pointer, string, enum or struct: the methods of fly.data's Equatable,
+// Comparable and Hashable that these types have on their own
+// (fly-lang/fly#382). Codegen emits the code of the fly.llvm slot intrinsics:
+// the natural order of valueCmp, member by member for a struct, and the
+// seeded hash. `arg` is null for hash.
+public class SemaValueOp : SemaExpr {
+
+    int op          // 1 equals, 2 compare, 3 hash
+    SemaExpr recv
+    SemaExpr arg
+
+    public SemaValueOp(const int op, const SemaExpr recv, const SemaExpr arg, const SemaType type) {
+        super(SemaKind.VALUE_OP, type)
+        this.op = op
+        this.recv = recv
+        this.arg = arg
+    }
+
+    public int getOp() {
+        return this.op
+    }
+    public SemaExpr getReceiver() {
+        return this.recv
+    }
+    public SemaExpr getArg() {
+        return this.arg
+    }
+    public void accept(const SemaVisitor v) {
+        v.visit(this)
+    }
+}

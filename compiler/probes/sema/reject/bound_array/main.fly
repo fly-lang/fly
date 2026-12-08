@@ -1,0 +1,11 @@
+// fly-lang/fly#382: an array has no order of its own.
+import fly.data.*
+
+T maxOf<T : Comparable<T>>(const T a, const T b) {
+    return a
+}
+
+void main() {
+    int[] xs = {1}
+    int[] m = maxOf(xs, xs)
+}

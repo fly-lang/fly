@@ -1,0 +1,13 @@
+// fly-lang/fly#382: a constraint is kept and checked at the instance; an int
+// does not implement an interface.
+interface Cmp {
+    int compare(const int o)
+}
+
+T maxOf<T : Cmp>(const T a, const T b) {
+    return a
+}
+
+void main() {
+    int m = maxOf(1, 2)
+}

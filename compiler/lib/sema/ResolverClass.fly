@@ -92,6 +92,11 @@ public class ResolverClass {
         if ownMod != null {
             r.setCurrentModule(ownMod)
         }
+        // the constraints of a template's type parameters (fly-lang/fly#382)
+        if ResolverClass.isTemplateClass(cls) {
+            ASTClass tac = cls.getAST()
+            ResolverBound.resolveBounds(r, tac.getTypeParams(), cls.getTypeParams())
+        }
 
         ASTClass ac = cls.getAST()
         List<ASTNode> nodes = ac.getNodes()

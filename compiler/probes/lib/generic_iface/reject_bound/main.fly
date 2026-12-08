@@ -1,0 +1,13 @@
+namespace probe.rankreject
+
+// A class of the program that does not implement fly.data's Comparable, given
+// to the library's constrained generic class: refused where it is named.
+import probe.ranked
+
+class Rock {
+    public Rock() { }
+}
+
+void main() {
+    ranked.Board<Rock> b = null
+}

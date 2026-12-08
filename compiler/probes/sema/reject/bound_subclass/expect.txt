@@ -1,0 +1,1 @@
+'Sock' is not 'Animal' or a subclass of it

@@ -1,0 +1,3 @@
+public T best<T : Ranked<T>>(const T a, const T b)
+public T top<T : Comparable<T>>(const T a, const T b)
+public class Board<T : Comparable<T>>

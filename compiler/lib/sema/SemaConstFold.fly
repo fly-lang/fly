@@ -469,6 +469,9 @@ public class SemaConstFold : SemaVisitor {
     public void visit(const SemaEnumAccessor node) {
         this.result = null
     }
+    public void visit(const SemaValueOp node) {
+        this.result = null
+    }
     public void visit(const SemaComplexValue node) {
         this.result = null
     }

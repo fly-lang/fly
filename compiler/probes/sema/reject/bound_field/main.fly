@@ -1,0 +1,17 @@
+// fly-lang/fly#382: an instance named in a field is checked too.
+import fly.data.*
+
+class Sock {
+    public Sock() { }
+}
+
+class Box<T : Comparable<T>> {
+    T v
+}
+
+class Shelf {
+    Box<Sock> box
+}
+
+void main() {
+}

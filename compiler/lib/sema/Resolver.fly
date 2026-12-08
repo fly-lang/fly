@@ -123,6 +123,12 @@ public class Resolver : ASTVisitor {
     bool deferInits
     List<SemaClassAttribute> pendingInits
 
+    // The constraints of an instance named before the bodies (a field, a
+    // signature, a base) are checked once every class has its members
+    // (fly-lang/fly#382, ResolverBound).
+    List<BoundCheck> pendingBounds
+    List<string> boundReports
+
     // the name paths built while resolving calls (flattenNsPath, expandNsPath),
     // read only during the resolution: deleted with the resolver (fly-lang/fly#238)
     List<List<string> > scratch
@@ -136,6 +142,8 @@ public class Resolver : ASTVisitor {
         this.inBodies = false
         this.deferInits = false
         this.pendingInits = new List<SemaClassAttribute>()
+        this.pendingBounds = new List<BoundCheck>()
+        this.boundReports = new List<string>()
         ResolverRun.last = ResolverRun.last + 1
         this.run = ResolverRun.last
         this.currentModuleIsHeader = false
@@ -183,6 +191,14 @@ public class Resolver : ASTVisitor {
         delete this.seenSigs
         delete this.thisValues
         delete this.pendingInits
+        int bi = (int)this.pendingBounds.size() - 1
+        while bi >= 0 {
+            BoundCheck bc = this.pendingBounds.get(bi)
+            delete bc
+            bi = bi - 1
+        }
+        delete this.pendingBounds
+        delete this.boundReports
         delete this.scratch
         delete this.sigLists
     }
@@ -290,6 +306,22 @@ public class Resolver : ASTVisitor {
     // ── accessors for companions ────────────────────────────────────────────
     public bool isInBodies() {
         return this.inBodies
+    }
+    public void deferBoundCheck(const BoundCheck bc) {
+        this.pendingBounds.add(bc)
+    }
+    // firstBoundReport — true the first time `key` (a refused constraint at
+    // one place) is seen.
+    public bool firstBoundReport(const string key) {
+        int i = 0
+        while i < this.boundReports.size() {
+            if str.equals(this.boundReports.get(i), key) {
+                return false
+            }
+            i = i + 1
+        }
+        this.boundReports.add(key)
+        return true
     }
     public Registry getReg() {
         return this.reg
@@ -1072,6 +1104,7 @@ public class Resolver : ASTVisitor {
         // A specialization first used in a body queues ITS bodies onto this same
         // list (SemaClassType.markUsed), so the loop reaches them too.
         this.inBodies = true
+        ResolverBound.runPending(this, this.pendingBounds)
         List<SemaFunctionBase> bodies = this.reg.getBodies()
         int bi = 0
         while bi < bodies.size() {
