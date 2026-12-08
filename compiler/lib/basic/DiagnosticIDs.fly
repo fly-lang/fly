@@ -515,7 +515,7 @@ public string getDescription(const DiagID id) {
         return "class '%0' extends multiple classes; only one base class (plus interfaces) is allowed"
     }
     if id == DiagID.err_sema_forin_not_iterable {
-        return "for-in requires a collection with 'size()' and 'get(index)' methods; type '%0' does not provide them"
+        return "for-in requires an array or a class that implements 'Iterable<T>' (fly.data); type '%0' does not"
     }
     if id == DiagID.err_sema_array_element_mismatch {
         return "array element of type '%0' does not match the array's element type"

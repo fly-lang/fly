@@ -1,0 +1,11 @@
+class Box {
+    int v
+}
+
+void main() {
+    Box b = new Box()
+    for x in b {
+        b.v = 1
+    }
+    delete b
+}

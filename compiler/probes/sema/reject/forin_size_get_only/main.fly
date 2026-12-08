@@ -1,0 +1,18 @@
+class Row {
+    public pointer size() {
+        return 2
+    }
+
+    public int get(const pointer i) {
+        return (int)i
+    }
+}
+
+void main() {
+    Row r = new Row()
+    int s = 0
+    for x in r {
+        s = s + x
+    }
+    delete r
+}

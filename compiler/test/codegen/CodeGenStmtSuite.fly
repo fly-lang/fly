@@ -92,12 +92,22 @@ suite CodeGenStmtSuite {
     }
 
     void forInTest() {
-        case "for-in desugars to an indexed loop over size()/get(pointer)": {
+        case "for-in over an Iterable calls iterator/hasNext/next and deletes the iterator": {
             string ir = cgIR("
-                class Seq { public int a
-                    public Seq() { this.a = 5 }
-                    public pointer size() { return 2 }
-                    public int get(const pointer i) { return this.a }
+                namespace fly.data
+                public interface Iterator<T> { bool hasNext()
+                    T next()
+                }
+                public interface Iterable<T> { Iterator<T> iterator() }
+                class SeqIt : Iterator<int> { int left
+                    public SeqIt() { this.left = 2 }
+                    public bool hasNext() { return this.left > 0 }
+                    public int next() { this.left = this.left - 1
+                        return this.left
+                    }
+                }
+                class Seq : Iterable<int> {
+                    public Iterator<int> iterator() { return new SeqIt() }
                 }
                 int total() { Seq q = new Seq()
                     int acc = 0
@@ -106,9 +116,9 @@ suite CodeGenStmtSuite {
                 }
             ")
             assert.assertTrue(str.contains(ir, "loopcond"), 61)
-            assert.assertTrue(str.contains(ir, "looppost"), 62)         // increment in POST (continue-safe)
-            assert.assertTrue(str.contains(ir, "icmp ult i64"), 63)     // pointer index vs size()
-            assert.assertTrue(str.contains(ir, "3get"), 64)             // call to the duck-typed get
+            assert.assertTrue(str.contains(ir, "iterator"), 62)
+            assert.assertTrue(str.contains(ir, "hasNext"), 63)
+            assert.assertTrue(str.contains(ir, "__fly_drop."), 64)        // the iterator's delete
         }
     }
 

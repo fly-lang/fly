@@ -9,7 +9,7 @@ namespace fly.data
 // Sizes and indices are `pointer` (the Fly usize: pointer-width unsigned, i64 on
 // x86-64) so a container can address every representable element. Negative
 // indices cannot exist; out-of-range is the single unsigned `idx < len` check.
-public class List<T> {
+public class List<T> : Iterable<T> {
     pointer items
     pointer len
     pointer cap
@@ -64,6 +64,12 @@ public class List<T> {
         T probe
         fly.llvm.slotFreeT(this.items, idx * this.stride, probe)
         fly.llvm.slotPokeT(this.items, idx * this.stride, val)
+    }
+
+    // iterator — a new iterator over the elements, from index 0 (fly-lang/fly#394):
+    // what `for x in list` walks.
+    public Iterator<T> iterator() {
+        return new ListIterator<T>(this)
     }
 
     public pointer size() {
@@ -361,5 +367,26 @@ public class List<T> {
         fly.llvm.memcpy(tmp, pa, nb)
         fly.llvm.memcpy(pa, pb, nb)
         fly.llvm.memcpy(pb, tmp, nb)
+    }
+}
+
+// ListIterator — the iterator of a List: walks it by index, from 0.
+public class ListIterator<T> : Iterator<T> {
+    List<T> list
+    pointer at
+
+    public ListIterator(const List<T> list) {
+        this.list = list
+        this.at = 0
+    }
+
+    public bool hasNext() {
+        return this.at < this.list.size()
+    }
+
+    public T next() {
+        T x = this.list.get(this.at)
+        this.at = this.at + 1
+        return x
     }
 }
