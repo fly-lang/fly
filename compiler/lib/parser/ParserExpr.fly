@@ -237,13 +237,17 @@ public class ParserExpr {
                     p.reportErr(DiagID.err_parser_identifier_expected)
                     go = false
                 }
+                List<ASTType> mtargs = ParserExpr.parseTypeArgsAfterName(p)
                 if ParserExpr.callOpens(p) {
                     ASTCall call = ParserExpr.parseCallTail(p, loc, nm, ASTCallKind.CALL_DIRECT, e)
+                    ParserExpr.moveTypeArgs(mtargs, call.getTypeArgs())
                     e = call
                 } else {
                     ASTMember mem = ASTBuilder.CreateMember(loc, nm, e)
+                    ParserExpr.moveTypeArgs(mtargs, mem.getTypeArgs())
                     e = mem
                 }
+                delete mtargs
             } elsif p.curIsPunct("[") {
                 // Array subscript `base[index]`. It belongs INSIDE the suffix loop,
                 // not after it, so it chains in both directions: `m[i][j]` reads a
@@ -278,6 +282,40 @@ public class ParserExpr {
             }
         }
         return e
+    }
+
+    // parseTypeArgsAfterName — the type arguments written after a function's
+    // name in an expression, `pick<int>(3)` or `pick<int>` (fly-lang/fly#384):
+    // empty when the `<` that follows is a comparison (Parser.typeArgsAhead).
+    public static List<ASTType> parseTypeArgsAfterName(const Parser p) {
+        List<ASTType> targs = new List<ASTType>()
+        if p.curIsPunct("<") == false {
+            return targs
+        }
+        if p.typeArgsAhead() == false {
+            return targs
+        }
+        p.bump()
+        bool go = true
+        while go {
+            targs.add(p.parseType())
+            if p.curIsPunct(",") {
+                p.bump()
+            } else {
+                go = false
+            }
+        }
+        p.closeTypeArgs()
+        return targs
+    }
+
+    // moveTypeArgs — the parsed type arguments, handed to the node that keeps them.
+    public static void moveTypeArgs(const List<ASTType> from, const List<ASTType> to) {
+        int i = 0
+        while i < from.size() {
+            to.add(from.get(i))
+            i = i + 1
+        }
     }
 
     // parseCallTail — parse '(' args ')' for a call named `nm` with parent `parent`.
@@ -457,10 +495,17 @@ public class ParserExpr {
         if p.curIsNamePart() {
             string nm = p.curText()
             p.bump()
+            List<ASTType> targs = ParserExpr.parseTypeArgsAfterName(p)
             if ParserExpr.callOpens(p) {
-                return ParserExpr.parseCallTail(p, loc, nm, ASTCallKind.CALL_DIRECT, null)
+                ASTCall call = ParserExpr.parseCallTail(p, loc, nm, ASTCallKind.CALL_DIRECT, null)
+                ParserExpr.moveTypeArgs(targs, call.getTypeArgs())
+                delete targs
+                return call
             }
-            return ASTBuilder.CreateIdentifier(loc, nm, null)
+            ASTIdentifier id = ASTBuilder.CreateIdentifier(loc, nm, null)
+            ParserExpr.moveTypeArgs(targs, id.getTypeArgs())
+            delete targs
+            return id
         }
         p.reportErr(DiagID.err_parser_expr_expected_primary)
         return ASTBuilder.CreateNullValue(loc)

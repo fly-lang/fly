@@ -34,6 +34,12 @@ public class ResolverFunctionValue {
             r.setCurrentExpr(null)
             return
         }
+        if node.getTypeArgs().size() > 0 {
+            if ResolverFunctionValue.referExplicit(r, node, node.getName(), cands, node.getTypeArgs()) == false {
+                delete cands
+            }
+            return
+        }
         ResolverFunctionValue.refer(r, node, node.getName(), cands)
     }
 
@@ -84,7 +90,48 @@ public class ResolverFunctionValue {
             delete cands
             return false
         }
+        if node.getTypeArgs().size() > 0 {
+            if ResolverFunctionValue.referExplicit(r, node, node.getName(), cands, node.getTypeArgs()) == false {
+                delete cands
+            }
+            return true
+        }
         ResolverFunctionValue.refer(r, node, node.getName(), cands)
+        return true
+    }
+
+    // referExplicit — `pick<int>`: the instance of the generic `name` for the
+    // type arguments written (fly-lang/fly#384), a value of one function. False
+    // when refused (reported): the value keeps `cands` only when it is made.
+    public static bool referExplicit(const Resolver r, const ASTExpr self, const string name,
+            const List<SemaFunction> cands, const List<ASTType> targs) {
+        SemaFunction tpl = null
+        int i = 0
+        while i < cands.size() && tpl == null {
+            SemaFunction c = cands.get(i)
+            if c.isGeneric() {
+                tpl = c
+            }
+            i = i + 1
+        }
+        if tpl == null {
+            r.diagStr(self.getLoc(), DiagID.err_sema_not_generic, name)
+            r.setCurrentExpr(null)
+            return false
+        }
+        List<SemaType> types = new List<SemaType>()
+        SemaFunction spec = null
+        if ResolverCall.explicitTypeArgs(r, self.getLoc(), tpl, targs, types) {
+            spec = ResolverFunctionValue.instantiate(r, tpl, types, self.getLoc())
+        }
+        delete types
+        if spec == null {
+            r.setCurrentExpr(null)
+            return false
+        }
+        SemaFuncRef fr = new SemaFuncRef(self, name, cands)
+        ResolverFunctionValue.bindRef(r, fr, spec, self.getLoc())
+        r.setCurrentExpr(fr)
         return true
     }
 
@@ -276,16 +323,39 @@ public class ResolverFunctionValue {
             inferred.add(bound)
             pi = pi + 1
         }
-        // every bound type satisfies the constraints of its parameter
-        // (fly-lang/fly#382), as at a call
-        SymbolTable tplScope = tpl.getSymbols()
-        if ResolverBound.checkInstance(r, loc, tast.getTypeParams(), inferred, tplScope.getParent(),
-                tpl.getModule()) == false {
-            delete inferred
+        SemaFunction spec = ResolverFunctionValue.instantiate(r, tpl, inferred, loc)
+        delete inferred
+        if spec == null {
             return null
         }
-        SemaFunction spec = SemaBuilder.CreateFunctionSpecialization(tpl, inferred, r.getCurrentScope())
-        delete inferred
+        SemaFunctionType st = new SemaFunctionType(spec)
+        if SemaFunctionType.fits(t, st) == false {
+            return null
+        }
+        return spec
+    }
+
+    // instantiate — the instance of the generic `tpl` for the type arguments
+    // `types`, checked against the constraints of its parameters
+    // (fly-lang/fly#382) at `loc`, created and its signature resolved on first
+    // use, as a call does (resolveGenericCall). Null when refused (reported)
+    // or when `tpl` has no body or is private to another file.
+    public static SemaFunction instantiate(const Resolver r, const SemaFunction tpl, const List<SemaType> types,
+            const SourceLocation loc) {
+        if tpl.getVisibility() == SemaVisibilityKind.PRIVATE && tpl.getModule() != r.getCurrentModule() &&
+                r.inSuite() == false {
+            return null
+        }
+        ASTFunction tast = tpl.getAST()
+        if tast == null || tast.getBody() == null {
+            return null
+        }
+        SymbolTable tplScope = tpl.getSymbols()
+        if ResolverBound.checkInstance(r, loc, tast.getTypeParams(), types, tplScope.getParent(),
+                tpl.getModule()) == false {
+            return null
+        }
+        SemaFunction spec = SemaBuilder.CreateFunctionSpecialization(tpl, types, r.getCurrentScope())
         if spec == null {
             return null
         }
@@ -313,10 +383,6 @@ public class ResolverFunctionValue {
             r.setCurrentModule(savedMod)
             r.setExpectedType(savedExp)
             r.setPendingRefArg(savedArg)
-        }
-        SemaFunctionType st = new SemaFunctionType(spec)
-        if SemaFunctionType.fits(t, st) == false {
-            return null
         }
         return spec
     }

@@ -272,6 +272,14 @@ public class ResolverCall {
             }
         }
 
+        // a method takes no type arguments: no method is generic yet
+        // (fly-lang/fly#384, generic methods are fly-lang/fly#385)
+        if ResolverCall.hasTypeArgs(node) && nsPath == null {
+            if parentType != null || staticCls != null || superCtor || superRecv {
+                r.diagStr(node.getLoc(), DiagID.err_sema_not_generic, node.getName())
+            }
+        }
+
         SemaCall sema = null
         bool valueCalled = false
         if ck == ASTCallKind.CALL_NEW {
@@ -305,6 +313,10 @@ public class ResolverCall {
                 vcal = ResolverFunctionValue.valueCallee(r, node)
             }
             if vcal != null {
+                // a function value is one function, never a generic
+                if ResolverCall.hasTypeArgs(node) {
+                    r.diagStr(node.getLoc(), DiagID.err_sema_not_generic, node.getName())
+                }
                 sema = ResolverFunctionValue.valueCall(r, node, vcal, argTypes)
                 valueCalled = true
             } else {
@@ -476,6 +488,21 @@ public class ResolverCall {
         if ResolverCall.isGenericTemplate(sym) {
             sym = null
         }
+        // `pick<int>(3)`: the generic of that name, whatever else answers the
+        // arguments (fly-lang/fly#384)
+        if ResolverCall.hasTypeArgs(node) {
+            SemaFunction etpl = ResolverCall.genericInScope(r.getCurrentScope(), node.getName())
+            if etpl == null && r.inSuite() {
+                return ResolverCall.suitePrivateCall(r, node, argTypes, null)
+            }
+            // a function that is not generic, or a name that is no function
+            // (`a < b > (c)` reads as type arguments of `a`)
+            if etpl == null && (sym != null || reg.LookupName(node.getName(), r.getCurrentScope()) != null) {
+                r.diagStr(node.getLoc(), DiagID.err_sema_not_generic, node.getName())
+                return null
+            }
+            return ResolverCall.resolveGenericCall(r, node, argTypes, etpl)
+        }
         if sym == null {
             // the caller's scope: the file's own template (also a `private` one),
             // or one its namespace or an import brought in
@@ -506,8 +533,9 @@ public class ResolverCall {
             SymbolTable ps = pm.getSymbols()
             Symbol sym = reg.LookupFunction(node.getName(), argTypes, ps)
             if sym != null {
-                // the file's own private, not something the file merely sees
-                if sym.getPrivateTo() != pm || ResolverCall.isGenericTemplate(sym) {
+                // the file's own private, not something the file merely sees;
+                // with type arguments, a generic only (fly-lang/fly#384)
+                if sym.getPrivateTo() != pm || ResolverCall.isGenericTemplate(sym) || ResolverCall.hasTypeArgs(node) {
                     sym = null
                 }
             }
@@ -592,6 +620,18 @@ public class ResolverCall {
         }
         if ResolverCall.isGenericTemplate(sym) {
             sym = null
+        }
+        // `ns.pick<int>(3)` (fly-lang/fly#384)
+        if ResolverCall.hasTypeArgs(node) {
+            SemaFunction etpl = ResolverCall.genericInScope(gscope, node.getName())
+            if etpl == null && qns != null && r.inSuite() {
+                return ResolverCall.suitePrivateCall(r, node, argTypes, qns)
+            }
+            if etpl == null && sym != null {
+                r.diagStr(node.getLoc(), DiagID.err_sema_not_generic, node.getName())
+                return null
+            }
+            return ResolverCall.resolveGenericCall(r, node, argTypes, etpl)
         }
         if sym == null {
             SemaFunction tpl = ResolverCall.genericInScope(gscope, node.getName())
@@ -804,7 +844,15 @@ public class ResolverCall {
         List<SemaParam> tparams = tpl.getParams()
         List<SemaTypeParam> tps = tpl.getTypeParams()
         List<SemaType> inferred = new List<SemaType>()
+        // written (`pick<long>(3)`, fly-lang/fly#384): every one or none
         int pi = 0
+        if ResolverCall.hasTypeArgs(node) {
+            if ResolverCall.explicitTypeArgs(r, node.getLoc(), tpl, node.getTypeArgs(), inferred) == false {
+                delete inferred
+                return null
+            }
+            pi = (int)tps.size()
+        }
         while pi < tps.size() {
             SemaTypeParam tp = tps.get(pi)
             SemaType bound = null
@@ -909,6 +957,53 @@ public class ResolverCall {
         SemaCall result = SemaBuilder.CreateCall(node, ResolverCall.callResultType(spec), spec)
         delete inferred
         return result
+    }
+
+    // hasTypeArgs — a call with type arguments written after its name
+    // (`pick<int>(3)`, fly-lang/fly#384); a `new` keeps its class's own.
+    public static bool hasTypeArgs(const ASTCall node) {
+        if node.getCallKind() == ASTCallKind.CALL_NEW {
+            return false
+        }
+        return node.getTypeArgs().size() > 0
+    }
+
+    // explicitTypeArgs — the type arguments `targs` written for the generic
+    // `tpl` at `loc`, resolved in the caller's scope into `out`: one for each
+    // type parameter, or the error. False when one is missing, extra, or does
+    // not resolve (reported).
+    public static bool explicitTypeArgs(const Resolver r, const SourceLocation loc, const SemaFunction tpl,
+            const List<ASTType> targs, const List<SemaType> out) {
+        List<SemaTypeParam> tps = tpl.getTypeParams()
+        if targs.size() != tps.size() {
+            string names = "<"
+            int ni = 0
+            while ni < tps.size() {
+                if ni > 0 {
+                    names = str.concat(names, ", ")
+                }
+                SemaTypeParam ntp = tps.get(ni)
+                names = str.concat(names, ntp.getName())
+                ni = ni + 1
+            }
+            names = str.concat(names, ">")
+            r.diagStr2(loc, DiagID.err_sema_type_arg_count, tpl.getName(), names)
+            return false
+        }
+        bool ok = true
+        int i = 0
+        while i < targs.size() {
+            ASTType ta = targs.get(i)
+            r.setCurrentType(null)
+            ta.accept(r)
+            SemaType st = r.getCurrentType()
+            if st == null {
+                ok = false
+            }
+            out.add(st)
+            i = i + 1
+        }
+        return ok
     }
 
     // bindTypeParam — the type an argument of type `at` gives the type parameter

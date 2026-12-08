@@ -4,9 +4,10 @@ import fly.str
 // ─────────────────────────────────────────────────────────────────────────────
 // ExecGenericsSuite — EXECUTED monomorphization semantics (bug-hunt Phase 1):
 // instantiation independence, non-int type arguments, generic free functions
-// with inference, and bounds.
+// with inference, and bounds; explicit type arguments (fly-lang/fly#384).
 //
-// Assert codes: 1xx class instantiation, 2xx inference, 3xx bounds, 4xx mixes.
+// Assert codes: 1xx class instantiation, 2xx inference, 3xx bounds, 4xx mixes,
+// 5xx explicit type arguments.
 // ─────────────────────────────────────────────────────────────────────────────
 
 public class ExecBox<T> {
@@ -50,6 +51,20 @@ T execGenLast<T>(const T[] xs) {
         r = x
     }
     return r
+}
+
+// T only in the return: callable with its type argument written
+T execGenMake<T>() {
+    T t
+    return t
+}
+
+A execGenFirst<A, B>(const A a, const B b) {
+    return a
+}
+
+int execGenApply(const (long)(const long) f, const long x) {
+    return (int)f(x)
 }
 
 T execGenPick<T>(const T a, const T b, const bool second = true) {
@@ -128,6 +143,38 @@ suite ExecGenericsSuite {
             assert.assertEqI(back.legs(), 4, 401)
             delete a
             delete b
+        }
+    }
+
+    void explicitTest() {
+        case "a type parameter only in the return": {
+            int z = execGenMake<int>()
+            string s = execGenMake<string>()
+            assert.assertEqI(z, 0, 501)
+            assert.assertTrue(str.isEmpty(s), 502)
+        }
+        case "the written type wins over the argument's": {
+            long l = execGenIdentity<long>(3)
+            assert.assertEqL(l, 3, 511)
+            long big = execGenPick<long>(1, 4294967296)
+            assert.assertEqL(big, 4294967296, 512)
+        }
+        case "two type parameters": {
+            string f = execGenFirst<string, int>("a", 1)
+            assert.assertStr(f, "a", 521)
+        }
+        case "an instance as a function value": {
+            (long)(const long) g = execGenIdentity<long>
+            assert.assertEqL(g(7), 7, 531)
+            assert.assertEqI(execGenApply(execGenIdentity<long>, 9), 9, 532)
+        }
+        case "a comparison stays a comparison": {
+            int a = 1
+            int b = 2
+            bool lt = a < b
+            bool both = a < b && b > a
+            assert.assertTrue(lt, 541)
+            assert.assertTrue(both, 542)
         }
     }
 }

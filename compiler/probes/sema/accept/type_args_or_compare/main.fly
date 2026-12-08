@@ -1,0 +1,32 @@
+// fly-lang/fly#384: a `<` after a name stays a comparison unless a list of
+// types closes it before a `(` or the end of the expression.
+int two(const bool a, const bool b) {
+    return 2
+}
+
+T keep<T>(const T a) {
+    return a
+}
+
+void main() {
+    int a = 1
+    int b = 2
+    int c = 3
+    int d = 4
+    bool x = a < b
+    int t = two(a < b, c > d)
+    if a < b {
+        x = true
+    }
+    while a < b && c > d {
+        a = a + 1
+    }
+    bool y = (a < b) == (c > d)
+    int[] xs = {1, 2}
+    bool z = xs[0] < b
+    bool w = a < xs[1]
+    int k = keep<int>(a) + keep(b)
+    if x == false || t != 2 || y || z == false || w == false || k != 3 {
+        fail 1
+    }
+}

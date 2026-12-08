@@ -1,0 +1,9 @@
+// fly-lang/fly#384: the written type argument decides the parameters, and
+// the arguments must fit them.
+T pick<T>(const T a) {
+    return a
+}
+
+void main() {
+    int x = pick<int>("s")
+}

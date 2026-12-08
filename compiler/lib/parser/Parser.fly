@@ -401,6 +401,83 @@ public class Parser {
         return isDecl
     }
 
+    // typeArgsAhead — cur is the `<` right after a name in an expression: is it a
+    // list of type arguments (fly-lang/fly#384)? It is when everything up to
+    // the `>` that balances it can be written in a type (names, builtin type
+    // words, `const`, `nofail`, `.`, `,`, `[`, `]`, `(`, `)` and nested `<…>`),
+    // and the `>` is followed by `(` or ends the expression (a `)`, `,`, `]`,
+    // `}` or `;`, the end of the line or of the file). The other reading,
+    // `(f < int) > (x)`, compares a bool with a value, which Fly never accepts.
+    public bool typeArgsAhead() {
+        Token lt = this.cur
+        if lt.kind != TokenKind.PUNCT || this.lx.tokenText(lt) != "<" {
+            return false
+        }
+        this.probeFirst = true
+        int depth = 1
+        bool ok = false
+        bool go = true
+        while go {
+            Token t = this.lambdaTok()
+            string tx = this.lx.tokenText(t)
+            if t.isEof() {
+                go = false
+            } elsif t.kind == TokenKind.IDENT {
+                go = true
+            } elsif t.kind == TokenKind.KEYWORD {
+                if this.isBuiltinTypeWord(tx) == false && tx != "const" && tx != "nofail" {
+                    go = false
+                }
+            } elsif t.kind == TokenKind.PUNCT {
+                int opens = this.leadingRun(tx, 60)
+                int closes = this.leadingRun(tx, 62)
+                if opens > 0 && opens == str.len(tx) {
+                    depth = depth + opens
+                } elsif closes > 0 && closes == str.len(tx) {
+                    if closes > depth {
+                        go = false
+                    } else {
+                        depth = depth - closes
+                        if depth == 0 {
+                            int closeLine = this.sm.getLineNumber(t.getLoc())
+                            Token after = this.lambdaTok()
+                            ok = this.endsTypeArgs(after, closeLine)
+                            go = false
+                        }
+                    }
+                } elsif tx != "." && tx != "," && tx != "[" && tx != "]" && tx != "(" && tx != ")" {
+                    go = false
+                }
+            } else {
+                go = false
+            }
+        }
+        this.probeFirst = false
+        this.probeRestore()
+        return ok
+    }
+
+    // endsTypeArgs — `after` follows the `>` (on line `closeLine`) that closes a
+    // list of type arguments: a call's `(` on the same line, or the end of the
+    // expression.
+    public bool endsTypeArgs(const Token after, const int closeLine) {
+        if after.isEof() {
+            return true
+        }
+        int line = this.sm.getLineNumber(after.getLoc())
+        string tx = this.lx.tokenText(after)
+        if after.kind == TokenKind.PUNCT && tx == "(" {
+            return line == closeLine
+        }
+        if line != closeLine {
+            return true
+        }
+        if after.kind != TokenKind.PUNCT {
+            return false
+        }
+        return tx == ")" || tx == "," || tx == "]" || tx == "}" || tx == ";"
+    }
+
     // genericDeclAhead — with cur=identifier and nxt='<', probe forward over a
     // balanced `<…>` and report whether a declaration's name follows the closing
     // '>' (i.e. `Name<…> name` or `Name<…>[2] name` is a declaration, not a

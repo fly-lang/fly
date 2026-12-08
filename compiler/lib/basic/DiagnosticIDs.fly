@@ -184,6 +184,9 @@ public enum DiagID {
     err_sema_type_param_operator,
     err_sema_type_param_cast,
     err_sema_type_param_static,
+    // fly-lang/fly#384: explicit type arguments
+    err_sema_not_generic,
+    err_sema_type_arg_count,
     // fly-lang/fly#376: function values
     err_sema_fn_value_can_fail,
     err_sema_fn_arg_can_fail,
@@ -467,7 +470,7 @@ public string getDescription(const DiagID id) {
         return "generic '%0' is declared without a body and cannot be specialized; its template must be shipped as source"
     }
     if id == DiagID.err_sema_generic_not_instantiable {
-        return "cannot instantiate generic '%0' without type arguments: every type parameter must be inferable from the call's arguments (Fly has no explicit type arguments on a function call)"
+        return "cannot infer the type arguments of '%0' from the call's arguments: write them ('%0<int>(…)')"
     }
     if id == DiagID.warn_header_private_shipped {
         return "private '%0' is shipped as readable source in '%1' because a generic template in this module uses it"
@@ -699,6 +702,12 @@ public string getDescription(const DiagID id) {
     }
     if id == DiagID.err_sema_type_param_static {
         return "no static method is called through the type parameter '%0'"
+    }
+    if id == DiagID.err_sema_not_generic {
+        return "'%0' takes no type arguments: it is not generic"
+    }
+    if id == DiagID.err_sema_type_arg_count {
+        return "'%0' has the type parameters %1: write a type argument for each, or none"
     }
     if id == DiagID.err_sema_fn_value_can_fail {
         return "a function of type '%0' can fail: the type '%1' expects a nofail function"

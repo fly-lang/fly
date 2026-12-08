@@ -24,6 +24,12 @@ public class ResolverExpr {
         }
         Registry reg = r.getReg()
         Symbol sym = reg.LookupName(node.getName(), r.getCurrentScope())
+        // type arguments name an instance of a generic function (fly-lang/fly#384)
+        if sym != null && node.getTypeArgs().size() > 0 && sym.getKind() != SymbolKind.FUNCTION {
+            r.diagStr(node.getLoc(), DiagID.err_sema_not_generic, node.getName())
+            r.setCurrentExpr(null)
+            return
+        }
         SemaExpr e = null
         if sym != null {
             e = sym.getExprRef()
@@ -119,6 +125,7 @@ public class ResolverExpr {
                     lLit, lNeg, rLit, rNeg)
             checkArrayCompare(r, node.getOpLocation(), left.getType(), right.getType())
             checkStructCompare(r, node.getOpLocation(), left.getType(), right.getType())
+            checkBoolCompare(r, node.getOpLocation(), left.getType(), right.getType())
         }
         if left != null && right != null && node.isCompare() == false &&
                 node.getBinaryKind() != ASTBinaryKind.OP_BINARY_ASSIGN {
@@ -478,6 +485,13 @@ public class ResolverExpr {
 
         // `ops.inc`: a function of a namespace, as a value (fly-lang/fly#376)
         if ResolverFunctionValue.qualifiedReference(r, node) {
+            return
+        }
+        // type arguments name an instance of a generic function of a
+        // namespace (fly-lang/fly#384), never a field
+        if node.getTypeArgs().size() > 0 {
+            r.diagStr(node.getLoc(), DiagID.err_sema_not_generic, node.getName())
+            r.setCurrentExpr(null)
             return
         }
 
@@ -1687,6 +1701,23 @@ public void checkStructCompare(const Resolver r, const SourceLocation loc, const
     if st != null {
         r.diagStr(loc, DiagID.err_sema_struct_compare, st.getName())
     }
+}
+
+// checkBoolCompare — a bool compares with a bool only: `t == 1` and `a < b > c`
+// (a bool against a number) reached the backend, which refused the IR
+// (fly-lang/fly#384, where `(pick < int) > (3)` is the reading Fly never
+// takes).
+public void checkBoolCompare(const Resolver r, const SourceLocation loc, const SemaType lt, const SemaType rt) {
+    if lt == null || rt == null {
+        return
+    }
+    if lt.isBool() == rt.isBool() {
+        return
+    }
+    if lt.isError() || rt.isError() {
+        return
+    }
+    r.diagStr2(loc, DiagID.err_sema_types_operation, lt.getName(), rt.getName())
 }
 
 // isStructType — `t` is a struct (a value), not a class, interface or suite.

@@ -1,0 +1,15 @@
+// fly-lang/fly#384: no method is generic yet (fly-lang/fly#385).
+class A {
+    public A() {
+    }
+
+    public int m() {
+        return 1
+    }
+}
+
+void main() {
+    A a = new A()
+    int x = a.m<int>()
+    delete a
+}

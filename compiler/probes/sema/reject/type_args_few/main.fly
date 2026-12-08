@@ -1,0 +1,8 @@
+// fly-lang/fly#384: every type argument is written, or none.
+A first<A, B>(const A a, const B b) {
+    return a
+}
+
+void main() {
+    int f = first<int>(4, "x")
+}
