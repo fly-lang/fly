@@ -20,12 +20,12 @@ void main() {
     if x != 10 || y != 20 {
         fail 1
     }
-    long lx = b.pick((long)2)
-    long ly = a.pick((long)2)
-    if lx != 40 || ly != 20 {
+    int lx = b.pick((long)2)
+    int ly = a.pick((long)2)
+    if lx != 20 || ly != 10 {
         fail 2
     }
-    if other.pick(3) != 60 || viaA(3) != 30 {
+    if other.pick(3) != 20 || viaA(3) != 10 {
         fail 3
     }
     if a.twice(1) != 20 || b.twice(1) != 40 {

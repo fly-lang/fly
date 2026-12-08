@@ -1,0 +1,8 @@
+// fly-lang/fly#383: a nofail template is checked at the definition, like a
+// nofail function.
+T check<T>(const T a) nofail {
+    fail 3
+}
+
+void main() {
+}

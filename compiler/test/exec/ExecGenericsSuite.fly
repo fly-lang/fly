@@ -39,7 +39,7 @@ public class ExecPen<T : ExecBeast> {
     }
 }
 
-int execGenIdentity<T>(const T x) {
+T execGenIdentity<T>(const T x) {
     return x
 }
 

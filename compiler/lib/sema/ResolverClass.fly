@@ -1388,15 +1388,15 @@ public class ResolverClass {
 
         r.exitScope()
 
-        // Queue the body for Phase C — except for a generic TEMPLATE's methods (a
-        // template with no GenericTemplate back-pointer): only its specializations
-        // produce resolvable bodies (T → concrete).
+        // Queue the body for Phase C. A generic TEMPLATE's methods are checked
+        // there once, with T abstract (fly-lang/fly#383), and get no code: only
+        // its specializations do (T → concrete). A template read from a header
+        // was checked when its library was compiled.
         if meth.isAbstract() == false {
-            bool isTemplate = false
-            if cls.isGeneric() {
-                if cls.getGenericTemplate() == null {
-                    isTemplate = true
-                }
+            bool isTemplate = ResolverClass.isTemplateClass(cls)
+            if isTemplate && cls.isFromHeader() == false {
+                Registry treg = r.getReg()
+                treg.addBody(meth)
             }
             if isTemplate == false {
                 Registry reg = r.getReg()

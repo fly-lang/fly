@@ -362,6 +362,15 @@ public class SemaClassType : SemaType {
         if this.usedFlag {
             return
         }
+        // an instance named in a template's body on its abstract T (`new
+        // Node<T>()` in List<T>, fly-lang/fly#383) is never used: it has no code
+        int ai = 0
+        while this.typeArgs != null && ai < this.typeArgs.size() {
+            if ResolverBound.mentionsTypeParam(this.typeArgs.get(ai)) {
+                return
+            }
+            ai = ai + 1
+        }
         this.usedFlag = true
         int i = 0
         while i < this.pendingBodies.size() {

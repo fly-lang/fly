@@ -101,6 +101,19 @@ public class ResolverExpr {
         bool rLit = right != null && right == r.getLitExpr()
         bool rNeg = r.isLitNeg()
         SemaBinary b = SemaBuilder.CreateBinary(node, left, right)
+        // no operator on a T but `=` (fly-lang/fly#383)
+        if node.getBinaryKind() != ASTBinaryKind.OP_BINARY_ASSIGN && left != null && right != null {
+            SemaTypeParam otp = typeParamOperand(left.getType(), right.getType())
+            if otp != null {
+                r.diagStr(node.getOpLocation(), DiagID.err_sema_type_param_operator, otp.getName())
+                // a comparison is still a truth value: no second error where it goes
+                if node.isArith() == false && node.isCompoundAssign() == false {
+                    b.setType(SemaBuiltin.getBoolType())
+                }
+                r.setCurrentExpr(b)
+                return
+            }
+        }
         if node.isCompare() && left != null && right != null {
             checkSignCompare(r, node.getOpLocation(), DiagID.err_sema_sign_compare, left.getType(), right.getType(),
                     lLit, lNeg, rLit, rNeg)
@@ -257,6 +270,15 @@ public class ResolverExpr {
         // int was an int and codegen built an xor of i1 with i32 (fly-lang/fly#337).
         if uk == ASTUnaryKind.OP_UNARY_NOT_LOG && inner != null {
             u.setType(SemaBuiltin.getBoolType())
+        }
+        // no operator on a T (fly-lang/fly#383)
+        if inner != null {
+            SemaTypeParam utp = typeParamOperand(inner.getType(), null)
+            if utp != null {
+                r.diagStr(node.getLoc(), DiagID.err_sema_type_param_operator, utp.getName())
+                r.setCurrentExpr(u)
+                return
+            }
         }
         if inner != null {
             // `-5` is still a constant for the narrowing check: re-record the
@@ -540,6 +562,12 @@ public class ResolverExpr {
         }
 
         SemaClassType pcls = pt.asClass()
+        // a T of a template's body: the fields of the class its constraint
+        // names (fly-lang/fly#383)
+        SemaTypeParam ptp = pt.asTypeParam()
+        if ptp != null {
+            pcls = ResolverBound.boundClass(ptp.getBound())
+        }
         if pcls == null {
             // A member of a value that is not an object (an array, a number, a
             // string): there is none. Resolving to nothing without a diagnostic made
@@ -861,10 +889,12 @@ public void checkAssignTypes(const Resolver r, const SourceLocation loc, const S
     if rhs == null {
         return
     }
-    if lhs.getKind() == SemaKind.TYPE_PARAM {
-        return
-    }
-    if rhs.getKind() == SemaKind.TYPE_PARAM {
+    // a T of a template's body (fly-lang/fly#383) takes only a T, and goes
+    // only where a T, or the class or interface its constraint names, goes
+    if lhs.getKind() == SemaKind.TYPE_PARAM || rhs.getKind() == SemaKind.TYPE_PARAM {
+        if typeParamAssignable(lhs, rhs) == false {
+            r.diagStr2(loc, DiagID.err_sema_type_mismatch, typeLabel(rhs, lhs), typeLabel(lhs, rhs))
+        }
         return
     }
     bool ok = true
@@ -914,6 +944,42 @@ public void checkAssignTypes(const Resolver r, const SourceLocation loc, const S
     if ok == false {
         r.diagStr2(loc, DiagID.err_sema_type_mismatch, typeLabel(rhs, lhs), typeLabel(lhs, rhs))
     }
+}
+
+// typeParamAssignable — a value of type `rhs` stored where `lhs` is expected,
+// one of them a type parameter: the same parameter, or a T whose constraint is
+// a class or interface that `lhs` is, or derives from.
+public bool typeParamAssignable(const SemaType lhs, const SemaType rhs) {
+    if lhs.isEquals(rhs) {
+        return true
+    }
+    SemaTypeParam rtp = rhs.asTypeParam()
+    if rtp == null {
+        return false
+    }
+    SemaClassType lc = lhs.asClass()
+    SemaClassType bc = ResolverBound.boundClass(rtp.getBound())
+    if lc == null || bc == null {
+        return false
+    }
+    return bc.isDerivedOrEquals(lc)
+}
+
+// typeParamOperand — the type parameter among the operands of an operator,
+// null when neither is one. On a T a template's body does only what its
+// constraint declares, and a constraint declares methods, never an operator
+// (fly-lang/fly#383).
+public SemaTypeParam typeParamOperand(const SemaType a, const SemaType b) {
+    if a != null {
+        SemaTypeParam ap = a.asTypeParam()
+        if ap != null {
+            return ap
+        }
+    }
+    if b != null {
+        return b.asTypeParam()
+    }
+    return null
 }
 
 // typeLabel — how a diagnostic names type `t` next to type `other`: its short
@@ -1161,10 +1227,12 @@ public void checkCastTypes(const Resolver r, const SourceLocation loc, const Sem
     if toType == null {
         return
     }
-    if fromType.getKind() == SemaKind.TYPE_PARAM {
-        return
-    }
-    if toType.getKind() == SemaKind.TYPE_PARAM {
+    // a T converts to nothing but itself, and nothing converts to a T
+    // (fly-lang/fly#383)
+    if fromType.getKind() == SemaKind.TYPE_PARAM || toType.getKind() == SemaKind.TYPE_PARAM {
+        if fromType.isEquals(toType) == false {
+            r.diagStr2(loc, DiagID.err_sema_type_param_cast, fromType.getName(), toType.getName())
+        }
         return
     }
 
@@ -1229,9 +1297,6 @@ public void checkCondition(const Resolver r, const SourceLocation loc, const Sem
         return
     }
     if t.isError() {
-        return
-    }
-    if t.getKind() == SemaKind.TYPE_PARAM {
         return
     }
     r.diagStr(loc, DiagID.err_sema_condition_not_bool, t.getName())
@@ -1573,7 +1638,11 @@ public void checkTernaryTypes(const Resolver r, const SourceLocation loc, const 
     if a == null || b == null {
         return
     }
+    // a T goes with the same T only (fly-lang/fly#383)
     if a.getKind() == SemaKind.TYPE_PARAM || b.getKind() == SemaKind.TYPE_PARAM {
+        if a.isEquals(b) == false {
+            r.diagStr2(loc, DiagID.err_sema_ternary_types, typeLabel(a, b), typeLabel(b, a))
+        }
         return
     }
     bool ok = false

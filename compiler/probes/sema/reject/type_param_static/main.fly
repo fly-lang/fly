@@ -1,0 +1,7 @@
+// fly-lang/fly#383: no static method is called through a type parameter.
+T make<T>() {
+    return T.create()
+}
+
+void main() {
+}

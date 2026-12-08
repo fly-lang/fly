@@ -1,6 +1,7 @@
 namespace probe.gen
 
 import fly.data.List
+import fly.data.Comparable
 
 // The library side of the probe (compiler/test/probes/LibProbeSuite.fly): a
 // generic used on both sides of a dynamic library (fly-lang/fly#354), as the
@@ -9,7 +10,7 @@ import fly.data.List
 // objects that cross: a generic class of the library instantiated on both
 // sides, and a generic container of the standard library built on one side and
 // used and deleted on the other.
-public class Pair<T> {
+public class Pair<T : Comparable<T>> {
     public T left
     public T right
 
@@ -18,8 +19,13 @@ public class Pair<T> {
         this.right = r
     }
 
-    public T sum() {
-        return this.left + this.right
+    // max — through the constraint: a template's body has no operator on
+    // its T (fly-lang/fly#383)
+    public T max() {
+        if this.left.compare(this.right) >= 0 {
+            return this.left
+        }
+        return this.right
     }
 }
 
@@ -28,9 +34,9 @@ public Pair<int> makePair(const int l, const int r) {
     return new Pair<int>(l, r)
 }
 
-// sumHere — sum() of a Pair<int>, by this library's copy of the method.
-public int sumHere(const Pair<int> p) {
-    return p.sum()
+// maxHere — max() of a Pair<int>, by this library's copy of the method.
+public int maxHere(const Pair<int> p) {
+    return p.max()
 }
 
 // names — a container built here, deleted by the program.

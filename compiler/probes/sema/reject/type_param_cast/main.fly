@@ -1,0 +1,7 @@
+// fly-lang/fly#383: a T converts to nothing but itself.
+int asInt<T>(const T a) {
+    return (int)a
+}
+
+void main() {
+}

@@ -103,6 +103,14 @@ public class ResolverCall {
                     }
                     if ts != null {
                         SemaType tt = ts.getTypeRef()
+                        // `T.create()`: a constraint is an interface, which
+                        // declares no static method (fly-lang/fly#383)
+                        if tt != null && tt.getKind() == SemaKind.TYPE_PARAM {
+                            r.diagStr(parent.getLoc(), DiagID.err_sema_type_param_static, tt.getName())
+                            r.setCurrentScope(savedScope)
+                            r.setCurrentExpr(null)
+                            return
+                        }
                         if tt != null {
                             staticCls = tt.asClass()
                         }

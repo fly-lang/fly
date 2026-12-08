@@ -1,0 +1,13 @@
+// fly-lang/fly#383: a method called on an unconstrained T is an error at the
+// definition, whatever the instances are.
+import fly.data.List
+
+int count<T>(const T items) {
+    return (int)items.size()
+}
+
+void main() {
+    List<int> l = new List<int>()
+    int n = count(l)
+    delete l
+}

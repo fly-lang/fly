@@ -1,0 +1,11 @@
+// fly-lang/fly#383: `<` on a T, even a Comparable one: its constraint
+// declares compare(), and the comparison is still a bool for what follows.
+import fly.data.*
+
+bool less<T : Comparable<T>>(const T a, const T b) {
+    return a < b
+}
+
+void main() {
+    bool l = less(1, 2)
+}

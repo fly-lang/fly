@@ -1,0 +1,15 @@
+// fly-lang/fly#383: a generic class is checked where it is written, even with
+// no instance.
+class Box<T> {
+    T v
+
+    public Box() {
+    }
+
+    public int next() {
+        return this.missing + 1
+    }
+}
+
+void main() {
+}

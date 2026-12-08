@@ -719,6 +719,12 @@ public bool matchClassOrEqual(const SemaType pt, const SemaType at) {
     }
     SemaClassType pc = pt.asClass()
     SemaClassType ac = at.asClass()
+    // a T of a template's body goes where the class or interface of its
+    // constraint goes (fly-lang/fly#383)
+    SemaTypeParam atp = at.asTypeParam()
+    if atp != null {
+        ac = ResolverBound.boundClass(atp.getBound())
+    }
     if pc != null {
         if ac != null {
             if ac.isDerivedOrEquals(pc) {

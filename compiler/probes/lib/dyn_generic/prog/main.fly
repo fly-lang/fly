@@ -9,11 +9,11 @@ import probe.gen
 void main() {
     probe.gen.Pair<int> a = probe.gen.makePair(1, 2)
     probe.gen.Pair<int> b = new probe.gen.Pair<int>(3, 4)
-    if a.sum() != 3 || b.sum() != 7 {
-        fail 1, "Pair<int> built on both sides, summed by the program"
+    if a.max() != 2 || b.max() != 4 {
+        fail 1, "Pair<int> built on both sides, compared by the program"
     }
-    if probe.gen.sumHere(a) != 3 || probe.gen.sumHere(b) != 7 {
-        fail 2, "Pair<int> built on both sides, summed by the library"
+    if probe.gen.maxHere(a) != 2 || probe.gen.maxHere(b) != 4 {
+        fail 2, "Pair<int> built on both sides, compared by the library"
     }
     delete a
     delete b

@@ -1,5 +1,6 @@
 import fly.assert
 import fly.data.List
+import fly.data.Equatable
 import fly.str
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -80,7 +81,9 @@ public class LmHolder {
     }
 }
 
-public class LmBox<T> {
+// its T is compared through its constraint: a template's body has no
+// operator on a T (fly-lang/fly#383)
+public class LmBox<T : Equatable<T>> {
 
     T v
 
@@ -98,7 +101,7 @@ public class LmBox<T> {
 
     public (bool)(const T, const T) equal() {
         return (const T a, const T b) {
-            return a == b
+            return a.equals(b)
         }
     }
 }

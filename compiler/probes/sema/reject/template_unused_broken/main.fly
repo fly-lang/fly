@@ -1,0 +1,8 @@
+// fly-lang/fly#383: a template is checked where it is written, even unused.
+T broken<T>(const T a) {
+    int n = "one"
+    return a
+}
+
+void main() {
+}

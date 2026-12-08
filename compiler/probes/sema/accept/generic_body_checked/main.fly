@@ -1,0 +1,96 @@
+// fly-lang/fly#383: what a template body may do on a T, checked at the
+// definition: a method of its constraint, in a generic class and in a generic
+// function; this.m() in a generic class; the fields of a class constraint, and
+// a T stored or passed where its class constraint goes; copy, assign, declare,
+// return.
+import fly.data.*
+import fly.str
+
+class Shape {
+    public int sides
+
+    public Shape(const int sides) {
+        this.sides = sides
+    }
+
+    public int area() {
+        return this.sides * 10
+    }
+}
+
+class Square : Shape {
+    public Square() {
+        super(4)
+    }
+}
+
+class Best<T : Comparable<T>> {
+    T best
+    bool have
+
+    public Best() {
+    }
+
+    public void offer(const T x) {
+        if this.have == false || x.compare(this.best) > 0 {
+            this.best = x
+            this.have = true
+        }
+        this.touch()
+    }
+
+    void touch() {
+    }
+
+    public T get() {
+        return this.best
+    }
+}
+
+class Holder<S : Shape> {
+    S item
+
+    public Holder(const S item) {
+        this.item = item
+    }
+
+    public int total() {
+        Shape asBase = this.item
+        return this.item.sides + this.item.area() + asBase.sides + sidesOf(this.item)
+    }
+}
+
+int sidesOf(const Shape s) {
+    return s.sides
+}
+
+T maxOf<T : Comparable<T>>(const T a, const T b) {
+    if a.compare(b) >= 0 {
+        return a
+    }
+    return b
+}
+
+T keep<T>(const T a) {
+    T b = a
+    T c
+    c = b
+    return c
+}
+
+void main() {
+    Best<int> b = new Best<int>()
+    b.offer(3)
+    b.offer(9)
+    b.offer(5)
+    Square sq = new Square()
+    Holder<Square> h = new Holder<Square>(sq)
+    string s = keep("k")
+    int got = b.get() + maxOf(1, 2) + h.total()
+    delete b
+    delete h
+    delete sq
+    if got != 63 || str.equals(s, "k") == false {
+        fail 1
+    }
+}

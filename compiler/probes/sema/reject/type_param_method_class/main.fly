@@ -1,0 +1,27 @@
+// fly-lang/fly#383: in a generic class too, a method called on an
+// unconstrained T is an error, even when every instance has it.
+class Job {
+    public Job() {
+    }
+
+    public void run() {
+    }
+}
+
+class Runner<T> {
+    T job
+
+    public Runner(const T job) {
+        this.job = job
+    }
+
+    public void go() {
+        this.job.run()
+    }
+}
+
+void main() {
+    Runner<Job> r = new Runner<Job>(new Job())
+    r.go()
+    delete r
+}
