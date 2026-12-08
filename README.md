@@ -27,6 +27,10 @@
 Fly is a compiled, high-level, general-purpose programming language built on LLVM, with
 particular attention to simplicity, reliability, safety and power.
 
+> **Status: pre-1.0.** Fly is under active development and is not yet recommended for
+> production use. Until 1.0, the language, the standard library and the command line can
+> change incompatibly from one 0.x release to the next. Bug reports and feedback are welcome.
+
 Fly is **self-hosted**: the compiler, the runtime and the standard library in this branch
 are written in Fly.
 

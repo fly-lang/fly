@@ -134,6 +134,8 @@ jobs:
           body: |
             Fly ${{ steps.version.outputs.version }} Release
 
+            > **Status: pre-1.0.** Fly is under active development and is not yet recommended for production use. Until 1.0, the language, the standard library and the command line can change incompatibly from one 0.x release to the next.
+
             Built and tested on:
             - Linux (Ubuntu)
             - Windows (x64)
