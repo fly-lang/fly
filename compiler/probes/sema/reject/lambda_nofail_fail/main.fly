@@ -1,0 +1,10 @@
+int safe(const (int)(const int) nofail f) {
+    return f(1)
+}
+
+void main() {
+    int r = safe((const int a) {
+        fail 3
+    })
+    r = r + 1
+}

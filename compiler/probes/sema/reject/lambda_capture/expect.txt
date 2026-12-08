@@ -1,0 +1,1 @@
+'k' belongs to the code around the lambda: a lambda without captures cannot use it

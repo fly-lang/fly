@@ -185,7 +185,11 @@ public enum DiagID {
     err_sema_fn_arg_can_fail,
     err_sema_function_value_needs_type,
     err_sema_function_value_no_match,
-    err_sema_fn_value_call_args
+    err_sema_fn_value_call_args,
+    // fly-lang/fly#377: lambdas
+    err_sema_lambda_needs_type,
+    err_sema_lambda_mismatch,
+    err_sema_lambda_capture
 }
 
 // getDiagClass — the class of a diagnostic id.
@@ -697,6 +701,15 @@ public string getDescription(const DiagID id) {
     }
     if id == DiagID.err_sema_fn_value_call_args {
         return "the arguments do not fit the function value '%0' of type '%1'"
+    }
+    if id == DiagID.err_sema_lambda_needs_type {
+        return "a lambda needs a function type to go to: a variable, a parameter, a field or a return value of a function type"
+    }
+    if id == DiagID.err_sema_lambda_mismatch {
+        return "a lambda of type '%0' does not fit the function type '%1'"
+    }
+    if id == DiagID.err_sema_lambda_capture {
+        return "'%0' belongs to the code around the lambda: a lambda without captures cannot use it"
     }
     if id == DiagID.err_sema_const_shift {
         return "shift count %0 out of range for '%1': it must be at least 0 and less than the width of the type"

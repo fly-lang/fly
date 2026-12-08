@@ -1,0 +1,10 @@
+int use(const (int)(const int) f) {
+    return f(1)
+}
+
+void main() {
+    int r = use((const string s) {
+        return 1
+    })
+    r = r + 1
+}

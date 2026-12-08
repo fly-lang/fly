@@ -1,0 +1,6 @@
+void main() {
+    int x = (const int a) {
+        return a
+    }
+    x = x + 1
+}

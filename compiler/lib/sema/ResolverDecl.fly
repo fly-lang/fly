@@ -408,7 +408,9 @@ public class ResolverDecl {
         }
         SemaFunction ff = fb.asFunction()
         if ff != null {
-            if ff.getTypeParams().size() > 0 || ff.getGenericTemplate() != null {
+            // a lambda's parameters are those of its function type
+            // (fly-lang/fly#377)
+            if ff.getTypeParams().size() > 0 || ff.getGenericTemplate() != null || ff.isLambda() {
                 return
             }
         }

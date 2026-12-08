@@ -7,6 +7,7 @@ import fly.compiler.sema.SemaComment
 import fly.compiler.sema.SemaVisibilityKind
 import fly.compiler.sema.SemaTypeParam
 import fly.compiler.sema.SymbolTable
+import fly.compiler.sema.SemaClassType
 import fly.compiler.ast.ASTFunction
 import fly.data.List
 import fly.data.Map
@@ -22,6 +23,14 @@ public class SemaFunction : SemaFunctionBase {
     Map<string, SemaFunction> specializations
     SemaFunction genericTemplate
     string mangledName
+    // a lambda (fly-lang/fly#377): never named in a scope, emitted with internal
+    // linkage; `lambdaInTemplate` when it is written in a generic template,
+    // whose body is checked but never emitted
+    bool lambda
+    bool lambdaInTemplate
+    // the class whose method (or field initializer) holds the lambda, or null:
+    // its instance fields and methods need a `this` the lambda does not have
+    SemaClassType lambdaClass
 
     public SemaFunction(const ASTFunction funcAst, const SymbolTable scope) {
         super(funcAst, SemaKind.FUNCTION, scope)
@@ -29,6 +38,8 @@ public class SemaFunction : SemaFunctionBase {
         this.typeParams = new List<SemaTypeParam>()
         this.specializations = new Map<string, SemaFunction>()
         this.mangledName = ""
+        this.lambda = false
+        this.lambdaInTemplate = false
     }
 
     public SemaModule getModule() {
@@ -82,6 +93,21 @@ public class SemaFunction : SemaFunctionBase {
     }
     public void setMangledName(const string mangledName) {
         this.mangledName = mangledName
+    }
+
+    public bool isLambda() {
+        return this.lambda
+    }
+    public bool isLambdaInTemplate() {
+        return this.lambdaInTemplate
+    }
+    public void setLambda(const bool inTemplate, const SemaClassType cls) {
+        this.lambda = true
+        this.lambdaInTemplate = inTemplate
+        this.lambdaClass = cls
+    }
+    public SemaClassType getLambdaClass() {
+        return this.lambdaClass
     }
 
     // delete() — the objects this one owns go with it.

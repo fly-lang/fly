@@ -165,6 +165,9 @@ public class AcceptProbe : ASTVisitor {
     public void visit(const ASTFunctionType node) {
         this.last = "functionType"
     }
+    public void visit(const ASTLambda node) {
+        this.last = "lambda"
+    }
 }
 
 suite ASTAcceptSuite {

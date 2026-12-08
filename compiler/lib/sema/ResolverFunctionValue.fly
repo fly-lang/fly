@@ -347,7 +347,14 @@ public class ResolverFunctionValue {
             }
             if a != null && a.getKind() == SemaKind.FUNC_REF {
                 SemaFuncRef fr = ResolverFunctionValue.refOf(a)
-                if fr != null && fr.isPending() {
+                ASTExpr frAst = null
+                if fr != null {
+                    frAst = fr.getAST()
+                }
+                if fr != null && fr.isPending() && frAst.asLambda() != null {
+                    // a lambda, given the parameter's type (fly-lang/fly#377)
+                    ResolverLambda.bindArg(r, fr, pft, loc)
+                } elsif fr != null && fr.isPending() {
                     if pft != null {
                         ResolverFunctionValue.bindTo(r, fr, pft, loc)
                     } else {

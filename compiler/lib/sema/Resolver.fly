@@ -82,6 +82,8 @@ public class Resolver : ASTVisitor {
     int handleDepth
     int outVarCounter
     int forInCounter
+    // the lambdas named so far: `lambda.N` (fly-lang/fly#377)
+    int lambdaCounter
     SemaError currentErrorHandler
 
     // true while visiting a preloaded .fly.h module: its functions/classes are
@@ -163,6 +165,7 @@ public class Resolver : ASTVisitor {
         this.sawBreak = false
         this.blockJumps = false
         this.forInCounter = 0
+        this.lambdaCounter = 0
         this.currentExpectedType = null
         this.pendingRefArg = null
         this.litExpr = null
@@ -424,6 +427,13 @@ public class Resolver : ASTVisitor {
     }
     public void setExpectedType(const SemaType t) {
         this.currentExpectedType = t
+    }
+    // nextLambdaName — the name of the next lambda's function, unique in what
+    // this resolver compiles (fly-lang/fly#377): `.` is no part of a name written.
+    public string nextLambdaName() {
+        string n = str.concat("lambda.", str.convert(this.lambdaCounter))
+        this.lambdaCounter = this.lambdaCounter + 1
+        return n
     }
     public ASTExpr getPendingRefArg() {
         return this.pendingRefArg
@@ -1370,6 +1380,9 @@ public class Resolver : ASTVisitor {
     public void visit(const ASTTypeParam node) { }
     public void visit(const ASTFunctionType node) {
         ResolverType.function(this, node)
+    }
+    public void visit(const ASTLambda node) {
+        ResolverLambda.resolve(this, node)
     }
 
     // ── statements ─────────────────────────────────────────────────────────

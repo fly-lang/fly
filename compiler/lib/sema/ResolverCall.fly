@@ -362,6 +362,15 @@ public class ResolverCall {
         // function names chosen by their parameters, `nofail` parameters
         // (fly-lang/fly#376)
         ResolverFunctionValue.bindArgs(r, sema.getFunction(), astArgs, argExprs)
+        // a method of the class around a lambda, called without a receiver, or
+        // `super`, needs the `this` a lambda does not have (fly-lang/fly#377)
+        bool viaSuper = superCtor || superRecv
+        bool noReceiver = parent == null && ck != ASTCallKind.CALL_NEW && valueCalled == false
+        if noReceiver || viaSuper {
+            if ResolverLambda.capturesThis(r, sema, viaSuper) {
+                r.diagStr(node.getLoc(), DiagID.err_sema_lambda_capture, "this")
+            }
+        }
         ResolverCall.checkPrivileged(r, node, sema)
         ResolverCall.checkArgNarrowing(r, sema, astArgs, argExprs, argLits)
         // Multi-assignment verification (B027): the parser lowered `q, r = f(x)`

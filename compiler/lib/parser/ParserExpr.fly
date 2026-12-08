@@ -426,6 +426,10 @@ public class ParserExpr {
             p.bump()
             return ASTBuilder.CreateIdentifier(loc, "error", null)
         }
+        // a lambda `(Type name, …) { body }` (fly-lang/fly#377)
+        if p.curIsPunct("(") && p.lambdaAhead() {
+            return ParserExpr.parseLambda(p)
+        }
         if p.curIsPunct("(") {
             p.bump()
             // C-style cast to a builtin type: `(int)x` — unambiguous because a builtin
@@ -460,6 +464,25 @@ public class ParserExpr {
         }
         p.reportErr(DiagID.err_parser_expr_expected_primary)
         return ASTBuilder.CreateNullValue(loc)
+    }
+
+    // parseLambda — `(Type name, …) { body }` (fly-lang/fly#377), the current
+    // token its `(` (Parser.lambdaAhead): a function with no name, whose
+    // parameters are those of a declaration and whose body is a block. The
+    // returns and locals of its body are its own, not those of the body around
+    // it.
+    public static ASTExpr parseLambda(const Parser p) {
+        SourceLocation loc = p.curLoc()
+        List<ASTParam> params = p.parseParams()
+        List<ASTReturnStmt> outerReturns = p.takeBodyReturns()
+        List<string> outerLocals = p.takeBodyLocals()
+        ASTBlockStmt body = p.parseBlock()
+        ASTFunction fn = new ASTFunction(loc, new List<ASTModifier>(), "lambda", params, ASTFunctionKind.F_FUNCTION)
+        ASTBuilder.CreateBody(fn, body)
+        fn.setEndLoc(body.getEndLoc())
+        p.endBody(fn)
+        p.restoreBody(outerReturns, outerLocals)
+        return new ASTLambda(loc, fn)
     }
 
     // parseArrayLiteral — `{ expr (, expr)* }` → ASTArrayValue. A trailing comma and

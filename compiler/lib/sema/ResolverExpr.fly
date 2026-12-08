@@ -40,6 +40,12 @@ public class ResolverExpr {
                 if e.getKind() == SemaKind.INSTANCE_VAR {
                     r.noteThis(node)
                 }
+                // a lambda uses none of the code around it (fly-lang/fly#377)
+                if ResolverLambda.captured(r, node.getName(), sym) {
+                    r.diagStr(node.getLoc(), DiagID.err_sema_lambda_capture, node.getName())
+                    r.setCurrentExpr(null)
+                    return
+                }
             } else {
                 // The name resolved to a symbol that yields no value — a namespace
                 // (`int x = fly`), a type/class/enum name (`int y = C`), or a function

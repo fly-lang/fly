@@ -1,0 +1,7 @@
+void main() {
+    (int)(const int) f = (const int a, const int b) {
+        return a + b
+    }
+    int r = f(1)
+    r = r + 1
+}

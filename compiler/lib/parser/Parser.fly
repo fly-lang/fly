@@ -124,6 +124,7 @@ public class Parser {
     List<Token> probed       // what a declaration probe has read so far (probeNext/probeRestore)
     List<ASTReturnStmt> bodyReturns   // every `return` in the body being parsed
     List<string> bodyLocals           // every local name declared in that body
+    bool probeFirst                   // lambdaTok: nxt not read yet (fly-lang/fly#377)
     // Every block parsed, in order, for `fly fmt` (which needs where each block
     // and each of its statements starts). Off unless asked for: compiling never
     // needs it.
@@ -192,6 +193,7 @@ public class Parser {
         this.paramGroups = new List<int>()
         this.paramGroupId = 0
         this.bodyLocals = new List<string>()
+        this.probeFirst = false
         this.nest = 0
         this.exprDepth = 0
         this.exprOps = 0
@@ -289,10 +291,16 @@ public class Parser {
         return t
     }
 
+    // probeRestore — the probed tokens go back IN FRONT of those still pending:
+    // a probe that starts with tokens pending (one probe after another,
+    // fly-lang/fly#377) took them from the front.
     public void probeRestore() {
+        List<Token> rest = this.pending
+        this.pending = this.probed
+        this.probed = rest
         int i = 0
-        while i < this.probed.size() {
-            this.pending.add(this.probed.get(i))
+        while i < rest.size() {
+            this.pending.add(rest.get(i))
             i = i + 1
         }
         this.probed.clear()
@@ -450,6 +458,180 @@ public class Parser {
         }
         this.probeRestore()
         return isDecl
+    }
+
+    // lambdaAhead — cur is '(' where an expression begins: a lambda
+    // `(Type name, …) {` or `() {` (fly-lang/fly#377), not a parenthesized
+    // expression `(a > b)` or a cast. Each parameter is optional modifiers, a
+    // type (a builtin, a dotted name with optional type arguments, or a
+    // function type), optional brackets and a name; after the `)` comes `{`.
+    // An expression never has a type followed by a name, and a parenthesized
+    // expression is never followed by `{` where a value is read.
+    public bool lambdaAhead() {
+        this.probeFirst = true
+        Token t = this.lambdaTok()
+        bool isLambda = false
+        bool go = true
+        if this.tokIs(t, ")") {
+            t = this.lambdaTok()
+            isLambda = this.tokIs(t, "{")
+            go = false
+        }
+        while go {
+            while t.kind == TokenKind.KEYWORD && this.lx.tokenText(t) == "const" {
+                t = this.lambdaTok()
+            }
+            t = this.lambdaSkipType(t)
+            if t == null {
+                go = false
+            } elsif t.kind != TokenKind.IDENT {
+                go = false
+            } else {
+                t = this.lambdaTok()
+                if this.tokIs(t, ",") {
+                    t = this.lambdaTok()
+                } else {
+                    if this.tokIs(t, ")") {
+                        t = this.lambdaTok()
+                        isLambda = this.tokIs(t, "{")
+                    }
+                    go = false
+                }
+            }
+        }
+        this.probeRestore()
+        return isLambda
+    }
+
+    // lambdaTok — the next token of the lambdaAhead probe: nxt first, then the
+    // probed ones.
+    public Token lambdaTok() {
+        if this.probeFirst {
+            this.probeFirst = false
+            return this.nxt
+        }
+        return this.probeNext()
+    }
+
+    // tokIs — `t` is the punctuation `p`.
+    public bool tokIs(const Token t, const string p) {
+        return t.kind == TokenKind.PUNCT && this.lx.tokenText(t) == p
+    }
+
+    // lambdaSkipType — `t` begins a type in the lambdaAhead probe: the token
+    // after the type and its brackets, or null when `t` begins no type.
+    public Token lambdaSkipType(const Token first) {
+        Token t = first
+        string tx = this.lx.tokenText(t)
+        if t.kind == TokenKind.KEYWORD && this.isBuiltinTypeWord(tx) {
+            t = this.lambdaTok()
+        } elsif this.tokIs(t, "(") {
+            // a function type: two balanced groups, then an optional `nofail`
+            if this.lambdaSkipGroup("(", ")") == false {
+                return null
+            }
+            t = this.lambdaTok()
+            if this.tokIs(t, "(") == false {
+                return null
+            }
+            if this.lambdaSkipGroup("(", ")") == false {
+                return null
+            }
+            t = this.lambdaTok()
+            if t.kind == TokenKind.KEYWORD && this.lx.tokenText(t) == "nofail" {
+                t = this.lambdaTok()
+            }
+        } elsif t.kind == TokenKind.IDENT {
+            t = this.lambdaTok()
+            while this.tokIs(t, ".") {
+                t = this.lambdaTok()
+                if t.kind != TokenKind.IDENT {
+                    return null
+                }
+                t = this.lambdaTok()
+            }
+            if this.tokIs(t, "<") {
+                if this.lambdaSkipAngles() == false {
+                    return null
+                }
+                t = this.lambdaTok()
+            }
+        } else {
+            return null
+        }
+        while this.tokIs(t, "[") {
+            if this.lambdaSkipGroup("[", "]") == false {
+                return null
+            }
+            t = this.lambdaTok()
+        }
+        return t
+    }
+
+    // lambdaSkipGroup — the `open` of a group was just read: read up to its
+    // balanced `close`. False at the end of the file.
+    public bool lambdaSkipGroup(const string open, const string close) {
+        int depth = 1
+        while depth > 0 {
+            Token t = this.lambdaTok()
+            if t.isEof() {
+                return false
+            }
+            if this.tokIs(t, open) {
+                depth = depth + 1
+            } elsif this.tokIs(t, close) {
+                depth = depth - 1
+            }
+        }
+        return true
+    }
+
+    // lambdaSkipAngles — the `<` of type arguments was just read: read up to its
+    // balanced `>` (a `>>` closes two). False at the end of the file or on a
+    // token no type argument list holds.
+    public bool lambdaSkipAngles() {
+        int depth = 1
+        while depth > 0 {
+            Token t = this.lambdaTok()
+            if t.isEof() || this.tokIs(t, "{") || this.tokIs(t, ";") {
+                return false
+            }
+            if this.tokIs(t, "<") {
+                depth = depth + 1
+            } elsif this.tokIs(t, ">") {
+                depth = depth - 1
+            } elsif this.tokIs(t, ">>") {
+                depth = depth - 2
+            }
+        }
+        return depth == 0
+    }
+
+    // isBuiltinTypeWord — `w` is the keyword of a builtin type (curIsBuiltinType).
+    public bool isBuiltinTypeWord(const string w) {
+        return w == "void" || w == "bool" || w == "byte" || w == "short" || w == "ushort" || w == "int" ||
+            w == "uint" || w == "long" || w == "ulong" || w == "pointer" || w == "float" || w == "double" ||
+            w == "complex" || w == "string" || w == "error"
+    }
+
+    // takeBodyReturns / takeBodyLocals / restoreBody — the returns and locals collected for the body
+    // being parsed, set aside while a lambda's body inside it is parsed
+    // (fly-lang/fly#377): the lambda's belong to the lambda.
+    public List<ASTReturnStmt> takeBodyReturns() {
+        List<ASTReturnStmt> r = this.bodyReturns
+        this.bodyReturns = new List<ASTReturnStmt>()
+        return r
+    }
+    public List<string> takeBodyLocals() {
+        List<string> l = this.bodyLocals
+        this.bodyLocals = new List<string>()
+        return l
+    }
+    public void restoreBody(const List<ASTReturnStmt> returns, const List<string> locals) {
+        delete this.bodyReturns
+        delete this.bodyLocals
+        this.bodyReturns = returns
+        this.bodyLocals = locals
     }
 
     // bracketDeclAhead — cur is an identifier and nxt is '[', which is ambiguous:

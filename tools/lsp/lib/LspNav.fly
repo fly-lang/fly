@@ -765,6 +765,11 @@ public class LspNavVisitor : ASTVisitor {
     public void visit(const ASTNamedType node) { }
     public void visit(const ASTArrayType node) { }
     public void visit(const ASTFunctionType node) { }
+    // a lambda: its parameters and its body, as a function's (fly-lang/fly#377)
+    public void visit(const ASTLambda node) {
+        ASTFunction f = node.getFunction()
+        f.accept(this)
+    }
     public void visit(const ASTTypeParam node) { }
     public void visit(const ASTBoolValue node) { }
     public void visit(const ASTNumberValue node) { }
