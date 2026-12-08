@@ -1,0 +1,10 @@
+// The rule of a function holds for a call through a function value
+// (fly-lang/fly#391).
+int, int divmod(const int a, const int b) {
+    return a / b, a % b
+}
+
+void main() {
+    (int, int)(const int, const int) f = divmod
+    int q = f(17, 5)
+}

@@ -1,0 +1,13 @@
+// `_` cannot be the name of a field (fly-lang/fly#391).
+class C {
+
+    int _
+
+    public C() {
+    }
+}
+
+void main() {
+    C c = new C()
+    delete c
+}

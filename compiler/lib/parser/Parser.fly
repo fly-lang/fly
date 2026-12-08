@@ -1277,6 +1277,11 @@ public class Parser {
         if this.cur.kind == TokenKind.KEYWORD {
             this.reportErrStr(DiagID.err_parser_reserved_name, this.curText())
         }
+        // `_` discards a value in a multi-assignment: it names nothing
+        // (fly-lang/fly#391)
+        if str.equals(this.curText(), "_") {
+            this.reportErr(DiagID.err_parser_discard_name)
+        }
     }
     // noteMix — record an ambiguous operator mix (ParserExpr.checkMix). It is a rule
     // about meaning, not syntax: the parse goes on, and parseModule reports every
@@ -2171,6 +2176,7 @@ public class Parser {
         this.reportWrappedCond()
         // for-in: `ident in expr { body }`
         if this.curIsIdent() && this.nxtIsKw("in") {
+            this.checkDeclName()
             ASTExpr item = ASTBuilder.CreateIdentifier(this.curLoc(), this.curText(), null)
             this.bump()
             this.bump()

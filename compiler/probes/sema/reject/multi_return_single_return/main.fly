@@ -1,0 +1,13 @@
+// `return` cannot take the first value of a call with several
+// (fly-lang/fly#391).
+int, int divmod(const int a, const int b) {
+    return a / b, a % b
+}
+
+int quotient(const int a, const int b) {
+    return divmod(a, b)
+}
+
+void main() {
+    quotient(17, 5)
+}

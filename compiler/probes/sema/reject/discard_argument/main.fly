@@ -1,0 +1,10 @@
+// `_` is no argument: it discards a value of a multi-assignment, nothing else
+// (fly-lang/fly#391).
+int, int divmod(const int a, const int b) {
+    return a / b, a % b
+}
+
+void main() {
+    int q = 0
+    divmod(17, 5, q, _)
+}

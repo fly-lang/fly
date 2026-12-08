@@ -1,0 +1,10 @@
+// `_` counts as a receiver: the receivers still match the values of the call
+// one for one (fly-lang/fly#391).
+int, int divmod(const int a, const int b) {
+    return a / b, a % b
+}
+
+void main() {
+    int q = 0
+    q, _, _ = divmod(17, 5)
+}

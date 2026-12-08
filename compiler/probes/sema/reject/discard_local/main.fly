@@ -1,0 +1,4 @@
+// `_` cannot be declared: it names nothing (fly-lang/fly#391).
+void main() {
+    int _ = 1
+}

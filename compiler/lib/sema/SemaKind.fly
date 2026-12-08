@@ -80,5 +80,9 @@ public enum SemaKind {
     FUNC_REF,
 
     // fly-lang/fly#390: a string literal with interpolations
-    INTERP
+    INTERP,
+
+    // fly-lang/fly#391: `_` as a receiver of a multi-assignment, and its type
+    // until the callee is chosen
+    DISCARD
 }

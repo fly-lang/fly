@@ -1,0 +1,9 @@
+// A call with several return values is no value: a declaration cannot take
+// the first and drop the rest. `q, _ = divmod(17, 5)` (fly-lang/fly#391).
+int, int divmod(const int a, const int b) {
+    return a / b, a % b
+}
+
+void main() {
+    int q = divmod(17, 5)
+}

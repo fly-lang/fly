@@ -1,0 +1,8 @@
+// `_` cannot be the name of a parameter (fly-lang/fly#391).
+int f(const int _) {
+    return 1
+}
+
+void main() {
+    f(2)
+}

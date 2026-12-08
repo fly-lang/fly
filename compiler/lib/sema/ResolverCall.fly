@@ -202,9 +202,21 @@ public class ResolverCall {
         ASTExpr savedPending = r.getPendingRefArg()
         r.setExpectedType(null)
         int i = 0
+        int recvFrom = (int)astArgs.size() - node.getMultiRecvCount()
         while i < astArgs.size() {
             ASTArg a = astArgs.get(i)
             ASTNode ae = a.getExpr()
+            // `_` as a receiver of a multi-assignment discards that value: it
+            // fits any slot, and takes the slot's type once the callee is
+            // chosen (fly-lang/fly#391)
+            if node.getMultiRecvCount() > 0 && i >= recvFrom && ResolverCall.isDiscardName(ae.asExpr()) {
+                SemaExpr dx = new SemaExpr(SemaKind.DISCARD, new SemaType(SemaKind.DISCARD, "_"))
+                argExprs.add(dx)
+                argLits.add("")
+                argTypes.add(dx.getType())
+                i = i + 1
+                continue
+            }
             r.setPendingRefArg(ae.asExpr())
             ae.accept(r)
             r.setPendingRefArg(savedPending)
@@ -415,6 +427,36 @@ public class ResolverCall {
                 return
             }
             ResolverCall.checkConstReceivers(r, astArgs, argExprs, mrc)
+            // a discarded slot has the type of the value it drops
+            List<SemaParam> mps = mfn.getParams()
+            int mfirst = (int)mps.size() - mrc
+            int mk = 0
+            while mk < mrc {
+                SemaExpr mrx = argExprs.get((int)argExprs.size() - mrc + mk)
+                if mrx != null && mrx.getKind() == SemaKind.DISCARD {
+                    SemaParam mp = mps.get(mfirst + mk)
+                    mrx.setType(mp.getType())
+                }
+                mk = mk + 1
+            }
+        } else {
+            // A call with several return values is no value: only a
+            // multi-assignment takes them, each one received or discarded with
+            // `_`. `int q = divmod(17, 5)` used to bind the first and drop the
+            // rest without a word (fly-lang/fly#391). As a statement of its own
+            // the call still drops them all, like any call.
+            SemaFunctionBase vfn = sema.getFunction()
+            if vfn != null && vfn.getReturnType() == null && vfn.getOutParamCount() > 1 &&
+                    r.getStmtCall() != node {
+                r.diagStr2(node.getLoc(), DiagID.err_sema_multi_value_call, node.getName(),
+                           str.convert(vfn.getOutParamCount()))
+                r.setCurrentScope(savedScope)
+                r.setCurrentExpr(null)
+                delete argLits
+                delete argTypes
+                delete argExprs
+                return
+            }
         }
 
         int j = 0
@@ -771,6 +813,19 @@ public class ResolverCall {
             i = i + 1
         }
     }
+    // isDiscardName — is `e` the bare name `_`, which discards a value in a
+    // multi-assignment (fly-lang/fly#391).
+    public static bool isDiscardName(const ASTExpr e) {
+        if e == null {
+            return false
+        }
+        ASTIdentifier id = e.asIdentifier()
+        if id == null || e.getParent() != null {
+            return false
+        }
+        return str.equals(id.getName(), "_")
+    }
+
     // checkConstReceivers — the receivers of a multi-assignment are the last `mrc`
     // arguments (the parser lowered `a, k = f()` to `f(a, k)`), and the call writes
     // each of them: a `const` one is the `cannot assign` error of `k = 1`, under the
@@ -788,7 +843,8 @@ public class ResolverCall {
             ASTArg ra = astArgs.get(i)
             ASTNode rn = ra.getExpr()
             ASTExpr re = rn.asExpr()
-            if rx != null && re != null {
+            // `_` is no variable: nothing is written
+            if rx != null && re != null && rx.getKind() != SemaKind.DISCARD {
                 ResolverExpr.noteParamWrite(r, re)
                 if ResolverExpr.writesConst(r, re, rx) {
                     string rname = "?"
@@ -1012,6 +1068,10 @@ public class ResolverCall {
     // fly-lang/fly#339), null when `pt` does not name it.
     public static SemaType bindTypeParam(const Resolver r, const SemaType pt, const SemaType at, const string name) {
         if pt == null || at == null {
+            return null
+        }
+        // a discarded slot (`_`) says nothing about the type it drops
+        if at.getKind() == SemaKind.DISCARD {
             return null
         }
         if pt.getKind() == SemaKind.TYPE_PARAM {
@@ -1399,10 +1459,10 @@ public class ResolverCall {
     }
 
     // callResultType — the type a call EXPRESSION carries. A multi-return callee
-    // has no single returnType, but its call still yields a value: the FIRST
-    // declared return (`int q = divmod(17, 5)` binds out[0]). Without this the
-    // expression is untyped, so using the call as an argument fails to match any
-    // overload. The first return type is the first synthetic trailing out param.
+    // has no single returnType: its call node carries the type of the FIRST
+    // declared return (the first synthetic trailing out param), though such a
+    // call is no value and `call` refuses it wherever one is used
+    // (fly-lang/fly#391).
     public static SemaType callResultType(const SemaFunctionBase fn) {
         SemaType rt = fn.getReturnType()
         if rt != null {
@@ -1543,8 +1603,9 @@ public class ResolverCall {
     // enclosing function. A single return contributes one; an `A,B,…` MULTI-RETURN
     // contributes one per declared type, and the callee's ABI requires every one of
     // them — passing fewer leaves the call short of its LLVM signature.
-    // getOutVar() is set to the FIRST, which is the call's rvalue (`int q = divmod(…)`
-    // binds out[0], per the language reference).
+    // getOutVar() is set to the FIRST. A call with several is no value
+    // (fly-lang/fly#391): as a statement of its own it fills the slots and
+    // nobody reads them.
     public static void synthOutVar(const Resolver r, const ASTCall node, const SemaCall sema) {
         SemaFunctionBase fn = sema.getFunction()
         if fn == null {

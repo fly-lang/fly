@@ -1,0 +1,7 @@
+// `_` cannot be the name of a function (fly-lang/fly#391).
+int _() {
+    return 1
+}
+
+void main() {
+}

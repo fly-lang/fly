@@ -1,1 +1,1 @@
-'int' is not an array; only arrays can be indexed
+'divmod' returns 2 values

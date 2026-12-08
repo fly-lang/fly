@@ -1,27 +1,90 @@
 import fly.assert
+import fly.data.List
+import fly.str
 
 // ─────────────────────────────────────────────────────────────────────────────
 // ExecMultiReturnSuite — EXECUTED multi-return call-site semantics (bug-hunt
-// Phase 1), complementing std MultiReturnSuite: expression contexts and
-// chaining. NOTE: there is NO syntax to consume out[1..n] at a call site —
-// `divmod(a,b)[1]` and `int q, int m = divmod(a,b)` are rejected by ALL
-// compilers while the docs never show a form (BUGS.md B027): the values past
-// the first are currently write-only.
+// Phase 1), complementing std MultiReturnSuite. A multi-assignment takes every
+// value of the call: each into a declared variable, or discarded with `_`
+// (fly-lang/fly#391). A call with several return values is no value: `int q =
+// divmod(a, b)` is a compile error (reject probes multi_return_single_*).
 //
 // Methods may declare several return types too (fly-lang/fly#349): called on
 // the class, through a base class and through an interface (virtual dispatch),
 // statically and through `super`.
 //
-// Assert codes: 1xx binding, 2xx expression contexts, 3xx chaining, 4xx methods.
+// Assert codes: 1xx binding, 2xx expression contexts, 3xx chaining, 4xx methods,
+// 5xx `_`.
 // ─────────────────────────────────────────────────────────────────────────────
 
 int,int execMrDivmod(const int a, const int b) {
     return a / b, a % b
 }
 
+int, int execMrDivmodChecked(const int a, const int b) {
+    if b == 0 {
+        fail 77, "zero"
+    }
+    return a / b, a % b
+}
+
 int,int execMrChained(const int a) {
-    int q = execMrDivmod(a, 3)
-    return q, q + 1
+    int q = 0
+    int r = 0
+    q, r = execMrDivmod(a, 3)
+    return q, q + r + 1
+}
+
+string, string, int execMrNames(const int n) {
+    return str.concat("first", str.convert(n)), str.concat("second", str.convert(n)), n
+}
+
+int, string execMrVia(const (int, string)(const int) f, const int x) {
+    int a = 0
+    a, _ = f(x)
+    string b = ""
+    _, b = f(x + 1)
+    return a, b
+}
+
+int, string execMrLabel(const int x) {
+    return x * 2, str.concat("n", str.convert(x))
+}
+
+T, bool execMrFirst<T>(const List<T> xs, const T none) {
+    if xs.size() == 0 {
+        return none, false
+    }
+    return xs.get(0), true
+}
+
+// a discard inside a template's body: the slot dropped has the type `bool`,
+// the one kept the type `T`
+T execMrHead<T>(const List<T> xs, const T none) {
+    T v = none
+    v, _ = execMrFirst(xs, none)
+    return v
+}
+
+bool execMrHas<T>(const List<T> xs, const T none) {
+    bool ok = false
+    _, ok = execMrFirst(xs, none)
+    return ok
+}
+
+private class ExecMrNode {
+
+    public int id
+
+    public ExecMrNode(const int id) {
+        this.id = id
+    }
+}
+
+ExecMrNode, ExecMrQ, int[] execMrMixed(const ExecMrNode keep) {
+    ExecMrQ q = {s = str.concat("q", str.convert(keep.id))}
+    int[] xs = {keep.id, keep.id + 1}
+    return keep, q, xs
 }
 
 private struct ExecMrQ {
@@ -74,26 +137,43 @@ private class ExecMrDerived : ExecMrBase {
 suite ExecMultiReturnSuite {
 
     void bindingTest() {
-        case "the call binds the first return slot": {
-            int q = execMrDivmod(17, 5)
+        case "a multi-assignment binds every return slot": {
+            int q = 0
+            int r = 0
+            q, r = execMrDivmod(17, 5)
             assert.assertEqI(q, 3, 101)
+            assert.assertEqI(r, 2, 102)
         }
     }
 
     void expressionTest() {
-        case "multi-return call inside arithmetic": {
-            int r = execMrDivmod(17, 5) * 2 + 1
+        case "a received value inside arithmetic": {
+            int q = 0
+            int m = 0
+            q, m = execMrDivmod(17, 5)
+            int r = q * 2 + 1
             assert.assertEqI(r, 7, 201)
         }
-        case "multi-return call as a call argument": {
-            assert.assertEqI(execMrDivmod(23, 10), 2, 211)
+        case "a received value as a call argument": {
+            int q = 0
+            int m = 0
+            q, m = execMrDivmod(23, 10)
+            assert.assertEqI(q, 2, 211)
+            assert.assertEqI(m, 3, 212)
+        }
+        case "a call as a statement of its own drops every value": {
+            execMrDivmod(23, 10)
+            assert.assertTrue(true, 213)
         }
     }
 
     void chainingTest() {
         case "a multi-return callee calling another": {
-            int r = execMrChained(9)
+            int r = 0
+            int n = 0
+            r, n = execMrChained(9)
             assert.assertEqI(r, 3, 301)
+            assert.assertEqI(n, 4, 302)
         }
     }
 
@@ -162,11 +242,159 @@ suite ExecMultiReturnSuite {
             assert.assertEqI(q, 8, 414)
             assert.assertEqI(r, 9, 415)
         }
-        case "a plain assignment binds the first value": {
+    }
+
+    // `_` in a multi-assignment discards that value (fly-lang/fly#391)
+    void discardTest() {
+        case "the last value of a function": {
+            int q = 0
+            q, _ = execMrDivmod(17, 5)
+            assert.assertEqI(q, 3, 501)
+        }
+        case "the first value of a function": {
+            int r = 0
+            _, r = execMrDivmod(17, 5)
+            assert.assertEqI(r, 2, 502)
+        }
+        case "each position of three values": {
+            string a = ""
+            string b = ""
+            int n = 0
+            _, b, n = execMrNames(1)
+            assert.assertTrue(b == "second1", 503)
+            assert.assertEqI(n, 1, 504)
+            a, _, n = execMrNames(2)
+            assert.assertTrue(a == "first2", 505)
+            assert.assertEqI(n, 2, 506)
+            a, b, _ = execMrNames(3)
+            assert.assertTrue(a == "first3", 507)
+            assert.assertTrue(b == "second3", 508)
+        }
+        case "several values at once, and all of them": {
+            int n = 0
+            _, _, n = execMrNames(4)
+            assert.assertEqI(n, 4, 509)
+            string a = ""
+            a, _, _ = execMrNames(5)
+            assert.assertTrue(a == "first5", 510)
+            _, _, _ = execMrNames(6)
+            _, _ = execMrDivmod(1, 1)
+        }
+        case "a discarded string is released at each call of a loop": {
+            int total = 0
+            int n = 0
+            for int i = 0; i < 200; i++ {
+                _, _, n = execMrNames(i)
+                total = total + n
+            }
+            assert.assertEqI(total, 19900, 511)
+        }
+        case "a method": {
             ExecMrBase b = new ExecMrBase()
-            int q = b.split(93)
+            int q = 0
+            int r = 0
+            q, _ = b.split(93)
+            _, r = b.split(93)
+            string s = ""
+            bool ok = false
+            s, _, ok = b.three()
             delete b
-            assert.assertEqI(q, 9, 416)
+            assert.assertEqI(q, 9, 512)
+            assert.assertEqI(r, 3, 513)
+            assert.assertTrue(s == "base", 514)
+            assert.assertTrue(ok, 515)
+        }
+        case "a static method": {
+            int n = 0
+            string s = ""
+            n, _ = ExecMrBase.twice(4)
+            _, s = ExecMrBase.twice(4)
+            assert.assertEqI(n, 8, 516)
+            assert.assertTrue(s == "twice", 517)
+        }
+        case "through a base class and through an interface": {
+            ExecMrDerived d = new ExecMrDerived()
+            ExecMrBase b = d
+            ExecMrPair p = d
+            int q = 0
+            int r = 0
+            q, _ = b.split(1234)
+            _, r = p.split(567)
+            delete d
+            assert.assertEqI(q, 12, 518)
+            assert.assertEqI(r, 67, 519)
+        }
+        case "a struct value": {
+            ExecMrBase b = new ExecMrBase()
+            ExecMrQ u = {s = "u"}
+            ExecMrQ v = {s = "v"}
+            ExecMrQ w = {s = "w"}
+            w, _ = b.swap(u, v)
+            assert.assertTrue(w.s == "v", 520)
+            _, w = b.swap(u, v)
+            delete b
+            assert.assertTrue(w.s == "u", 521)
+            assert.assertTrue(u.s == "u", 522)
+            assert.assertTrue(v.s == "v", 523)
+        }
+        case "an object, a struct and an array": {
+            ExecMrNode node = new ExecMrNode(7)
+            ExecMrNode got = null
+            ExecMrQ q = {s = ""}
+            int[] xs = {}
+            got, _, _ = execMrMixed(node)
+            assert.assertEqI(got.id, 7, 524)
+            _, q, _ = execMrMixed(node)
+            assert.assertTrue(q.s == "q7", 525)
+            _, _, xs = execMrMixed(node)
+            assert.assertEqI(xs[1], 8, 526)
+            // a discarded object is not deleted: it is still `node`
+            _, _, _ = execMrMixed(node)
+            assert.assertEqI(node.id, 7, 527)
+            delete node
+        }
+        case "a function value": {
+            int a = 0
+            string b = ""
+            a, b = execMrVia(execMrLabel, 5)
+            assert.assertEqI(a, 10, 528)
+            assert.assertTrue(b == "n6", 529)
+            (int, string)(const int) f = execMrLabel
+            a, _ = f(8)
+            assert.assertEqI(a, 16, 530)
+        }
+        case "a lambda": {
+            (int, string)(const int) f = (const int x) {
+                return x + 1, "lambda"
+            }
+            string s = ""
+            _, s = f(1)
+            assert.assertTrue(s == "lambda", 531)
+        }
+        case "a generic function: the type comes from the other arguments": {
+            List<int> xs = new List<int>()
+            xs.add(42)
+            int v = 0
+            bool ok = false
+            v, _ = execMrFirst(xs, 0)
+            _, ok = execMrFirst(xs, 0)
+            assert.assertEqI(v, 42, 532)
+            assert.assertTrue(ok, 533)
+            assert.assertEqI(execMrHead(xs, 0), 42, 536)
+            assert.assertTrue(execMrHas(xs, 0), 537)
+            delete xs
+            List<string> names = new List<string>()
+            assert.assertTrue(execMrHead(names, "none") == "none", 538)
+            assert.assertFalse(execMrHas(names, "none"), 539)
+            delete names
+        }
+        case "a failing call leaves the receiver as it was": {
+            int q = 5
+            handle {
+                q, _ = execMrDivmodChecked(1, 0)
+            }
+            assert.assertTrue(error, 534)
+            assert.assertEqI(q, 5, 535)
         }
     }
 }

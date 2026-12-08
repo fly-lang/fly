@@ -274,7 +274,10 @@ public class ResolverStmt {
         SemaExpr se = null
         ASTExpr e = node.getExpr()
         if e != null {
+            ASTCall savedStmtCall = r.getStmtCall()
+            r.setStmtCall(e.asCall())
             e.accept(r)
+            r.setStmtCall(savedStmtCall)
             se = r.getCurrentExpr()
         }
         SemaExprStmt es = SemaBuilder.CreateExprStmt(node, se)

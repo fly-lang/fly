@@ -255,6 +255,19 @@ public class CodeGenExprOps {
             pointer cell = cells.get(i)
             SemaExpr r = recvs.get(i)
             SemaType t = r.getType()
+            // `_`: the value is dropped, released as the value of a call
+            // nobody takes (an object is left alone: it goes at its `delete`)
+            if r.getKind() == SemaKind.DISCARD {
+                if CodeGenOwn.structOf(t) != null {
+                    pointer dsrc
+                    llvm.buildLoad2(b, cge.ptrType(), cell, "discard.src", dsrc)
+                    CodeGenOwn.releaseAt(cge, dsrc, t)
+                } else {
+                    CodeGenOwn.releaseAt(cge, cell, t)
+                }
+                i = i + 1
+                continue
+            }
             pointer addr = cge.genAddr(r)
             SemaClassType sc = CodeGenOwn.structOf(t)
             if sc != null {

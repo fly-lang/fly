@@ -4,7 +4,10 @@ import fly.assert
 // ─────────────────────────────────────────────────────────────────────────────
 // MultiReturnSuite — functions declaring several return types (`A,B f(x)`), the
 // out-param model's N-slot form. Per the language reference a multi-return
-// function writes out[0], out[1], … and a call site binds the FIRST value.
+// function writes out[0], out[1], … and a multi-assignment `q, r = f(x)` takes
+// every value, each into a declared variable. A single variable cannot take
+// such a call (fly-lang/fly#391): the reject probes multi_return_single_*
+// cover that error.
 //
 // Regression cover for the multi-return call fix. Three separate defects had to
 // be corrected before a single one of these could run:
@@ -16,9 +19,10 @@ import fly.assert
 //     off getReturnType(), which is null for multi-return), so codegen emitted a
 //     call short of the callee's LLVM signature and crashed inside libLLVM;
 //   * a multi-return call used as an ARGUMENT had no type, so it matched no
-//     overload — the call expression now takes the first return type.
+//     overload — such a call is no value any more (fly-lang/fly#391).
 //
-// Assert codes: 1xx two values, 2xx three+ values, 3xx call-expression typing.
+// Assert codes: 1xx two values, 2xx three+ values, 3xx values used after the
+// call, 4xx the full call form.
 // ─────────────────────────────────────────────────────────────────────────────
 
 int,int divmod(const int a, const int b) {
@@ -59,54 +63,86 @@ long,long,long,long quad(const long n) {
 
 // A multi-return function that itself CALLS one.
 int,int viaInner(const int a) {
-    int q = divmod(a, 3)
-    return q, q + 1
+    int q = 0
+    int r = 0
+    q, r = divmod(a, 3)
+    return q, q + r + 1
 }
 
 suite MultiReturnSuite {
 
     void twoValueTest() {
-        case "binds the first return value": {
-            int q = divmod(17, 5)
+        case "a multi-assignment takes both values": {
+            int q = 0
+            int r = 0
+            q, r = divmod(17, 5)
             assert.assertEqI(q, 3, 101)
+            assert.assertEqI(r, 2, 108)
         }
         case "repeated calls stay independent": {
-            int a = divmod(20, 3)
-            int b = divmod(9, 2)
+            int a = 0
+            int ar = 0
+            int b = 0
+            int br = 0
+            a, ar = divmod(20, 3)
+            b, br = divmod(9, 2)
             assert.assertEqI(a, 6, 102)
             assert.assertEqI(b, 4, 103)
-            assert.assertEqI(divmod(100, 7), 14, 104)
+            assert.assertEqI(ar, 2, 109)
+            assert.assertEqI(br, 1, 110)
+            a, ar = divmod(100, 7)
+            assert.assertEqI(a, 14, 104)
         }
         case "exact division and a zero remainder path": {
-            assert.assertEqI(divmod(12, 4), 3, 105)
-            assert.assertEqI(divmod(0, 5), 0, 106)
+            int q = 0
+            int r = 9
+            q, r = divmod(12, 4)
+            assert.assertEqI(q, 3, 105)
+            assert.assertEqI(r, 0, 111)
+            q, r = divmod(0, 5)
+            assert.assertEqI(q, 0, 106)
         }
         case "two strings": {
-            string l = splitPair()
+            string l = ""
+            string r = ""
+            l, r = splitPair()
             assert.assertStr(l, "left", 107)
+            assert.assertStr(r, "right", 112)
         }
     }
 
     void manyValueTest() {
         case "three values of mixed type": {
-            string a = triple()
+            string a = ""
+            string b = ""
+            int n = 0
+            a, b, n = triple()
             assert.assertStr(a, "alpha", 201)
+            assert.assertStr(b, "beta", 204)
+            assert.assertEqI(n, 7, 205)
         }
         case "four values": {
-            long n = quad(5)
+            long n = 0
+            long n2 = 0
+            long n3 = 0
+            long n4 = 0
+            n, n2, n3, n4 = quad(5)
             assert.assertEqL(n, 5, 202)
+            assert.assertEqL(n4, 20, 206)
         }
         case "a multi-return function calling another": {
-            int v = viaInner(9)
+            int v = 0
+            int w = 0
+            v, w = viaInner(9)
             assert.assertEqI(v, 3, 203)
+            assert.assertEqI(w, 4, 207)
         }
     }
 
     // ── the FULL call form: out slots supplied by the caller ─────────────────
-    // `f(x, va, vb)` is the only way to reach the second and later results — the
-    // short form binds out[0] and drops the rest. The trailing arguments are the
-    // caller's own variables and the callee writes straight into them (a non-const
-    // variable argument is passed BY ADDRESS).
+    // `f(x, va, vb)` passes the caller's own variables as the trailing arguments
+    // and the callee writes straight into them (a non-const variable argument is
+    // passed BY ADDRESS).
     void fullFormTest() {
         case "both results land in the caller's variables": {
             int q = 0
@@ -178,35 +214,45 @@ suite MultiReturnSuite {
             assert.assertEqI(y.a, 4, 425)
         }
         case "both forms of the same function coexist": {
-            int only = divmod(17, 5)          // short: binds the first value
+            int only = 0
+            int rest = 0
+            only, rest = divmod(17, 5)        // multi-assignment
             int q4 = 0
             int r4 = 0
             divmod(17, 5, q4, r4)             // full: both slots
             assert.assertEqI(only, q4, 416)
-            assert.assertEqI(r4, 2, 417)
+            assert.assertEqI(r4, rest, 417)
         }
     }
 
+    // The values of a call go where any value goes once they are received.
     void callExprTest() {
-        case "used directly as a call argument": {
-            // The call expression must carry the FIRST return type, or it matches
-            // no overload of assertEqI.
-            assert.assertEqI(divmod(20, 3), 6, 301)
+        case "a received value as a call argument": {
+            int q = 0
+            int r = 0
+            q, r = divmod(20, 3)
+            assert.assertEqI(q, 6, 301)
         }
-        case "used in arithmetic": {
-            int r = divmod(17, 5) + 10
-            assert.assertEqI(r, 13, 302)
+        case "a received value in arithmetic and in a comparison": {
+            int q = 0
+            int r = 0
+            q, r = divmod(17, 5)
+            assert.assertEqI(q + 10, 13, 302)
+            assert.assertTrue(q == 3, 303)
+            assert.assertFalse(r == 4, 304)
         }
-        case "used in a comparison": {
-            assert.assertTrue(divmod(17, 5) == 3, 303)
-            assert.assertFalse(divmod(17, 5) == 4, 304)
+        case "a received value as the argument of another multi-return call": {
+            int q = 0
+            int r = 0
+            q, r = divmod(100, 7)
+            q, r = divmod(q, 2)
+            assert.assertEqI(q, 7, 305)
         }
-        case "nested as the argument of another multi-return call": {
-            int v = divmod(divmod(100, 7), 2)
-            assert.assertEqI(v, 7, 305)
-        }
-        case "a string multi-return feeds a string function": {
-            assert.assertEqI(str.len(splitPair()), 4, 306)
+        case "a received string feeds a string function": {
+            string l = ""
+            string r = ""
+            l, r = splitPair()
+            assert.assertEqI(str.len(l), 4, 306)
         }
     }
 }

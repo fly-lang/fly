@@ -7,6 +7,7 @@ import fly.compiler.sema.SemaNameSpace
 import fly.compiler.sema.SemaModule
 import fly.compiler.sema.SemaFunctionBase
 import fly.compiler.sema.SemaType
+import fly.compiler.sema.SemaKind
 import fly.compiler.sema.SemaClassType
 import fly.compiler.sema.SemaFunctionType
 import fly.compiler.sema.SemaNode
@@ -706,6 +707,11 @@ public bool matchClassOrEqual(const SemaType pt, const SemaType at) {
         // a function parameter takes `null` (no function) and a function name
         // still to be chosen by it (fly-lang/fly#376, SemaFuncRef)
         return pt.isFunction()
+    }
+    // `_`, a discarded receiver of a multi-assignment, fits any slot
+    // (fly-lang/fly#391)
+    if at.getKind() == SemaKind.DISCARD {
+        return true
     }
     if pt.isEquals(at) {
         return true
