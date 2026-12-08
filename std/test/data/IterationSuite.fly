@@ -1,0 +1,473 @@
+import fly.assert
+import fly.str
+import fly.data.*
+
+// ─────────────────────────────────────────────────────────────────────────────
+// IterationSuite — every fly.data container is an Iterable (fly-lang/fly#395):
+// `for x in c` and an iterator taken by hand, the order each container gives its
+// elements in, the Entry<K, V> of a Map and a Tree, and the failure 2988 when the
+// container changes while it is walked.
+//
+// Assert codes: 1xx List, 2xx Stack, 3xx Queue, 4xx Deque, 5xx Set, 6xx Map,
+// 7xx Tree, 8xx by hand, 9xx changes that are not structural.
+// ─────────────────────────────────────────────────────────────────────────────
+
+suite IterationSuite {
+
+    void listTest() {
+        case "a List walks from index 0": {
+            List<int> l = new List<int>()
+            l.add(3)
+            l.add(1)
+            l.add(2)
+            int n = 0
+            for x in l {
+                n = n * 10 + x
+            }
+            assert.assertEqI(n, 312, 101)
+            delete l
+        }
+        case "an empty List runs nothing": {
+            List<string> l = new List<string>()
+            int hits = 0
+            for s in l {
+                hits = hits + 1
+            }
+            assert.assertEqI(hits, 0, 111)
+            delete l
+        }
+        case "add during the walk fails": {
+            List<int> l = new List<int>()
+            l.add(1)
+            l.add(2)
+            for x in l {
+                l.add(x)
+            }
+        } expect fail 2988, "container changed during iteration"
+        case "remove during the walk fails": {
+            List<int> l = new List<int>()
+            l.add(1)
+            l.add(2)
+            l.add(3)
+            for x in l {
+                l.remove(0)
+            }
+        } expect fail 2988, "container changed during iteration"
+        case "sort during the walk fails": {
+            List<int> l = new List<int>()
+            l.add(2)
+            l.add(1)
+            for x in l {
+                l.sort()
+            }
+        } expect fail 2988, "container changed during iteration"
+        case "the failure is caught by handle": {
+            List<int> l = new List<int>()
+            l.add(1)
+            l.add(2)
+            int seen = 0
+            handle {
+                for x in l {
+                    seen = seen + 1
+                    l.clear()
+                }
+            }
+            bool caught = error
+            assert.assertTrue(caught, 121)
+            assert.assertEqI(seen, 1, 122)
+            assert.assertEqI((int)l.size(), 0, 123)
+            delete l
+        }
+    }
+
+    void stackTest() {
+        case "a Stack walks from the top, as pop": {
+            Stack<int> s = new Stack<int>()
+            s.push(1)
+            s.push(2)
+            s.push(3)
+            int n = 0
+            for x in s {
+                n = n * 10 + x
+            }
+            assert.assertEqI(n, 321, 201)
+            assert.assertEqI((int)s.size(), 3, 202)
+            delete s
+        }
+        case "an empty Stack runs nothing": {
+            Stack<int> s = new Stack<int>()
+            int hits = 0
+            for x in s {
+                hits = hits + 1
+            }
+            assert.assertEqI(hits, 0, 211)
+            delete s
+        }
+        case "strings": {
+            Stack<string> s = new Stack<string>()
+            s.push("a")
+            s.push("b")
+            string all = ""
+            for x in s {
+                all = all + x
+            }
+            assert.assertStr(all, "ba", 221)
+            assert.assertStr(s.peek(), "b", 222)
+            delete s
+        }
+        case "pop during the walk fails": {
+            Stack<int> s = new Stack<int>()
+            s.push(1)
+            s.push(2)
+            for x in s {
+                int y = s.pop()
+                assert.assertEqI(y, x, 231)
+            }
+        } expect fail 2988, "container changed during iteration"
+    }
+
+    void queueTest() {
+        case "a Queue walks from the front, as dequeue": {
+            Queue<int> q = new Queue<int>()
+            q.enqueue(1)
+            q.enqueue(2)
+            q.enqueue(3)
+            int n = 0
+            for x in q {
+                n = n * 10 + x
+            }
+            assert.assertEqI(n, 123, 301)
+            delete q
+        }
+        case "a Queue whose ring wrapped": {
+            Queue<int> q = new Queue<int>()
+            int i = 0
+            while i < 8 {
+                q.enqueue(i)
+                i = i + 1
+            }
+            int a = q.dequeue()
+            int b = q.dequeue()
+            q.enqueue(8)
+            q.enqueue(9)
+            int sum = 0
+            int first = 0 - 1
+            for x in q {
+                if first < 0 {
+                    first = x
+                }
+                sum = sum + x
+            }
+            assert.assertEqI(a + b, 1, 311)
+            assert.assertEqI(first, 2, 312)
+            assert.assertEqI(sum, 44, 313)
+            delete q
+        }
+        case "enqueue during the walk fails": {
+            Queue<int> q = new Queue<int>()
+            q.enqueue(1)
+            for x in q {
+                q.enqueue(x)
+            }
+        } expect fail 2988, "container changed during iteration"
+    }
+
+    void dequeTest() {
+        case "a Deque walks from the front to the back": {
+            Deque<int> d = new Deque<int>()
+            d.pushBack(2)
+            d.pushBack(3)
+            d.pushFront(1)
+            int n = 0
+            for x in d {
+                n = n * 10 + x
+            }
+            assert.assertEqI(n, 123, 401)
+            delete d
+        }
+        case "popBack during the walk fails": {
+            Deque<int> d = new Deque<int>()
+            d.pushBack(1)
+            d.pushBack(2)
+            for x in d {
+                int y = d.popBack()
+                assert.assertEqI(y, 2, 411)
+            }
+        } expect fail 2988, "container changed during iteration"
+    }
+
+    void setTest() {
+        case "a Set gives every element once": {
+            Set<int> s = new Set<int>()
+            int i = 1
+            while i <= 20 {
+                s.add(i)
+                i = i + 1
+            }
+            s.remove(7)
+            int sum = 0
+            int hits = 0
+            for x in s {
+                sum = sum + x
+                hits = hits + 1
+            }
+            assert.assertEqI(hits, 19, 501)
+            assert.assertEqI(sum, 203, 502)
+            delete s
+        }
+        case "an empty Set runs nothing": {
+            Set<string> s = new Set<string>()
+            int hits = 0
+            for x in s {
+                hits = hits + 1
+            }
+            assert.assertEqI(hits, 0, 511)
+            delete s
+        }
+        case "adding an element already there is not a change": {
+            Set<int> s = new Set<int>()
+            int i = 0
+            while i < 6 {
+                s.add(i)
+                i = i + 1
+            }
+            int hits = 0
+            for x in s {
+                s.add(x)
+                hits = hits + 1
+            }
+            assert.assertEqI(hits, 6, 521)
+            assert.assertEqI((int)s.size(), 6, 522)
+            delete s
+        }
+        case "adding a new element during the walk fails": {
+            Set<int> s = new Set<int>()
+            s.add(1)
+            for x in s {
+                s.add(x + 100)
+            }
+        } expect fail 2988, "container changed during iteration"
+    }
+
+    void mapTest() {
+        case "a Map gives each key with its value": {
+            Map<string, int> m = new Map<string, int>()
+            m.put("ada", 36)
+            m.put("bob", 41)
+            m.put("cy", 7)
+            m.remove("cy")
+            int sum = 0
+            int hits = 0
+            for e in m {
+                assert.assertEqI(m.get(e.key), e.value, 601)
+                sum = sum + e.value
+                hits = hits + 1
+            }
+            assert.assertEqI(hits, 2, 602)
+            assert.assertEqI(sum, 77, 603)
+            delete m
+        }
+        case "the entry is a copy": {
+            Map<string, int> m = new Map<string, int>()
+            m.put("ada", 36)
+            for e in m {
+                Entry<string, int> mine = e
+                mine.value = 0
+                mine.key = "x"
+            }
+            assert.assertEqI(m.get("ada"), 36, 611)
+            assert.assertTrue(m.has("ada"), 612)
+            delete m
+        }
+        case "a put on a key already there is not a change": {
+            Map<int, int> m = new Map<int, int>()
+            int i = 0
+            while i < 6 {
+                m.put(i, i)
+                i = i + 1
+            }
+            int hits = 0
+            for e in m {
+                m.put(e.key, e.value * 2)
+                hits = hits + 1
+            }
+            assert.assertEqI(hits, 6, 621)
+            assert.assertEqI(m.get(5), 10, 622)
+            delete m
+        }
+        case "a put of a new key during the walk fails": {
+            Map<int, int> m = new Map<int, int>()
+            m.put(1, 1)
+            for e in m {
+                m.put(e.key + 100, 0)
+            }
+        } expect fail 2988, "container changed during iteration"
+        case "remove during the walk fails": {
+            Map<int, int> m = new Map<int, int>()
+            m.put(1, 1)
+            m.put(2, 2)
+            for e in m {
+                m.remove(e.key)
+            }
+        } expect fail 2988, "container changed during iteration"
+    }
+
+    void treeTest() {
+        case "a Tree gives its entries in ascending key order": {
+            Tree<int, string> t = new Tree<int, string>()
+            t.put(30, "c")
+            t.put(10, "a")
+            t.put(40, "d")
+            t.put(20, "b")
+            string all = ""
+            int last = 0
+            for e in t {
+                assert.assertTrue(e.key > last, 701)
+                last = e.key
+                all = all + e.value
+            }
+            assert.assertStr(all, "abcd", 702)
+            delete t
+        }
+        case "a large Tree": {
+            Tree<int, int> t = new Tree<int, int>()
+            int i = 0
+            while i < 1000 {
+                t.put((i * 7919) % 1000, i)
+                i = i + 1
+            }
+            int hits = 0
+            int prev = 0 - 1
+            for e in t {
+                assert.assertEqI(e.key, prev + 1, 711)
+                prev = e.key
+                hits = hits + 1
+            }
+            assert.assertEqI(hits, 1000, 712)
+            delete t
+        }
+        case "an empty Tree runs nothing": {
+            Tree<string, int> t = new Tree<string, int>()
+            int hits = 0
+            for e in t {
+                hits = hits + 1
+            }
+            assert.assertEqI(hits, 0, 721)
+            delete t
+        }
+        case "break leaves a Tree walk half way": {
+            Tree<int, int> t = new Tree<int, int>()
+            int i = 0
+            while i < 50 {
+                t.put(i, i)
+                i = i + 1
+            }
+            int seen = 0
+            for e in t {
+                seen = seen + 1
+                if e.key == 9 {
+                    break
+                }
+            }
+            assert.assertEqI(seen, 10, 731)
+            delete t
+        }
+        case "a put on a key already there is not a change": {
+            Tree<int, int> t = new Tree<int, int>()
+            t.put(1, 1)
+            t.put(2, 2)
+            int hits = 0
+            for e in t {
+                t.put(e.key, 0)
+                hits = hits + 1
+            }
+            assert.assertEqI(hits, 2, 741)
+            assert.assertEqI(t.get(2), 0, 742)
+            delete t
+        }
+        case "remove during the walk fails": {
+            Tree<int, int> t = new Tree<int, int>()
+            t.put(1, 1)
+            t.put(2, 2)
+            t.put(3, 3)
+            for e in t {
+                t.remove(e.key)
+            }
+        } expect fail 2988, "container changed during iteration"
+    }
+
+    void byHandTest() {
+        case "an iterator taken by hand": {
+            Map<string, int> m = new Map<string, int>()
+            m.put("a", 1)
+            m.put("b", 2)
+            Iterator<Entry<string, int>> it = m.iterator()
+            int sum = 0
+            while it.hasNext() {
+                Entry<string, int> e = it.next()
+                sum = sum + e.value
+            }
+            assert.assertEqI(sum, 3, 801)
+            assert.assertFalse(it.hasNext(), 802)
+            delete it
+            delete m
+        }
+        case "next() past the end gives the zero value": {
+            Stack<int> s = new Stack<int>()
+            s.push(5)
+            Iterator<int> it = s.iterator()
+            assert.assertEqI(it.next(), 5, 811)
+            assert.assertEqI(it.next(), 0, 812)
+            delete it
+            delete s
+        }
+        case "two iterators over one container": {
+            List<int> l = new List<int>()
+            l.add(1)
+            l.add(2)
+            int n = 0
+            for x in l {
+                for y in l {
+                    n = n + x * y
+                }
+            }
+            assert.assertEqI(n, 9, 821)
+            delete l
+        }
+        case "an iterator made before a change fails at its next step": {
+            Tree<int, int> t = new Tree<int, int>()
+            t.put(1, 1)
+            Iterator<Entry<int, int>> it = t.iterator()
+            t.put(2, 2)
+            bool more = it.hasNext()
+            assert.assertTrue(more, 831)
+        } expect fail 2988, "container changed during iteration"
+    }
+
+    void quietChangeTest() {
+        case "List.set during the walk is not a change": {
+            List<int> l = new List<int>()
+            l.add(1)
+            l.add(2)
+            pointer i = 0
+            for x in l {
+                l.set(i, x * 10)
+                i = i + 1
+            }
+            assert.assertEqI(l.get(0) + l.get(1), 30, 901)
+            delete l
+        }
+        case "a new walk after a change is fine": {
+            List<int> l = new List<int>()
+            l.add(1)
+            l.add(2)
+            l.remove(0)
+            int sum = 0
+            for x in l {
+                sum = sum + x
+            }
+            assert.assertEqI(sum, 2, 911)
+            delete l
+        }
+    }
+}

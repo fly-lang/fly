@@ -14,8 +14,10 @@ public class List<T> : Iterable<T> {
     pointer len
     pointer cap
     pointer stride
+    pointer mods            // structural changes so far: what an iterator checks (fly-lang/fly#395)
 
     public List() {
+        this.mods = 0
         this.items = 0
         this.len = 0
         this.cap = 0
@@ -44,6 +46,7 @@ public class List<T> : Iterable<T> {
         }
         fly.llvm.slotPokeT(this.items, this.len * this.stride, val)
         this.len = this.len + 1
+        this.mods = this.mods + 1
     }
 
     public T get(const pointer idx) {
@@ -67,7 +70,7 @@ public class List<T> : Iterable<T> {
     }
 
     // iterator — a new iterator over the elements, from index 0 (fly-lang/fly#394):
-    // what `for x in list` walks.
+    // what `for x in list` walks. The caller deletes it.
     public Iterator<T> iterator() {
         return new ListIterator<T>(this)
     }
@@ -127,6 +130,7 @@ public class List<T> : Iterable<T> {
         }
         fly.llvm.slotPokeT(this.items, idx * this.stride, val)
         this.len = this.len + 1
+        this.mods = this.mods + 1
     }
 
     // sort — the elements in their natural order (fly-lang/fly#213): integers
@@ -137,6 +141,7 @@ public class List<T> : Iterable<T> {
     // element: introsort — quicksort on a median of three, heapsort when the
     // quicksort goes past 2·log2(n) levels, insertion sort under 17 elements.
     public void sort() {
+        this.mods = this.mods + 1
         int depth = 0
         pointer n = this.len
         while n > 1 {
@@ -162,10 +167,12 @@ public class List<T> : Iterable<T> {
             fly.llvm.memmove(dst, src, nbytes)
         }
         this.len = this.len - 1
+        this.mods = this.mods + 1
     }
 
     // clear — release every element; the storage stays for the next add().
     public void clear() {
+        this.mods = this.mods + 1
         T probe
         pointer i = 0
         while i < this.len {
@@ -374,19 +381,30 @@ public class List<T> : Iterable<T> {
 public class ListIterator<T> : Iterator<T> {
     List<T> list
     pointer at
+    pointer seen
 
     public ListIterator(const List<T> list) {
         this.list = list
         this.at = 0
+        this.seen = list.mods
     }
 
     public bool hasNext() {
-        return this.at < this.list.size()
+        this.check()
+        return this.at < this.list.len
     }
 
     public T next() {
+        this.check()
         T x = this.list.get(this.at)
         this.at = this.at + 1
         return x
+    }
+
+    // check — fails when the list changed since this iterator was made.
+    private void check() {
+        if this.seen != this.list.mods {
+            fail 2988, "container changed during iteration"
+        }
     }
 }

@@ -26,3 +26,10 @@ public interface Iterable<T> {
     // iterator is a new Iterator<T> at the first element, deleted by its user.
     Iterator<T> iterator()
 }
+
+// Entry — a key with its value: what a Map and a Tree give to `for e in m`
+// (fly-lang/fly#395). A copy: writing its fields does not change the container.
+public struct Entry<K, V> {
+    K key
+    V value
+}

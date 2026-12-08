@@ -5,13 +5,15 @@ namespace fly.data
 // caller (returns a fresh value and releases the slot); free releases live elements.
 // Sizes and indices are `pointer` (the Fly usize); len==0 guards make the
 // top-of-stack decrements unsigned-safe.
-public class Stack<T> {
+public class Stack<T> : Iterable<T> {
     pointer items
     pointer len
     pointer cap
     pointer stride
+    pointer mods            // structural changes so far: what an iterator checks (fly-lang/fly#395)
 
     public Stack() {
+        this.mods = 0
         this.items = 0
         this.len = 0
         this.cap = 0
@@ -40,6 +42,7 @@ public class Stack<T> {
         }
         fly.llvm.slotPokeT(this.items, this.len * this.stride, val)
         this.len = this.len + 1
+        this.mods = this.mods + 1
     }
 
     public T pop() {
@@ -53,6 +56,7 @@ public class Stack<T> {
         T probe
         fly.llvm.slotFreeT(this.items, newlen * this.stride, probe)
         this.len = newlen
+        this.mods = this.mods + 1
         return res
     }
 
@@ -71,6 +75,12 @@ public class Stack<T> {
         return this.len == 0
     }
 
+    // iterator — a new iterator over the elements, the top first: the order pop()
+    // gives them (fly-lang/fly#395). The caller deletes it.
+    public Iterator<T> iterator() {
+        return new StackIterator<T>(this)
+    }
+
     public pointer size() {
         return this.len
     }
@@ -78,6 +88,7 @@ public class Stack<T> {
     // clear — release every element and the storage: the container is empty, as a
     // new one, and may be filled again.
     public void clear() {
+        this.mods = this.mods + 1
         T probe
         pointer i = 0
         while i < this.len {
@@ -98,5 +109,42 @@ public class Stack<T> {
     // delete() — the elements and the storage go with the container.
     delete() {
         this.clear()
+    }
+}
+
+// StackIterator — the iterator of a Stack: from the top down.
+public class StackIterator<T> : Iterator<T> {
+    Stack<T> stack
+    pointer left
+    pointer seen
+
+    public StackIterator(const Stack<T> stack) {
+        this.stack = stack
+        this.left = stack.len
+        this.seen = stack.mods
+    }
+
+    public bool hasNext() {
+        this.check()
+        return this.left > 0
+    }
+
+    public T next() {
+        this.check()
+        T res
+        if this.left == 0 {
+            T def
+            return def
+        }
+        this.left = this.left - 1
+        fly.llvm.slotReadT(this.stack.items, this.left * this.stack.stride, res)
+        return res
+    }
+
+    // check — fails when the stack changed since this iterator was made.
+    private void check() {
+        if this.seen != this.stack.mods {
+            fail 2988, "container changed during iteration"
+        }
     }
 }

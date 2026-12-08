@@ -5,15 +5,17 @@ namespace fly.data
 // dequeue transfers ownership to the caller; free releases live elements.
 // Sizes, cursors and indices are `pointer` (the Fly usize). head/tail wrap with
 // `& (cap - 1)` over power-of-two capacities: unsigned wraparound stays correct.
-public class Queue<T> {
+public class Queue<T> : Iterable<T> {
     pointer items
     pointer head
     pointer tail
     pointer len
     pointer cap
     pointer stride
+    pointer mods            // structural changes so far: what an iterator checks (fly-lang/fly#395)
 
     public Queue() {
+        this.mods = 0
         this.items = 0
         this.head = 0
         this.tail = 0
@@ -58,6 +60,7 @@ public class Queue<T> {
         fly.llvm.slotPokeT(this.items, this.tail * this.stride, val)
         this.tail = (this.tail + 1) & (this.cap - 1)
         this.len = this.len + 1
+        this.mods = this.mods + 1
     }
 
     public T dequeue() {
@@ -71,6 +74,7 @@ public class Queue<T> {
         fly.llvm.slotFreeT(this.items, this.head * this.stride, probe)
         this.head = (this.head + 1) & (this.cap - 1)
         this.len = this.len - 1
+        this.mods = this.mods + 1
         return res
     }
 
@@ -88,6 +92,12 @@ public class Queue<T> {
         return this.len == 0
     }
 
+    // iterator — a new iterator over the elements, the front first: the order
+    // dequeue() gives them (fly-lang/fly#395). The caller deletes it.
+    public Iterator<T> iterator() {
+        return new QueueIterator<T>(this)
+    }
+
     public pointer size() {
         return this.len
     }
@@ -95,6 +105,7 @@ public class Queue<T> {
     // clear — release every element and the storage: the container is empty, as a
     // new one, and may be filled again.
     public void clear() {
+        this.mods = this.mods + 1
         T probe
         pointer i = 0
         while i < this.len {
@@ -118,5 +129,43 @@ public class Queue<T> {
     // delete() — the elements and the storage go with the container.
     delete() {
         this.clear()
+    }
+}
+
+// QueueIterator — the iterator of a Queue: from the front to the back.
+public class QueueIterator<T> : Iterator<T> {
+    Queue<T> queue
+    pointer at
+    pointer seen
+
+    public QueueIterator(const Queue<T> queue) {
+        this.queue = queue
+        this.at = 0
+        this.seen = queue.mods
+    }
+
+    public bool hasNext() {
+        this.check()
+        return this.at < this.queue.len
+    }
+
+    public T next() {
+        this.check()
+        T res
+        if this.at >= this.queue.len {
+            T def
+            return def
+        }
+        pointer idx = (this.queue.head + this.at) & (this.queue.cap - 1)
+        fly.llvm.slotReadT(this.queue.items, idx * this.queue.stride, res)
+        this.at = this.at + 1
+        return res
+    }
+
+    // check — fails when the queue changed since this iterator was made.
+    private void check() {
+        if this.seen != this.queue.mods {
+            fail 2988, "container changed during iteration"
+        }
     }
 }
