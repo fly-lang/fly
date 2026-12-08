@@ -92,6 +92,44 @@ public class ResolverStmt {
         }
     }
 
+    // foldConstLocal — a `const` local whose initializer is a constant is a
+    // constant (fly-lang/fly#392): its value is kept on the variable, where
+    // SemaConstFold reads it, so the local is folded like a `static const` field
+    // and can be a case label. The value is the one the program computes (shifts
+    // as it runs them); an initializer that overflows was reported at its
+    // operator and leaves no value. Kept only when it has the kind of the
+    // declared type; any other `const` local stays a read-only variable.
+    public static void foldConstLocal(const SemaLocalVar slv, const SemaExpr init) {
+        if slv.isConstant() == false {
+            return
+        }
+        SemaType t = slv.getType()
+        if t == null {
+            return
+        }
+        SemaConstFold cf = new SemaConstFold()
+        cf.setRunTimeShifts(true)
+        SemaConstValue cv = cf.fold(init)
+        delete cf
+        if cv == null {
+            return
+        }
+        SemaConstKind k = cv.getKind()
+        bool sameKind = false
+        if k == SemaConstKind.CONST_INT {
+            sameKind = t.isInteger() || t.isEnum()
+        } elsif k == SemaConstKind.CONST_BOOL {
+            sameKind = t.isBool()
+        } elsif k == SemaConstKind.CONST_FLOAT {
+            sameKind = t.isFloat()
+        } elsif k == SemaConstKind.CONST_STRING {
+            sameKind = t.isString()
+        }
+        if sameKind {
+            slv.setConstInit(cv)
+        }
+    }
+
     // decl — a local variable declaration, registered in the current scope.
     public static void decl(const Resolver r, const ASTDeclStmt node) {
         ASTLocalVar lv = node.getLocalVar()
@@ -135,6 +173,7 @@ public class ResolverStmt {
             if init != null {
                 checkAssignTypes(r, ie.getLoc(), slv.getType(), init.getType())
                 checkNarrowing(r, ie.getLoc(), slv.getType(), init)
+                ResolverStmt.foldConstLocal(slv, init)
             }
         }
         // `T[] k` with NEITHER a size NOR an initializer has no length to give it,

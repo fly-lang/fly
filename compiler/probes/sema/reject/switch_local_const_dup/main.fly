@@ -1,0 +1,19 @@
+// A local constant and a literal with the same value are the same label
+// (fly-lang/fly#392).
+int pick(const int v) {
+    const int L = 2 + 2
+    int r = 0
+    switch v {
+        case 4:
+            r = 10
+        case L:
+            r = 20
+        default:
+            r = 9
+    }
+    return r
+}
+
+void main() {
+    int r = pick(4)
+}

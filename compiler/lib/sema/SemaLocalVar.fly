@@ -4,17 +4,32 @@ import fly.compiler.sema.SemaVisitor
 import fly.compiler.sema.SemaKind
 import fly.compiler.sema.SemaVar
 import fly.compiler.sema.SemaType
+import fly.compiler.sema.SemaConstValue
 import fly.compiler.ast.ASTVar
 
 // SemaLocalVar — a resolved function/method local variable: a SemaVar of kind
 // LOCAL_VAR. `deleteAtExit` marks the hidden iterator of a `for … in`: leaving
-// its scope deletes the object it holds (fly-lang/fly#394).
+// its scope deletes the object it holds (fly-lang/fly#394). `constInit` is the
+// value of a `const` local whose initializer is a constant: such a local is a
+// constant itself (fly-lang/fly#392).
 public class SemaLocalVar : SemaVar {
     bool deleteAtExit
+    SemaConstValue constInit
 
     public SemaLocalVar(const ASTVar varAst, const SemaType type) {
         super(varAst, SemaKind.LOCAL_VAR, type)
         this.deleteAtExit = false
+        this.constInit = null
+    }
+
+    // getConstInit — the folded initializer (SemaConstFold) of a `const` local
+    // whose initializer is a constant; null for any other local.
+    public SemaConstValue getConstInit() {
+        return this.constInit
+    }
+
+    public void setConstInit(const SemaConstValue constInit) {
+        this.constInit = constInit
     }
 
     public bool isDeleteAtExit() {

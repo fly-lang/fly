@@ -1,0 +1,17 @@
+// A `const` local computed from a parameter, and a `const` parameter itself,
+// are not known when the program is compiled (fly-lang/fly#392).
+int pick(const int v, const int k) {
+    const int L = k + 1
+    int r = 0
+    switch v {
+        case L:
+            r = 10
+        default:
+            r = 9
+    }
+    return r
+}
+
+void main() {
+    int r = pick(4, 3)
+}

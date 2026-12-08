@@ -1,0 +1,21 @@
+// A `const` local whose initializer is not a constant (a call here) is a
+// read-only variable, not a constant: it is no label (fly-lang/fly#392).
+int compute() {
+    return 4
+}
+
+int pick(const int v) {
+    const int L = compute()
+    int r = 0
+    switch v {
+        case L:
+            r = 10
+        default:
+            r = 9
+    }
+    return r
+}
+
+void main() {
+    int r = pick(4)
+}

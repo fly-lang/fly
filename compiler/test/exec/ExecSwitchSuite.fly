@@ -10,7 +10,8 @@ import fly.assert
 //
 // Assert codes: 1xx dispatch, 2xx no fall-through, 3xx value lists,
 // 4xx default, 5xx interactions, 6xx braced bodies, 7xx a whole switch over an enum
-// counts as returning (fly-lang/fly#205).
+// counts as returning (fly-lang/fly#205), 8xx a `const` local with a constant
+// initializer as a label (fly-lang/fly#392).
 // ─────────────────────────────────────────────────────────────────────────────
 
 int execSwitchPick(const int v) {
@@ -44,6 +45,82 @@ int execSwitchSuitRank(const ExecSwitchSuit s) {
         case ExecSwitchSuit.SPADES:
             return 4
     }
+}
+
+class ExecSwitchLimits {
+    public static const int BASE = 10
+    public static const byte SMALL = 3
+}
+
+// a `const` local whose initializer is a constant is a label
+int execSwitchLocalConst(const int v) {
+    const int FOUR = 4
+    const int NEG = -7
+    switch v {
+        case FOUR:
+            return 40
+        case NEG:
+            return 70
+        default:
+            return 0
+    }
+}
+
+// labels from expressions over local constants, `static const` fields and
+// earlier local constants, with a cast and a value list
+int execSwitchLocalExpr(const int v) {
+    const int STEP = 2
+    const int FIRST = ExecSwitchLimits.BASE + STEP
+    const int SECOND = FIRST * STEP + (int)ExecSwitchLimits.SMALL
+    const long WIDE = 100
+    switch v {
+        case FIRST:
+            return 1
+        case SECOND, SECOND + 1:
+            return 2
+        case FIRST - ExecSwitchLimits.BASE:
+            return 3
+        case (int)WIDE << STEP:
+            return 4
+        default:
+            return 0
+    }
+}
+
+// an enum-typed local constant, among enum values
+int execSwitchLocalEnum(const ExecSwitchSuit s) {
+    const ExecSwitchSuit TRUMP = ExecSwitchSuit.HEARTS
+    switch s {
+        case TRUMP:
+            return 9
+        case ExecSwitchSuit.CLUBS, ExecSwitchSuit.DIAMONDS:
+            return 1
+        case ExecSwitchSuit.SPADES:
+            return 2
+    }
+}
+
+// a byte subject takes local constants that fit it; a bool one a bool constant
+int execSwitchLocalByte(const byte b, const bool flag) {
+    const byte TOP = 255
+    const int MID = 100 + 28
+    const bool YES = 1 < 2
+    int r = 0
+    switch b {
+        case TOP:
+            r = 1
+        case MID:
+            r = 2
+        default:
+            r = 3
+    }
+    switch flag {
+        case YES:
+            r = r + 10
+        default:
+            r = r + 20
+    }
+    return r
 }
 
 string execSwitchSuitName(const ExecSwitchSuit s) {
@@ -245,6 +322,49 @@ suite ExecSwitchSuite {
                 string _n = execSwitchSuitName(ExecSwitchSuit.SPADES)
             }
             assert.assertTrue(error, 712)
+        }
+    }
+
+    void localConstTest() {
+        case "a const local with a literal initializer is a label": {
+            assert.assertEqI(execSwitchLocalConst(4), 40, 801)
+            assert.assertEqI(execSwitchLocalConst(-7), 70, 802)
+            assert.assertEqI(execSwitchLocalConst(5), 0, 803)
+        }
+        case "a label is an expression over local and static const constants": {
+            assert.assertEqI(execSwitchLocalExpr(12), 1, 811)
+            assert.assertEqI(execSwitchLocalExpr(27), 2, 812)
+            assert.assertEqI(execSwitchLocalExpr(28), 2, 813)
+            assert.assertEqI(execSwitchLocalExpr(2), 3, 814)
+            assert.assertEqI(execSwitchLocalExpr(400), 4, 815)
+            assert.assertEqI(execSwitchLocalExpr(10), 0, 816)
+        }
+        case "an enum-typed const local is a label and counts as its value": {
+            assert.assertEqI(execSwitchLocalEnum(ExecSwitchSuit.HEARTS), 9, 821)
+            assert.assertEqI(execSwitchLocalEnum(ExecSwitchSuit.DIAMONDS), 1, 822)
+            assert.assertEqI(execSwitchLocalEnum(ExecSwitchSuit.SPADES), 2, 823)
+        }
+        case "byte and bool subjects take const locals": {
+            byte top = 255
+            byte mid = 128
+            byte low = 1
+            assert.assertEqI(execSwitchLocalByte(top, true), 11, 831)
+            assert.assertEqI(execSwitchLocalByte(mid, false), 22, 832)
+            assert.assertEqI(execSwitchLocalByte(low, true), 13, 833)
+        }
+        case "a const local in a nested block is a label there": {
+            int r = 0
+            int v = 6
+            if v > 0 {
+                const int HALF = 3
+                switch v {
+                    case HALF * 2:
+                        r = 1
+                    default:
+                        r = 2
+                }
+            }
+            assert.assertEqI(r, 1, 841)
         }
     }
 }
