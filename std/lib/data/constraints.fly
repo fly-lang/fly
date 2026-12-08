@@ -2,7 +2,7 @@ namespace fly.data
 
 // The three constraints the compiler knows (fly-lang/fly#382), for a type
 // parameter that must be compared or hashed: `T : Comparable<T>`,
-// `K : Hashable<K> & Equatable<K>`.
+// `K : Hashable<K>`. A type parameter has one constraint.
 //
 // The numbers, bool, pointer, string and enums satisfy all three on their own,
 // and a struct when every member does: `x.equals(y)`, `x.compare(y)` and

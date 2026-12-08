@@ -4,7 +4,7 @@ import fly.str
 
 // ─────────────────────────────────────────────────────────────────────────────
 // ExecConstraintsSuite — EXECUTED generic constraints (fly-lang/fly#382):
-// `T : Bound`, several joined with `&`, fly.data's Equatable, Comparable and
+// `T : Bound`, one per parameter, fly.data's Equatable, Comparable and
 // Hashable through the builtin types, enums and structs, a class implementing
 // them, a generic interface called through, a class constraint. The refused
 // instances are the sema probes compiler/probes/sema/reject/bound_*, the
@@ -103,11 +103,12 @@ T conMax<T : Comparable<T>>(const T a, const T b) {
     return b
 }
 
-bool conSame<T : Equatable<T> & Hashable<T>>(const T a, const T b) {
-    if a.equals(b) {
-        return a.hash() == b.hash()
-    }
-    return false
+bool conEq<T : Equatable<T>>(const T a, const T b) {
+    return a.equals(b)
+}
+
+bool conSameHash<T : Hashable<T>>(const T a, const T b) {
+    return a.hash() == b.hash()
 }
 
 T conGrown<T : ConShape<T>>(const T s, const int k) {
@@ -189,25 +190,25 @@ suite ExecConstraintsSuite {
 
     void equatableTest() {
         case "builtin values": {
-            assert.assertTrue(conSame(5, 5), 201)
-            assert.assertFalse(conSame(5, 6), 202)
-            assert.assertTrue(conSame(conBang("a"), conBang("a")), 203)
-            assert.assertFalse(conSame("a", conBang("a")), 204)
-            assert.assertTrue(conSame(0.0, -0.0), 205)
+            assert.assertTrue(conEq(5, 5) && conSameHash(5, 5), 201)
+            assert.assertFalse(conEq(5, 6), 202)
+            assert.assertTrue(conEq(conBang("a"), conBang("a")) && conSameHash(conBang("a"), conBang("a")), 203)
+            assert.assertFalse(conEq("a", conBang("a")), 204)
+            assert.assertTrue(conEq(0.0, -0.0) && conSameHash(0.0, -0.0), 205)
             pointer p = 16
-            assert.assertTrue(conSame(p, p), 206)
+            assert.assertTrue(conEq(p, p) && conSameHash(p, p), 206)
         }
         case "structs, strings and inherited members included": {
             ConNamed a = {name = "x", weight = 1.5}
             ConNamed b = {name = "x", weight = 1.5}
             ConNamed c = {name = "y", weight = 1.5}
-            assert.assertTrue(conSame(a, b), 211)
-            assert.assertFalse(conSame(a, c), 212)
+            assert.assertTrue(conEq(a, b) && conSameHash(a, b), 211)
+            assert.assertFalse(conEq(a, c), 212)
             ConTagged t1 = {x = 1, y = 2, color = ConColor.RED}
             ConTagged t2 = {x = 1, y = 2, color = ConColor.RED}
             ConTagged t3 = {x = 1, y = 3, color = ConColor.RED}
-            assert.assertTrue(conSame(t1, t2), 213)
-            assert.assertFalse(conSame(t1, t3), 214)
+            assert.assertTrue(conEq(t1, t2) && conSameHash(t1, t2), 213)
+            assert.assertFalse(conEq(t1, t3), 214)
         }
         case "hash on a value directly": {
             int h = 42
@@ -224,8 +225,8 @@ suite ExecConstraintsSuite {
             ConPerson b = new ConPerson(40, "bob")
             ConPerson c = new ConPerson(30, "ann")
             assert.assertTrue(conMax(a, b) == b, 301)
-            assert.assertTrue(conSame(a, c), 302)
-            assert.assertFalse(conSame(a, b), 303)
+            assert.assertTrue(conEq(a, c) && conSameHash(a, c), 302)
+            assert.assertFalse(conEq(a, b), 303)
             delete a
             delete b
             delete c

@@ -128,31 +128,27 @@ public class ASTNamedType : ASTType {
     }
 }
 
-// ASTTypeParam — a generic type parameter as declared: `T`, or `T : A & B`
-// with its constraints (fly-lang/fly#382), each an interface or a class.
+// ASTTypeParam — a generic type parameter as declared: `T`, or `T : Bound`
+// with its constraint (fly-lang/fly#382), an interface or a class. One
+// constraint per parameter.
 public class ASTTypeParam : ASTType {
 
     string name
-    List<ASTType> bounds
+    ASTType bound   // null = unconstrained
 
     public ASTTypeParam(const SourceLocation loc, const string name) {
         super(loc, ASTTypeKind.TYPE_PARAM)
         this.name = name
-        this.bounds = new List<ASTType>()
-    }
-
-    delete() {
-        delete this.bounds
     }
 
     public string getName() {
         return this.name
     }
-    public List<ASTType> getBounds() {
-        return this.bounds
+    public ASTType getBound() {
+        return this.bound
     }
-    public void addBound(const ASTType t) {
-        this.bounds.add(t)
+    public void setBound(const ASTType t) {
+        this.bound = t
     }
 
     public ASTTypeParam asTypeParam() {

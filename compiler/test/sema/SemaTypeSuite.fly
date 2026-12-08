@@ -1,7 +1,6 @@
 import fly.compiler.basic.*
 import fly.compiler.sema.*
 import fly.assert
-import fly.data.List
 
 // ─────────────────────────────────────────────────────────────────────────────
 // SemaTypeSuite — Stage 2: the builtin/array/type-param hierarchy. Predicates,
@@ -97,11 +96,9 @@ suite SemaTypeSuite {
             assert.assertTrue(tp.getKind() == SemaKind.TYPE_PARAM, 53)
             assert.assertStr(tp.getName(), "T", 54)
             assert.assertTrue(tp.isClass() == false, 55)
-            List<SemaType> none = tp.getBounds()
-            assert.assertEqI((int)none.size(), 0, 56)
-            tp.addBound(elem)
-            List<SemaType> bs = tp.getBounds()
-            SemaType bd = bs.get(0)
+            assert.assertTrue(tp.getBound() == null, 56)
+            tp.setBound(elem)
+            SemaType bd = tp.getBound()
             assert.assertTrue(bd.isInteger(), 57)
             assert.assertTrue(tp.asTypeParam() == tp, 58)
             delete casePool

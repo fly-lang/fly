@@ -1229,11 +1229,11 @@ public class ResolverCall {
     // and then up the inheritance chain (so inherited methods resolve too).
     public static SemaCall resolveMethodCall(const Resolver r, const ASTCall node, const SemaType parentType,
             const List<SemaType> argTypes) {
-        // a T in the body of a generic function: what its constraints declare
+        // a T in the body of a generic function: what its constraint declares
         // (fly-lang/fly#382)
         SemaTypeParam ptp = parentType.asTypeParam()
         if ptp != null {
-            Symbol bsym = ResolverBound.lookupInBounds(r.getReg(), ptp, node.getName(), argTypes)
+            Symbol bsym = ResolverBound.lookupInBound(r.getReg(), ptp, node.getName(), argTypes)
             return ResolverCall.makeCall(node, bsym)
         }
         SemaClassType cls = parentType.asClass()

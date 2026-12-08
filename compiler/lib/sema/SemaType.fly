@@ -8,7 +8,6 @@ import fly.compiler.sema.SemaFunctionType
 import fly.compiler.sema.SemaBuilder
 import fly.compiler.sema.semaIntRank
 import fly.compiler.sema.semaFloatRank
-import fly.data.List
 import fly.str as s   // aliased: this class defines a str() method
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -314,31 +313,26 @@ public class SemaArrayType : SemaType {
     }
 }
 
-// SemaTypeParam — a generic type variable (T, U) and its constraints, each an
+// SemaTypeParam — a generic type variable (T, U) and its constraint, an
 // interface or a class (fly-lang/fly#382): in the template's body a method
-// called on a T is looked up in them. Substituted away during
+// called on a T is looked up in it. Substituted away during
 // monomorphization; never reaches CodeGen.
 public class SemaTypeParam : SemaType {
 
-    List<SemaType> bounds   // empty = unconstrained
+    SemaType bound   // null = unconstrained
 
     public SemaTypeParam(const string typeName) {
         super(SemaKind.TYPE_PARAM, typeName)
-        this.bounds = new List<SemaType>()
     }
 
-    delete() {
-        delete this.bounds
+    public SemaType getBound() {
+        return this.bound
     }
-
-    public List<SemaType> getBounds() {
-        return this.bounds
+    public void setBound(const SemaType bound) {
+        this.bound = bound
     }
     public SemaTypeParam asTypeParam() {
         return this
-    }
-    public void addBound(const SemaType bound) {
-        this.bounds.add(bound)
     }
     public bool isClass() {
         return false

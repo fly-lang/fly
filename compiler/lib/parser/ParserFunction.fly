@@ -16,7 +16,7 @@ public class ParserFunction {
     public ParserFunction() { }
 
     // parseTypeParams — generic type parameter declarations: `<T, U : Bound>`,
-    // several constraints joined with `&` (`K : Hashable<K> & Equatable<K>`).
+    // one constraint per parameter.
     public static List<ASTType> parseTypeParams(const Parser p) {
         List<ASTType> params = new List<ASTType>()
         p.expectPunct("<")
@@ -28,17 +28,13 @@ public class ParserFunction {
             ASTTypeParam tp = new ASTTypeParam(tloc, pn)
             if p.curIsPunct(":") {
                 p.bump()
-                bool more = true
-                while more {
-                    ASTType bt = p.parseType()
-                    if bt != null {
-                        tp.addBound(bt)
-                    }
-                    more = false
-                    if bt != null && p.curIsPunct("&") {
-                        p.bump()
-                        more = true
-                    }
+                tp.setBound(p.parseType())
+                // one constraint per parameter: `T : A & B` is refused, then
+                // read on so the rest of the list parses
+                while p.curIsPunct("&") {
+                    p.noteDecl(p.curLoc(), "t", "a type parameter has one constraint")
+                    p.bump()
+                    ASTType _extra = p.parseType()
                 }
             }
             params.add(tp)

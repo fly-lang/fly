@@ -8,8 +8,8 @@ import fly.str
 
 // ─────────────────────────────────────────────────────────────────────────────
 // ResolverBound — the constraints of generic type parameters
-// (fly-lang/fly#382): `T : Bound`, several joined with `&`, each an interface,
-// generic or not, or a class.
+// (fly-lang/fly#382): `T : Bound`, one per parameter, an interface (generic
+// or not) or a class.
 //
 // - An instance checks that each type argument satisfies the constraints of
 //   its parameter, with the error at the line that names the instance. The
@@ -22,7 +22,7 @@ import fly.str
 //   struct when every member does. Their methods on such a value are a
 //   SemaValueOp (valueMethod).
 // - In the body of a generic function a method called on a T is looked up in
-//   its constraints (lookupInBounds).
+//   its constraint (lookupInBound).
 // ─────────────────────────────────────────────────────────────────────────────
 
 // BoundCheck — an instance named before the bodies are resolved (a field, a
@@ -59,11 +59,8 @@ public class ResolverBound {
         while i < params.size() {
             ASTType t = params.get(i)
             ASTTypeParam tp = t.asTypeParam()
-            if tp != null {
-                List<ASTType> bs = tp.getBounds()
-                if bs.size() > 0 {
-                    return true
-                }
+            if tp != null && tp.getBound() != null {
+                return true
             }
             i = i + 1
         }
@@ -87,7 +84,7 @@ public class ResolverBound {
         return null
     }
 
-    // resolveBounds — the constraints of a template's type parameters, resolved
+    // resolveBounds — the constraint of each of a template's type parameters, resolved
     // in the current scope (the template's, where every T is a SemaTypeParam),
     // once per template.
     public static void resolveBounds(const Resolver r, const List<ASTType> astParams,
@@ -97,23 +94,20 @@ public class ResolverBound {
             ASTType at = astParams.get(i)
             ASTTypeParam ap = at.asTypeParam()
             SemaTypeParam sp = params.get(i)
-            List<SemaType> have = sp.getBounds()
-            if ap != null && have.size() == 0 {
-                List<ASTType> bs = ap.getBounds()
-                int j = 0
-                while j < bs.size() {
-                    ASTType bt = bs.get(j)
-                    r.setCurrentType(null)
-                    bt.accept(r)
-                    SemaType st = r.getCurrentType()
-                    if st != null {
-                        if ResolverBound.boundClass(st) == null {
-                            r.diagStr(bt.getLoc(), DiagID.err_sema_bound_not_type, ResolverBound.display(st))
-                        } else {
-                            sp.addBound(st)
-                        }
+            ASTType bt = null
+            if ap != null {
+                bt = ap.getBound()
+            }
+            if bt != null && sp.getBound() == null {
+                r.setCurrentType(null)
+                bt.accept(r)
+                SemaType st = r.getCurrentType()
+                if st != null {
+                    if ResolverBound.boundClass(st) == null {
+                        r.diagStr(bt.getLoc(), DiagID.err_sema_bound_not_type, ResolverBound.display(st))
+                    } else {
+                        sp.setBound(st)
                     }
-                    j = j + 1
                 }
             }
             i = i + 1
@@ -146,7 +140,7 @@ public class ResolverBound {
         return true
     }
 
-    // check — one instance: every argument against every constraint of its
+    // check — one instance: every argument against the constraint of its
     // parameter. An argument that is, or holds, a type parameter (an instance
     // named inside a template) is checked when the template is instantiated.
     public static bool check(const Resolver r, const BoundCheck bc) {
@@ -175,34 +169,32 @@ public class ResolverBound {
             ASTType pt2 = params.get(i)
             ASTTypeParam tp2 = pt2.asTypeParam()
             SemaType arg = args.get(i)
-            if tp2 != null && arg != null && ResolverBound.mentionsTypeParam(arg) == false {
-                List<ASTType> bs = tp2.getBounds()
-                int j = 0
-                while j < bs.size() {
-                    ASTType bt = bs.get(j)
-                    r.setCurrentScope(tmp)
-                    if bc.module != null {
-                        r.setCurrentModule(bc.module)
-                    }
-                    r.setCurrentType(null)
-                    bt.accept(r)
-                    SemaClassType bcls = ResolverBound.boundClass(r.getCurrentType())
-                    if bcls != null && ResolverBound.satisfies(arg, bcls) == false {
-                        ok = false
-                        string an = ResolverBound.display(arg)
-                        string bn = ResolverBound.display(bcls)
-                        // a signature resolved twice names its instance twice: one error
-                        string key = str.concat(str.concat(str.concat(str.convert(bc.loc.getRawEncoding()), ":"),
-                            an), bn)
-                        if r.firstBoundReport(key) {
-                            if bcls.getClassKind() == SemaClassKind.INTERFACE {
-                                r.diagStr2(bc.loc, DiagID.err_sema_bound_unsatisfied, an, bn)
-                            } else {
-                                r.diagStr2(bc.loc, DiagID.err_sema_bound_not_subclass, an, bn)
-                            }
+            ASTType bt = null
+            if tp2 != null {
+                bt = tp2.getBound()
+            }
+            if bt != null && arg != null && ResolverBound.mentionsTypeParam(arg) == false {
+                r.setCurrentScope(tmp)
+                if bc.module != null {
+                    r.setCurrentModule(bc.module)
+                }
+                r.setCurrentType(null)
+                bt.accept(r)
+                SemaClassType bcls = ResolverBound.boundClass(r.getCurrentType())
+                if bcls != null && ResolverBound.satisfies(arg, bcls) == false {
+                    ok = false
+                    string an = ResolverBound.display(arg)
+                    string bn = ResolverBound.display(bcls)
+                    // a signature resolved twice names its instance twice: one error
+                    string key = str.concat(str.concat(str.concat(str.convert(bc.loc.getRawEncoding()), ":"),
+                        an), bn)
+                    if r.firstBoundReport(key) {
+                        if bcls.getClassKind() == SemaClassKind.INTERFACE {
+                            r.diagStr2(bc.loc, DiagID.err_sema_bound_unsatisfied, an, bn)
+                        } else {
+                            r.diagStr2(bc.loc, DiagID.err_sema_bound_not_subclass, an, bn)
                         }
                     }
-                    j = j + 1
                 }
             }
             i = i + 1
@@ -380,23 +372,15 @@ public class ResolverBound {
         return t.getName()
     }
 
-    // lookupInBounds — the method `name` called on a value of the type
-    // parameter `tp`, looked up in its constraints in declaration order.
-    public static Symbol lookupInBounds(const Registry reg, const SemaTypeParam tp, const string name,
+    // lookupInBound — the method `name` called on a value of the type
+    // parameter `tp`, looked up in its constraint.
+    public static Symbol lookupInBound(const Registry reg, const SemaTypeParam tp, const string name,
             const List<SemaType> argTypes) {
-        List<SemaType> bs = tp.getBounds()
-        int i = 0
-        while i < bs.size() {
-            SemaClassType bc = ResolverBound.boundClass(bs.get(i))
-            if bc != null {
-                Symbol s = ResolverCall.lookupMethodInHierarchy(reg, bc, name, argTypes)
-                if s != null {
-                    return s
-                }
-            }
-            i = i + 1
+        SemaClassType bc = ResolverBound.boundClass(tp.getBound())
+        if bc == null {
+            return null
         }
-        return null
+        return ResolverCall.lookupMethodInHierarchy(reg, bc, name, argTypes)
     }
 
     // valueMethod — `x.equals(y)`, `x.compare(y)` or `x.hash()` on a value type
