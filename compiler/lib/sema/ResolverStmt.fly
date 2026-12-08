@@ -416,10 +416,13 @@ public class ResolverStmt {
         SemaConstFold fold = new SemaConstFold()
         List<SemaConstValue> seen = new List<SemaConstValue>()
         List<ASTExpr> seenAt = new List<ASTExpr>()
-        // A switch exits when it has a default and no case can fall out of it: a
-        // case ending in `break` continues after the switch, so it does not.
+        // A switch exits when no case can fall out of it (a case ending in `break`
+        // continues after the switch, so it does not) and every value of the
+        // subject reaches a case: through a default, or because the cases handle
+        // every constant of an enum (fly-lang/fly#205).
         bool allExit = true
         bool prevBreak = r.getSawBreak()
+        r.setSawBreak(false)
         r.enterSwitch()
 
         List<ASTCaseStmt> cases = node.getCases()
@@ -456,7 +459,10 @@ public class ResolverStmt {
 
         ASTStmt def = node.getDefault()
         if def == null {
-            allExit = false
+            bool labelsOk = subjectOk && seen.size() == cases.size()
+            if ResolverStmt.checkExhaustive(r, node, sExpr, seen, labelsOk) == false {
+                allExit = false
+            }
         } else {
             SemaBlockStmt dBlk = ResolverStmt.resolveBlock(r, def)
             if r.getStmtExits() == false {
@@ -465,10 +471,16 @@ public class ResolverStmt {
             ssw.setDefault(dBlk)
         }
 
+        // A `break` anywhere in a case, not only at its end (`if x { break }`
+        // before a `return`), goes on after the switch: up to 0.17.0 such a case
+        // counted as exiting, and the function could reach its end with no value.
+        // A loop inside the switch keeps its own breaks.
+        if r.getSawBreak() {
+            allExit = false
+        }
         delete seen
         delete seenAt
         delete fold
-        ResolverStmt.warnNonExhaustive(r, node, sExpr)
         r.exitSwitch()
         SemaBlockStmt blk = r.getCurrentSemaBlock()
         if blk != null {
@@ -608,55 +620,49 @@ public class ResolverStmt {
         return str.convertL(v.getInt())
     }
 
-    // warnNonExhaustive — a switch over an enum, with no default, that leaves some
-    // of the enum's values out: those values go through the switch doing nothing,
-    // which is usually a value added to the enum and forgotten here. The values
-    // are read from the case labels as written (`Color.RED`, `RED`).
-    public static void warnNonExhaustive(const Resolver r, const ASTSwitchStmt node, const SemaExpr sExpr) {
-        if sExpr == null || node.getDefault() != null {
-            return
+    // checkExhaustive — does a switch with no default handle every value of its
+    // subject? Only an enum can be handled whole: its cases must name every
+    // constant, or it is an error listing the ones left out (fly-lang/fly#205; up
+    // to 0.17.0 a warning, `non-exhaustive-switch`, and the values left out went
+    // through the switch doing nothing). The constants are read from the folded
+    // labels in `seen`, so `Color.RED`, `RED` and a `static const` all count. A
+    // switch whose labels were already refused (`labelsOk` false) is taken as
+    // whole, so that no second error follows the first.
+    public static bool checkExhaustive(const Resolver r, const ASTSwitchStmt node, const SemaExpr sExpr,
+                                       const List<SemaConstValue> seen, const bool labelsOk) {
+        if sExpr == null {
+            return false
         }
         SemaType st = sExpr.getType()
         if st == null {
-            return
+            return false
         }
         SemaEnumType et = st.asEnum()
         if et == null {
-            return
+            return false
         }
-        List<string> covered = new List<string>()
-        List<ASTCaseStmt> cases = node.getCases()
-        int i = 0
-        while i < cases.size() {
-            ASTCaseStmt c = cases.get(i)
-            ASTExpr ce = c.getExpr()
-            if ce != null {
-                ASTExprKind k = ce.getExprKind()
-                if k == ASTExprKind.EXPR_MEMBER {
-                    ASTMember m = ce.asMember()
-                    covered.add(m.getName())
-                } elsif k == ASTExprKind.EXPR_IDENTIFIER {
-                    ASTIdentifier id = ce.asIdentifier()
-                    covered.add(id.getName())
-                }
-            }
-            i = i + 1
+        if labelsOk == false {
+            return true
         }
         string missing = ""
         int count = 0
+        long index = 0
         List<ASTNode> nodes = et.getAST().getNodes()
         int j = 0
         while j < nodes.size() {
             ASTNode n = nodes.get(j)
             ASTEnumEntry e = n.asEnumEntry()
-            if e != null && listHasName(covered, e.getName()) == false {
-                if count < 4 {
-                    if count > 0 {
-                        missing = str.concat(missing, ", ")
+            if e != null {
+                if ResolverStmt.seenHas(seen, index) == false {
+                    if count < 4 {
+                        if count > 0 {
+                            missing = str.concat(missing, ", ")
+                        }
+                        missing = str.concat(missing, e.getName())
                     }
-                    missing = str.concat(missing, e.getName())
+                    count = count + 1
                 }
-                count = count + 1
+                index = index + 1
             }
             j = j + 1
         }
@@ -664,9 +670,23 @@ public class ResolverStmt {
             missing = str.concat(missing, str.concat(" and ", str.concat(str.convert(count - 4), " more")))
         }
         if count > 0 {
-            r.diagStr2(node.getLoc(), DiagID.warn_sema_non_exhaustive_switch, et.getName(), missing)
+            r.diagStr2(node.getLoc(), DiagID.err_sema_non_exhaustive_switch, et.getName(), missing)
+            return false
         }
-        delete covered
+        return true
+    }
+
+    // seenHas — is `v` the value of one of the labels in `seen`?
+    public static bool seenHas(const List<SemaConstValue> seen, const long v) {
+        int i = 0
+        while i < seen.size() {
+            SemaConstValue p = seen.get(i)
+            if p.getInt() == v {
+                return true
+            }
+            i = i + 1
+        }
+        return false
     }    // loop — init / condition / body / post, all sharing one loop scope.
     public static void loopStmt(const Resolver r, const ASTLoopStmt node) {
         SemaLoopStmt slp = SemaBuilder.CreateLoopStmt(node, false)

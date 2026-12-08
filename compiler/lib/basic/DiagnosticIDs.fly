@@ -140,7 +140,7 @@ public enum DiagID {
     err_sema_fail_code_range,
     warn_sema_unused_import,
     warn_sema_lossy_conversion,
-    warn_sema_non_exhaustive_switch,
+    err_sema_non_exhaustive_switch,
     warn_sema_param_missing_const,
     err_parser_bad_escape,
     err_parser_bad_number,
@@ -206,9 +206,6 @@ public DiagClass getDiagClass(const DiagID id) {
         return DiagClass.CLASS_WARNING
     }
     if id == DiagID.warn_sema_lossy_conversion {
-        return DiagClass.CLASS_WARNING
-    }
-    if id == DiagID.warn_sema_non_exhaustive_switch {
         return DiagClass.CLASS_WARNING
     }
     if id == DiagID.warn_sema_param_missing_const {
@@ -479,7 +476,7 @@ public string getDescription(const DiagID id) {
     if id == DiagID.warn_sema_lossy_conversion {
         return "'%0' to '%1' may round: the value can have more digits than '%1' holds (write '(%1)expr' if that is intended)"
     }
-    if id == DiagID.warn_sema_non_exhaustive_switch {
+    if id == DiagID.err_sema_non_exhaustive_switch {
         return "switch over '%0' has no default and does not handle: %1"
     }
     if id == DiagID.warn_sema_param_missing_const {
@@ -746,9 +743,6 @@ public string warningName(const DiagID id) {
     if id == DiagID.warn_sema_lossy_conversion {
         return "lossy-conversion"
     }
-    if id == DiagID.warn_sema_non_exhaustive_switch {
-        return "non-exhaustive-switch"
-    }
     if id == DiagID.warn_sema_param_missing_const {
         return "missing-const"
     }
@@ -773,9 +767,6 @@ public bool isWarningName(const string name) {
         return true
     }
     if str.equals(name, "lossy-conversion") {
-        return true
-    }
-    if str.equals(name, "non-exhaustive-switch") {
         return true
     }
     if str.equals(name, "missing-const") {

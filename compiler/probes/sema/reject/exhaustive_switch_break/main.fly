@@ -1,0 +1,23 @@
+enum Color {
+    RED, GREEN, BLUE
+}
+
+// A switch that handles every value counts as returning only when no case can
+// leave it: here `break` goes on after the switch, where nothing returns.
+int pick(const Color c, const bool early) {
+    switch c {
+        case Color.RED:
+            if early {
+                break
+            }
+            return 1
+        case Color.GREEN:
+            return 2
+        case Color.BLUE:
+            return 3
+    }
+}
+
+void main() {
+    int n = pick(Color.RED, true)
+}

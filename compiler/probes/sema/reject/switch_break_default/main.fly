@@ -1,0 +1,18 @@
+// A `break` in the middle of a case goes on after the switch, even when the case
+// then returns and the switch has a default: the function can reach its end with
+// no value. Up to 0.17.0 it was accepted.
+int pick(const int v, const bool early) {
+    switch v {
+        case 1:
+            if early {
+                break
+            }
+            return 1
+        default:
+            return 2
+    }
+}
+
+void main() {
+    int n = pick(1, true)
+}

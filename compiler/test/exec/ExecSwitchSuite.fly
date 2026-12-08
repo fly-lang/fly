@@ -9,7 +9,8 @@ import fly.assert
 // STAGE=0 needs the re-cut seed (the pinned one cannot parse this switch form).
 //
 // Assert codes: 1xx dispatch, 2xx no fall-through, 3xx value lists,
-// 4xx default, 5xx interactions, 6xx braced bodies.
+// 4xx default, 5xx interactions, 6xx braced bodies, 7xx a whole switch over an enum
+// counts as returning (fly-lang/fly#205).
 // ─────────────────────────────────────────────────────────────────────────────
 
 int execSwitchPick(const int v) {
@@ -26,6 +27,36 @@ int execSwitchPick(const int v) {
             break
     }
     return r
+}
+
+enum ExecSwitchSuit {
+    CLUBS, DIAMONDS, HEARTS, SPADES
+}
+
+// every value of the enum is handled and every case returns: no default and no
+// return after the switch (fly-lang/fly#205)
+int execSwitchSuitRank(const ExecSwitchSuit s) {
+    switch s {
+        case ExecSwitchSuit.CLUBS:
+            return 1
+        case ExecSwitchSuit.DIAMONDS, ExecSwitchSuit.HEARTS:
+            return 2
+        case ExecSwitchSuit.SPADES:
+            return 4
+    }
+}
+
+string execSwitchSuitName(const ExecSwitchSuit s) {
+    switch s {
+        case ExecSwitchSuit.CLUBS:
+            return "clubs"
+        case ExecSwitchSuit.DIAMONDS:
+            return "diamonds"
+        case ExecSwitchSuit.HEARTS:
+            return "hearts"
+        case ExecSwitchSuit.SPADES:
+            fail 7, "no name"
+    }
 }
 
 suite ExecSwitchSuite {
@@ -199,6 +230,21 @@ suite ExecSwitchSuite {
                 r = 5
             }
             assert.assertEqI(r, 5, 621)                  // nested-block adoption (B021 root cause)
+        }
+    }
+
+    void exhaustiveEnumTest() {
+        case "a whole switch over an enum returns from each case": {
+            assert.assertEqI(execSwitchSuitRank(ExecSwitchSuit.CLUBS), 1, 701)
+            assert.assertEqI(execSwitchSuitRank(ExecSwitchSuit.HEARTS), 2, 702)
+            assert.assertEqI(execSwitchSuitRank(ExecSwitchSuit.SPADES), 4, 703)
+        }
+        case "a string is returned and a case may fail instead": {
+            assert.assertStr(execSwitchSuitName(ExecSwitchSuit.DIAMONDS), "diamonds", 711)
+            handle {
+                string _n = execSwitchSuitName(ExecSwitchSuit.SPADES)
+            }
+            assert.assertTrue(error, 712)
         }
     }
 }
