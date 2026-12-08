@@ -10,13 +10,13 @@ suite ParserCoverageSuite {
 
     void loopTest() {
         case "C-style for": {
-            Parser p = new Parser("void m() { for int i = 0; i < 10; i = i + 1 { x = i } }")
+            Parser p = new Parser("void m() \x7B for int i = 0; i < 10; i = i + 1 \x7B x = i \x7D \x7D")
             ASTModule mod = p.parseModule("t")
             assert.assertTrue(p.isSuccess(), 1)
             delete p
         }
         case "for-in": {
-            Parser p = new Parser("void m() { for it in coll { use(it) } }")
+            Parser p = new Parser("void m() \x7B for it in coll \x7B use(it) \x7D \x7D")
             ASTModule mod = p.parseModule("t")
             assert.assertTrue(p.isSuccess(), 2)
             delete p
@@ -25,7 +25,7 @@ suite ParserCoverageSuite {
 
     void switchTest() {
         case "switch with case + default": {
-            Parser p = new Parser("void m() { switch x { case 1: a = 1 break  default: a = 0 } }")
+            Parser p = new Parser("void m() \x7B switch x \x7B case 1: a = 1 break  default: a = 0 \x7D \x7D")
             ASTModule mod = p.parseModule("t")
             assert.assertTrue(p.isSuccess(), 10)
             delete p
@@ -34,25 +34,25 @@ suite ParserCoverageSuite {
 
     void errStmtTest() {
         case "fail with code + msg": {
-            Parser p = new Parser("void m() { fail 400, msg }")
+            Parser p = new Parser("void m() \x7B fail 400, msg \x7D")
             ASTModule mod = p.parseModule("t")
             assert.assertTrue(p.isSuccess(), 20)
             delete p
         }
         case "fail bare": {
-            Parser p = new Parser("void m() { fail }")
+            Parser p = new Parser("void m() \x7B fail \x7D")
             ASTModule mod = p.parseModule("t")
             assert.assertTrue(p.isSuccess(), 21)
             delete p
         }
         case "handle block": {
-            Parser p = new Parser("void m() { handle { risky() } }")
+            Parser p = new Parser("void m() \x7B handle \x7B risky() \x7D \x7D")
             ASTModule mod = p.parseModule("t")
             assert.assertTrue(p.isSuccess(), 22)
             delete p
         }
         case "test block": {
-            Parser p = new Parser("void m() { test { check() } }")
+            Parser p = new Parser("void m() \x7B test \x7B check() \x7D \x7D")
             ASTModule mod = p.parseModule("t")
             assert.assertTrue(p.isSuccess(), 23)
             delete p
@@ -61,7 +61,7 @@ suite ParserCoverageSuite {
 
     void ternaryTest() {
         case "ternary in assignment": {
-            Parser p = new Parser("int m() { return a > b ? a : b }")
+            Parser p = new Parser("int m() \x7B return a > b ? a : b \x7D")
             ASTModule mod = p.parseModule("t")
             assert.assertTrue(p.isSuccess(), 30)
             delete p
@@ -70,13 +70,13 @@ suite ParserCoverageSuite {
 
     void castTest() {
         case "C-style builtin cast": {
-            Parser p = new Parser("int m() { byte b = (byte)5  return (int)b }")
+            Parser p = new Parser("int m() \x7B byte b = (byte)5  return (int)b \x7D")
             ASTModule mod = p.parseModule("t")
             assert.assertTrue(p.isSuccess(), 40)
             delete p
         }
         case "parenthesized expr still works (not a cast)": {
-            Parser p = new Parser("int m() { return (a + b) * c }")
+            Parser p = new Parser("int m() \x7B return (a + b) * c \x7D")
             ASTModule mod = p.parseModule("t")
             assert.assertTrue(p.isSuccess(), 41)
             delete p
@@ -85,13 +85,13 @@ suite ParserCoverageSuite {
 
     void postfixTest() {
         case "postfix ++ in for-post": {
-            Parser p = new Parser("void m() { for int i = 0; i < 3; i++ { x = i } }")
+            Parser p = new Parser("void m() \x7B for int i = 0; i < 3; i++ \x7B x = i \x7D \x7D")
             ASTModule mod = p.parseModule("t")
             assert.assertTrue(p.isSuccess(), 50)
             delete p
         }
         case "postfix -- as statement": {
-            Parser p = new Parser("void m() { n-- }")
+            Parser p = new Parser("void m() \x7B n-- \x7D")
             ASTModule mod = p.parseModule("t")
             assert.assertTrue(p.isSuccess(), 51)
             delete p
@@ -100,7 +100,7 @@ suite ParserCoverageSuite {
 
     void genericDeclTest() {
         case "generic class declaration": {
-            Parser p = new Parser("public class Box<T> { T v }")
+            Parser p = new Parser("public class Box<T> \x7B T v \x7D")
             ASTModule mod = p.parseModule("t")
             assert.assertTrue(p.isSuccess(), 60)
             List<ASTNode> nodes = mod.getNodes()
@@ -108,13 +108,13 @@ suite ParserCoverageSuite {
             delete p
         }
         case "generic class with bound + two params": {
-            Parser p = new Parser("class Pair<A, B> { A a  B b }")
+            Parser p = new Parser("class Pair<A, B> \x7B A a  B b \x7D")
             ASTModule mod = p.parseModule("t")
             assert.assertTrue(p.isSuccess(), 62)
             delete p
         }
         case "generic function": {
-            Parser p = new Parser("T id<T>(T v) { return v }")
+            Parser p = new Parser("T id<T>(T v) \x7B return v \x7D")
             ASTModule mod = p.parseModule("t")
             assert.assertTrue(p.isSuccess(), 63)
             delete p

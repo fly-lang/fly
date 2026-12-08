@@ -231,7 +231,7 @@ public class Frontend {
                 str.concat("dirs-scanned", str.concat(q, str.concat(":", str.convert(this.statDirsScanned)))))
         string body = str.concat(p1, str.concat(",", str.concat(p2,
                       str.concat(",", str.concat(p3, str.concat(",", p4))))))
-        return str.concat("{", str.concat(body, "}"))
+        return str.concat("\x7B", str.concat(body, "\x7D"))
     }
 
     // writeStatsFile — write statsJson() to the --stats-file path; failure warns

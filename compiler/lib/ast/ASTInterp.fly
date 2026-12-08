@@ -1,0 +1,40 @@
+namespace fly.compiler.ast
+
+import fly.compiler.basic.SourceLocation
+import fly.compiler.ast.ASTExpr
+import fly.compiler.ast.ASTExprKind
+import fly.compiler.ast.ASTVisitor
+import fly.data.List
+
+// ASTInterp — a string literal with interpolations, `"user {name} has {n}
+// items"` (fly-lang/fly#390): its text cut at each `{expr}`, escapes decoded
+// (`texts`, one more than the expressions: "user ", " has ", " items"), and the
+// expressions in order (`exprs`: name, n).
+public class ASTInterp : ASTExpr {
+
+    List<string> texts
+    List<ASTExpr> exprs
+
+    public ASTInterp(const SourceLocation loc, const List<string> texts, const List<ASTExpr> exprs) {
+        super(loc, ASTExprKind.EXPR_INTERP)
+        this.texts = texts
+        this.exprs = exprs
+    }
+
+    public List<string> getTexts() {
+        return this.texts
+    }
+    public List<ASTExpr> getExprs() {
+        return this.exprs
+    }
+
+    public void accept(const ASTVisitor v) {
+        v.visit(this)
+    }
+
+    // delete() — the objects this one owns go with it.
+    delete() {
+        delete this.texts
+        delete this.exprs
+    }
+}

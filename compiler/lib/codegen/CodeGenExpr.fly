@@ -16,6 +16,7 @@ import fly.compiler.codegen.CodeGenCall
 import fly.compiler.codegen.CodeGenIntrinsics
 import fly.compiler.codegen.CodeGenClass
 import fly.compiler.codegen.CodeGenError
+import fly.compiler.codegen.CodeGenInterp
 import llvm.api.*
 import fly.data.List
 import fly.math
@@ -1036,6 +1037,9 @@ public class CodeGenExpr : SemaVisitor {
     // a named function as a value: `{code, null}` (fly-lang/fly#376)
     public void visit(const SemaFuncRef node) {
         CodeGenCall.funcRef(this, node)
+    }
+    public void visit(const SemaInterp node) {
+        CodeGenInterp.interp(this, node)
     }
     // the implicit `error` variable: true when the LAST handle block recorded a
     // failure (lasterr != 0). handle blocks update the per-function lasterr slot.

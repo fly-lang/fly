@@ -327,10 +327,10 @@ public TokenKind getPunctKind(const string p) {
     if p == ")" {
         return TokenKind.r_paren
     }
-    if p == "{" {
+    if p == "\x7B" {
         return TokenKind.l_brace
     }
-    if p == "}" {
+    if p == "\x7D" {
         return TokenKind.r_brace
     }
     if p == "." {
@@ -465,10 +465,10 @@ public string getPunctuatorSpelling(const TokenKind k) {
         return ")"
     }
     if k == TokenKind.l_brace {
-        return "{"
+        return "\x7B"
     }
     if k == TokenKind.r_brace {
-        return "}"
+        return "\x7D"
     }
     if k == TokenKind.period {
         return "."

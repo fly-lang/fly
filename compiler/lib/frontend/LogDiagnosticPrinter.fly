@@ -94,7 +94,7 @@ public class LogDiagnosticPrinter : DiagnosticConsumer {
             string body = str.concat(p1, str.concat(",", str.concat(p2,
                           str.concat(",", str.concat(p3, str.concat(",",
                           str.concat(p4, str.concat(",", p5))))))))
-            string entry = str.concat("{", str.concat(body, "}"))
+            string entry = str.concat("\x7B", str.concat(body, "\x7D"))
             string acc = str.concat(res, str.concat(sep, entry))
             res = acc
             i = i + 1
@@ -131,7 +131,7 @@ public class LogDiagnosticPrinter : DiagnosticConsumer {
         string dk = str.concat(q, str.concat("diagnostics", str.concat(q, ":")))
         string body = str.concat(p1, str.concat(",", str.concat(p2,
                       str.concat(",", str.concat(dk, this.toJson())))))
-        return str.concat("{", str.concat(body, "}"))
+        return str.concat("\x7B", str.concat(body, "\x7D"))
     }
 
     // toText — one `level: file:line:col: message` line per diagnostic.

@@ -8,7 +8,7 @@ import fly.assert
 suite ParserClassSuite {
     void classTest() {
         case "class Box": {
-            Parser p = new Parser("class Box { int v  public int get() { return v } }")
+            Parser p = new Parser("class Box \x7B int v  public int get() \x7B return v \x7D \x7D")
             ASTModule m = p.parseModule("t")
             assert.assertTrue(p.isSuccess(), 1)
             List<ASTNode> nodes = m.getNodes()
@@ -16,13 +16,13 @@ suite ParserClassSuite {
             delete p
         }
         case "class with base + ctor": {
-            Parser p = new Parser("public class Box : Base { int n  public Box(const int v) { this.n = v }  public int get() { return this.n } }")
+            Parser p = new Parser("public class Box : Base \x7B int n  public Box(const int v) \x7B this.n = v \x7D  public int get() \x7B return this.n \x7D \x7D")
             ASTModule m = p.parseModule("t")
             assert.assertTrue(p.isSuccess(), 3)
             delete p
         }
         case "multiple bases": {
-            Parser p = new Parser("class C : A, B { int x }")
+            Parser p = new Parser("class C : A, B \x7B int x \x7D")
             ASTModule m = p.parseModule("t")
             assert.assertTrue(p.isSuccess(), 4)
             delete p
@@ -32,7 +32,7 @@ suite ParserClassSuite {
     // A method with several return types, like a function (fly-lang/fly#349).
     void multiReturnTest() {
         case "method with two return types": {
-            Parser p = new Parser("class C { public int, string pair(const int v) { return v, \"x\" } }")
+            Parser p = new Parser("class C \x7B public int, string pair(const int v) \x7B return v, \"x\" \x7D \x7D")
             ASTModule m = p.parseModule("t")
             assert.assertTrue(p.isSuccess(), 5)
             ASTClass c = m.getNodes().get(0).asClass()
@@ -42,13 +42,13 @@ suite ParserClassSuite {
             delete p
         }
         case "interface method with two return types": {
-            Parser p = new Parser("interface P { int, int split(const int v) }")
+            Parser p = new Parser("interface P \x7B int, int split(const int v) \x7D")
             ASTModule m = p.parseModule("t")
             assert.assertTrue(p.isSuccess(), 8)
             delete p
         }
         case "attribute with two types is an error": {
-            Parser p = new Parser("class C { int, int x }")
+            Parser p = new Parser("class C \x7B int, int x \x7D")
             ASTModule m = p.parseModule("t")
             assert.assertFalse(p.isSuccess(), 9)
             delete p

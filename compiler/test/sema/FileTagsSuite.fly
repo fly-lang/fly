@@ -19,7 +19,7 @@ import fly.str
 // parsed — a module of one function, named as the file `file`; `ns` is its
 // `namespace` line, or empty.
 private ASTModule parsed(const string ns, const string file) {
-    Parser p = new Parser(str.concat(ns, "\n\npublic int one() {\n    return 1\n}\n"))
+    Parser p = new Parser(str.concat(ns, "\n\npublic int one() \x7B\n    return 1\n\x7D\n"))
     ASTModule m = p.parseModule(file)
     p.takeTree(m)
     delete p

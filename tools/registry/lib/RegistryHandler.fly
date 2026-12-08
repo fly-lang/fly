@@ -318,7 +318,7 @@ public class RegistryHandler {
 
     RegResponse publish(const string name, const string version, const string body) {
         if str.isEmpty(version) {
-            return new RegResponse(400, "text/plain", "version required: POST /v1/{name}/{version}")
+            return new RegResponse(400, "text/plain", "version required: POST /v1/\x7Bname\x7D/\x7Bversion\x7D")
         }
         if str.isEmpty(body) {
             return new RegResponse(400, "text/plain", "empty body")

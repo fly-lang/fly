@@ -275,7 +275,7 @@ suite SharedStringsSuite {
             // the buffer the std writes is the string's own (fly-lang/fly#368):
             // grown (json), cut to its length (a fixed buffer, env), joined (path)
             int perr = 0
-            pointer v = json.parse("{\"k\": [1, 2]}", perr)
+            pointer v = json.parse("\x7B\"k\": [1, 2]\x7D", perr)
             string j = json.write(v)
             json.freeValue(v)
             assert.assertEqL(countOf(j), 1, 706)
@@ -394,6 +394,21 @@ suite SharedStringsSuite {
             int[] s = sharedRows(false)
             assert.assertEqI(r[1], 2, 837)
             assert.assertEqI(s[0], 3, 838)
+        }
+        case "an interpolated literal is one owned buffer": {
+            // built in one buffer of its own (fly-lang/fly#390): one owner, so
+            // the append after it grows that buffer in place
+            int n = 42
+            string t = "n={n}, d={1.5}"
+            assert.assertStr(t, "n=42, d=1.5", 839)
+            assert.assertEqL(countOf(t), 1, 840)
+            t += "!"
+            assert.assertStr(t, "n=42, d=1.5!", 841)
+            assert.assertEqL(countOf(t), 1, 842)
+            string u = t
+            string v = "{u}"
+            assert.assertEqL(countOf(u), 2, 843)
+            assert.assertEqL(countOf(v), 1, 844)
         }
     }
 }

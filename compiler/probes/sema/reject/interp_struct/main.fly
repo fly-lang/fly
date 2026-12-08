@@ -1,0 +1,11 @@
+// fly-lang/fly#390: a struct is written by a call that makes its text.
+struct Pair {
+    int a
+    int b
+}
+
+void main() {
+    Pair q = new Pair()
+    string s = "pair {q}"
+    s = s + "c"
+}

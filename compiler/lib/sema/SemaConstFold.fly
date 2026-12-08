@@ -499,6 +499,9 @@ public class SemaConstFold : SemaVisitor {
     public void visit(const SemaFuncRef node) {
         this.result = null
     }
+    public void visit(const SemaInterp node) {
+        this.result = null
+    }
 
     // ── statements (an initializer is an expression) ──────────────────────────
     public void visit(const SemaBlockStmt node) {

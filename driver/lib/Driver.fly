@@ -1763,7 +1763,7 @@ public class Driver {
         io.printErrLn("  --target-cpu <cpu>   target CPU, e.g. x86-64-v3 (default: generic);")
         io.printErrLn("                       LLVM warns on a name it does not know and builds for a generic CPU")
         io.printErrLn("  --no-output     type-check only, produce no output")
-        io.printErrLn("  --test[=Method] compile in test mode (test {} blocks + suites); with a value, run only that test-method")
+        io.printErrLn("  --test[=Method] compile in test mode (test \x7B\x7D blocks + suites); with a value, run only that test-method")
         io.printErrLn("  --suite[=Sel]   build the suite test exe AND run it (fly exits with the run's code).")
         io.printErrLn("                  Sel: a suite name, a qualified ns.SuiteName, or a NAMESPACE —")
         io.printErrLn("                  a namespace runs every suite declared under it (prefix match)")

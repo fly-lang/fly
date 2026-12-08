@@ -17,7 +17,7 @@ suite DiagnosticsSuite {
 
     void unresolvedIdentifierTest() {
         case "use of an undefined variable is reported": {
-            Parser p = new Parser("int f() { return nope }")
+            Parser p = new Parser("int f() \x7B return nope \x7D")
             ASTModule m = p.parseModule("t")
             assert.assertTrue(p.isSuccess(), 1)
 
@@ -35,7 +35,7 @@ suite DiagnosticsSuite {
 
     void unknownTypeTest() {
         case "a parameter of an unknown type is reported": {
-            Parser p = new Parser("void f(const NoSuchType x) { }")
+            Parser p = new Parser("void f(const NoSuchType x) \x7B \x7D")
             ASTModule m = p.parseModule("t")
             assert.assertTrue(p.isSuccess(), 10)
 
@@ -53,7 +53,7 @@ suite DiagnosticsSuite {
 
     void unknownMemberTest() {
         case "access to a non-existent field is reported": {
-            Parser p = new Parser("public class C { public int x }  int f(const C c) { return c.nope }")
+            Parser p = new Parser("public class C \x7B public int x \x7D  int f(const C c) \x7B return c.nope \x7D")
             ASTModule m = p.parseModule("t")
             assert.assertTrue(p.isSuccess(), 20)
 
@@ -71,7 +71,7 @@ suite DiagnosticsSuite {
 
     void namespacedCallUnresolvedTest() {
         case "a namespace-qualified call to a missing function is an error, not a silent no-op": {
-            Parser p = new Parser("namespace demo  void g() { }  void f() { demo.missing.h() }")
+            Parser p = new Parser("namespace demo  void g() \x7B \x7D  void f() \x7B demo.missing.h() \x7D")
             ASTModule m = p.parseModule("t")
             assert.assertTrue(p.isSuccess(), 30)
 
@@ -88,7 +88,7 @@ suite DiagnosticsSuite {
             delete p
         }
         case "a namespace name used as a bare value is rejected (not a silent null)": {
-            Parser p = new Parser("namespace demo  void g() { }  int f() { int x = demo  return x }")
+            Parser p = new Parser("namespace demo  void g() \x7B \x7D  int f() \x7B int x = demo  return x \x7D")
             ASTModule m = p.parseModule("t")
             assert.assertTrue(p.isSuccess(), 33)
 
@@ -105,7 +105,7 @@ suite DiagnosticsSuite {
             delete p
         }
         case "a type/class name used as a bare value is rejected": {
-            Parser p = new Parser("public class C { public int x }  int f() { int y = C  return y }")
+            Parser p = new Parser("public class C \x7B public int x \x7D  int f() \x7B int y = C  return y \x7D")
             ASTModule m = p.parseModule("t")
             assert.assertTrue(p.isSuccess(), 36)
 
@@ -124,7 +124,7 @@ suite DiagnosticsSuite {
         // a function name is a value of a function type (fly-lang/fly#376): into
         // an int it is a type mismatch, not a silent null
         case "a function value stored in an int is rejected": {
-            Parser p = new Parser("int g() { return 1 }  int f() { int y = g  return y }")
+            Parser p = new Parser("int g() \x7B return 1 \x7D  int f() \x7B int y = g  return y \x7D")
             ASTModule m = p.parseModule("t")
             assert.assertTrue(p.isSuccess(), 39)
 
@@ -144,7 +144,7 @@ suite DiagnosticsSuite {
 
     void unimplementedAbstractTest() {
         case "concrete class missing an inherited interface method is reported": {
-            Parser p = new Parser("public interface Shape { int area() }  public class Bad : Shape { }")
+            Parser p = new Parser("public interface Shape \x7B int area() \x7D  public class Bad : Shape \x7B \x7D")
             ASTModule m = p.parseModule("t")
             assert.assertTrue(p.isSuccess(), 40)
 
@@ -162,7 +162,7 @@ suite DiagnosticsSuite {
 
     void implementedAbstractOkTest() {
         case "concrete class implementing the interface method is clean": {
-            Parser p = new Parser("public interface Shape { int area() }  public class Good : Shape { public int area() { return 4 } }")
+            Parser p = new Parser("public interface Shape \x7B int area() \x7D  public class Good : Shape \x7B public int area() \x7B return 4 \x7D \x7D")
             ASTModule m = p.parseModule("t")
             assert.assertTrue(p.isSuccess(), 50)
 
@@ -181,10 +181,10 @@ suite DiagnosticsSuite {
     void noFalsePositiveTest() {
         case "a well-formed program reports no errors": {
             Parser p = new Parser("
-                public class P { public int x
-                    public int get() { return this.x }
-                }
-                int use(const P p) { return p.get() }
+                public class P \x7B public int x
+                    public int get() \x7B return this.x \x7D
+                \x7D
+                int use(const P p) \x7B return p.get() \x7D
             ")
             ASTModule m = p.parseModule("t")
             assert.assertTrue(p.isSuccess(), 30)
@@ -204,8 +204,8 @@ suite DiagnosticsSuite {
     void interfaceBodyTest() {
         case "a method body in an interface is reported": {
             Parser p = new Parser("
-                public interface A { int foo() { return 1 } }
-                public class D : A { public int foo() { return 3 } }
+                public interface A \x7B int foo() \x7B return 1 \x7D \x7D
+                public class D : A \x7B public int foo() \x7B return 3 \x7D \x7D
             ")
             ASTModule m = p.parseModule("t")
             assert.assertTrue(p.isSuccess(), 70)
@@ -225,9 +225,9 @@ suite DiagnosticsSuite {
     void interfaceSignaturesTest() {
         case "two interfaces declaring the same method, implemented once": {
             Parser p = new Parser("
-                public interface A { int foo() }
-                public interface B { int foo() }
-                public class D : A, B { public int foo() { return 3 } }
+                public interface A \x7B int foo() \x7D
+                public interface B \x7B int foo() \x7D
+                public class D : A, B \x7B public int foo() \x7B return 3 \x7D \x7D
             ")
             ASTModule m = p.parseModule("t")
             assert.assertTrue(p.isSuccess(), 80)

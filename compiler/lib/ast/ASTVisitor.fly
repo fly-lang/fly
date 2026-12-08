@@ -61,4 +61,5 @@ public interface ASTVisitor {
     public void visit(const ASTArrayAccess node)
     public void visit(const ASTFunctionType node)
     public void visit(const ASTLambda node)
+    public void visit(const ASTInterp node)
 }

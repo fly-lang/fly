@@ -80,8 +80,8 @@ string sizeAt(const string src, const int depth) {
 suite ParserArraySuite {
 
     void literalTest() {
-        case "empty {}": {
-            Parser p = new Parser("{}")
+        case "empty \x7B\x7D": {
+            Parser p = new Parser("\x7B\x7D")
             ASTExpr e = p.parseExpr()
             assert.assertTrue(p.isSuccess(), 1)
             ASTArrayValue a = e.asArrayValue()
@@ -89,8 +89,8 @@ suite ParserArraySuite {
             assert.assertEqI((int)a.getValues().size(), 0, 3)
             delete p
         }
-        case "int elements {1,2,3}": {
-            Parser p = new Parser("{1, 2, 3}")
+        case "int elements \x7B1,2,3\x7D": {
+            Parser p = new Parser("\x7B1, 2, 3\x7D")
             ASTExpr e = p.parseExpr()
             assert.assertTrue(p.isSuccess(), 4)
             ASTArrayValue a = e.asArrayValue()
@@ -98,16 +98,16 @@ suite ParserArraySuite {
             assert.assertEqI((int)a.getValues().size(), 3, 6)
             delete p
         }
-        case "bool elements {true,false}": {
-            Parser p = new Parser("{true, false}")
+        case "bool elements \x7Btrue,false\x7D": {
+            Parser p = new Parser("\x7Btrue, false\x7D")
             ASTExpr e = p.parseExpr()
             assert.assertTrue(p.isSuccess(), 7)
             ASTArrayValue a = e.asArrayValue()
             assert.assertEqI((int)a.getValues().size(), 2, 8)
             delete p
         }
-        case "trailing comma {1,2,}": {
-            Parser p = new Parser("{1, 2,}")
+        case "trailing comma \x7B1,2,\x7D": {
+            Parser p = new Parser("\x7B1, 2,\x7D")
             ASTExpr e = p.parseExpr()
             assert.assertTrue(p.isSuccess(), 9)
             ASTArrayValue a = e.asArrayValue()
@@ -117,8 +117,8 @@ suite ParserArraySuite {
     }
 
     void nestedTest() {
-        case "nested {{1,2},{3,4}}": {
-            Parser p = new Parser("{{1, 2}, {3, 4}}")
+        case "nested \x7B\x7B1,2\x7D,\x7B3,4\x7D\x7D": {
+            Parser p = new Parser("\x7B\x7B1, 2\x7D, \x7B3, 4\x7D\x7D")
             ASTExpr e = p.parseExpr()
             assert.assertTrue(p.isSuccess(), 11)
             ASTArrayValue a = e.asArrayValue()
@@ -132,8 +132,8 @@ suite ParserArraySuite {
     }
 
     void objectElementsTest() {
-        case "array of new {new C()}": {
-            Parser p = new Parser("{new C(), new C()}")
+        case "array of new \x7Bnew C()\x7D": {
+            Parser p = new Parser("\x7Bnew C(), new C()\x7D")
             ASTExpr e = p.parseExpr()
             assert.assertTrue(p.isSuccess(), 16)
             ASTArrayValue a = e.asArrayValue()
@@ -143,10 +143,10 @@ suite ParserArraySuite {
         case "string elements": {
             string Q = "\""
             // build:  {"a", "b", ""}
-            string src = str.concat("{", str.concat(Q, str.concat("a", Q)))
+            string src = str.concat("\x7B", str.concat(Q, str.concat("a", Q)))
             src = str.concat(src, ", ")
             src = str.concat(src, str.concat(Q, str.concat("b", Q)))
-            src = str.concat(src, "}")
+            src = str.concat(src, "\x7D")
             Parser p = new Parser(src)
             ASTExpr e = p.parseExpr()
             assert.assertTrue(p.isSuccess(), 18)
@@ -158,19 +158,19 @@ suite ParserArraySuite {
 
     void arrayTypeTest() {
         case "T[] field decl": {
-            Parser p = new Parser("class C { int[] xs }")
+            Parser p = new Parser("class C \x7B int[] xs \x7D")
             ASTModule mod = p.parseModule("t")
             assert.assertTrue(p.isSuccess(), 20)
             delete p
         }
         case "T[N] sized decl": {
-            Parser p = new Parser("void f() { int[3] a }")
+            Parser p = new Parser("void f() \x7B int[3] a \x7D")
             ASTModule mod = p.parseModule("t")
             assert.assertTrue(p.isSuccess(), 21)
             delete p
         }
         case "T[][] nested type": {
-            Parser p = new Parser("void f() { int[][] m }")
+            Parser p = new Parser("void f() \x7B int[][] m \x7D")
             ASTModule mod = p.parseModule("t")
             assert.assertTrue(p.isSuccess(), 22)
             delete p
@@ -178,20 +178,20 @@ suite ParserArraySuite {
     }
 
     void initTest() {
-        case "field init T[] xs = {1,2}": {
-            Parser p = new Parser("class C { int[] xs = {1, 2} }")
+        case "field init T[] xs = \x7B1,2\x7D": {
+            Parser p = new Parser("class C \x7B int[] xs = \x7B1, 2\x7D \x7D")
             ASTModule mod = p.parseModule("t")
             assert.assertTrue(p.isSuccess(), 23)
             delete p
         }
-        case "local init int[] a = {1,2,3}": {
-            Parser p = new Parser("void f() { int[] a = {1, 2, 3} }")
+        case "local init int[] a = \x7B1,2,3\x7D": {
+            Parser p = new Parser("void f() \x7B int[] a = \x7B1, 2, 3\x7D \x7D")
             ASTModule mod = p.parseModule("t")
             assert.assertTrue(p.isSuccess(), 24)
             delete p
         }
-        case "empty init int[] a = {}": {
-            Parser p = new Parser("void f() { int[] a = {} }")
+        case "empty init int[] a = \x7B\x7D": {
+            Parser p = new Parser("void f() \x7B int[] a = \x7B\x7D \x7D")
             ASTModule mod = p.parseModule("t")
             assert.assertTrue(p.isSuccess(), 25)
             delete p
@@ -200,7 +200,7 @@ suite ParserArraySuite {
 
     void forInParseTest() {
         case "for x in a parses": {
-            Parser p = new Parser("void f() { int[] a = {1, 2, 3}  for x in a { } }")
+            Parser p = new Parser("void f() \x7B int[] a = \x7B1, 2, 3\x7D  for x in a \x7B \x7D \x7D")
             ASTModule mod = p.parseModule("t")
             assert.assertTrue(p.isSuccess(), 26)
             delete p
@@ -213,31 +213,31 @@ suite ParserArraySuite {
     // declaration and a subscript expression, decided by bracketDeclAhead.
     void subscriptTest() {
         case "read k[1]": {
-            Parser p = new Parser("void f() { int[] k = {1, 2}  int x = k[1] }")
+            Parser p = new Parser("void f() \x7B int[] k = \x7B1, 2\x7D  int x = k[1] \x7D")
             ASTModule mod = p.parseModule("t")
             assert.assertTrue(p.isSuccess(), 31)
             delete p
         }
         case "write k[0] = 9 stays an expression statement": {
-            Parser p = new Parser("void f() { int[] k = {1, 2}  k[0] = 9 }")
+            Parser p = new Parser("void f() \x7B int[] k = \x7B1, 2\x7D  k[0] = 9 \x7D")
             ASTModule mod = p.parseModule("t")
             assert.assertTrue(p.isSuccess(), 32)
             delete p
         }
         case "computed index k[i + 1]": {
-            Parser p = new Parser("void f() { int[] k = {1, 2}  int i = 0  int x = k[i + 1] }")
+            Parser p = new Parser("void f() \x7B int[] k = \x7B1, 2\x7D  int i = 0  int x = k[i + 1] \x7D")
             ASTModule mod = p.parseModule("t")
             assert.assertTrue(p.isSuccess(), 33)
             delete p
         }
         case "chained m[i][j]": {
-            Parser p = new Parser("void f() { int[][] m = {{1}}  int x = m[0][0] }")
+            Parser p = new Parser("void f() \x7B int[][] m = \x7B\x7B1\x7D\x7D  int x = m[0][0] \x7D")
             ASTModule mod = p.parseModule("t")
             assert.assertTrue(p.isSuccess(), 34)
             delete p
         }
         case "nested index m[k[0]]": {
-            Parser p = new Parser("void f() { int[] k = {0}  int[] m = {5}  int x = m[k[0]] }")
+            Parser p = new Parser("void f() \x7B int[] k = \x7B0\x7D  int[] m = \x7B5\x7D  int x = m[k[0]] \x7D")
             ASTModule mod = p.parseModule("t")
             assert.assertTrue(p.isSuccess(), 35)
             delete p
@@ -248,25 +248,25 @@ suite ParserArraySuite {
     // the closing bracket run tells them apart.
     void bracketDeclTest() {
         case "C[3] cs is a declaration": {
-            Parser p = new Parser("class C { } void f() { C[3] cs }")
+            Parser p = new Parser("class C \x7B \x7D void f() \x7B C[3] cs \x7D")
             ASTModule mod = p.parseModule("t")
             assert.assertTrue(p.isSuccess(), 41)
             delete p
         }
-        case "C[] cs = {} is a declaration": {
-            Parser p = new Parser("class C { } void f() { C[] cs = {} }")
+        case "C[] cs = \x7B\x7D is a declaration": {
+            Parser p = new Parser("class C \x7B \x7D void f() \x7B C[] cs = \x7B\x7D \x7D")
             ASTModule mod = p.parseModule("t")
             assert.assertTrue(p.isSuccess(), 42)
             delete p
         }
         case "C[2][3] grid — consecutive groups are one run": {
-            Parser p = new Parser("class C { } void f() { C[2][3] grid }")
+            Parser p = new Parser("class C \x7B \x7D void f() \x7B C[2][3] grid \x7D")
             ASTModule mod = p.parseModule("t")
             assert.assertTrue(p.isSuccess(), 43)
             delete p
         }
         case "k[0].m() is an expression, not a declaration": {
-            Parser p = new Parser("class C { public void m() { } } void f() { C[1] k  k[0].m() }")
+            Parser p = new Parser("class C \x7B public void m() \x7B \x7D \x7D void f() \x7B C[1] k  k[0].m() \x7D")
             ASTModule mod = p.parseModule("t")
             assert.assertTrue(p.isSuccess(), 44)
             delete p
@@ -280,19 +280,19 @@ suite ParserArraySuite {
     // middle of a function and check the statements AFTER it still parse.
     void probeNeutralityTest() {
         case "statements after a decl fork are intact": {
-            Parser p = new Parser("class C { } void f() { C[2] cs  int a = 1  int b = a + 1  return }")
+            Parser p = new Parser("class C \x7B \x7D void f() \x7B C[2] cs  int a = 1  int b = a + 1  return \x7D")
             ASTModule mod = p.parseModule("t")
             assert.assertTrue(p.isSuccess(), 51)
             delete p
         }
         case "statements after an expression fork are intact": {
-            Parser p = new Parser("void f() { int[] k = {1, 2}  k[0] = 9  int a = 1  int b = a + 1  return }")
+            Parser p = new Parser("void f() \x7B int[] k = \x7B1, 2\x7D  k[0] = 9  int a = 1  int b = a + 1  return \x7D")
             ASTModule mod = p.parseModule("t")
             assert.assertTrue(p.isSuccess(), 52)
             delete p
         }
         case "an unterminated bracket run still reports, not hangs": {
-            Parser p = new Parser("void f() { int[] k = {1}  k[0 }")
+            Parser p = new Parser("void f() \x7B int[] k = \x7B1\x7D  k[0 \x7D")
             ASTModule mod = p.parseModule("t")
             assert.assertFalse(p.isSuccess(), 53)
             delete p
@@ -305,41 +305,41 @@ suite ParserArraySuite {
     // index into a member (`o.items[2] = v`) stays an expression.
     void dottedElementTest() {
         case "a.b.C[2] cs is a declaration": {
-            assert.assertEqI(declaredLocals("void f() { a.b.C[2] cs }"), 1, 71)
+            assert.assertEqI(declaredLocals("void f() \x7B a.b.C[2] cs \x7D"), 1, 71)
         }
-        case "a.C[] cs = {} is a declaration": {
-            assert.assertEqI(declaredLocals("void f() { a.C[] cs = {} }"), 1, 72)
+        case "a.C[] cs = \x7B\x7D is a declaration": {
+            assert.assertEqI(declaredLocals("void f() \x7B a.C[] cs = \x7B\x7D \x7D"), 1, 72)
         }
         case "a.b.C[2][3] grid — consecutive groups are one run": {
-            assert.assertEqI(declaredLocals("void f() { a.b.C[2][3] grid }"), 1, 73)
+            assert.assertEqI(declaredLocals("void f() \x7B a.b.C[2][3] grid \x7D"), 1, 73)
         }
         case "a.b.C<int>[2] bs — brackets after type arguments": {
-            assert.assertEqI(declaredLocals("void f() { a.b.C<int>[2] bs }"), 1, 74)
-            assert.assertEqI(declaredLocals("void f() { a.C<List<int>>[] bs = {} }"), 1, 75)
+            assert.assertEqI(declaredLocals("void f() \x7B a.b.C<int>[2] bs \x7D"), 1, 74)
+            assert.assertEqI(declaredLocals("void f() \x7B a.C<List<int>>[] bs = \x7B\x7D \x7D"), 1, 75)
         }
         case "C<int>[2] bs — a single name with type arguments": {
-            assert.assertEqI(declaredLocals("void f() { C<int>[2] bs }"), 1, 76)
-            assert.assertEqI(declaredLocals("void f() { C<int>[] bs = {} }"), 1, 77)
+            assert.assertEqI(declaredLocals("void f() \x7B C<int>[2] bs \x7D"), 1, 76)
+            assert.assertEqI(declaredLocals("void f() \x7B C<int>[] bs = \x7B\x7D \x7D"), 1, 77)
         }
         case "o.items[2] = v stays an expression statement": {
-            assert.assertEqI(declaredLocals("void f() { o.items[2] = 1 }"), 0, 78)
-            assert.assertEqI(declaredLocals("void f() { a.b.items[k[0]] = 1 }"), 0, 79)
+            assert.assertEqI(declaredLocals("void f() \x7B o.items[2] = 1 \x7D"), 0, 78)
+            assert.assertEqI(declaredLocals("void f() \x7B a.b.items[k[0]] = 1 \x7D"), 0, 79)
         }
         case "o.rows[0].use() is an expression, not a declaration": {
-            assert.assertEqI(declaredLocals("void f() { o.rows[0].use() }"), 0, 80)
-            assert.assertEqI(declaredLocals("void f() { o.grid[0][1] = 2 }"), 0, 81)
+            assert.assertEqI(declaredLocals("void f() \x7B o.rows[0].use() \x7D"), 0, 80)
+            assert.assertEqI(declaredLocals("void f() \x7B o.grid[0][1] = 2 \x7D"), 0, 81)
         }
         case "a dotted array declaration in a for header": {
-            assert.assertEqI(declaredLocals("void f() { for a.b.C[1] one, int i = 0; i < 1; i++ { } }"), 2, 82)
+            assert.assertEqI(declaredLocals("void f() \x7B for a.b.C[1] one, int i = 0; i < 1; i++ \x7B \x7D \x7D"), 2, 82)
         }
         case "statements after a dotted decl fork are intact": {
-            assert.assertEqI(declaredLocals("void f() { a.b.C[2] cs  int x = 1  int y = x + 1  return }"), 3, 83)
+            assert.assertEqI(declaredLocals("void f() \x7B a.b.C[2] cs  int x = 1  int y = x + 1  return \x7D"), 3, 83)
         }
         case "statements after a dotted expression fork are intact": {
-            assert.assertEqI(declaredLocals("void f() { o.items[0] = 9  int x = 1  int y = x + 1  return }"), 2, 84)
+            assert.assertEqI(declaredLocals("void f() \x7B o.items[0] = 9  int x = 1  int y = x + 1  return \x7D"), 2, 84)
         }
         case "an unterminated dotted bracket run still reports, not hangs": {
-            assert.assertEqI(declaredLocals("void f() { o.items[0 }"), -1, 85)
+            assert.assertEqI(declaredLocals("void f() \x7B o.items[0 \x7D"), -1, 85)
         }
     }
 
@@ -373,7 +373,7 @@ suite ParserArraySuite {
     // the new '[' suffix must not disturb multi-return assignment.
     void outSlotTest() {
         case "out[0] = x in a multi-return function": {
-            Parser p = new Parser("int,int g() { out[0] = 1  out[1] = 2 } void f() { }")
+            Parser p = new Parser("int,int g() \x7B out[0] = 1  out[1] = 2 \x7D void f() \x7B \x7D")
             ASTModule mod = p.parseModule("t")
             assert.assertTrue(p.isSuccess(), 61)
             delete p

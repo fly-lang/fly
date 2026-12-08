@@ -1,0 +1,15 @@
+// fly-lang/fly#390: an object is written by a call that makes its text.
+class Point {
+    int x
+
+    public Point() {
+        this.x = 1
+    }
+}
+
+void main() {
+    Point p = new Point()
+    string s = "at {p}"
+    s = s + "c"
+    delete p
+}

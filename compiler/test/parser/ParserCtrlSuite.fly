@@ -8,7 +8,7 @@ import fly.assert
 suite ParserCtrlSuite {
     void ifTest() {
         case "if/elsif/else": {
-            Parser p = new Parser("void f() { if x > 0 { a = 1 } elsif x < 0 { a = 2 } else { a = 3 } }")
+            Parser p = new Parser("void f() \x7B if x > 0 \x7B a = 1 \x7D elsif x < 0 \x7B a = 2 \x7D else \x7B a = 3 \x7D \x7D")
             ASTModule m = p.parseModule("t")
             assert.assertTrue(p.isSuccess(), 1)
             delete p
@@ -16,7 +16,7 @@ suite ParserCtrlSuite {
     }
     void whileTest() {
         case "while with break/continue": {
-            Parser p = new Parser("void f() { while c { if d { break } continue } }")
+            Parser p = new Parser("void f() \x7B while c \x7B if d \x7B break \x7D continue \x7D \x7D")
             ASTModule m = p.parseModule("t")
             assert.assertTrue(p.isSuccess(), 2)
             delete p

@@ -9,7 +9,7 @@ void main() {
     }
     string u = "caf\u{E9} \x41"
     if str.len(u) != 7 || str.charCount(u) != 6 {
-        fail 2, "u{...} is UTF-8, xHH one byte"
+        fail 2, "u\x7B...\x7D is UTF-8, xHH one byte"
     }
     string p = """C:\Users\fly"""
     if str.len(p) != 12 {

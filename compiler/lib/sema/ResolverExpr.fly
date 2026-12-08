@@ -387,6 +387,53 @@ public class ResolverExpr {
         r.setCurrentExpr(acc)
     }
 
+    // interp — a string literal with interpolations (fly-lang/fly#390): each
+    // expression resolved in order, and each must be a string, an integer, a
+    // float or double, a bool or an enum value. Anything else (an object, a
+    // struct, an array, a function, a type parameter) is an error: the program
+    // writes the call that makes the text. The value is a string.
+    public static void interp(const Resolver r, const ASTInterp node) {
+        List<ASTExpr> xs = node.getExprs()
+        List<SemaExpr> exprs = new List<SemaExpr>()
+        bool ok = true
+        int i = 0
+        while i < xs.size() {
+            ASTExpr x = xs.get(i)
+            x.accept(r)
+            SemaExpr e = r.getCurrentExpr()
+            if e == null {
+                ok = false
+            } elsif interpType(e.getType()) == false {
+                SemaType t = e.getType()
+                if t == null {
+                    r.diagStr(x.getLoc(), DiagID.err_sema_interp_type, "null")
+                } elsif t.isError() == false {
+                    r.diagStr(x.getLoc(), DiagID.err_sema_interp_type, t.getName())
+                }
+                ok = false
+            }
+            exprs.add(e)
+            i = i + 1
+        }
+        if ok == false {
+            delete exprs
+            r.setCurrentExpr(null)
+            return
+        }
+        r.setCurrentExpr(new SemaInterp(node, node.getTexts(), exprs, SemaBuiltin.getStringType()))
+    }
+
+    // interpType — a value of type `t` can be written in a string literal.
+    public static bool interpType(const SemaType t) {
+        if t == null {
+            return false
+        }
+        if t.asTypeParam() != null {
+            return false
+        }
+        return t.isString() || t.isInteger() || t.isFloat() || t.isBool() || t.isEnum()
+    }
+
     public static void ternary(const Resolver r, const ASTTernary node) {
         ASTExpr c = node.getConditionExpr()
         c.accept(r)
@@ -845,7 +892,7 @@ public class ResolverExpr {
         }
         if ok == false {
             r.diagStr(node.getLoc(), DiagID.err_sema_not_supported,
-                      "struct literals without a struct-typed target (declare as 'T v = {...}')")
+                      "struct literals without a struct-typed target (declare as 'T v = \x7B...\x7D')")
             r.setCurrentExpr(null)
             return
         }

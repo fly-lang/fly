@@ -579,91 +579,25 @@ public string replace(const string src, const string from, const string to) {
 
 // ── Conversion ─────────────────────────────────────────────────────────────
 
+// convert / convertL — the decimal text of an int / a long. The runtime writes
+// the digits straight into the string's buffer (str_put_long), as it does for a
+// number in an interpolated string literal (fly-lang/fly#390).
 public string convert(const int src) {
     string res = ""
-    // Digits come from a NEGATIVE accumulator. The magnitude of INT_MIN does not
-    // fit an int, so negating a negative input first left INT_MIN unchanged, the
-    // digit loop never ran and the result was a bare "-".
-    int n = src
-    if n > 0 {
-        n = 0 - n
-    }
-    // One buffer, filled back to front and handed to the string as it is: the old
-    // scratch-then-copy version leaked the scratch on every call.
     pointer buf = 0
     runtime.str_alloc(12, buf)                    // "-2147483648" is 11 bytes
     int len = 0
-    if n == 0 {
-        llvm.strPoke(buf, 0, 48)
-        len = 1
-    }
-    while n < 0 {
-        int q = n / 10
-        int digit = q * 10 - n
-        llvm.strPoke(buf, len, (byte)(48 + digit))
-        len = len + 1
-        n = q
-    }
-    if src < 0 {
-        llvm.strPoke(buf, len, 45)
-        len = len + 1
-    }
-    int lo = 0
-    int hi = len - 1
-    while lo < hi {
-        byte bl = 0
-        byte bh = 0
-        llvm.ptrByteAt(buf, lo, bl)
-        llvm.ptrByteAt(buf, hi, bh)
-        llvm.strPoke(buf, lo, bh)
-        llvm.strPoke(buf, hi, bl)
-        lo = lo + 1
-        hi = hi - 1
-    }
+    runtime.str_put_long(buf, (long)src, len)
     llvm.strMake(buf, len, res)
     return res
 }
 
-// convertL — decimal string of a 64-bit long (convert() is int-only; the assert
-// helpers need this for assertEqL). Same digits-then-reverse shape as convert.
 public string convertL(const long src) {
     string res = ""
-    // Same scheme as convert: a negative accumulator (LONG_MIN has no positive
-    // counterpart) and a single buffer that becomes the string.
-    long n = src
-    if n > 0 {
-        n = 0 - n
-    }
     pointer buf = 0
     runtime.str_alloc(21, buf)                    // "-9223372036854775808" is 20 bytes
     int len = 0
-    if n == 0 {
-        llvm.strPoke(buf, 0, 48)
-        len = 1
-    }
-    while n < 0 {
-        long q = n / 10
-        int digit = (int)(q * 10 - n)
-        llvm.strPoke(buf, len, (byte)(48 + digit))
-        len = len + 1
-        n = q
-    }
-    if src < 0 {
-        llvm.strPoke(buf, len, 45)
-        len = len + 1
-    }
-    int lo = 0
-    int hi = len - 1
-    while lo < hi {
-        byte bl = 0
-        byte bh = 0
-        llvm.ptrByteAt(buf, lo, bl)
-        llvm.ptrByteAt(buf, hi, bh)
-        llvm.strPoke(buf, lo, bh)
-        llvm.strPoke(buf, hi, bl)
-        lo = lo + 1
-        hi = hi - 1
-    }
+    runtime.str_put_long(buf, src, len)
     llvm.strMake(buf, len, res)
     return res
 }
@@ -1169,153 +1103,25 @@ public double toDouble(const string s, int errOut) {
     return v
 }
 
-// isInfD / isNaND — local copies of the fly.math tests (str must not depend on math).
+// isInfD — a local copy of the fly.math test (str must not depend on math).
 private bool isInfD(const double x) {
     bool s = x == x + x
     bool nz = x != 0.0
     return s && nz
 }
-private bool isNaND(const double x) {
-    bool a = x >= 0.0
-    bool b = x < 0.0
-    return !a && !b
-}
-
-// zeros — n zero digits ("" for n <= 0).
-private string zeros(const int n) {
-    if n <= 0 {
-        return ""
-    }
-    return fly.str.repeat("0", n)
-}
 
 // convertD — the SHORTEST decimal text that reads back (toDouble) as exactly `v`:
 // "0.1", "1.0", "-2.5", "123456.789". Positional while the decimal exponent is in
 // -4..15, else scientific with a signed exponent of at least two digits: "1e+16",
-// "1.5e-05", "5e-324". Non-finite values: "inf", "-inf", "nan".
+// "1.5e-05", "5e-324". Non-finite values: "inf", "-inf", "nan". The runtime lays
+// the text out in the string's buffer (str_put_double), as it does for a number
+// in an interpolated string literal (fly-lang/fly#390).
 public string convertD(const double v) {
-    if fly.str.isNaND(v) {
-        return "nan"
-    }
-    if fly.str.isInfD(v) {
-        if v < 0.0 {
-            return "-inf"
-        }
-        return "inf"
-    }
-    // Fewest significant digits (1..17; 17 always round-trips) whose text reads
-    // back as v. num_gcvt writes the C library's %g-like layout into buf.
+    string res = ""
     pointer buf = 0
-    runtime.mem_alloc(40, buf)
-    int p = 1
-    while p < 17 {
-        runtime.num_gcvt(v, p, buf)
-        double back = 0.0
-        runtime.num_strtod(buf, back)
-        if back == v {
-            break
-        }
-        p = p + 1
-    }
-    if p == 17 {
-        runtime.num_gcvt(v, 17, buf)
-    }
-
-    // Read sign, digits and exponent back out of the C text: value = 0.D x 10^point
-    // where D are the significant digits (no leading or trailing zeros).
-    bool neg = false
-    string digs = ""
-    int intLen = 0
-    bool inFrac = false
-    int exp = 0
-    bool expNeg = false
-    bool inExp = false
-    int i = 0
-    bool go = true
-    while go {
-        byte b = 0
-        llvm.ptrByteAt(buf, i, b)
-        int c = b & 255
-        if c == 0 {
-            go = false
-        } elsif inExp {
-            if c == 45 {
-                expNeg = true
-            } elsif c >= 48 && c <= 57 {
-                exp = exp * 10 + (c - 48)
-            }
-        } elsif c == 45 {
-            neg = true
-        } elsif c == 46 {
-            inFrac = true
-        } elsif c == 101 || c == 69 {
-            inExp = true
-        } elsif c >= 48 && c <= 57 {
-            digs = fly.str.concat(digs, fly.str.fromCharCode(c))
-            if inFrac == false {
-                intLen = intLen + 1
-            }
-        }
-        i = i + 1
-    }
-    runtime.mem_free(buf, 0)
-    if expNeg {
-        exp = 0 - exp
-    }
-    int point = intLen + exp
-    int dn = fly.str.len(digs)
-    int lead = 0
-    while lead < dn {
-        if (fly.str.byteAt(digs, lead) & 255) != 48 {
-            break
-        }
-        lead = lead + 1
-    }
-    int tail = dn
-    while tail > lead {
-        if (fly.str.byteAt(digs, tail - 1) & 255) != 48 {
-            break
-        }
-        tail = tail - 1
-    }
-    string sign = ""
-    if neg {
-        sign = "-"
-    }
-    if lead == tail {
-        return fly.str.concat(sign, "0.0")
-    }
-    string d = fly.str.substring(digs, lead, tail)
-    point = point - lead
-    int nd = tail - lead
-
-    int sci = point - 1
-    string body = ""
-    if sci >= 0 - 4 && sci < 16 {
-        if point <= 0 {
-            body = fly.str.concat("0.", fly.str.concat(fly.str.zeros(0 - point), d))
-        } elsif point >= nd {
-            body = fly.str.concat(d, fly.str.concat(fly.str.zeros(point - nd), ".0"))
-        } else {
-            body = fly.str.concat(fly.str.substring(d, 0, point),
-                    fly.str.concat(".", fly.str.substring(d, point, nd)))
-        }
-    } else {
-        body = fly.str.substring(d, 0, 1)
-        if nd > 1 {
-            body = fly.str.concat(body, fly.str.concat(".", fly.str.substring(d, 1, nd)))
-        }
-        string es = "+"
-        int ea = sci
-        if sci < 0 {
-            es = "-"
-            ea = 0 - sci
-        }
-        string en = fly.str.convert(ea)
-        if ea < 10 {
-            en = fly.str.concat("0", en)
-        }
-        body = fly.str.concat(body, fly.str.concat("e", fly.str.concat(es, en)))
-    }
-    return fly.str.concat(sign, body)
+    runtime.str_alloc(32, buf)                    // the runtime's scratch: 32 bytes
+    int len = 0
+    runtime.str_put_double(buf, v, len)
+    llvm.strMake(buf, len, res)
+    return res
 }

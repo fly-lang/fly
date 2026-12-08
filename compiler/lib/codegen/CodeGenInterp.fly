@@ -1,0 +1,274 @@
+namespace fly.compiler.codegen
+
+import fly.compiler.sema.*
+import fly.compiler.codegen.CodeGenExpr
+import fly.compiler.codegen.CodeGenModule
+import fly.compiler.codegen.CodeGenLLVM
+import fly.compiler.codegen.CodeGenExprOps
+import llvm.api.*
+import fly.data.List
+import fly.str
+
+// ─────────────────────────────────────────────────────────────────────────────
+// CodeGenInterp — a string literal with interpolations, `"user {name} has {n}
+// items"` (fly-lang/fly#390), built in ONE buffer:
+//   1. each expression is evaluated, left to right: a string, a bool (the
+//      constant "true" or "false") and an enum value (its name, from the enum's
+//      table) give bytes to copy; an integer is widened to a long (an unsigned
+//      one, a pointer included, to a ulong) and a float to a double;
+//   2. the buffer is sized up front: the bytes of the literal's text, of each
+//      string, and a maximum width for each number (11 for an int, 20 for a
+//      long, 32 for a double: the room the runtime lays its text out in);
+//   3. the text and the strings are copied in, each number written in place by
+//      the runtime (str_put_long, str_put_ulong, str_put_double), which says how
+//      many bytes it wrote. The string is the buffer, with the length written.
+// No temporary string is made; a string expression the literal owns (a call's
+// result) is given back once copied. The buffer has count 1, so a `+=` that
+// follows grows it in place (fly-lang/fly#369).
+// ─────────────────────────────────────────────────────────────────────────────
+
+public class CodeGenInterp {
+
+    public CodeGenInterp() { }
+
+    // how an expression's value is written
+    public static int bytesPart() {
+        return 0
+    }
+    public static int signedPart() {
+        return 1
+    }
+    public static int unsignedPart() {
+        return 2
+    }
+    public static int doublePart() {
+        return 3
+    }
+
+    public static void interp(const CodeGenExpr cge, const SemaInterp node) {
+        LLVM llvm = cge.getLLVM()
+        pointer b = cge.getBuilder()
+        CodeGenModule cgm = cge.getCgm()
+        pointer i64t
+        llvm.int64TypeInContext(cgm.getCtx(), i64t)
+        List<string> texts = node.getTexts()
+        List<SemaExpr> exprs = node.getExprs()
+
+        // 1. the values, and the size of the buffer
+        List<pointer> vals = new List<pointer>()
+        List<int> kinds = new List<int>()
+        long fixed = 0
+        int i = 0
+        while i < texts.size() {
+            fixed = fixed + str.len(texts.get(i))
+            i = i + 1
+        }
+        pointer size = 0
+        llvm.constInt(i64t, fixed, false, size)
+        i = 0
+        while i < exprs.size() {
+            SemaExpr e = exprs.get(i)
+            SemaType t = e.getType()
+            pointer v = cge.gen(e)
+            int kind = CodeGenInterp.bytesPart()
+            long width = 0
+            if t.isString() {
+                kind = CodeGenInterp.bytesPart()
+            } elsif t.isBool() {
+                pointer sel = 0
+                llvm.buildSelect(b, v, cgm.constStr("true"), cgm.constStr("false"), "interp.bool", sel)
+                v = sel
+            } elsif t.isEnum() {
+                v = CodeGenInterp.enumName(cge, t.asEnum(), v)
+            } elsif t.isFloat() {
+                kind = CodeGenInterp.doublePart()
+                v = cge.coerce(v, t, SemaBuiltin.getDoubleType())
+                width = 32
+            } elsif cge.isUnsignedInt(t) {
+                kind = CodeGenInterp.unsignedPart()
+                v = cge.coerce(v, t, SemaBuiltin.getULongType())
+                width = CodeGenInterp.intWidth(t)
+            } else {
+                kind = CodeGenInterp.signedPart()
+                v = cge.coerce(v, t, SemaBuiltin.getLongType())
+                width = CodeGenInterp.intWidth(t)
+            }
+            if kind == CodeGenInterp.bytesPart() {
+                pointer n32 = 0
+                llvm.buildExtractValue(b, v, 1, "interp.len", n32)
+                pointer n = 0
+                llvm.buildZExt(b, n32, i64t, "interp.lenx", n)
+                pointer grown = 0
+                llvm.buildAdd(b, size, n, "interp.size", grown)
+                size = grown
+            } else {
+                pointer w = 0
+                llvm.constInt(i64t, width, false, w)
+                pointer grown = 0
+                llvm.buildAdd(b, size, w, "interp.size", grown)
+                size = grown
+            }
+            vals.add(v)
+            kinds.add(kind)
+            i = i + 1
+        }
+
+        // 2. one buffer
+        pointer data = cgm.emitStrAlloc(size)
+
+        // 3. the text and the values, in order
+        pointer at = 0
+        llvm.constInt(i64t, 0, false, at)
+        i = 0
+        while i < texts.size() {
+            string text = texts.get(i)
+            int tn = str.len(text)
+            if tn > 0 {
+                pointer tl = 0
+                llvm.constInt(i64t, tn, false, tl)
+                at = CodeGenInterp.copyAt(cge, data, at, cgm.cstr(text), tl)
+            }
+            if i < exprs.size() {
+                SemaExpr e = exprs.get(i)
+                pointer v = vals.get(i)
+                int kind = kinds.get(i)
+                if kind == CodeGenInterp.bytesPart() {
+                    pointer p = 0
+                    llvm.buildExtractValue(b, v, 0, "interp.p", p)
+                    pointer n32 = 0
+                    llvm.buildExtractValue(b, v, 1, "interp.n", n32)
+                    pointer n = 0
+                    llvm.buildZExt(b, n32, i64t, "interp.nx", n)
+                    at = CodeGenInterp.copyAt(cge, data, at, p, n)
+                    // a string the literal owns (a call's result) is given back
+                    CodeGenExprOps.freeOwnedConcatTemp(cgm, e, p)
+                } else {
+                    at = CodeGenInterp.putAt(cge, data, at, v, kind)
+                }
+            }
+            i = i + 1
+        }
+        delete vals
+        delete kinds
+
+        // the string: the buffer, the length written
+        pointer i32t
+        llvm.int32TypeInContext(cgm.getCtx(), i32t)
+        pointer len32 = 0
+        llvm.buildTrunc(b, at, i32t, "interp.len32", len32)
+        pointer empty
+        llvm.constNull(cgm.getStringTy(), empty)
+        pointer s0
+        llvm.buildInsertValue(b, empty, data, 0, "interp.s0", s0)
+        pointer sval
+        llvm.buildInsertValue(b, s0, len32, 1, "interp.s", sval)
+        node.setLlvmValue(sval)
+        node.setOwnedStrTemp(true)
+    }
+
+    // intWidth — the most bytes an integer of type `t` takes in decimal.
+    public static long intWidth(const SemaType t) {
+        int rank = t.getRank()
+        if rank <= 8 {
+            return 3                    // 255
+        }
+        if rank <= 16 {
+            return 6                    // -32768
+        }
+        if rank <= 32 {
+            return 11                   // -2147483648
+        }
+        return 20                       // -9223372036854775808, 18446744073709551615
+    }
+
+    // dest — the address `at` bytes into `data`.
+    public static pointer dest(const CodeGenExpr cge, const pointer data, const pointer at) {
+        LLVM llvm = cge.getLLVM()
+        CodeGenModule cgm = cge.getCgm()
+        CodeGenLLVM cg = cgm.getCg()
+        pointer i8t
+        llvm.int8TypeInContext(cgm.getCtx(), i8t)
+        List<pointer> gi = new List<pointer>()
+        gi.add(at)
+        pointer d = 0
+        cg.buildGEP2N(cge.getBuilder(), i8t, data, gi, "interp.at", d)
+        delete gi
+        return d
+    }
+
+    // copyAt — `n` bytes from `src` at `data + at`; the new `at`.
+    public static pointer copyAt(const CodeGenExpr cge, const pointer data, const pointer at, const pointer src,
+            const pointer n) {
+        LLVM llvm = cge.getLLVM()
+        pointer b = cge.getBuilder()
+        pointer d = CodeGenInterp.dest(cge, data, at)
+        pointer mc = 0
+        llvm.buildMemCpy(b, d, src, n, mc)
+        pointer next = 0
+        llvm.buildAdd(b, at, n, "interp.next", next)
+        return next
+    }
+
+    // putAt — the number `v` written by the runtime at `data + at`; the new `at`.
+    public static pointer putAt(const CodeGenExpr cge, const pointer data, const pointer at, const pointer v,
+            const int kind) {
+        LLVM llvm = cge.getLLVM()
+        pointer b = cge.getBuilder()
+        CodeGenModule cgm = cge.getCgm()
+        pointer ctx = cgm.getCtx()
+        pointer d = CodeGenInterp.dest(cge, data, at)
+        pointer i32t
+        llvm.int32TypeInContext(ctx, i32t)
+        pointer i64t
+        llvm.int64TypeInContext(ctx, i64t)
+        pointer vt = i64t
+        string fn = "str_put_long"
+        if kind == CodeGenInterp.unsignedPart() {
+            fn = "str_put_ulong"
+        } elsif kind == CodeGenInterp.doublePart() {
+            fn = "str_put_double"
+            llvm.doubleTypeInContext(ctx, vt)
+        }
+        List<pointer> tys = new List<pointer>()
+        tys.add(cge.ptrType())
+        tys.add(vt)
+        List<pointer> args = new List<pointer>()
+        args.add(d)
+        args.add(v)
+        pointer w = cgm.callRt(fn, i32t, tys, args)
+        delete args
+        delete tys
+        pointer wx = 0
+        llvm.buildZExt(b, w, i64t, "interp.wx", wx)
+        pointer next = 0
+        llvm.buildAdd(b, at, wx, "interp.next", next)
+        return next
+    }
+
+    // enumName — the name of the value `idx` of enum `en`, from the enum's table
+    // of names (CodeGenModule.enumNamesTable), as `.name` reads it.
+    public static pointer enumName(const CodeGenExpr cge, const SemaEnumType en, const pointer idx) {
+        LLVM llvm = cge.getLLVM()
+        CodeGenModule cgm = cge.getCgm()
+        CodeGenLLVM cg = cgm.getCg()
+        pointer strTy = cgm.getStringTy()
+        pointer table = cgm.enumNamesTable(en)
+        List<SemaNode> ens = en.getNodes()
+        int n = (int)ens.size()
+        pointer arrTy
+        llvm.arrayType(strTy, n + 1, arrTy)
+        pointer i32t
+        llvm.int32TypeInContext(cgm.getCtx(), i32t)
+        pointer zero
+        llvm.constInt(i32t, 0, false, zero)
+        List<pointer> idxs = new List<pointer>()
+        idxs.add(zero)
+        idxs.add(idx)
+        pointer slot
+        cg.buildGEP2N(cge.getBuilder(), arrTy, table, idxs, "interp.enum", slot)
+        delete idxs
+        pointer name
+        llvm.buildLoad2(cge.getBuilder(), strTy, slot, "interp.name", name)
+        return name
+    }
+}

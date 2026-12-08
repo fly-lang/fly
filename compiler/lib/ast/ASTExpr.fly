@@ -19,7 +19,8 @@ public enum ASTExprKind {
     // Appended LAST on purpose: the enum's numbering is observable through the
     // bootstrap, and inserting in the middle renumbers every kind after it.
     EXPR_ARRAY_ACCESS,
-    EXPR_LAMBDA
+    EXPR_LAMBDA,
+    EXPR_INTERP    // a string literal with interpolations (fly-lang/fly#390)
 }
 
 public class ASTExpr : ASTNode {

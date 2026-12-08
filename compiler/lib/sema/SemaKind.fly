@@ -77,5 +77,8 @@ public enum SemaKind {
 
     // fly-lang/fly#376: a function type, and a named function used as a value
     TYPE_FUNCTION,
-    FUNC_REF
+    FUNC_REF,
+
+    // fly-lang/fly#390: a string literal with interpolations
+    INTERP
 }

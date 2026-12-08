@@ -770,6 +770,16 @@ public class LspNavVisitor : ASTVisitor {
         ASTFunction f = node.getFunction()
         f.accept(this)
     }
+    // the expressions of an interpolated string (fly-lang/fly#390)
+    public void visit(const ASTInterp node) {
+        List<ASTExpr> xs = node.getExprs()
+        int i = 0
+        while i < xs.size() {
+            ASTExpr x = xs.get(i)
+            x.accept(this)
+            i = i + 1
+        }
+    }
     public void visit(const ASTTypeParam node) { }
     public void visit(const ASTBoolValue node) { }
     public void visit(const ASTNumberValue node) { }

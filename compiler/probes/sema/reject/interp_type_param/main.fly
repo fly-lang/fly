@@ -1,0 +1,15 @@
+// fly-lang/fly#390: a template body uses only what its constraint declares
+// (fly-lang/fly#383), and no constraint makes a value text.
+class Box<T> {
+    T item
+
+    public Box() {
+    }
+
+    public string show() {
+        return "box {this.item}"
+    }
+}
+
+void main() {
+}

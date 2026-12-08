@@ -67,18 +67,18 @@ public class ParserClass {
             ti = ti + 1
         }
         delete typeParams
-        p.expectPunct("{")
-        bool go = p.curIsPunct("}") == false && p.hadErr() == false
+        p.expectPunct("\x7B")
+        bool go = p.curIsPunct("\x7D") == false && p.hadErr() == false
         while go {
             ParserClass.parseMember(p, c, nm)
-            if p.curIsPunct("}") || p.curIsEof() || p.hadErr() {
+            if p.curIsPunct("\x7D") || p.curIsEof() || p.hadErr() {
                 go = false
             }
         }
         // The closing brace, BEFORE consuming it: with getLoc() it delimits the
         // class's own text, which HeaderGen slices to ship a generic template.
         c.setEndLoc(p.curLoc())
-        p.expectPunct("}")
+        p.expectPunct("\x7D")
         return c
     }
 
@@ -100,7 +100,7 @@ public class ParserClass {
             bool cnf = p.parseNofail()
             ASTBlockStmt cbody = null
             p.beginBody()
-            if p.curIsPunct("{") {
+            if p.curIsPunct("\x7B") {
                 cbody = p.parseBlock()
             }
             ASTMethod ctor = ASTBuilder.CreateClassMethod(loc, c, className, mmods, params, cbody)
@@ -147,7 +147,7 @@ public class ParserClass {
             bool mnf = p.parseNofail()
             ASTBlockStmt mbody = null
             p.beginBody()
-            if p.curIsPunct("{") {
+            if p.curIsPunct("\x7B") {
                 mbody = p.parseBlock()
             }
             ASTMethod meth = ASTBuilder.CreateClassMethod(loc, c, nm, mmods, params, mbody)
@@ -185,7 +185,7 @@ public class ParserClass {
         bool dnf = p.parseNofail()
         ASTBlockStmt dbody = null
         p.beginBody()
-        if p.curIsPunct("{") {
+        if p.curIsPunct("\x7B") {
             dbody = p.parseBlock()
         }
         ASTMethod d = ASTBuilder.CreateClassMethod(loc, c, nm, mmods, params, dbody)

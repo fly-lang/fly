@@ -427,7 +427,7 @@ suite RuntimeWindowsSuite {
             string script = "rt_win_args.ps1"
             fs.writeStr(script, str.concat(str.concat(
                 "$o = New-Object IO.StreamWriter($args[0], $false, (New-Object Text.UTF8Encoding($false)))\n",
-                "for ($i = 1; $i -lt $args.Count; $i++) { $o.Write('[' + $args[$i] + ']') }\n"),
+                "for ($i = 1; $i -lt $args.Count; $i++) \x7B $o.Write('[' + $args[$i] + ']') \x7D\n"),
                 "$o.Close()\n"), 420)
             string outp = "rt_win_args \u{e0}\u{e9}.txt"
             pointer h = proc.argsNew()

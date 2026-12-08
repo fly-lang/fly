@@ -1,0 +1,5 @@
+// fly-lang/fly#390: a `}` in a string literal is written `\}`.
+void main() {
+    string s = "a}b"
+    s = s + "c"
+}

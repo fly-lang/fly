@@ -22,14 +22,14 @@ suite CodeGenAllocSuite {
     void scopeExitFreeTest() {
         case "a plain new'd handle is not freed at scope exit": {
             string ir = cgIR("
-                public class Box { int v
-                    public Box(const int x) { this.v = x }
-                    public int get() { return this.v }
-                }
-                void main() { Box b = new Box(42)
+                public class Box \x7B int v
+                    public Box(const int x) \x7B this.v = x \x7D
+                    public int get() \x7B return this.v \x7D
+                \x7D
+                void main() \x7B Box b = new Box(42)
                     int r = b.get()
                     fail r
-                }
+                \x7D
             ")
             // objects come from the runtime's object heap (fly-lang/fly#235)
             assert.assertTrue(str.contains(ir, "@obj_alloc"), 11)
@@ -39,15 +39,15 @@ suite CodeGenAllocSuite {
         }
         case "an explicit delete releases the object": {
             string ir = cgIR("
-                public class Box { int v
-                    public Box(const int x) { this.v = x }
-                    public int get() { return this.v }
-                }
-                void main() { Box b = new Box(42)
+                public class Box \x7B int v
+                    public Box(const int x) \x7B this.v = x \x7D
+                    public int get() \x7B return this.v \x7D
+                \x7D
+                void main() \x7B Box b = new Box(42)
                     int r = b.get()
                     delete b
                     fail r
-                }
+                \x7D
             ")
             assert.assertTrue(str.contains(ir, "@obj_alloc"), 13)
             assert.assertTrue(str.contains(ir, "@__fly_drop...f_t.Box"), 14)

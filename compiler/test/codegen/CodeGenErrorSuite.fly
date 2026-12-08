@@ -26,19 +26,19 @@ suite CodeGenErrorSuite {
     void failHandleTest() {
         case "%error struct; fail writes code; handle captures into lasterr": {
             string ir = cgIR("
-                int classify(const int n) {
-                    if n < 0 { fail 7 }
+                int classify(const int n) \x7B
+                    if n < 0 \x7B fail 7 \x7D
                     return n
-                }
-                void main() {
+                \x7D
+                void main() \x7B
                     int neg = 0 - 1
                     int a = 0
-                    handle {
+                    handle \x7B
                         a = classify(neg)
-                    }
+                    \x7D
                     int b = classify(5)
                     fail a + b
-                }
+                \x7D
             ")
             assert.assertTrue(str.contains(ir, "%error = type"), 11)
             assert.assertTrue(str.contains(ir, "store i32 7"), 12)        // fail 7 → error.code
@@ -47,28 +47,28 @@ suite CodeGenErrorSuite {
             assert.assertTrue(str.contains(ir, "handle.safe"), 15)        // handle continuation
         }
         case "implicit `error` var reads lasterr != 0 (i1 condition)": {
-            string ir = cgIR("void boom() { fail 5 }  void main() { handle { boom() }  int r = 0  if error { r = 1 }  fail r }")
+            string ir = cgIR("void boom() \x7B fail 5 \x7D  void main() \x7B handle \x7B boom() \x7D  int r = 0  if error \x7B r = 1 \x7D  fail r \x7D")
             assert.assertTrue(str.contains(ir, "lerr"), 21)               // load of lasterr
             assert.assertTrue(str.contains(ir, "eset"), 22)               // icmp ne 0 → i1
             assert.assertTrue(str.contains(ir, "br i1"), 23)              // valid bool branch
         }
         case "fail inside the handle frame jumps to handle.safe (no early return)": {
             string ir = cgIR("
-                void main() { int reached = 0
-                    handle { fail 9
+                void main() \x7B int reached = 0
+                    handle \x7B fail 9
                         reached = 1
-                    }
+                    \x7D
                     int r = 0
-                    if error { r = 1 }
+                    if error \x7B r = 1 \x7D
                     fail r
-                }
+                \x7D
             ")
             assert.assertTrue(str.contains(ir, "handle.safe"), 31)
             assert.assertTrue(str.contains(ir, "afterfail"), 32)          // dead-code park block
             assert.assertTrue(str.contains(ir, "store i32 9"), 33)
         }
         case "main wrapper: exit code = error.code when unhandled": {
-            string ir = cgIR("void fetchData() { fail 42 }  void main() { fetchData() }")
+            string ir = cgIR("void fetchData() \x7B fail 42 \x7D  void main() \x7B fetchData() \x7D")
             assert.assertTrue(str.contains(ir, "mainerr"), 41)            // ret error.code path
             assert.assertTrue(str.contains(ir, "teardown"), 42)           // release at the end, both paths
             assert.assertTrue(str.contains(ir, "tdfail"), 44)             // a destructor failing there, fly-lang/fly#260
@@ -76,14 +76,14 @@ suite CodeGenErrorSuite {
         }
         case "fail with three operands writes code, str and obj slots": {
             string ir = cgIR("
-                class Ctx { public int id
-                    public Ctx() { this.id = 1 }
-                }
-                void boom() { Ctx c = new Ctx()
+                class Ctx \x7B public int id
+                    public Ctx() \x7B this.id = 1 \x7D
+                \x7D
+                void boom() \x7B Ctx c = new Ctx()
                     fail 42, c
-                }
-                void main() { handle { boom() }
-                }
+                \x7D
+                void main() \x7B handle \x7B boom() \x7D
+                \x7D
             ")
             assert.assertTrue(str.contains(ir, "store i32 42"), 51)       // code slot
             assert.assertTrue(str.contains(ir, "efld"), 52)               // str/obj field stores
@@ -96,64 +96,64 @@ suite CodeGenErrorSuite {
     void nofailTest() {
         case "the check after a call no failure can come back from is never taken": {
             string ir = cgIR("
-                int add(const int a, const int b) {
+                int add(const int a, const int b) \x7B
                     return a + b
-                }
-                int pick(int[] xs, int i) {
+                \x7D
+                int pick(int[] xs, int i) \x7B
                     return xs[i]
-                }
-                void main() {
-                    int[] xs = {1, 2}
+                \x7D
+                void main() \x7B
+                    int[] xs = \x7B1, 2\x7D
                     int s = add(1, 0)
                     s = pick(xs, s)
-                }
+                \x7D
             ")
             assert.assertTrue(str.contains(ir, "br i1 false, label %call.fail"), 101)   // after add
             assert.assertTrue(str.contains(ir, "br i1 %pfailed"), 102)                  // after pick
         }
         case "a call to a nofail function has no check; a failure at its edge stops": {
             string ir = cgIR("
-                int one() nofail {
+                int one() nofail \x7B
                     return 1
-                }
-                int first(int[] xs) nofail {
+                \x7D
+                int first(int[] xs) nofail \x7B
                     return xs[0]
-                }
-                void main() {
-                    int[] xs = {1, 2}
+                \x7D
+                void main() \x7B
+                    int[] xs = \x7B1, 2\x7D
                     int s = one() + first(xs)
-                }
+                \x7D
             ")
             assert.assertTrue(str.contains(ir, "call.fail") == false, 111)
             assert.assertTrue(str.contains(ir, "a failure cannot leave the nofail function 'first'"), 112)
         }
         case "a call an override can stand for keeps its check; a final one does not": {
             string ir = cgIRLib("
-                public class A {
-                    public A() { }
-                    public int v() {
+                public class A \x7B
+                    public A() \x7B \x7D
+                    public int v() \x7B
                         return 1
-                    }
-                }
-                void main() {
+                    \x7D
+                \x7D
+                void main() \x7B
                     A a = new A()
                     int s = a.v()
                     s = s + 1
-                }
+                \x7D
             ")
             assert.assertTrue(str.contains(ir, "br i1 %pfailed"), 121)
             string fir = cgIR("
-                class A {
-                    public A() { }
-                    public final int v() {
+                class A \x7B
+                    public A() \x7B \x7D
+                    public final int v() \x7B
                         return 1
-                    }
-                }
-                void main() {
+                    \x7D
+                \x7D
+                void main() \x7B
                     A a = new A()
                     int s = a.v()
                     s = s + 1
-                }
+                \x7D
             ")
             assert.assertTrue(str.contains(fir, "br i1 %pfailed") == false, 122)
         }
@@ -167,179 +167,179 @@ suite CodeGenErrorSuite {
     void closedWorldTest() {
         case "a virtual call in a program keeps its check only if an override can fail": {
             string ir = cgIR("
-                class A {
-                    public A() { }
-                    public int v() {
+                class A \x7B
+                    public A() \x7B \x7D
+                    public int v() \x7B
                         return 1
-                    }
-                }
-                class B : A {
-                    public B() { }
-                    public int v() {
+                    \x7D
+                \x7D
+                class B : A \x7B
+                    public B() \x7B \x7D
+                    public int v() \x7B
                         return 2
-                    }
-                }
-                void main() {
+                    \x7D
+                \x7D
+                void main() \x7B
                     A a = new B()
                     int s = a.v()
                     s = s + 1
-                }
+                \x7D
             ")
             assert.assertTrue(str.contains(ir, "br i1 %pfailed") == false, 131)
             string fir = cgIR("
-                class A {
-                    public A() { }
-                    public int v() {
+                class A \x7B
+                    public A() \x7B \x7D
+                    public int v() \x7B
                         return 1
-                    }
-                }
-                class B : A {
-                    public B() { }
-                    public int v() {
+                    \x7D
+                \x7D
+                class B : A \x7B
+                    public B() \x7B \x7D
+                    public int v() \x7B
                         fail 3
-                    }
-                }
-                void main() {
+                    \x7D
+                \x7D
+                void main() \x7B
                     A a = new A()
                     int s = a.v()
                     s = s + 1
-                }
+                \x7D
             ")
             assert.assertTrue(str.contains(fir, "br i1 %pfailed"), 132)
         }
         case "an interface call in a program reaches only the implementations defined there": {
             string ir = cgIR("
-                interface Shape {
+                interface Shape \x7B
                     int area()
-                }
-                class Sq : Shape {
-                    public Sq() { }
-                    public int area() {
+                \x7D
+                class Sq : Shape \x7B
+                    public Sq() \x7B \x7D
+                    public int area() \x7B
                         return 4
-                    }
-                }
-                void main() {
+                    \x7D
+                \x7D
+                void main() \x7B
                     Shape s = new Sq()
                     int a = s.area()
                     a = a + 1
-                }
+                \x7D
             ")
             assert.assertTrue(str.contains(ir, "br i1 %pfailed") == false, 133)
             string fir = cgIR("
-                interface Shape {
+                interface Shape \x7B
                     int area()
-                }
-                class Sq : Shape {
-                    public Sq() { }
-                    public int area() {
+                \x7D
+                class Sq : Shape \x7B
+                    public Sq() \x7B \x7D
+                    public int area() \x7B
                         return 4
-                    }
-                }
-                class Bad : Shape {
-                    public Bad() { }
-                    public int area() {
+                    \x7D
+                \x7D
+                class Bad : Shape \x7B
+                    public Bad() \x7B \x7D
+                    public int area() \x7B
                         fail 5
-                    }
-                }
-                void main() {
+                    \x7D
+                \x7D
+                void main() \x7B
                     Shape s = new Sq()
                     int a = s.area()
                     a = a + 1
-                }
+                \x7D
             ")
             assert.assertTrue(str.contains(fir, "br i1 %pfailed"), 134)
         }
         case "in a library a class no header declares is closed, a public one is not": {
             string ir = cgIRLib("
-                class A {
-                    public A() { }
-                    public int v() {
+                class A \x7B
+                    public A() \x7B \x7D
+                    public int v() \x7B
                         return 1
-                    }
-                }
-                public int run() {
+                    \x7D
+                \x7D
+                public int run() \x7B
                     A a = new A()
                     int s = a.v()
                     delete a
                     return s
-                }
+                \x7D
             ")
             assert.assertTrue(str.contains(ir, "br i1 %pfailed") == false, 135)
             string pir = cgIRLib("
-                class A {
-                    public A() { }
-                    public int v() {
+                class A \x7B
+                    public A() \x7B \x7D
+                    public int v() \x7B
                         return 1
-                    }
-                }
-                public class P : A {
-                    public P() { }
-                }
-                public int run() {
+                    \x7D
+                \x7D
+                public class P : A \x7B
+                    public P() \x7B \x7D
+                \x7D
+                public int run() \x7B
                     A a = new A()
                     int s = a.v()
                     delete a
                     return s
-                }
+                \x7D
             ")
             assert.assertTrue(str.contains(pir, "br i1 %pfailed"), 136)
         }
         case "a delete keeps its check only if a destructor it can run can fail": {
             string ir = cgIR("
-                class A {
-                    public A() { }
-                    delete() { }
-                }
-                class B : A {
-                    public B() { }
-                }
-                void main() {
+                class A \x7B
+                    public A() \x7B \x7D
+                    delete() \x7B \x7D
+                \x7D
+                class B : A \x7B
+                    public B() \x7B \x7D
+                \x7D
+                void main() \x7B
                     A a = new B()
                     delete a
-                }
+                \x7D
             ")
             assert.assertTrue(str.contains(ir, "br i1 %pfailed") == false, 137)
             string fir = cgIR("
-                class A {
-                    public A() { }
-                }
-                class B : A {
-                    public B() { }
-                    delete() {
+                class A \x7B
+                    public A() \x7B \x7D
+                \x7D
+                class B : A \x7B
+                    public B() \x7B \x7D
+                    delete() \x7B
                         fail 4
-                    }
-                }
-                void main() {
+                    \x7D
+                \x7D
+                void main() \x7B
                     A a = new A()
                     delete a
-                }
+                \x7D
             ")
             assert.assertTrue(str.contains(fir, "br i1 %pfailed"), 138)
         }
         case "a field-initializer routine that cannot fail leaves no check": {
             string ir = cgIR("
-                class C {
+                class C \x7B
                     int x = 3
-                    public C() { }
-                }
-                void main() {
+                    public C() \x7B \x7D
+                \x7D
+                void main() \x7B
                     C c = new C()
                     delete c
-                }
+                \x7D
             ")
             assert.assertTrue(str.contains(ir, "br i1 %pfailed") == false, 139)
             string fir = cgIR("
-                int three(int[] xs) {
+                int three(int[] xs) \x7B
                     return xs[3]
-                }
-                class C {
-                    int x = three({1, 2})
-                    public C() { }
-                }
-                void main() {
+                \x7D
+                class C \x7B
+                    int x = three(\x7B1, 2\x7D)
+                    public C() \x7B \x7D
+                \x7D
+                void main() \x7B
                     C c = new C()
                     delete c
-                }
+                \x7D
             ")
             assert.assertTrue(str.contains(fir, "br i1 %pfailed"), 140)
         }

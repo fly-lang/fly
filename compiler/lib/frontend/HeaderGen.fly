@@ -428,7 +428,7 @@ public class HeaderGen {
                     h = str.concat(h, HeaderGen.modifiersStr(e.getModifiers()))
                     h = str.concat(h, "enum ")
                     h = str.concat(h, e.getName())
-                    h = str.concat(h, " {")
+                    h = str.concat(h, " \x7B")
                     h = str.concat(h, lf)
                     List<ASTNode> entries = e.getNodes()
                     int en = 0
@@ -445,7 +445,7 @@ public class HeaderGen {
                         en = en + 1
                     }
                     h = str.concat(h, lf)
-                    h = str.concat(h, "}")
+                    h = str.concat(h, "\x7D")
                     h = str.concat(h, lf)
                     h = str.concat(h, lf)
                 }
@@ -1311,10 +1311,10 @@ public class HeaderGen {
                             h = str.concat(h, HeaderGen.typeStr(bases.get(b)))
                             b = b + 1
                         }
-                        h = str.concat(h, " {")
+                        h = str.concat(h, " \x7B")
                         h = str.concat(h, lf)
                         h = str.concat(h, HeaderGen.emitMembers(c, kind, lf))
-                        h = str.concat(h, "}")
+                        h = str.concat(h, "\x7D")
                         h = str.concat(h, lf)
                         h = str.concat(h, lf)
                     }

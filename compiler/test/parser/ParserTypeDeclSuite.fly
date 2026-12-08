@@ -7,24 +7,24 @@ import fly.assert
 // Type declarations: struct, interface, enum.
 suite ParserTypeDeclSuite {
     void structTest() {
-        case "struct P { int x int y }": {
-            Parser p = new Parser("struct P { int x  int y }")
+        case "struct P \x7B int x int y \x7D": {
+            Parser p = new Parser("struct P \x7B int x  int y \x7D")
             ASTModule m = p.parseModule("t")
             assert.assertTrue(p.isSuccess(), 1)
             delete p
         }
     }
     void interfaceTest() {
-        case "interface R { int f() }": {
-            Parser p = new Parser("interface R { public int area() }")
+        case "interface R \x7B int f() \x7D": {
+            Parser p = new Parser("interface R \x7B public int area() \x7D")
             ASTModule m = p.parseModule("t")
             assert.assertTrue(p.isSuccess(), 2)
             delete p
         }
     }
     void enumTest() {
-        case "enum E { A, B, C }": {
-            Parser p = new Parser("enum Color { RED, GREEN, BLUE }")
+        case "enum E \x7B A, B, C \x7D": {
+            Parser p = new Parser("enum Color \x7B RED, GREEN, BLUE \x7D")
             ASTModule m = p.parseModule("t")
             assert.assertTrue(p.isSuccess(), 3)
             List<ASTNode> nodes = m.getNodes()

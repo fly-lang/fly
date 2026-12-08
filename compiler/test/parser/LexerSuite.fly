@@ -58,6 +58,29 @@ suite LexerSuite {
             delete lx
             delete casePool
         }
+        case "an interpolation's strings stay in the literal": {
+            // fly-lang/fly#390: the quotes of `"b"` belong to the expression
+            Pool casePool = openPool()
+            Lexer lx = newLexer("\"a\{f(\"b\")\}c\" x")
+            Token t1 = lx.next()
+            assert.assertTrue(t1.kind == TokenKind.STRING, 41)
+            assert.assertStr(lx.tokenText(t1), "a\{f(\"b\")\}c", 42)
+            Token t2 = lx.next()
+            assert.assertStr(lx.tokenText(t2), "x", 43)
+            delete lx
+            delete casePool
+        }
+        case "a brace left open stays text": {
+            // the `\{` is not closed on its line: the literal ends at its quote
+            Pool casePool = openPool()
+            Lexer lx = newLexer("\"a\{b\" x\n\"c\"")
+            Token t1 = lx.next()
+            assert.assertStr(lx.tokenText(t1), "a\{b", 44)
+            Token t2 = lx.next()
+            assert.assertStr(lx.tokenText(t2), "x", 45)
+            delete lx
+            delete casePool
+        }
     }
 
     void operatorTest() {
@@ -81,14 +104,14 @@ suite LexerSuite {
         }
         case "braces": {
             Pool casePool = openPool()
-            Lexer lx = newLexer("(){}")
+            Lexer lx = newLexer("()\x7B\x7D")
             Token p1 = lx.next()
             assert.assertStr(lx.tokenText(p1), "(", 22)
             Token p2 = lx.next()
             Token p3 = lx.next()
-            assert.assertStr(lx.tokenText(p3), "{", 24)
+            assert.assertStr(lx.tokenText(p3), "\x7B", 24)
             Token p4 = lx.next()
-            assert.assertStr(lx.tokenText(p4), "}", 25)
+            assert.assertStr(lx.tokenText(p4), "\x7D", 25)
             delete lx
             delete casePool
         }

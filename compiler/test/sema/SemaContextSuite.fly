@@ -21,7 +21,7 @@ suite SemaContextSuite {
     // declaration initialized from the param.
     void resolveFunctionTest() {
         case "function signature + local decl resolve end-to-end": {
-            Parser p = new Parser("int f(const int a) { int x = a  return x }")
+            Parser p = new Parser("int f(const int a) \x7B int x = a  return x \x7D")
             ASTModule m = p.parseModule("t")
             assert.assertTrue(p.isSuccess(), 1)
 
@@ -73,7 +73,7 @@ suite SemaContextSuite {
     // "current" fields; resolveFunctionTest covers type resolution.)
     void resolveLocalDeclTest() {
         case "literal-initialized local resolves to a decl statement": {
-            Parser p = new Parser("int g() { int y = 5  return y }")
+            Parser p = new Parser("int g() \x7B int y = 5  return y \x7D")
             ASTModule m = p.parseModule("t")
             assert.assertTrue(p.isSuccess(), 20)
 
@@ -104,7 +104,7 @@ suite SemaContextSuite {
     // the function body, with their conditions (binary + identifier) resolved.
     void resolveControlFlowTest() {
         case "if + while resolve into the body": {
-            Parser p = new Parser("void h(const int n) { int r = 0  if n > 0 { r = 1 } else { r = 2 }  while r < 10 { r = r + 1 } }")
+            Parser p = new Parser("void h(const int n) \x7B int r = 0  if n > 0 \x7B r = 1 \x7D else \x7B r = 2 \x7D  while r < 10 \x7B r = r + 1 \x7D \x7D")
             ASTModule m = p.parseModule("t")
             assert.assertTrue(p.isSuccess(), 30)
 
@@ -138,7 +138,7 @@ suite SemaContextSuite {
     // constructor is synthesized.
     void resolveClassTest() {
         case "class with fields resolves attributes + default ctor": {
-            Parser p = new Parser("public class Point { public int x  public int y }")
+            Parser p = new Parser("public class Point \x7B public int x  public int y \x7D")
             ASTModule m = p.parseModule("t")
             assert.assertTrue(p.isSuccess(), 40)
 
@@ -171,7 +171,7 @@ suite SemaContextSuite {
     // Class method: signature (return → synthetic out) + body resolve.
     void resolveMethodTest() {
         case "class method resolves signature + body": {
-            Parser p = new Parser("public class Box { public int get() { return 5 } }")
+            Parser p = new Parser("public class Box \x7B public int get() \x7B return 5 \x7D \x7D")
             ASTModule m = p.parseModule("t")
             assert.assertTrue(p.isSuccess(), 50)
 
@@ -208,7 +208,7 @@ suite SemaContextSuite {
     // base method it overrides.
     void resolveInheritanceTest() {
         case "subclass links base class + override": {
-            Parser p = new Parser("public class A { public int who() { return 1 } }  public class B : A { public int who() { return 2 } }")
+            Parser p = new Parser("public class A \x7B public int who() \x7B return 1 \x7D \x7D  public class B : A \x7B public int who() \x7B return 2 \x7D \x7D")
             ASTModule m = p.parseModule("t")
             assert.assertTrue(p.isSuccess(), 60)
 
@@ -243,7 +243,7 @@ suite SemaContextSuite {
     // Enum: the type resolves and is registered as a named TYPE_ENUM symbol.
     void resolveEnumTest() {
         case "enum resolves as a named type": {
-            Parser p = new Parser("enum Color { RED, GREEN, BLUE }")
+            Parser p = new Parser("enum Color \x7B RED, GREEN, BLUE \x7D")
             ASTModule m = p.parseModule("t")
             assert.assertTrue(p.isSuccess(), 70)
 
@@ -272,7 +272,7 @@ suite SemaContextSuite {
     void resolveFunctionCallTest() {
         case "function call resolves + synthesizes out-var": {
             Parser p = new Parser(
-                    "int dbl(const int n) { return n + n }  int use() { int r = dbl(3)  return r }")
+                    "int dbl(const int n) \x7B return n + n \x7D  int use() \x7B int r = dbl(3)  return r \x7D")
             ASTModule m = p.parseModule("t")
             assert.assertTrue(p.isSuccess(), 80)
 
@@ -299,13 +299,13 @@ suite SemaContextSuite {
     void resolveNewAndMethodCallTest() {
         case "new + method call + member access resolve": {
             Parser p = new Parser("
-                public class Box { public int x
-                    public int get() { return this.x }
-                }
-                int useBox() { Box b = new Box()
+                public class Box \x7B public int x
+                    public int get() \x7B return this.x \x7D
+                \x7D
+                int useBox() \x7B Box b = new Box()
                     int v = b.get()
                     return v
-                }
+                \x7D
             ")
             ASTModule m = p.parseModule("t")
             assert.assertTrue(p.isSuccess(), 90)

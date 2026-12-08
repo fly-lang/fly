@@ -40,6 +40,24 @@ public class Lexer {
         this.sm = m
     }
 
+    // getSource / getPos / getLen / setRange — the parser lexes the expression of
+    // a string interpolation (fly-lang/fly#390) as the bytes `from` to `to` of
+    // the same source, so its tokens keep their places in the file, then puts the
+    // lexer back where it was.
+    public string getSource() {
+        return this.source
+    }
+    public int getPos() {
+        return this.pos
+    }
+    public int getLen() {
+        return this.len
+    }
+    public void setRange(const int from, const int to) {
+        this.pos = from
+        this.len = to
+    }
+
     // spanText / tokenText — resolve a source slice to a fresh string (owned by
     // the caller, so safe to return and store as a local).
     public string spanText(const int s0, const int s1) {
@@ -202,10 +220,10 @@ public class Lexer {
             return ")"
         }
         if c1 == 123 {
-            return "{"
+            return "\x7B"
         }
         if c1 == 125 {
-            return "}"
+            return "\x7D"
         }
         if c1 == 91 {
             return "["
@@ -329,6 +347,12 @@ public class Lexer {
         int open = this.pos
         this.advance()                 // opening delimiter
         int contentStart = this.pos
+        if kind == TokenKind.STRING {
+            // an interpolation's own strings do not close the literal (fly-lang/fly#390)
+            pointer p = 0
+            fly.llvm.strGetPtr(this.source, p)
+            this.pos = scanString(p, this.len, this.pos)
+        }
         while this.pos < this.len && this.byteAt(this.pos) != quote {
             if this.byteAt(this.pos) == 92 {
                 this.advance()         // skip escape backslash

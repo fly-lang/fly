@@ -1035,9 +1035,9 @@ public class Builder {
         string bs = "\\"
         string v = str.replace(value, bs, str.concat(bs, bs))
         v = str.replace(v, q, str.concat(bs, q))
-        string t = str.concat("public string ", str.concat(fn, str.concat("() {", nl)))
+        string t = str.concat("public string ", str.concat(fn, str.concat("() \x7B", nl)))
         t = str.concat(t, str.concat("    return ", str.concat(q, str.concat(v, str.concat(q, nl)))))
-        t = str.concat(t, str.concat("}", nl))
+        t = str.concat(t, str.concat("\x7D", nl))
         return t
     }
 

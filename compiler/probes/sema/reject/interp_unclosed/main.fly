@@ -1,0 +1,6 @@
+// fly-lang/fly#390: a `{` opens an interpolation, closed on its line.
+void main() {
+    int n = 1
+    string s = "a{n"
+    s = s + "c"
+}

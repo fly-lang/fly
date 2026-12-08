@@ -1384,6 +1384,9 @@ public class Resolver : ASTVisitor {
     public void visit(const ASTLambda node) {
         ResolverLambda.resolve(this, node)
     }
+    public void visit(const ASTInterp node) {
+        ResolverExpr.interp(this, node)
+    }
 
     // ── statements ─────────────────────────────────────────────────────────
     public void visit(const ASTBlockStmt node) {

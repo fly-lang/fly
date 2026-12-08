@@ -169,12 +169,12 @@ public int cmdInit(const string nameArg, const string versionArg) {
     string manTpl = "namespace pkg.manifest
 import fly.meta.*
 
-class Manifest : fly.meta.Manifest {
+class Manifest : fly.meta.Manifest \x7B
     string name = \"%N%\"
     string version = \"%V%\"
     string flyVersion = \"%F%\"
-    Target[] targets = { new Target(\"%N%\", \"src/main.fly\", \"\") }
-}
+    Target[] targets = \x7B new Target(\"%N%\", \"src/main.fly\", \"\") \x7D
+\x7D
 "
     string t1 = str.replace(manTpl, "%N%", name)
     string t2 = str.replace(t1, "%V%", ver)
@@ -190,7 +190,7 @@ class Manifest : fly.meta.Manifest {
     fs.dirCreateAll("src", 493)
 
     // src/main.fly — a valid Fly hello-world (void main + fly.os.io).
-    string prog = "namespace app\n\nimport fly.os.io\n\nvoid main() {\n    fly.os.io.printLn(\"Hello, world!\")\n}\n"
+    string prog = "namespace app\n\nimport fly.os.io\n\nvoid main() \x7B\n    fly.os.io.printLn(\"Hello, world!\")\n\x7D\n"
     fs.writeStr(mainFile, prog, 420)
     fs.writeStr("Manifest.fly", man, 420)
 

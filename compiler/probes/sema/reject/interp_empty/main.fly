@@ -1,0 +1,5 @@
+// fly-lang/fly#390: `{}` is not an interpolation: two braces are `\{\}`.
+void main() {
+    string s = "a{ }b"
+    s = s + "c"
+}
