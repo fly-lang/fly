@@ -1,0 +1,21 @@
+void bump(int x) {
+    x = x + 1
+}
+
+class Counter {
+    const int limit
+
+    public Counter() {
+        limit = 3
+    }
+
+    public void grow() {
+        bump(limit)
+    }
+}
+
+void main() {
+    Counter c = new Counter()
+    c.grow()
+    delete c
+}

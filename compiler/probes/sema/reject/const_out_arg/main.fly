@@ -1,0 +1,8 @@
+void bump(int x) {
+    x = x + 1
+}
+
+void main() {
+    const int k = 3
+    bump(k)
+}

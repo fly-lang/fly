@@ -21,7 +21,7 @@ class Box {
         return this.v - n
     }
 
-    public int less(const int n) {
+    public int less(int n) {
         return this.minus(n)
     }
 }

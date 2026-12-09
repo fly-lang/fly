@@ -12,7 +12,7 @@ import fly.test.util.*
 // Complements DiagnosticsSuite with the error classes it left untested:
 // call-arity mismatches (surface as function_not_found), `new` on a non-class,
 // unresolved call targets, and the bad-type-args family added by audit fix B10.
-// NOTE: assignment type-mismatch / return-type mismatch / visibility / const
+// NOTE: assignment type-mismatch / return-type mismatch / visibility
 // violations have no sema check in the self-host yet — they are tracked as a
 // follow-up gap, not asserted here.
 // ─────────────────────────────────────────────────────────────────────────────
@@ -152,6 +152,36 @@ suite DiagnosticsNegativeSuite {
         case "a bool cast to an integer stays clean (one numeric group)": {
             bool err = resolveSrc("void f(const bool b) \x7B int i = (int)b \x7D", 60)
             assert.assertFalse(err, 61)
+        }
+    }
+
+    // A variable passed to a non-const parameter is an output argument: the
+    // callee's write reaches it, so a const there is the error of `k = 4`
+    // (fly-lang/fly#401). A const parameter, a copy or an expression stay clean.
+    void constOutArgTest() {
+        case "a const local passed to a non-const parameter is reported": {
+            bool err = resolveSrc("void bump(int x) \x7B x = x + 1 \x7D  void f() \x7B const int k = 3  bump(k) \x7D", 70)
+            assert.assertTrue(err, 71)
+        }
+        case "a const parameter forwarded to a non-const parameter is reported": {
+            bool err = resolveSrc("void bump(int x) \x7B x = x + 1 \x7D  void f(const int k) \x7B bump(k) \x7D", 72)
+            assert.assertTrue(err, 73)
+        }
+        case "a const local passed to a const parameter stays clean": {
+            bool err = resolveSrc("int twice(const int x) \x7B return x * 2 \x7D  int f() \x7B const int k = 3  return twice(k) \x7D", 74)
+            assert.assertFalse(err, 75)
+        }
+        case "a copy of a const passed to a non-const parameter stays clean": {
+            bool err = resolveSrc("void bump(int x) \x7B x = x + 1 \x7D  void f() \x7B const int k = 3  int c = k  bump(c) \x7D", 76)
+            assert.assertFalse(err, 77)
+        }
+        case "a const in an expression passed to a non-const parameter stays clean": {
+            bool err = resolveSrc("void bump(int x) \x7B x = x + 1 \x7D  void f() \x7B const int k = 3  bump(k + 1) \x7D", 78)
+            assert.assertFalse(err, 79)
+        }
+        case "a const parameter written in its own function is reported": {
+            bool err = resolveSrc("void bump(const int x) \x7B x = x + 1 \x7D", 80)
+            assert.assertTrue(err, 81)
         }
     }
 }

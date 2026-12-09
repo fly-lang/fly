@@ -1,0 +1,17 @@
+class Box {
+    public int v
+}
+
+void swap(Box b) {
+    b = new Box()
+}
+
+void keep(const Box b) {
+    swap(b)
+}
+
+void main() {
+    Box b = new Box()
+    keep(b)
+    delete b
+}

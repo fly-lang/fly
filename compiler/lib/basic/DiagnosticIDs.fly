@@ -221,7 +221,9 @@ public enum DiagID {
     // fly-lang/fly#386: methods that restrict the class's type parameter
     err_sema_restricted_unsatisfied,
     err_sema_restricted_not_subclass,
-    err_sema_restricted_ambiguous
+    err_sema_restricted_ambiguous,
+    // fly-lang/fly#401: a const passed to a non-const parameter
+    note_sema_param_not_const
 }
 
 // getDiagClass — the class of a diagnostic id.
@@ -260,6 +262,9 @@ public DiagClass getDiagClass(const DiagID id) {
         return DiagClass.CLASS_NOTE
     }
     if id == DiagID.note_sema_previous_case {
+        return DiagClass.CLASS_NOTE
+    }
+    if id == DiagID.note_sema_param_not_const {
         return DiagClass.CLASS_NOTE
     }
     // every other id is a hard error
@@ -796,6 +801,9 @@ public string getDescription(const DiagID id) {
     }
     if id == DiagID.err_sema_capture_assign {
         return "'%0' is captured: it cannot be assigned"
+    }
+    if id == DiagID.note_sema_param_not_const {
+        return "parameter '%0' of '%1' is not 'const': the call may write '%2'; declare it 'const' or pass a copy"
     }
     if id == DiagID.err_sema_lambda_capture {
         return "'%0' cannot be used inside a lambda"

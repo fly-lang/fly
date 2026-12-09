@@ -1,0 +1,2 @@
+main.fly:7:10: error: cannot assign to 'k': it is declared 'const'
+main.fly:1:15: note: parameter 'x' of 'bump' is not 'const': the call may write 'k'; declare it 'const' or pass a copy

@@ -836,17 +836,26 @@ public class ResolverCall {
                     if oe != null {
                         ResolverExpr.noteParamWrite(r, oe)
                     }
-                    // the callee may write it: a capture is read-only (fly-lang/fly#378)
+                    // the callee may write it: a capture is read-only (fly-lang/fly#378),
+                    // and so is a const (fly-lang/fly#401) — the error of `k = 1`, with a
+                    // note on the parameter that makes the call a write
+                    string cname = "?"
+                    ASTIdentifier cid = null
+                    if oe != null {
+                        cid = oe.asIdentifier()
+                    }
+                    if cid != null {
+                        cname = cid.getName()
+                    }
                     if ax.isCaptured() {
-                        string cname = "?"
-                        ASTIdentifier cid = null
-                        if oe != null {
-                            cid = oe.asIdentifier()
-                        }
-                        if cid != null {
-                            cname = cid.getName()
-                        }
                         r.diagStr(ae.getLoc(), DiagID.err_sema_capture_assign, cname)
+                    } elsif oe != null && ResolverExpr.writesConst(r, oe, ax) {
+                        r.diagStr(ae.getLoc(), DiagID.err_sema_const_assign, cname)
+                        ASTVar pa = p.getAST()
+                        if pa != null {
+                            r.diagStr3(pa.getNameLoc(), DiagID.note_sema_param_not_const, p.getName(), fn.getName(),
+                                cname)
+                        }
                     }
                 }
             }
