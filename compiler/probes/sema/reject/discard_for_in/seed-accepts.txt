@@ -1,1 +1,0 @@
-the 0.17.0 seed takes '_' for an ordinary name (fly-lang/fly#391)

@@ -34,7 +34,7 @@ public class CodeGenBridge {
     public CodeGenBridge() { }
 
     // isCLangClass — is `cls` fly.bridge.c.CLang, or the old fly.bridge.CLang
-    // that the tree still uses while it is compiled by the 0.17.0 seed
+    // that the tree still uses (the 0.17.0 seed knew only that name)
     // (fly-lang/fly#405; the tree moves in fly-lang/fly#409)? Name +
     // full-namespace check (SemaNameSpace nodes hold only the leaf segment;
     // classNsFlat rebuilds the dotted path). No downcasts, no new virtuals.

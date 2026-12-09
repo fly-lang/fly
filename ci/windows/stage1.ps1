@@ -3,8 +3,8 @@
 # ci/linux/stage1.sh):
 #
 #   stage0  the downloaded seed + its precompiled lib (.fly\bootstrap\stage0, set up by
-#           stage0.ps1 - which also fetches LLVM). From 0.18 the seed is the
-#           0.17.0 self-host release.
+#           stage0.ps1 - which also fetches LLVM). From 0.19 the seed is the
+#           0.18.0 self-host release.
 #   stage1  THIS SCRIPT: the seed runs `fly build` on the workspace - the root
 #           Manifest.fly (runtime, TLS archives, std, the LLVM pieces), then the
 #           packages of Workspace.fly (compiler, driver, tools\lsp,
@@ -28,7 +28,7 @@
 # stage 2 lays them out, LLVM bundle and mingw sysroot included: the layout of
 # a Windows release (fly-lang/fly#365).
 #
-# The 0.17.0 seed has no bin\ (fly-lang/fly#365); stage0.ps1 moved its fly.exe
+# The seed has no bin\ (fly-lang/fly#365, from 0.17.0); stage0.ps1 moved its fly.exe
 # and DLLs into .fly\bootstrap\stage0\bin. It runs here from the hardlink
 # .fly\bootstrap\stage1\bin\fly0.exe, with the seed's DLLs hardlinked beside it
 # (fly.exe loads fly_compiler.dll and fly_runtime.dll from its own directory,

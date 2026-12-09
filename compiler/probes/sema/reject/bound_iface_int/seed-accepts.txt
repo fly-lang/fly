@@ -1,1 +1,0 @@
-the 0.17.0 seed parses a constraint and drops it (fly-lang/fly#382)

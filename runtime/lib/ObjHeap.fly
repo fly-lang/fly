@@ -879,7 +879,7 @@ public void str_append(const pointer p1, const ulong n1, const pointer p2, const
 // hand and hands to strMake, which takes it without a copy (fly-lang/fly#368).
 // The compiler under build never calls these bodies: it lowers every call, in
 // the caller, to a buffer with its 8-byte count (1) in front of the bytes
-// (CodeGenIntrinsics.genStrBuffer), and so does the 0.17.0 seed that builds this
+// (CodeGenIntrinsics.genStrBuffer), and so do the seeds from 0.17.0 that build this
 // runtime at stage 1. The bodies, a plain block with no count, served the 0.16.0
 // seed, whose strings had none; no compiler of the chain calls them now, they are
 // what a call resolves to before it is lowered. The caller's compiler decides,
