@@ -92,6 +92,38 @@ public class Tree<K, V> : Iterable<Entry<K, V>> {
         return found
     }
 
+    // find — has and get in one walk down (fly-lang/fly#388): true and the value
+    // when the key is there, false and the zero value of V when it is not. A
+    // stored zero comes back with true, which get alone cannot tell from a
+    // missing key.
+    public bool, V find(const K key) {
+        V res
+        pointer valOff = this.kstride
+        pointer leftOff = this.kstride + this.vstride
+        pointer rightOff = leftOff + 8
+        pointer cur = this.root
+        bool found = false
+        bool done = false
+        while done == false {
+            if cur == 0 {
+                done = true
+            } else {
+                int c = 0
+                fly.llvm.slotCmpT(cur, 0, key, c)
+                if c == 0 {
+                    fly.llvm.slotReadT(cur, valOff, res)
+                    found = true
+                    done = true
+                } elsif c > 0 {
+                    fly.llvm.ptrReadLong(cur, leftOff, cur)
+                } else {
+                    fly.llvm.ptrReadLong(cur, rightOff, cur)
+                }
+            }
+        }
+        return found, res
+    }
+
     public void remove(const K key) {
         if this.root == 0 {
             return

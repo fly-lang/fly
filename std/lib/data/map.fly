@@ -229,6 +229,45 @@ public class Map<K, V> : Iterable<Entry<K, V>> {
         return found
     }
 
+    // find — has and get in one lookup (fly-lang/fly#388): true and the value
+    // when the key is there, false and the zero value of V when it is not. A
+    // stored zero comes back with true, which get alone cannot tell from a
+    // missing key.
+    public bool, V find(const K key) {
+        V res
+        if this.keys == 0 {
+            return false, res
+        }
+        int fh = 0
+        fly.llvm.slotHashT(key, fh)
+        fh = fh & 2147483647
+        pointer b = fh & (this.cap - 1)
+        pointer probed = 0
+        bool found = false
+        while probed < this.cap {
+            byte fl = 0
+            fly.llvm.ptrByteAt(this.flags, b, fl)
+            if fl == 0 {
+                probed = this.cap
+            } elsif fl == 1 {
+                int c = 0
+                fly.llvm.slotCmpT(this.keys, b * this.kstride, key, c)
+                if c == 0 {
+                    fly.llvm.slotReadT(this.vals, b * this.vstride, res)
+                    found = true
+                    probed = this.cap
+                } else {
+                    b = (b + 1) & (this.cap - 1)
+                    probed = probed + 1
+                }
+            } else {
+                b = (b + 1) & (this.cap - 1)
+                probed = probed + 1
+            }
+        }
+        return found, res
+    }
+
     public void remove(const K key) {
         if this.keys == 0 {
             return

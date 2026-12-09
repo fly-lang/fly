@@ -922,4 +922,148 @@ suite MapSuite {
             delete m
         }
     }
+
+    // ── find: has and get in one lookup (fly-lang/fly#388) ───────────────────
+    void findTest() {
+        case "find on a never-used map": {
+            Map<int, int> m = new Map<int, int>()
+            bool found = true
+            int v = 9
+            found, v = m.find(1)
+            assert.assertFalse(found, 1201)
+            assert.assertEqI(v, 0, 1202)
+            delete m
+        }
+        case "find a present key": {
+            Map<int, int> m = new Map<int, int>()
+            m.put(1, 10)
+            m.put(2, 20)
+            m.put(-3, 30)
+            bool found = false
+            int v = 0
+            found, v = m.find(2)
+            assert.assertTrue(found, 1203)
+            assert.assertEqI(v, 20, 1204)
+            found, v = m.find(-3)
+            assert.assertTrue(found, 1205)
+            assert.assertEqI(v, 30, 1206)
+            delete m
+        }
+        case "find a missing key gives false and the zero value": {
+            Map<int, int> m = new Map<int, int>()
+            m.put(1, 10)
+            bool found = true
+            int v = 9
+            found, v = m.find(2)
+            assert.assertFalse(found, 1207)
+            assert.assertEqI(v, 0, 1208)
+            delete m
+        }
+        case "a stored zero is found, a missing key is not": {
+            Map<int, int> m = new Map<int, int>()
+            m.put(0, 0)
+            m.put(7, 0)
+            assert.assertEqI(m.get(7), m.get(8), 1209)        // get cannot tell them apart
+            bool found = false
+            int v = 9
+            found, v = m.find(7)
+            assert.assertTrue(found, 1210)
+            assert.assertEqI(v, 0, 1211)
+            found, v = m.find(0)
+            assert.assertTrue(found, 1212)
+            assert.assertEqI(v, 0, 1213)
+            found, v = m.find(8)
+            assert.assertFalse(found, 1214)
+            assert.assertEqI(v, 0, 1215)
+            delete m
+        }
+        case "find after remove and across a rehash": {
+            Map<int, int> m = new Map<int, int>()
+            int i = 0
+            while i < 100 {
+                m.put(i, i + 1)
+                i = i + 1
+            }
+            i = 0
+            while i < 100 {
+                m.remove(i)                                    // tombstones on the chains
+                i = i + 2
+            }
+            int bad = 0
+            bool found = false
+            int v = 0
+            i = 0
+            while i < 100 {
+                found, v = m.find(i)
+                if i % 2 == 0 {
+                    if found || v != 0 {
+                        bad = bad + 1
+                    }
+                } elsif found == false || v != i + 1 {
+                    bad = bad + 1
+                }
+                i = i + 1
+            }
+            assert.assertEqI(bad, 0, 1216)
+            found, v = m.find(100)
+            assert.assertFalse(found, 1217)
+            delete m
+        }
+        case "string keys and string values": {
+            Map<string, string> m = new Map<string, string>()
+            m.put("ada", "lovelace")
+            m.put("empty", "")
+            bool found = false
+            string v = "x"
+            found, v = m.find(str.concat("a", "da"))           // an equal key built at run time
+            assert.assertTrue(found, 1218)
+            assert.assertStr(v, "lovelace", 1219)
+            found, v = m.find("empty")
+            assert.assertTrue(found, 1220)
+            assert.assertStr(v, "", 1221)
+            found, v = m.find("alan")
+            assert.assertFalse(found, 1222)
+            assert.assertStr(v, "", 1223)
+            found, v = m.find("ada")
+            delete m
+            assert.assertStr(v, "lovelace", 1224)              // the value outlives the map
+        }
+        case "struct keys": {
+            Map<MapKeyPt, int> m = new Map<MapKeyPt, int>()
+            MapKeyPt a = {x = 1, y = 2}
+            MapKeyPt origin = {x = 0, y = 0}
+            m.put(a, 12)
+            m.put(origin, 0)
+            MapKeyPt same = {x = 1, y = 2}
+            bool found = false
+            int v = 0
+            found, v = m.find(same)
+            assert.assertTrue(found, 1225)
+            assert.assertEqI(v, 12, 1226)
+            found, v = m.find(origin)
+            assert.assertTrue(found, 1227)
+            assert.assertEqI(v, 0, 1228)
+            MapKeyPt miss = {x = 2, y = 1}
+            found, v = m.find(miss)
+            assert.assertFalse(found, 1229)
+            assert.assertEqI(v, 0, 1230)
+            delete m
+        }
+        case "a struct value": {
+            Map<string, MapKeyPt> m = new Map<string, MapKeyPt>()
+            MapKeyPt p = {x = 3, y = 4}
+            m.put("p", p)
+            bool found = false
+            MapKeyPt got = {x = 9, y = 9}
+            found, got = m.find("p")
+            assert.assertTrue(found, 1231)
+            assert.assertEqI(got.x, 3, 1232)
+            assert.assertEqI(got.y, 4, 1233)
+            found, got = m.find("q")
+            assert.assertFalse(found, 1234)
+            assert.assertEqI(got.x, 0, 1235)
+            assert.assertEqI(got.y, 0, 1236)
+            delete m
+        }
+    }
 }
