@@ -637,6 +637,10 @@ public class LspNavVisitor : ASTVisitor {
         if listE != null {
             listE.accept(this)
         }
+        ASTExpr lastE = node.getRangeEnd()
+        if lastE != null {
+            lastE.accept(this)
+        }
         ASTStmt st = node.getStmt()
         if st != null {
             st.accept(this)
@@ -764,6 +768,22 @@ public class LspNavVisitor : ASTVisitor {
     public void visit(const ASTBuiltinType node) { }
     public void visit(const ASTNamedType node) { }
     public void visit(const ASTArrayType node) { }
+    public void visit(const ASTFunctionType node) { }
+    // a lambda: its parameters and its body, as a function's (fly-lang/fly#377)
+    public void visit(const ASTLambda node) {
+        ASTFunction f = node.getFunction()
+        f.accept(this)
+    }
+    // the expressions of an interpolated string (fly-lang/fly#390)
+    public void visit(const ASTInterp node) {
+        List<ASTExpr> xs = node.getExprs()
+        int i = 0
+        while i < xs.size() {
+            ASTExpr x = xs.get(i)
+            x.accept(this)
+            i = i + 1
+        }
+    }
     public void visit(const ASTTypeParam node) { }
     public void visit(const ASTBoolValue node) { }
     public void visit(const ASTNumberValue node) { }

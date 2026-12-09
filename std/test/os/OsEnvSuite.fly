@@ -76,9 +76,9 @@ suite OsEnvSuite {
             assert.assertStr(env.expand("hello $FLY_ENV_EXP"), "hello world", 201)
             env.del("FLY_ENV_EXP")
         }
-        case "${VAR} form": {
+        case "$\x7BVAR\x7D form": {
             env.set("FLY_ENV_EXP", "world")
-            assert.assertStr(env.expand("${FLY_ENV_EXP}!"), "world!", 202)
+            assert.assertStr(env.expand("$\x7BFLY_ENV_EXP\x7D!"), "world!", 202)
             env.del("FLY_ENV_EXP")
         }
         case "values larger than the output estimate": {
@@ -86,7 +86,7 @@ suite OsEnvSuite {
             // sized input*4+256 and never grew
             string big = str.repeat("v", 3000)
             env.set("FLY_ENV_TEST_BIG", big)
-            string out = env.expand("$FLY_ENV_TEST_BIG-$FLY_ENV_TEST_BIG-${FLY_ENV_TEST_BIG}")
+            string out = env.expand("$FLY_ENV_TEST_BIG-$FLY_ENV_TEST_BIG-$\x7BFLY_ENV_TEST_BIG\x7D")
             assert.assertEqI(str.len(out), 9002, 212)
             assert.assertTrue(str.startsWith(out, "vvv"), 213)
             env.del("FLY_ENV_TEST_BIG")
@@ -95,7 +95,7 @@ suite OsEnvSuite {
             // the name went into a fixed 256-byte buffer
             string name = str.concat("FLY_ENV_TEST_", str.repeat("N", 300))
             env.set(name, "ok")
-            assert.assertStr(env.expand(str.concat("[${", str.concat(name, "}]"))), "[ok]", 214)
+            assert.assertStr(env.expand(str.concat("[$\x7B", str.concat(name, "\x7D]"))), "[ok]", 214)
             env.del(name)
         }
         case "a string with no references is returned as-is": {
@@ -105,7 +105,7 @@ suite OsEnvSuite {
         case "several references in one string": {
             env.set("FLY_ENV_EXP_A", "one")
             env.set("FLY_ENV_EXP_B", "two")
-            assert.assertStr(env.expand("${FLY_ENV_EXP_A}-${FLY_ENV_EXP_B}"), "one-two", 205)
+            assert.assertStr(env.expand("$\x7BFLY_ENV_EXP_A\x7D-$\x7BFLY_ENV_EXP_B\x7D"), "one-two", 205)
             assert.assertStr(env.expand("$FLY_ENV_EXP_A $FLY_ENV_EXP_B"), "one two", 206)
             env.del("FLY_ENV_EXP_A")
             env.del("FLY_ENV_EXP_B")
@@ -118,11 +118,11 @@ suite OsEnvSuite {
             env.del("FLY_ENV_EXP")
         }
         case "an unset reference expands to nothing": {
-            assert.assertStr(env.expand("[${FLY_ENV_TEST_UNSET_XYZ}]"), "[]", 210)
+            assert.assertStr(env.expand("[$\x7BFLY_ENV_TEST_UNSET_XYZ\x7D]"), "[]", 210)
         }
         case "expansion inserts the value verbatim": {
             env.set("FLY_ENV_EXP", "a/b c")
-            assert.assertStr(env.expand("p=${FLY_ENV_EXP}"), "p=a/b c", 211)
+            assert.assertStr(env.expand("p=$\x7BFLY_ENV_EXP\x7D"), "p=a/b c", 211)
             env.del("FLY_ENV_EXP")
         }
     }

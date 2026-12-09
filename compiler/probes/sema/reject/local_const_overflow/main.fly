@@ -1,0 +1,7 @@
+// A local constant is folded like a `static const`: an overflow among
+// constants that reads one is known when the program is compiled
+// (fly-lang/fly#392, fly-lang/fly#200).
+void main() {
+    const int BIG = 2147483647
+    int r = BIG + 1
+}

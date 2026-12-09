@@ -2,6 +2,7 @@ namespace fly.compiler.frontend
 
 import fly.compiler.ast.*
 import fly.compiler.basic.*
+import fly.compiler.sema.SemaBuilder
 import fly.data.List
 import fly.os.fs
 import fly.os.path
@@ -37,6 +38,73 @@ public class HeaderGen {
     // typeStr — a type printed as it appears in source: a builtin keyword, or a
     // qualified `A.B.C` name preserving generic args `<X, Y>`. Empty for void/complex/
     // error (callers emit an explicit `void` where a return type is required).
+    // fnTypeStr — a function type as written (fly-lang/fly#376): the return
+    // types in parentheses (`void` for none), the parameter types with their
+    // `const`, then `nofail`. "" when a part cannot be written.
+    public static string fnTypeStr(const ASTFunctionType ft) {
+        ASTFunction sig = ft.getSig()
+        List<ASTType> rts = new List<ASTType>()
+        ASTType rt1 = sig.getReturnType()
+        if rt1 != null {
+            rts.add(rt1)
+        } else {
+            List<ASTType> srts = sig.getReturnTypes()
+            int k = 0
+            while k < srts.size() {
+                rts.add(srts.get(k))
+                k = k + 1
+            }
+        }
+        string r = "("
+        bool ok = true
+        int i = 0
+        while i < rts.size() {
+            ASTType rt = rts.get(i)
+            string rs = HeaderGen.typeStr(rt)
+            ASTBuiltinType vb = rt.asBuiltinType()
+            if str.len(rs) == 0 && vb != null {
+                if vb.getBuiltinKind() == ASTBuiltinTypeKind.TYPE_VOID {
+                    rs = "void"
+                }
+            }
+            if str.len(rs) == 0 {
+                ok = false
+            }
+            if i > 0 {
+                r = str.concat(r, ", ")
+            }
+            r = str.concat(r, rs)
+            i = i + 1
+        }
+        delete rts
+        r = str.concat(r, ")(")
+        List<ASTParam> ps = sig.getParams()
+        int j = 0
+        while j < ps.size() {
+            ASTParam p = ps.get(j)
+            if j > 0 {
+                r = str.concat(r, ", ")
+            }
+            if HeaderGen.hasModifier(p.getModifiers(), ASTModifierKind.MOD_CONSTANT) {
+                r = str.concat(r, "const ")
+            }
+            string ps1 = HeaderGen.typeStr(p.getType())
+            if str.len(ps1) == 0 {
+                ok = false
+            }
+            r = str.concat(r, ps1)
+            j = j + 1
+        }
+        r = str.concat(r, ")")
+        if sig.isNofail() {
+            r = str.concat(r, " nofail")
+        }
+        if ok == false {
+            return ""
+        }
+        return r
+    }
+
     public static string typeStr(const ASTType t) {
         if t == null {
             return ""
@@ -81,6 +149,9 @@ public class HeaderGen {
                 return "string"
             }
             return ""
+        }
+        if t.getTypeKind() == ASTTypeKind.TYPE_FUNCTION {
+            return HeaderGen.fnTypeStr(t.asFunctionType())
         }
         // An ARRAY renders as `element[size]`, or `element[]` when the size is not
         // a literal. Without this case an array-typed parameter, field or return
@@ -331,6 +402,41 @@ public class HeaderGen {
         return path.join(outDir, file)
     }
 
+    // dirHeaderPath — the header of a module whose qualified name another module
+    // of the build shares, case aside (two files of one namespace, or of none,
+    // with one base name: `x/Util.fly` and `y/util.fly`, fly-lang/fly#403): the
+    // path `rel` that tells them apart goes in the name too, its directories
+    // joined with '.', after the namespace: `probe.x.Util.fly.h`.
+    public static string dirHeaderPath(const ASTModule m, const string rel, const string outDir) {
+        string stem = HeaderGen.stripFlySuffix(rel)
+        if str.isEmpty(outDir) {
+            return HeaderGen.headerPath(HeaderGen.stripFlySuffix(m.getName()), outDir)
+        }
+        string name = ""
+        ASTNameSpace ns = m.getNameSpace()
+        if ns != null {
+            List<ASTName> nn = ns.getNames()
+            int i = 0
+            while i < nn.size() {
+                string part = str.concat(name, str.concat(nn.get(i).getName(), "."))
+                name = part
+                i = i + 1
+            }
+        }
+        int k = 0
+        int n = str.len(stem)
+        while k < n {
+            byte c = str.byteAt(stem, k)
+            if c == 47 || c == 92 {         // '/' or ''
+                name = str.concat(name, ".")
+            } else {
+                name = str.concat(name, str.substring(stem, k, k + 1))
+            }
+            k = k + 1
+        }
+        return path.join(outDir, str.concat(name, ".fly.h"))
+    }
+
     // generateAt — generate(), with the header's path chosen by the caller, and
     // `needed` the non-public types the headers of the build must declare
     // (neededTypes, computed once over every module of the library).
@@ -341,13 +447,19 @@ public class HeaderGen {
         string h = HeaderGen.emitPrelude(m, lf, true)
 
         List<ASTNode> nodes = m.getNodes()
+        // the generic methods of a class are shipped whole (fly-lang/fly#385)
+        HeaderSource hs = new HeaderSource(hpath, diags)
+        if HeaderGen.hasGenericMethod(m) {
+            hs.text = fs.readStr(str.concat(stem, ".fly"))
+        }
 
         // structs (before interfaces/classes that use them)
-        h = str.concat(h, HeaderGen.emitClasses(m, ASTClassKind.STRUCT, lf, needed))
+        h = str.concat(h, HeaderGen.emitClasses(m, ASTClassKind.STRUCT, lf, needed, hs))
         // interfaces (before classes that implement them)
-        h = str.concat(h, HeaderGen.emitClasses(m, ASTClassKind.INTERFACE, lf, needed))
+        h = str.concat(h, HeaderGen.emitClasses(m, ASTClassKind.INTERFACE, lf, needed, hs))
         // classes
-        h = str.concat(h, HeaderGen.emitClasses(m, ASTClassKind.CLASS, lf, needed))
+        h = str.concat(h, HeaderGen.emitClasses(m, ASTClassKind.CLASS, lf, needed, hs))
+        delete hs
 
         // enums: the public ones, and the needed ones with their own modifier
         int ei = 0
@@ -358,7 +470,7 @@ public class HeaderGen {
                     h = str.concat(h, HeaderGen.modifiersStr(e.getModifiers()))
                     h = str.concat(h, "enum ")
                     h = str.concat(h, e.getName())
-                    h = str.concat(h, " {")
+                    h = str.concat(h, " \x7B")
                     h = str.concat(h, lf)
                     List<ASTNode> entries = e.getNodes()
                     int en = 0
@@ -375,7 +487,7 @@ public class HeaderGen {
                         en = en + 1
                     }
                     h = str.concat(h, lf)
-                    h = str.concat(h, "}")
+                    h = str.concat(h, "\x7D")
                     h = str.concat(h, lf)
                     h = str.concat(h, lf)
                 }
@@ -426,8 +538,40 @@ public class HeaderGen {
             }
         }
 
-        fs.writeStr(hpath, str.concat(str.concat(HeaderGen.abiMark(), lf), h), 420)
+        string head = str.concat(HeaderGen.abiMark(), lf)
+        string tag = SemaBuilder.fileTag(m)
+        if str.equals(tag, SemaBuilder.stemTag(SemaBuilder.stemOf(hpath, m.getNameSpace()))) == false {
+            head = str.concat(head, str.concat(HeaderGen.fileMarkPrefix(), str.concat(tag, lf)))
+        }
+        fs.writeStr(hpath, str.concat(head, h), 420)
         return hpath
+    }
+
+    // fileMarkPrefix — the second line of a header whose name does not give
+    // back the file tag of its source (fly-lang/fly#403): `// fly-file ` and
+    // the tag. The private symbols of that file carry the tag, so a program
+    // that reads the header must spell them the same way. A header named after
+    // its source (`p.fly.h`, `a.p.fly.h`) has no such line.
+    public static string fileMarkPrefix() {
+        return "// fly-file "
+    }
+
+    // fileMark — the tag the `// fly-file` line of header text `src` names,
+    // "" when it has none.
+    public static string fileMark(const string src) {
+        string first = str.concat(HeaderGen.abiMark(), "
+")
+        string pfx = str.concat(first, HeaderGen.fileMarkPrefix())
+        if str.startsWith(src, pfx) == false {
+            return ""
+        }
+        int from = str.len(pfx)
+        int to = from
+        int n = str.len(src)
+        while to < n && str.byteAt(src, to) != 10 && str.byteAt(src, to) != 13 {
+            to = to + 1
+        }
+        return str.substring(src, from, to)
     }
 
     // abiMark — the first line of every header (fly-lang/fly#319): the layout of
@@ -1123,6 +1267,11 @@ public class HeaderGen {
             HeaderGen.noteType(mods, at, arr.getElementType(), needed, workMods, workNodes)
             return
         }
+        if t.getTypeKind() == ASTTypeKind.TYPE_FUNCTION {
+            ASTFunctionType ft = t.asFunctionType()
+            HeaderGen.noteSignature(mods, at, ft.getSig(), needed, workMods, workNodes)
+            return
+        }
         if t.getTypeKind() != ASTTypeKind.TYPE_NAMED {
             return
         }
@@ -1201,7 +1350,7 @@ public class HeaderGen {
     // Generic classes are SKIPPED — they are sliced whole into the same header
     // further down, and declaring one twice would collide (see generate()).
     public static string emitClasses(const ASTModule m, const ASTClassKind kind, const string lf,
-            const List<string> needed) {
+            const List<string> needed, const HeaderSource hs) {
         string h = ""
         List<ASTNode> nodes = m.getNodes()
         int i = 0
@@ -1236,10 +1385,10 @@ public class HeaderGen {
                             h = str.concat(h, HeaderGen.typeStr(bases.get(b)))
                             b = b + 1
                         }
-                        h = str.concat(h, " {")
+                        h = str.concat(h, " \x7B")
                         h = str.concat(h, lf)
-                        h = str.concat(h, HeaderGen.emitMembers(c, kind, lf))
-                        h = str.concat(h, "}")
+                        h = str.concat(h, HeaderGen.emitMembers(c, kind, lf, hs))
+                        h = str.concat(h, "\x7D")
                         h = str.concat(h, lf)
                         h = str.concat(h, lf)
                     }
@@ -1255,8 +1404,10 @@ public class HeaderGen {
     // every field (private too, for a matching object layout) + the signatures of
     // every method and constructor that is not `private`. A field and a method
     // keep their modifiers.
-    public static string emitMembers(const ASTClass c, const ASTClassKind kind, const string lf) {
+    public static string emitMembers(const ASTClass c, const ASTClassKind kind, const string lf,
+            const HeaderSource hs) {
         string h = ""
+        string generic = ""      // the generic methods' text, shipped after the rest
         int shownCtors = 0
         int privateCtors = 0
         List<ASTNode> members = c.getNodes()
@@ -1294,6 +1445,11 @@ public class HeaderGen {
                         h = str.concat(h, lf)
                     }
                 }
+            } elsif meth != null && meth.getTypeParams().size() > 0 && kind != ASTClassKind.INTERFACE {
+                // A generic method has no code in the library: a program makes
+                // the instances it calls from its text, private or not (a
+                // public one may call it), and it takes no slot (fly-lang/fly#385).
+                generic = str.concat(generic, HeaderGen.sliceDecl(hs.text, meth, lf))
             } elsif meth != null {
                 if kind == ASTClassKind.INTERFACE {
                     // signature only (interface methods have no modifiers/body)
@@ -1377,7 +1533,78 @@ public class HeaderGen {
             h = str.concat(h, "()")
             h = str.concat(h, lf)
         }
+        if str.isEmpty(generic) == false {
+            h = str.concat(h, HeaderGen.privateMethodsCalled(c, generic, lf, hs))
+            h = str.concat(h, lf)
+            h = str.concat(h, generic)
+        }
         return h
+    }
+
+    // privateMethodsCalled — the signatures of the `private` methods of `c` that
+    // the shipped generic methods `text` name: an instance made in a program
+    // calls them in the library, where they have a symbol and no slot. Named by
+    // a word of the text, as appendPrivateDeps decides, and told to the author.
+    public static string privateMethodsCalled(const ASTClass c, const string text, const string lf,
+            const HeaderSource hs) {
+        string h = ""
+        List<ASTNode> members = c.getNodes()
+        int i = 0
+        while i < members.size() {
+            ASTFunction f = members.get(i).asFunction()
+            if f != null && f.getTypeParams().size() == 0 {
+                bool priv = HeaderGen.hasModifier(f.getModifiers(), ASTModifierKind.MOD_PRIVATE)
+                bool special = str.equals(f.getName(), c.getName()) || str.startsWith(f.getName(), "-")
+                if priv && special == false && HeaderGen.containsWord(text, f.getName()) {
+                    h = str.concat(h, "    ")
+                    h = str.concat(h, HeaderGen.modifiersStr(f.getModifiers()))
+                    string ret = HeaderGen.returnStr(f)
+                    if str.isEmpty(ret) {
+                        h = str.concat(h, "void ")
+                    } else {
+                        h = str.concat(h, ret)
+                        h = str.concat(h, " ")
+                    }
+                    h = str.concat(h, f.getName())
+                    h = str.concat(h, "(")
+                    h = str.concat(h, HeaderGen.paramListStr(f.getParams()))
+                    h = str.concat(h, ")")
+                    h = str.concat(h, HeaderGen.nofailStr(f))
+                    h = str.concat(h, lf)
+                    if hs.diags != null {
+                        DiagnosticBuilder b = hs.diags.report(f.getNameLoc(), DiagID.warn_header_private_method)
+                        b.addStr(f.getName())
+                        b.addStr(path.basename(hs.outPath))
+                        b.emit()
+                        delete b
+                    }
+                }
+            }
+            i = i + 1
+        }
+        return h
+    }
+
+    // hasGenericMethod — does a class of `m` declare a generic method?
+    public static bool hasGenericMethod(const ASTModule m) {
+        List<ASTNode> nodes = m.getNodes()
+        int i = 0
+        while i < nodes.size() {
+            ASTClass c = nodes.get(i).asClass()
+            if c != null {
+                List<ASTNode> members = c.getNodes()
+                int j = 0
+                while j < members.size() {
+                    ASTFunction f = members.get(j).asFunction()
+                    if f != null && f.getTypeParams().size() > 0 {
+                        return true
+                    }
+                    j = j + 1
+                }
+            }
+            i = i + 1
+        }
+        return false
     }
 
     // funcSig— `public [<ret>|<A,B,…>|void] <name>(<params>)` for a free function.
@@ -1418,4 +1645,20 @@ public class HeaderGen {
         return ""
     }
 
+}
+
+// HeaderSource — what emitting a class needs beyond its AST: the module's source
+// text, for the generic methods shipped whole (fly-lang/fly#385), and where the
+// header goes, for the warnings.
+public class HeaderSource {
+
+    public string text
+    public string outPath
+    public DiagnosticsEngine diags
+
+    public HeaderSource(const string outPath, const DiagnosticsEngine diags) {
+        this.text = ""
+        this.outPath = outPath
+        this.diags = diags
+    }
 }

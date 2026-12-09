@@ -9,6 +9,7 @@ import fly.compiler.codegen.CodeGenClass
 import fly.compiler.codegen.CodeGenTrace
 import fly.compiler.codegen.CodeGenDebug
 import fly.compiler.codegen.CodeGenError
+import fly.compiler.codegen.CodeGenEscape
 import llvm.api.*
 import fly.os.io
 import fly.str
@@ -33,6 +34,9 @@ public class CodeGenStmt {
     // upper half as stack garbage.
     public static void decl(const CodeGenExpr cge, const SemaDeclStmt node) {
         SemaLocalVar v = node.getVar()
+        // a lambda kept in a local whose value never leaves: its environment
+        // on the stack (fly-lang/fly#379)
+        CodeGenEscape.markLocal(cge, v, node.getExpr())
         LLVM llvm = cge.getLLVM()
         pointer b = cge.getBuilder()
         pointer ty = cge.lowerType(v.getType())
@@ -263,7 +267,14 @@ public class CodeGenStmt {
             cge.trapIf(twice, str.concat("double delete of a '", str.concat(cls.getName(), "'")), "ddel")
         }
         CodeGenStmt.emitDeleteSlot(cge, cls, slot)
-        CodeGenError.propagate(cge)
+        // a failure comes back only from a destructor: when every class the
+        // object can have is known, only from one of theirs (fly-lang/fly#364)
+        int dtors = cge.getCgm().destructorGroup(cls)
+        if dtors >= 0 {
+            CodeGenError.propagateGroup(cge, dtors)
+        } else {
+            CodeGenError.propagate(cge)
+        }
     }
 
     // emitNullStore — store null into a reference slot: what a move leaves behind.
@@ -505,15 +516,40 @@ public class CodeGenStmt {
         if e != null {
             pointer _ignore = cge.gen(e)
         }
-        // The value is already in the return slot (strings cloned, arrays
-        // retained), so every scope's locals can go.
+        // The value is already in the return slot (strings and arrays retained,
+        // or moved: CodeGenExprOps.assign), so every scope's locals can go but
+        // the one moved.
         cge.emitReturnCleanup()
+        cge.setMovedVar(null)
         CodeGenTrace.emitExit(cge)
         LLVM llvm = cge.getLLVM()
         pointer r
         llvm.buildRetVoid(cge.getBuilder(), r)
         cge.setTerminated(true)
         cge.getNull().setDead()
+    }
+
+    // returnedLocal — the local a `return x` moves: `rb` is the return slot's
+    // assignment `out = x` of a one-value return (the resolver marks it, and the
+    // bare return follows it at once), x a string or array local its scope
+    // releases. Its reference goes into the slot as it is, and the return's
+    // cleanup skips it (fly-lang/fly#369). Null for anything else.
+    public static SemaLocalVar returnedLocal(const CodeGenExpr cge, const SemaBinary rb) {
+        if rb.isReturnMove() == false {
+            return null
+        }
+        SemaExpr left = rb.getLeft()
+        if left.getKind() != SemaKind.PARAM_VAR {
+            return null
+        }
+        SemaType t = left.getType()
+        if t == null {
+            return null
+        }
+        if t.isString() == false && t.isArray() == false && t.isFunction() == false {
+            return null
+        }
+        return cge.ownedLocal(rb.getRight())
     }
 
     // ifStmt — cond/then, an elsif chain, and an optional else, merging at ifcont.

@@ -1,0 +1,10 @@
+// fly-lang/fly#382: a type parameter has one constraint; `&` does not join two.
+import fly.data.*
+
+T keep<T : Equatable<T> & Hashable<T>>(const T a) {
+    return a
+}
+
+void main() {
+    int k = keep(1)
+}

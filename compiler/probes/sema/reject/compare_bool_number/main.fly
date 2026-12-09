@@ -1,0 +1,9 @@
+// fly-lang/fly#384: a comparison that still parses as one. `a < b > c` is
+// (a < b) > c, a bool compared with an int: refused, where it reached the
+// backend.
+void main() {
+    int a = 1
+    int b = 2
+    int c = 3
+    bool x = a < b > c
+}

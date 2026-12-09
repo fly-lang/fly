@@ -1,0 +1,382 @@
+import fly.assert
+import fly.data.List
+import fly.data.Iterable
+import fly.data.Iterator
+
+// ─────────────────────────────────────────────────────────────────────────────
+// ExecIterableSuite — EXECUTED `for x in c` over a class that implements
+// fly.data's Iterable<T> (fly-lang/fly#394): the loop calls c.iterator(), then
+// hasNext()/next(), and deletes the iterator by every way out of the loop.
+// The iterators below count their deletes in IterCount.dead.
+//
+// Assert codes: 1xx walking, 2xx ways out, 3xx element types, 4xx kinds of
+// collection, 5xx failures.
+// ─────────────────────────────────────────────────────────────────────────────
+
+class IterCount {
+    static int dead = 0
+}
+
+// CountIter — n, n-1, …, 1; fails at `failAt` when it is not 0.
+class CountIter : Iterator<int> {
+    int left
+    int failAt
+
+    CountIter(const int from, const int failAt) {
+        this.left = from
+        this.failAt = failAt
+    }
+
+    delete() {
+        IterCount.dead = IterCount.dead + 1
+    }
+
+    public bool hasNext() {
+        return this.left > 0
+    }
+
+    public int next() {
+        if this.left == this.failAt {
+            fail 77
+        }
+        int x = this.left
+        this.left = this.left - 1
+        return x
+    }
+}
+
+class Countdown : Iterable<int> {
+    int from
+    int failAt
+
+    Countdown(const int from) {
+        this.from = from
+        this.failAt = 0
+    }
+
+    public Iterator<int> iterator() {
+        return new CountIter(this.from, this.failAt)
+    }
+}
+
+// a subclass is Iterable through its base
+class Countdown2 : Countdown {
+    Countdown2(const int from) {
+        super(from)
+    }
+}
+
+class WordIter : Iterator<string> {
+    List<string> words
+    pointer at
+
+    WordIter(const List<string> words) {
+        this.words = words
+        this.at = 0
+    }
+
+    delete() {
+        IterCount.dead = IterCount.dead + 1
+    }
+
+    public bool hasNext() {
+        return this.at < this.words.size()
+    }
+
+    public string next() {
+        string w = this.words.get(this.at) + "!"
+        this.at = this.at + 1
+        return w
+    }
+}
+
+class Words : Iterable<string> {
+    List<string> words
+
+    Words() {
+        this.words = new List<string>()
+    }
+
+    delete() {
+        delete this.words
+    }
+
+    public Iterator<string> iterator() {
+        return new WordIter(this.words)
+    }
+}
+
+struct IterPt {
+    int x
+    string tag
+}
+
+class PtIter : Iterator<IterPt> {
+    int left
+
+    PtIter(const int n) {
+        this.left = n
+    }
+
+    delete() {
+        IterCount.dead = IterCount.dead + 1
+    }
+
+    public bool hasNext() {
+        return this.left > 0
+    }
+
+    public IterPt next() {
+        IterPt p = {x = this.left, tag = "p"}
+        this.left = this.left - 1
+        return p
+    }
+}
+
+class Pts : Iterable<IterPt> {
+    int n
+
+    Pts(const int n) {
+        this.n = n
+    }
+
+    public Iterator<IterPt> iterator() {
+        return new PtIter(this.n)
+    }
+}
+
+// firstAbove — returns from inside the loop
+int firstAbove(const Countdown c, const int lim) {
+    for x in c {
+        if x > lim {
+            return x
+        }
+    }
+    return 0
+}
+
+// sumFailing — a failure from the body leaves the loop
+int sumFailing(const Countdown c) {
+    int sum = 0
+    for x in c {
+        if x == 2 {
+            fail 55
+        }
+        sum = sum + x
+    }
+    return sum
+}
+
+suite ExecIterableSuite {
+
+    void walkTest() {
+        case "walks every element in order": {
+            Countdown c = new Countdown(4)
+            int sum = 0
+            int last = 0
+            for x in c {
+                sum = sum * 10 + x
+                last = x
+            }
+            assert.assertEqI(sum, 4321, 101)
+            assert.assertEqI(last, 1, 102)
+            delete c
+        }
+        case "an empty collection runs nothing": {
+            Countdown c = new Countdown(0)
+            int hits = 0
+            for x in c {
+                hits = hits + 1
+            }
+            assert.assertEqI(hits, 0, 111)
+            delete c
+        }
+        case "nested loops get an iterator each": {
+            Countdown a = new Countdown(3)
+            Countdown b = new Countdown(2)
+            int n = 0
+            for x in a {
+                for y in b {
+                    n = n + x * y
+                }
+            }
+            assert.assertEqI(n, 18, 121)
+            delete a
+            delete b
+        }
+        case "continue goes to the next element": {
+            Countdown c = new Countdown(5)
+            int odd = 0
+            for x in c {
+                if x % 2 == 0 {
+                    continue
+                }
+                odd = odd + x
+            }
+            assert.assertEqI(odd, 9, 131)
+            delete c
+        }
+    }
+
+    void exitTest() {
+        case "the end of the loop deletes the iterator": {
+            IterCount.dead = 0
+            Countdown c = new Countdown(3)
+            for x in c {
+                assert.assertEqI(IterCount.dead, 0, 201)
+            }
+            assert.assertEqI(IterCount.dead, 1, 202)
+            delete c
+        }
+        case "break deletes the iterator": {
+            IterCount.dead = 0
+            Countdown c = new Countdown(9)
+            int seen = 0
+            for x in c {
+                seen = seen + 1
+                if x == 7 {
+                    break
+                }
+            }
+            assert.assertEqI(seen, 3, 211)
+            assert.assertEqI(IterCount.dead, 1, 212)
+            delete c
+        }
+        case "return deletes the iterator": {
+            IterCount.dead = 0
+            Countdown c = new Countdown(9)
+            int got = firstAbove(c, 4)
+            assert.assertEqI(got, 9, 221)
+            assert.assertEqI(IterCount.dead, 1, 222)
+            delete c
+        }
+        case "a failure from the body deletes the iterator": {
+            IterCount.dead = 0
+            Countdown c = new Countdown(4)
+            handle {
+                int s = sumFailing(c)
+                assert.assertEqI(s, 0, 231)
+            }
+            bool caught = error
+            assert.assertTrue(caught, 232)
+            assert.assertEqI(IterCount.dead, 1, 233)
+            delete c
+        }
+        case "nested loops delete both iterators": {
+            IterCount.dead = 0
+            Countdown a = new Countdown(2)
+            for x in a {
+                for y in a {
+                    if y == 1 {
+                        break
+                    }
+                }
+            }
+            assert.assertEqI(IterCount.dead, 3, 241)
+            delete a
+        }
+    }
+
+    void elementTest() {
+        case "string elements": {
+            Words w = new Words()
+            w.words.add("a")
+            w.words.add("b")
+            string all = ""
+            for s in w {
+                all = all + s
+            }
+            assert.assertStr(all, "a!b!", 301)
+            delete w
+        }
+        case "struct elements are copies": {
+            Pts ps = new Pts(3)
+            int sum = 0
+            string tags = ""
+            for p in ps {
+                sum = sum + p.x
+                tags = tags + p.tag
+            }
+            assert.assertEqI(sum, 6, 311)
+            assert.assertStr(tags, "ppp", 312)
+            delete ps
+        }
+    }
+
+    void kindTest() {
+        case "a List walks with its own iterator": {
+            List<int> xs = new List<int>()
+            xs.add(1)
+            xs.add(2)
+            xs.add(3)
+            int sum = 0
+            for x in xs {
+                sum = sum + x
+            }
+            assert.assertEqI(sum, 6, 401)
+            delete xs
+        }
+        case "a variable of type Iterable<T>": {
+            Iterable<int> it = new Countdown(3)
+            int sum = 0
+            for x in it {
+                sum = sum + x
+            }
+            assert.assertEqI(sum, 6, 411)
+            delete it
+        }
+        case "a subclass of an Iterable class": {
+            Countdown2 c = new Countdown2(2)
+            int sum = 0
+            for x in c {
+                sum = sum + x
+            }
+            assert.assertEqI(sum, 3, 421)
+            delete c
+        }
+        case "the collection is evaluated once": {
+            List<string> xs = new List<string>()
+            xs.add("x")
+            xs.add("y")
+            string all = ""
+            for s in xs {
+                all = all + s
+            }
+            assert.assertStr(all, "xy", 431)
+            delete xs
+        }
+        case "an iterator taken by hand": {
+            IterCount.dead = 0
+            Countdown c = new Countdown(2)
+            Iterator<int> it = c.iterator()
+            int sum = 0
+            while it.hasNext() {
+                sum = sum + it.next()
+            }
+            assert.assertEqI(sum, 3, 441)
+            assert.assertEqI(IterCount.dead, 0, 442)
+            delete it
+            assert.assertEqI(IterCount.dead, 1, 443)
+            delete c
+        }
+    }
+
+    void failTest() {
+        case "a failing next() leaves the loop and deletes the iterator": {
+            IterCount.dead = 0
+            Countdown c = new Countdown(5)
+            c.failAt = 3
+            int seen = 0
+            handle {
+                for x in c {
+                    seen = seen + 1
+                }
+            }
+            bool caught = error
+            assert.assertEqI(seen, 2, 501)
+            assert.assertTrue(caught, 502)
+            assert.assertEqI(IterCount.dead, 1, 503)
+            delete c
+        }
+    }
+}

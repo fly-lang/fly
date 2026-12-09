@@ -1,0 +1,1 @@
+'this' can only be a receiver (this.x, this.m()) in a constructor or a field initializer

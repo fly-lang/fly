@@ -13,7 +13,7 @@ suite ParserAstSuite {
 
     void nodeKindsTest() {
         case "top-level node kinds in declaration order": {
-            Parser p = new Parser("import a.b  class Box { int x }  enum E { A, B }  void m() { }")
+            Parser p = new Parser("import a.b  class Box \x7B int x \x7D  enum E \x7B A, B \x7D  void m() \x7B \x7D")
             ASTModule mod = p.parseModule("t")
             assert.assertTrue(p.isSuccess(), 1)
             List<ASTNode> nodes = mod.getNodes()
@@ -32,7 +32,7 @@ suite ParserAstSuite {
 
     void blockContentTest() {
         case "function body statement kinds": {
-            Parser p = new Parser("void m() { int x = 1  return  x = 2 }")
+            Parser p = new Parser("void m() \x7B int x = 1  return  x = 2 \x7D")
             ASTModule mod = p.parseModule("t")
             assert.assertTrue(p.isSuccess(), 10)
             // The single top-level node is the function.
@@ -46,7 +46,7 @@ suite ParserAstSuite {
 
     void classMemberCountTest() {
         case "class with attribute + method registers two members": {
-            Parser p = new Parser("class Box { int v  public int get() { return v } }")
+            Parser p = new Parser("class Box \x7B int v  public int get() \x7B return v \x7D \x7D")
             ASTModule mod = p.parseModule("t")
             assert.assertTrue(p.isSuccess(), 20)
             List<ASTNode> nodes = mod.getNodes()

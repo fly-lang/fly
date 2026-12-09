@@ -1,0 +1,1 @@
+cannot assign to 'x': it is the variable of a 'for … in'

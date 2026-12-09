@@ -16,10 +16,10 @@ import fly.meta.*
 
 class Manifest : fly.meta.Manifest {
     string name = "fly"
-    string version = "0.17.0"
+    string version = "0.18.0"
     string description = "The Fly programming language: compiler, runtime, standard library and tools"
     string license = "Apache-2.0"
-    string flyVersion = "0.16.0"
+    string flyVersion = "0.17.0"
     string homepage = "https://flylang.org"
     string repository = "https://github.com/fly-lang/fly"
 
@@ -56,7 +56,7 @@ class Manifest : fly.meta.Manifest {
     // optimized at -O2 (fly-lang/fly#313).
     //
     // Stage 1 (ci/*/stage1) builds the same targets and packages with the seed,
-    // one at a time, through the `stage1` profile (`stage1-debug` when CI embeds
+    // one command too, through the `stage1` profile (`stage1-debug` when CI embeds
     // DWARF): no --warnings-as-errors, since the seed's warnings are not the
     // tree's contract, and the same output layout as stage 2.
     Profile[] profiles = {
@@ -104,9 +104,9 @@ class Manifest : fly.meta.Manifest {
           copy = { ".fly/bootstrap/llvm/bin/ld.lld", ".fly/bootstrap/llvm/bin/lldb", ".fly/bootstrap/llvm/bin/lldb-server",
                    ".fly/bootstrap/llvm/bin/lldb-dap", ".fly/bootstrap/llvm/bin/lldb-argdumper" } },
         { name = "llvm-linux-lib", os = "linux", dir = "lib",
-          copy = { ".fly/bootstrap/llvm/lib/libLLVM.so.20.1", ".fly/bootstrap/llvm/lib/liblldb.so.20.1" } },
-        { name = "llvm-linux-builtins", os = "linux", dir = "lib/clang/20/lib/x86_64-unknown-linux-gnu",
-          copy = { ".fly/bootstrap/llvm/lib/clang/20/lib/x86_64-unknown-linux-gnu/libclang_rt.builtins.a" } },
+          copy = { ".fly/bootstrap/llvm/lib/libLLVM.so.22.1", ".fly/bootstrap/llvm/lib/liblldb.so.22.1" } },
+        { name = "llvm-linux-builtins", os = "linux", dir = "lib/clang/22/lib/x86_64-unknown-linux-gnu",
+          copy = { ".fly/bootstrap/llvm/lib/clang/22/lib/x86_64-unknown-linux-gnu/libclang_rt.builtins.a" } },
         { name = "llvm-macos-bin", os = "macos", dir = "bin",
           copy = { ".fly/bootstrap/llvm/bin/ld64.lld", ".fly/bootstrap/llvm/bin/lldb", ".fly/bootstrap/llvm/bin/lldb-dap",
                    ".fly/bootstrap/llvm/bin/lldb-argdumper", ".fly/bootstrap/llvm/bin/debugserver*", ".fly/bootstrap/llvm/bin/dsymutil*" } },

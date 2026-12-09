@@ -1,5 +1,8 @@
 namespace fly.bridge
 
+// The old name of the C bridge, kept while the tree is compiled by the 0.17.0
+// seed (fly-lang/fly#405). New code imports fly.bridge.c (std/lib/bridge/c.fly).
+
 // Args — base struct for C function argument packs.
 // Extend this struct with fields matching the C function parameters in order:
 //   struct OpenArgs : fly.bridge.Args { string filename }

@@ -10,12 +10,12 @@ suite NVPTXSuite {
             assert.assertTrue(archFromName("nvptx") == Arch.NVPTX, 1)
             TargetOptions aOpts = new TargetOptions("nvptx-unknown-unknown")
             TargetInfo a = targetInfoCreate(aOpts)
-            assert.assertStr(a.getDataLayout(), "e-p:32:32-p6:32:32-p7:32:32-i64:64-i128:128-v16:16-v32:32-n16:32:64", 2)
+            assert.assertStr(a.getDataLayout(), "e-p:32:32-p6:32:32-p7:32:32-i64:64-i128:128-i256:256-v16:16-v32:32-n16:32:64", 2)
             assert.assertEqI(a.getPointerWidth(), 32, 3)
             assert.assertTrue(archFromName("nvptx64") == Arch.NVPTX64, 4)
             TargetOptions bOpts = new TargetOptions("nvptx64-unknown-unknown")
             TargetInfo b = targetInfoCreate(bOpts)
-            assert.assertStr(b.getDataLayout(), "e-p6:32:32-i64:64-i128:128-v16:16-v32:32-n16:32:64", 5)
+            assert.assertStr(b.getDataLayout(), "e-p6:32:32-i64:64-i128:128-i256:256-v16:16-v32:32-n16:32:64", 5)
             assert.assertEqI(b.getPointerWidth(), 64, 6)
             delete b
             delete a

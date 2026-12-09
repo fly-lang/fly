@@ -3,17 +3,25 @@ namespace fly.compiler.ast
 import fly.compiler.basic.SourceLocation
 import fly.compiler.ast.ASTExpr
 import fly.compiler.ast.ASTExprKind
+import fly.compiler.ast.ASTType
 import fly.compiler.ast.ASTVar
 import fly.compiler.ast.ASTVisitor
+import fly.data.List
 
 public class ASTIdentifier : ASTExpr {
 
     string name
     ASTVar var
+    List<ASTType> typeArgs   // `pick<int>` as a value (fly-lang/fly#384)
 
     public ASTIdentifier(const SourceLocation loc, const string name) {
         super(loc, ASTExprKind.EXPR_IDENTIFIER)
         this.name = name
+        this.typeArgs = new List<ASTType>()
+    }
+
+    delete() {
+        delete this.typeArgs
     }
 
     public ASTIdentifier asIdentifier() {
@@ -27,6 +35,12 @@ public class ASTIdentifier : ASTExpr {
     }
     public void setVar(const ASTVar v) {
         this.var = v
+    }
+    public List<ASTType> getTypeArgs() {
+        return this.typeArgs
+    }
+    public void addTypeArg(const ASTType ta) {
+        this.typeArgs.add(ta)
     }
 
     public void accept(const ASTVisitor v) {

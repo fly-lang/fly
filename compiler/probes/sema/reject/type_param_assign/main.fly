@@ -1,0 +1,8 @@
+// fly-lang/fly#383: a T is stored only where a T goes.
+int first<T>(const T a) {
+    int n = a
+    return n
+}
+
+void main() {
+}

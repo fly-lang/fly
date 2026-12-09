@@ -1,0 +1,2 @@
+cannot assign to 'limit': it is declared 'const'
+parameter 'x' of 'bump' is not 'const'

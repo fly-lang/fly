@@ -1,0 +1,11 @@
+// fly-lang/fly#399: a struct declares only fields, not a static method either.
+public struct Pt {
+    int x
+
+    public static int zero() {
+        return 0
+    }
+}
+
+void main() {
+}

@@ -1,0 +1,17 @@
+// fly-lang/fly#382: a class satisfies fly.data's Comparable only by
+// implementing it.
+import fly.data.*
+
+class Sock {
+    public Sock() { }
+}
+
+T maxOf<T : Comparable<T>>(const T a, const T b) {
+    return a
+}
+
+void main() {
+    Sock s = new Sock()
+    Sock m = maxOf(s, s)
+    delete s
+}

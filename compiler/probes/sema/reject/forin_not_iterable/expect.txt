@@ -1,0 +1,1 @@
+for-in requires an array or a class that implements 'Iterable<T>' (fly.data); type 'Box' does not

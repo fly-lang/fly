@@ -27,6 +27,7 @@ public class Symbol : Pooled {
     SemaType typeRef            // the ref as a SemaType, for BUILTIN_TYPE/CLASS/ENUM (else null)
     bool used                   // a name lookup found it (the unused-variable warning)
     bool written                // a PARAM the body writes itself (the missing-const warning)
+    bool loopVar                // the variable of a `for … in`: read-only (fly-lang/fly#397)
     SourceLocation declLoc      // where a LOCAL_VAR was declared (its name), else null
     Symbol aliasOf              // `import ns.X as Y`: the symbol Y stands for, else null
     SemaModule privateTo        // a top-level `private` function or type: its file, else null
@@ -38,6 +39,7 @@ public class Symbol : Pooled {
         this.ref = ref
         this.used = false
         this.written = false
+        this.loopVar = false
         this.declLoc = null
         this.aliasOf = null
         this.privateTo = null
@@ -96,6 +98,14 @@ public class Symbol : Pooled {
 
     // A parameter the body writes itself (`p = …`, `p++`, a receiver, an out
     // argument, `delete p`). Read by the missing-const warning (fly-lang/fly#259).
+    public bool isLoopVar() {
+        return this.loopVar
+    }
+
+    public void setLoopVar(const bool v) {
+        this.loopVar = v
+    }
+
     public bool isWritten() {
         return this.written
     }

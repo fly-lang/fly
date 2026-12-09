@@ -1,0 +1,14 @@
+// fly-lang/fly#383: a constraint declares methods, never an operator.
+class Sum<T> {
+    T total
+
+    public Sum() {
+    }
+
+    public void add(const T x) {
+        this.total = this.total + x
+    }
+}
+
+void main() {
+}

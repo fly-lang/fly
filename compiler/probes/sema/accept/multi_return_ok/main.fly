@@ -1,12 +1,13 @@
-// A function with two return values: a plain assignment binds the first, a
-// multi-assignment to declared receivers takes both (fly-lang/fly#201).
+// A function with two return values: a multi-assignment to declared receivers
+// takes both (fly-lang/fly#201); a call as a statement of its own drops them.
 int, int divmod(const int a, const int b) {
     return a / b, a % b
 }
 
 void main() {
-    int q = divmod(17, 5)
+    int q = 0
     int m = 0
+    divmod(17, 5)
     q, m = divmod(17, 5)
     if q != 3 || m != 2 {
         fail 1, "multiple return values"

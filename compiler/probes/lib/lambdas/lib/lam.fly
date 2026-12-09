@@ -1,0 +1,69 @@
+namespace probe.lam
+
+// The library side of the probe (see compiler/test/probes/LibProbeSuite.fly):
+// lambdas across a header (fly-lang/fly#377). A function returns a lambda; a
+// generic function and a method of a generic class write one over their `T`,
+// so the program specializes them, lambdas included, from the header. Closures
+// (fly-lang/fly#378): one made here and released by the program, one made by
+// the program and kept here, a generic one specialized there.
+public (int)(const int) doubler() {
+    return (const int x) {
+        return x * 2
+    }
+}
+
+public (string)() greeter(const string who) {
+    string hello = "hello "
+    return () {
+        return hello + who
+    }
+}
+
+public class Keeper {
+
+    public (string)() f
+
+    public Keeper() {
+    }
+
+    public void keep(const (string)() g) {
+        this.f = g
+    }
+
+    public string call() {
+        return this.f()
+    }
+}
+
+public (T)() later<T>(const T x) {
+    return () {
+        return x
+    }
+}
+
+public int applyTo(const (int)(const int) f, const int x) {
+    return f(x)
+}
+
+public T same<T>(const T x) {
+    (T)(const T) id = (const T v) {
+        return v
+    }
+    return id(x)
+}
+
+public class Cell<T> {
+
+    public T v
+
+    public Cell(const T v) {
+        this.v = v
+    }
+
+    public T get() {
+        (T)(const T) id = (const T x) {
+            return x
+        }
+        return id(this.v)
+    }
+}

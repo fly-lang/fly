@@ -14,12 +14,14 @@ public class SemaBinary : SemaExpr {
     ASTBinary binaryAst
     SemaExpr left
     SemaExpr right
+    bool returnMove   // the slot assignment of a one-value `return x` (fly-lang/fly#369)
 
     public SemaBinary(const ASTBinary binaryAst, const SemaExpr left, const SemaExpr right, const SemaType type) {
         super(SemaKind.BINARY, type)
         this.binaryAst = binaryAst
         this.left = left
         this.right = right
+        this.returnMove = false
     }
 
     public ASTBinary getAST() {
@@ -30,6 +32,14 @@ public class SemaBinary : SemaExpr {
     }
     public SemaExpr getRight() {
         return this.right
+    }
+    // isReturnMove — this is `out = x` for a `return x` of one value: x may
+    // move into the slot (CodeGenExprOps.assign).
+    public bool isReturnMove() {
+        return this.returnMove
+    }
+    public void setReturnMove(const bool m) {
+        this.returnMove = m
     }
     public SemaBinary asBinary() {
         return this

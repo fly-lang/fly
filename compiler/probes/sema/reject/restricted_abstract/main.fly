@@ -1,0 +1,10 @@
+// fly-lang/fly#386: a method that restricts its class's type parameter is not
+// virtual, so it cannot be abstract.
+import fly.data.*
+
+abstract class Holder<T> {
+    abstract T max<T : Comparable<T>>()
+}
+
+void main() {
+}

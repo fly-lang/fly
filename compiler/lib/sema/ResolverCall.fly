@@ -38,6 +38,13 @@ public class ResolverCall {
                 }
             }
         }
+        // `super` is not used in a lambda (fly-lang/fly#378): it would call the
+        // base's method of an object the lambda reaches only through `this.`
+        if (superCtor || superRecv) && ResolverLambda.currentLambda(r) != null {
+            r.diagStr(node.getLoc(), DiagID.err_sema_lambda_capture, "super")
+            r.setCurrentExpr(null)
+            return
+        }
 
         // Namespace-qualified free-function call `fly.os.io.printLn(...)`: if the
         // receiver is a pure name path that names a registered namespace, resolve the
@@ -103,6 +110,14 @@ public class ResolverCall {
                     }
                     if ts != null {
                         SemaType tt = ts.getTypeRef()
+                        // `T.create()`: a constraint is an interface, which
+                        // declares no static method (fly-lang/fly#383)
+                        if tt != null && tt.getKind() == SemaKind.TYPE_PARAM {
+                            r.diagStr(parent.getLoc(), DiagID.err_sema_type_param_static, tt.getName())
+                            r.setCurrentScope(savedScope)
+                            r.setCurrentExpr(null)
+                            return
+                        }
                         if tt != null {
                             staticCls = tt.asClass()
                         }
@@ -187,11 +202,31 @@ public class ResolverCall {
         if ade != null {
             argErrsBefore = ade.getNumErrors()
         }
+        // an argument has no target type of its own until the callee is chosen:
+        // one set around this call (a declaration's) is not the arguments', and an
+        // argument that is a function name may stay pending (fly-lang/fly#376)
+        SemaType savedExp = r.getExpectedType()
+        ASTExpr savedPending = r.getPendingRefArg()
+        r.setExpectedType(null)
         int i = 0
+        int recvFrom = (int)astArgs.size() - node.getMultiRecvCount()
         while i < astArgs.size() {
             ASTArg a = astArgs.get(i)
             ASTNode ae = a.getExpr()
+            // `_` as a receiver of a multi-assignment discards that value: it
+            // fits any slot, and takes the slot's type once the callee is
+            // chosen (fly-lang/fly#391)
+            if node.getMultiRecvCount() > 0 && i >= recvFrom && ResolverCall.isDiscardName(ae.asExpr()) {
+                SemaExpr dx = new SemaExpr(SemaKind.DISCARD, new SemaType(SemaKind.DISCARD, "_"))
+                argExprs.add(dx)
+                argLits.add("")
+                argTypes.add(dx.getType())
+                i = i + 1
+                continue
+            }
+            r.setPendingRefArg(ae.asExpr())
             ae.accept(r)
+            r.setPendingRefArg(savedPending)
             SemaExpr ax = r.getCurrentExpr()
             argExprs.add(ax)
             string lit = ""
@@ -224,7 +259,8 @@ public class ResolverCall {
                     bool axStr = false
                     bool axArr = false
                     if at != null {
-                        axStr = at.isString()
+                        // a function value is counted as a string (fly-lang/fly#378)
+                        axStr = at.isString() || at.isFunction()
                         axArr = at.isArray()
                     }
                     if axStr == false {
@@ -237,8 +273,31 @@ public class ResolverCall {
             argTypes.add(at)
             i = i + 1
         }
+        r.setExpectedType(savedExp)
 
+        // `x.equals(y)`, `x.compare(y)`, `x.hash()` on a number, bool,
+        // pointer, string, enum or struct: the methods of fly.data's Equatable,
+        // Comparable and Hashable these types have on their own
+        // (fly-lang/fly#382)
+        if parentType != null && ck != ASTCallKind.CALL_NEW && superRecv == false && staticCls == null &&
+                nsPath == null {
+            SemaExpr vop = ResolverBound.valueMethod(r, node, parentExpr, parentType, argExprs, argTypes)
+            if vop != null {
+                r.setCurrentScope(savedScope)
+                r.setCurrentExpr(vop)
+                delete argLits
+                delete argTypes
+                delete argExprs
+                return
+            }
+        }
+
+        // a constructor or a `super` call takes no type arguments
+        if ResolverCall.hasTypeArgs(node) && (superCtor || superRecv) {
+            r.diagStr(node.getLoc(), DiagID.err_sema_not_generic, node.getName())
+        }
         SemaCall sema = null
+        bool valueCalled = false
         if ck == ASTCallKind.CALL_NEW {
             sema = ResolverCall.resolveNew(r, node, savedScope, argTypes)
         } elsif superCtor || superRecv {
@@ -247,14 +306,42 @@ public class ResolverCall {
             // static: method in the class scope, NO receiver attached — codegen
             // recognizes the receiver-less method call and passes a null `this`.
             Symbol ssym = ResolverCall.lookupMethodInHierarchy(r.getReg(), staticCls, node.getName(), argTypes)
-            checkCallAccess(r, node, ssym)
-            sema = ResolverCall.makeCall(node, ssym)
+            if ssym == null || ResolverCall.hasTypeArgs(node) {
+                sema = ResolverCall.genericMethodOr(r, node, staticCls, argTypes)
+            } else {
+                checkCallAccess(r, node, ssym)
+                sema = ResolverCall.makeCall(node, ssym)
+            }
         } elsif nsPath != null {
             sema = ResolverCall.resolveNamespaceCall(r, node, nsPath, argTypes)
         } elsif parentType != null {
             sema = ResolverCall.resolveMethodCall(r, node, parentType, argTypes)
+            // no method of that name: a field holding a function value
+            // (fly-lang/fly#376)
+            if sema == null {
+                SemaExpr mcal = ResolverFunctionValue.memberCallee(r, node, parentType)
+                if mcal != null {
+                    sema = ResolverFunctionValue.valueCall(r, node, mcal, argTypes)
+                    valueCalled = true
+                }
+            }
         } else {
-            sema = ResolverCall.resolveFunctionCall(r, node, savedScope, argTypes)
+            // a variable of a function type is called through its value
+            // (fly-lang/fly#376); a name that is none is a function's
+            SemaExpr vcal = null
+            if ck != ASTCallKind.CALL_NEW {
+                vcal = ResolverFunctionValue.valueCallee(r, node)
+            }
+            if vcal != null {
+                // a function value is one function, never a generic
+                if ResolverCall.hasTypeArgs(node) {
+                    r.diagStr(node.getLoc(), DiagID.err_sema_not_generic, node.getName())
+                }
+                sema = ResolverFunctionValue.valueCall(r, node, vcal, argTypes)
+                valueCalled = true
+            } else {
+                sema = ResolverCall.resolveFunctionCall(r, node, savedScope, argTypes)
+            }
         }
 
         if sema == null {
@@ -309,8 +396,34 @@ public class ResolverCall {
         }
 
         // a function without a modifier belongs to its namespace
-        r.checkFunctionAccess(node.getLoc(), node.getName(), sema.getFunction())
+        if valueCalled == false {
+            r.checkFunctionAccess(node.getLoc(), node.getName(), sema.getFunction())
+        }
+        // function names chosen by their parameters, `nofail` parameters
+        // (fly-lang/fly#376)
+        ResolverFunctionValue.bindArgs(r, sema.getFunction(), astArgs, argExprs)
+        // a method of the class around a lambda is called through `this.`,
+        // written (fly-lang/fly#378); `super` is not used in a lambda
+        bool viaSuper = superCtor || superRecv
+        bool noReceiver = parent == null && ck != ASTCallKind.CALL_NEW && valueCalled == false
+        if noReceiver || viaSuper {
+            if ResolverLambda.capturesThis(r, sema, viaSuper) {
+                if viaSuper {
+                    r.diagStr(node.getLoc(), DiagID.err_sema_lambda_capture, "super")
+                } else {
+                    r.diagStr(node.getLoc(), DiagID.err_sema_lambda_bare_method, node.getName())
+                }
+            }
+        }
         ResolverCall.checkPrivileged(r, node, sema)
+        // a method that restricts its class's type parameter (fly-lang/fly#386)
+        SemaFunctionBase rfn = sema.getFunction()
+        if rfn != null {
+            SemaClassMethod rcm = rfn.asClassMethod()
+            if rcm != null {
+                bool _rok = ResolverBound.checkRestricted(r, node.getLoc(), rcm)
+            }
+        }
         ResolverCall.checkArgNarrowing(r, sema, astArgs, argExprs, argLits)
         // Multi-assignment verification (B027): the parser lowered `q, r = f(x)`
         // to the full call form and recorded the receiver count — the matched
@@ -334,6 +447,36 @@ public class ResolverCall {
                 return
             }
             ResolverCall.checkConstReceivers(r, astArgs, argExprs, mrc)
+            // a discarded slot has the type of the value it drops
+            List<SemaParam> mps = mfn.getParams()
+            int mfirst = (int)mps.size() - mrc
+            int mk = 0
+            while mk < mrc {
+                SemaExpr mrx = argExprs.get((int)argExprs.size() - mrc + mk)
+                if mrx != null && mrx.getKind() == SemaKind.DISCARD {
+                    SemaParam mp = mps.get(mfirst + mk)
+                    mrx.setType(mp.getType())
+                }
+                mk = mk + 1
+            }
+        } else {
+            // A call with several return values is no value: only a
+            // multi-assignment takes them, each one received or discarded with
+            // `_`. `int q = divmod(17, 5)` used to bind the first and drop the
+            // rest without a word (fly-lang/fly#391). As a statement of its own
+            // the call still drops them all, like any call.
+            SemaFunctionBase vfn = sema.getFunction()
+            if vfn != null && vfn.getReturnType() == null && vfn.getOutParamCount() > 1 &&
+                    r.getStmtCall() != node {
+                r.diagStr2(node.getLoc(), DiagID.err_sema_multi_value_call, node.getName(),
+                           str.convert(vfn.getOutParamCount()))
+                r.setCurrentScope(savedScope)
+                r.setCurrentExpr(null)
+                delete argLits
+                delete argTypes
+                delete argExprs
+                return
+            }
         }
 
         int j = 0
@@ -346,7 +489,7 @@ public class ResolverCall {
         // missing defaults BEFORE synthOutVar so the argument list stays in ABI
         // order (params…, out slots…) and codegen needs no change.
         ResolverCall.addDefaultArgs(r, sema, (int)argExprs.size())
-        if parentExpr != null {
+        if parentExpr != null && valueCalled == false {
             sema.setParent(parentExpr)
         }
 
@@ -407,6 +550,29 @@ public class ResolverCall {
         if ResolverCall.isGenericTemplate(sym) {
             sym = null
         }
+        // a generic method of the class around the call, called without a
+        // receiver (fly-lang/fly#385)
+        SemaClassType cc = r.getCurrentClass()
+        if cc != null && (sym == null || ResolverCall.hasTypeArgs(node)) {
+            if ResolverClass.genericMethodNamed(cc, node.getName()) != null {
+                return ResolverGenericMethod.call(r, node, cc, argTypes)
+            }
+        }
+        // `pick<int>(3)`: the generic of that name, whatever else answers the
+        // arguments (fly-lang/fly#384)
+        if ResolverCall.hasTypeArgs(node) {
+            SemaFunction etpl = ResolverCall.genericInScope(r.getCurrentScope(), node.getName())
+            if etpl == null && r.inSuite() {
+                return ResolverCall.suitePrivateCall(r, node, argTypes, null)
+            }
+            // a function that is not generic, or a name that is no function
+            // (`a < b > (c)` reads as type arguments of `a`)
+            if etpl == null && (sym != null || reg.LookupName(node.getName(), r.getCurrentScope()) != null) {
+                r.diagStr(node.getLoc(), DiagID.err_sema_not_generic, node.getName())
+                return null
+            }
+            return ResolverCall.resolveGenericCall(r, node, argTypes, etpl)
+        }
         if sym == null {
             // the caller's scope: the file's own template (also a `private` one),
             // or one its namespace or an import brought in
@@ -437,8 +603,9 @@ public class ResolverCall {
             SymbolTable ps = pm.getSymbols()
             Symbol sym = reg.LookupFunction(node.getName(), argTypes, ps)
             if sym != null {
-                // the file's own private, not something the file merely sees
-                if sym.getPrivateTo() != pm || ResolverCall.isGenericTemplate(sym) {
+                // the file's own private, not something the file merely sees;
+                // with type arguments, a generic only (fly-lang/fly#384)
+                if sym.getPrivateTo() != pm || ResolverCall.isGenericTemplate(sym) || ResolverCall.hasTypeArgs(node) {
                     sym = null
                 }
             }
@@ -523,6 +690,18 @@ public class ResolverCall {
         }
         if ResolverCall.isGenericTemplate(sym) {
             sym = null
+        }
+        // `ns.pick<int>(3)` (fly-lang/fly#384)
+        if ResolverCall.hasTypeArgs(node) {
+            SemaFunction etpl = ResolverCall.genericInScope(gscope, node.getName())
+            if etpl == null && qns != null && r.inSuite() {
+                return ResolverCall.suitePrivateCall(r, node, argTypes, qns)
+            }
+            if etpl == null && sym != null {
+                r.diagStr(node.getLoc(), DiagID.err_sema_not_generic, node.getName())
+                return null
+            }
+            return ResolverCall.resolveGenericCall(r, node, argTypes, etpl)
         }
         if sym == null {
             SemaFunction tpl = ResolverCall.genericInScope(gscope, node.getName())
@@ -657,11 +836,45 @@ public class ResolverCall {
                     if oe != null {
                         ResolverExpr.noteParamWrite(r, oe)
                     }
+                    // the callee may write it: a capture is read-only (fly-lang/fly#378),
+                    // and so is a const (fly-lang/fly#401) — the error of `k = 1`, with a
+                    // note on the parameter that makes the call a write
+                    string cname = "?"
+                    ASTIdentifier cid = null
+                    if oe != null {
+                        cid = oe.asIdentifier()
+                    }
+                    if cid != null {
+                        cname = cid.getName()
+                    }
+                    if ax.isCaptured() {
+                        r.diagStr(ae.getLoc(), DiagID.err_sema_capture_assign, cname)
+                    } elsif oe != null && ResolverExpr.writesConst(r, oe, ax) {
+                        r.diagStr(ae.getLoc(), DiagID.err_sema_const_assign, cname)
+                        ASTVar pa = p.getAST()
+                        if pa != null {
+                            r.diagStr3(pa.getNameLoc(), DiagID.note_sema_param_not_const, p.getName(), fn.getName(),
+                                cname)
+                        }
+                    }
                 }
             }
             i = i + 1
         }
     }
+    // isDiscardName — is `e` the bare name `_`, which discards a value in a
+    // multi-assignment (fly-lang/fly#391).
+    public static bool isDiscardName(const ASTExpr e) {
+        if e == null {
+            return false
+        }
+        ASTIdentifier id = e.asIdentifier()
+        if id == null || e.getParent() != null {
+            return false
+        }
+        return str.equals(id.getName(), "_")
+    }
+
     // checkConstReceivers — the receivers of a multi-assignment are the last `mrc`
     // arguments (the parser lowered `a, k = f()` to `f(a, k)`), and the call writes
     // each of them: a `const` one is the `cannot assign` error of `k = 1`, under the
@@ -679,7 +892,8 @@ public class ResolverCall {
             ASTArg ra = astArgs.get(i)
             ASTNode rn = ra.getExpr()
             ASTExpr re = rn.asExpr()
-            if rx != null && re != null {
+            // `_` is no variable: nothing is written
+            if rx != null && re != null && rx.getKind() != SemaKind.DISCARD {
                 ResolverExpr.noteParamWrite(r, re)
                 if ResolverExpr.writesConst(r, re, rx) {
                     string rname = "?"
@@ -687,7 +901,7 @@ public class ResolverCall {
                     if rid != null {
                         rname = rid.getName()
                     }
-                    r.diagStr(re.getLoc(), DiagID.err_sema_const_assign, rname)
+                    ResolverExpr.diagConstWrite(r, re.getLoc(), rname, rx)
                 }
             }
             i = i + 1
@@ -735,29 +949,30 @@ public class ResolverCall {
         List<SemaParam> tparams = tpl.getParams()
         List<SemaTypeParam> tps = tpl.getTypeParams()
         List<SemaType> inferred = new List<SemaType>()
-        int pi = 0
-        while pi < tps.size() {
-            SemaTypeParam tp = tps.get(pi)
-            SemaType bound = null
-            int aj = 0
-            while aj < tparams.size() && bound == null {
-                if aj < argTypes.size() {
-                    SemaParam pj = tparams.get(aj)
-                    bound = ResolverCall.bindTypeParam(r, pj.getType(), argTypes.get(aj), tp.getName())
-                }
-                aj = aj + 1
-            }
-            if bound == null {
-                // Report it and stop. Falling through silently is
-                // what let `T make<T>()` — a type parameter that appears only in the
-                // return type, so nothing can bind it — reach codegen as an
-                // unsubstituted TypeParam and crash inside LLVM-C.
-                r.diagStr(node.getLoc(), DiagID.err_sema_generic_not_instantiable, node.getName())
+        // written (`pick<long>(3)`, fly-lang/fly#384): every one or none;
+        // otherwise inferred from the arguments
+        bool given = false
+        if ResolverCall.hasTypeArgs(node) {
+            given = ResolverCall.explicitTypeArgs(r, node.getLoc(), tpl.getName(), tps, node.getTypeArgs(), inferred)
+        } else {
+            given = ResolverCall.inferTypeArgs(r, node, tps, tparams, argTypes, inferred)
+        }
+        if given == false {
+            delete inferred
+            return null
+        }
+
+        // every inferred type satisfies the constraints of its parameter, or
+        // the call is refused here, at the line that makes the instance
+        // (fly-lang/fly#382)
+        ASTFunction cast = tpl.getAST()
+        if cast != null {
+            SymbolTable tplScope = tpl.getSymbols()
+            if ResolverBound.checkInstance(r, node.getLoc(), cast.getTypeParams(), inferred, tplScope.getParent(),
+                    tpl.getModule()) == false {
                 delete inferred
                 return null
             }
-            inferred.add(bound)
-            pi = pi + 1
         }
 
         // Same rule as a generic class (ResolverType.instantiate): with no body to
@@ -829,6 +1044,98 @@ public class ResolverCall {
         return result
     }
 
+    // inferTypeArgs — each type parameter of `tps` bound by the first argument
+    // that gives it, through the parameter of `params` it is passed to, into
+    // `out`. A named function given as an argument gives the type of its
+    // signature when it names one function (it is bound at once: refer); a
+    // lambda takes its types from the parameter and gives none.
+    // False, and reported, when one stays unbound: nothing binds a type
+    // parameter that appears only in the return type.
+    public static bool inferTypeArgs(const Resolver r, const ASTCall node, const List<SemaTypeParam> tps,
+            const List<SemaParam> params, const List<SemaType> argTypes, const List<SemaType> out) {
+        int pi = 0
+        while pi < tps.size() {
+            SemaTypeParam tp = tps.get(pi)
+            SemaType bound = null
+            int aj = 0
+            while aj < params.size() && bound == null {
+                if aj < argTypes.size() {
+                    SemaParam pj = params.get(aj)
+                    bound = ResolverCall.bindTypeParam(r, pj.getType(), argTypes.get(aj), tp.getName())
+                }
+                aj = aj + 1
+            }
+            if bound == null {
+                r.diagStr(node.getLoc(), DiagID.err_sema_generic_not_instantiable, node.getName())
+                return false
+            }
+            out.add(bound)
+            pi = pi + 1
+        }
+        return true
+    }
+
+    // genericMethodOr — `recv.m(…)` or `Cls.m(…)` that no method of `cls`
+    // answers, or written with type arguments: the instance of its generic
+    // method `m` (fly-lang/fly#385). With type arguments and no generic method
+    // of that name, the error; null otherwise.
+    public static SemaCall genericMethodOr(const Resolver r, const ASTCall node, const SemaClassType cls,
+            const List<SemaType> argTypes) {
+        if ResolverClass.genericMethodNamed(cls, node.getName()) == null {
+            if ResolverCall.hasTypeArgs(node) {
+                r.diagStr(node.getLoc(), DiagID.err_sema_not_generic, node.getName())
+            }
+            return null
+        }
+        return ResolverGenericMethod.call(r, node, cls, argTypes)
+    }
+
+    // hasTypeArgs — a call with type arguments written after its name
+    // (`pick<int>(3)`, fly-lang/fly#384); a `new` keeps its class's own.
+    public static bool hasTypeArgs(const ASTCall node) {
+        if node.getCallKind() == ASTCallKind.CALL_NEW {
+            return false
+        }
+        return node.getTypeArgs().size() > 0
+    }
+
+    // explicitTypeArgs — the type arguments `targs` written for the generic
+    // `tpl` at `loc`, resolved in the caller's scope into `out`: one for each
+    // type parameter, or the error. False when one is missing, extra, or does
+    // not resolve (reported).
+    public static bool explicitTypeArgs(const Resolver r, const SourceLocation loc, const string name,
+            const List<SemaTypeParam> tps, const List<ASTType> targs, const List<SemaType> out) {
+        if targs.size() != tps.size() {
+            string names = "<"
+            int ni = 0
+            while ni < tps.size() {
+                if ni > 0 {
+                    names = str.concat(names, ", ")
+                }
+                SemaTypeParam ntp = tps.get(ni)
+                names = str.concat(names, ntp.getName())
+                ni = ni + 1
+            }
+            names = str.concat(names, ">")
+            r.diagStr2(loc, DiagID.err_sema_type_arg_count, name, names)
+            return false
+        }
+        bool ok = true
+        int i = 0
+        while i < targs.size() {
+            ASTType ta = targs.get(i)
+            r.setCurrentType(null)
+            ta.accept(r)
+            SemaType st = r.getCurrentType()
+            if st == null {
+                ok = false
+            }
+            out.add(st)
+            i = i + 1
+        }
+        return ok
+    }
+
     // bindTypeParam — the type an argument of type `at` gives the type parameter
     // `name` through a parameter of type `pt`: `at` itself when `pt` is the
     // parameter, the element type when both are arrays (`T[]` takes an `int[]`,
@@ -837,11 +1144,22 @@ public class ResolverCall {
         if pt == null || at == null {
             return null
         }
+        // a discarded slot (`_`) says nothing about the type it drops
+        if at.getKind() == SemaKind.DISCARD {
+            return null
+        }
         if pt.getKind() == SemaKind.TYPE_PARAM {
             if str.equals(pt.getName(), name) {
                 return ResolverCall.substTypeParam(r, at)
             }
             return null
+        }
+        // a function type binds through its parameters and its returns
+        // (fly-lang/fly#376)
+        SemaFunctionType pf = pt.asFunctionType()
+        SemaFunctionType af = at.asFunctionType()
+        if pf != null && af != null {
+            return ResolverCall.bindThroughFunction(r, pf, af, name)
         }
         SemaArrayType pa = pt.asArray()
         SemaArrayType aa = at.asArray()
@@ -851,6 +1169,35 @@ public class ResolverCall {
         return ResolverCall.bindTypeParam(r, pa.getElementType(), aa.getElementType(), name)
     }
 
+    // bindThroughFunction — the type parameter `name` bound by the first
+    // parameter or return type of the function type `pf` that names it, from
+    // the same part of `af`. Null when the shapes differ or no part names it.
+    public static SemaType bindThroughFunction(const Resolver r, const SemaFunctionType pf,
+            const SemaFunctionType af, const string name) {
+        if pf.paramCount() != af.paramCount() || pf.returnCount() != af.returnCount() {
+            return null
+        }
+        int i = 0
+        while i < pf.paramCount() {
+            SemaParam pp = pf.param(i)
+            SemaParam ap = af.param(i)
+            SemaType b = ResolverCall.bindTypeParam(r, pp.getType(), ap.getType(), name)
+            if b != null {
+                return b
+            }
+            i = i + 1
+        }
+        int k = 0
+        while k < pf.returnCount() {
+            SemaType rb = ResolverCall.bindTypeParam(r, pf.returnType(k), af.returnType(k), name)
+            if rb != null {
+                return rb
+            }
+            k = k + 1
+        }
+        return null
+    }
+
     // genericArgsFit — the call's arguments against the parameters of the
     // specialization `spec` (T bound), under the rules of the overload lookup
     // (Registry.LookupFunction): as many arguments as explicit parameters, fewer
@@ -858,7 +1205,7 @@ public class ResolverCall {
     // multi-return supplied; each argument fits its parameter (argFitsBool). A
     // parameter whose type did not resolve already has its error; an argument
     // typed by an enclosing template's T is read as its binding (substTypeParam).
-    public static bool genericArgsFit(const Resolver r, const SemaFunction spec, const List<SemaType> argTypes) {
+    public static bool genericArgsFit(const Resolver r, const SemaFunctionBase spec, const List<SemaType> argTypes) {
         List<SemaParam> ps = spec.getParams()
         int outs = spec.getOutParamCount()
         int np = (int)ps.size() - outs
@@ -1128,12 +1475,30 @@ public class ResolverCall {
     // and then up the inheritance chain (so inherited methods resolve too).
     public static SemaCall resolveMethodCall(const Resolver r, const ASTCall node, const SemaType parentType,
             const List<SemaType> argTypes) {
+        // a T in the body of a generic function: what its constraint declares
+        // (fly-lang/fly#382)
+        SemaTypeParam ptp = parentType.asTypeParam()
+        if ptp != null {
+            Symbol bsym = ResolverBound.lookupInBound(r.getReg(), ptp, node.getName(), argTypes)
+            // and in the constraint a restricting method adds (fly-lang/fly#386)
+            Symbol rsym = ResolverBound.lookupInRestriction(r.getReg(), ptp, node.getName(), argTypes)
+            if bsym == null {
+                bsym = rsym
+            } elsif rsym != null && bsym.getRef() != rsym.getRef() {
+                r.diagStr2(node.getLoc(), DiagID.err_sema_restricted_ambiguous, node.getName(), ptp.getName())
+            }
+            return ResolverCall.makeCall(node, bsym)
+        }
         SemaClassType cls = parentType.asClass()
         if cls == null {
             return null
         }
         Registry reg = r.getReg()
         Symbol sym = ResolverCall.lookupMethodInHierarchy(reg, cls, node.getName(), argTypes)
+        // a generic method of the class (fly-lang/fly#385): its instance
+        if sym == null || ResolverCall.hasTypeArgs(node) {
+            return ResolverCall.genericMethodOr(r, node, cls, argTypes)
+        }
         // A PRIVATE method is callable only from its own class, a PROTECTED one
         // from that class and its subclasses, like a field. The call is still
         // built after the diagnostic, so the caller does not pile a misleading
@@ -1179,10 +1544,10 @@ public class ResolverCall {
     }
 
     // callResultType — the type a call EXPRESSION carries. A multi-return callee
-    // has no single returnType, but its call still yields a value: the FIRST
-    // declared return (`int q = divmod(17, 5)` binds out[0]). Without this the
-    // expression is untyped, so using the call as an argument fails to match any
-    // overload. The first return type is the first synthetic trailing out param.
+    // has no single returnType: its call node carries the type of the FIRST
+    // declared return (the first synthetic trailing out param), though such a
+    // call is no value and `call` refuses it wherever one is used
+    // (fly-lang/fly#391).
     public static SemaType callResultType(const SemaFunctionBase fn) {
         SemaType rt = fn.getReturnType()
         if rt != null {
@@ -1323,8 +1688,9 @@ public class ResolverCall {
     // enclosing function. A single return contributes one; an `A,B,…` MULTI-RETURN
     // contributes one per declared type, and the callee's ABI requires every one of
     // them — passing fewer leaves the call short of its LLVM signature.
-    // getOutVar() is set to the FIRST, which is the call's rvalue (`int q = divmod(…)`
-    // binds out[0], per the language reference).
+    // getOutVar() is set to the FIRST. A call with several is no value
+    // (fly-lang/fly#391): as a statement of its own it fills the slots and
+    // nobody reads them.
     public static void synthOutVar(const Resolver r, const ASTCall node, const SemaCall sema) {
         SemaFunctionBase fn = sema.getFunction()
         if fn == null {

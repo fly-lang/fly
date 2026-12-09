@@ -1,0 +1,4 @@
+// `_` is not a variable: it has no value to read (fly-lang/fly#391).
+void main() {
+    int x = _ + 1
+}

@@ -59,4 +59,7 @@ public interface ASTVisitor {
     // method in the middle shifts every slot after it — the mis-dispatch the
     // codebase documents next to SemaExpr.isVarExpr.
     public void visit(const ASTArrayAccess node)
+    public void visit(const ASTFunctionType node)
+    public void visit(const ASTLambda node)
+    public void visit(const ASTInterp node)
 }

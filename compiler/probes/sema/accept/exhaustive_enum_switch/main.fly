@@ -1,0 +1,76 @@
+import fly.str
+
+enum Color {
+    RED, GREEN, BLUE
+}
+
+class Palette {
+    static const Color FIRST = Color.RED
+}
+
+// A switch over an enum that handles every value needs no default and no return
+// after it: it counts as returning on every path (fly-lang/fly#205). A label may
+// be any constant of the enum, a `static const` included, and one case may list
+// several values.
+int weight(const Color c) {
+    switch c {
+        case Palette.FIRST:
+            return 1
+        case Color.GREEN, Color.BLUE:
+            return 2
+    }
+}
+
+// A case that fails instead of returning still leaves the function.
+string name(const Color c) {
+    switch c {
+        case Color.RED:
+            return "red"
+        case Color.GREEN:
+            return "green"
+        case Color.BLUE:
+            fail 7, "no name"
+    }
+}
+
+// A return written after a whole switch stays accepted.
+int legacy(const Color c) {
+    switch c {
+        case Color.RED:
+            return 1
+        case Color.GREEN:
+            return 2
+        case Color.BLUE:
+            return 3
+    }
+    return 0
+}
+
+// A default with every body returning counts too, as before.
+int withDefault(const Color c) {
+    switch c {
+        case Color.RED:
+            return 1
+        default:
+            return 5
+    }
+}
+
+void main() {
+    if weight(Color.RED) + weight(Color.BLUE) != 3 {
+        fail 1, "weight"
+    }
+    if legacy(Color.BLUE) + withDefault(Color.GREEN) != 8 {
+        fail 2, "legacy"
+    }
+    string n = name(Color.GREEN)
+    if str.equals(n, "green") == false {
+        fail 3, "name"
+    }
+    handle {
+        string _m = name(Color.BLUE)
+    }
+    if error == false {
+        fail 4, "fail in a case"
+    }
+}

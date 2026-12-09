@@ -1,0 +1,11 @@
+// A call with several return values is no operand, and no condition
+// (fly-lang/fly#391).
+int, int divmod(const int a, const int b) {
+    return a / b, a % b
+}
+
+void main() {
+    if divmod(17, 5) + 1 == 4 {
+        fail 1
+    }
+}

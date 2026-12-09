@@ -1,0 +1,3 @@
+(int)(const int) doubler()
+applyTo(const (int)(const int) f, const int x)
+!lambda.

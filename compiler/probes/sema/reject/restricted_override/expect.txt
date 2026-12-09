@@ -1,0 +1,1 @@
+that restricts its class's type parameter, and such a method is not overridden

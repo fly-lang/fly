@@ -1,0 +1,16 @@
+enum Day {
+    MON, TUE, WED, THU, FRI, SAT, SUN
+}
+
+// Past four values left out, the message names the first four and counts the rest.
+bool weekend(const Day d) {
+    switch d {
+        case Day.SAT, Day.SUN:
+            return true
+    }
+    return false
+}
+
+void main() {
+    bool w = weekend(Day.MON)
+}

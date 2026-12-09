@@ -1,0 +1,373 @@
+namespace fly.compiler.sema
+
+import fly.compiler.sema.*
+import fly.compiler.ast.*
+import fly.compiler.basic.*
+import fly.data.List
+import fly.str
+
+// ─────────────────────────────────────────────────────────────────────────────
+// ResolverLambda — lambdas without captures (fly-lang/fly#377). Static methods
+// threading the Resolver, like the other Resolver companions.
+//
+// A lambda `(Type name, …) { body }` becomes a function of its own: a
+// SemaFunction with no symbol, private to its file, called `lambda` (its
+// symbol `lambda.N`, internal to the object). Its parameters are the lambda's;
+// its return types and its `nofail` come from the function type the value goes
+// to (a variable, a field, a return value, a parameter: Fly has no inferred
+// declarations, so there is always one). Its
+// body is queued with the other bodies, in a scope whose parent is the block
+// that holds the lambda: a local or a parameter of the code around it is found
+// there, and reported, since capturing is not done here. The value of the
+// lambda is that function's, `{code, null}`, as for a named function
+// (SemaFuncRef).
+//
+// A call argument has no target type while the arguments are resolved: the
+// lambda stays a pending reference until the callee's parameter type is known
+// (bindArg, from ResolverFunctionValue.bindArgs).
+// ─────────────────────────────────────────────────────────────────────────────
+
+public class ResolverLambda {
+
+    public ResolverLambda() { }
+
+    // resolve — visit(ASTLambda).
+    public static void resolve(const Resolver r, const ASTLambda node) {
+        SemaType exp = r.getExpectedType()
+        SemaFunctionType eft = null
+        if exp != null {
+            eft = exp.asFunctionType()
+        }
+        if eft == null && ResolverLambda.isPendingArg(r, node) == false {
+            r.diag(node.getLoc(), DiagID.err_sema_lambda_needs_type)
+            r.setCurrentExpr(null)
+            return
+        }
+        SemaFuncRef fr = new SemaFuncRef(node, "lambda", new List<SemaFunction>())
+        if eft != null {
+            ResolverLambda.bind(r, fr, node, eft)
+        }
+        r.setCurrentExpr(fr)
+    }
+
+    // isPendingArg — `node` is the call argument being resolved.
+    public static bool isPendingArg(const Resolver r, const ASTLambda node) {
+        ASTExpr pending = r.getPendingRefArg()
+        if pending == null {
+            return false
+        }
+        return pending.asLambda() == node
+    }
+
+    // bindArg — the pending lambda `fr` of a call argument, now that its
+    // parameter's type `pt` is known (null when that parameter is no function).
+    public static void bindArg(const Resolver r, const SemaFuncRef fr, const SemaFunctionType pt,
+            const SourceLocation loc) {
+        ASTExpr ae = fr.getAST()
+        ASTLambda node = ae.asLambda()
+        if pt == null {
+            r.diag(loc, DiagID.err_sema_lambda_needs_type)
+            return
+        }
+        ResolverLambda.bind(r, fr, node, pt)
+    }
+
+    // bind — `fr` is the value of the lambda `node` going to the type `t`: its
+    // function created and its signature resolved. A lambda whose parameters do
+    // not match those of `t` is reported here, and its value takes the type
+    // `t`, so that what receives it does not report it a second time.
+    public static void bind(const Resolver r, const SemaFuncRef fr, const ASTLambda node,
+            const SemaFunctionType t) {
+        SemaFunction fn = ResolverLambda.create(r, node, t)
+        fr.bind(fn)
+        SemaFunctionType lt = new SemaFunctionType(fn)
+        if SemaFunctionType.sameShape(t, lt, true) == false {
+            r.diagStr2(node.getLoc(), DiagID.err_sema_lambda_mismatch, lt.getName(), t.getName())
+            fr.setType(t)
+        }
+    }
+
+    // create — the function of the lambda `node` for the type `t`: the
+    // parameters written, then one out slot per return value of `t`, `nofail`
+    // as `t`. Its body is queued: it is resolved with the other bodies, after
+    // the one that holds the lambda.
+    public static SemaFunction create(const Resolver r, const ASTLambda node, const SemaFunctionType t) {
+        ASTFunction la = node.getFunction()
+        la.setNofail(t.isNofail())
+        SymbolTable outer = r.getCurrentScope()
+        SymbolTable fnScope = new SymbolTable(outer)
+        SemaFunction fn = new SemaFunction(la, fnScope)
+        fn.setModule(r.getCurrentModule())
+        fn.setVisibility(SemaVisibilityKind.PRIVATE)
+        fn.setNamespaceName(r.currentNsFlat())
+        fn.setLinkName(r.nextLambdaName())
+        fn.setLambda(ResolverLambda.inTemplate(r), ResolverLambda.enclosingClass(r))
+
+        SemaFunctionBase savedFn = r.getCurrentFunction()
+        fn.setLambdaOuter(savedFn)
+        SemaVar savedVar = r.getCurrentVar()
+        SemaParam savedParam = r.getCurrentParam()
+        SemaLocalVar savedLocal = r.getCurrentLocalVar()
+        SemaType savedExp = r.getExpectedType()
+        ASTExpr savedArg = r.getPendingRefArg()
+        r.setCurrentFunctionBase(fn)
+        r.setCurrentScope(fnScope)
+        r.setExpectedType(null)
+        r.setPendingRefArg(null)
+
+        List<ASTParam> aps = la.getParams()
+        int i = 0
+        while i < aps.size() {
+            ASTParam ap = aps.get(i)
+            ap.accept(r)
+            fn.addParam(r.getCurrentParam())
+            i = i + 1
+        }
+        SemaFunctionBase sig = t.getSig()
+        List<SemaParam> sps = sig.getParams()
+        int np = t.paramCount()
+        int outs = t.returnCount()
+        int k = 0
+        while k < outs {
+            SemaParam src = sps.get(np + k)
+            ASTVar srcAst = src.getAST()
+            string on = "__ret"
+            if outs > 1 {
+                on = str.concat("__ret_", str.convert(k))
+            }
+            List<ASTModifier> noMods = new List<ASTModifier>()
+            ASTParam outAst = ASTBuilder.CreateParam(la.getLoc(), srcAst.getType(), on, noMods, null)
+            SemaParam op = SemaBuilder.CreateParam(outAst, src.getType())
+            op.setSynthetic(true)
+            fn.addParam(op)
+            // `return` writes it by its name, as in a declared function
+            Symbol osym = new Symbol(on, SymbolKind.PARAM, op)
+            osym.setExprRef(op)
+            bool _ok = fnScope.insert(osym)
+            k = k + 1
+        }
+        fn.setOutParamCount(outs)
+        if outs == 0 {
+            fn.setReturnType(SemaBuiltin.getVoidType())
+        } elsif outs == 1 {
+            fn.setReturnType(t.returnType(0))
+        }
+
+        r.setCurrentFunctionBase(savedFn)
+        r.setCurrentScope(outer)
+        r.setCurrentVar(savedVar)
+        r.setCurrentParam(savedParam)
+        r.setCurrentLocalVar(savedLocal)
+        r.setExpectedType(savedExp)
+        r.setPendingRefArg(savedArg)
+
+        Registry reg = r.getReg()
+        reg.addBody(fn)
+        return fn
+    }
+
+    // inTemplate — the code being resolved belongs to a generic template (a
+    // generic function, a method or a field of a generic class, a lambda inside
+    // one): its body is checked, but only its specializations are emitted, each
+    // with lambdas of its own.
+    public static bool inTemplate(const Resolver r) {
+        SemaFunctionBase cur = r.getCurrentFunction()
+        if cur != null {
+            SemaFunction f = cur.asFunction()
+            if f != null {
+                return f.isGeneric() || f.isLambdaInTemplate()
+            }
+            SemaClassMethod m = cur.asClassMethod()
+            if m != null {
+                SemaClassType mc = m.getClass()
+                if mc != null {
+                    return ResolverClass.isTemplateClass(mc)
+                }
+            }
+        }
+        SemaClassType cls = r.getCurrentClass()
+        if cls != null {
+            return ResolverClass.isTemplateClass(cls)
+        }
+        return false
+    }
+
+    // enclosingClass — the class whose method or field initializer is being
+    // resolved (the one an enclosing lambda was written in), or null.
+    public static SemaClassType enclosingClass(const Resolver r) {
+        SemaFunctionBase cur = r.getCurrentFunction()
+        if cur != null {
+            SemaFunction f = cur.asFunction()
+            if f != null {
+                if f.isLambda() {
+                    return f.getLambdaClass()
+                }
+                return null
+            }
+            SemaClassMethod m = cur.asClassMethod()
+            if m != null {
+                return m.getClass()
+            }
+        }
+        return r.getCurrentClass()
+    }
+
+    // currentLambda — the lambda whose body is being resolved, or null.
+    public static SemaFunction currentLambda(const Resolver r) {
+        SemaFunctionBase cur = r.getCurrentFunction()
+        if cur == null {
+            return null
+        }
+        SemaFunction f = cur.asFunction()
+        if f == null {
+            return null
+        }
+        if f.isLambda() == false {
+            return null
+        }
+        return f
+    }
+
+    // captured — `sym`, found for `name`, belongs to the code around the lambda
+    // being resolved: a local or a parameter declared outside the lambda's own
+    // scope, `this`, or an instance field of the class around it (read through
+    // `this`).
+    public static bool captured(const Resolver r, const string name, const Symbol sym) {
+        SemaFunction f = ResolverLambda.currentLambda(r)
+        if f == null {
+            return false
+        }
+        SymbolKind k = sym.getKind()
+        if k == SymbolKind.VAR {
+            return true
+        }
+        if k == SymbolKind.ATTRIBUTE {
+            SemaClassType cls = f.getLambdaClass()
+            if cls == null {
+                return false
+            }
+            SemaClassAttribute a = ResolverFunctionValue.fieldOf(cls, name)
+            if a == null {
+                return false
+            }
+            return a.isStatic() == false
+        }
+        if k != SymbolKind.LOCAL_VAR && k != SymbolKind.PARAM {
+            return false
+        }
+        return ResolverLambda.capturedBy(f, r.getCurrentScope(), name, sym)
+    }
+
+    // isVariable — `sym` is a local or a parameter: what a lambda captures
+    // (fly-lang/fly#378).
+    public static bool isVariable(const Symbol sym) {
+        SymbolKind k = sym.getKind()
+        return k == SymbolKind.LOCAL_VAR || k == SymbolKind.PARAM
+    }
+
+    // capturedBy — the variable `sym`, found for `name` from the scope `from`
+    // inside the lambda `f`, is declared outside `f`: not in a scope between
+    // `from` and `f`'s own (its parameters).
+    public static bool capturedBy(const SemaFunction f, const SymbolTable from, const string name,
+            const Symbol sym) {
+        SymbolTable stop = f.getSymbols()
+        SymbolTable s = from
+        while s != null {
+            List<Symbol> here = s.lookup(name)
+            if here != null {
+                int i = 0
+                while i < here.size() {
+                    if here.get(i) == sym {
+                        return false
+                    }
+                    i = i + 1
+                }
+            }
+            if s == stop {
+                return true
+            }
+            s = s.getParent()
+        }
+        return true
+    }
+
+    // capture — what the lambda `f` reads for the variable `sym` of the code
+    // around it (fly-lang/fly#378): its capture, a read-only copy made when the
+    // lambda is created and kept in its environment. One per variable. The
+    // creation copies the variable itself, or, when the lambda is written in
+    // another lambda that does not declare it, that lambda's own capture of it,
+    // captured in turn.
+    public static SemaExpr capture(const SemaFunction f, const string name, const Symbol sym,
+            const SourceLocation loc) {
+        // a read of the variable, in the code around the lambda
+        sym.setUsed(true)
+        SemaParam have = f.captureOf(sym)
+        if have != null {
+            return have
+        }
+        SemaExpr src = sym.getExprRef()
+        // a read of its name, which never counts as a call (fly-lang/fly#379)
+        src.addNameRead()
+        SemaFunctionBase outer = f.getLambdaOuter()
+        if outer != null {
+            SemaFunction of = outer.asFunction()
+            if of != null {
+                SymbolTable fs = f.getSymbols()
+                if of.isLambda() && ResolverLambda.capturedBy(of, fs.getParent(), name, sym) {
+                    src = ResolverLambda.capture(of, name, sym, loc)
+                }
+            }
+        }
+        List<ASTModifier> noMods = new List<ASTModifier>()
+        ASTParam pa = ASTBuilder.CreateParam(loc, null, name, noMods, null)
+        SemaParam cp = SemaBuilder.CreateParam(pa, src.getType())
+        cp.setConstant(true)
+        cp.setConstVar(true)
+        cp.setCaptured(true)
+        f.addCapture(sym, src, cp)
+        return cp
+    }
+
+    // inConstructor — the lambda `f` is written (maybe in other lambdas) in a
+    // constructor or a field initializer: there `this` is only a receiver, the
+    // object is not complete yet (fly-lang/fly#260).
+    public static bool inConstructor(const SemaFunction f) {
+        SemaFunctionBase cur = f.getLambdaOuter()
+        while cur != null {
+            SemaFunction lf = cur.asFunction()
+            if lf == null {
+                SemaClassMethod m = cur.asClassMethod()
+                if m == null {
+                    return false
+                }
+                return m.isConstructor()
+            }
+            if lf.isLambda() == false {
+                return false
+            }
+            cur = lf.getLambdaOuter()
+        }
+        return true
+    }
+
+    // capturesThis — `sc`, a call written without a receiver in a lambda, goes
+    // to an instance method of the class around it, or to `super`: it needs the
+    // `this` the lambda does not have. Reported as the use of `this`.
+    public static bool capturesThis(const Resolver r, const SemaCall sc, const bool isSuper) {
+        if ResolverLambda.currentLambda(r) == null {
+            return false
+        }
+        if isSuper {
+            return true
+        }
+        SemaFunctionBase fn = sc.getFunction()
+        if fn == null {
+            return false
+        }
+        SemaClassMethod m = fn.asClassMethod()
+        if m == null {
+            return false
+        }
+        return m.isStatic() == false && m.isConstructor() == false
+    }
+}

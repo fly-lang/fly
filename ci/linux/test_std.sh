@@ -47,7 +47,7 @@ FLY="${FLY:-$STAGE_FLY}"
 
 # Both stages link the SAME fork LLVM, so a difference between the runs is never
 # the LLVM underneath. stage0.sh exports LIBRARY_PATH through $GITHUB_ENV in CI; a
-# local shell that did not source it still needs the dir, or `-lLLVM-20` fails.
+# local shell that did not source it still needs the dir, or `-lLLVM-22` fails.
 if [ -d .fly/bootstrap/llvm/lib ]; then
     case ":${LIBRARY_PATH:-}:" in
         *":$PWD/.fly/bootstrap/llvm/lib:"*) ;;

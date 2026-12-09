@@ -4,6 +4,7 @@ import fly.compiler.sema.SemaKind
 import fly.compiler.sema.SemaNode
 import fly.compiler.sema.SemaClassType
 import fly.compiler.sema.SemaEnumType
+import fly.compiler.sema.SemaFunctionType
 import fly.compiler.sema.SemaBuilder
 import fly.compiler.sema.semaIntRank
 import fly.compiler.sema.semaFloatRank
@@ -61,6 +62,10 @@ public class SemaType : SemaNode {
     // asClass — narrow to SemaClassType without a downcast (Fly has none): the base
     // returns null; SemaClassType overrides it to return `this`.
     public SemaClassType asClass() {
+        return null
+    }
+    // asTypeParam — narrow to SemaTypeParam: null here, `this` there.
+    public SemaTypeParam asTypeParam() {
         return null
     }
 
@@ -154,6 +159,15 @@ public class SemaType : SemaNode {
                 }
             }
         }
+        if r {
+            // two function types: the same parameters, returns and `nofail`
+            // (fly-lang/fly#376); their names spell a class short
+            SemaFunctionType fx = this.asFunctionType()
+            SemaFunctionType fy = other.asFunctionType()
+            if fx != null && fy != null {
+                r = SemaFunctionType.sameShape(fx, fy, false)
+            }
+        }
         return r
     }
 
@@ -175,6 +189,15 @@ public class SemaType : SemaNode {
 
     public string str() {
         return this.typeName
+    }
+
+    // asFunctionType — narrow to SemaFunctionType (null on the base; overridden
+    // there). Appended last: a new virtual in the middle shifts the vtable.
+    public SemaFunctionType asFunctionType() {
+        return null
+    }
+    public bool isFunction() {
+        return this.getKind() == SemaKind.TYPE_FUNCTION
     }
 }
 
@@ -290,11 +313,17 @@ public class SemaArrayType : SemaType {
     }
 }
 
-// SemaTypeParam — a generic type variable (T, U) with an optional upper bound.
-// Substituted away during monomorphization; never reaches CodeGen.
+// SemaTypeParam — a generic type variable (T, U) and its constraint, an
+// interface or a class (fly-lang/fly#382): in the template's body a method
+// called on a T is looked up in it. Substituted away during
+// monomorphization; never reaches CodeGen.
 public class SemaTypeParam : SemaType {
 
     SemaType bound   // null = unconstrained
+    // the constraint a method of its class adds while that method is checked:
+    // `sortedKeys<K : Comparable<K>>()` in `Table<K : Hashable<K>, V>`
+    // (fly-lang/fly#386); null outside such a method
+    SemaType restriction
 
     public SemaTypeParam(const string typeName) {
         super(SemaKind.TYPE_PARAM, typeName)
@@ -305,6 +334,15 @@ public class SemaTypeParam : SemaType {
     }
     public void setBound(const SemaType bound) {
         this.bound = bound
+    }
+    public SemaType getRestriction() {
+        return this.restriction
+    }
+    public void setRestriction(const SemaType restriction) {
+        this.restriction = restriction
+    }
+    public SemaTypeParam asTypeParam() {
+        return this
     }
     public bool isClass() {
         return false

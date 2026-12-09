@@ -1,0 +1,18 @@
+class C {
+    int n
+    public (int)() f
+
+    public C() {
+        this.n = 1
+        this.f = () {
+            return this.n
+        }
+    }
+}
+
+void main() {
+    C c = new C()
+    int r = c.f()
+    r = r + 1
+    delete c
+}

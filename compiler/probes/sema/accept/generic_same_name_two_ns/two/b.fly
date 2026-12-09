@@ -1,13 +1,15 @@
 namespace two.b
 
-public T pick<T>(T v) {
-    return v * 20
+// each function answers with its namespace's number: a template's body does
+// no arithmetic on its T (fly-lang/fly#383)
+public int pick<T>(const T v) {
+    return 20
 }
 
-public T twice<T>(T v) {
+public int twice<T>(const T v) {
     return scale(v) + scale(v)
 }
 
-public T scale<T>(T v) {
-    return v * 20
+public int scale<T>(const T v) {
+    return 20
 }

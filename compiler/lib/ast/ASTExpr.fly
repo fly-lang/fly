@@ -5,6 +5,7 @@ import fly.compiler.ast.ASTKind
 import fly.compiler.ast.ASTNode
 import fly.compiler.ast.ASTIdentifier
 import fly.compiler.ast.ASTMember
+import fly.compiler.ast.ASTLambda
 
 public enum ASTExprKind {
     EXPR_VALUE,
@@ -17,7 +18,9 @@ public enum ASTExprKind {
     EXPR_CAST,
     // Appended LAST on purpose: the enum's numbering is observable through the
     // bootstrap, and inserting in the middle renumbers every kind after it.
-    EXPR_ARRAY_ACCESS
+    EXPR_ARRAY_ACCESS,
+    EXPR_LAMBDA,
+    EXPR_INTERP    // a string literal with interpolations (fly-lang/fly#390)
 }
 
 public class ASTExpr : ASTNode {
@@ -43,6 +46,10 @@ public class ASTExpr : ASTNode {
     }
     // asMember — narrow to ASTMember (null on the base; overridden there).
     public ASTMember asMember() {
+        return null
+    }
+    // asLambda — narrow to ASTLambda (null on the base; overridden there).
+    public ASTLambda asLambda() {
         return null
     }
     public ASTExpr getParent() {

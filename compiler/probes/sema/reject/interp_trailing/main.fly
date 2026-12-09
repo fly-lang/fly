@@ -1,0 +1,7 @@
+// fly-lang/fly#390: an interpolation holds one expression.
+void main() {
+    int a = 1
+    int b = 2
+    string s = "{a b}"
+    s = s + "c"
+}

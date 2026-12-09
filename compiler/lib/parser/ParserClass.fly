@@ -67,18 +67,18 @@ public class ParserClass {
             ti = ti + 1
         }
         delete typeParams
-        p.expectPunct("{")
-        bool go = p.curIsPunct("}") == false && p.hadErr() == false
+        p.expectPunct("\x7B")
+        bool go = p.curIsPunct("\x7D") == false && p.hadErr() == false
         while go {
             ParserClass.parseMember(p, c, nm)
-            if p.curIsPunct("}") || p.curIsEof() || p.hadErr() {
+            if p.curIsPunct("\x7D") || p.curIsEof() || p.hadErr() {
                 go = false
             }
         }
         // The closing brace, BEFORE consuming it: with getLoc() it delimits the
         // class's own text, which HeaderGen slices to ship a generic template.
         c.setEndLoc(p.curLoc())
-        p.expectPunct("}")
+        p.expectPunct("\x7D")
         return c
     }
 
@@ -100,7 +100,7 @@ public class ParserClass {
             bool cnf = p.parseNofail()
             ASTBlockStmt cbody = null
             p.beginBody()
-            if p.curIsPunct("{") {
+            if p.curIsPunct("\x7B") {
                 cbody = p.parseBlock()
             }
             ASTMethod ctor = ASTBuilder.CreateClassMethod(loc, c, className, mmods, params, cbody)
@@ -136,29 +136,58 @@ public class ParserClass {
             delete retTypes
             return
         }
-        if retTypes.size() > 1 && p.curIsPunct("(") == false {
+        // a generic method's own type parameters: `List<U> map<U>(…)`
+        // (fly-lang/fly#385)
+        List<ASTType> mtps = new List<ASTType>()
+        if p.curIsPunct("<") {
+            delete mtps
+            mtps = p.parseTypeParams()
+        }
+        // `(` opens the parameter list, unless it begins the next line with a
+        // function-typed member `(int)() f` (fly-lang/fly#402): then `int n`
+        // above it is a field
+        bool opens = ParserExpr.callOpens(p)
+        if mtps.size() > 0 && opens == false {
+            p.reportErr(DiagID.err_parser_identifier_expected)
+            delete mmods
+            delete retTypes
+            delete mtps
+            return
+        }
+        if retTypes.size() > 1 && opens == false {
             p.reportErr(DiagID.err_parser_identifier_expected)
             delete mmods
             delete retTypes
             return
         }
-        if p.curIsPunct("(") {
+        if opens {
             List<ASTParam> params = p.parseParams()
             bool mnf = p.parseNofail()
             ASTBlockStmt mbody = null
             p.beginBody()
-            if p.curIsPunct("{") {
+            if p.curIsPunct("\x7B") {
                 mbody = p.parseBlock()
             }
             ASTMethod meth = ASTBuilder.CreateClassMethod(loc, c, nm, mmods, params, mbody)
             meth.setNofail(mnf)
             p.endBody(meth)
+            // where it ends: a generic method is shipped whole in a header
+            // (HeaderGen.sliceDecl, fly-lang/fly#385)
+            if mbody != null {
+                meth.setEndLoc(mbody.getEndLoc())
+            }
             if retTypes.size() == 1 {
                 meth.setReturnType(ty)
             } else {
                 meth.setReturnTypes(retTypes)
             }
             meth.setNameLoc(nloc)
+            List<ASTType> mtpl = meth.getTypeParams()
+            int ti = 0
+            while ti < mtps.size() {
+                mtpl.add(mtps.get(ti))
+                ti = ti + 1
+            }
         } else {
             // Attribute, optionally with a field initializer: `Type name = expr`.
             // Mirrors the local-var decl path (Parser.parseDecl).
@@ -170,6 +199,7 @@ public class ParserClass {
             ASTAttribute attr = ASTBuilder.CreateClassAttribute(loc, c, ty, nm, mmods, init)
             attr.setNameLoc(nloc)
         }
+        delete mtps
         delete retTypes
     }
 
@@ -185,7 +215,7 @@ public class ParserClass {
         bool dnf = p.parseNofail()
         ASTBlockStmt dbody = null
         p.beginBody()
-        if p.curIsPunct("{") {
+        if p.curIsPunct("\x7B") {
             dbody = p.parseBlock()
         }
         ASTMethod d = ASTBuilder.CreateClassMethod(loc, c, nm, mmods, params, dbody)

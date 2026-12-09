@@ -1,0 +1,21 @@
+// fly-lang/fly#385: a generic method is not virtual, and nothing overrides it.
+class A {
+    public A() {
+    }
+
+    public T pick<T>(const T x) {
+        return x
+    }
+}
+
+class B : A {
+    public B() {
+    }
+
+    public T pick<T>(const T x) {
+        return x
+    }
+}
+
+void main() {
+}

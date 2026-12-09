@@ -1,0 +1,9 @@
+int size(const string s) {
+    return 1
+}
+
+void main() {
+    (int)(const int) f = size
+    int r = f(1)
+    r = r + 1
+}

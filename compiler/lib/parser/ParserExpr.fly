@@ -237,13 +237,17 @@ public class ParserExpr {
                     p.reportErr(DiagID.err_parser_identifier_expected)
                     go = false
                 }
-                if p.curIsPunct("(") {
+                List<ASTType> mtargs = ParserExpr.parseTypeArgsAfterName(p)
+                if ParserExpr.callOpens(p) {
                     ASTCall call = ParserExpr.parseCallTail(p, loc, nm, ASTCallKind.CALL_DIRECT, e)
+                    ParserExpr.moveTypeArgs(mtargs, call.getTypeArgs())
                     e = call
                 } else {
                     ASTMember mem = ASTBuilder.CreateMember(loc, nm, e)
+                    ParserExpr.moveTypeArgs(mtargs, mem.getTypeArgs())
                     e = mem
                 }
+                delete mtargs
             } elsif p.curIsPunct("[") {
                 // Array subscript `base[index]`. It belongs INSIDE the suffix loop,
                 // not after it, so it chains in both directions: `m[i][j]` reads a
@@ -278,6 +282,40 @@ public class ParserExpr {
             }
         }
         return e
+    }
+
+    // parseTypeArgsAfterName — the type arguments written after a function's
+    // name in an expression, `pick<int>(3)` or `pick<int>` (fly-lang/fly#384):
+    // empty when the `<` that follows is a comparison (Parser.typeArgsAhead).
+    public static List<ASTType> parseTypeArgsAfterName(const Parser p) {
+        List<ASTType> targs = new List<ASTType>()
+        if p.curIsPunct("<") == false {
+            return targs
+        }
+        if p.typeArgsAhead() == false {
+            return targs
+        }
+        p.bump()
+        bool go = true
+        while go {
+            targs.add(p.parseType())
+            if p.curIsPunct(",") {
+                p.bump()
+            } else {
+                go = false
+            }
+        }
+        p.closeTypeArgs()
+        return targs
+    }
+
+    // moveTypeArgs — the parsed type arguments, handed to the node that keeps them.
+    public static void moveTypeArgs(const List<ASTType> from, const List<ASTType> to) {
+        int i = 0
+        while i < from.size() {
+            to.add(from.get(i))
+            i = i + 1
+        }
     }
 
     // parseCallTail — parse '(' args ')' for a call named `nm` with parent `parent`.
@@ -392,7 +430,7 @@ public class ParserExpr {
             return n
         }
         if p.curIsStringLit() {
-            ASTStringValue s = ASTBuilder.CreateStringValue(loc, p.curStringValue())
+            ASTExpr s = p.stringLiteral(loc)
             p.bump()
             return s
         }
@@ -426,6 +464,10 @@ public class ParserExpr {
             p.bump()
             return ASTBuilder.CreateIdentifier(loc, "error", null)
         }
+        // a lambda `(Type name, …) { body }` (fly-lang/fly#377)
+        if p.curIsPunct("(") && p.lambdaAhead() {
+            return ParserExpr.parseLambda(p)
+        }
         if p.curIsPunct("(") {
             p.bump()
             // C-style cast to a builtin type: `(int)x` — unambiguous because a builtin
@@ -446,40 +488,80 @@ public class ParserExpr {
         // array literal: `{ e0, e1, ... }` (elements are any expression, so
         // `{ new Dep(...), ... }` works too). Unambiguous in expression position —
         // a block `{` is only a statement, never a primary.
-        if p.curIsPunct("{") {
+        if p.curIsPunct("\x7B") {
             return ParserExpr.parseArrayLiteral(p)
         }
         // identifier, or call `name(...)`
         if p.curIsNamePart() {
             string nm = p.curText()
             p.bump()
-            if p.curIsPunct("(") {
-                return ParserExpr.parseCallTail(p, loc, nm, ASTCallKind.CALL_DIRECT, null)
+            List<ASTType> targs = ParserExpr.parseTypeArgsAfterName(p)
+            if ParserExpr.callOpens(p) {
+                ASTCall call = ParserExpr.parseCallTail(p, loc, nm, ASTCallKind.CALL_DIRECT, null)
+                ParserExpr.moveTypeArgs(targs, call.getTypeArgs())
+                delete targs
+                return call
             }
-            return ASTBuilder.CreateIdentifier(loc, nm, null)
+            ASTIdentifier id = ASTBuilder.CreateIdentifier(loc, nm, null)
+            ParserExpr.moveTypeArgs(targs, id.getTypeArgs())
+            delete targs
+            return id
         }
         p.reportErr(DiagID.err_parser_expr_expected_primary)
         return ASTBuilder.CreateNullValue(loc)
+    }
+
+    // parseLambda — `(Type name, …) { body }` (fly-lang/fly#377), the current
+    // token its `(` (Parser.lambdaAhead): a function with no name, whose
+    // parameters are those of a declaration and whose body is a block. The
+    // returns and locals of its body are its own, not those of the body around
+    // it.
+    public static ASTExpr parseLambda(const Parser p) {
+        SourceLocation loc = p.curLoc()
+        List<ASTParam> params = p.parseParams()
+        List<ASTReturnStmt> outerReturns = p.takeBodyReturns()
+        List<string> outerLocals = p.takeBodyLocals()
+        ASTBlockStmt body = p.parseBlock()
+        ASTFunction fn = new ASTFunction(loc, new List<ASTModifier>(), "lambda", params, ASTFunctionKind.F_FUNCTION)
+        ASTBuilder.CreateBody(fn, body)
+        fn.setEndLoc(body.getEndLoc())
+        p.endBody(fn)
+        p.restoreBody(outerReturns, outerLocals)
+        return new ASTLambda(loc, fn)
     }
 
     // parseArrayLiteral — `{ expr (, expr)* }` → ASTArrayValue. A trailing comma and
     // the empty `{}` are accepted. `{ ident = expr, ... }` is a STRUCT literal
     // (B029): ident + `=` can't begin an
     // array element (assignment isn't a value), so the shape is unambiguous.
+    // callOpens — the current `(` after a name opens its argument list. Not when
+    // it begins the next line with a function-type declaration
+    // (`(int)(const int) g = …`, fly-lang/fly#376): `f = h` then that line is
+    // two statements, not a call of `h`.
+    public static bool callOpens(const Parser p) {
+        if p.curIsPunct("(") == false {
+            return false
+        }
+        if p.curLine() == p.prevTokenLine() {
+            return true
+        }
+        return p.fnTypeDeclAhead() == false
+    }
+
     public static ASTExpr parseArrayLiteral(const Parser p) {
         SourceLocation loc = p.curLoc()
-        p.expectPunct("{")
+        p.expectPunct("\x7B")
         if p.curIsIdent() && p.nxtIsPunct("=") {
             return ParserExpr.parseStructLiteral(p, loc)
         }
         List<ASTExpr> elems = new List<ASTExpr>()
-        bool go = p.curIsPunct("}") == false && p.hadErr() == false
+        bool go = p.curIsPunct("\x7D") == false && p.hadErr() == false
         while go {
             ASTExpr e = ParserExpr.parse(p)
             elems.add(e)
             if p.curIsPunct(",") {
                 p.bump()
-                if p.curIsPunct("}") {
+                if p.curIsPunct("\x7D") {
                     go = false
                 }
             } else {
@@ -489,7 +571,7 @@ public class ParserExpr {
                 go = false
             }
         }
-        p.expectPunct("}")
+        p.expectPunct("\x7D")
         ASTExpr result = ASTBuilder.CreateArrayValue(loc, elems)
         delete elems
         return result
@@ -499,7 +581,7 @@ public class ParserExpr {
     // `{` is already consumed). Pairs land in ASTStructValue's parallel lists.
     public static ASTExpr parseStructLiteral(const Parser p, const SourceLocation loc) {
         ASTStructValue st = ASTBuilder.CreateStructValue(loc)
-        bool go = p.curIsPunct("}") == false && p.hadErr() == false
+        bool go = p.curIsPunct("\x7D") == false && p.hadErr() == false
         while go {
             string nm = ""
             SourceLocation nmLoc = p.curLoc()
@@ -516,7 +598,7 @@ public class ParserExpr {
                 st.addField(nm, v, nmLoc)
                 if p.curIsPunct(",") {
                     p.bump()
-                    if p.curIsPunct("}") {
+                    if p.curIsPunct("\x7D") {
                         go = false
                     }
                 } else {
@@ -527,7 +609,7 @@ public class ParserExpr {
                 go = false
             }
         }
-        p.expectPunct("}")
+        p.expectPunct("\x7D")
         return st
     }
 

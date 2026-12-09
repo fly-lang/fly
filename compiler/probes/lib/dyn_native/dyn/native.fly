@@ -18,7 +18,7 @@ struct PtrArg : Args {
 // handed back a context.
 public bool contextRoundTrip() {
     pointer ctx = 0
-    CLang lib = new CLang("libLLVM-20.so")
+    CLang lib = new CLang("libLLVM-22.so")
     lib.call("LLVMContextCreate", new NoArgs(), ctx)
     bool made = ctx != 0
     PtrArg a = new PtrArg()

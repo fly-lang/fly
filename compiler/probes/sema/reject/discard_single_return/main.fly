@@ -1,0 +1,10 @@
+// `_` discards a value of a call with several: a function with one return
+// value has no multi-assignment (fly-lang/fly#391).
+int one() {
+    return 1
+}
+
+void main() {
+    int a = 0
+    a, _ = one()
+}

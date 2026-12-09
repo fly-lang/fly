@@ -1,5 +1,6 @@
-// The values of a multi-return call are not an array: `f()[1]` indexes the
-// first value, an int (fly-lang/fly#201). Receive both with `q, m = f()`.
+// The values of a multi-return call are not an array, and such a call is no
+// value at all: `f()[1]` is refused (fly-lang/fly#201, fly-lang/fly#391).
+// Receive both with `q, m = f()`.
 int, int divmod(const int a, const int b) {
     return a / b, a % b
 }

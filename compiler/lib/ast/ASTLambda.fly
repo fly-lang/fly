@@ -1,0 +1,32 @@
+namespace fly.compiler.ast
+
+import fly.compiler.basic.SourceLocation
+import fly.compiler.ast.ASTExpr
+import fly.compiler.ast.ASTExprKind
+import fly.compiler.ast.ASTFunction
+import fly.compiler.ast.ASTVisitor
+
+// ASTLambda — a lambda, `(Type name, …) { body }` (fly-lang/fly#377): a function
+// written where a value is expected. The parser keeps it as a function with no
+// name (`fn`): its parameters and its body; its return types and its `nofail`
+// come from the function type the value goes to, which the resolver knows.
+public class ASTLambda : ASTExpr {
+
+    ASTFunction fn
+
+    public ASTLambda(const SourceLocation loc, const ASTFunction fn) {
+        super(loc, ASTExprKind.EXPR_LAMBDA)
+        this.fn = fn
+    }
+
+    public ASTFunction getFunction() {
+        return this.fn
+    }
+    public ASTLambda asLambda() {
+        return this
+    }
+
+    public void accept(const ASTVisitor v) {
+        v.visit(this)
+    }
+}

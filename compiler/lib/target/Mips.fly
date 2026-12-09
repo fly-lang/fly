@@ -1,8 +1,8 @@
 namespace fly.compiler.target
 import fly.compiler.target.*
 
-// Mips — o32 (32-bit) and n64 (64-bit), big- and little-endian. clang-verified
-// LLVM-20 layouts.
+// Mips — o32 (32-bit) and n64 (64-bit), big- and little-endian. The
+// layouts of the LLVM 22 target machines.
 
 public void mipsPopulate(const TargetInfo ti) {
     ti.applyData("E-m:m-p:32:32-i8:8:32-i16:16:32-i64:64-n32-S64", 32, true, 32, 32)

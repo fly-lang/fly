@@ -1,0 +1,16 @@
+namespace probe.files
+
+// lib/a/same.fly and lib/b/same.fly: one namespace, one name.
+private int pick() {
+    return 4
+}
+
+public int four() {
+    return pick()
+}
+
+// A template that reaches the file's private helper: the program instantiates
+// it and calls that helper's symbol, spelled with the file tag the header keeps.
+public int fourOf<T>(T v) {
+    return pick()
+}

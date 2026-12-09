@@ -27,7 +27,7 @@ import fly.str
 //     its object).
 //   • Toolchain errors carry no source location: they go to fly.os.io.printErrLn.
 //   • No environment variable configures the toolchain (PATH alone is read, to
-//     find a linker): llvmMajor() is hardcoded "20" and the LLVM lib dir is probed
+//     find a linker): llvmMajor() is hardcoded "22" and the LLVM lib dir is probed
 //     next to the fly binary (getLLVMLibDir). The Windows sysroot / LLVM-lib
 //     overrides are CLI flags (--mingw-sysroot / --llvm-lib-dir), NOT env vars;
 //     the ci scripts pass the flags.
@@ -39,9 +39,9 @@ import fly.str
 // segCount / segAt / segAppend (";"-delimited list helpers) now live in
 // fly.compiler.basic (compiler/lib/basic/StrList.fly), imported above.
 
-// llvmMajor — the LLVM major version the self-host targets (libLLVM-20).
+// llvmMajor — the LLVM major version the self-host targets (libLLVM-22).
 public string llvmMajor() {
-    return "20"
+    return "22"
 }
 
 // envPathSeparator — the $PATH list separator for host os name `osName`:
@@ -694,7 +694,7 @@ public class ToolChain {
         }
 
         // LLVM lib dir, so programs using the LLVM C-API (the compiler's own
-        // CodeGen/Target test suites reference `libLLVM-20.so` → `-lLLVM-20`)
+        // CodeGen/Target test suites reference `libLLVM-22.so` → `-lLLVM-22`)
         // link. With the fork LLVM there is no apt/system libLLVM anywhere:
         // it lives next to fly (release bundle) or in .fly/bootstrap/llvm/lib (dev) —
         // same probe as LinkWindowsGNU. Skipped if absent: ordinary user
@@ -804,7 +804,7 @@ public class ToolChain {
 
         this.addLibDirs(h, "-L")
         // LLVM lib dir, so programs using the LLVM C-API (the compiler's own
-        // CodeGen/Target test suites, `-lLLVM-20`) link: next to fly (release
+        // CodeGen/Target test suites, `-lLLVM-22`) link: next to fly (release
         // bundle) or .fly/bootstrap/llvm/lib (dev), as in LinkLinux. Skipped if absent.
         string llvmLibDir = this.getLLVMLibDir()
         if str.isEmpty(llvmLibDir) == false {
@@ -1006,8 +1006,8 @@ public class ToolChain {
         proc.argsAdd(h, str.concat("-L", builtinsDir))
         this.addLibDirs(h, "-L")
         // LLVM import-lib dir, so programs using the LLVM C-API (the compiler's own
-        // CodeGen/Target test suites reference `libLLVM-20.so` → `-lLLVM-20`) link.
-        // Windows has no system LLVM (on Linux `-lLLVM-20` resolves from the
+        // CodeGen/Target test suites reference `libLLVM-22.so` → `-lLLVM-22`) link.
+        // Windows has no system LLVM (on Linux `-lLLVM-22` resolves from the
         // apt-installed system libdir enumerated by CreatePathList); here it lives
         // next to fly.exe (release) or in .fly/bootstrap/llvm/lib (dev). Skipped if absent —
         // ordinary user programs don't reference LLVM.
@@ -1068,7 +1068,7 @@ public class ToolChain {
         proc.argsAdd(h, "-lmingwex")
         proc.argsAdd(h, "-lmsvcrt")
         proc.argsAdd(h, "-ladvapi32")
-        proc.argsAdd(h, "-lbcrypt")             // BCryptGenRandom, from the 0.17.0 seed on (fly-lang/fly#216)
+        proc.argsAdd(h, "-lbcrypt")             // BCryptGenRandom (runtime rand_fill, fly-lang/fly#370)
         proc.argsAdd(h, "-lshell32")
         proc.argsAdd(h, "-luser32")
         proc.argsAdd(h, "-lkernel32")
@@ -1148,8 +1148,8 @@ public class ToolChain {
         return str.concat(s1, str.concat(";", s2))
     }
 
-    // getLLVMLibDir — locate the dir holding the LLVM import lib (LLVM-20.lib, the
-    // stage0 alias of LLVM-C.lib) so `-lLLVM-20` (emitted for codegen-using
+    // getLLVMLibDir — locate the dir holding the LLVM import lib (LLVM-22.lib, the
+    // stage0 alias of LLVM-C.lib) so `-lLLVM-22` (emitted for codegen-using
     // programs) resolves on Windows, where there is no system LLVM. Probe
     // order: the --llvm-lib-dir override, then
     // <exe_dir>/llvm/lib (release bundle), <exe_dir>/../llvm/lib, and
@@ -1728,18 +1728,18 @@ public class ToolChain {
             }
         }
 
-        // 1) system new-style: /usr/lib/llvm-20/lib/clang/20/lib/<triple>/libclang_rt.builtins.a
+        // 1) system new-style: /usr/lib/llvm-<major>/lib/clang/<major>/lib/<triple>/libclang_rt.builtins.a
         string c1 = path.join(path.join(path.join(sysBase, str.concat("lib/clang/", str.concat(major, "/lib"))),
                 tripleDir), newLib)
         if fs.exists(c1) {
             return c1
         }
-        // 2) system legacy: .../lib/clang/20/lib/linux/libclang_rt.builtins-<arch>.a
+        // 2) system legacy: .../lib/clang/<major>/lib/linux/libclang_rt.builtins-<arch>.a
         string c2 = path.join(path.join(sysBase, str.concat("lib/clang/", str.concat(major, "/lib/linux"))), oldLib)
         if fs.exists(c2) {
             return c2
         }
-        // 3) /usr/lib/clang/20/lib/linux/libclang_rt.builtins-<arch>.a
+        // 3) /usr/lib/clang/<major>/lib/linux/libclang_rt.builtins-<arch>.a
         string c3 = path.join(str.concat("/usr/lib/clang/", str.concat(major, "/lib/linux")), oldLib)
         if fs.exists(c3) {
             return c3

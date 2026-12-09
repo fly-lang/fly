@@ -1,0 +1,21 @@
+class Bag {
+
+    public Bag() {
+    }
+
+    public int size() {
+        return 3
+    }
+
+    public int twice() {
+        (int)() f = size
+        return f() * 2
+    }
+}
+
+void main() {
+    Bag b = new Bag()
+    int n = b.twice()
+    n = n + 1
+    delete b
+}

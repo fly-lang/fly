@@ -12,7 +12,7 @@ import fly.str
 // (fly-lang/fly#216). The digests and HMAC are in fly.hash.
 //
 // RANDOM BYTES come from the operating system's generator, never from a seed the
-// program chose: getrandom on Linux, getentropy on macOS, RtlGenRandom on
+// program chose: getrandom on Linux, getentropy on macOS, BCryptGenRandom on
 // Windows (the runtime's rand_fill, also the source of the hash-table key).
 // Use them for keys, tokens, salts, nonces; fly.math's generator is fast and
 // reproducible, and so predictable.

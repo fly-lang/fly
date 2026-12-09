@@ -162,6 +162,15 @@ public class AcceptProbe : ASTVisitor {
     public void visit(const ASTArrayAccess node) {
         this.last = "arrayAccess"
     }
+    public void visit(const ASTFunctionType node) {
+        this.last = "functionType"
+    }
+    public void visit(const ASTLambda node) {
+        this.last = "lambda"
+    }
+    public void visit(const ASTInterp node) {
+        this.last = "interp"
+    }
 }
 
 suite ASTAcceptSuite {

@@ -13,7 +13,8 @@ import fly.str
 //
 // Constant: a bool, integer, float, string or null literal; an enum entry; a
 // `static const` field whose own initializer is constant (by its bare name or
-// as `K.A`); and over those: unary `-` and `!`, the integer operators
+// as `K.A`); a `const` local whose initializer is constant (fly-lang/fly#392);
+// and over those: unary `-` and `!`, the integer operators
 // `+ - * / % & | ^ << >>`, comparisons, `&& ||`, `?:` and casts between
 // integer types and from integer to floating type. Floating-point arithmetic is
 // not folded. Integer arithmetic is checked: a result outside its type, a
@@ -240,6 +241,13 @@ public class SemaConstFold : SemaVisitor {
     }
     public void visit(const SemaMember node) {
         this.result = staticConstValue(node.getStaticAttr())
+    }
+
+    // ── const locals ──────────────────────────────────────────────────────────
+    // A `const` local with a constant initializer is that constant; any other
+    // local is not one (fly-lang/fly#392).
+    public void visit(const SemaLocalVar node) {
+        this.result = node.getConstInit()
     }
 
     // ── operators ─────────────────────────────────────────────────────────────
@@ -469,6 +477,9 @@ public class SemaConstFold : SemaVisitor {
     public void visit(const SemaEnumAccessor node) {
         this.result = null
     }
+    public void visit(const SemaValueOp node) {
+        this.result = null
+    }
     public void visit(const SemaComplexValue node) {
         this.result = null
     }
@@ -476,9 +487,6 @@ public class SemaConstFold : SemaVisitor {
         this.result = null
     }
     public void visit(const SemaStructValue node) {
-        this.result = null
-    }
-    public void visit(const SemaLocalVar node) {
         this.result = null
     }
     public void visit(const SemaParam node) {
@@ -491,6 +499,12 @@ public class SemaConstFold : SemaVisitor {
         this.result = null
     }
     public void visit(const SemaArrayAccess node) {
+        this.result = null
+    }
+    public void visit(const SemaFuncRef node) {
+        this.result = null
+    }
+    public void visit(const SemaInterp node) {
         this.result = null
     }
 

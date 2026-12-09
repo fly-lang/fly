@@ -1,0 +1,8 @@
+// fly-lang/fly#384: type arguments go to a generic function only.
+int one(const int a) {
+    return a
+}
+
+void main() {
+    int f = one<int>(4)
+}

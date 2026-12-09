@@ -179,6 +179,10 @@ public class ASTBuilder {
     public static ASTStringValue CreateStringValue(const SourceLocation loc, const string val) {
         return new ASTStringValue(loc, val)
     }
+    public static ASTInterp CreateInterp(const SourceLocation loc, const List<string> texts,
+            const List<ASTExpr> exprs) {
+        return new ASTInterp(loc, texts, exprs)
+    }
     public static ASTArrayValue CreateArrayValue(const SourceLocation loc, const List<ASTExpr> values) {
         ASTArrayValue arr = new ASTArrayValue(loc)
         arr.setValues(values)

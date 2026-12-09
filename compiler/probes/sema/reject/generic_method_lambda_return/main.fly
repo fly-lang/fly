@@ -1,0 +1,21 @@
+// fly-lang/fly#385: a lambda takes its return type from the parameter, so it
+// gives none to infer U from: write apply<int>.
+class Box<T> {
+    T v
+
+    public Box(const T v) {
+        this.v = v
+    }
+
+    public U apply<U>(const (U)(const T) f) {
+        return f(this.v)
+    }
+}
+
+void main() {
+    Box<int> b = new Box<int>(1)
+    int x = b.apply((const int a) {
+        return a + 1
+    })
+    delete b
+}

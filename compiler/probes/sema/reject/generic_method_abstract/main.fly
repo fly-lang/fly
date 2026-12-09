@@ -1,0 +1,7 @@
+// fly-lang/fly#385: a generic method is not virtual, so not abstract.
+abstract class A {
+    public abstract T pick<T>(const T x)
+}
+
+void main() {
+}

@@ -1,0 +1,8 @@
+namespace probe.rankreject
+
+// An int given to the library's generic function with a class constraint.
+import probe.ranked
+
+void main() {
+    int n = ranked.sizeOf(3)
+}

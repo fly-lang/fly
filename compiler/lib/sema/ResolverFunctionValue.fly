@@ -1,0 +1,584 @@
+namespace fly.compiler.sema
+
+import fly.compiler.sema.*
+import fly.compiler.ast.*
+import fly.compiler.basic.*
+import fly.data.List
+import fly.str
+
+// ─────────────────────────────────────────────────────────────────────────────
+// ResolverFunctionValue — named functions as values and calls through a value
+// (fly-lang/fly#376). Static methods threading the Resolver, like the other
+// Resolver companions.
+//
+//   - `byAge` where a value is read: a SemaFuncRef. An overloaded name, or a
+//     generic function, is chosen by the function type the value goes to (a
+//     variable, a field, a return value, a parameter); a generic one is
+//     specialized for the types that target binds.
+//   - `cmp(a, b)` where `cmp` is a variable, a parameter or a field of a
+//     function type: a call whose function is the type's signature and whose
+//     callee is the value (SemaCall.getCallee).
+// ─────────────────────────────────────────────────────────────────────────────
+
+public class ResolverFunctionValue {
+
+    public ResolverFunctionValue() { }
+
+    // reference — `node` names a function: its value (refer).
+    public static void reference(const Resolver r, const ASTIdentifier node) {
+        List<SemaFunction> cands = ResolverFunctionValue.candidates(r, node.getName())
+        if cands.size() == 0 {
+            // a method: not a value in this issue
+            r.diagStr(node.getLoc(), DiagID.err_sema_function_not_a_value, node.getName())
+            delete cands
+            r.setCurrentExpr(null)
+            return
+        }
+        if node.getTypeArgs().size() > 0 {
+            if ResolverFunctionValue.referExplicit(r, node, node.getName(), cands, node.getTypeArgs()) == false {
+                delete cands
+            }
+            return
+        }
+        ResolverFunctionValue.refer(r, node, node.getName(), cands)
+    }
+
+    // qualifiedReference — `ns.f`, `a.b.f`: when the names before the last are
+    // a namespace, written in full or through an import (`ops.inc` after
+    // `import probe.ops`), and the last names functions of it, their value
+    // (refer). False, and nothing resolved, when the member is no such name: a
+    // field, an enum entry, a static field.
+    public static bool qualifiedReference(const Resolver r, const ASTMember node) {
+        ASTExpr parent = node.getParent()
+        List<string> cand = ResolverCall.flattenNsPath(parent)
+        r.keepStrings(cand)
+        if cand == null || cand.size() == 0 {
+            return false
+        }
+        Registry reg = r.getReg()
+        Symbol head = reg.LookupName(cand.get(0), r.getCurrentScope())
+        if head != null {
+            SymbolKind hk = head.getKind()
+            if hk != SymbolKind.NAMESPACE {
+                return false
+            }
+        }
+        SemaNameSpace ns = reg.lookupNameSpaceByStrings(cand)
+        if ns == null {
+            List<string> full = ResolverCall.expandNsPath(r, cand)
+            if full != null {
+                ns = reg.lookupNameSpaceByStrings(full)
+            }
+        }
+        if ns == null {
+            return false
+        }
+        List<SemaFunction> cands = new List<SemaFunction>()
+        List<Symbol> syms = ns.getSymbols().lookup(node.getName())
+        if syms != null {
+            int i = 0
+            while i < syms.size() {
+                Symbol s = syms.get(i)
+                SemaFunction f = ResolverFunctionValue.functionOf(s)
+                if f != null && ResolverFunctionValue.holds(cands, f) == false {
+                    cands.add(f)
+                }
+                i = i + 1
+            }
+        }
+        if cands.size() == 0 {
+            delete cands
+            return false
+        }
+        if node.getTypeArgs().size() > 0 {
+            if ResolverFunctionValue.referExplicit(r, node, node.getName(), cands, node.getTypeArgs()) == false {
+                delete cands
+            }
+            return true
+        }
+        ResolverFunctionValue.refer(r, node, node.getName(), cands)
+        return true
+    }
+
+    // referExplicit — `pick<int>`: the instance of the generic `name` for the
+    // type arguments written (fly-lang/fly#384), a value of one function. False
+    // when refused (reported): the value keeps `cands` only when it is made.
+    public static bool referExplicit(const Resolver r, const ASTExpr self, const string name,
+            const List<SemaFunction> cands, const List<ASTType> targs) {
+        SemaFunction tpl = null
+        int i = 0
+        while i < cands.size() && tpl == null {
+            SemaFunction c = cands.get(i)
+            if c.isGeneric() {
+                tpl = c
+            }
+            i = i + 1
+        }
+        if tpl == null {
+            r.diagStr(self.getLoc(), DiagID.err_sema_not_generic, name)
+            r.setCurrentExpr(null)
+            return false
+        }
+        List<SemaType> types = new List<SemaType>()
+        SemaFunction spec = null
+        if ResolverCall.explicitTypeArgs(r, self.getLoc(), tpl.getName(), tpl.getTypeParams(), targs, types) {
+            spec = ResolverFunctionValue.instantiate(r, tpl, types, self.getLoc())
+        }
+        delete types
+        if spec == null {
+            r.setCurrentExpr(null)
+            return false
+        }
+        SemaFuncRef fr = new SemaFuncRef(self, name, cands)
+        ResolverFunctionValue.bindRef(r, fr, spec, self.getLoc())
+        r.setCurrentExpr(fr)
+        return true
+    }
+
+    // refer — the value of one of the functions `cands` named `name`, written
+    // as `self`. Chosen by the expected type when it is a function type; the one
+    // function when there is no choice; left pending when `self` is a call
+    // argument (bindArgs).
+    public static void refer(const Resolver r, const ASTExpr self, const string name,
+            const List<SemaFunction> cands) {
+        SemaFuncRef fr = new SemaFuncRef(self, name, cands)
+        SemaType exp = r.getExpectedType()
+        SemaFunctionType eft = null
+        if exp != null {
+            eft = exp.asFunctionType()
+        }
+        if eft != null {
+            ResolverFunctionValue.bindTo(r, fr, eft, self.getLoc())
+        } else {
+            SemaFunction only = ResolverFunctionValue.single(cands)
+            if only != null {
+                ResolverFunctionValue.bindRef(r, fr, only, self.getLoc())
+            } elsif r.getPendingRefArg() != self {
+                r.diagStr(self.getLoc(), DiagID.err_sema_function_value_needs_type, name)
+            }
+        }
+        r.setCurrentExpr(fr)
+    }
+
+    // functionOf — the free function a symbol stands for, or null.
+    public static SemaFunction functionOf(const Symbol s) {
+        if s.getKind() != SymbolKind.FUNCTION {
+            return null
+        }
+        SemaNode ref = s.getRef()
+        if ref == null {
+            return null
+        }
+        SemaFunctionBase fb = ref.asFunctionBase()
+        if fb == null {
+            return null
+        }
+        return fb.asFunction()
+    }
+
+    // candidates — the free functions named `name` in scope, each once (a
+    // function is listed by its file and by its namespace).
+    public static List<SemaFunction> candidates(const Resolver r, const string name) {
+        List<SemaFunction> res = new List<SemaFunction>()
+        List<Symbol> syms = r.getCurrentScope().lookupInParents(name)
+        if syms == null {
+            return res
+        }
+        int i = 0
+        while i < syms.size() {
+            Symbol s = syms.get(i)
+            if s.getKind() == SymbolKind.FUNCTION {
+                SemaNode ref = s.getRef()
+                SemaFunctionBase fb = null
+                if ref != null {
+                    fb = ref.asFunctionBase()
+                }
+                SemaFunction f = null
+                if fb != null {
+                    f = fb.asFunction()
+                }
+                if f != null && ResolverFunctionValue.holds(res, f) == false {
+                    res.add(f)
+                }
+            }
+            i = i + 1
+        }
+        return res
+    }
+
+    public static bool holds(const List<SemaFunction> l, const SemaFunction f) {
+        int i = 0
+        while i < l.size() {
+            if l.get(i) == f {
+                return true
+            }
+            i = i + 1
+        }
+        return false
+    }
+
+    // single — the one candidate when there is no choice to make: one function,
+    // not generic. Null otherwise.
+    public static SemaFunction single(const List<SemaFunction> cands) {
+        if cands.size() != 1 {
+            return null
+        }
+        SemaFunction f = cands.get(0)
+        if f.isGeneric() {
+            return null
+        }
+        return f
+    }
+
+    // bindTo — choose for `fr` the candidate whose type fits `t`: a function of
+    // that shape, else a generic one specialized for it. With one candidate
+    // that does not fit, it is bound anyway, so that the assignment reports
+    // why (a type mismatch, or a function that can fail where a nofail one is
+    // expected).
+    public static void bindTo(const Resolver r, const SemaFuncRef fr, const SemaFunctionType t,
+            const SourceLocation loc) {
+        List<SemaFunction> cands = fr.getCandidates()
+        SemaFunction found = null
+        int i = 0
+        while i < cands.size() && found == null {
+            SemaFunction c = cands.get(i)
+            if c.isGeneric() == false {
+                SemaFunctionType ct = new SemaFunctionType(c)
+                if SemaFunctionType.fits(t, ct) {
+                    found = c
+                }
+            }
+            i = i + 1
+        }
+        int j = 0
+        while j < cands.size() && found == null {
+            SemaFunction g = cands.get(j)
+            if g.isGeneric() {
+                found = ResolverFunctionValue.specialize(r, g, t, loc)
+            }
+            j = j + 1
+        }
+        if found == null {
+            found = ResolverFunctionValue.single(cands)
+        }
+        if found == null {
+            r.diagStr2(loc, DiagID.err_sema_function_value_no_match, fr.getName(), t.getName())
+            return
+        }
+        ResolverFunctionValue.bindRef(r, fr, found, loc)
+    }
+
+    // bindRef — `fr` is the value of `fn`: a function without a modifier belongs
+    // to its namespace.
+    public static void bindRef(const Resolver r, const SemaFuncRef fr, const SemaFunction fn,
+            const SourceLocation loc) {
+        r.checkFunctionAccess(loc, fn.getName(), fn)
+        fr.bind(fn)
+    }
+
+    // specialize — the specialization of the generic `tpl` whose type is `t`:
+    // each type parameter bound through the parameters and the return types of
+    // `t` (ResolverCall.bindTypeParam), the specialization created and its
+    // signature resolved on first use, as a call does (resolveGenericCall).
+    // Null when the shapes differ or a type parameter stays unbound.
+    public static SemaFunction specialize(const Resolver r, const SemaFunction tpl, const SemaFunctionType t,
+            const SourceLocation loc) {
+        if tpl.getVisibility() == SemaVisibilityKind.PRIVATE && tpl.getModule() != r.getCurrentModule() &&
+                r.inSuite() == false {
+            return null
+        }
+        List<SemaParam> tparams = tpl.getParams()
+        int touts = tpl.getOutParamCount()
+        int tnp = (int)tparams.size() - touts
+        if tnp != t.paramCount() || touts != t.returnCount() {
+            return null
+        }
+        ASTFunction tast = tpl.getAST()
+        if tast == null || tast.getBody() == null {
+            return null
+        }
+        List<SemaTypeParam> tps = tpl.getTypeParams()
+        List<SemaType> inferred = new List<SemaType>()
+        int pi = 0
+        while pi < tps.size() {
+            SemaTypeParam tp = tps.get(pi)
+            SemaType bound = null
+            int aj = 0
+            while aj < tparams.size() && bound == null {
+                SemaParam pj = tparams.get(aj)
+                SemaType at = null
+                if aj < tnp {
+                    SemaParam vp = t.param(aj)
+                    at = vp.getType()
+                } else {
+                    at = t.returnType(aj - tnp)
+                }
+                bound = ResolverCall.bindTypeParam(r, pj.getType(), at, tp.getName())
+                aj = aj + 1
+            }
+            if bound == null {
+                delete inferred
+                return null
+            }
+            inferred.add(bound)
+            pi = pi + 1
+        }
+        SemaFunction spec = ResolverFunctionValue.instantiate(r, tpl, inferred, loc)
+        delete inferred
+        if spec == null {
+            return null
+        }
+        SemaFunctionType st = new SemaFunctionType(spec)
+        if SemaFunctionType.fits(t, st) == false {
+            return null
+        }
+        return spec
+    }
+
+    // instantiate — the instance of the generic `tpl` for the type arguments
+    // `types`, checked against the constraints of its parameters
+    // (fly-lang/fly#382) at `loc`, created and its signature resolved on first
+    // use, as a call does (resolveGenericCall). Null when refused (reported)
+    // or when `tpl` has no body or is private to another file.
+    public static SemaFunction instantiate(const Resolver r, const SemaFunction tpl, const List<SemaType> types,
+            const SourceLocation loc) {
+        if tpl.getVisibility() == SemaVisibilityKind.PRIVATE && tpl.getModule() != r.getCurrentModule() &&
+                r.inSuite() == false {
+            return null
+        }
+        ASTFunction tast = tpl.getAST()
+        if tast == null || tast.getBody() == null {
+            return null
+        }
+        SymbolTable tplScope = tpl.getSymbols()
+        if ResolverBound.checkInstance(r, loc, tast.getTypeParams(), types, tplScope.getParent(),
+                tpl.getModule()) == false {
+            return null
+        }
+        SemaFunction spec = SemaBuilder.CreateFunctionSpecialization(tpl, types, r.getCurrentScope())
+        if spec == null {
+            return null
+        }
+        List<SemaParam> sparams = spec.getParams()
+        if sparams.size() == 0 {
+            SymbolTable savedScope = r.getCurrentScope()
+            SemaClassType savedClass = r.getCurrentClass()
+            SemaEnumType savedEnum = r.getCurrentEnum()
+            SemaFunctionBase savedFn = r.getCurrentFunction()
+            SemaBlockStmt savedBlock = r.getCurrentSemaBlock()
+            SemaError savedEH = r.getCurrentErrorHandler()
+            SemaModule savedMod = r.getCurrentModule()
+            SemaType savedExp = r.getExpectedType()
+            ASTExpr savedArg = r.getPendingRefArg()
+
+            ResolverDecl.resolveSignature(r, spec)
+            r.getReg().addBody(spec)
+
+            r.setCurrentScope(savedScope)
+            r.setCurrentClass(savedClass)
+            r.setCurrentEnum(savedEnum)
+            r.setCurrentFunctionBase(savedFn)
+            r.setCurrentSemaBlock(savedBlock)
+            r.setCurrentErrorHandler(savedEH)
+            r.setCurrentModule(savedMod)
+            r.setExpectedType(savedExp)
+            r.setPendingRefArg(savedArg)
+        }
+        return spec
+    }
+
+    // bindArgs — once the callee of a call is chosen: each argument that is a
+    // pending function name is chosen by its parameter's type, and each function
+    // value given to a `nofail` parameter must be `nofail` itself.
+    public static void bindArgs(const Resolver r, const SemaFunctionBase fn, const List<ASTArg> astArgs,
+            const List<SemaExpr> argExprs) {
+        if fn == null {
+            return
+        }
+        List<SemaParam> ps = fn.getParams()
+        int np = (int)ps.size() - fn.getOutParamCount()
+        int i = 0
+        while i < argExprs.size() {
+            SemaExpr a = argExprs.get(i)
+            ASTArg aa = astArgs.get(i)
+            SourceLocation loc = aa.getLoc()
+            SemaType pt = null
+            if i < np {
+                SemaParam p = ps.get(i)
+                pt = p.getType()
+            }
+            SemaFunctionType pft = null
+            if pt != null {
+                pft = pt.asFunctionType()
+            }
+            if a != null && a.getKind() == SemaKind.FUNC_REF {
+                SemaFuncRef fr = ResolverFunctionValue.refOf(a)
+                ASTExpr frAst = null
+                if fr != null {
+                    frAst = fr.getAST()
+                }
+                if fr != null && fr.isPending() && frAst.asLambda() != null {
+                    // a lambda, given the parameter's type (fly-lang/fly#377)
+                    ResolverLambda.bindArg(r, fr, pft, loc)
+                } elsif fr != null && fr.isPending() {
+                    if pft != null {
+                        ResolverFunctionValue.bindTo(r, fr, pft, loc)
+                    } else {
+                        r.diagStr(loc, DiagID.err_sema_function_value_needs_type, fr.getName())
+                    }
+                }
+            }
+            if a != null && pft != null && pft.isNofail() {
+                SemaType at = a.getType()
+                SemaFunctionType aft = null
+                if at != null {
+                    aft = at.asFunctionType()
+                }
+                if aft != null && aft.isNofail() == false {
+                    r.diagStr(loc, DiagID.err_sema_fn_arg_can_fail, ResolverFunctionValue.valueName(aa))
+                }
+            }
+            i = i + 1
+        }
+    }
+
+    // refOf — the SemaFuncRef an expression of kind FUNC_REF is: Fly has no
+    // downcast, so the expression is asked for itself (SemaExpr.asFuncRef).
+    public static SemaFuncRef refOf(const SemaExpr e) {
+        return e.asFuncRef()
+    }
+
+    // valueName — how a diagnostic names the function value passed as `a`: the
+    // name written, or "the function value".
+    public static string valueName(const ASTArg a) {
+        ASTNode n = a.getExpr()
+        ASTExpr e = n.asExpr()
+        if e != null {
+            ASTIdentifier id = e.asIdentifier()
+            if id != null {
+                return id.getName()
+            }
+            ASTMember m = e.asMember()
+            if m != null {
+                return m.getName()
+            }
+        }
+        return "the function value"
+    }
+
+    // valueCallee — the function value a call `name(args)` without a receiver
+    // reads, when `name` is a local, a parameter or a field (of the class whose
+    // method is being resolved) of a function type: what it resolves to as an
+    // identifier. Null when it is no such variable: the call goes to a function.
+    public static SemaExpr valueCallee(const Resolver r, const ASTCall node) {
+        Symbol sym = r.getReg().LookupName(node.getName(), r.getCurrentScope())
+        if sym == null {
+            return null
+        }
+        SymbolKind k = sym.getKind()
+        if k != SymbolKind.LOCAL_VAR && k != SymbolKind.PARAM && k != SymbolKind.ATTRIBUTE && k != SymbolKind.VAR {
+            return null
+        }
+        SemaExpr e = sym.getExprRef()
+        if e == null {
+            return null
+        }
+        SemaType t = e.getType()
+        if t == null || t.isFunction() == false {
+            return null
+        }
+        ASTIdentifier id = ASTBuilder.CreateIdentifier(node.getLoc(), node.getName(), null)
+        id.accept(r)
+        return r.getCurrentExpr()
+    }
+
+    // memberCallee — `recv.name(args)` where the receiver's class has no method
+    // `name` but a field of a function type: the field read, as `recv.name`.
+    // Null when there is no such field.
+    public static SemaExpr memberCallee(const Resolver r, const ASTCall node, const SemaType recvType) {
+        if recvType == null {
+            return null
+        }
+        SemaClassType cls = recvType.asClass()
+        if cls == null {
+            return null
+        }
+        SemaClassAttribute fa = ResolverFunctionValue.fieldOf(cls, node.getName())
+        if fa == null {
+            return null
+        }
+        SemaType ft = fa.getType()
+        if ft == null || ft.isFunction() == false {
+            return null
+        }
+        ASTExpr recv = node.getParent()
+        ASTMember m = ASTBuilder.CreateMember(node.getLoc(), node.getName(), recv)
+        m.accept(r)
+        return r.getCurrentExpr()
+    }
+
+    // fieldOf — the instance or static field `name` of `cls` or a base of it.
+    public static SemaClassAttribute fieldOf(const SemaClassType cls, const string name) {
+        SemaClassType c = cls
+        while c != null {
+            List<SemaClassAttribute> attrs = c.getAttributeList()
+            int i = 0
+            while i < attrs.size() {
+                SemaClassAttribute a = attrs.get(i)
+                if str.equals(a.getName(), name) {
+                    return a
+                }
+                i = i + 1
+            }
+            List<SemaClassType> bases = c.getBaseClasses()
+            c = null
+            if bases.size() > 0 {
+                c = bases.get(0)
+            }
+        }
+        return null
+    }
+
+    // valueCall — the call through the function value `callee`: its function is
+    // the signature of the value's type, so that the arguments, the out slots
+    // and the failure check follow the rules of a direct call. The arguments
+    // must fit the parameters (an overload lookup would have refused them).
+    public static SemaCall valueCall(const Resolver r, const ASTCall node, const SemaExpr callee,
+            const List<SemaType> argTypes) {
+        SemaType ct = callee.getType()
+        SemaFunctionType ft = ct.asFunctionType()
+        SemaFunctionBase sig = ft.getSig()
+        // the arguments, or (`q, r = f(x)`) the arguments and every out slot
+        int np = ft.paramCount()
+        int na = (int)argTypes.size()
+        bool ok = na == np
+        if ft.returnCount() > 1 && na == np + ft.returnCount() {
+            ok = true
+        }
+        List<SemaParam> sps = sig.getParams()
+        int i = 0
+        while ok && i < na {
+            SemaParam p = sps.get(i)
+            SemaType pt = p.getType()
+            SemaType at = argTypes.get(i)
+            if pt != null && at != null {
+                ok = argFitsBool(pt, at)
+                if ok == false {
+                    SemaFunctionType pft = pt.asFunctionType()
+                    SemaFunctionType aft = at.asFunctionType()
+                    if pft != null && aft != null {
+                        ok = SemaFunctionType.sameShape(pft, aft, true)
+                    }
+                }
+            }
+            i = i + 1
+        }
+        if ok == false {
+            r.diagStr2(node.getLoc(), DiagID.err_sema_fn_value_call_args, node.getName(), ct.getName())
+            return null
+        }
+        SemaCall sc = SemaBuilder.CreateCall(node, ResolverCall.callResultType(sig), sig)
+        sc.setCallee(callee)
+        return sc
+    }
+}

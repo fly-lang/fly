@@ -26,8 +26,14 @@ import fly.data.Set
 //
 // Assert codes: 1xx empty, 2xx basics, 3xx collisions, 4xx tombstones,
 // 5xx rehash, 6xx strings, 7xx element kinds, 8xx values() (fly-lang/fly#213),
-// 9xx seeded hash.
+// 9xx seeded hash, 10xx float, double and struct elements by value (fly-lang/fly#373).
 // ─────────────────────────────────────────────────────────────────────────────
+
+// An element hashed member by member (fly-lang/fly#373).
+private struct SetKeyPt {
+    int x
+    double y
+}
 
 suite SetSuite {
 
@@ -559,6 +565,74 @@ suite SetSuite {
             assert.assertStr(vs.get(0), "fig", 804)
             assert.assertStr(vs.get(1), "pear", 805)
             delete vs
+            delete s
+        }
+    }
+
+    // ── float, double and struct elements by value (fly-lang/fly#373) ────────
+    void valueKeysTest() {
+        case "double elements, -0.0 as 0.0, one NaN": {
+            Set<double> s = new Set<double>()
+            double zero = 0.0
+            double nz = -zero
+            double nan = zero / zero
+            int i = 0
+            while i < 100 {
+                s.add((double)i * 0.75)
+                i = i + 1
+            }
+            s.add(nz)                                          // 0.0 is already in
+            s.add(nan)
+            s.add(-nan)
+            assert.assertEqI((int)s.size(), 101, 1001)
+            assert.assertTrue(s.has((double)30 * 3.0 / 4.0), 1002)
+            assert.assertFalse(s.has(0.5), 1003)
+            assert.assertTrue(s.has(-nan), 1004)
+            s.remove(nan)
+            assert.assertFalse(s.has(nan), 1005)
+            delete s
+        }
+        case "float elements": {
+            Set<float> s = new Set<float>()
+            float zero = 0.0
+            float nan = zero / zero
+            float a = 2.5
+            s.add(a)
+            s.add(-zero)
+            s.add(zero)
+            s.add(nan)
+            s.add(-nan)
+            assert.assertEqI((int)s.size(), 3, 1006)
+            float five = 5.0
+            float two = 2.0
+            assert.assertTrue(s.has(five / two), 1007)
+            delete s
+        }
+        case "struct elements": {
+            Set<SetKeyPt> s = new Set<SetKeyPt>()
+            int i = 0
+            while i < 100 {
+                SetKeyPt p = {x = i % 10, y = (double)(i / 10)}
+                s.add(p)
+                s.add(p)                                       // a repeat is stored once
+                i = i + 1
+            }
+            assert.assertEqI((int)s.size(), 100, 1008)
+            int bad = 0
+            i = 0
+            while i < 100 {
+                SetKeyPt q = {x = i % 10, y = (double)(i - i % 10) / 10.0}
+                if s.has(q) == false {
+                    bad = bad + 1
+                }
+                i = i + 1
+            }
+            assert.assertEqI(bad, 0, 1009)
+            double zero = 0.0
+            SetKeyPt nz = {x = 0, y = -zero}
+            assert.assertTrue(s.has(nz), 1010)
+            SetKeyPt miss = {x = 10, y = 0.0}
+            assert.assertFalse(s.has(miss), 1011)
             delete s
         }
     }

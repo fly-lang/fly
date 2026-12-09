@@ -1,0 +1,1 @@
+does not handle: MON, TUE, WED, THU and 1 more

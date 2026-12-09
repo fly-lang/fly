@@ -1,0 +1,8 @@
+// fly-lang/fly#385: an interface declares virtual methods only; the type
+// parameter goes on the interface.
+interface Shower {
+    string show<T>(const T x)
+}
+
+void main() {
+}

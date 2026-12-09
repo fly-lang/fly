@@ -100,6 +100,12 @@ public class ResolverDecl {
         // "unknown type 'T'" (audit V4 fase 2). Call-site monomorphization is a
         // separate step.
         List<ASTType> ftps = node.getTypeParams()
+        SemaFunction ffn = fb.asFunction()
+        List<SemaTypeParam> ownTps = null
+        if ffn != null {
+            ownTps = ffn.getTypeParams()
+        }
+        bool isTemplate = false
         int fti = 0
         while fti < ftps.size() {
             ASTType ftt = ftps.get(fti)
@@ -117,13 +123,27 @@ public class ResolverDecl {
                     }
                 }
                 if have == false {
-                    SemaTypeParam fsp = new SemaTypeParam(ftp.getName())
+                    // the template's own type parameter (ResolverDecl.function),
+                    // which carries the constraints a call checks
+                    SemaTypeParam fsp = null
+                    if ownTps != null && fti < ownTps.size() {
+                        fsp = ownTps.get(fti)
+                    }
+                    if fsp == null {
+                        fsp = new SemaTypeParam(ftp.getName())
+                    }
+                    isTemplate = true
                     Symbol fpsym = new Symbol(ftp.getName(), SymbolKind.CLASS, fsp)
                     fpsym.setTypeRef(fsp)
                     bool _fok = fscope.insert(fpsym)
                 }
             }
             fti = fti + 1
+        }
+        // their constraints, now that every T of the template is in scope
+        // (`T : Comparable<T>`, fly-lang/fly#382)
+        if isTemplate && ownTps != null {
+            ResolverBound.resolveBounds(r, ftps, ownTps)
         }
 
         // explicit params
@@ -316,6 +336,26 @@ public class ResolverDecl {
     // resolveBody — resolve a function/method body against its own scope. The
     // class context is restored for METHOD bodies (Phase C runs after
     // resolveClassType cleared it): `super`/`super.x` resolution needs it.
+    // restrict — the constraints the method `m` adds to its class's type
+    // parameters (fly-lang/fly#386), put on them (`on`) or taken off.
+    public static void restrict(const SemaClassMethod m, const bool on) {
+        if m == null {
+            return
+        }
+        List<SemaTypeParam> tps = m.getRestrictedParams()
+        List<SemaType> bs = m.getRestrictions()
+        int i = 0
+        while i < tps.size() {
+            SemaTypeParam tp = tps.get(i)
+            if on {
+                tp.setRestriction(bs.get(i))
+            } else {
+                tp.setRestriction(null)
+            }
+            i = i + 1
+        }
+    }
+
     public static void resolveBody(const Resolver r, const SemaFunctionBase fb) {
         r.setCurrentFunctionBase(fb)
         r.setCurrentScope(fb.getSymbols())
@@ -337,7 +377,11 @@ public class ResolverDecl {
                 isCtor = m.isConstructor()
             }
             r.setThisWatch(isCtor)
+            // a method that restricts its class's T: in its body T satisfies the
+            // constraint it adds too (fly-lang/fly#386)
+            ResolverDecl.restrict(m, true)
             body.accept(r)
+            ResolverDecl.restrict(m, false)
             if isCtor {
                 r.reportThisValues()
             }
@@ -388,12 +432,19 @@ public class ResolverDecl {
         }
         SemaFunction ff = fb.asFunction()
         if ff != null {
-            if ff.getTypeParams().size() > 0 || ff.getGenericTemplate() != null {
+            // a lambda's parameters are those of its function type
+            // (fly-lang/fly#377)
+            if ff.getTypeParams().size() > 0 || ff.getGenericTemplate() != null || ff.isLambda() {
                 return
             }
         }
         SemaClassMethod m = fb.asClassMethod()
         if m != null {
+            // a generic method and its instances, as a generic function
+            // (fly-lang/fly#385)
+            if m.isGenericMethod() || m.isGenericInstance() {
+                return
+            }
             SemaClassType mc = m.getClass()
             if mc != null {
                 if mc.getTypeParams().size() > 0 || mc.getGenericTemplate() != null {

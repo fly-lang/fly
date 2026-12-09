@@ -296,9 +296,12 @@ public class CodeGenIntrinsics {
             // slotHashAtT(const pointer buf, const int off, const T sample, int out)
             pointer hp = CodeGenIntrinsics.slotAddr(cge, args.get(0), args.get(1))
             SemaExpr hse = args.get(2)
-            pointer hty = cge.lowerType(hse.getType())
-            pointer hlv
-            llvm.buildLoad2(b, hty, hp, "shl", hlv)
+            // a struct is inline in the slot: its value is the slot's address
+            pointer hlv = hp
+            if CodeGenOwn.structOf(hse.getType()) == null {
+                pointer hty = cge.lowerType(hse.getType())
+                llvm.buildLoad2(b, hty, hp, "shl", hlv)
+            }
             pointer hv2 = CodeGenIntrinsics.hashValue(cge, hlv, hse.getType())
             SemaExpr ho2 = args.get(3)
             pointer ha2 = cge.genAddr(ho2)
@@ -337,8 +340,9 @@ public class CodeGenIntrinsics {
                 owned = st.isString()
             }
             // a struct element releases its members (fly-lang/fly#330), an array
-            // element its reference
-            if CodeGenOwn.structOf(st) != null || (st != null && st.isArray()) {
+            // element its reference, a function value its environment's
+            // (fly-lang/fly#378)
+            if CodeGenOwn.structOf(st) != null || (st != null && (st.isArray() || st.isFunction())) {
                 pointer bps = CodeGenIntrinsics.slotAddr(cge, args.get(0), args.get(1))
                 CodeGenOwn.releaseAt(cge, bps, st)
                 return
@@ -780,10 +784,12 @@ public class CodeGenIntrinsics {
     // env_init before main. Keys cannot be chosen to collide in one probe chain
     // (HashDoS), and keys spaced by a power of two do not cluster. The mix is the
     // 64×64→128 multiply folded to 64 bits (mum, as in wyhash), with the seed in
-    // both operands: an integer (or pointer) is one mum of its 64 bits; a string
-    // one per 8 bytes, then one for the 0–7 tail bytes with the length (alloca +
-    // loop blocks — the self-host emits no phi). Every hash ends with a second
-    // mum (finish), then the 64 bits fold to 32.
+    // both operands: an integer (or pointer) is one mum of its 64 bits, a float or
+    // double one of its bits by value; a string one per 8 bytes, then one for the
+    // 0–7 tail bytes with the length (alloca + loop blocks — the self-host emits
+    // no phi); a struct (`val` the address of its storage) one per member
+    // (fly-lang/fly#373). Keys slotCmpT calls equal hash alike. Every hash ends
+    // with a second mum (finish), then the 64 bits fold to 32.
     public static pointer hashValue(const CodeGenExpr cge, const pointer val, const SemaType t) {
         LLVM llvm = cge.getLLVM()
         pointer b = cge.getBuilder()
@@ -812,29 +818,100 @@ public class CodeGenIntrinsics {
         pointer k1
         llvm.buildXor(b, seed, c1, "hk1", k1)
 
+        pointer h = 0
+        SemaClassType sc = CodeGenOwn.structOf(t)
+        if sc != null {
+            h = CodeGenIntrinsics.hashStruct(cge, sc, val, k0, k1, c2, c3)
+        } else {
+            h = CodeGenIntrinsics.hashPart(cge, val, t, k0, k1, c2, c3)
+        }
+        return CodeGenIntrinsics.finish(cge, h, c2, k1)
+    }
+
+    // hashStruct — the 64-bit part of the struct of class `sc` at address `a`:
+    // member by member in declaration order (base members first, as structCmp),
+    // h = mum(part ^ k1, h ^ c3) from h = k0; a struct member recurses. Equal
+    // structs (structCmp 0) hash alike, wherever they are stored.
+    public static pointer hashStruct(const CodeGenExpr cge, const SemaClassType sc, const pointer a, const pointer k0,
+                                     const pointer k1, const pointer c2, const pointer c3) {
+        LLVM llvm = cge.getLLVM()
+        pointer b = cge.getBuilder()
+        pointer h = k0
+        pointer sty = CodeGenIntrinsics.structTy(cge, sc)
+        List<SemaClassAttribute> attrs = CodeGenClass.allAttributes(sc)
+        int i = 0
+        while i < attrs.size() {
+            SemaClassAttribute at = attrs.get(i)
+            if at.isStatic() == false {
+                SemaType ft = at.getType()
+                int idx = CodeGenClass.fieldIndex(sc, at.getName())
+                pointer fa
+                llvm.buildStructGEP2(b, sty, a, idx, "hsf", fa)
+                pointer part = 0
+                SemaClassType fsc = CodeGenOwn.structOf(ft)
+                if fsc != null {
+                    part = CodeGenIntrinsics.hashStruct(cge, fsc, fa, k0, k1, c2, c3)
+                } else {
+                    pointer fty = cge.lowerType(ft)
+                    pointer fv
+                    llvm.buildLoad2(b, fty, fa, "hsv", fv)
+                    part = CodeGenIntrinsics.hashPart(cge, fv, ft, k0, k1, c2, c3)
+                }
+                pointer px
+                llvm.buildXor(b, part, k1, "hspx", px)
+                pointer hx
+                llvm.buildXor(b, h, c3, "hshx", hx)
+                h = CodeGenIntrinsics.mum(cge, px, hx)
+            }
+            i = i + 1
+        }
+        delete attrs
+        return h
+    }
+
+    // hashPart — the 64-bit part of one value that is not a struct, before
+    // finish: an integer, enum, bool, pointer or object handle is one mum of its
+    // bits; an array one of its data pointer (valueCmp compares arrays by
+    // reference); a float or double one of its bits with -0.0 taken as 0.0 and
+    // every NaN as one NaN (valueCmp: -0.0 equals 0.0, a NaN equals every NaN);
+    // a string one mum per 8 bytes, then one for the 0–7 tail bytes with the
+    // length.
+    public static pointer hashPart(const CodeGenExpr cge, const pointer val, const SemaType t, const pointer k0,
+                                   const pointer k1, const pointer c2, const pointer c3) {
+        LLVM llvm = cge.getLLVM()
+        pointer b = cge.getBuilder()
+        CodeGenModule cgm = cge.getCgm()
+        pointer i64t
+        llvm.int64TypeInContext(cgm.getCtx(), i64t)
+
         bool isStr = false
         if t != null {
             isStr = t.isString()
         }
         if isStr == false {
+            pointer v = val
+            if t != null && t.isArray() {
+                llvm.buildExtractValue(b, val, 0, "hsa", v)
+            } elsif t != null && t.isFloat() {
+                v = CodeGenIntrinsics.floatBits(cge, val)
+            }
             // integers, enums, bools, pointers: their bits widened to 64
             pointer vty
-            llvm.typeOf(val, vty)
-            pointer v64 = val
+            llvm.typeOf(v, vty)
+            pointer v64 = v
             if llvm.typeKind(vty) == 12 {
-                llvm.buildPtrToInt(b, val, i64t, "hshP", v64)
+                llvm.buildPtrToInt(b, v, i64t, "hshP", v64)
             } else {
                 int w = llvm.intTypeWidth(vty)
                 if w < 64 {
-                    llvm.buildZExt(b, val, i64t, "hshZ", v64)
+                    llvm.buildZExt(b, v, i64t, "hshZ", v64)
                 } elsif w > 64 {
-                    llvm.buildTrunc(b, val, i64t, "hshT", v64)
+                    llvm.buildTrunc(b, v, i64t, "hshT", v64)
                 }
             }
             pointer vx
             llvm.buildXor(b, v64, k1, "hvx", vx)
-            pointer hi = CodeGenIntrinsics.mum(cge, vx, k0)
-            return CodeGenIntrinsics.finish(cge, hi, c2, k1)
+            return CodeGenIntrinsics.mum(cge, vx, k0)
         }
 
         pointer sp
@@ -952,8 +1029,42 @@ public class CodeGenIntrinsics {
         llvm.buildLoad2(b, i64t, hSlot, "heh", eh)
         pointer ehx
         llvm.buildXor(b, eh, c3, "hehx", ehx)
-        pointer em = CodeGenIntrinsics.mum(cge, etl, ehx)
-        return CodeGenIntrinsics.finish(cge, em, c2, k1)
+        return CodeGenIntrinsics.mum(cge, etl, ehx)
+    }
+
+    // floatBits — the bits of a float (i32) or double (i64) as an integer, with
+    // -0.0 as 0.0 and every NaN as the quiet NaN, so values valueCmp calls
+    // equal have equal bits.
+    public static pointer floatBits(const CodeGenExpr cge, const pointer val) {
+        LLVM llvm = cge.getLLVM()
+        pointer b = cge.getBuilder()
+        pointer ctx = cge.getCgm().getCtx()
+        pointer fty
+        llvm.typeOf(val, fty)
+        pointer ity
+        pointer qnan
+        if llvm.typeKind(fty) == 2 {
+            llvm.int32TypeInContext(ctx, ity)
+            llvm.constInt(ity, 2143289344, false, qnan)
+        } else {
+            llvm.int64TypeInContext(ctx, ity)
+            llvm.constInt(ity, 9221120237041090560, false, qnan)
+        }
+        pointer izero
+        llvm.constInt(ity, 0, false, izero)
+        pointer fzero
+        llvm.constReal(fty, 0.0, fzero)
+        pointer bits
+        llvm.buildBitCast(b, val, ity, "hfb", bits)
+        pointer isZero
+        llvm.buildFCmp(b, 1, val, fzero, "hfz", isZero)       // OEQ: 0.0 and -0.0
+        pointer isNan
+        llvm.buildFCmp(b, 8, val, val, "hfn", isNan)          // UNO
+        pointer nz
+        llvm.buildSelect(b, isZero, izero, bits, "hfzb", nz)
+        pointer r
+        llvm.buildSelect(b, isNan, qnan, nz, "hfnb", r)
+        return r
     }
 
     // finish — the second round every hash ends with, then the fold to 32 bits:
@@ -1082,7 +1193,7 @@ public class CodeGenIntrinsics {
         int ltPred = 36                                         // ULT
         int gtPred = 34                                         // UGT
         if t != null {
-            if t.isArray() {
+            if t.isArray() || t.isFunction() {
                 llvm.buildExtractValue(b, stored, 0, "cas", sv)
                 llvm.buildExtractValue(b, key, 0, "cak", kv)
             } elsif t.isEnum() || (t.isInteger() && cge.isUnsignedInt(t) == false) {
@@ -1372,8 +1483,16 @@ public class CodeGenIntrinsics {
     // retainIfString — a %string value about to be stored in a second place
     // takes one more reference to its buffer (fly-lang/fly#319): strings are
     // shared, never copied. Returns the value unchanged. No-op for other types.
+    // A function value takes one more reference to its environment
+    // (fly-lang/fly#378): it is stored like a string.
     public static pointer retainIfString(const CodeGenExpr cge, const pointer val, const SemaType t) {
         if t == null {
+            return val
+        }
+        if t.isFunction() {
+            pointer env
+            cge.getLLVM().buildExtractValue(cge.getBuilder(), val, 1, "fenv", env)
+            cge.getCgm().emitEnvRetain(env)
             return val
         }
         if t.isString() == false {

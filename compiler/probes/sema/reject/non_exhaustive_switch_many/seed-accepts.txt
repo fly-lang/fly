@@ -1,0 +1,1 @@
+Up to 0.17.0 a switch over an enum that leaves values out was only a warning (non-exhaustive-switch); from 0.18.0 it is an error (fly-lang/fly#205).

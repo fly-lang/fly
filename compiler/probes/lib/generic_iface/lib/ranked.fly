@@ -1,0 +1,91 @@
+namespace probe.ranked
+
+import fly.data.*
+
+// The library side of the probe (see compiler/test/probes/LibProbeSuite.fly):
+// generic interfaces and constraints across a library (fly-lang/fly#382). The
+// program sees the header alone: a generic interface of the library, a class
+// implementing it and fly.data's Comparable, and generic functions and a
+// generic class whose type parameters carry constraints, which travel in the
+// text of the templates and are checked where the program names an instance.
+
+// Ranked — a generic interface: a rank and the better of two.
+public interface Ranked<T> {
+    int rank()
+    T better(const T o)
+}
+
+// Player — implements the library's generic interface and fly.data's.
+public class Player : Ranked<Player>, Comparable<Player> {
+    public int score
+
+    public Player(const int score) {
+        this.score = score
+    }
+
+    public int rank() {
+        return this.score
+    }
+
+    public Player better(const Player o) {
+        if o.score > this.score {
+            return o
+        }
+        return this
+    }
+
+    public int compare(const Player o) {
+        return this.score - o.score
+    }
+}
+
+// Unit — a base class, for a class constraint.
+public class Unit {
+    public Unit() { }
+
+    public int size() {
+        return 1
+    }
+}
+
+// best — the better of two through the generic interface.
+public T best<T : Ranked<T>>(const T a, const T b) {
+    return a.better(b)
+}
+
+// top — the greater of two through fly.data's Comparable.
+public T top<T : Comparable<T>>(const T a, const T b) {
+    if a.compare(b) >= 0 {
+        return a
+    }
+    return b
+}
+
+// sizeOf — a class constraint.
+public int sizeOf<T : Unit>(const T u) {
+    return u.size()
+}
+
+// Board — a generic class with a constraint: the best value offered.
+public class Board<T : Comparable<T>> {
+    T lead
+
+    public Board(const T first) {
+        this.lead = first
+    }
+
+    public void offer(const T v) {
+        if v.compare(this.lead) > 0 {
+            this.lead = v
+        }
+    }
+
+    public T lead() {
+        return this.lead
+    }
+}
+
+// rankOf — a call through the interface inside the library.
+public int rankOf(const Ranked<Player> r) {
+    return r.rank()
+}

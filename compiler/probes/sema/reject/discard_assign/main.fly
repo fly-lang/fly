@@ -1,0 +1,9 @@
+// `_` discards a value only in a multi-assignment: alone on the left of `=`
+// it is no variable (fly-lang/fly#391).
+int one() {
+    return 1
+}
+
+void main() {
+    _ = one()
+}

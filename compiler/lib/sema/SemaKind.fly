@@ -72,5 +72,17 @@ public enum SemaKind {
 
     // Appended LAST on purpose: this enum's numbering is observable through the
     // bootstrap, so a new value goes at the end rather than beside its family.
-    ARRAY_ACCESS
+    ARRAY_ACCESS,
+    VALUE_OP,
+
+    // fly-lang/fly#376: a function type, and a named function used as a value
+    TYPE_FUNCTION,
+    FUNC_REF,
+
+    // fly-lang/fly#390: a string literal with interpolations
+    INTERP,
+
+    // fly-lang/fly#391: `_` as a receiver of a multi-assignment, and its type
+    // until the callee is chosen
+    DISCARD
 }

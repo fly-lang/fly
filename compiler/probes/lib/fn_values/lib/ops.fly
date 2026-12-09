@@ -1,0 +1,61 @@
+namespace probe.ops
+
+// The library side of the probe (see compiler/test/probes/LibProbeSuite.fly):
+// function types in a header (fly-lang/fly#376). A program calls through the
+// header a function that takes a function value, one that returns one, one
+// whose parameter is `nofail`, and reads a field holding one.
+public int twice(const (int)(const int) f, const int x) {
+    return f(f(x))
+}
+
+public int safely(const (int)(const int) nofail f, const int x) {
+    return f(x)
+}
+
+public int inc(const int x) {
+    return x + 1
+}
+
+public int neg(const int x) nofail {
+    return 0 - x
+}
+
+public (int)(const int) pick(const bool negate) {
+    if negate {
+        return neg
+    }
+    return inc
+}
+
+// a function value made here that can fail: a program whose own values of
+// this shape never fail still checks a call through it (fly-lang/fly#389)
+int capped(const long x) {
+    if x > 100 {
+        fail 17, "too big"
+    }
+    return (int)x
+}
+
+public (int)(const long) risky() {
+    return capped
+}
+
+public int, int split(const (int, int)(const int) f, const int x) {
+    int a = 0
+    int b = 0
+    a, b = f(x)
+    return a, b
+}
+
+public class Op {
+
+    public (int)(const int) run
+
+    public Op(const (int)(const int) run) {
+        this.run = run
+    }
+
+    public int apply(const int x) {
+        return this.run(x)
+    }
+}

@@ -1,0 +1,12 @@
+int size(const int x) {
+    return x
+}
+
+int size(const string s) {
+    return 1
+}
+
+void main() {
+    int n = 0
+    n = size
+}

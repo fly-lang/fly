@@ -1,0 +1,53 @@
+namespace probe.prog
+
+// The program side: lambdas given to the library and taken from it, the
+// library's generic code specialized here with its lambdas, and a lambda of
+// the program next to one of the library (each object has its own lambda
+// functions, internal to it).
+import probe.lam
+import fly.str
+
+void main() {
+    (int)(const int) d = lam.doubler()
+    if d(4) != 8 {
+        fail 1
+    }
+    if lam.applyTo((const int x) { return x - 1 }, 10) != 9 {
+        fail 2
+    }
+    if lam.same(5) != 5 {
+        fail 3
+    }
+    if str.equals(lam.same("s"), "s") == false {
+        fail 4
+    }
+    lam.Cell<int> c = new lam.Cell<int>(3)
+    if c.get() != 3 {
+        fail 5
+    }
+    delete c
+    (int)(const int) mine = (const int x) {
+        return x + 100
+    }
+    if mine(1) != 101 || d(1) != 2 {
+        fail 6
+    }
+    // closures across the header (fly-lang/fly#378)
+    (string)() g = lam.greeter("lib")
+    if str.equals(g(), "hello lib") == false {
+        fail 7
+    }
+    string tail = "!" + "?"
+    lam.Keeper k = new lam.Keeper()
+    k.keep(() {
+        return "prog" + tail
+    })
+    if str.equals(k.call(), "prog!?") == false {
+        fail 8
+    }
+    delete k
+    (int)() l = lam.later(42)
+    if l() != 42 {
+        fail 9
+    }
+}

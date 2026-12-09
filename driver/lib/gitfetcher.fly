@@ -243,7 +243,7 @@ public class GitFetcher {
     // manifest parser code.
     public Manifest readManifest(const string name, const string entry, int errOut) {
         string mpath = str.concat(entry, "/Manifest.fly")
-        if fs.exists(mpath) == false {
+        if manifestState(entry) != 0 {
             errOut = 1
             return new Manifest()
         }
@@ -306,7 +306,7 @@ public class GitFetcher {
                 if str.startsWith(ref, "refs/tags/") {
                     string tag = str.substring(ref, 10, str.len(ref))
                     // annotated tags are listed twice, the second as "<tag>^{}"
-                    if str.endsWith(tag, "^{}") == false {
+                    if str.endsWith(tag, "^\x7B\x7D") == false {
                         string acc = str.concat(res, str.concat(tag, nl))
                         res = acc
                     }

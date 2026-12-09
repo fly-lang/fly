@@ -1,7 +1,7 @@
 namespace fly.compiler.target
 import fly.compiler.target.*
 
-// WebAssembly — wasm32 / wasm64. clang-verified LLVM-20 layouts (with the modern
+// WebAssembly — wasm32 / wasm64. Layouts of the LLVM 22 target machines (with the modern
 // p10/p20 address spaces).
 
 public void wasm32Populate(const TargetInfo ti) {

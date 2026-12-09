@@ -169,7 +169,7 @@ public class Driver {
         string stdLibDir = ""           // auto-discovered <install>/lib: stdlib .fly source
         string toolchainLibDirs = ";"   // -L, repeatable (";a;b;"): package dirs, in the order given
         string mingwSysrootDir = ""     // --mingw-sysroot: mingw/UCRT sysroot (Windows link)
-        string llvmLibDir = ""          // --llvm-lib-dir: dir holding LLVM-20.lib (Windows LLVM-C link)
+        string llvmLibDir = ""          // --llvm-lib-dir: dir holding LLVM-22.lib (Windows LLVM-C link)
         string linkLibs = ";"           // ";-lfoo;" native [link] deps
         string rpaths = ";"             // ";dir;" --rpath run-time search paths
         string libInputs = ";"          // ";lib1.a;lib2.a;" — package archives from the -L dir
@@ -1273,7 +1273,7 @@ public class Driver {
 
     // isToolchainDynLib — a dynamic library the toolchain ships in its own lib
     // dir (LLVM, lldb). That directory is a -L dir of every build of the tree,
-    // and a program asks for LLVM by name (`-lLLVM-20`), never by being handed
+    // and a program asks for LLVM by name (`-lLLVM-22`), never by being handed
     // whatever lies there. Also the shared runtime the ToolChain links next to
     // a build and links itself (fly-lang/fly#290).
     public bool isToolchainDynLib(const string entry) {
@@ -1740,7 +1740,7 @@ public class Driver {
         io.printErrLn("  (these three axes are independent; combining them incompatibly is an error)")
         io.printErrLn("  --runtime-lib-dir <dir>  dir holding fly_std_lib.a / fly_runtime_lib.a")
         io.printErrLn("  --mingw-sysroot <dir>  mingw/UCRT sysroot for Windows linking (default: <exe>/mingw)")
-        io.printErrLn("  --llvm-lib-dir <dir>   dir holding LLVM-20.lib for LLVM-C programs (default: <exe>/llvm/lib)")
+        io.printErrLn("  --llvm-lib-dir <dir>   dir holding LLVM-22.lib for LLVM-C programs (default: <exe>/llvm/lib)")
         io.printErrLn("  -L <dir>             package dir: .fly.h headers resolve imports, its .a/.lib and its dynamic")
         io.printErrLn("                       libraries are linked; an archive wins over a dynamic library of")
         io.printErrLn("                       its name (repeatable)")
@@ -1763,7 +1763,7 @@ public class Driver {
         io.printErrLn("  --target-cpu <cpu>   target CPU, e.g. x86-64-v3 (default: generic);")
         io.printErrLn("                       LLVM warns on a name it does not know and builds for a generic CPU")
         io.printErrLn("  --no-output     type-check only, produce no output")
-        io.printErrLn("  --test[=Method] compile in test mode (test {} blocks + suites); with a value, run only that test-method")
+        io.printErrLn("  --test[=Method] compile in test mode (test \x7B\x7D blocks + suites); with a value, run only that test-method")
         io.printErrLn("  --suite[=Sel]   build the suite test exe AND run it (fly exits with the run's code).")
         io.printErrLn("                  Sel: a suite name, a qualified ns.SuiteName, or a NAMESPACE —")
         io.printErrLn("                  a namespace runs every suite declared under it (prefix match)")
@@ -1782,8 +1782,7 @@ public class Driver {
         io.printErrLn("  -w, --no-warning  report no warning")
         io.printErrLn("  --warnings-as-errors  a warning fails the build like an error")
         io.printErrLn("  --no-warn=NAME  switch off a warning: unused-variable, unused-import, shadow,")
-        io.printErrLn("                  lossy-conversion, non-exhaustive-switch, header-private,")
-        io.printErrLn("                  missing-const")
+        io.printErrLn("                  lossy-conversion, header-private, missing-const")
         io.printErrLn("  --version       print version")
         io.printErrLn("  --help          display this help")
     }
@@ -2052,6 +2051,11 @@ public class Driver {
         }
         if pr != 0 {
             return pr
+        }
+        // a `manifest.fly` with no `Manifest.fly` is a project with a misnamed
+        // manifest: every project command stops on it (fly-lang/fly#404)
+        if str.equals(cmd, "fmt") == false && fly.driver.misnamedManifest("") {
+            return 1
         }
         if str.equals(cmd, "init") {
             return fly.driver.cmdInit(this.pkgValue("--name"), this.pkgValue("--version"))

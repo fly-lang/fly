@@ -254,6 +254,24 @@ public class CodeGenError {
                 return
             }
         }
+        CodeGenError.propagateTo(cge, callee, 0 - 1)
+    }
+
+    // propagateGroup — propagate after a call that reaches one of group `g`
+    // (fly-lang/fly#364, CodeGenModule.addGroup): no check when all of them are
+    // `nofail` (or there are none); else one recorded with the group, dropped
+    // when none of them can fail.
+    public static void propagateGroup(const CodeGenExpr cge, const int g) {
+        if cge.getCgm().groupNofail(g) {
+            return
+        }
+        CodeGenError.propagateTo(cge, null, g)
+    }
+
+    // propagateTo — the check itself, recorded with `callee`, or with group
+    // `g` when it is not -1 (-2 - s: the shape `s` of a function value,
+    // fly-lang/fly#389); with neither, one that always stays.
+    public static void propagateTo(const CodeGenExpr cge, const SemaFunctionBase callee, const int g) {
         if cge.isTerminated() {
             return
         }
@@ -313,8 +331,10 @@ public class CodeGenError {
         }
         cge.setTerminated(true)
         cge.position(okBB)
-        if callee != null {
-            cge.getCgm().noteCheck(cge.getFunction(), callee, cbr, exitsHere)
+        if g != 0 - 1 {
+            cge.getCgm().noteCheckGroup(cge.getFailNode(), g, cbr, exitsHere)
+        } elsif callee != null {
+            cge.getCgm().noteCheck(cge.getFailNode(), callee, cbr, exitsHere)
         } elsif exitsHere {
             cge.noteFailSource()
         }

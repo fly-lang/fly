@@ -1,0 +1,13 @@
+// fly-lang/fly#385 with fly-lang/fly#383: a generic method is checked where it
+// is written, even with no call.
+class A {
+    public A() {
+    }
+
+    public int next<T>(const T x) {
+        return x + 1
+    }
+}
+
+void main() {
+}

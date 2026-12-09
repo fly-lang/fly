@@ -1,12 +1,15 @@
 import fly.assert
+import fly.data.*
 import fly.str
 
 // ─────────────────────────────────────────────────────────────────────────────
 // ExecGenericsSuite — EXECUTED monomorphization semantics (bug-hunt Phase 1):
 // instantiation independence, non-int type arguments, generic free functions
-// with inference, and bounds.
+// with inference, and bounds; explicit type arguments (fly-lang/fly#384).
 //
-// Assert codes: 1xx class instantiation, 2xx inference, 3xx bounds, 4xx mixes.
+// Assert codes: 1xx class instantiation, 2xx inference, 3xx bounds, 4xx mixes,
+// 5xx explicit type arguments, 6xx generic methods (fly-lang/fly#385), 7xx
+// methods that restrict the class's type parameter (fly-lang/fly#386).
 // ─────────────────────────────────────────────────────────────────────────────
 
 public class ExecBox<T> {
@@ -39,7 +42,7 @@ public class ExecPen<T : ExecBeast> {
     }
 }
 
-int execGenIdentity<T>(const T x) {
+T execGenIdentity<T>(const T x) {
     return x
 }
 
@@ -52,11 +55,158 @@ T execGenLast<T>(const T[] xs) {
     return r
 }
 
+// T only in the return: callable with its type argument written
+T execGenMake<T>() {
+    T t
+    return t
+}
+
+A execGenFirst<A, B>(const A a, const B b) {
+    return a
+}
+
+int execGenApply(const (long)(const long) f, const long x) {
+    return (int)f(x)
+}
+
 T execGenPick<T>(const T a, const T b, const bool second = true) {
     if second {
         return b
     }
     return a
+}
+
+// generic methods (fly-lang/fly#385): in a generic class and in a plain one
+public class ExecGmPerson {
+    public string name
+
+    public ExecGmPerson(const string n) {
+        this.name = n
+    }
+}
+
+public class ExecGmBox<T> {
+    T v
+
+    public ExecGmBox(const T v) {
+        this.v = v
+    }
+
+    public U apply<U>(const (U)(const T) f) {
+        return f(this.v)
+    }
+
+    public ExecGmBox<U> map<U>(const (U)(const T) f) {
+        return new ExecGmBox<U>(f(this.v))
+    }
+
+    public T get() {
+        return this.v
+    }
+}
+
+public class ExecGmUtil {
+    public ExecGmUtil() {
+    }
+
+    public A first<A, B>(const A a, const B b) {
+        return a
+    }
+
+    public static T make<T>() {
+        T t
+        return t
+    }
+
+    public int twice<T>(const T a) {
+        T b = this.keep(a)
+        return this.one(b) + one(b)
+    }
+
+    T keep<T>(const T a) {
+        return a
+    }
+
+    int one<T>(const T a) {
+        return 1
+    }
+}
+
+string execGmName(const ExecGmPerson p) {
+    return p.name
+}
+
+// methods that restrict the class's type parameter (fly-lang/fly#386): each is
+// there only for the instances that satisfy its constraint
+public class ExecRmSock {
+    public int fd
+
+    public ExecRmSock(const int fd) {
+        this.fd = fd
+    }
+}
+
+public class ExecRmPair<T> {
+    public T a
+    public T b
+
+    public ExecRmPair(const T a, const T b) {
+        this.a = a
+        this.b = b
+    }
+
+    public T first() {
+        return this.a
+    }
+
+    public T max<T : Comparable<T>>() {
+        if this.a.compare(this.b) >= 0 {
+            return this.a
+        }
+        return this.b
+    }
+
+    public T min<T : Comparable<T>>() {
+        if this.max().compare(this.a) == 0 {
+            return this.b
+        }
+        return this.a
+    }
+
+    public bool same<T : Equatable<T>>() {
+        return this.a.equals(this.b)
+    }
+
+    public U choose<T : Comparable<T>, U>(const U x, const U y) {
+        if this.a.compare(this.b) >= 0 {
+            return x
+        }
+        return y
+    }
+}
+
+public class ExecRmTable<K : Hashable<K>, V> {
+    public K k1
+    public K k2
+    public V v
+
+    public ExecRmTable(const K k1, const K k2, const V v) {
+        this.k1 = k1
+        this.k2 = k2
+        this.v = v
+    }
+
+    public K smaller<K : Comparable<K>>() {
+        if this.k1.compare(this.k2) <= 0 {
+            return this.k1
+        }
+        return this.k2
+    }
+
+    public int hashOfSmaller<K : Comparable<K>>() {
+        K s = this.smaller()
+        return s.hash()
+    }
 }
 
 suite ExecGenericsSuite {
@@ -128,6 +278,107 @@ suite ExecGenericsSuite {
             assert.assertEqI(back.legs(), 4, 401)
             delete a
             delete b
+        }
+    }
+
+    void explicitTest() {
+        case "a type parameter only in the return": {
+            int z = execGenMake<int>()
+            string s = execGenMake<string>()
+            assert.assertEqI(z, 0, 501)
+            assert.assertTrue(str.isEmpty(s), 502)
+        }
+        case "the written type wins over the argument's": {
+            long l = execGenIdentity<long>(3)
+            assert.assertEqL(l, 3, 511)
+            long big = execGenPick<long>(1, 4294967296)
+            assert.assertEqL(big, 4294967296, 512)
+        }
+        case "two type parameters": {
+            string f = execGenFirst<string, int>("a", 1)
+            assert.assertStr(f, "a", 521)
+        }
+        case "an instance as a function value": {
+            (long)(const long) g = execGenIdentity<long>
+            assert.assertEqL(g(7), 7, 531)
+            assert.assertEqI(execGenApply(execGenIdentity<long>, 9), 9, 532)
+        }
+        case "a comparison stays a comparison": {
+            int a = 1
+            int b = 2
+            bool lt = a < b
+            bool both = a < b && b > a
+            assert.assertTrue(lt, 541)
+            assert.assertTrue(both, 542)
+        }
+    }
+
+    void methodTest() {
+        case "map<string> with a lambda in a generic class": {
+            ExecGmPerson p = new ExecGmPerson("ann")
+            ExecGmBox<ExecGmPerson> b = new ExecGmBox<ExecGmPerson>(p)
+            ExecGmBox<string> names = b.map<string>((const ExecGmPerson x) {
+                return x.name
+            })
+            assert.assertStr(names.get(), "ann", 601)
+            delete names
+            delete b
+            delete p
+        }
+        case "U inferred from a named function's signature": {
+            ExecGmPerson p = new ExecGmPerson("bob")
+            ExecGmBox<ExecGmPerson> b = new ExecGmBox<ExecGmPerson>(p)
+            string n = b.apply(execGmName)
+            assert.assertStr(n, "bob", 611)
+            delete b
+            delete p
+        }
+        case "in a plain class: inferred, written, static": {
+            ExecGmUtil u = new ExecGmUtil()
+            assert.assertEqI(u.first(3, "x"), 3, 621)
+            assert.assertStr(u.first<string, int>("a", 1), "a", 622)
+            assert.assertEqI(ExecGmUtil.make<int>(), 0, 623)
+            delete u
+        }
+        case "a generic method calls others, with and without this": {
+            ExecGmUtil u = new ExecGmUtil()
+            assert.assertEqI(u.twice(true), 2, 631)
+            assert.assertEqI(u.twice("s"), 2, 632)
+            delete u
+        }
+    }
+
+    void restrictedTest() {
+        case "a restricted method on instances that satisfy it": {
+            ExecRmPair<int> nums = new ExecRmPair<int>(3, 7)
+            assert.assertEqI(nums.max(), 7, 701)
+            assert.assertEqI(nums.min(), 3, 702)
+            assert.assertTrue(nums.same() == false, 703)
+            ExecRmPair<string> words = new ExecRmPair<string>("pear", "apple")
+            assert.assertStr(words.max(), "pear", 704)
+            assert.assertStr(words.choose("x", "y"), "x", 705)
+            assert.assertEqI(nums.choose(1, 2), 2, 706)
+            delete words
+            delete nums
+        }
+        case "an instance that does not satisfy it keeps its other methods": {
+            ExecRmSock s1 = new ExecRmSock(1)
+            ExecRmSock s2 = new ExecRmSock(2)
+            ExecRmPair<ExecRmSock> socks = new ExecRmPair<ExecRmSock>(s1, s2)
+            assert.assertEqI(socks.first().fd, 1, 711)
+            delete socks
+            delete s2
+            delete s1
+        }
+        case "the class's constraint and the method's both hold": {
+            ExecRmTable<int, string> t = new ExecRmTable<int, string>(9, 4, "x")
+            assert.assertEqI(t.smaller(), 4, 721)
+            int four = 4
+            assert.assertEqI(t.hashOfSmaller(), four.hash(), 722)
+            ExecRmTable<string, int> u = new ExecRmTable<string, int>("b", "a", 1)
+            assert.assertStr(u.smaller(), "a", 723)
+            delete u
+            delete t
         }
     }
 }

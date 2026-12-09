@@ -1,0 +1,287 @@
+import fly.assert
+import fly.data.List
+import fly.data.Equatable
+import fly.str
+
+// ─────────────────────────────────────────────────────────────────────────────
+// ExecLambdaSuite — lambdas without captures, EXECUTED (fly-lang/fly#377): a
+// lambda `(Type name, …) { body }` passed to a parameter, stored in a variable
+// and in a field, returned, put in a List; its return types and its `nofail`
+// taken from the target type; a failure through it; a lambda inside a generic
+// class and a generic function, using their `T`.
+//
+// Assert codes: 1xx where a lambda goes, 2xx returns and shapes, 3xx failures
+// and nofail, 4xx generics, 5xx lambdas inside lambdas.
+// ─────────────────────────────────────────────────────────────────────────────
+
+int lmTwice(const (int)(const int) f, const int x) {
+    return f(f(x))
+}
+
+int lmSafe(const (int)(const int) nofail f, const int x) {
+    return f(x)
+}
+
+(int)(const int) lmAdder() {
+    return (const int a) {
+        return a + 10
+    }
+}
+
+int lmCheck(const int x) {
+    if x < 0 {
+        fail 5, "negative"
+    }
+    return x
+}
+
+int, string lmSplit(const (int, string)(const int) f, const int x) {
+    int a = 0
+    string b = ""
+    a, b = f(x)
+    return a, b
+}
+
+T lmApply<T>(const (T)(const T) f, const T x) {
+    return f(x)
+}
+
+U lmKeep<U>(const U x) {
+    (U)(const U) k = (const U a) {
+        U b = a
+        return b
+    }
+    return k(x)
+}
+
+public class LmHolder {
+
+    static int base = 1000
+
+    public (int)(const int) op
+
+    public LmHolder() {
+        this.op = (const int a) {
+            return a * 2
+        }
+    }
+
+    public static int top() {
+        return 7
+    }
+
+    // a lambda in a method: the class's statics, and its own objects
+    public (int)(const int) withStatics() {
+        return (const int a) {
+            LmHolder h = new LmHolder()
+            int r = h.op(a) + base + LmHolder.top()
+            delete h
+            return r
+        }
+    }
+}
+
+// its T is compared through its constraint: a template's body has no
+// operator on a T (fly-lang/fly#383)
+public class LmBox<T : Equatable<T>> {
+
+    T v
+
+    public LmBox(const T v) {
+        this.v = v
+    }
+
+    public T same() {
+        (T)(const T) id = (const T x) {
+            T y = x
+            return y
+        }
+        return id(this.v)
+    }
+
+    public (bool)(const T, const T) equal() {
+        return (const T a, const T b) {
+            return a.equals(b)
+        }
+    }
+}
+
+suite ExecLambdaSuite {
+
+    void placeTest() {
+        case "a lambda in a variable": {
+            (int)(const int) f = (const int a) {
+                return a + 1
+            }
+            assert.assertEqI(f(41), 42, 101)
+        }
+        case "a lambda assigned to a variable again": {
+            (int)(const int) f = (const int a) {
+                return a + 1
+            }
+            f = (const int a) {
+                return a - 1
+            }
+            assert.assertEqI(f(41), 40, 102)
+        }
+        case "a lambda passed to a parameter": {
+            assert.assertEqI(lmTwice((const int a) { return a * 3 }, 2), 18, 111)
+        }
+        case "a lambda returned": {
+            (int)(const int) g = lmAdder()
+            assert.assertEqI(g(5), 15, 121)
+        }
+        case "a lambda in a field": {
+            LmHolder h = new LmHolder()
+            assert.assertEqI(h.op(21), 42, 131)
+            h.op = (const int a) {
+                return a - 21
+            }
+            assert.assertEqI(h.op(21), 0, 132)
+            delete h
+        }
+        case "a lambda in a method uses statics and its own objects": {
+            LmHolder h = new LmHolder()
+            (int)(const int) f = h.withStatics()
+            delete h
+            assert.assertEqI(f(1), 1009, 151)
+        }
+        case "a lambda in a List": {
+            List<(int)(const int)> l = new List<(int)(const int)>()
+            l.add((const int a) { return a + 100 })
+            l.add((const int a) { return a * 100 })
+            (int)(const int) first = l.get(0)
+            (int)(const int) second = l.get(1)
+            assert.assertEqI(first(1) + second(2), 301, 141)
+            delete l
+        }
+    }
+
+    void shapeTest() {
+        case "a void lambda": {
+            LmHolder h = new LmHolder()
+            (void)(const LmHolder) reset = (const LmHolder x) {
+                x.op = (const int a) {
+                    return 0
+                }
+            }
+            reset(h)
+            assert.assertEqI(h.op(9), 0, 201)
+            delete h
+        }
+        case "a lambda with no parameter": {
+            (string)() hello = () {
+                return "hello"
+            }
+            assert.assertStr(hello(), "hello", 211)
+        }
+        case "a lambda with two results": {
+            int n = 0
+            string s = ""
+            n, s = lmSplit((const int a) { return a, str.convert(a * 100) }, 3)
+            assert.assertEqI(n, 3, 221)
+            assert.assertStr(s, "300", 222)
+        }
+        case "a lambda over strings": {
+            (string)(const string, const string) join = (const string a, const string b) {
+                return a + "-" + b
+            }
+            assert.assertStr(join("a", "b"), "a-b", 231)
+        }
+    }
+
+    void failureTest() {
+        case "a failure comes back through the lambda": {
+            (int)(const int) f = (const int a) {
+                return lmCheck(a)
+            }
+            int r = 0
+            handle {
+                r = f(-1)
+            }
+            bool caught = error
+            assert.assertTrue(caught, 301)
+            assert.assertEqI(f(3), 3, 302)
+        }
+        case "a lambda that fails": {
+            (int)(const int) f = (const int a) {
+                if a > 0 {
+                    fail 8
+                }
+                return a
+            }
+            int r = f(1)
+            r = r + 1
+        } expect fail 8
+        case "a nofail lambda": {
+            (int)(const int) nofail n = (const int a) {
+                return 0 - a
+            }
+            assert.assertEqI(n(4), -4, 311)
+            assert.assertEqI(lmSafe((const int a) { return a * a }, 5), 25, 312)
+        }
+        case "a nofail lambda that handles a failure": {
+            (int)(const int) nofail n = (const int a) {
+                int r = 0
+                handle {
+                    r = lmCheck(a)
+                }
+                if error {
+                    return -1
+                }
+                return r
+            }
+            assert.assertEqI(n(-3), -1, 321)
+            assert.assertEqI(n(3), 3, 322)
+        }
+        case "a failure that reaches the edge of a nofail lambda": {
+            (int)(const int) nofail n = (const int a) {
+                return lmCheck(a)
+            }
+            int r = n(-1)
+            r = r + 1
+        } expect fail 134, "error 134: a failure cannot leave the nofail function 'lambda'"
+    }
+
+    void genericTest() {
+        case "a lambda inside a generic class uses its T": {
+            LmBox<int> b = new LmBox<int>(7)
+            assert.assertEqI(b.same(), 7, 401)
+            (bool)(const int, const int) eq = b.equal()
+            assert.assertTrue(eq(3, 3), 402)
+            assert.assertFalse(eq(3, 4), 403)
+            delete b
+            LmBox<string> s = new LmBox<string>("fly")
+            assert.assertStr(s.same(), "fly", 404)
+            delete s
+        }
+        case "a lambda inside a generic function uses its T": {
+            assert.assertEqI(lmKeep(5), 5, 411)
+            assert.assertStr(lmKeep("x"), "x", 412)
+        }
+        case "a lambda passed to a generic function": {
+            assert.assertEqI(lmApply((const int a) { return a + 5 }, 1), 6, 421)
+        }
+    }
+
+    void nestedTest() {
+        case "a lambda inside a lambda": {
+            (int)(const int) outer = (const int a) {
+                (int)(const int) inner = (const int x) {
+                    return x * 10
+                }
+                return inner(a) + 1
+            }
+            assert.assertEqI(outer(4), 41, 501)
+        }
+        case "a lambda that returns a lambda": {
+            ((int)(const int))() make = () {
+                return (const int x) {
+                    return x + 2
+                }
+            }
+            (int)(const int) f = make()
+            assert.assertEqI(f(1), 3, 511)
+        }
+    }
+}

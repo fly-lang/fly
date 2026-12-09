@@ -28,7 +28,10 @@ $ErrorActionPreference = 'Stop'
 #
 # The literals below are the source of truth; CI may override via env so this
 # stays in sync with the cache key.
-$LLVM_VERSION = if ($env:LLVM_VERSION) { $env:LLVM_VERSION } else { "20.1.8" }
+# From release/0.18.X: LLVM 22.1.8 (fly-lang/fly#372). The 0.17.0 seed needs no
+# LLVM from here: its archive carries its own LLVM-C.dll (LLVM 20), which stage 1
+# hardlinks next to fly0.exe, so 20.1.8 is no longer downloaded.
+$LLVM_VERSION = if ($env:LLVM_VERSION) { $env:LLVM_VERSION } else { "22.1.8" }
 # 0.13.13 brought the array subscript `k[i]`, `C[N]` declarations and
 # reference-counted array buffers — the syntax the tree may use is bounded by
 # what the seed can parse, since it compiles everything at stage 1.
@@ -76,8 +79,17 @@ $LLVM_VERSION = if ($env:LLVM_VERSION) { $env:LLVM_VERSION } else { "20.1.8" }
 # writes symbols with the namespace and type in full, and links a program
 # against the compiler library. Chain from scratch: 0.13.19 -> release/0.14.X ->
 # 0.14.9 -> release/0.15.X -> 0.15.2 -> release/0.16.X -> 0.16.0 -> this branch.
-# What the tree may use is bounded by what 0.16.0 can compile.
-$FLY_VERSION  = if ($env:FLY_VERSION)  { $env:FLY_VERSION }  else { "0.16.0" }
+# What the tree could use was bounded by what 0.16.0 could compile.
+#
+# From release/0.18.X the seed is the 0.17.0 self-host release (fly-lang/fly#375):
+# it knows the workspace (Workspace.fly, fly-lang/fly#297), so stage 1 is one
+# `fly build` like stage 2; fly.exe links the compiler library fly_compiler.dll
+# and the shared runtime fly_runtime.dll (fly-lang/fly#354); and its archive has
+# no bin\ (fly-lang/fly#365): fly.exe and its DLLs at the top, lib\ beside them.
+# Chain from scratch: 0.13.19 -> release/0.14.X -> 0.14.9 -> release/0.15.X ->
+# 0.15.2 -> release/0.16.X -> 0.16.0 -> release/0.17.X -> 0.17.0 -> this branch.
+# What the tree may use is bounded by what 0.17.0 can compile.
+$FLY_VERSION  = if ($env:FLY_VERSION)  { $env:FLY_VERSION }  else { "0.17.0" }
 
 # Resolve everything against the PROJECT ROOT (this script lives in ci\windows\,
 # two levels down) so the downloads land next to the build regardless of the
@@ -99,7 +111,8 @@ $flyExe   = Join-Path $flyBin 'fly.exe'
 # digests GitHub records for the release assets. When bumping LLVM_VERSION or
 # MINGW_VERSION, pin the new hash here (and the Linux LLVM one in stage0.sh).
 # FLY_LLVM_SHA256 / FLY_MINGW_SHA256 override; `none` skips (testing only).
-$LLVM_SHA256_TABLE  = @{ '20.1.8'   = '4681ffc5da525a3498ffc1acdfc7b95b8d1b8616759f624dd247ded537435a12' }
+$LLVM_SHA256_TABLE  = @{ '20.1.8'   = '4681ffc5da525a3498ffc1acdfc7b95b8d1b8616759f624dd247ded537435a12'
+                        '22.1.8'   = '3826e84009b839c983a3afbdc020ae5f4e645887ce12c2797b9f11b65c4fca81' }
 $MINGW_SHA256_TABLE = @{ '20260616' = 'b9b68a4d276e16fa25802aaba458e4638f64b3884c290aaccdc2d87083b6ca35' }
 
 # Assert-Archive - check a downloaded archive against its pinned hash; on any
@@ -137,6 +150,24 @@ function Assert-Archive([string]$what, [string]$path, [string]$expected) {
 # Skip the download when all are present (the local equivalent of a CI cache
 # hit — keep this list in sync with the extraction allowlist below AND the
 # fly-llvm cache key in .github/workflows/build-windows.yml).
+# The version the files below came from is written to llvm\fly-llvm-version:
+# present files of ANOTHER version (a checkout that ran with the previous pin,
+# or a worktree whose llvm is a junction to such a checkout's) are not reused.
+# A junction is only unlinked, never emptied: its target belongs to another
+# checkout, which may be building with it right now.
+$llvmDir   = Join-Path $buildDir 'llvm'
+$llvmStamp = Join-Path $llvmDir 'fly-llvm-version'
+$llvmHave  = if (Test-Path $llvmStamp) { (Get-Content -Raw $llvmStamp).Trim() } else { '' }
+if ((Test-Path $llvmDir) -and $llvmHave -ne $LLVM_VERSION) {
+    $item = Get-Item $llvmDir -Force
+    if ($item.LinkType) {
+        Write-Host "stage0: .fly\bootstrap\llvm links to LLVM '$llvmHave', pinned is $LLVM_VERSION - unlinking it."
+        $item.Delete()
+    } else {
+        Write-Host "stage0: .fly\bootstrap\llvm holds LLVM '$llvmHave', pinned is $LLVM_VERSION - replacing it."
+        Remove-Item -LiteralPath $llvmDir -Recurse -Force
+    }
+}
 if (-not (Test-Path "$llvmLib\LLVM-C.lib") -or -not (Test-Path "$llvmBin\LLVM-C.dll") -or
     -not (Test-Path "$llvmBin\lld-link.exe") -or -not (Test-Path "$llvmBin\ld.lld.exe") -or
     -not (Test-Path "$llvmBin\lldb.exe") -or -not (Test-Path "$llvmBin\liblldb.dll") -or
@@ -166,15 +197,17 @@ if (-not (Test-Path "$llvmLib\LLVM-C.lib") -or -not (Test-Path "$llvmBin\LLVM-C.
         }
     } finally { $zip.Dispose() }
     Remove-Item $zipPath
+    Set-Content -LiteralPath $llvmStamp -Value $LLVM_VERSION -NoNewline
 }
 
 # --- Configure LLVM for the linker -------------------------------------------
-# The self-host compiler declares its backend as `libLLVM-20.so` (see
+# The self-host compiler declares its backend as `libLLVM-22.so` (see
 # compiler/lib/codegen/LLVMApi.fly); on Windows the toolchain maps that to the link
-# name `LLVM-20.lib`. Alias LLVM-C.lib -> LLVM-20.lib: it is the import lib for
+# name `LLVM-22.lib`. Alias LLVM-C.lib -> LLVM-22.lib: it is the import lib for
 # LLVM-C.dll, which (in the fly-lang build) exports every symbol the generated
 # code references. A copy avoids symlink privilege gotchas.
-Copy-Item "$llvmLib\LLVM-C.lib" "$llvmLib\LLVM-20.lib" -Force
+$llvmMajor = $LLVM_VERSION.Split('.')[0]
+Copy-Item "$llvmLib\LLVM-C.lib" "$llvmLib\LLVM-$llvmMajor.lib" -Force
 
 # === mingw / UCRT sysroot (mstorsjo/llvm-mingw) ==============================
 # The self-contained Windows toolchain links user programs AND fly.exe itself
@@ -247,12 +280,16 @@ Assert-LdLld                                   # .fly\bootstrap\llvm\bin\ld.lld.
 #   0.16.0   fly-0.16.0-win-x64.zip, the self-host release of 2026-12-05 (tag
 #            v0.16.0, release/0.16.X 0a8f59c6a, main 5c705e1cc): the seed of
 #            release/0.17.X (SHA256SUMS of the release)
+#   0.17.0   fly-0.17.0-win-x64.zip, the self-host release of 2026-12-07 (tag
+#            v0.17.0, release/0.17.X e0b45a989): the seed of release/0.18.X, the
+#            first Windows seed without bin\ (SHA256SUMS of the release)
 $SEED_SHA256_TABLE = @{
     '0.13.18' = 'fa0f7507f60e34905e502a593ede54e56624b41d9c0ebf404112ad4e77e748ab'
     '0.13.19' = '60d8d6ed6b91fb02b215604c837fbfe031e4136eaa6ccf5850972545822fb091'
     '0.14.9'  = 'b0f083c1e7f0385bb1ca14f0d0b8ce1e14adacd4c9c653e276c7a8510e7259ab'
     '0.15.2'  = '95b09db9752371d0e22d7d03296832a581c55b7a088c4ac42e3221263328ec2e'
     '0.16.0'  = '7cf0c764c1c4cf16eede3b5cc0bf2599c4d3d9c73089f24aa3cd74f633c53204'
+    '0.17.0'  = '1dc2706227493a659a97ca640460f0dc53584c19455433154753be283ea6c4eb'
 }
 # FLY_SEED_SHA256 overrides the table: the hash of a candidate seed under test,
 # or `none` to skip verification (testing only - never set it in CI).

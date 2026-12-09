@@ -3,7 +3,7 @@ namespace fly.compiler.target.test.arc
 import fly.compiler.target.*
 import fly.assert
 
-// ARC has no backend in libLLVM-20, so machineTest skips.
+// ARC has no backend in libLLVM-22, so machineTest skips.
 suite ARCSuite {
 
     void metadataTest() {

@@ -5,7 +5,7 @@ import fly.meta.*
 // the code generation (lib/, no entry) as a dynamic library, `fly_compiler`
 // (fly-lang/fly#354). The programs that compile Fly - fly (driver/) and fly-lsp
 // (tools/lsp) - link it. It is linked with LLVM once, here: its code reaches
-// LLVM through `new CLang("libLLVM-20.so")`, which adds LLVM to this link, so a
+// LLVM through `new CLang("libLLVM-22.so")`, which adds LLVM to this link, so a
 // program that links the library never names LLVM.
 //
 // A package of the root's workspace (Workspace.fly): `fly build` at the root

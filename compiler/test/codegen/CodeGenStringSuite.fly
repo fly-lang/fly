@@ -26,13 +26,34 @@ suite CodeGenStringSuite {
     void literalTest() {
         case "string literal → %string type + private byte global": {
             string Q = "\""
-            string a = str.concat("void main() { string s = ", Q)
+            string a = str.concat("void main() \x7B string s = ", Q)
             string b = str.concat(a, "hello")
             string c = str.concat(b, Q)
-            string src = str.concat(c, " }")
+            string src = str.concat(c, " \x7D")
             string ir = cgIR(src)
-            assert.assertTrue(str.contains(ir, "%string = type { ptr, i32 }"), 11)
+            assert.assertTrue(str.contains(ir, "%string = type \x7B ptr, i32 \x7D"), 11)
             assert.assertTrue(str.contains(ir, "hello"), 12)
+        }
+    }
+
+    void interpTest() {
+        // fly-lang/fly#390: the literal is built in ONE buffer, its numbers
+        // written in place by the runtime, with no temporary string
+        case "an interpolated literal allocates once": {
+            string src = "string f(const int n, const double d, const string s) \{\n" +
+                    "    return \"a\{n\} b\{d\} c\{s\}\"\n" +
+                    "\}\n" +
+                    "void main() \{\n" +
+                    "    string r = f(1, 2.0, \"x\")\n" +
+                    "\}\n"
+            string ir = cgIR(src)
+            List<string> parts = str.split(ir, "call ptr @malloc(")
+            assert.assertEqI((int)parts.size(), 2, 21)
+            delete parts
+            assert.assertTrue(str.contains(ir, "@str_put_long("), 22)
+            assert.assertTrue(str.contains(ir, "@str_put_double("), 23)
+            assert.assertTrue(str.contains(ir, "str_concat") == false, 24)
+            assert.assertTrue(str.contains(ir, "str_append") == false, 25)
         }
     }
 }

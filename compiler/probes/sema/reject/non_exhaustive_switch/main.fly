@@ -1,0 +1,18 @@
+enum Color {
+    RED, GREEN, BLUE
+}
+
+// A switch over an enum with no default must handle every value: one that leaves
+// values out is an error listing them (fly-lang/fly#205; up to 0.17.0 a warning).
+int partial(const Color c) {
+    int r = 0
+    switch c {
+        case Color.RED:
+            r = 1
+    }
+    return r
+}
+
+void main() {
+    int n = partial(Color.RED)
+}

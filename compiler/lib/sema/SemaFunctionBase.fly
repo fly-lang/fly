@@ -11,6 +11,7 @@ import fly.compiler.sema.SymbolTable
 import fly.compiler.ast.ASTFunction
 import fly.compiler.sema.SemaClassMethod
 import fly.data.List
+import fly.str
 
 // SemaFunctionBase — common base of standalone functions and class methods.
 // Holds the local scope, parameters, return type, locals, error handler,
@@ -36,6 +37,9 @@ public class SemaFunctionBase : SemaNode {
     // failure can leave it (an exit of its own, or a call that may fail).
     bool bodyEmitted
     bool failsHere
+    // the name in the symbol of a function whose source name is not unique: a
+    // lambda's (fly-lang/fly#377), `lambda.N`; "" for the others
+    string linkName
 
     public SemaFunctionBase(const ASTFunction funcAst, const SemaKind kind, const SymbolTable scope) {
         super(kind)
@@ -52,6 +56,7 @@ public class SemaFunctionBase : SemaNode {
         this.outParamCount = 0
         this.bodyEmitted = false
         this.failsHere = false
+        this.linkName = ""
     }
 
     // isNofail — `nofail` written after the parameters, in source or in a header
@@ -108,6 +113,16 @@ public class SemaFunctionBase : SemaNode {
     }
     public string getName() {
         return this.funcAst.getName()
+    }
+    // getLinkName — the name the function's symbol is made of (CodeGenModule.mangle).
+    public string getLinkName() {
+        if str.isEmpty(this.linkName) {
+            return this.funcAst.getName()
+        }
+        return this.linkName
+    }
+    public void setLinkName(const string n) {
+        this.linkName = n
     }
     public SemaType getReturnType() {
         return this.returnType

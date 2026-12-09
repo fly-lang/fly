@@ -167,23 +167,23 @@ suite BuilderSuite {
             man = str.concat(man, "\n")
             man = str.concat(man, "import fly.meta.*")
             man = str.concat(man, "\n")
-            man = str.concat(man, "class Manifest : fly.meta.Manifest {")
+            man = str.concat(man, "class Manifest : fly.meta.Manifest \x7B")
             man = str.concat(man, "\n")
             man = str.concat(man, str.concat("  string name = ", qb("hello")))
             man = str.concat(man, "\n")
             man = str.concat(man, str.concat("  string version = ", qb("0.1.0")))
             man = str.concat(man, "\n")
-            string tgt = str.concat("  Target[] targets = { new Target(", qb("hello"))
+            string tgt = str.concat("  Target[] targets = \x7B new Target(", qb("hello"))
             tgt = str.concat(tgt, str.concat(", ", qb("src/main.fly")))
             tgt = str.concat(tgt, str.concat(", ", qb("")))
-            tgt = str.concat(tgt, ") }")
+            tgt = str.concat(tgt, ") \x7D")
             man = str.concat(man, tgt)
             man = str.concat(man, "\n")
-            man = str.concat(man, "}")
+            man = str.concat(man, "\x7D")
             fs.writeStr(str.concat(proj, "/Manifest.fly"), man, 420)
 
             string src = str.concat("namespace app", "\n")
-            src = str.concat(src, "void main() { }")
+            src = str.concat(src, "void main() \x7B \x7D")
             fs.writeStr(str.concat(proj, "/src/main.fly"), src, 420)
 
             // Enter the project so loadManifest reads ./Manifest.fly (CWD-relative).
@@ -238,23 +238,23 @@ suite BuilderSuite {
             man = str.concat(man, "\n")
             man = str.concat(man, "import fly.meta.*")
             man = str.concat(man, "\n")
-            man = str.concat(man, "class Manifest : fly.meta.Manifest {")
+            man = str.concat(man, "class Manifest : fly.meta.Manifest \x7B")
             man = str.concat(man, "\n")
             man = str.concat(man, str.concat("  string name = ", qb("hello")))
             man = str.concat(man, "\n")
             man = str.concat(man, str.concat("  string version = ", qb("0.1.0")))
             man = str.concat(man, "\n")
-            string tgt = str.concat("  Target[] targets = { new Target(", qb("hello"))
+            string tgt = str.concat("  Target[] targets = \x7B new Target(", qb("hello"))
             tgt = str.concat(tgt, str.concat(", ", qb("src/main.fly")))
             tgt = str.concat(tgt, str.concat(", ", qb("")))
-            tgt = str.concat(tgt, ") }")
+            tgt = str.concat(tgt, ") \x7D")
             man = str.concat(man, tgt)
             man = str.concat(man, "\n")
-            man = str.concat(man, "}")
+            man = str.concat(man, "\x7D")
             fs.writeStr(str.concat(proj, "/Manifest.fly"), man, 420)
 
             string src = str.concat("namespace app", "\n")
-            src = str.concat(src, "void main() { }")
+            src = str.concat(src, "void main() \x7B \x7D")
             fs.writeStr(str.concat(proj, "/src/main.fly"), src, 420)
 
             env.cwdSet(proj)
@@ -273,7 +273,7 @@ suite BuilderSuite {
 
             // edit the source → fingerprint must flip → rebuild → fresh again
             string src2 = str.concat("namespace app", "\n")
-            src2 = str.concat(src2, "void main() { int x = 1 }")
+            src2 = str.concat(src2, "void main() \x7B int x = 1 \x7D")
             fs.writeStr("src/main.fly", src2, 420)
             string comp2 = b.computeFpFor(t)
             bool fresh2 = b.isUpToDate(b.fpPath("hello"), comp2)
@@ -312,9 +312,9 @@ suite BuilderSuite {
             Builder b = new Builder(m, "debug", false)
             string t = b.packageModule()
             assert.assertTrue(str.startsWith(t, "namespace fly.meta.package"), 501)
-            assert.assertTrue(str.contains(t, "public string name() {"), 502)
+            assert.assertTrue(str.contains(t, "public string name() \x7B"), 502)
             assert.assertTrue(str.contains(t, str.concat("return ", str.concat("\"", str.concat("2.3.4", "\"")))), 503)
-            assert.assertTrue(str.contains(t, "public string description() {"), 504)
+            assert.assertTrue(str.contains(t, "public string description() \x7B"), 504)
             delete b
             delete m
         }
@@ -647,11 +647,11 @@ suite BuilderSuite {
             fs.dirDeleteAll(proj)     // stale leftover from a previous failed run
             fs.dirCreateAll(path.join(proj, "x"), 493)
             fs.dirCreateAll(path.join(proj, "y"), 493)
-            string man = "import fly.meta.*\n\nclass Manifest : fly.meta.Manifest {\n"
-            man = str.concat(man, "    string name = \"twins\"\n    string version = \"0.1.0\"\n}\n")
+            string man = "import fly.meta.*\n\nclass Manifest : fly.meta.Manifest \x7B\n"
+            man = str.concat(man, "    string name = \"twins\"\n    string version = \"0.1.0\"\n\x7D\n")
             fs.writeStr(path.join(proj, "Manifest.fly"), man, 420)
-            string head = "suite FooSuite {\n\n    void whoTest() {\n        case \"runs in "
-            string tail = "\": {\n        }\n    }\n}\n"
+            string head = "suite FooSuite \x7B\n\n    void whoTest() \x7B\n        case \"runs in "
+            string tail = "\": \x7B\n        \x7D\n    \x7D\n\x7D\n"
             fs.writeStr(path.join(proj, "x/FooSuite.fly"), str.concat(head, str.concat("x", tail)), 420)
             fs.writeStr(path.join(proj, "y/FooSuite.fly"), str.concat(head, str.concat("y", tail)), 420)
 
@@ -712,26 +712,26 @@ suite BuilderSuite {
             fs.dirCreateAll(path.join(proj, "src"), 493)
             fs.dirCreateAll(path.join(proj, "p"), 493)
             fs.dirCreateAll(path.join(proj, "q"), 493)
-            string man = "import fly.meta.*\n\nclass Manifest : fly.meta.Manifest {\n"
-            man = str.concat(man, "    string name = \"alone\"\n    string version = \"0.1.0\"\n}\n")
+            string man = "import fly.meta.*\n\nclass Manifest : fly.meta.Manifest \x7B\n"
+            man = str.concat(man, "    string name = \"alone\"\n    string version = \"0.1.0\"\n\x7D\n")
             fs.writeStr(path.join(proj, "Manifest.fly"), man, 420)
             fs.writeStr(path.join(proj, "src/lib.fly"),
-                    "namespace app\n\npublic int twice(const int x) {\n    return x * 2\n}\n", 420)
-            fs.writeStr(path.join(proj, "p/one.fly"), "int same() {\n    return 1\n}\n", 420)
-            fs.writeStr(path.join(proj, "q/one.fly"), "int same() {\n    return 2\n}\n", 420)
+                    "namespace app\n\npublic int twice(const int x) \x7B\n    return x * 2\n\x7D\n", 420)
+            fs.writeStr(path.join(proj, "p/one.fly"), "int same() \x7B\n    return 1\n\x7D\n", 420)
+            fs.writeStr(path.join(proj, "q/one.fly"), "int same() \x7B\n    return 2\n\x7D\n", 420)
             // the mark a suite leaves when it runs
-            string mark = "            string was = \"\"\n            if fs.exists(\"ran.log\") {\n"
-            mark = str.concat(mark, "                was = fs.readStr(\"ran.log\")\n            }\n")
+            string mark = "            string was = \"\"\n            if fs.exists(\"ran.log\") \x7B\n"
+            mark = str.concat(mark, "                was = fs.readStr(\"ran.log\")\n            \x7D\n")
             mark = str.concat(mark, "            fs.writeStr(\"ran.log\", str.concat(was, \"@;\"), 420)\n")
-            string head = "import fly.os.fs\nimport fly.str\n\nsuite FooSuite {\n\n    void whoTest() {\n"
-            head = str.concat(head, "        case \"runs\": {\n")
-            string tail = "        }\n    }\n}\n"
+            string head = "import fly.os.fs\nimport fly.str\n\nsuite FooSuite \x7B\n\n    void whoTest() \x7B\n"
+            head = str.concat(head, "        case \"runs\": \x7B\n")
+            string tail = "        \x7D\n    \x7D\n\x7D\n"
             fs.writeStr(path.join(proj, "x/FooSuite.fly"),
                     str.concat(head, str.concat(str.replace(mark, "@", "x"), tail)), 420)
             fs.writeStr(path.join(proj, "y/FooSuite.fly"),
                     str.concat(head, str.concat(str.replace(mark, "@", "y"), tail)), 420)
-            string top = "import app\nimport fly.os.fs\nimport fly.str\nimport fly.assert\n\nsuite TopSuite {\n\n"
-            top = str.concat(top, "    void whoTest() {\n        case \"reaches the project\": {\n")
+            string top = "import app\nimport fly.os.fs\nimport fly.str\nimport fly.assert\n\nsuite TopSuite \x7B\n\n"
+            top = str.concat(top, "    void whoTest() \x7B\n        case \"reaches the project\": \x7B\n")
             top = str.concat(top, "            assert.assertEqI(app.twice(2), 4, 1)\n")
             fs.writeStr(path.join(proj, "TopSuite.fly"),
                     str.concat(top, str.concat(str.replace(mark, "@", "top"), tail)), 420)

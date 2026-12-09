@@ -14,7 +14,7 @@ suite ParserErrorSuite {
 
     void ternaryTest() {
         case "ternary missing ':'": {
-            Parser p = new Parser("int m() { return a ? b }")
+            Parser p = new Parser("int m() \x7B return a ? b \x7D")
             ASTModule mod = p.parseModule("t")
             assert.assertFalse(p.isSuccess(), 1)
             StoringDiagnosticConsumer sink = p.getSink()
@@ -25,7 +25,7 @@ suite ParserErrorSuite {
 
     void failTest() {
         case "fail with too many expressions": {
-            Parser p = new Parser("void m() { fail 1, 2, 3, 4 }")
+            Parser p = new Parser("void m() \x7B fail 1, 2, 3, 4 \x7D")
             ASTModule mod = p.parseModule("t")
             assert.assertFalse(p.isSuccess(), 10)
             StoringDiagnosticConsumer sink = p.getSink()
@@ -36,7 +36,7 @@ suite ParserErrorSuite {
 
     void classNameTest() {
         case "class without a name": {
-            Parser p = new Parser("class { int x }")
+            Parser p = new Parser("class \x7B int x \x7D")
             ASTModule mod = p.parseModule("t")
             assert.assertFalse(p.isSuccess(), 20)
             DiagnosticsEngine de = p.getDiags()
@@ -47,7 +47,7 @@ suite ParserErrorSuite {
 
     void namespaceTest() {
         case "two namespaces": {
-            Parser p = new Parser("namespace a  namespace b  void m() { }")
+            Parser p = new Parser("namespace a  namespace b  void m() \x7B \x7D")
             ASTModule mod = p.parseModule("t")
             assert.assertFalse(p.isSuccess(), 30)
             StoringDiagnosticConsumer sink = p.getSink()
@@ -58,7 +58,7 @@ suite ParserErrorSuite {
 
     void parenWrappedCondTest() {
         case "if with a fully-parenthesized condition is rejected": {
-            Parser p = new Parser("int m() { if (x > 0) { return 1 } return 0 }")
+            Parser p = new Parser("int m() \x7B if (x > 0) \x7B return 1 \x7D return 0 \x7D")
             ASTModule mod = p.parseModule("t")
             assert.assertFalse(p.isSuccess(), 50)
             StoringDiagnosticConsumer sink = p.getSink()
@@ -66,37 +66,37 @@ suite ParserErrorSuite {
             delete p
         }
         case "paren-less if condition is accepted": {
-            Parser p = new Parser("int m() { if x > 0 { return 1 } return 0 }")
+            Parser p = new Parser("int m() \x7B if x > 0 \x7B return 1 \x7D return 0 \x7D")
             ASTModule mod = p.parseModule("t")
             assert.assertTrue(p.isSuccess(), 52)
             delete p
         }
         case "a sub-expression paren in an if condition is allowed": {
-            Parser p = new Parser("int m() { if (a + b) > c { return 1 } return 0 }")
+            Parser p = new Parser("int m() \x7B if (a + b) > c \x7B return 1 \x7D return 0 \x7D")
             ASTModule mod = p.parseModule("t")
             assert.assertTrue(p.isSuccess(), 53)
             delete p
         }
         case "a builtin cast at the start of an if condition is allowed": {
-            Parser p = new Parser("int m() { if (int)a == 0 { return 1 } return 0 }")
+            Parser p = new Parser("int m() \x7B if (int)a == 0 \x7B return 1 \x7D return 0 \x7D")
             ASTModule mod = p.parseModule("t")
             assert.assertTrue(p.isSuccess(), 54)
             delete p
         }
         case "while with a wrapped condition is rejected": {
-            Parser p = new Parser("int m() { while (x) { } return 0 }")
+            Parser p = new Parser("int m() \x7B while (x) \x7B \x7D return 0 \x7D")
             ASTModule mod = p.parseModule("t")
             assert.assertFalse(p.isSuccess(), 55)
             delete p
         }
         case "switch with a wrapped discriminant is rejected": {
-            Parser p = new Parser("int m() { switch (x) { } return 0 }")
+            Parser p = new Parser("int m() \x7B switch (x) \x7B \x7D return 0 \x7D")
             ASTModule mod = p.parseModule("t")
             assert.assertFalse(p.isSuccess(), 56)
             delete p
         }
         case "for with a wrapped header is rejected": {
-            Parser p = new Parser("int m() { for (int i = 0; i < 3; i++) { } return 0 }")
+            Parser p = new Parser("int m() \x7B for (int i = 0; i < 3; i++) \x7B \x7D return 0 \x7D")
             ASTModule mod = p.parseModule("t")
             assert.assertFalse(p.isSuccess(), 57)
             delete p
@@ -105,7 +105,7 @@ suite ParserErrorSuite {
 
     void errorDeclTest() {
         case "declaring an 'error'-typed variable is rejected (no named handle)": {
-            Parser p = new Parser("void m() { error e2 handle { } }")
+            Parser p = new Parser("void m() \x7B error e2 handle \x7B \x7D \x7D")
             ASTModule mod = p.parseModule("t")
             assert.assertFalse(p.isSuccess(), 60)
             StoringDiagnosticConsumer sink = p.getSink()
@@ -113,7 +113,7 @@ suite ParserErrorSuite {
             delete p
         }
         case "a bare handle block is accepted": {
-            Parser p = new Parser("void m() { handle { } if error { } }")
+            Parser p = new Parser("void m() \x7B handle \x7B \x7D if error \x7B \x7D \x7D")
             ASTModule mod = p.parseModule("t")
             assert.assertTrue(p.isSuccess(), 62)
             delete p
@@ -123,7 +123,7 @@ suite ParserErrorSuite {
     void cleanControlTest() {
         case "a valid program reports nothing": {
             Parser p = new Parser(
-                    "namespace demo  import a.b  int add(const int a, const int b) { return a + b }")
+                    "namespace demo  import a.b  int add(const int a, const int b) \x7B return a + b \x7D")
             ASTModule mod = p.parseModule("t")
             assert.assertTrue(p.isSuccess(), 40)
             StoringDiagnosticConsumer sink = p.getSink()

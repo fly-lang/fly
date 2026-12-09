@@ -25,13 +25,15 @@ class Manifest : fly.meta.Manifest {
     string repository = "https://github.com/fly-lang/fly"
 
     // The profiles of the root manifest: the tools are built with the toolchain,
-    // by the same stage, and a release carries no path of the machine that built
-    // it (`@root` is this directory).
+    // by the same stage (stage 1 too, by the seed: fly-lang/fly#375), and a release
+    // carries no path of the machine that built it (`@root` is this directory).
     Profile[] profiles = {
         { name = "dist", optLevel = 2, debugInfo = false, warningsAsErrors = true,
           debugPrefixMap = "@root=.;@fly/lib=lib;@out=out" },
         { name = "dist-debug", optLevel = 2, debugInfo = true, warningsAsErrors = true,
-          debugPrefixMap = "@root=.;@fly/lib=lib;@out=out" }
+          debugPrefixMap = "@root=.;@fly/lib=lib;@out=out" },
+        { name = "stage1", optLevel = 0, debugInfo = false, warningsAsErrors = false },
+        { name = "stage1-debug", optLevel = 0, debugInfo = true, warningsAsErrors = false }
     }
 
     Target[] targets = {

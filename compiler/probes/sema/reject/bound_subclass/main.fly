@@ -1,0 +1,23 @@
+// fly-lang/fly#382: a class constraint takes that class and its subclasses.
+class Animal {
+    public Animal() { }
+}
+
+class Sock {
+    public Sock() { }
+}
+
+class Pen<T : Animal> {
+    T a
+
+    public Pen(const T a) {
+        this.a = a
+    }
+}
+
+void main() {
+    Sock s = new Sock()
+    Pen<Sock> p = new Pen<Sock>(s)
+    delete p
+    delete s
+}

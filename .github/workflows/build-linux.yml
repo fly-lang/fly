@@ -45,12 +45,13 @@ jobs:
       # whenever the script's extracted file list changes: a stale cache passes
       # the script's completeness check and actions/cache never re-saves an
       # existing key. (-v4: adds llvm/lib/clang — the compiler-rt builtins;
-      # -v5: adds lldb, lldb-server, lldb-dap, lldb-argdumper, liblldb.so*.)
+      # -v5: adds lldb, lldb-server, lldb-dap, lldb-argdumper, liblldb.so*;
+      # LLVM 22.1.8 starts again at -v1, fly-lang/fly#372.)
       - name: Cache fork LLVM (libxml2-off dylib)
         uses: actions/cache@v4
         with:
           path: .fly/bootstrap/llvm
-          key: fly-llvm-20.1.8-linux-x86_64-dylib-v5
+          key: fly-llvm-22.1.8-linux-x86_64-dylib-v1
 
       # ── Rust-style staged bootstrap (see ci/linux/stage1.sh) ─────────────────
       # stage0  ci/linux/stage0.sh: the downloaded bootstrap compiler ($FLY_VERSION) +

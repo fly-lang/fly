@@ -1,0 +1,22 @@
+// fly-lang/fly#382: a struct satisfies Equatable when every member does; an
+// object member would be compared by its reference.
+import fly.data.*
+
+class Sock {
+    public Sock() { }
+}
+
+struct Holder {
+    Sock s
+}
+
+bool same<T : Equatable<T>>(const T a, const T b) {
+    return a.equals(b)
+}
+
+void main() {
+    Sock s = new Sock()
+    Holder h = {s = s}
+    bool b = same(h, h)
+    delete s
+}

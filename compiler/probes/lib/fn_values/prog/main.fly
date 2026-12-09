@@ -1,0 +1,91 @@
+namespace probe.prog
+
+// The program side: function values across the header, both ways, and the
+// library's functions as values.
+import probe.ops
+
+int square(const int x) {
+    return x * x
+}
+
+int, int halves(const int x) {
+    return x / 2, x % 2
+}
+
+int third(const int x) nofail {
+    return x / 3
+}
+
+// the program's only function of shape (int)(const long): it cannot fail, but
+// a value of the shape can come from the library (fly-lang/fly#389)
+int low(const long x) {
+    return (int)(x & 255)
+}
+
+void main() {
+    if ops.twice(square, 3) != 81 {
+        fail 1
+    }
+    (int)(const int) f = ops.pick(true)
+    if f(5) != -5 {
+        fail 2
+    }
+    (int)(const int) g = ops.pick(false)
+    if ops.twice(g, 5) != 7 {
+        fail 3
+    }
+    if ops.safely(third, 9) != 3 {
+        fail 4
+    }
+    int q = 0
+    int m = 0
+    q, m = ops.split(halves, 7)
+    if q != 3 || m != 1 {
+        fail 5
+    }
+    ops.Op o = new ops.Op(square)
+    if o.apply(4) != 16 {
+        fail 6
+    }
+    o.run = f
+    if o.run(2) != -2 {
+        fail 7
+    }
+    // the library's own functions, named through the import
+    (int)(const int) n = ops.neg
+    if n(6) != -6 || ops.twice(ops.inc, 1) != 3 {
+        fail 8
+    }
+    if ops.safely(ops.neg, 4) != -4 {
+        fail 9
+    }
+    delete o
+    // a value of a shape the header names: its failure comes back
+    (int)(const long) k = low
+    if k(7) != 7 {
+        fail 10
+    }
+    k = ops.risky()
+    int got = 0
+    handle {
+        got = k(500)
+    }
+    if error == false || got != 0 {
+        fail 11
+    }
+    // a library calling the program's function: its check stays
+    int t = 0
+    handle {
+        t = ops.twice(fails, 0 - 1)
+    }
+    if error == false || t != 0 {
+        fail 12
+    }
+}
+
+int fails(const int x) {
+    if x < 0 {
+        fail 13
+    }
+    return x
+}

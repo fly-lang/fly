@@ -30,4 +30,37 @@ suite ParserExprSuite {
             delete p
         }
     }
+
+    // a lambda `(Type name, …) { body }` (fly-lang/fly#377): a type then a name
+    // in the parentheses, then `{`; a parenthesized expression or a cast is none
+    void lambdaTest() {
+        case "a lambda": {
+            Parser p = new Parser("(const int a, const List<int> b) \x7B return a \x7D")
+            ASTExpr e = p.parseExpr()
+            assert.assertTrue(p.isSuccess(), 11)
+            assert.assertTrue(e.asLambda() != null, 12)
+            delete p
+        }
+        case "a lambda with no parameter": {
+            Parser p = new Parser("() \x7B \x7D")
+            ASTExpr e = p.parseExpr()
+            assert.assertTrue(p.isSuccess(), 13)
+            assert.assertTrue(e.asLambda() != null, 14)
+            delete p
+        }
+        case "a lambda taking a function value": {
+            Parser p = new Parser("(const (int)(const int) nofail f, int[] xs) \x7B return f(xs[0]) \x7D")
+            ASTExpr e = p.parseExpr()
+            assert.assertTrue(p.isSuccess(), 15)
+            assert.assertTrue(e.asLambda() != null, 16)
+            delete p
+        }
+        case "parentheses and casts are no lambda": {
+            Parser p = new Parser("(int)((double)a) + (a > b) * ((c))")
+            ASTExpr e = p.parseExpr()
+            assert.assertTrue(p.isSuccess(), 17)
+            assert.assertTrue(e.asLambda() == null, 18)
+            delete p
+        }
+    }
 }

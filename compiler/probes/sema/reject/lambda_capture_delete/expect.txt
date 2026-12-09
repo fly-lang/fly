@@ -1,0 +1,1 @@
+the variable is captured by the lambda, which cannot set it to null

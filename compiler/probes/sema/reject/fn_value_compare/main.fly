@@ -1,0 +1,13 @@
+int inc(const int x) {
+    return x + 1
+}
+
+void main() {
+    (int)(const int) f = inc
+    (int)(const int) g = inc
+    bool same = f == g
+    if same {
+        int r = f(1)
+        r = r + 1
+    }
+}

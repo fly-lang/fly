@@ -1,0 +1,6 @@
+// fly-lang/fly#390: an array is written by a call that makes its text.
+void main() {
+    int[] xs = {1, 2}
+    string s = "xs {xs}"
+    s = s + "c"
+}

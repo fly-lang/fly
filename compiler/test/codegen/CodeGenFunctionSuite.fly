@@ -21,7 +21,7 @@ suite CodeGenFunctionSuite {
 
     void declTest() {
         case "void-returning function with out-param + ret void": {
-            string ir = cgIR("int five() { return 5 }")
+            string ir = cgIR("int five() \x7B return 5 \x7D")
             assert.assertTrue(str.contains(ir, "define void @_F"), 11)
             assert.assertTrue(str.contains(ir, "store i32 5"), 12)
             assert.assertTrue(str.contains(ir, "ret void"), 13)
@@ -31,12 +31,12 @@ suite CodeGenFunctionSuite {
     void callTest() {
         case "calls + recursion + i32 @main wrapper": {
             string ir = cgIR("
-                int add(const int a, const int b) { return a + b }
-                int fact(const int n) { if n <= 1 { return 1 } else { return n * fact(n - 1) } }
-                void main() { int s = add(40, 2)
+                int add(const int a, const int b) \x7B return a + b \x7D
+                int fact(const int n) \x7B if n <= 1 \x7B return 1 \x7D else \x7B return n * fact(n - 1) \x7D \x7D
+                void main() \x7B int s = add(40, 2)
                     int f = fact(4)
                     fail s
-                }
+                \x7D
             ")
             assert.assertTrue(str.contains(ir, "call void @_F5..f_t3add"), 21)
             assert.assertTrue(str.contains(ir, "call void @_F5..f_t4fact"), 22)  // recursion
@@ -51,16 +51,16 @@ suite CodeGenFunctionSuite {
         case "private function and class: the file in the symbol": {
             string ir = cgIR("
                 namespace app
-                private int hidden() { return 5 }
-                int open() { return hidden() }
-                private class P { public int v
-                    public int get() { return this.v }
-                }
-                void main() { P p = new P()
+                private int hidden() \x7B return 5 \x7D
+                int open() \x7B return hidden() \x7D
+                private class P \x7B public int v
+                    public int get() \x7B return this.v \x7D
+                \x7D
+                void main() \x7B P p = new P()
                     int s = open() + p.get()
                     delete p
                     fail s
-                }
+                \x7D
             ")
             assert.assertTrue(str.contains(ir, "define void @_F8app..f_t6hidden"), 31)
             assert.assertTrue(str.contains(ir, "call void @_F8app..f_t6hidden"), 32)

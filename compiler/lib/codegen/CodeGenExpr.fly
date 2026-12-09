@@ -13,8 +13,10 @@ import fly.compiler.codegen.CodeGenType
 import fly.compiler.codegen.CodeGenExprOps
 import fly.compiler.codegen.CodeGenStmt
 import fly.compiler.codegen.CodeGenCall
+import fly.compiler.codegen.CodeGenIntrinsics
 import fly.compiler.codegen.CodeGenClass
 import fly.compiler.codegen.CodeGenError
+import fly.compiler.codegen.CodeGenInterp
 import llvm.api.*
 import fly.data.List
 import fly.math
@@ -63,9 +65,18 @@ public class CodeGenExpr : SemaVisitor {
     SemaStmt curStmt       // the statement being generated: where a null trap reports
     SemaFunctionBase fn    // the Fly function whose body this is, or null (a module helper):
                            // its checks and exits are recorded (fly-lang/fly#317)
+    SemaFunctionBase failNode  // where they are recorded in a module helper judged like a
+                               // function (a field-initializer routine, fly-lang/fly#364)
     bool relayReturns      // handleSafe is a relay (a half-built object released, then on
                            // to the outer exit) and that exit returns from the function
     NullFacts nn           // the references known not null here (fly-lang/fly#367)
+    pointer callValue      // a call through a function value: the value, whose environment
+                           // the call passes last (fly-lang/fly#378)
+    bool callValueOwned    // ...a value nobody else holds, released after the call
+    SemaLocalVar movedVar  // `return x`: the local whose reference moves into the
+                           // return slot, neither retained nor released (fly-lang/fly#369)
+    bool failCleanup       // emitting the cleanup of a failure's exit (emitFailCleanup)
+    bool returnCleanup     // emitting the cleanup of a `return` (emitReturnCleanup)
 
     public CodeGenExpr(const CodeGenModule cgm) {
         this.cgm = cgm
@@ -82,6 +93,7 @@ public class CodeGenExpr : SemaVisitor {
         this.errPtr = 0
         this.caseEndBB = 0
         this.fn = null
+        this.failNode = null
         this.relayReturns = false
         this.caseDepth = 0
         this.lastErrPtr = 0
@@ -93,6 +105,78 @@ public class CodeGenExpr : SemaVisitor {
         this.staticInitOf = ""
         this.staticInitAt = 0
         this.nn = new NullFacts()
+        this.movedVar = null
+        this.callValue = 0
+        this.callValueOwned = false
+        this.failCleanup = false
+        this.returnCleanup = false
+    }
+
+    // ── moves at `return x` (fly-lang/fly#369) ───────────────────────────────
+
+    // ownedLocal — the local `e` names when a scope open here releases it at its
+    // exit (a string or an array that did not escape, declared already), else
+    // null. Such a local holds one reference of its own that nothing else gives
+    // back: `return x` can hand it to the return slot instead of taking a second
+    // one and releasing the first right after. A parameter, a field, a for-in
+    // item (a view, in no scope's list) never qualify.
+    public SemaLocalVar ownedLocal(const SemaExpr e) {
+        if e == null {
+            return null
+        }
+        if e.getKind() != SemaKind.LOCAL_VAR {
+            return null
+        }
+        pointer i = this.frames.size()
+        while i > 0 {
+            i = i - 1
+            SemaBlockStmt f = this.frames.get(i)
+            if f != null {
+                List<SemaLocalVar> allocs = f.getAllocs()
+                int j = 0
+                while j < allocs.size() {
+                    SemaLocalVar v = allocs.get(j)
+                    SemaExpr ve = v
+                    if ve == e {
+                        if CodeGenOwn.structOf(v.getType()) != null {
+                            return null
+                        }
+                        if this.releasesAtExit(v) {
+                            return v
+                        }
+                        return null
+                    }
+                    j = j + 1
+                }
+            }
+        }
+        return null
+    }
+
+    public void setMovedVar(const SemaLocalVar v) {
+        this.movedVar = v
+    }
+
+    // isMoved — is `e` the local `return` is moving (its reference taken as it is)
+    // setCallValue — the function value the next call through a value calls
+    // (CodeGenCall.valueCall), and whether nobody else holds it.
+    public void setCallValue(const pointer fv, const bool owned) {
+        this.callValue = fv
+        this.callValueOwned = owned
+    }
+    public pointer getCallValue() {
+        return this.callValue
+    }
+    public bool isCallValueOwned() {
+        return this.callValueOwned
+    }
+
+    public bool isMoved(const SemaExpr e) {
+        if this.movedVar == null {
+            return false
+        }
+        SemaExpr m = this.movedVar
+        return m == e
     }
 
     public NullFacts getNull() {
@@ -176,6 +260,17 @@ public class CodeGenExpr : SemaVisitor {
     public void setFunction(const SemaFunctionBase f) {
         this.fn = f
     }
+    // getFailNode — what records the checks and exits of this body: the
+    // function, or the node of a helper (setFailNode); null when nothing does.
+    public SemaFunctionBase getFailNode() {
+        if this.failNode != null {
+            return this.failNode
+        }
+        return this.fn
+    }
+    public void setFailNode(const SemaFunctionBase n) {
+        this.failNode = n
+    }
     public bool getRelayReturns() {
         return this.relayReturns
     }
@@ -198,13 +293,14 @@ public class CodeGenExpr : SemaVisitor {
     // call this module cannot judge): if it leaves the function, the function
     // can fail (fly-lang/fly#317).
     public void noteFailSource() {
-        if this.fn != null {
+        SemaFunctionBase node = this.getFailNode()
+        if node != null {
             if this.failReturns() {
                 if this.nn.capturing {
                     // a pending null check: its loop decides (CodeGenNull)
                     this.nn.captured = true
                 } else {
-                    this.fn.setFailsHere(true)
+                    node.setFailsHere(true)
                 }
             }
         }
@@ -224,8 +320,9 @@ public class CodeGenExpr : SemaVisitor {
     // markFailsHere — a failure leaves this function (a pending null check its
     // loop kept, CodeGenNull).
     public void markFailsHere() {
-        if this.fn != null {
-            this.fn.setFailsHere(true)
+        SemaFunctionBase node = this.getFailNode()
+        if node != null {
+            node.setFailsHere(true)
         }
     }
 
@@ -470,6 +567,13 @@ public class CodeGenExpr : SemaVisitor {
         if val == 0 {
             return r
         }
+        // `null` where a function value goes: no function, no environment
+        // (fly-lang/fly#376)
+        if from == null && to != null && to.isFunction() {
+            pointer fz
+            this.llvm.constNull(this.lowerType(to), fz)
+            return fz
+        }
         if from == null {
             return r
         }
@@ -633,7 +737,10 @@ public class CodeGenExpr : SemaVisitor {
         }
     }
     public void emitReturnCleanup() {
+        bool saved = this.returnCleanup
+        this.returnCleanup = true
         this.emitCleanup(this.frames.size())
+        this.returnCleanup = saved
     }
 
     // emitHandleCleanup — free the locals of the scopes a failure leaves on its way
@@ -670,13 +777,17 @@ public class CodeGenExpr : SemaVisitor {
         return this.frames.size() - depth
     }
 
-    // emitFailCleanup — emitCleanup(n) on the way out of a failure. What a scope
-    // releases (strings and arrays) runs no destructor, so nothing here can fail.
+    // emitFailCleanup — emitCleanup(n) on the way out of a failure. Strings and
+    // arrays run no destructor; the iterator of a `for … in` may, and what it
+    // fails with is attached to the failure in flight (emitIteratorDelete).
     public void emitFailCleanup(const pointer n) {
         if this.needsCleanup(n) == false {
             return
         }
+        bool saved = this.failCleanup
+        this.failCleanup = true
         this.emitCleanup(n)
+        this.failCleanup = saved
     }
 
     // needsCleanup — does emitCleanup(n) have anything to release here? Lets a
@@ -713,6 +824,9 @@ public class CodeGenExpr : SemaVisitor {
         if v.getLlvmAlloca() == 0 {
             return false
         }
+        if v.isDeleteAtExit() {
+            return true
+        }
         SemaClassType vsc = CodeGenOwn.structOf(v.getType())
         if vsc != null {
             return CodeGenOwn.fieldsOwn(vsc)
@@ -724,7 +838,7 @@ public class CodeGenExpr : SemaVisitor {
         if vty == null {
             return false
         }
-        return vty.isString() || vty.isArray()
+        return vty.isString() || vty.isArray() || vty.isFunction()
     }
 
     // emitFrameCleanup — release one scope's owned locals: a string's buffer, one
@@ -740,6 +854,15 @@ public class CodeGenExpr : SemaVisitor {
                 j = j - 1
                 SemaLocalVar v = allocs.get(j)
                 if v.getLlvmAlloca() == 0 {
+                    continue
+                }
+                // `return x` moved x's reference into the return slot (fly-lang/fly#369)
+                if v == this.movedVar {
+                    continue
+                }
+                // the iterator of a `for … in` goes with its loop (fly-lang/fly#394)
+                if v.isDeleteAtExit() {
+                    this.emitIteratorDelete(v)
                     continue
                 }
                 // A struct local releases what its members own (fly-lang/fly#324).
@@ -789,20 +912,63 @@ public class CodeGenExpr : SemaVisitor {
                     if isArr {
                         CodeGenArray.emitRelease(this, v.getLlvmAlloca(), vty.asArray())
                     }
+                    // a function value: one reference to its environment (fly-lang/fly#378)
+                    if vty != null && vty.isFunction() {
+                        CodeGenOwn.releaseAt(this, v.getLlvmAlloca(), vty)
+                    }
                 }
             }
         }
     }
+    // emitIteratorDelete — delete the iterator a `for … in` holds in `v` as the
+    // loop's scope is left (fly-lang/fly#394). At the end of the loop it is a
+    // `delete`: a destructor that fails is a failure of the loop, whose exit
+    // finds the slot null and deletes nothing more. At a `return` or on a
+    // failure's way out the other locals are being released already, so it runs
+    // with an error slot of its own and what it fails with joins the function's
+    // slot (fly-lang/fly#260): the failure of a `return`, or attached to the one
+    // in flight.
+    public void emitIteratorDelete(const SemaLocalVar v) {
+        SemaClassType cls = v.getType().asClass()
+        if cls == null {
+            return
+        }
+        int dtors = this.cgm.destructorGroup(cls)
+        if this.failCleanup == false && this.returnCleanup == false {
+            CodeGenStmt.emitDeleteSlot(this, cls, v.getLlvmAlloca())
+            if dtors >= 0 {
+                CodeGenError.propagateGroup(this, dtors)
+            } else {
+                CodeGenError.propagate(this)
+            }
+            return
+        }
+        pointer errPtr = this.getErrPtr()
+        pointer relErr = this.cgm.freshErrSlot("iterr")
+        this.setErrPtr(relErr)
+        CodeGenStmt.emitDeleteSlot(this, cls, v.getLlvmAlloca())
+        this.setErrPtr(errPtr)
+        this.cgm.errMerge(errPtr, relErr)
+        if this.failCleanup == false {
+            bool quiet = dtors >= 0
+            if quiet {
+                quiet = this.cgm.groupNofail(dtors)
+            }
+            if quiet == false {
+                this.noteFailSource()
+            }
+        }
+    }
+
     public void visit(const SemaExprStmt node) {
         SemaExpr e = node.getExpr()
         if e != null {
             e.accept(this)
-            // a discarded owned string (`mk()` as a statement) has no one to free it
+            // a discarded owned string (`mk()` as a statement) has no one to free it,
+            // nor a function value nobody holds (fly-lang/fly#378)
             if e.isOwnedStrTemp() {
                 if this.terminated == false {
-                    pointer dp
-                    this.llvm.buildExtractValue(this.builder, e.getLlvmValue(), 0, "discp", dp)
-                    this.cgm.emitStrRelease(dp)
+                    CodeGenOwn.releaseValue(this, e.getLlvmValue(), e.getType())
                 }
             }
         }
@@ -888,6 +1054,13 @@ public class CodeGenExpr : SemaVisitor {
     // one node, both directions (A6 fills CodeGenArray.arrayAccess in).
     public void visit(const SemaArrayAccess node) {
         CodeGenArray.arrayAccess(this, node)
+    }
+    // a named function as a value: `{code, null}` (fly-lang/fly#376)
+    public void visit(const SemaFuncRef node) {
+        CodeGenCall.funcRef(this, node)
+    }
+    public void visit(const SemaInterp node) {
+        CodeGenInterp.interp(this, node)
     }
     // the implicit `error` variable: true when the LAST handle block recorded a
     // failure (lasterr != 0). handle blocks update the per-function lasterr slot.
@@ -1003,7 +1176,9 @@ public class CodeGenExpr : SemaVisitor {
 
     // ── calls + member access ─────────────────────────────────────────────────
     public void visit(const SemaCall node) {
-        if node.isNew() {
+        if node.getCallee() != null {
+            CodeGenCall.valueCall(this, node)
+        } elsif node.isNew() {
             CodeGenClass.genNew(this, node)
         } elsif node.getParent() != null {
             CodeGenClass.methodCall(this, node)
@@ -1013,6 +1188,45 @@ public class CodeGenExpr : SemaVisitor {
     }
     public void visit(const SemaMember node) {
         CodeGenClass.member(this, node)
+    }
+    // `x.equals(y)`, `x.compare(y)`, `x.hash()` on a value type (fly-lang/fly#382):
+    // the code of the slot intrinsics. compare is the natural order of valueCmp
+    // (a struct member by member), equals that order's 0, hash the seeded hash
+    // of hashValue. An owned string temporary is given back once read.
+    public void visit(const SemaValueOp node) {
+        SemaExpr re = node.getReceiver()
+        SemaType t = re.getType()
+        pointer rv = this.gen(re)
+        List<pointer> temps = new List<pointer>()
+        CodeGenExprOps.noteArgTemp(temps, re, rv)
+        pointer res = 0
+        if node.getOp() == 3 {
+            res = CodeGenIntrinsics.hashValue(this, rv, t)
+        } else {
+            SemaExpr ae = node.getArg()
+            pointer av = this.gen(ae)
+            CodeGenExprOps.noteArgTemp(temps, ae, av)
+            pointer cmp = 0
+            SemaClassType sc = CodeGenOwn.structOf(t)
+            if sc != null {
+                cmp = CodeGenIntrinsics.structCmp(this, sc, rv, av)
+            } else {
+                cmp = CodeGenIntrinsics.valueCmp(this, rv, av, t)
+            }
+            res = cmp
+            if node.getOp() == 1 {
+                pointer i32t
+                this.llvm.int32TypeInContext(this.cgm.getCtx(), i32t)
+                pointer zero
+                this.llvm.constInt(i32t, 0, false, zero)
+                pointer eq
+                this.llvm.buildICmp(this.builder, 32, cmp, zero, "veq", eq)       // EQ
+                res = eq
+            }
+        }
+        CodeGenExprOps.freeArgTemps(this, temps)
+        delete temps
+        node.setLlvmValue(res)
     }
 
     // ── enums (each entry is its integer index, lowered to i32) ───────────────

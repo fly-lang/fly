@@ -6,6 +6,8 @@ import fly.compiler.codegen.CodeGenModule
 import fly.compiler.codegen.CodeGenLLVM
 import fly.compiler.codegen.CodeGenIntrinsics
 import fly.compiler.codegen.CodeGenError
+import fly.compiler.codegen.CodeGenClosure
+import fly.compiler.codegen.CodeGenEscape
 import llvm.api.*
 import fly.data.List
 import fly.str
@@ -41,10 +43,108 @@ public class CodeGenCall {
             return
         }
 
+        CodeGenCall.emit(cge, node, fn, fn.getLlvmFnType(), fn.getLlvmFn(), false)
+    }
+
+    // funcRef — a named function as a value (fly-lang/fly#376): `{code, null}`,
+    // a constant. A named function has no environment.
+    public static void funcRef(const CodeGenExpr cge, const SemaFuncRef node) {
+        SemaFunction fn = node.getFunction()
+        if fn == null {
+            return
+        }
+        CodeGenModule cgm = cge.getCgm()
+        if fn.getLlvmFn() == 0 {
+            cgm.declareFunction(fn)
+        }
+        // a call through a value of its shape may reach it (fly-lang/fly#389)
+        SemaType ft = node.getType()
+        if ft != null {
+            SemaFunctionType fft = ft.asFunctionType()
+            if fft != null {
+                cgm.noteFuncValue(fn, fft)
+            }
+        }
+        // a lambda that captures: a new environment, a value nobody else
+        // holds yet (fly-lang/fly#378)
+        if fn.hasCaptures() {
+            node.setLlvmValue(CodeGenClosure.create(cge, fn, fn.getLlvmFn(), node.isStackEnv()))
+            node.setOwnedStrTemp(true)
+            return
+        }
+        pointer ptrTy = cge.ptrType()
+        pointer env
+        cge.getLLVM().constPointerNull(ptrTy, env)
+        List<pointer> vals = new List<pointer>()
+        vals.add(fn.getLlvmFn())
+        vals.add(env)
+        pointer v
+        cgm.getCg().constNamedStructN(cgm.getFnValTy(), vals, v)
+        delete vals
+        node.setLlvmValue(v)
+    }
+
+    // valueCall — a call through a function value (fly-lang/fly#376): the value
+    // read, a value that holds no function is the null failure 2993, then an
+    // indirect call to its code under the uniform convention of the value's
+    // signature. The caller checks for a failure unless the type is `nofail`,
+    // or, in a program, no function made a value of its shape can fail
+    // (fly-lang/fly#389, CodeGenModule.valueGroup).
+    public static void valueCall(const CodeGenExpr cge, const SemaCall node) {
+        SemaFunctionBase sig = node.getFunction()
+        SemaExpr callee = node.getCallee()
         LLVM llvm = cge.getLLVM()
         pointer b = cge.getBuilder()
-        pointer fnTy = fn.getLlvmFnType()
-        pointer fnVal = fn.getLlvmFn()
+        pointer fv = cge.gen(callee)
+        pointer code
+        llvm.buildExtractValue(b, fv, 0, "fncode", code)
+        string what = str.concat(str.concat("calling the function value '", node.getAST().getName()), "'")
+        cge.nullCheck(callee, code, what)
+        // the environment goes last (fly-lang/fly#378); a value nobody else
+        // holds (a call's result) is released after the call
+        cge.setCallValue(fv, callee.isOwnedStrTemp())
+        CodeGenCall.emit(cge, node, sig, CodeGenCall.sigType(cge, sig), code, true)
+    }
+
+    // sigType — the LLVM type of the code a value of signature `sig` holds:
+    // `void (errPtr, p1, …, pN, out…)`, every operand by pointer.
+    public static pointer sigType(const CodeGenExpr cge, const SemaFunctionBase sig) {
+        LLVM llvm = cge.getLLVM()
+        pointer voidTy
+        llvm.voidTypeInContext(cge.getCgm().getCtx(), voidTy)
+        List<pointer> ptypes = new List<pointer>()
+        ptypes.add(cge.ptrType())
+        List<SemaParam> params = sig.getParams()
+        int i = 0
+        while i < params.size() {
+            ptypes.add(cge.ptrType())
+            i = i + 1
+        }
+        // the environment, read only by the code of a lambda that captures
+        // (fly-lang/fly#378)
+        ptypes.add(cge.ptrType())
+        pointer fnTy
+        cge.getCgm().getCg().functionTypeN(voidTy, ptypes, false, fnTy)
+        delete ptypes
+        return fnTy
+    }
+
+    // emit — the call itself, to `fnVal` of type `fnTy` with the arguments of
+    // `node` laid out for `fn`. `indirect`: through a function value, whose
+    // failure check cannot be dropped for a callee that turns out not to fail.
+    public static void emit(const CodeGenExpr cge, const SemaCall node, const SemaFunctionBase fn, const pointer fnTy,
+            const pointer fnVal, const bool indirect) {
+        LLVM llvm = cge.getLLVM()
+        pointer b = cge.getBuilder()
+        // through a value: the value's environment goes after the out slots
+        // (fly-lang/fly#378), read before the arguments, which may hold calls
+        // through other values
+        pointer callFv = 0
+        bool callFvOwned = false
+        if indirect {
+            callFv = cge.getCallValue()
+            callFvOwned = cge.isCallValueOwned()
+        }
 
         List<pointer> argAddrs = new List<pointer>()
 
@@ -120,6 +220,7 @@ public class CodeGenCall {
                 }
             }
             if passedDirect == false {
+                CodeGenEscape.markArg(cge, node, i, a)
                 pointer av = cge.gen(a)
                 SemaType aTy = a.getType()
                 SemaType pTy = aTy
@@ -184,13 +285,34 @@ public class CodeGenCall {
         if hasOut {
             outPtr = CodeGenCall.outSlots(cge, outVar, outVars, outCount, argAddrs)
         }
+        if indirect {
+            pointer callEnv
+            llvm.buildExtractValue(b, callFv, 1, "fnenv", callEnv)
+            argAddrs.add(callEnv)
+            if callFvOwned {
+                argTemps.add(callFv)
+            }
+        }
 
         CodeGenModule m = cge.getCgm()
         CodeGenLLVM cg = m.getCg()
         pointer callV
         cg.buildCallN(b, fnTy, fnVal, argAddrs, "", callV)
         CodeGenExprOps.freeArgTemps(cge, argTemps)
-        CodeGenError.propagateCall(cge, fn)
+        if indirect {
+            // in a program, the functions a value of this shape can hold are
+            // known: the check goes when none of them can fail (fly-lang/fly#389)
+            if fn.isNofail() == false {
+                SemaType vt = node.getCallee().getType()
+                SemaFunctionType vft = null
+                if vt != null {
+                    vft = vt.asFunctionType()
+                }
+                CodeGenError.propagateTo(cge, null, m.valueGroup(vft))
+            }
+        } else {
+            CodeGenError.propagateCall(cge, fn)
+        }
         CodeGenExprOps.moveToReceivers(cge, recvCells, recvExprs)
         delete recvCells
         delete recvExprs

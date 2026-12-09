@@ -858,14 +858,11 @@ public class LspAnalyzer {
     }
 
     // manifestIn — the project manifest of `dir`, or "" when it holds none.
+    // Only `Manifest.fly`, as the build reads it (fly-lang/fly#404).
     string manifestIn(const string dir) {
         string upper = path.join(dir, "Manifest.fly")
-        if this.isProjectManifest(upper) {
+        if manifestState(dir) == 0 && this.isProjectManifest(upper) {
             return upper
-        }
-        string lower = path.join(dir, "manifest.fly")
-        if this.isProjectManifest(lower) {
-            return lower
         }
         return ""
     }
@@ -1023,7 +1020,7 @@ public class LspAnalyzer {
         // against the fly.meta schema - the reader's issues, each at the place
         // it is written (fly-lang/fly#299).
         string base = path.basename(file)
-        if str.equals(base, "Manifest.fly") || str.equals(base, "manifest.fly") {
+        if str.equals(base, "Manifest.fly") {
             if this.isProjectManifest(file) {
                 int me = 0
                 FlyManifestReader mr = new FlyManifestReader()

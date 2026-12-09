@@ -1,0 +1,20 @@
+// fly-lang/fly#386: a method that restricts its class's type parameter is not
+// virtual: it stands for no method of a base.
+import fly.data.*
+
+class Base {
+    public int max() {
+        return 1
+    }
+}
+
+class Box<T> : Base {
+    T a
+
+    public int max<T : Comparable<T>>() {
+        return 2
+    }
+}
+
+void main() {
+}

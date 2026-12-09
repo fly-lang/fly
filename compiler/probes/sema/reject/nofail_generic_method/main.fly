@@ -1,0 +1,12 @@
+// fly-lang/fly#383: a nofail method of a generic class, with no instance.
+class Box<T> {
+    public Box() {
+    }
+
+    public void go() nofail {
+        fail 3
+    }
+}
+
+void main() {
+}

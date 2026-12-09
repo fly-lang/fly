@@ -7,6 +7,7 @@ import fly.compiler.sema.SemaType
 import fly.compiler.sema.SemaCall
 import fly.compiler.sema.SemaBinary
 import fly.compiler.sema.SemaUnary
+import fly.compiler.sema.SemaFuncRef
 
 // ─────────────────────────────────────────────────────────────────────────────
 // SemaExpr — base of every resolved expression. Carries the resolved Type, a
@@ -42,6 +43,12 @@ public class SemaExpr : SemaNode {
                         // module global whose first value may be a constant, so
                         // an assignment does not release what it held
                         // (fly-lang/fly#324). A plain field, like escapedFlag.
+    bool capturedFlag   // a lambda's copy of a variable of the code around it
+                        // (fly-lang/fly#378): read-only, like a const
+    int nameReads       // a local or a parameter: how many times its name was
+                        // resolved as a value, a lambda's capture of it included
+                        // (fly-lang/fly#379, CodeGenEscape). A plain field, like
+                        // escapedFlag.
 
     public SemaExpr(const SemaKind kind, const SemaType type) {
         super(kind)
@@ -51,6 +58,8 @@ public class SemaExpr : SemaNode {
         this.ownedStrTemp = false
         this.constVar = false
         this.staticStorage = false
+        this.capturedFlag = false
+        this.nameReads = 0
     }
 
     public SemaType getType() {
@@ -77,6 +86,22 @@ public class SemaExpr : SemaNode {
     public void setConstVar(const bool c) {
         this.constVar = c
     }
+    // isCaptured — a lambda's read-only copy of a variable of the code around
+    // it (fly-lang/fly#378)
+    public bool isCaptured() {
+        return this.capturedFlag
+    }
+    public void setCaptured(const bool c) {
+        this.capturedFlag = c
+    }
+    // getNameReads / addNameRead — the reads of a local or a parameter by its
+    // name (fly-lang/fly#379)
+    public int getNameReads() {
+        return this.nameReads
+    }
+    public void addNameRead() {
+        this.nameReads = this.nameReads + 1
+    }
     public bool isStaticStorage() {
         return this.staticStorage
     }
@@ -97,6 +122,10 @@ public class SemaExpr : SemaNode {
         return null
     }
     public SemaUnary asUnary() {
+        return null
+    }
+    // asFuncRef — a named function used as a value (fly-lang/fly#376)
+    public SemaFuncRef asFuncRef() {
         return null
     }
 

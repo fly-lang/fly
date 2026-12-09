@@ -26,20 +26,20 @@ suite CodeGenInheritanceSuite {
     void overrideTest() {
         case "derived overrides base method in its vtable (override dispatch)": {
             string ir = cgIR("
-                public class Animal { int legs
-                    public Animal() { this.legs = 4 }
-                    public int sound() { return 0 }
-                    public int getLegs() { return this.legs }
-                }
-                public class Dog : Animal { public Dog() { this.legs = 4 }
-                    public int sound() { return 7 }
-                }
-                int poke(Animal a) { return a.sound() }
-                void main() { Dog d = new Dog()
+                public class Animal \x7B int legs
+                    public Animal() \x7B this.legs = 4 \x7D
+                    public int sound() \x7B return 0 \x7D
+                    public int getLegs() \x7B return this.legs \x7D
+                \x7D
+                public class Dog : Animal \x7B public Dog() \x7B this.legs = 4 \x7D
+                    public int sound() \x7B return 7 \x7D
+                \x7D
+                int poke(Animal a) \x7B return a.sound() \x7D
+                void main() \x7B Dog d = new Dog()
                     int s = poke(d)
                     int l = d.getLegs()
                     fail s + l
-                }
+                \x7D
             ")
             assert.assertTrue(str.contains(ir, "@vtable...f_t.Animal"), 11)
             assert.assertTrue(str.contains(ir, "@vtable...f_t.Dog"), 12)
@@ -49,17 +49,17 @@ suite CodeGenInheritanceSuite {
         }
         case "base-typed receiver dispatches through the loaded vtable": {
             string ir = cgIR("
-                public class Animal { int legs
-                    public Animal() { this.legs = 4 }
-                    public int sound() { return 0 }
-                }
-                public class Dog : Animal { public Dog() { this.legs = 4 }
-                    public int sound() { return 7 }
-                }
-                int poke(Animal a) { return a.sound() }
-                void main() { Dog d = new Dog()
+                public class Animal \x7B int legs
+                    public Animal() \x7B this.legs = 4 \x7D
+                    public int sound() \x7B return 0 \x7D
+                \x7D
+                public class Dog : Animal \x7B public Dog() \x7B this.legs = 4 \x7D
+                    public int sound() \x7B return 7 \x7D
+                \x7D
+                int poke(Animal a) \x7B return a.sound() \x7D
+                void main() \x7B Dog d = new Dog()
                     fail poke(d)
-                }
+                \x7D
             ")
             assert.assertTrue(str.contains(ir, "getelementptr ptr"), 21)  // vtable slot GEP
             assert.assertTrue(str.contains(ir, "call void %"), 22)        // indirect call
@@ -81,34 +81,34 @@ suite CodeGenInheritanceSuite {
     void layoutTest() {
         case "single inheritance FLATTENS base fields into the derived struct (one vtable)": {
             string ir = cgIR("
-                public class Base { int a
+                public class Base \x7B int a
                     int b
-                    public Base() { this.a = 1  this.b = 2 }
-                }
-                public class Derived : Base { int c
-                    public Derived() { this.a = 10  this.c = 30 }
-                    public int total() { return this.a + this.b + this.c }
-                }
-                void main() { Derived d = new Derived()  fail d.total() }
+                    public Base() \x7B this.a = 1  this.b = 2 \x7D
+                \x7D
+                public class Derived : Base \x7B int c
+                    public Derived() \x7B this.a = 10  this.c = 30 \x7D
+                    public int total() \x7B return this.a + this.b + this.c \x7D
+                \x7D
+                void main() \x7B Derived d = new Derived()  fail d.total() \x7D
             ")
             // vtable(0) + a(1) + b(2)  — base itself.
-            assert.assertTrue(str.contains(ir, "%..f_t.Base = type { ptr, i32, i32 }"), 31)
+            assert.assertTrue(str.contains(ir, "%..f_t.Base = type \x7B ptr, i32, i32 \x7D"), 31)
             // vtable(0) + INLINED base a(1),b(2) + own c(3) — one vtable, NO nested
             // %..f_t.Base subobject. A regression to a nested/Itanium source layout would
             // make this `{ ptr, %..f_t.Base, i32 }` and break the flat header consumers.
-            assert.assertTrue(str.contains(ir, "%..f_t.Derived = type { ptr, i32, i32, i32 }"), 32)
+            assert.assertTrue(str.contains(ir, "%..f_t.Derived = type \x7B ptr, i32, i32, i32 \x7D"), 32)
         }
         case "a derived method reads INHERITED + own fields inline on the derived struct": {
             string ir = cgIR("
-                public class Base { int a
+                public class Base \x7B int a
                     int b
-                    public Base() { this.a = 1  this.b = 2 }
-                }
-                public class Derived : Base { int c
-                    public Derived() { this.a = 10  this.c = 30 }
-                    public int total() { return this.a + this.b + this.c }
-                }
-                void main() { Derived d = new Derived()  fail d.total() }
+                    public Base() \x7B this.a = 1  this.b = 2 \x7D
+                \x7D
+                public class Derived : Base \x7B int c
+                    public Derived() \x7B this.a = 10  this.c = 30 \x7D
+                    public int total() \x7B return this.a + this.b + this.c \x7D
+                \x7D
+                void main() \x7B Derived d = new Derived()  fail d.total() \x7D
             ")
             // total() GEPs the inherited a/b AND own c directly on %..f_t.Derived at the
             // flat slots 1/2/3 — no base-subobject indirection. If fieldIndex regressed
@@ -127,20 +127,20 @@ suite CodeGenInheritanceSuite {
     void releaseTest() {
         case "vtable = [magic, typeinfo, release entry, itables, methods]; delete calls entry -1": {
             string ir = cgIR("
-                public class Res { public Res() { } }
-                public class Animal { public Animal() { }
-                    public int sound() { return 0 }
-                }
-                public class Dog : Animal { Res toy
-                    public Dog() { this.toy = new Res() }
-                    delete() { delete this.toy }
-                }
-                void main() { Animal a = new Dog()
+                public class Res \x7B public Res() \x7B \x7D \x7D
+                public class Animal \x7B public Animal() \x7B \x7D
+                    public int sound() \x7B return 0 \x7D
+                \x7D
+                public class Dog : Animal \x7B Res toy
+                    public Dog() \x7B this.toy = new Res() \x7D
+                    delete() \x7B delete this.toy \x7D
+                \x7D
+                void main() \x7B Animal a = new Dog()
                     delete a
-                }
+                \x7D
             ")
             assert.assertTrue(str.contains(ir, "define weak_odr void @__fly_destroy...f_t.Dog(ptr"), 51)
-            assert.assertTrue(str.contains(ir, "@typeinfo...f_t.Dog = constant { ptr, i64 }"), 52)
+            assert.assertTrue(str.contains(ir, "@typeinfo...f_t.Dog = constant \x7B ptr, i64 \x7D"), 52)
             // -3 the magic word, -2 the type info, -1 the release entry
             string head = "[ptr inttoptr (i64 3561329519710792774 to ptr), "
             assert.assertTrue(str.contains(ir, str.concat(head, "ptr @typeinfo...f_t.Dog, ptr @__fly_destroy...f_t.Dog, ptr null")), 53)

@@ -1,0 +1,12 @@
+int, int two() {
+    return 1, 2
+}
+
+void main() {
+    int[] xs = {1, 2, 3}
+    int other = 0
+    for x in xs {
+        x, other = two()
+    }
+    other = other + 1
+}

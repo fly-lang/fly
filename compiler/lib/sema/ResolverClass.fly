@@ -92,6 +92,11 @@ public class ResolverClass {
         if ownMod != null {
             r.setCurrentModule(ownMod)
         }
+        // the constraints of a template's type parameters (fly-lang/fly#382)
+        if ResolverClass.isTemplateClass(cls) {
+            ASTClass tac = cls.getAST()
+            ResolverBound.resolveBounds(r, tac.getTypeParams(), cls.getTypeParams())
+        }
 
         ASTClass ac = cls.getAST()
         List<ASTNode> nodes = ac.getNodes()
@@ -1191,6 +1196,18 @@ public class ResolverClass {
         SymbolTable mscope = r.getCurrentScope()
         SemaClassMethod meth = SemaBuilder.CreateClassMethod(cls, node, mscope)
         ResolverClass.checkMemberPlacement(r, cls, node.getModifiers())
+        // a generic method's own type parameters (fly-lang/fly#385), and the
+        // class's ones it restates to restrict them (fly-lang/fly#386)
+        List<ASTType> ownTps = ResolverClass.ownTypeParams(cls, node)
+        bool generic = ownTps.size() > 0
+        bool restricted = ownTps.size() < node.getTypeParams().size()
+        if generic {
+            ResolverClass.declareMethodTypeParams(r, cls, meth, node, ownTps)
+        }
+        meth.setOwnTypeParamAsts(ownTps)
+        if restricted {
+            ResolverClass.restrictMethod(r, cls, meth, node)
+        }
         ASTBlockStmt body = node.getBody()
         // No body means ABSTRACT in ordinary source — but inside a preloaded
         // header it means DECLARED ELSEWHERE: the definition lives in the
@@ -1246,8 +1263,22 @@ public class ResolverClass {
         // a destructor's shape (fly-lang/fly#322), before addMethod records it
         if meth.isDestructor() {
             ResolverClass.checkDestructor(r, cls, node)
+        } elsif cls.getClassKind() == SemaClassKind.STRUCT {
+            // a struct declares only fields (fly-lang/fly#399): no method, no constructor
+            string member = "a method"
+            if str.equals(node.getName(), cls.getName()) {
+                member = "a constructor"
+            }
+            r.diagStr2(node.getNameLoc(), DiagID.err_sema_declaration, node.getName(),
+                str.concat("a struct declares only fields, not ", member))
         }
-        cls.addMethod(meth)
+        // a generic method is a template: only its instances are methods with
+        // code (ResolverCall.genericMethodCall)
+        if generic {
+            cls.addGenericMethod(meth)
+        } else {
+            cls.addMethod(meth)
+        }
 
         string mn = node.getName()
         string cn = cls.getName()
@@ -1265,7 +1296,155 @@ public class ResolverClass {
         }
 
         r.setCurrentFunctionBase(meth)
+        ResolverClass.resolveMethodSignature(r, meth, node)
 
+        // a generic method is not virtual: it overrides nothing and nothing
+        // overrides it (fly-lang/fly#385)
+        SemaClassMethod baseGeneric = ResolverClass.inheritedGenericMethod(cls, mn)
+        if baseGeneric != null && meth.isConstructor() == false && meth.isDestructor() == false {
+            string bgo = "?"
+            SemaClassType bgc = baseGeneric.getClass()
+            if bgc != null {
+                bgo = bgc.getName()
+            }
+            r.diagStr2(node.getNameLoc(), DiagID.err_sema_declaration, mn,
+                str.concat(str.concat("it is a generic method of '", bgo), "', and a generic method is not overridden"))
+        }
+
+        // a method that restricts its class's type parameter is not virtual
+        // either (fly-lang/fly#386): it stands for no method of a base, and no
+        // method of a subclass stands for it
+        if meth.isConstructor() == false && meth.isDestructor() == false {
+            SemaClassMethod rinh = ResolverClass.inheritedMethod(cls, mn, meth.getParamTypes())
+            if rinh != null && (restricted || rinh.isRestricted()) {
+                string ro = "?"
+                SemaClassType roc = rinh.getClass()
+                if roc != null {
+                    ro = roc.getName()
+                }
+                string why = "it restricts the type parameter of its class, and such a method overrides nothing"
+                if rinh.isRestricted() {
+                    why = str.concat(str.concat("it is a method of '", ro),
+                        "' that restricts its class's type parameter, and such a method is not overridden")
+                }
+                r.diagStr2(node.getNameLoc(), DiagID.err_sema_declaration, mn, why)
+            }
+        }
+
+        // Link this method to the base method it overrides (skip constructors).
+        if meth.isConstructor() == false && generic == false && restricted == false {
+            ResolverClass.linkOverride(cls, meth, mn)
+            // `final` on the base method forbids exactly this link.
+            SemaClassMethod ovr = meth.getOverridden()
+            if ovr != null {
+                if ovr.isFinal() {
+                    string fo = "?"
+                    SemaClassType foc = ovr.getClass()
+                    if foc != null {
+                        fo = foc.getName()
+                    }
+                    r.diagStr2(node.getLoc(), DiagID.err_sema_final_method_overridden, mn, fo)
+                }
+            }
+            // A `private` method has no slot of the method table and is called
+            // directly, so it cannot stand for a method the class inherits: the
+            // call through the base (or the interface) would run the inherited
+            // one, the call through the class this one (fly-lang/fly#294).
+            if meth.getVisibility() == SemaVisibilityKind.PRIVATE {
+                SemaClassMethod inh = ResolverClass.inheritedMethod(cls, mn, meth.getParamTypes())
+                if inh != null {
+                    string owner = "?"
+                    SemaClassType oc = inh.getClass()
+                    if oc != null {
+                        owner = oc.getName()
+                    }
+                    r.diagStr2(node.getLoc(), DiagID.err_sema_private_override, mn, owner)
+                }
+            } elsif meth.isStatic() == false {
+                SemaClassMethod base = ResolverClass.inheritedMethod(cls, mn, meth.getParamTypes())
+                if base != null {
+                    ResolverClass.checkOverrideConst(r, meth, base)
+                    ResolverClass.checkOverrideReturn(r, meth, base, node)
+                }
+            }
+        }
+
+        // one method per name and parameter types in a class (fly-lang/fly#340):
+        // a second one used to be dropped from the scope, or win the call
+        if meth.isDestructor() == false && generic == false {
+            SemaClassMethod twin = ResolverClass.ownTwin(cls, meth)
+            if twin != null {
+                string what = "method '"
+                if meth.isConstructor() {
+                    what = "constructor '"
+                }
+                r.diagStr2(node.getNameLoc(), DiagID.err_sema_duplicate_member,
+                    str.concat(str.concat(what, mn), "' with the same parameter types"), cn)
+                ASTFunction tfa = twin.getAST()
+                if tfa != null {
+                    r.diagStr(tfa.getNameLoc(), DiagID.note_sema_previous_definition, mn)
+                }
+            }
+        }
+
+        // `this` for non-static methods, added to the method scope so the body
+        // phase (which resolves against meth.getSymbols()) can reference it.
+        if meth.isStatic() == false {
+            SemaClassInstance ti = meth.getThis()
+            Symbol thisSym = new Symbol("this", SymbolKind.VAR, ti)
+            thisSym.setExprRef(ti)
+            r.addSymbol(thisSym)
+        }
+
+        r.exitScope()
+
+        // Queue the body for Phase C. A generic TEMPLATE's methods are checked
+        // there once, with T abstract (fly-lang/fly#383), and get no code: only
+        // its specializations do (T → concrete). A template read from a header
+        // was checked when its library was compiled.
+        // A generic method's template is checked there once, where it is
+        // written (fly-lang/fly#383): in the class as written, not in every
+        // instance of a generic class, nor when a header brings it.
+        if generic {
+            if meth.isAbstract() == false && cls.isFromHeader() == false && cls.getGenericTemplate() == null {
+                Registry greg = r.getReg()
+                greg.addBody(meth)
+            }
+        } elsif meth.isAbstract() == false {
+            bool isTemplate = ResolverClass.isTemplateClass(cls)
+            if isTemplate && cls.isFromHeader() == false {
+                Registry treg = r.getReg()
+                treg.addBody(meth)
+            }
+            if isTemplate == false {
+                Registry reg = r.getReg()
+                // An unused CLASS specialization holds its bodies back until its
+                // first use (SemaClassType.markUsed queues them then). A method of
+                // it without a slot waits for its own first call, and one its
+                // argument does not satisfy gets no body (fly-lang/fly#386).
+                if meth.isRefused() {
+                    // no code: a call to it is the error
+                } elsif ResolverClass.waitsForCall(cls, meth) {
+                    meth.waitForUse(reg)
+                } elsif cls.waitsForUse() {
+                    cls.deferBody(meth, reg)
+                } else {
+                    reg.addBody(meth)
+                }
+            }
+        }
+
+        if generic == false {
+            Symbol sym = new Symbol(mn, SymbolKind.FUNCTION, meth)
+            sym.setParamTypes(meth.getParamTypes())
+            r.addSymbol(sym)
+        }
+    }
+
+    // resolveMethodSignature — the parameters and the return types of `meth`,
+    // declared by `node`, resolved in the current scope (the method's own): a
+    // method of a class, or an instance of a generic one.
+    public static void resolveMethodSignature(const Resolver r, const SemaClassMethod meth, const ASTMethod node) {
         List<ASTParam> params = node.getParams()
         int i = 0
         while i < params.size() {
@@ -1315,99 +1494,193 @@ public class ResolverClass {
             }
             meth.setOutParamCount((int)rts.size())
         }
+    }
 
-        // Link this method to the base method it overrides (skip constructors).
-        if meth.isConstructor() == false {
-            ResolverClass.linkOverride(cls, meth, mn)
-            // `final` on the base method forbids exactly this link.
-            SemaClassMethod ovr = meth.getOverridden()
-            if ovr != null {
-                if ovr.isFinal() {
-                    string fo = "?"
-                    SemaClassType foc = ovr.getClass()
-                    if foc != null {
-                        fo = foc.getName()
-                    }
-                    r.diagStr2(node.getLoc(), DiagID.err_sema_final_method_overridden, mn, fo)
-                }
+    // ownTypeParams — the type parameters `node` declares of its own, without
+    // the class's ones it restates to restrict them (fly-lang/fly#386). A new
+    // list: the caller deletes it.
+    public static List<ASTType> ownTypeParams(const SemaClassType cls, const ASTMethod node) {
+        List<ASTType> own = new List<ASTType>()
+        List<ASTType> tps = node.getTypeParams()
+        int i = 0
+        while i < tps.size() {
+            ASTType at = tps.get(i)
+            ASTTypeParam tp = at.asTypeParam()
+            if tp == null || ResolverClass.classHasTypeParam(cls, tp.getName()) == false {
+                own.add(at)
             }
-            // A `private` method has no slot of the method table and is called
-            // directly, so it cannot stand for a method the class inherits: the
-            // call through the base (or the interface) would run the inherited
-            // one, the call through the class this one (fly-lang/fly#294).
-            if meth.getVisibility() == SemaVisibilityKind.PRIVATE {
-                SemaClassMethod inh = ResolverClass.inheritedMethod(cls, mn, meth.getParamTypes())
-                if inh != null {
-                    string owner = "?"
-                    SemaClassType oc = inh.getClass()
-                    if oc != null {
-                        owner = oc.getName()
-                    }
-                    r.diagStr2(node.getLoc(), DiagID.err_sema_private_override, mn, owner)
-                }
-            } elsif meth.isStatic() == false {
-                SemaClassMethod base = ResolverClass.inheritedMethod(cls, mn, meth.getParamTypes())
-                if base != null {
-                    ResolverClass.checkOverrideConst(r, meth, base)
-                    ResolverClass.checkOverrideReturn(r, meth, base, node)
-                }
+            i = i + 1
+        }
+        return own
+    }
+
+    // restrictMethod — the type parameters of its class that `node` restates
+    // with a constraint (fly-lang/fly#386), `public void sort<T : Comparable<T>>()`:
+    // the method is for the instances that satisfy it. Like a generic method it is
+    // not virtual. On the class as written, where T is still abstract, the
+    // constraint is recorded and checked where the method is called; on an
+    // instance it holds for the argument, or the method is refused.
+    public static void restrictMethod(const Resolver r, const SemaClassType cls, const SemaClassMethod meth,
+            const ASTMethod node) {
+        meth.setRestricted(true)
+        SemaBuilderModifiers rm = SemaBuilderModifiers.Build(node.getModifiers())
+        if meth.getTypeParams().size() == 0 {
+            if cls.getClassKind() == SemaClassKind.INTERFACE {
+                r.diagStr2(node.getNameLoc(), DiagID.err_sema_declaration, node.getName(),
+                    str.concat("a method that restricts its class's type parameter is not virtual, and an ",
+                        "interface declares only virtual methods"))
+            } elsif rm.isAbstract() {
+                r.diagStr2(node.getNameLoc(), DiagID.err_sema_declaration, node.getName(),
+                    "a method that restricts its class's type parameter is not virtual: it cannot be abstract")
             }
         }
+        SymbolTable sc = r.getCurrentScope()
+        List<ASTType> tps = node.getTypeParams()
+        int i = 0
+        while i < tps.size() {
+            ASTType at = tps.get(i)
+            ASTTypeParam tp = at.asTypeParam()
+            if tp != null && ResolverClass.classHasTypeParam(cls, tp.getName()) {
+                ResolverClass.restrictOne(r, cls, meth, node, at, tp, sc)
+            }
+            i = i + 1
+        }
+    }
 
-        // one method per name and parameter types in a class (fly-lang/fly#340):
-        // a second one used to be dropped from the scope, or win the call
-        if meth.isDestructor() == false {
-            SemaClassMethod twin = ResolverClass.ownTwin(cls, meth)
-            if twin != null {
-                string what = "method '"
-                if meth.isConstructor() {
-                    what = "constructor '"
-                }
-                r.diagStr2(node.getNameLoc(), DiagID.err_sema_duplicate_member,
-                    str.concat(str.concat(what, mn), "' with the same parameter types"), cn)
-                ASTFunction tfa = twin.getAST()
-                if tfa != null {
-                    r.diagStr(tfa.getNameLoc(), DiagID.note_sema_previous_definition, mn)
-                }
+    // restrictOne — the class's type parameter `tp`, restated by the method
+    // `meth` with its constraint.
+    public static void restrictOne(const Resolver r, const SemaClassType cls, const SemaClassMethod meth,
+            const ASTMethod node, const ASTType at, const ASTTypeParam tp, const SymbolTable sc) {
+        string name = tp.getName()
+        ASTType bt = tp.getBound()
+        if bt == null {
+            r.diagStr2(at.getLoc(), DiagID.err_sema_declaration, node.getName(),
+                str.concat(str.concat("'", name),
+                    "' is a type parameter of its class: a method restates it only to add a constraint"))
+            return
+        }
+        // what T is here: the class's parameter, or an instance's argument
+        SemaType cur = null
+        List<Symbol> syms = sc.lookupTypeInParents(name)
+        if syms != null && syms.size() > 0 {
+            Symbol s0 = syms.get(0)
+            cur = s0.getTypeRef()
+        }
+        r.setCurrentType(null)
+        bt.accept(r)
+        SemaType st = r.getCurrentType()
+        if st == null || cur == null {
+            return
+        }
+        SemaClassType bcls = ResolverBound.boundClass(st)
+        if bcls == null {
+            r.diagStr(bt.getLoc(), DiagID.err_sema_bound_not_type, ResolverBound.display(st))
+            return
+        }
+        SemaTypeParam ctp = cur.asTypeParam()
+        if ctp != null {
+            meth.addRestriction(ctp, st)
+        } elsif ResolverBound.mentionsTypeParam(cur) == false {
+            if ResolverBound.satisfies(cur, bcls) == false && meth.isRefused() == false {
+                meth.refuse(ResolverBound.display(cur), st)
             }
         }
+    }
 
-        // `this` for non-static methods, added to the method scope so the body
-        // phase (which resolves against meth.getSymbols()) can reference it.
-        if meth.isStatic() == false {
-            SemaClassInstance ti = meth.getThis()
-            Symbol thisSym = new Symbol("this", SymbolKind.VAR, ti)
-            thisSym.setExprRef(ti)
-            r.addSymbol(thisSym)
+    // waitsForCall — a method of an instance of a generic class whose code waits
+    // for its first call (fly-lang/fly#386): one without a slot of the method
+    // table, so that nothing but a call reaches it. A constructor and a
+    // destructor are reached without one, by `new` and `delete`.
+    public static bool waitsForCall(const SemaClassType cls, const SemaClassMethod meth) {
+        if cls.getGenericTemplate() == null || cls.getClassKind() != SemaClassKind.CLASS {
+            return false
         }
-
-        r.exitScope()
-
-        // Queue the body for Phase C — except for a generic TEMPLATE's methods (a
-        // template with no GenericTemplate back-pointer): only its specializations
-        // produce resolvable bodies (T → concrete).
-        if meth.isAbstract() == false {
-            bool isTemplate = false
-            if cls.isGeneric() {
-                if cls.getGenericTemplate() == null {
-                    isTemplate = true
-                }
-            }
-            if isTemplate == false {
-                Registry reg = r.getReg()
-                // An unused CLASS specialization holds its bodies back until its
-                // first use (SemaClassType.markUsed queues them then).
-                if cls.waitsForUse() {
-                    cls.deferBody(meth, reg)
-                } else {
-                    reg.addBody(meth)
-                }
-            }
+        if meth.isConstructor() || meth.isDestructor() {
+            return false
         }
+        return meth.isRestricted() || meth.isStatic() || meth.getVisibility() == SemaVisibilityKind.PRIVATE
+    }
 
-        Symbol sym = new Symbol(mn, SymbolKind.FUNCTION, meth)
-        sym.setParamTypes(meth.getParamTypes())
-        r.addSymbol(sym)
+    // declareMethodTypeParams — the type parameters `tps` of the generic method
+    // `meth` (fly-lang/fly#385), each a type in its scope, with its constraint. A
+    // generic method is not virtual: an interface does not declare one and it is
+    // not abstract.
+    public static void declareMethodTypeParams(const Resolver r, const SemaClassType cls, const SemaClassMethod meth,
+            const ASTMethod node, const List<ASTType> tps) {
+        SemaBuilderModifiers gm = SemaBuilderModifiers.Build(node.getModifiers())
+        if cls.getClassKind() == SemaClassKind.INTERFACE {
+            r.diagStr2(node.getNameLoc(), DiagID.err_sema_declaration, node.getName(),
+                str.concat("a generic method is not virtual, and an interface declares only virtual methods: ",
+                    "give the interface the type parameter"))
+        } elsif gm.isAbstract() {
+            r.diagStr2(node.getNameLoc(), DiagID.err_sema_declaration, node.getName(),
+                "a generic method is not virtual: it cannot be abstract")
+        }
+        SymbolTable sc = r.getCurrentScope()
+        int i = 0
+        while i < tps.size() {
+            ASTType at = tps.get(i)
+            ASTTypeParam tp = at.asTypeParam()
+            if tp != null {
+                SemaTypeParam sp = new SemaTypeParam(tp.getName())
+                meth.addTypeParam(sp)
+                Symbol psym = new Symbol(tp.getName(), SymbolKind.CLASS, sp)
+                psym.setTypeRef(sp)
+                bool _ok = sc.insert(psym)
+            }
+            i = i + 1
+        }
+        ResolverBound.resolveBounds(r, tps, meth.getTypeParams())
+    }
+
+    // classHasTypeParam — `name` is a type parameter of `cls`, or of the
+    // template `cls` is an instance of.
+    public static bool classHasTypeParam(const SemaClassType cls, const string name) {
+        SemaClassType c = cls
+        SemaClassType tpl = cls.getGenericTemplate()
+        if tpl != null {
+            c = tpl
+        }
+        List<SemaTypeParam> tps = c.getTypeParams()
+        int i = 0
+        while i < tps.size() {
+            SemaTypeParam tp = tps.get(i)
+            if str.equals(tp.getName(), name) {
+                return true
+            }
+            i = i + 1
+        }
+        return false
+    }
+
+    // inheritedGenericMethod — a generic method named `name` of a base of
+    // `cls`, at any depth; null when none.
+    public static SemaClassMethod inheritedGenericMethod(const SemaClassType cls, const string name) {
+        List<SemaClassType> bases = cls.getBaseClasses()
+        int i = 0
+        while i < bases.size() {
+            SemaClassType b = bases.get(i)
+            SemaClassMethod g = ResolverClass.genericMethodNamed(b, name)
+            if g != null {
+                return g
+            }
+            i = i + 1
+        }
+        return null
+    }
+
+    // genericMethodNamed — the generic method `name` of `cls` or of a base.
+    public static SemaClassMethod genericMethodNamed(const SemaClassType cls, const string name) {
+        List<SemaClassMethod> gms = cls.getGenericMethods()
+        int i = 0
+        while i < gms.size() {
+            SemaClassMethod g = gms.get(i)
+            if str.equals(g.getName(), name) {
+                return g
+            }
+            i = i + 1
+        }
+        return ResolverClass.inheritedGenericMethod(cls, name)
     }
 
     // createDefaultConstructor — synthesize a no-arg constructor for a class that

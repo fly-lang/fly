@@ -1,0 +1,11 @@
+class Box {
+    int n
+}
+
+void main() {
+    Box b = new Box()
+    (void)() f = () {
+        delete b
+    }
+    f()
+}

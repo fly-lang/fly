@@ -1,0 +1,35 @@
+namespace fly.data
+
+// The protocol of `for x in c` (fly-lang/fly#394): `c` is or implements
+// `Iterable<T>`, and the loop runs
+//
+//     Iterator<T> it = c.iterator()
+//     while it.hasNext() {
+//         T x = it.next()
+//         …
+//     }
+//
+// deleting `it` when it ends, by a `break`, a `return` or a failure too. An
+// iterator taken by hand is deleted by whoever took it, as any object.
+
+// Iterator — walks the elements of something, once, in its order.
+public interface Iterator<T> {
+    // hasNext is true while next() has an element to give.
+    bool hasNext()
+
+    // next gives the next element and moves past it.
+    T next()
+}
+
+// Iterable — what `for … in` walks: gives a new iterator over its elements.
+public interface Iterable<T> {
+    // iterator is a new Iterator<T> at the first element, deleted by its user.
+    Iterator<T> iterator()
+}
+
+// Entry — a key with its value: what a Map and a Tree give to `for e in m`
+// (fly-lang/fly#395). A copy: writing its fields does not change the container.
+public struct Entry<K, V> {
+    K key
+    V value
+}

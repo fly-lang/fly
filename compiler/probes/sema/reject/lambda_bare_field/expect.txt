@@ -1,0 +1,1 @@
+'n' is a field of the object: inside a lambda write 'this.n'

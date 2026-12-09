@@ -1,7 +1,7 @@
 namespace fly.compiler.target
 import fly.compiler.target.*
 
-// VE — NEC SX-Aurora Vector Engine, 64-bit. clang-verified LLVM-20 layout
+// VE — NEC SX-Aurora Vector Engine, 64-bit. Layout of the LLVM 22 target machine
 // (verbatim — long vector list).
 
 public void vePopulate(const TargetInfo ti) {

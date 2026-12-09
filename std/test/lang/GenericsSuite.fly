@@ -1,6 +1,7 @@
 import fly.assert
 import fly.str
 import fly.data.Wrapper
+import fly.data.Comparable
 
 // ─────────────────────────────────────────────────────────────────────────────
 // GenericsSuite — generic type arguments and generic constructs, i.e. the
@@ -30,10 +31,12 @@ T identity<T>(T v) {
     return v
 }
 
-// A generic function with a LOCAL and a NESTED block.
-T pickMax<T>(const T a, const T b) {
+// A generic function with a LOCAL and a NESTED block; its T is compared
+// through its constraint (a template's body is checked at the definition,
+// fly-lang/fly#383).
+T pickMax<T : Comparable<T>>(const T a, const T b) {
     T r = a
-    if b > a {
+    if b.compare(a) > 0 {
         r = b
     }
     return r

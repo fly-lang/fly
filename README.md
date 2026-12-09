@@ -27,6 +27,10 @@
 Fly is a compiled, high-level, general-purpose programming language built on LLVM, with
 particular attention to simplicity, reliability, safety and power.
 
+> **Status: pre-1.0.** Fly is under active development and is not yet recommended for
+> production use. Until 1.0, the language, the standard library and the command line can
+> change incompatibly from one 0.x release to the next. Bug reports and feedback are welcome.
+
 Fly is **self-hosted**: the compiler, the runtime and the standard library in this branch
 are written in Fly.
 
@@ -42,10 +46,10 @@ There is no garbage collector: structs live on the stack, strings are released
 automatically, class instances are released explicitly.
 
 ### Built with
-- [LLVM](https://llvm.org/) 20.1.8, upstream and unmodified, built by
+- [LLVM](https://llvm.org/) 22.1.8, upstream and unmodified, built by
   [fly-lang/llvm](https://github.com/fly-lang/llvm) and downloaded by the bootstrap —
   no system LLVM, no package manager.
-- A **seed compiler**: the previous Fly release, **0.16.0** — itself written in Fly. It is
+- A **seed compiler**: the previous Fly release, **0.17.0** — itself written in Fly. It is
   downloaded as a pinned, SHA-256-verified binary and used once, to compile this tree for
   the first time. The chain goes back to the C++ implementation of Fly
   (`release/0.13.X`, frozen at 0.13.19), which built 0.14.x: to rebuild everything from
@@ -57,8 +61,11 @@ automatically, class instances are released explicitly.
 Download the archive for your platform — Linux x86_64, Windows x64 or, from 0.14.9,
 macOS arm64 — from the
 [releases page](https://github.com/fly-lang/fly/releases) and unpack it anywhere. It is
-self-contained: `bin/` holds `fly`, `fly-lsp`, `fly-registry`, the linker and `lldb`;
-`lib/` holds the runtime, the standard library and its headers. Put `bin/` on your `PATH`.
+self-contained. On Linux and macOS, `bin/` holds `fly`, `fly-lsp`, `fly-registry`, the
+linker and `lldb`, and `lib/` holds the runtime, the standard library and its headers: put
+`bin/` on your `PATH`. On Windows there is no `bin/`: `fly.exe`, the tools and every DLL
+they load sit at the top of the archive, next to `lib\` and `mingw\` (the UCRT sysroot
+programs link against): put that top directory on your `PATH`.
 
 ```bash
 mkdir hello && cd hello
@@ -82,8 +89,8 @@ Fly builds itself in three stages:
 
 | Stage | What happens |
 |---|---|
-| 0 | downloads the pinned seed (Fly 0.16.0) and LLVM into `.fly/bootstrap/` |
-| 1 | the seed runs `fly build` on this tree's `Manifest.fly`, one target at a time (runtime, std, the compiler library), and links the first `fly` against it; the suites then run under it |
+| 0 | downloads the pinned seed (Fly 0.17.0) and LLVM into `.fly/bootstrap/` |
+| 1 | the seed runs `fly build` on this tree's workspace (`Manifest.fly`, then the packages of `Workspace.fly`): runtime, std, the compiler library, the first `fly` linked against it, the tools; the suites then run under it |
 | 2 | that `fly` runs `fly build --profile dist --out-dir .fly/bootstrap/stage2`: runtime, std, compiler, tools and the LLVM pieces, then every guard; `.fly/bootstrap/stage2` is what a release ships |
 
 The seed version is pinned in `ci/linux/stage0.sh` and `ci/windows/stage0.ps1`.
@@ -93,7 +100,7 @@ The seed version is pinned in `ci/linux/stage0.sh` and `ci/windows/stage0.ps1`.
 Requires `gcc` and `libc6-dev` (for the C start-up objects), `ar` and `objcopy`.
 
 ```bash
-git clone --branch release/0.17.X https://github.com/fly-lang/fly.git
+git clone --branch release/0.18.X https://github.com/fly-lang/fly.git
 cd fly
 . ./ci/linux/stage0.sh        # sourced: it exports PATH and the library paths
 ./ci/linux/stage1.sh
@@ -112,7 +119,7 @@ that programs link against. The same POSIX scripts as Linux are used; Homebrew i
 not needed.
 
 ```bash
-git clone --branch release/0.17.X https://github.com/fly-lang/fly.git
+git clone --branch release/0.18.X https://github.com/fly-lang/fly.git
 cd fly
 . ./ci/linux/stage0.sh
 ./ci/linux/stage1.sh
@@ -126,7 +133,7 @@ No Visual Studio is needed, to build Fly or to use it: programs link against a b
 llvm-mingw / UCRT sysroot.
 
 ```powershell
-git clone --branch release/0.17.X --config core.autocrlf=false https://github.com/fly-lang/fly.git
+git clone --branch release/0.18.X --config core.autocrlf=false https://github.com/fly-lang/fly.git
 cd fly
 . .\ci\windows\stage0.ps1
 .\ci\windows\stage1.ps1

@@ -41,7 +41,7 @@ jobs:
         id: version
         shell: bash
         run: |
-          # The root Manifest.fly is the single source of the version (0.17.0):
+          # The root Manifest.fly is the single source of the version (0.18.0):
           # its `string version = "x.y.z"` line, the pattern test_fly_build reads too.
           VERSION=$(sed -n 's/^[[:space:]]*string[[:space:]]\{1,\}version[[:space:]]*=[[:space:]]*"\([0-9]*\.[0-9]*\.[0-9]*\)".*/\1/p' Manifest.fly | head -1)
           [ -n "$VERSION" ] || { echo "ERROR: no version input and Manifest.fly has no 'string version = \"x.y.z\"' line"; exit 1; }
@@ -133,6 +133,8 @@ jobs:
             SHA256SUMS
           body: |
             Fly ${{ steps.version.outputs.version }} Release
+
+            > **Status: pre-1.0.** Fly is under active development and is not yet recommended for production use. Until 1.0, the language, the standard library and the command line can change incompatibly from one 0.x release to the next.
 
             Built and tested on:
             - Linux (Ubuntu)

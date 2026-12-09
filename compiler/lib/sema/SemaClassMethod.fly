@@ -7,7 +7,13 @@ import fly.compiler.sema.SemaClassInstance
 import fly.compiler.sema.SemaComment
 import fly.compiler.sema.SemaVisibilityKind
 import fly.compiler.ast.ASTMethod
+import fly.compiler.ast.ASTType
 import fly.compiler.sema.SymbolTable
+import fly.compiler.sema.SemaTypeParam
+import fly.compiler.sema.SemaType
+import fly.compiler.sema.Registry
+import fly.data.List
+import fly.data.Map
 import fly.str
 
 // SemaClassMethod — a resolved class method or constructor: its class, the
@@ -17,6 +23,7 @@ import fly.str
 public class SemaClassMethod : SemaFunctionBase {
 
     SemaClassType classType
+    ASTMethod methodAst
     SemaClassInstance thisInstance
     bool ctorFlag
     bool abstractFlag
@@ -25,24 +32,138 @@ public class SemaClassMethod : SemaFunctionBase {
     bool finalFlag
     SemaClassMethod overridden
     SemaComment comment
+    // a generic method (fly-lang/fly#385): the TEMPLATE has type parameters and
+    // its instances, an INSTANCE the template it was made from
+    List<SemaTypeParam> typeParams
+    Map<string, SemaClassMethod> instances
+    SemaClassMethod methodTemplate
+    // a method that restricts its class's type parameters (fly-lang/fly#386),
+    // `public void sort<T : Comparable<T>>()`: not virtual. Where a restricted
+    // parameter is still abstract (the class as written) the parameters and
+    // their constraints, checked at each call; on an instance whose argument
+    // does not satisfy them the method is refused: a call to it is the error.
+    bool restrictedFlag
+    List<SemaTypeParam> restrictedParams
+    List<SemaType> restrictions
+    bool refusedFlag
+    string refusedType
+    SemaType refusedBound
+    // a method with no slot of an instance of a generic class: its body is
+    // resolved, and its code emitted, at its first call (use)
+    Registry lazyReg
+    // a generic method's own type parameters as written, without the class's
+    // ones it restricts (ResolverClass.ownTypeParams)
+    List<ASTType> ownTypeParamAsts
 
     public SemaClassMethod(const ASTMethod methodAst, const SemaClassType classType,
                            const SemaClassInstance thisInstance, const bool ctorFlag,
                            const SymbolTable scope) {
         super(methodAst, SemaKind.METHOD, scope)
         this.classType = classType
+        this.methodAst = methodAst
         this.thisInstance = thisInstance
         this.ctorFlag = ctorFlag
         this.abstractFlag = false
         this.visibility = SemaVisibilityKind.DEFAULT
         this.staticFlag = false
         this.finalFlag = false
+        this.typeParams = new List<SemaTypeParam>()
+        this.instances = new Map<string, SemaClassMethod>()
+        this.restrictedFlag = false
+        this.restrictedParams = new List<SemaTypeParam>()
+        this.restrictions = new List<SemaType>()
+        this.refusedFlag = false
+        this.refusedType = ""
+        this.refusedBound = null
+        this.lazyReg = null
+        this.ownTypeParamAsts = null
+    }
+
+    delete() {
+        delete this.typeParams
+        delete this.instances
+        delete this.restrictedParams
+        delete this.restrictions
+        if this.ownTypeParamAsts != null {
+            delete this.ownTypeParamAsts
+        }
+    }
+
+    // isRestricted — the method restates a type parameter of its class with a
+    // constraint (fly-lang/fly#386).
+    public bool isRestricted() {
+        return this.restrictedFlag
+    }
+    public void setRestricted(const bool f) {
+        this.restrictedFlag = f
+    }
+    // addRestriction — the parameter `tp`, still abstract, must satisfy `bound`
+    // where the method is called.
+    public void addRestriction(const SemaTypeParam tp, const SemaType bound) {
+        this.restrictedParams.add(tp)
+        this.restrictions.add(bound)
+    }
+    public List<SemaTypeParam> getRestrictedParams() {
+        return this.restrictedParams
+    }
+    public List<SemaType> getRestrictions() {
+        return this.restrictions
+    }
+    // isRefused — an instance's argument does not satisfy the constraint the
+    // method adds: the method is not there, a call to it is the error.
+    public bool isRefused() {
+        return this.refusedFlag
+    }
+    public void refuse(const string typeName, const SemaType bound) {
+        this.refusedFlag = true
+        this.refusedType = typeName
+        this.refusedBound = bound
+    }
+    public string getRefusedType() {
+        return this.refusedType
+    }
+    public SemaType getRefusedBound() {
+        return this.refusedBound
+    }
+
+    // waitForUse — the body is resolved at the first call, through `reg`.
+    public void waitForUse(const Registry reg) {
+        this.lazyReg = reg
+    }
+    // waitsForCall — no call has reached the method yet: it has no code.
+    public bool waitsForCall() {
+        return this.lazyReg != null
+    }
+    public List<ASTType> getOwnTypeParamAsts() {
+        return this.ownTypeParamAsts
+    }
+    public void setOwnTypeParamAsts(const List<ASTType> tps) {
+        this.ownTypeParamAsts = tps
+    }
+    // use — a call reaches the method: a body that waited is queued now, or with
+    // its class's when the class is not used yet.
+    public void use() {
+        Registry reg = this.lazyReg
+        if reg == null {
+            return
+        }
+        this.lazyReg = null
+        SemaClassType cls = this.classType
+        if cls != null && cls.waitsForUse() {
+            cls.deferBody(this, reg)
+        } else {
+            reg.addBody(this)
+        }
     }
 
     public SemaClassMethod asClassMethod() {
         return this
     }
 
+    // getMethodAST — the declaration as a method (getAST gives it as a function)
+    public ASTMethod getMethodAST() {
+        return this.methodAst
+    }
     public SemaClassType getClass() {
         return this.classType
     }
@@ -86,6 +207,31 @@ public class SemaClassMethod : SemaFunctionBase {
     }
     public void setOverridden(const SemaClassMethod overridden) {
         this.overridden = overridden
+    }
+    public List<SemaTypeParam> getTypeParams() {
+        return this.typeParams
+    }
+    public void addTypeParam(const SemaTypeParam tp) {
+        this.typeParams.add(tp)
+    }
+    // isGenericMethod — a template: it has type parameters of its own and gets
+    // no code; its instances do.
+    public bool isGenericMethod() {
+        return this.typeParams.size() > 0 && this.methodTemplate == null
+    }
+    // isGenericInstance — an instance of a generic method: not virtual, called
+    // directly, one copy per program that uses it.
+    public bool isGenericInstance() {
+        return this.methodTemplate != null
+    }
+    public SemaClassMethod getMethodTemplate() {
+        return this.methodTemplate
+    }
+    public void setMethodTemplate(const SemaClassMethod t) {
+        this.methodTemplate = t
+    }
+    public Map<string, SemaClassMethod> getInstances() {
+        return this.instances
     }
     public SemaComment getComment() {
         return this.comment

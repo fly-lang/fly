@@ -1,0 +1,241 @@
+import fly.assert
+import fly.data.List
+
+// ─────────────────────────────────────────────────────────────────────────────
+// ExecRangeSuite — EXECUTED `for i in a..b` (fly-lang/fly#396): every integer
+// from a to b, b included; nothing when a > b; the bounds evaluated once; no
+// overflow when b is the largest value of the type.
+//
+// Assert codes: 1xx counting, 2xx bounds, 3xx types, 4xx limits of a type,
+// 5xx ways out, 6xx precedence.
+// ─────────────────────────────────────────────────────────────────────────────
+
+class RangeCalls {
+    static int made = 0
+}
+
+int rangeBound(const int v) {
+    RangeCalls.made = RangeCalls.made + 1
+    return v
+}
+
+int rangeFirstOver(const int lim) {
+    for i in 0..100 {
+        if i > lim {
+            return i
+        }
+    }
+    return 0 - 1
+}
+
+suite ExecRangeSuite {
+
+    void countTest() {
+        case "0..3 is four values, 3 included": {
+            int n = 0
+            int hits = 0
+            for i in 0..3 {
+                n = n * 10 + i
+                hits = hits + 1
+            }
+            assert.assertEqI(n, 123, 101)
+            assert.assertEqI(hits, 4, 102)
+        }
+        case "a..a runs once": {
+            int hits = 0
+            int last = 0
+            for i in 3..3 {
+                hits = hits + 1
+                last = i
+            }
+            assert.assertEqI(hits, 1, 111)
+            assert.assertEqI(last, 3, 112)
+        }
+        case "a > b runs nothing": {
+            int hits = 0
+            for i in 4..3 {
+                hits = hits + 1
+            }
+            assert.assertEqI(hits, 0, 121)
+        }
+        case "negative bounds": {
+            int sum = 0
+            int hits = 0
+            for i in 0 - 2..2 {
+                sum = sum + i
+                hits = hits + 1
+            }
+            assert.assertEqI(sum, 0, 131)
+            assert.assertEqI(hits, 5, 132)
+        }
+        case "nested ranges": {
+            int n = 0
+            for i in 1..3 {
+                for j in 1..i {
+                    n = n + 1
+                }
+            }
+            assert.assertEqI(n, 6, 141)
+        }
+    }
+
+    void boundTest() {
+        case "variables and calls as bounds": {
+            int a = 2
+            int b = 5
+            int sum = 0
+            for i in a..b {
+                sum = sum + i
+            }
+            assert.assertEqI(sum, 14, 201)
+        }
+        case "each bound is evaluated once": {
+            RangeCalls.made = 0
+            int hits = 0
+            for i in rangeBound(1)..rangeBound(4) {
+                hits = hits + 1
+            }
+            assert.assertEqI(hits, 4, 211)
+            assert.assertEqI(RangeCalls.made, 2, 212)
+        }
+        case "changing the bound in the body does not change the count": {
+            int b = 3
+            int hits = 0
+            for i in 0..b {
+                b = 100
+                hits = hits + 1
+            }
+            assert.assertEqI(hits, 4, 221)
+        }
+        case "the indices of a list": {
+            List<int> xs = new List<int>()
+            xs.add(5)
+            xs.add(6)
+            xs.add(7)
+            int sum = 0
+            for i in 0..xs.size() - 1 {
+                sum = sum + xs.get(i)
+            }
+            assert.assertEqI(sum, 18, 231)
+            delete xs
+        }
+    }
+
+    void typeTest() {
+        case "long bounds": {
+            long a = 4000000000
+            long sum = 0
+            for i in a..a + 2 {
+                sum = sum + (i - a)
+            }
+            assert.assertEqL(sum, 3, 301)
+        }
+        case "a literal takes the other bound's type": {
+            pointer n = 3
+            pointer sum = 0
+            for i in 0..n {
+                sum = sum + i
+            }
+            assert.assertEqI((int)sum, 6, 311)
+        }
+        case "byte bounds": {
+            byte a = 250
+            byte b = 252
+            int sum = 0
+            for i in a..b {
+                sum = sum + (int)i
+            }
+            assert.assertEqI(sum, 753, 321)
+        }
+        case "the wider bound gives the type": {
+            int a = 1
+            long b = 3
+            long sum = 0
+            for i in a..b {
+                sum = sum + i
+            }
+            assert.assertEqL(sum, 6, 331)
+        }
+    }
+
+    void limitTest() {
+        case "up to the largest int": {
+            int hits = 0
+            int last = 0
+            for i in 2147483645..2147483647 {
+                hits = hits + 1
+                last = i
+            }
+            assert.assertEqI(hits, 3, 401)
+            assert.assertEqI(last, 2147483647, 402)
+        }
+        case "up to the largest byte": {
+            byte a = 254
+            byte b = 255
+            int hits = 0
+            for i in a..b {
+                hits = hits + 1
+            }
+            assert.assertEqI(hits, 2, 411)
+        }
+        case "up to the largest ulong": {
+            ulong b = 18446744073709551615
+            ulong a = b - 1
+            int hits = 0
+            for i in a..b {
+                hits = hits + 1
+            }
+            assert.assertEqI(hits, 2, 421)
+        }
+        case "from the smallest int": {
+            int lo = 0 - 2147483647 - 1
+            int hits = 0
+            for i in lo..lo + 1 {
+                hits = hits + 1
+            }
+            assert.assertEqI(hits, 2, 431)
+        }
+    }
+
+    void exitTest() {
+        case "break": {
+            int last = 0
+            for i in 0..9 {
+                last = i
+                if i == 4 {
+                    break
+                }
+            }
+            assert.assertEqI(last, 4, 501)
+        }
+        case "continue still advances": {
+            int odd = 0
+            for i in 1..6 {
+                if i % 2 == 0 {
+                    continue
+                }
+                odd = odd + i
+            }
+            assert.assertEqI(odd, 9, 511)
+        }
+        case "return from the body": {
+            assert.assertEqI(rangeFirstOver(6), 7, 521)
+            assert.assertEqI(rangeFirstOver(200), 0 - 1, 522)
+        }
+    }
+
+    void precedenceTest() {
+        case ".. binds looser than arithmetic": {
+            int n = 2
+            int hits = 0
+            for i in n - 1..n + 1 {
+                hits = hits + 1
+            }
+            assert.assertEqI(hits, 3, 601)
+        }
+        case "a double literal still ends in a dot": {
+            double d = 1.
+            assert.assertTrue(d == 1.0, 611)
+        }
+    }
+}

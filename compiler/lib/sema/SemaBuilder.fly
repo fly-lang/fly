@@ -240,11 +240,15 @@ public class SemaBuilder {
     // (`a.p.fly.h`, fly-lang/fly#266): the stem of the source file a header
     // describes.
     public static string sourceStem(const ASTModule am) {
-        string base = SemaBuilder.fileBaseName(am.getName())
+        return SemaBuilder.stemOf(am.getName(), am.getNameSpace())
+    }
+
+    // stemOf — sourceStem of a file named `name` that declares `hns` (null: none).
+    public static string stemOf(const string name, const ASTNameSpace hns) {
+        string base = SemaBuilder.fileBaseName(name)
         if str.endsWith(base, ".fly.h") {
             string b1 = str.substring(base, 0, str.len(base) - 6)
             base = b1
-            ASTNameSpace hns = am.getNameSpace()
             if hns != null {
                 string dotted = ""
                 List<ASTName> hn = hns.getNames()
@@ -292,7 +296,12 @@ public class SemaBuilder {
         if str.isEmpty(own) == false {
             return own
         }
-        string base = SemaBuilder.sourceStem(am)
+        return SemaBuilder.stemTag(SemaBuilder.sourceStem(am))
+    }
+
+    // stemTag — the file tag of a base name: `..f_` + `base` in a symbol-safe
+    // spelling.
+    public static string stemTag(const string base) {
         // a symbol-safe spelling: letters, digits and '_' kept, anything else '_'
         string r = "..f_"
         int i = 0
@@ -387,6 +396,10 @@ public class SemaBuilder {
         if en != null {
             string eq = str.concat(SemaBuilder.enumSymbolNs(en), ".")
             return str.concat(eq, en.getName())
+        }
+        SemaFunctionType ft = t.asFunctionType()
+        if ft != null {
+            return SemaFunctionType.symbolName(ft)
         }
         return t.getName()
     }
@@ -505,6 +518,8 @@ public class SemaBuilder {
                 if mc != null {
                     mc.markUsed()
                 }
+                // a method without a slot waits for its first call (fly-lang/fly#386)
+                m.use()
             }
         }
         return call

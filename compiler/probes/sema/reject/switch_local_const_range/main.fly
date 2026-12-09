@@ -1,0 +1,18 @@
+// A local constant label is checked against the type of the switch value
+// like a literal (fly-lang/fly#392).
+int pick(const byte b) {
+    const int L = 300
+    int r = 0
+    switch b {
+        case L:
+            r = 1
+        default:
+            r = 9
+    }
+    return r
+}
+
+void main() {
+    byte b = 44
+    int r = pick(b)
+}

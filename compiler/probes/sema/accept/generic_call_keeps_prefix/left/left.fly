@@ -1,6 +1,6 @@
 namespace probe.left
 
-public T pick<T>(T v) {
+public T pick<T>(const T v) {
     return v
 }
 

@@ -1,0 +1,1 @@
+the 0.17.0 seed checks a generic class's body only in its instances (fly-lang/fly#383)

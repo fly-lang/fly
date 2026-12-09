@@ -802,14 +802,88 @@ public void str_release(const pointer p) {
     }
 }
 
+// str_retain — one more reference to the string whose bytes are at `p`. The
+// compiler emits its retains inline; the concatenations below share an operand
+// through this one. Nothing for the empty string (null).
+public void str_retain(const pointer p) {
+    if p == 0 {
+        return
+    }
+    pointer h = p - 8
+    long c = 0
+    llvm.ptrReadLong(h, 0, c)
+    llvm.ptrPokeLong(h, 0, c + 1)
+}
+
+// str_concat — the bytes of a string to give `a + b`, the left operand `p1`
+// (`n1` bytes) and the right `p2` (`n2` bytes) borrowed (fly-lang/fly#369): a
+// buffer `[count 1 | p1 bytes | p2 bytes]`, or, when one side is empty, the
+// other side shared (strings never change in place). The caller builds the
+// value with length n1 + n2. Never null unless both are empty. Raw pointers
+// only, as str_release.
+public void str_concat(const pointer p1, const ulong n1, const pointer p2, const ulong n2, pointer out) {
+    if n2 == 0 {
+        str_retain(p1)
+        out = p1
+        return
+    }
+    if n1 == 0 {
+        str_retain(p2)
+        out = p2
+        return
+    }
+    pointer h = 0
+    fly.runtime.mem_alloc(n1 + n2 + 8, h)
+    llvm.ptrPokeLong(h, 0, 1)
+    pointer d = h + 8
+    llvm.memcpy(d, p1, n1)
+    llvm.memcpy(d + n1, p2, n2)
+    out = d
+}
+
+// str_append — str_concat that takes over the reference the left operand holds
+// (`s += t`, `s = s + t`, `a + b + c`): when it is the only one (count 1) the
+// buffer grows in place, realloc() keeping its bytes, instead of being copied
+// into a new one; otherwise the bytes are copied and the reference given back.
+// `p2` may be `p1` itself (`s += s`): its bytes are read from where the buffer
+// went. A literal's count is 2^62, never 1: it is copied.
+public void str_append(const pointer p1, const ulong n1, const pointer p2, const ulong n2, pointer out) {
+    if n2 == 0 {
+        out = p1
+        return
+    }
+    if p1 != 0 {
+        pointer h = p1 - 8
+        long c = 0
+        llvm.ptrReadLong(h, 0, c)
+        if c == 1 {
+            pointer nh = 0
+            fly.runtime.mem_realloc(h, n1 + n2 + 8, nh)
+            pointer d = nh + 8
+            pointer src = p2
+            if p2 == p1 {
+                src = d
+            }
+            llvm.memcpy(d + n1, src, n2)
+            out = d
+            return
+        }
+    }
+    pointer r = 0
+    str_concat(p1, n1, p2, n2, r)
+    str_release(p1)
+    out = r
+}
+
 // str_alloc, str_realloc, str_free — the buffer of a string the std builds by
 // hand and hands to strMake, which takes it without a copy (fly-lang/fly#368).
 // The compiler under build never calls these bodies: it lowers every call, in
 // the caller, to a buffer with its 8-byte count (1) in front of the bytes
-// (CodeGenIntrinsics.genStrBuffer). The bodies are what the SEED compiles, whose
-// strings have no count: a plain block. The caller's compiler decides, never the
-// runtime's: at stage 1 the seed builds this runtime and the std is rebuilt by
-// the compiler under build against it.
+// (CodeGenIntrinsics.genStrBuffer), and so does the 0.17.0 seed that builds this
+// runtime at stage 1. The bodies, a plain block with no count, served the 0.16.0
+// seed, whose strings had none; no compiler of the chain calls them now, they are
+// what a call resolves to before it is lowered. The caller's compiler decides,
+// never the runtime's.
 
 // str_alloc — a buffer for a string of `size` bytes: the address of its bytes.
 // Never null (out of memory stops the program). The bytes are not zeroed.
@@ -829,6 +903,253 @@ public void str_free(const pointer p) {
     if p != 0 {
         fly.runtime.free(p)
     }
+}
+
+// ── numbers as text (fly-lang/fly#390) ─────────────────────────────────────
+// A string literal with interpolations, `"n={n}"`, is built in one buffer
+// sized up front: the compiler writes each number straight into it with these,
+// at the place it goes, and they return how many bytes they wrote. fly.str's
+// convert, convertL and convertD write with them too, so a number reads the
+// same in both. Raw pointers only, as str_release.
+
+// str_put_long — `v` in decimal at `d`: at most 20 bytes ("-9223372036854775808").
+public void str_put_long(const pointer d, const long v, int out) {
+    // the digits come from a negative accumulator: LONG_MIN has no positive
+    // counterpart
+    long n = v
+    if n > 0 {
+        n = 0 - n
+    }
+    int sign = 0
+    if v < 0 {
+        llvm.strPoke(d, 0, (byte)45)
+        sign = 1
+    }
+    int len = 1
+    long t = n / 10
+    while t != 0 {
+        len = len + 1
+        t = t / 10
+    }
+    int i = sign + len - 1
+    if n == 0 {
+        llvm.strPoke(d, i, (byte)48)
+    }
+    while n < 0 {
+        long q = n / 10
+        int digit = (int)(q * 10 - n)
+        llvm.strPoke(d, i, (byte)(48 + digit))
+        i = i - 1
+        n = q
+    }
+    out = sign + len
+}
+
+// str_put_ulong — `v` in decimal at `d`: at most 20 bytes ("18446744073709551615").
+public void str_put_ulong(const pointer d, const ulong v, int out) {
+    int len = 1
+    ulong t = v / 10
+    while t != 0 {
+        len = len + 1
+        t = t / 10
+    }
+    ulong n = v
+    int i = len - 1
+    while i >= 0 {
+        ulong q = n / 10
+        int digit = (int)(n - q * 10)
+        llvm.strPoke(d, i, (byte)(48 + digit))
+        i = i - 1
+        n = q
+    }
+    out = len
+}
+
+// str_put_digits — the `nd` lowest decimal digits of `m` at `d + at`, zeros
+// in front when `m` has fewer.
+public void str_put_digits(const pointer d, const int at, const ulong m, const int nd) {
+    ulong n = m
+    int i = at + nd - 1
+    while i >= at {
+        ulong q = n / 10
+        int digit = (int)(n - q * 10)
+        llvm.strPoke(d, i, (byte)(48 + digit))
+        i = i - 1
+        n = q
+    }
+}
+
+// str_put_zeros — `k` zero digits at `d + at`.
+public void str_put_zeros(const pointer d, const int at, const int k) {
+    int i = 0
+    while i < k {
+        llvm.strPoke(d, at + i, (byte)48)
+        i = i + 1
+    }
+}
+
+// str_put_double — the SHORTEST decimal text that reads back as exactly `v`, at
+// `d`: "0.1", "1.0", "-2.5", "123456.789". Positional while the decimal
+// exponent is in -4..15, else scientific with a signed exponent of at least two
+// digits: "1e+16", "1.5e-05", "5e-324". Not finite: "inf", "-inf", "nan". At
+// most 24 bytes; `d` must have 32, since the C library's text is first written
+// there (num_gcvt), then read back and laid out in place.
+public void str_put_double(const pointer d, const double v, int out) {
+    if v != v {
+        llvm.strPoke(d, 0, (byte)110)
+        llvm.strPoke(d, 1, (byte)97)
+        llvm.strPoke(d, 2, (byte)110)
+        out = 3
+        return
+    }
+    if v == v + v && v != 0.0 {
+        int s = 0
+        if v < 0.0 {
+            llvm.strPoke(d, 0, (byte)45)
+            s = 1
+        }
+        llvm.strPoke(d, s, (byte)105)
+        llvm.strPoke(d, s + 1, (byte)110)
+        llvm.strPoke(d, s + 2, (byte)102)
+        out = s + 3
+        return
+    }
+    // fewest significant digits (1..17; 17 always reads back) whose text reads
+    // back as v
+    int p = 1
+    bool found = false
+    while p < 17 && found == false {
+        num_gcvt(v, p, d)
+        double back = 0.0
+        num_strtod(d, back)
+        if back == v {
+            found = true
+        } else {
+            p = p + 1
+        }
+    }
+    if found == false {
+        num_gcvt(v, 17, d)
+    }
+    // the C text read back: value = 0.D x 10^point, D the significant digits
+    bool neg = false
+    ulong m = 0
+    int nd = 0          // digits in m
+    int lead = 0        // zero digits before the first other one
+    int intLen = 0
+    bool inFrac = false
+    bool inExp = false
+    bool expNeg = false
+    int exp = 0
+    int i = 0
+    bool go = true
+    while go {
+        byte b = 0
+        llvm.ptrByteAt(d, i, b)
+        int c = b & 255
+        if c == 0 {
+            go = false
+        } elsif inExp {
+            if c == 45 {
+                expNeg = true
+            } elsif c >= 48 && c <= 57 {
+                exp = exp * 10 + (c - 48)
+            }
+        } elsif c == 45 {
+            neg = true
+        } elsif c == 46 {
+            inFrac = true
+        } elsif c == 101 || c == 69 {
+            inExp = true
+        } elsif c >= 48 && c <= 57 {
+            if c == 48 && nd == 0 {
+                lead = lead + 1
+            } else {
+                m = m * 10 + (ulong)(c - 48)
+                nd = nd + 1
+            }
+            if inFrac == false {
+                intLen = intLen + 1
+            }
+        }
+        i = i + 1
+    }
+    if expNeg {
+        exp = 0 - exp
+    }
+    int o = 0
+    if neg {
+        llvm.strPoke(d, 0, (byte)45)
+        o = 1
+    }
+    if nd == 0 {
+        llvm.strPoke(d, o, (byte)48)
+        llvm.strPoke(d, o + 1, (byte)46)
+        llvm.strPoke(d, o + 2, (byte)48)
+        out = o + 3
+        return
+    }
+    while m % 10 == 0 {
+        m = m / 10
+        nd = nd - 1
+    }
+    int point = intLen + exp - lead
+    int sci = point - 1
+    if sci >= 0 - 4 && sci < 16 {
+        if point <= 0 {
+            llvm.strPoke(d, o, (byte)48)
+            llvm.strPoke(d, o + 1, (byte)46)
+            str_put_zeros(d, o + 2, 0 - point)
+            str_put_digits(d, o + 2 - point, m, nd)
+            out = o + 2 - point + nd
+        } elsif point >= nd {
+            str_put_digits(d, o, m, nd)
+            str_put_zeros(d, o + nd, point - nd)
+            llvm.strPoke(d, o + point, (byte)46)
+            llvm.strPoke(d, o + point + 1, (byte)48)
+            out = o + point + 2
+        } else {
+            ulong scale = 1
+            int k = 0
+            while k < nd - point {
+                scale = scale * 10
+                k = k + 1
+            }
+            str_put_digits(d, o, m / scale, point)
+            llvm.strPoke(d, o + point, (byte)46)
+            str_put_digits(d, o + point + 1, m % scale, nd - point)
+            out = o + nd + 1
+        }
+        return
+    }
+    str_put_digits(d, o, m, nd)
+    int at = o + nd
+    if nd > 1 {
+        // the first digit, a point, the others: shift the others right by one
+        int j = o + nd
+        while j > o + 1 {
+            byte mv = 0
+            llvm.ptrByteAt(d, j - 1, mv)
+            llvm.strPoke(d, j, mv)
+            j = j - 1
+        }
+        llvm.strPoke(d, o + 1, (byte)46)
+        at = o + nd + 1
+    }
+    llvm.strPoke(d, at, (byte)101)
+    int ea = sci
+    if sci < 0 {
+        llvm.strPoke(d, at + 1, (byte)45)
+        ea = 0 - sci
+    } else {
+        llvm.strPoke(d, at + 1, (byte)43)
+    }
+    int en = 2
+    if ea >= 100 {
+        en = 3
+    }
+    str_put_digits(d, at + 2, (ulong)ea, en)
+    out = at + 2 + en
 }
 
 // obj_free — give an object back. Outside the region it is

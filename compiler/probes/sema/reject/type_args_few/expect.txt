@@ -1,0 +1,1 @@
+'first' has the type parameters <A, B>: write a type argument for each, or none

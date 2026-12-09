@@ -1,0 +1,26 @@
+// `_` in a multi-assignment discards that value, in any position; `_` is no
+// variable, so a name declared around it is not touched (fly-lang/fly#391).
+int, int divmod(const int a, const int b) {
+    return a / b, a % b
+}
+
+string, string, int names() {
+    return "a", "b", 3
+}
+
+void main() {
+    int q = 0
+    int m = 0
+    q, _ = divmod(17, 5)
+    _, m = divmod(17, 5)
+    if q != 3 || m != 2 {
+        fail 1, "first and last"
+    }
+    string s = ""
+    _, s, _ = names()
+    if s != "b" {
+        fail 2, "middle"
+    }
+    _, _, _ = names()
+    _, _ = divmod(1, 1)
+}

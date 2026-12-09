@@ -1,0 +1,10 @@
+// An assignment to one variable cannot take a call with several return values
+// (fly-lang/fly#391).
+int, int divmod(const int a, const int b) {
+    return a / b, a % b
+}
+
+void main() {
+    int q = 0
+    q = divmod(17, 5)
+}

@@ -1,0 +1,46 @@
+namespace fly.compiler.sema
+import fly.compiler.sema.SemaVisitor
+
+import fly.compiler.sema.SemaKind
+import fly.compiler.sema.SemaExpr
+import fly.compiler.sema.SemaType
+import fly.compiler.ast.ASTInterp
+import fly.data.List
+
+// SemaInterp — a resolved string literal with interpolations (fly-lang/fly#390):
+// the literal's text cut at each expression (`texts`, one more than `exprs`) and
+// the expressions, each a string, an integer, a float or double, a bool or an
+// enum value. Its type is string.
+public class SemaInterp : SemaExpr {
+
+    ASTInterp interpAst
+    List<string> texts
+    List<SemaExpr> exprs
+
+    public SemaInterp(const ASTInterp interpAst, const List<string> texts, const List<SemaExpr> exprs,
+            const SemaType type) {
+        super(SemaKind.INTERP, type)
+        this.interpAst = interpAst
+        this.texts = texts
+        this.exprs = exprs
+    }
+
+    public ASTInterp getAST() {
+        return this.interpAst
+    }
+    public List<string> getTexts() {
+        return this.texts
+    }
+    public List<SemaExpr> getExprs() {
+        return this.exprs
+    }
+    public void accept(const SemaVisitor v) {
+        v.visit(this)
+    }
+
+    // delete() — the objects this one owns go with it: the expressions' list
+    // (the texts are the AST's, shared by each specialization of a template).
+    delete() {
+        delete this.exprs
+    }
+}

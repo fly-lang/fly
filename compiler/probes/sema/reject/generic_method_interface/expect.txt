@@ -1,0 +1,1 @@
+a generic method is not virtual, and an interface declares only virtual methods

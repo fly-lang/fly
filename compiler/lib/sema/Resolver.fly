@@ -82,6 +82,8 @@ public class Resolver : ASTVisitor {
     int handleDepth
     int outVarCounter
     int forInCounter
+    // the lambdas named so far: `lambda.N` (fly-lang/fly#377)
+    int lambdaCounter
     SemaError currentErrorHandler
 
     // true while visiting a preloaded .fly.h module: its functions/classes are
@@ -92,6 +94,11 @@ public class Resolver : ASTVisitor {
     // literal `{...}` can take its element type from the declared `T[]` (and so an
     // empty `{}` gets a type). Set around the RHS resolution and reset to null.
     SemaType currentExpectedType
+    // The expression that is a call argument being resolved: the one place a
+    // named function with several candidates may stay pending until the
+    // callee is chosen (fly-lang/fly#376, SemaFuncRef).
+    ASTExpr pendingRefArg
+    ASTCall stmtCall     // the call that is a statement of its own (fly-lang/fly#391)
 
     // The most recent INTEGER LITERAL resolved, with its source digits. The
     // narrowing check needs the literal's VALUE ("does 300 fit a byte?"), but an
@@ -123,6 +130,15 @@ public class Resolver : ASTVisitor {
     bool deferInits
     List<SemaClassAttribute> pendingInits
 
+    // The constraints of an instance named before the bodies (a field, a
+    // signature, a base) are checked once every class has its members
+    // (fly-lang/fly#382, ResolverBound).
+    List<BoundCheck> pendingBounds
+    List<string> boundReports
+    // locals a lambda may read, judged unused once every body is resolved
+    // (fly-lang/fly#378)
+    List<Symbol> unusedPending
+
     // the name paths built while resolving calls (flattenNsPath, expandNsPath),
     // read only during the resolution: deleted with the resolver (fly-lang/fly#238)
     List<List<string> > scratch
@@ -136,6 +152,9 @@ public class Resolver : ASTVisitor {
         this.inBodies = false
         this.deferInits = false
         this.pendingInits = new List<SemaClassAttribute>()
+        this.pendingBounds = new List<BoundCheck>()
+        this.boundReports = new List<string>()
+        this.unusedPending = new List<Symbol>()
         ResolverRun.last = ResolverRun.last + 1
         this.run = ResolverRun.last
         this.currentModuleIsHeader = false
@@ -151,7 +170,10 @@ public class Resolver : ASTVisitor {
         this.sawBreak = false
         this.blockJumps = false
         this.forInCounter = 0
+        this.lambdaCounter = 0
         this.currentExpectedType = null
+        this.pendingRefArg = null
+        this.stmtCall = null
         this.litExpr = null
         this.litRaw = ""
         this.litNeg = false
@@ -183,6 +205,15 @@ public class Resolver : ASTVisitor {
         delete this.seenSigs
         delete this.thisValues
         delete this.pendingInits
+        int bi = (int)this.pendingBounds.size() - 1
+        while bi >= 0 {
+            BoundCheck bc = this.pendingBounds.get(bi)
+            delete bc
+            bi = bi - 1
+        }
+        delete this.pendingBounds
+        delete this.boundReports
+        delete this.unusedPending
         delete this.scratch
         delete this.sigLists
     }
@@ -291,6 +322,22 @@ public class Resolver : ASTVisitor {
     public bool isInBodies() {
         return this.inBodies
     }
+    public void deferBoundCheck(const BoundCheck bc) {
+        this.pendingBounds.add(bc)
+    }
+    // firstBoundReport — true the first time `key` (a refused constraint at
+    // one place) is seen.
+    public bool firstBoundReport(const string key) {
+        int i = 0
+        while i < this.boundReports.size() {
+            if str.equals(this.boundReports.get(i), key) {
+                return false
+            }
+            i = i + 1
+        }
+        this.boundReports.add(key)
+        return true
+    }
     public Registry getReg() {
         return this.reg
     }
@@ -387,6 +434,36 @@ public class Resolver : ASTVisitor {
     }
     public void setExpectedType(const SemaType t) {
         this.currentExpectedType = t
+    }
+    // nextLambdaName — the name of the next lambda's function, unique in what
+    // this resolver compiles (fly-lang/fly#377): `.` is no part of a name written.
+    // lambdaCount — how many lambdas this resolver has created.
+    public int lambdaCount() {
+        return this.lambdaCounter
+    }
+    // unusedLater — `s` is unused when its block ends, but a lambda of the block
+    // may read it: judged after the bodies (ResolverStmt.warnUnused).
+    public void unusedLater(const Symbol s) {
+        this.unusedPending.add(s)
+    }
+    public string nextLambdaName() {
+        string n = str.concat("lambda.", str.convert(this.lambdaCounter))
+        this.lambdaCounter = this.lambdaCounter + 1
+        return n
+    }
+    public ASTExpr getPendingRefArg() {
+        return this.pendingRefArg
+    }
+    public void setPendingRefArg(const ASTExpr a) {
+        this.pendingRefArg = a
+    }
+    // getStmtCall — the call being resolved as a statement of its own, whose
+    // return values nobody takes; null inside any other expression.
+    public ASTCall getStmtCall() {
+        return this.stmtCall
+    }
+    public void setStmtCall(const ASTCall c) {
+        this.stmtCall = c
     }
     public SemaType getCurrentType() {
         return this.currentType
@@ -1008,6 +1085,18 @@ public class Resolver : ASTVisitor {
             delete b
         }
     }
+    public void diagStr3(const SourceLocation loc, const DiagID id, const string a0, const string a1,
+            const string a2) {
+        DiagnosticsEngine d = this.reg.getDiags()
+        if d != null {
+            DiagnosticBuilder b = d.report(loc, id)
+            b.addStr(a0)
+            b.addStr(a1)
+            b.addStr(a2)
+            b.emit()
+            delete b
+        }
+    }
 
     // ── main resolve driver ──────────────────────────────────────────────────
     // Function/class declaration happens during module.accept(). Here:
@@ -1072,6 +1161,7 @@ public class Resolver : ASTVisitor {
         // A specialization first used in a body queues ITS bodies onto this same
         // list (SemaClassType.markUsed), so the loop reaches them too.
         this.inBodies = true
+        ResolverBound.runPending(this, this.pendingBounds)
         List<SemaFunctionBase> bodies = this.reg.getBodies()
         int bi = 0
         while bi < bodies.size() {
@@ -1079,6 +1169,8 @@ public class Resolver : ASTVisitor {
             ResolverDecl.resolveBody(this, fb)
             bi = bi + 1
         }
+        ResolverStmt.warnUnusedLater(this, this.unusedPending)
+        this.unusedPending.clear()
         this.inBodies = false
     }
 
@@ -1324,6 +1416,15 @@ public class Resolver : ASTVisitor {
         ResolverType.array(this, node)
     }
     public void visit(const ASTTypeParam node) { }
+    public void visit(const ASTFunctionType node) {
+        ResolverType.function(this, node)
+    }
+    public void visit(const ASTLambda node) {
+        ResolverLambda.resolve(this, node)
+    }
+    public void visit(const ASTInterp node) {
+        ResolverExpr.interp(this, node)
+    }
 
     // ── statements ─────────────────────────────────────────────────────────
     public void visit(const ASTBlockStmt node) {

@@ -1,0 +1,1 @@
+the 0.17.0 seed reads a struct body with the class member rules and accepts a method or a constructor (fly-lang/fly#399)

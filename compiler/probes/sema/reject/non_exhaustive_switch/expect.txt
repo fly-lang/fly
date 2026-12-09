@@ -1,0 +1,1 @@
+main.fly:9:5: error: switch over 'Color' has no default and does not handle: GREEN, BLUE

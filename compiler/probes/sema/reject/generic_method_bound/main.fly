@@ -1,0 +1,28 @@
+// fly-lang/fly#385: the constraint of a method's type parameter is checked at
+// the call.
+import fly.data.*
+
+class Sock {
+    public Sock() {
+    }
+}
+
+class A {
+    public A() {
+    }
+
+    public T best<T : Comparable<T>>(const T a, const T b) {
+        if a.compare(b) >= 0 {
+            return a
+        }
+        return b
+    }
+}
+
+void main() {
+    A a = new A()
+    Sock s = new Sock()
+    Sock b = a.best(s, s)
+    delete a
+    delete s
+}

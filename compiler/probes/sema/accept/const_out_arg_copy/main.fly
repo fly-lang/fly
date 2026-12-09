@@ -1,0 +1,29 @@
+import fly.os.env
+
+// A const goes to a const parameter, or a copy of it to a non-const one: the
+// caller's const keeps its value (fly-lang/fly#401). A wrong value exits with
+// the number of its line.
+
+int twice(const int x) {
+    return x * 2
+}
+
+void bump(int x) {
+    x = x + 1
+}
+
+void main() {
+    const int k = 3
+    if twice(k) != 6 {
+        env.exit(17)
+    }
+    int c = k
+    bump(c)
+    if c != 4 || k != 3 {
+        env.exit(22)
+    }
+    bump(k + 0)
+    if k != 3 {
+        env.exit(26)
+    }
+}

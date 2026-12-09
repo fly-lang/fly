@@ -285,6 +285,9 @@ public class CodeGenDebug {
         } elsif t.isArray() {
             // %array = { ptr data, i64 len }
             d = this.pair(n, "data", this.basic("pointer", 64, 1), "len", this.basic("long", 64, 5), 64)
+        } elsif t.isFunction() {
+            // %fnval = { ptr code, ptr env } (fly-lang/fly#376)
+            d = this.pair(n, "code", this.basic("pointer", 64, 1), "env", this.basic("pointer", 64, 1), 64)
         } elsif t.isEnum() {
             d = this.basic(n, 32, 5)
         }

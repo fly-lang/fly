@@ -4,7 +4,8 @@ import fly.data.List
 // Strings shared by reference count (fly-lang/fly#319): every way a string is
 // shared and given back — assignment, overwrite, a field, an element, a struct
 // member, a List, a returned parameter, a string the std builds (strMake), a
-// discarded result — must bring the count back to zero and free the buffer.
+// discarded result, an append (in place or copied, fly-lang/fly#369), a moved
+// return — must bring the count back to zero and free the buffer.
 class SharedBox {
     string name
 }
@@ -16,6 +17,15 @@ struct SharedTag {
 
 string echo(const string s) {
     return s
+}
+
+string pick(const bool first) {
+    string x = "one" + "!"
+    string y = "two" + "!"
+    if first {
+        return x
+    }
+    return y
 }
 
 void main() {
@@ -35,6 +45,12 @@ void main() {
         string r = echo(a)
         string s = str.substring(r, 2, 8)
         echo(s)
+        string g = a + "-"
+        g += s
+        g = g + g
+        string h = g
+        h += "!"
+        g = "" + h + a + pick(i % 2 == 0)
         if xs.size() > 8 {
             xs.clear()
         }

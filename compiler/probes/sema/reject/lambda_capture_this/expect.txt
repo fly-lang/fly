@@ -1,0 +1,1 @@
+'get' is a method of the object: inside a lambda write 'this.get(…)'

@@ -231,7 +231,7 @@ public class Frontend {
                 str.concat("dirs-scanned", str.concat(q, str.concat(":", str.convert(this.statDirsScanned)))))
         string body = str.concat(p1, str.concat(",", str.concat(p2,
                       str.concat(",", str.concat(p3, str.concat(",", p4))))))
-        return str.concat("{", str.concat(body, "}"))
+        return str.concat("\x7B", str.concat(body, "\x7D"))
     }
 
     // writeStatsFile — write statsJson() to the --stats-file path; failure warns
@@ -413,6 +413,15 @@ public class Frontend {
         CodeGenModule cgm = new CodeGenModule(name)
         cgm.setCodeGenOpts(this.ci.getCodeGenOptions())
         cgm.configureTarget(ti)
+        // a library or a header lets other compilations name its classes, and
+        // extend them (fly-lang/fly#364): the non-public types its headers
+        // declare count too
+        bool openWorld = fo.getCreateLibrary() || fo.getCreateShared() || fo.getCreateHeader()
+        List<string> needed = new List<string>()
+        if openWorld {
+            HeaderGen.neededTypes(entryMods, needed)
+        }
+        cgm.setOpenWorld(openWorld, needed)      // cgm owns `needed` now
         cgm.generate(reg)
         bool ok = false
         cgm.verify(ok)
@@ -452,15 +461,13 @@ public class Frontend {
                 return 1
             }
             // the non-public types the headers name, over the whole library: a
-            // header declares the ones its file holds (fly-lang/fly#295)
-            List<string> needed = new List<string>()
-            HeaderGen.neededTypes(entryMods, needed)
+            // header declares the ones its file holds (fly-lang/fly#295); found
+            // before the code (fly-lang/fly#364)
             int hgi = 0
             while hgi < entryMods.size() {
                 HeaderGen.generateAt(entryMods.get(hgi), hpaths.get(hgi), diags, needed)
                 hgi = hgi + 1
             }
-            delete needed
             delete hpaths
         }
 
@@ -711,6 +718,9 @@ public class Frontend {
                         // a name instead of a file.
                         ASTModule parsed = hp.parseModule(full)
                         hp.takeTree(parsed)
+                        // the file tag its name does not give (fly-lang/fly#403);
+                        // a cache hit keeps the one set here
+                        parsed.setFileTag(HeaderGen.fileMark(src))
                         if hp.isSuccess() && this.modCache != null {
                             this.modCache.store(full, parsed)
                         } else {
@@ -1151,9 +1161,11 @@ public class Frontend {
                     // a file with no namespace is mapped under the empty name:
                     // the default namespace (fly-lang/fly#278)
                     // — except a project's manifest: Manifest.fly with no
-                    // namespace describes the build, it is not one of its sources
+                    // namespace describes the build, it is not one of its sources.
+                    // Only that name (fly-lang/fly#404): a `manifest.fly` is a source
+                    // like any other
                     string ns = this.extractNs(full)
-                    bool isManifest = str.equals(entry, "Manifest.fly") || str.equals(entry, "manifest.fly")
+                    bool isManifest = str.equals(entry, "Manifest.fly")
                     bool take = str.isEmpty(ns) == false || isManifest == false
                     // the default namespace is taken from its own directories
                     // when the options name them (FrontendOptions.addDefaultNsDir)
@@ -1320,8 +1332,12 @@ public class Frontend {
     // one base name in two directories would write one header twice, the first
     // lost without a word (fly-lang/fly#266): the modules that share a base name
     // put their namespace in the file name (`a.p.fly.h`, `b.p.fly.h`); every other
-    // header keeps `<name>.fly.h`. Two that still meet (one namespace, or none)
-    // are an error: false, after the message.
+    // header keeps `<name>.fly.h`. Two of one namespace (or none) that still meet
+    // put the directory that tells them apart in it too (`probe.x.Util.fly.h`,
+    // `probe.y.util.fly.h`, fly-lang/fly#403). Names are compared without case:
+    // on Windows and macOS `Util.fly.h` and `util.fly.h` are one file, and the
+    // second replaced the first. Two that meet even so are an error: false, after
+    // the message.
     public bool headerPaths(const List<ASTModule> mods, const string outDir, List<string> res) {
         List<string> plain = new List<string>()
         int i = 0
@@ -1330,28 +1346,45 @@ public class Frontend {
             plain.add(HeaderGen.headerPath(stem, outDir))
             i = i + 1
         }
+        List<string> named = new List<string>()
         i = 0
         while i < mods.size() {
-            bool shared = false
-            int j = 0
-            while j < mods.size() {
-                if j != i && str.equals(plain.get(j), plain.get(i)) {
-                    shared = true
-                }
-                j = j + 1
-            }
-            if shared {
-                res.add(HeaderGen.qualifiedHeaderPath(mods.get(i), outDir))
+            if this.sharesName(plain, i) {
+                named.add(HeaderGen.qualifiedHeaderPath(mods.get(i), outDir))
             } else {
-                res.add(plain.get(i))
+                named.add(plain.get(i))
             }
             i = i + 1
         }
         i = 0
+        while i < mods.size() {
+            if this.sharesName(named, i) {
+                List<int> same = new List<int>()
+                List<string> keys = new List<string>()
+                int j = 0
+                while j < mods.size() {
+                    keys.add(FileTags.pathKey(mods.get(j).getName()))
+                    if str.equalsIgnoreCase(named.get(j), named.get(i)) {
+                        same.add(j)
+                    }
+                    j = j + 1
+                }
+                int common = FileTags.commonDir(keys, same)
+                string rel = str.substring(keys.get(i), common, str.len(keys.get(i)))
+                res.add(HeaderGen.dirHeaderPath(mods.get(i), rel, outDir))
+                delete keys
+                delete same
+            } else {
+                res.add(named.get(i))
+            }
+            i = i + 1
+        }
+        delete named
+        i = 0
         while i < res.size() {
             int k = i + 1
             while k < res.size() {
-                if str.equals(res.get(k), res.get(i)) {
+                if str.equalsIgnoreCase(res.get(k), res.get(i)) {
                     string msg = str.concat("error: ", mods.get(i).getName())
                     string msg2 = str.concat(msg, str.concat(" and ", mods.get(k).getName()))
                     string msg3 = str.concat(msg2, str.concat(" would both write ", res.get(i)))
@@ -1365,6 +1398,19 @@ public class Frontend {
         }
         delete plain
         return true
+    }
+
+    // sharesName — does another entry of `paths` name the same file as entry
+    // `at`, case aside?
+    public bool sharesName(const List<string> paths, const int at) {
+        int j = 0
+        while j < paths.size() {
+            if j != at && str.equalsIgnoreCase(paths.get(j), paths.get(at)) {
+                return true
+            }
+            j = j + 1
+        }
+        return false
     }
 
     // fileKey — what identifies a source file in the discovery tables: its

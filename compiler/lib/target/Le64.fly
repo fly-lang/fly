@@ -2,7 +2,7 @@ namespace fly.compiler.target
 import fly.compiler.target.*
 
 // Le64 — LLVM's 64-bit little-endian abstract machine. Not present in clang/
-// libLLVM-20 as a real backend, so the layout below cannot be checked against
+// libLLVM-22 as a real backend, so the layout below cannot be checked against
 // a backend; machine/emit tests skip it (no backend).
 
 public void le64Populate(const TargetInfo ti) {

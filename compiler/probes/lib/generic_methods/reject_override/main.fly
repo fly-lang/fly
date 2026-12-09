@@ -1,0 +1,16 @@
+namespace probe.gmreject
+
+// A generic method of a library class is not overridden (fly-lang/fly#385).
+import probe.gm
+
+class Mine : probe.gm.Shelf {
+    public Mine() {
+    }
+
+    public T pick<T>(const T a, const T b, const bool second) {
+        return a
+    }
+}
+
+void main() {
+}

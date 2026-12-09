@@ -12,7 +12,7 @@ namespace fly.data
 // Hashes stay `int` (slotHashT/slotHashAtT emit i32); a bucket index is the
 // non-negative hash masked with the power-of-two capacity, so mixing is safe.
 // The tombstone slot is tracked with an explicit bool (unsigned has no -1).
-public class Map<K, V> {
+public class Map<K, V> : Iterable<Entry<K, V>> {
     pointer keys
     pointer vals
     pointer flags
@@ -20,8 +20,10 @@ public class Map<K, V> {
     pointer cap
     pointer kstride
     pointer vstride
+    pointer mods            // structural changes so far: what an iterator checks (fly-lang/fly#395)
 
     public Map() {
+        this.mods = 0
         this.keys = 0
         this.vals = 0
         this.flags = 0
@@ -53,7 +55,9 @@ public class Map<K, V> {
             this.flags = nf
             this.cap = 8
         }
-        if this.count * 4 >= this.cap * 3 {
+        // grown only for a new key: a put on a key already there changes nothing
+        // an iterator walks (fly-lang/fly#395)
+        if this.count * 4 >= this.cap * 3 && this.has(key) == false {
             pointer newcap = this.cap * 2
             pointer nkeys = 0
             fly.runtime.mem_alloc(newcap * this.kstride, nkeys)
@@ -139,6 +143,7 @@ public class Map<K, V> {
                     fly.llvm.slotPokeT(this.vals, b * this.vstride, val)
                     fly.llvm.ptrPokeByte(this.flags, b, 1)
                     this.count = this.count + 1
+                    this.mods = this.mods + 1
                     done = true
                     probed = this.cap
                 }
@@ -154,6 +159,7 @@ public class Map<K, V> {
                 fly.llvm.slotPokeT(this.vals, ts * this.vstride, val)
                 fly.llvm.ptrPokeByte(this.flags, ts, 1)
                 this.count = this.count + 1
+                this.mods = this.mods + 1
             }
         }
     }
@@ -223,6 +229,45 @@ public class Map<K, V> {
         return found
     }
 
+    // find — has and get in one lookup (fly-lang/fly#388): true and the value
+    // when the key is there, false and the zero value of V when it is not. A
+    // stored zero comes back with true, which get alone cannot tell from a
+    // missing key.
+    public bool, V find(const K key) {
+        V res
+        if this.keys == 0 {
+            return false, res
+        }
+        int fh = 0
+        fly.llvm.slotHashT(key, fh)
+        fh = fh & 2147483647
+        pointer b = fh & (this.cap - 1)
+        pointer probed = 0
+        bool found = false
+        while probed < this.cap {
+            byte fl = 0
+            fly.llvm.ptrByteAt(this.flags, b, fl)
+            if fl == 0 {
+                probed = this.cap
+            } elsif fl == 1 {
+                int c = 0
+                fly.llvm.slotCmpT(this.keys, b * this.kstride, key, c)
+                if c == 0 {
+                    fly.llvm.slotReadT(this.vals, b * this.vstride, res)
+                    found = true
+                    probed = this.cap
+                } else {
+                    b = (b + 1) & (this.cap - 1)
+                    probed = probed + 1
+                }
+            } else {
+                b = (b + 1) & (this.cap - 1)
+                probed = probed + 1
+            }
+        }
+        return found, res
+    }
+
     public void remove(const K key) {
         if this.keys == 0 {
             return
@@ -247,6 +292,7 @@ public class Map<K, V> {
                     fly.llvm.slotFreeT(this.vals, b * this.vstride, vprobe)
                     fly.llvm.ptrPokeByte(this.flags, b, 2)
                     this.count = this.count - 1
+                    this.mods = this.mods + 1
                     probed = this.cap
                 } else {
                     b = (b + 1) & (this.cap - 1)
@@ -257,6 +303,13 @@ public class Map<K, V> {
                 probed = probed + 1
             }
         }
+    }
+
+    // iterator — a new iterator over the entries, each key with its value, in
+    // the order of keys() (unspecified), with no copy of the map
+    // (fly-lang/fly#395). The caller deletes it.
+    public Iterator<Entry<K, V>> iterator() {
+        return new MapIterator<K, V>(this)
     }
 
     public pointer size() {
@@ -304,6 +357,7 @@ public class Map<K, V> {
     // clear — release every element and the storage: the container is empty, as a
     // new one, and may be filled again.
     public void clear() {
+        this.mods = this.mods + 1
         if this.keys != 0 {
             K kprobe
             V vprobe
@@ -362,5 +416,60 @@ public class Map<K, V> {
             i = i + 1
         }
         return most
+    }
+}
+
+// MapIterator — the iterator of a Map: bucket by bucket.
+public class MapIterator<K, V> : Iterator<Entry<K, V>> {
+    Map<K, V> map
+    pointer at              // the next occupied bucket, or cap at the end
+    pointer seen
+
+    public MapIterator(const Map<K, V> map) {
+        this.map = map
+        this.at = 0
+        this.seen = map.mods
+        this.seek()
+    }
+
+    public bool hasNext() {
+        this.check()
+        return this.at < this.map.cap
+    }
+
+    public Entry<K, V> next() {
+        this.check()
+        Entry<K, V> e
+        if this.at >= this.map.cap {
+            return e
+        }
+        K k
+        V v
+        fly.llvm.slotReadT(this.map.keys, this.at * this.map.kstride, k)
+        fly.llvm.slotReadT(this.map.vals, this.at * this.map.vstride, v)
+        e.key = k
+        e.value = v
+        this.at = this.at + 1
+        this.seek()
+        return e
+    }
+
+    // seek — move `at` to the first occupied bucket from where it is.
+    private void seek() {
+        while this.at < this.map.cap {
+            byte fl = 0
+            fly.llvm.ptrByteAt(this.map.flags, this.at, fl)
+            if fl == 1 {
+                return
+            }
+            this.at = this.at + 1
+        }
+    }
+
+    // check — fails when the map changed since this iterator was made.
+    private void check() {
+        if this.seen != this.map.mods {
+            fail 2988, "container changed during iteration"
+        }
     }
 }

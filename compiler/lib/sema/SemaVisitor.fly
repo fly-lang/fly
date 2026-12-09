@@ -62,4 +62,7 @@ public interface SemaVisitor {
     // Appended LAST on purpose: this interface is a vtable, and inserting a
     // method in the middle shifts every slot after it.
     public void visit(const SemaArrayAccess node)
+    public void visit(const SemaValueOp node)
+    public void visit(const SemaFuncRef node)
+    public void visit(const SemaInterp node)
 }

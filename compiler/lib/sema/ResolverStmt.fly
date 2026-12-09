@@ -16,6 +16,7 @@ public class ResolverStmt {
     // statements. The previous currentSemaBlock is restored; the finished block is
     // left in r.lastBlock for the caller (function body / control-flow stmt).
     public static void block(const Resolver r, const ASTBlockStmt node) {
+        int lambdasBefore = r.lambdaCount()
         r.enterScope()
         SemaBlockStmt blk = SemaBuilder.CreateBlockStmt(node)
         SemaBlockStmt prev = r.getCurrentSemaBlock()
@@ -69,7 +70,7 @@ public class ResolverStmt {
         }
         r.setCurrentSemaBlock(prev)
         r.setLastBlock(blk)
-        ResolverStmt.warnUnused(r)
+        ResolverStmt.warnUnused(r, r.lambdaCount() != lambdasBefore)
         r.exitScope()
         r.setStmtExits(anyExit)
         r.setBlockJumps(jumps)
@@ -77,16 +78,72 @@ public class ResolverStmt {
 
     // warnUnused — at the end of a block, the locals it declared that no name ever
     // referred to: a leftover, or a typo that made another name the one in use. Not
-    // reported: a name starting with `_` (unused on purpose).
-    public static void warnUnused(const Resolver r) {
+    // reported: a name starting with `_` (unused on purpose). `later`: a lambda
+    // written in the block may still read them, and its body is resolved after
+    // this one (fly-lang/fly#378): they are judged once every body is.
+    public static void warnUnused(const Resolver r, const bool later) {
         List<Symbol> syms = r.getCurrentScope().getAllSymbols()
         int i = 0
         while i < syms.size() {
             Symbol s = syms.get(i)
             if s.getKind() == SymbolKind.LOCAL_VAR && s.isUsed() == false && s.getDeclLoc() != null {
                 if str.startsWith(s.getName(), "_") == false {
-                    r.diagStr(s.getDeclLoc(), DiagID.warn_sema_unused_variable, s.getName())
+                    if later {
+                        r.unusedLater(s)
+                    } else {
+                        r.diagStr(s.getDeclLoc(), DiagID.warn_sema_unused_variable, s.getName())
+                    }
                 }
+            }
+            i = i + 1
+        }
+    }
+
+    // foldConstLocal — a `const` local whose initializer is a constant is a
+    // constant (fly-lang/fly#392): its value is kept on the variable, where
+    // SemaConstFold reads it, so the local is folded like a `static const` field
+    // and can be a case label. The value is the one the program computes (shifts
+    // as it runs them); an initializer that overflows was reported at its
+    // operator and leaves no value. Kept only when it has the kind of the
+    // declared type; any other `const` local stays a read-only variable.
+    public static void foldConstLocal(const SemaLocalVar slv, const SemaExpr init) {
+        if slv.isConstant() == false {
+            return
+        }
+        SemaType t = slv.getType()
+        if t == null {
+            return
+        }
+        SemaConstFold cf = new SemaConstFold()
+        cf.setRunTimeShifts(true)
+        SemaConstValue cv = cf.fold(init)
+        delete cf
+        if cv == null {
+            return
+        }
+        SemaConstKind k = cv.getKind()
+        bool sameKind = false
+        if k == SemaConstKind.CONST_INT {
+            sameKind = t.isInteger() || t.isEnum()
+        } elsif k == SemaConstKind.CONST_BOOL {
+            sameKind = t.isBool()
+        } elsif k == SemaConstKind.CONST_FLOAT {
+            sameKind = t.isFloat()
+        } elsif k == SemaConstKind.CONST_STRING {
+            sameKind = t.isString()
+        }
+        if sameKind {
+            slv.setConstInit(cv)
+        }
+    }
+
+    // warnUnusedLater — the locals warnUnused set aside that no lambda read.
+    public static void warnUnusedLater(const Resolver r, const List<Symbol> syms) {
+        int i = 0
+        while i < syms.size() {
+            Symbol s = syms.get(i)
+            if s.isUsed() == false {
+                r.diagStr(s.getDeclLoc(), DiagID.warn_sema_unused_variable, s.getName())
             }
             i = i + 1
         }
@@ -135,6 +192,7 @@ public class ResolverStmt {
             if init != null {
                 checkAssignTypes(r, ie.getLoc(), slv.getType(), init.getType())
                 checkNarrowing(r, ie.getLoc(), slv.getType(), init)
+                ResolverStmt.foldConstLocal(slv, init)
             }
         }
         // `T[] k` with NEITHER a size NOR an initializer has no length to give it,
@@ -219,6 +277,11 @@ public class ResolverStmt {
             if svt.isArray() {
                 blk.addAlloc(slv)
             }
+            // A FUNCTION VALUE local holds a reference to its environment, as a
+            // string to its buffer (fly-lang/fly#378)
+            if svt.isFunction() {
+                blk.addAlloc(slv)
+            }
             // A STRUCT local owns the strings and arrays of its members, which
             // every copy into it duplicates (fly-lang/fly#324): registered like a
             // string; the cleanup skips a struct with no such member.
@@ -235,7 +298,10 @@ public class ResolverStmt {
         SemaExpr se = null
         ASTExpr e = node.getExpr()
         if e != null {
+            ASTCall savedStmtCall = r.getStmtCall()
+            r.setStmtCall(e.asCall())
             e.accept(r)
+            r.setStmtCall(savedStmtCall)
             se = r.getCurrentExpr()
         }
         SemaExprStmt es = SemaBuilder.CreateExprStmt(node, se)
@@ -277,6 +343,14 @@ public class ResolverStmt {
                     ASTExpr lhs = ASTBuilder.CreateIdentifier(node.getLoc(), slot.getName(), null)
                     ASTExpr assign = ASTBuilder.CreateBinary(node.getLoc(), ASTBinaryKind.OP_BINARY_ASSIGN, lhs, value)
                     assign.accept(r)
+                    // one value: nothing runs between this store and the
+                    // return, so a local may move into the slot (fly-lang/fly#369)
+                    if values.size() == 1 {
+                        SemaBinary ab = r.getCurrentExpr().asBinary()
+                        if ab != null {
+                            ab.setReturnMove(true)
+                        }
+                    }
                     SemaExprStmt es = SemaBuilder.CreateExprStmt(node, r.getCurrentExpr())
                     blk.addContent(es)
                 }
@@ -408,10 +482,13 @@ public class ResolverStmt {
         SemaConstFold fold = new SemaConstFold()
         List<SemaConstValue> seen = new List<SemaConstValue>()
         List<ASTExpr> seenAt = new List<ASTExpr>()
-        // A switch exits when it has a default and no case can fall out of it: a
-        // case ending in `break` continues after the switch, so it does not.
+        // A switch exits when no case can fall out of it (a case ending in `break`
+        // continues after the switch, so it does not) and every value of the
+        // subject reaches a case: through a default, or because the cases handle
+        // every constant of an enum (fly-lang/fly#205).
         bool allExit = true
         bool prevBreak = r.getSawBreak()
+        r.setSawBreak(false)
         r.enterSwitch()
 
         List<ASTCaseStmt> cases = node.getCases()
@@ -448,7 +525,10 @@ public class ResolverStmt {
 
         ASTStmt def = node.getDefault()
         if def == null {
-            allExit = false
+            bool labelsOk = subjectOk && seen.size() == cases.size()
+            if ResolverStmt.checkExhaustive(r, node, sExpr, seen, labelsOk) == false {
+                allExit = false
+            }
         } else {
             SemaBlockStmt dBlk = ResolverStmt.resolveBlock(r, def)
             if r.getStmtExits() == false {
@@ -457,10 +537,16 @@ public class ResolverStmt {
             ssw.setDefault(dBlk)
         }
 
+        // A `break` anywhere in a case, not only at its end (`if x { break }`
+        // before a `return`), goes on after the switch: up to 0.17.0 such a case
+        // counted as exiting, and the function could reach its end with no value.
+        // A loop inside the switch keeps its own breaks.
+        if r.getSawBreak() {
+            allExit = false
+        }
         delete seen
         delete seenAt
         delete fold
-        ResolverStmt.warnNonExhaustive(r, node, sExpr)
         r.exitSwitch()
         SemaBlockStmt blk = r.getCurrentSemaBlock()
         if blk != null {
@@ -600,55 +686,49 @@ public class ResolverStmt {
         return str.convertL(v.getInt())
     }
 
-    // warnNonExhaustive — a switch over an enum, with no default, that leaves some
-    // of the enum's values out: those values go through the switch doing nothing,
-    // which is usually a value added to the enum and forgotten here. The values
-    // are read from the case labels as written (`Color.RED`, `RED`).
-    public static void warnNonExhaustive(const Resolver r, const ASTSwitchStmt node, const SemaExpr sExpr) {
-        if sExpr == null || node.getDefault() != null {
-            return
+    // checkExhaustive — does a switch with no default handle every value of its
+    // subject? Only an enum can be handled whole: its cases must name every
+    // constant, or it is an error listing the ones left out (fly-lang/fly#205; up
+    // to 0.17.0 a warning, `non-exhaustive-switch`, and the values left out went
+    // through the switch doing nothing). The constants are read from the folded
+    // labels in `seen`, so `Color.RED`, `RED` and a `static const` all count. A
+    // switch whose labels were already refused (`labelsOk` false) is taken as
+    // whole, so that no second error follows the first.
+    public static bool checkExhaustive(const Resolver r, const ASTSwitchStmt node, const SemaExpr sExpr,
+                                       const List<SemaConstValue> seen, const bool labelsOk) {
+        if sExpr == null {
+            return false
         }
         SemaType st = sExpr.getType()
         if st == null {
-            return
+            return false
         }
         SemaEnumType et = st.asEnum()
         if et == null {
-            return
+            return false
         }
-        List<string> covered = new List<string>()
-        List<ASTCaseStmt> cases = node.getCases()
-        int i = 0
-        while i < cases.size() {
-            ASTCaseStmt c = cases.get(i)
-            ASTExpr ce = c.getExpr()
-            if ce != null {
-                ASTExprKind k = ce.getExprKind()
-                if k == ASTExprKind.EXPR_MEMBER {
-                    ASTMember m = ce.asMember()
-                    covered.add(m.getName())
-                } elsif k == ASTExprKind.EXPR_IDENTIFIER {
-                    ASTIdentifier id = ce.asIdentifier()
-                    covered.add(id.getName())
-                }
-            }
-            i = i + 1
+        if labelsOk == false {
+            return true
         }
         string missing = ""
         int count = 0
+        long index = 0
         List<ASTNode> nodes = et.getAST().getNodes()
         int j = 0
         while j < nodes.size() {
             ASTNode n = nodes.get(j)
             ASTEnumEntry e = n.asEnumEntry()
-            if e != null && listHasName(covered, e.getName()) == false {
-                if count < 4 {
-                    if count > 0 {
-                        missing = str.concat(missing, ", ")
+            if e != null {
+                if ResolverStmt.seenHas(seen, index) == false {
+                    if count < 4 {
+                        if count > 0 {
+                            missing = str.concat(missing, ", ")
+                        }
+                        missing = str.concat(missing, e.getName())
                     }
-                    missing = str.concat(missing, e.getName())
+                    count = count + 1
                 }
-                count = count + 1
+                index = index + 1
             }
             j = j + 1
         }
@@ -656,9 +736,23 @@ public class ResolverStmt {
             missing = str.concat(missing, str.concat(" and ", str.concat(str.convert(count - 4), " more")))
         }
         if count > 0 {
-            r.diagStr2(node.getLoc(), DiagID.warn_sema_non_exhaustive_switch, et.getName(), missing)
+            r.diagStr2(node.getLoc(), DiagID.err_sema_non_exhaustive_switch, et.getName(), missing)
+            return false
         }
-        delete covered
+        return true
+    }
+
+    // seenHas — is `v` the value of one of the labels in `seen`?
+    public static bool seenHas(const List<SemaConstValue> seen, const long v) {
+        int i = 0
+        while i < seen.size() {
+            SemaConstValue p = seen.get(i)
+            if p.getInt() == v {
+                return true
+            }
+            i = i + 1
+        }
+        return false
     }    // loop — init / condition / body / post, all sharing one loop scope.
     public static void loopStmt(const Resolver r, const ASTLoopStmt node) {
         SemaLoopStmt slp = SemaBuilder.CreateLoopStmt(node, false)
@@ -716,24 +810,29 @@ public class ResolverStmt {
         r.setStmtExits(loopExits)
     }
 
-    // loop-in — `for item in coll { body }`, DESUGARED here to an indexed loop
-    // so the existing SemaLoopStmt codegen handles everything:
+    // loop-in — `for item in coll { body }` (fly-lang/fly#394). A native array
+    // has a loop of its own (loopInArray). A class must be or implement fly.data's
+    // `Iterable<T>`; the loop is DESUGARED here so the SemaLoopStmt codegen
+    // handles the rest:
     //
-    //   for CollT __forin_a = coll, pointer __forin_b ; __forin_b < __forin_a.size()
-    //       ; __forin_b = __forin_b + 1 {
-    //       ElemT item = __forin_a.get(__forin_b)
-    //       <body>
-    //   }
+    //   {
+    //       CollT __forin_a = coll                     // evaluated once
+    //       Iterator<T> __forin_b = __forin_a.iterator()
+    //       while __forin_b.hasNext() {
+    //           T item = __forin_b.next()
+    //           <body>
+    //       }
+    //   }                                              // deletes __forin_b
     //
-    // Duck-typed contract: the collection type must expose size() and get(index);
-    // the element type is get's RETURN type (concrete on monomorphized specs, so
-    // List<T> yields T). The collection expression is resolved exactly ONCE
-    // (hoisted into __forin_a). The increment lives in the loop POST, so
-    // `continue` re-tests the condition only after advancing — correct semantics.
-    // `item` is a per-iteration copy (value semantics via get()).
+    // The iterator goes with the block, by every way out of it (deleteAtExit).
+    // `item` is a copy of what next() gives.
     public static void loopInStmt(const Resolver r, const ASTLoopInStmt node) {
         SourceLocation loc = node.getLoc()
 
+        if node.getRangeEnd() != null {
+            ResolverStmt.loopInRange(r, node)
+            return
+        }
         // 1) resolve the collection; derive the element type from get()
         ASTExpr lst = node.getList()
         lst.accept(r)
@@ -765,30 +864,20 @@ public class ResolverStmt {
             r.diagStr(loc, DiagID.err_sema_forin_not_iterable, tn)
             return
         }
-        SemaClassMethod getM = cls.LookupMethod("get")
-        SemaClassMethod sizeM = cls.LookupMethod("size")
-        if getM == null || sizeM == null {
-            r.diagStr(loc, DiagID.err_sema_forin_not_iterable, cls.getName())
-            return
-        }
-        // get must take an INDEX (pointer) — a keyed get (Map.get(K key)) is not
-        // positional iteration; accepting it would silently iterate wrong.
-        bool idxOk = false
-        List<SemaParam> gps = getM.getParams()
-        if gps.size() > 0 {
-            SemaParam gp0 = gps.get(0)
-            SemaType gpt = gp0.getType()
-            if gpt != null {
-                if str.equals(gpt.getName(), "pointer") {
-                    idxOk = true
+        SemaClassType iterable = ResolverStmt.iterableOf(cls)
+        SemaType elemT = null
+        if iterable != null {
+            List<SemaType> targs = iterable.getTypeArgs()
+            if targs != null {
+                if targs.size() == 1 {
+                    elemT = targs.get(0)
                 }
             }
         }
-        if idxOk == false {
+        if elemT == null {
             r.diagStr(loc, DiagID.err_sema_forin_not_iterable, cls.getName())
             return
         }
-        SemaType elemT = getM.getReturnType()
 
         ASTIdentifier itemId = node.getItem().asIdentifier()
         if itemId == null {
@@ -798,71 +887,230 @@ public class ResolverStmt {
         string itemName = itemId.getName()
 
         string xsName = r.nextForInName()
-        string ivName = r.nextForInName()
+        string itName = r.nextForInName()
         List<ASTModifier> noMods = new List<ASTModifier>()   // xsAst's: each node owns its own list
+        List<ASTExpr> noArgs = new List<ASTExpr>()
 
-        SemaLoopStmt slp = SemaBuilder.CreateLoopStmt(node, false)
-        r.enterLoop()
+        // The loop's own scope holds the collection and the iterator, so every
+        // way out of the loop — its end, a `break`, a `return`, a failure —
+        // leaves it and deletes the iterator (CodeGenExpr.emitIteratorDelete).
+        SemaBlockStmt outer = SemaBuilder.CreateBlockStmt(null)
+        SemaBlockStmt prev = r.getCurrentSemaBlock()
+        r.setCurrentSemaBlock(outer)
         r.enterScope()
 
-        // 2) init: CollT __forin_a = <resolved collection expr>  (hoist)
+        // 1) CollT __forin_a = <collection>  (evaluated once)
         ASTLocalVar xsAst = ASTBuilder.CreateLocalVar(loc, ASTBuilder.CreatePtrSizeType(loc), xsName, noMods)
         SemaLocalVar xsVar = SemaBuilder.CreateLocalVar(xsAst, lt)
         Symbol xsSym = new Symbol(xsName, SymbolKind.LOCAL_VAR, xsVar)
         xsSym.setExprRef(xsVar)
         r.addSymbol(xsSym)
-        SemaDeclStmt xsDecl = SemaBuilder.CreateDeclStmt(node, xsVar, listE)
-        slp.addInit(xsDecl)
+        outer.addContent(SemaBuilder.CreateDeclStmt(node, xsVar, listE))
 
-        // 3) init: pointer __forin_b  (no initializer → zero-initialized)
-        ASTLocalVar ivAst = ASTBuilder.CreateLocalVar(loc, ASTBuilder.CreatePtrSizeType(loc), ivName,
-                new List<ASTModifier>())
-        SemaLocalVar ivVar = SemaBuilder.CreateLocalVar(ivAst, SemaBuiltin.getPtrSizeType())
-        Symbol ivSym = new Symbol(ivName, SymbolKind.LOCAL_VAR, ivVar)
-        ivSym.setExprRef(ivVar)
-        r.addSymbol(ivSym)
-        SemaDeclStmt ivDecl = SemaBuilder.CreateDeclStmt(node, ivVar, null)
-        slp.addInit(ivDecl)
-
-        // 4) cond: __forin_b < __forin_a.size()   (synthetic AST, resolved normally)
-        List<ASTExpr> noArgs = new List<ASTExpr>()
-        ASTExpr sizeCall = ASTBuilder.CreateCall(loc, "size", noArgs, ASTCallKind.CALL_DIRECT,
+        // 2) Iterator<T> __forin_b = __forin_a.iterator()
+        ASTExpr iterCall = ASTBuilder.CreateCall(loc, "iterator", noArgs, ASTCallKind.CALL_DIRECT,
                 ASTBuilder.CreateIdentifier(loc, xsName, null))
-        ASTExpr condAst = ASTBuilder.CreateBinary(loc, ASTBinaryKind.OP_BINARY_COMPARE_LT,
-                ASTBuilder.CreateIdentifier(loc, ivName, null), sizeCall)
+        iterCall.accept(r)
+        SemaExpr itInit = r.getCurrentExpr()
+        SemaType itT = null
+        if itInit != null {
+            itT = itInit.getType()
+        }
+        if itT == null {
+            r.exitScope()
+            r.setCurrentSemaBlock(prev)
+            delete noArgs
+            return
+        }
+        ASTLocalVar itAst = ASTBuilder.CreateLocalVar(loc, ASTBuilder.CreatePtrSizeType(loc), itName,
+                new List<ASTModifier>())
+        SemaLocalVar itVar = SemaBuilder.CreateLocalVar(itAst, itT)
+        itVar.setDeleteAtExit(true)
+        Symbol itSym = new Symbol(itName, SymbolKind.LOCAL_VAR, itVar)
+        itSym.setExprRef(itVar)
+        r.addSymbol(itSym)
+        outer.addContent(SemaBuilder.CreateDeclStmt(node, itVar, itInit))
+        outer.addAlloc(itVar)
+
+        // 3) while __forin_b.hasNext() { T item = __forin_b.next()  <body> }
+        SemaLoopStmt slp = SemaBuilder.CreateLoopStmt(node, false)
+        r.enterLoop()
+        r.enterScope()
+        ASTExpr condAst = ASTBuilder.CreateCall(loc, "hasNext", noArgs, ASTCallKind.CALL_DIRECT,
+                ASTBuilder.CreateIdentifier(loc, itName, null))
         condAst.accept(r)
         slp.setCond(r.getCurrentExpr())
 
-        // 5) item: ElemT <item> = __forin_a.get(__forin_b) — registered BEFORE the
-        //    body resolves so the body's references find it in scope
-        ASTLocalVar itAst = ASTBuilder.CreateLocalVar(loc, ASTBuilder.CreatePtrSizeType(loc), itemName,
+        // the item is registered BEFORE the body resolves so the body finds it
+        ASTLocalVar elAst = ASTBuilder.CreateLocalVar(loc, ASTBuilder.CreatePtrSizeType(loc), itemName,
                 new List<ASTModifier>())
-        SemaLocalVar itVar = SemaBuilder.CreateLocalVar(itAst, elemT)
-        Symbol itSym = new Symbol(itemName, SymbolKind.LOCAL_VAR, itVar)
-        itSym.setExprRef(itVar)
-        r.addSymbol(itSym)
-        List<ASTExpr> getArgs = new List<ASTExpr>()
-        getArgs.add(ASTBuilder.CreateIdentifier(loc, ivName, null))
-        ASTExpr getCall = ASTBuilder.CreateCall(loc, "get", getArgs, ASTCallKind.CALL_DIRECT,
-                ASTBuilder.CreateIdentifier(loc, xsName, null))
-        getCall.accept(r)
-        SemaDeclStmt itDecl = SemaBuilder.CreateDeclStmt(node, itVar, r.getCurrentExpr())
+        SemaLocalVar elVar = SemaBuilder.CreateLocalVar(elAst, elemT)
+        Symbol elSym = new Symbol(itemName, SymbolKind.LOCAL_VAR, elVar)
+        elSym.setLoopVar(true)
+        elSym.setExprRef(elVar)
+        r.addSymbol(elSym)
+        ASTExpr nextCall = ASTBuilder.CreateCall(loc, "next", noArgs, ASTCallKind.CALL_DIRECT,
+                ASTBuilder.CreateIdentifier(loc, itName, null))
+        nextCall.accept(r)
+        SemaDeclStmt elDecl = SemaBuilder.CreateDeclStmt(node, elVar, r.getCurrentExpr())
 
-        // 6) body: [ itemDecl, <original body> ] (nested block — codegen recurses)
         SemaBlockStmt bodyBlk = ResolverStmt.resolveBlock(r, node.getStmt())
         SemaBlockStmt wrap = SemaBuilder.CreateBlockStmt(null)
-        wrap.addContent(itDecl)
+        wrap.addContent(elDecl)
+        wrap.addContent(bodyBlk)
+        // the item holds its own reference to a string, an array or a struct's
+        // members, as any local does: released at the end of each round
+        if elemT.isString() || elemT.isArray() || elemT.isFunction() {
+            wrap.addAlloc(elVar)
+        } else {
+            SemaClassType esc = elemT.asClass()
+            if esc != null {
+                if esc.getClassKind() == SemaClassKind.STRUCT {
+                    wrap.addAlloc(elVar)
+                }
+            }
+        }
+        slp.setBody(wrap)
+        r.exitScope()
+        r.exitLoop()
+        outer.addContent(slp)
+
+        r.exitScope()
+        r.setCurrentSemaBlock(prev)
+        if prev != null {
+            prev.addContent(outer)
+        }
+        delete noArgs
+    }
+
+    // loopInRange — `for i in a..b { body }` (fly-lang/fly#396): every integer
+    // from a to b, b included; nothing when a > b. The bounds are integers,
+    // evaluated once, and i has the wider of their two types (a literal takes the
+    // other bound's). DESUGARED to a counting loop that never steps past b, so b
+    // may be the largest value of the type:
+    //
+    //   {
+    //       T __c = a
+    //       T __e = b
+    //       bool __m = __c <= __e
+    //       for ; __m ; __m = __c < __e, __c = __m ? __c + 1 : __c {
+    //           T i = __c
+    //           <body>
+    //       }
+    //   }
+    public static void loopInRange(const Resolver r, const ASTLoopInStmt node) {
+        SourceLocation loc = node.getLoc()
+        ASTExpr loAst = node.getList()
+        ASTExpr hiAst = node.getRangeEnd()
+        loAst.accept(r)
+        SemaExpr lo = r.getCurrentExpr()
+        hiAst.accept(r)
+        SemaExpr hi = r.getCurrentExpr()
+        if lo == null || hi == null {
+            return
+        }
+        SemaType tl = lo.getType()
+        SemaType th = hi.getType()
+        if tl == null || th == null {
+            return
+        }
+        if tl.isInteger() == false || th.isInteger() == false {
+            r.diagStr2(loc, DiagID.err_sema_range_bounds, tl.getName(), th.getName())
+            return
+        }
+        SemaType t = tl
+        if th.getRank() > tl.getRank() {
+            t = th
+        }
+        // each bound goes into a T as an initializer does: a signed with an
+        // unsigned, or a literal that does not fit, is the usual error
+        checkAssignTypes(r, loAst.getLoc(), t, tl)
+        checkNarrowing(r, loAst.getLoc(), t, lo)
+        checkAssignTypes(r, hiAst.getLoc(), t, th)
+        checkNarrowing(r, hiAst.getLoc(), t, hi)
+
+        ASTIdentifier itemId = node.getItem().asIdentifier()
+        if itemId == null {
+            return
+        }
+        string itemName = itemId.getName()
+        string cName = r.nextForInName()
+        string eName = r.nextForInName()
+        string mName = r.nextForInName()
+
+        SemaBlockStmt outer = SemaBuilder.CreateBlockStmt(null)
+        SemaBlockStmt prev = r.getCurrentSemaBlock()
+        r.setCurrentSemaBlock(outer)
+        r.enterScope()
+
+        // T __c = a, T __e = b
+        ASTLocalVar cAst = ASTBuilder.CreateLocalVar(loc, ASTBuilder.CreatePtrSizeType(loc), cName,
+                new List<ASTModifier>())
+        SemaLocalVar cVar = SemaBuilder.CreateLocalVar(cAst, t)
+        Symbol cSym = new Symbol(cName, SymbolKind.LOCAL_VAR, cVar)
+        cSym.setExprRef(cVar)
+        r.addSymbol(cSym)
+        outer.addContent(SemaBuilder.CreateDeclStmt(node, cVar, lo))
+        ASTLocalVar eAst = ASTBuilder.CreateLocalVar(loc, ASTBuilder.CreatePtrSizeType(loc), eName,
+                new List<ASTModifier>())
+        SemaLocalVar eVar = SemaBuilder.CreateLocalVar(eAst, t)
+        Symbol eSym = new Symbol(eName, SymbolKind.LOCAL_VAR, eVar)
+        eSym.setExprRef(eVar)
+        r.addSymbol(eSym)
+        outer.addContent(SemaBuilder.CreateDeclStmt(node, eVar, hi))
+
+        // bool __m = __c <= __e  (resolved as written: it lands in `outer`)
+        ASTLocalVar mAst = ASTBuilder.CreateLocalVar(loc, ASTBuilder.CreateBoolType(loc), mName,
+                new List<ASTModifier>())
+        ASTDeclStmt mDecl = new ASTDeclStmt(loc, mAst)
+        mDecl.setExpr(ASTBuilder.CreateBinary(loc, ASTBinaryKind.OP_BINARY_COMPARE_LTE,
+                ASTBuilder.CreateIdentifier(loc, cName, null), ASTBuilder.CreateIdentifier(loc, eName, null)))
+        mDecl.accept(r)
+
+        SemaLoopStmt slp = SemaBuilder.CreateLoopStmt(node, false)
+        r.enterLoop()
+        r.enterScope()
+        ASTExpr condAst = ASTBuilder.CreateIdentifier(loc, mName, null)
+        condAst.accept(r)
+        slp.setCond(r.getCurrentExpr())
+
+        // T i = __c — registered before the body resolves so the body finds it
+        ASTLocalVar iAst = ASTBuilder.CreateLocalVar(loc, ASTBuilder.CreatePtrSizeType(loc), itemName,
+                new List<ASTModifier>())
+        SemaLocalVar iVar = SemaBuilder.CreateLocalVar(iAst, t)
+        Symbol iSym = new Symbol(itemName, SymbolKind.LOCAL_VAR, iVar)
+        iSym.setLoopVar(true)
+        iSym.setExprRef(iVar)
+        r.addSymbol(iSym)
+        ASTExpr curAst = ASTBuilder.CreateIdentifier(loc, cName, null)
+        curAst.accept(r)
+        SemaDeclStmt iDecl = SemaBuilder.CreateDeclStmt(node, iVar, r.getCurrentExpr())
+
+        SemaBlockStmt bodyBlk = ResolverStmt.resolveBlock(r, node.getStmt())
+        SemaBlockStmt wrap = SemaBuilder.CreateBlockStmt(null)
+        wrap.addContent(iDecl)
         wrap.addContent(bodyBlk)
         slp.setBody(wrap)
 
-        // 7) post: __forin_b = __forin_b + 1
-        ASTExprStmt postStmt = new ASTExprStmt(loc)
-        ASTExpr incr = ASTBuilder.CreateBinary(loc, ASTBinaryKind.OP_BINARY_ARITH_ADD,
-                ASTBuilder.CreateIdentifier(loc, ivName, null), ASTBuilder.CreateNumberValue(loc, "1"))
-        postStmt.setExpr(ASTBuilder.CreateBinary(loc, ASTBinaryKind.OP_BINARY_ASSIGN,
-                ASTBuilder.CreateIdentifier(loc, ivName, null), incr))
+        // post: __m = __c < __e ; __c = __m ? __c + 1 : __c
+        ASTExprStmt moreStmt = new ASTExprStmt(loc)
+        moreStmt.setExpr(ASTBuilder.CreateBinary(loc, ASTBinaryKind.OP_BINARY_ASSIGN,
+                ASTBuilder.CreateIdentifier(loc, mName, null),
+                ASTBuilder.CreateBinary(loc, ASTBinaryKind.OP_BINARY_COMPARE_LT,
+                        ASTBuilder.CreateIdentifier(loc, cName, null),
+                        ASTBuilder.CreateIdentifier(loc, eName, null))))
+        // (T)(__c + 1): a byte or a short plus one is an int
+        ASTExpr next = ASTBuilder.CreateCast(ASTBuilder.CreateBinary(loc, ASTBinaryKind.OP_BINARY_ARITH_ADD,
+                ASTBuilder.CreateIdentifier(loc, cName, null), ASTBuilder.CreateNumberValue(loc, "1")),
+                ResolverStmt.intTypeAst(loc, t))
+        ASTExprStmt stepStmt = new ASTExprStmt(loc)
+        stepStmt.setExpr(ASTBuilder.CreateBinary(loc, ASTBinaryKind.OP_BINARY_ASSIGN,
+                ASTBuilder.CreateIdentifier(loc, cName, null),
+                ASTBuilder.CreateTernary(ASTBuilder.CreateIdentifier(loc, mName, null), loc, next, loc,
+                        ASTBuilder.CreateIdentifier(loc, cName, null))))
         List<ASTStmt> postList = new List<ASTStmt>()
-        postList.add(postStmt)
+        postList.add(moreStmt)
+        postList.add(stepStmt)
         SemaBlockStmt postCap = ResolverStmt.captureStmts(r, postList)
         List<SemaStmt> postC = postCap.getContent()
         int j = 0
@@ -870,16 +1118,72 @@ public class ResolverStmt {
             slp.addPost(postC.get(j))
             j = j + 1
         }
+        delete postList
 
         r.exitScope()
         r.exitLoop()
-        SemaBlockStmt blk = r.getCurrentSemaBlock()
-        if blk != null {
-            blk.addContent(slp)
+        outer.addContent(slp)
+        r.exitScope()
+        r.setCurrentSemaBlock(prev)
+        if prev != null {
+            prev.addContent(outer)
         }
-        delete postList
-        delete getArgs
-        delete noArgs
+    }
+
+    // intTypeAst — the integer type `t` as written in source, for a cast built here.
+    public static ASTType intTypeAst(const SourceLocation loc, const SemaType t) {
+        string n = t.getName()
+        if str.equals(n, "byte") {
+            return ASTBuilder.CreateByteType(loc)
+        }
+        if str.equals(n, "ushort") {
+            return ASTBuilder.CreateUShortType(loc)
+        }
+        if str.equals(n, "short") {
+            return ASTBuilder.CreateShortType(loc)
+        }
+        if str.equals(n, "uint") {
+            return ASTBuilder.CreateUIntType(loc)
+        }
+        if str.equals(n, "int") {
+            return ASTBuilder.CreateIntType(loc)
+        }
+        if str.equals(n, "ulong") {
+            return ASTBuilder.CreateULongType(loc)
+        }
+        if str.equals(n, "long") {
+            return ASTBuilder.CreateLongType(loc)
+        }
+        return ASTBuilder.CreatePtrSizeType(loc)
+    }
+
+    // iterableOf — the instance of fly.data's `Iterable<T>` that `cls` is or
+    // implements, through its bases, or null (fly-lang/fly#394).
+    public static SemaClassType iterableOf(const SemaClassType cls) {
+        if cls == null {
+            return null
+        }
+        SemaClassType tpl = cls.getGenericTemplate()
+        if tpl != null {
+            if str.equals(tpl.getName(), "Iterable") {
+                if str.equals(SemaBuilder.classNsFlat(tpl), "fly.data") {
+                    return cls
+                }
+            }
+        }
+        List<SemaClassType> bases = cls.getBaseClasses()
+        if bases == null {
+            return null
+        }
+        int i = 0
+        while i < bases.size() {
+            SemaClassType f = ResolverStmt.iterableOf(bases.get(i))
+            if f != null {
+                return f
+            }
+            i = i + 1
+        }
+        return null
     }
 
     // loopInArray — `for item in arr` over a native `T[]`. The item local is
@@ -904,6 +1208,7 @@ public class ResolverStmt {
         ASTLocalVar itAst = ASTBuilder.CreateLocalVar(loc, ASTBuilder.CreatePtrSizeType(loc), itemName, noMods)
         SemaLocalVar itVar = SemaBuilder.CreateLocalVar(itAst, elemT)
         Symbol itSym = new Symbol(itemName, SymbolKind.LOCAL_VAR, itVar)
+        itSym.setLoopVar(true)
         itSym.setExprRef(itVar)
         r.addSymbol(itSym)
         SemaDeclStmt itDecl = SemaBuilder.CreateDeclStmt(node, itVar, null)
@@ -1087,6 +1392,10 @@ public class ResolverStmt {
         if t.isArray() {
             return
         }
+        // a function value is counted as a string (fly-lang/fly#378)
+        if t.isFunction() {
+            return
+        }
         e.setEscaped(true)
     }
 
@@ -1177,7 +1486,8 @@ public class ResolverStmt {
         if re == null {
             return
         }
-        ResolverExpr.noteParamWrite(r, e)
+        // `delete x` of a for-in variable deletes the object it holds: allowed
+        ResolverExpr.noteWrite(r, e, false)
         string why = deleteTargetProblem(re)
         // a const field named bare (`delete f` in a method) carries no flag of its
         // own: writesConst judges it like the assignment does
@@ -1220,6 +1530,9 @@ public class ResolverStmt {
         }
         if cls.getClassKind() == SemaClassKind.STRUCT {
             return str.concat(str.concat("'", cls.getName()), "' is a struct, released at the end of its scope")
+        }
+        if re.isCaptured() {
+            return "the variable is captured by the lambda, which cannot set it to null"
         }
         if re.isConstVar() {
             return "the variable is declared 'const'"

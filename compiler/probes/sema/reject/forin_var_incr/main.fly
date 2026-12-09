@@ -1,0 +1,12 @@
+import fly.data.List
+
+void main() {
+    List<int> xs = new List<int>()
+    xs.add(1)
+    int sum = 0
+    for x in xs {
+        x++
+        sum = sum + x
+    }
+    delete xs
+}

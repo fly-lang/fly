@@ -1,0 +1,80 @@
+namespace probe.gm
+
+import fly.data.*
+
+// The library side of the probe (compiler/test/probes/LibProbeSuite.fly): a
+// class that is not generic, with generic methods (fly-lang/fly#385). They get
+// no code here: the header ships their text, and the program makes the
+// instances it calls. A private method they call is declared in the header.
+// A virtual method declared after them keeps its slot.
+public class Shelf {
+
+    int count
+
+    public Shelf() {
+        this.count = 0
+    }
+
+    public U apply<U>(const (U)(const int) f) {
+        this.bump()
+        return f(this.count)
+    }
+
+    public T pick<T>(const T a, const T b, const bool second) {
+        this.bump()
+        if second {
+            return this.keep(b)
+        }
+        return this.keep(a)
+    }
+
+    T keep<T>(const T a) {
+        return a
+    }
+
+    public static T zero<T>() {
+        T t
+        return t
+    }
+
+    private void bump() {
+        this.count = this.count + 1
+    }
+
+    public int size() {
+        return this.count
+    }
+}
+
+// A generic class with a method that restricts its T (fly-lang/fly#386) and a
+// private helper: each object, the library's and the program's, has the code
+// of the methods it calls, and of no other.
+public class Rack<T> {
+
+    T a
+    T b
+
+    public Rack(const T a, const T b) {
+        this.a = a
+        this.b = b
+    }
+
+    public T top<T : Comparable<T>>() {
+        if this.order() >= 0 {
+            return this.a
+        }
+        return this.b
+    }
+
+    private int order<T : Comparable<T>>() {
+        return this.a.compare(this.b)
+    }
+}
+
+// the library uses Rack<int> itself
+public int rackTop(const int x, const int y) {
+    Rack<int> r = new Rack<int>(x, y)
+    int t = r.top()
+    delete r
+    return t
+}

@@ -1,0 +1,6 @@
+twice(const (int)(const int) f, const int x)
+safely(const (int)(const int) nofail f, const int x)
+(int)(const int) pick(const bool negate)
+split(const (int, int)(const int) f, const int x)
+(int)(const int) run
+(int)(const long) risky()

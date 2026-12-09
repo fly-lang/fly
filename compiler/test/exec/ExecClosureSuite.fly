@@ -1,0 +1,511 @@
+import fly.assert
+import fly.data.List
+import fly.str
+
+// ─────────────────────────────────────────────────────────────────────────────
+// ExecClosureSuite — lambdas that capture, EXECUTED (fly-lang/fly#378): the
+// locals and parameters of the code around a lambda are copied when it is
+// created, into an environment counted like a string, and read-only inside it.
+// Each kind of value captured; a closure that outlives the code that made it;
+// copies, fields, containers and struct members holding one; lambdas inside
+// lambdas; generic code; failures through a closure.
+//
+// Assert codes: 1xx kinds of capture, 2xx closures that escape, 3xx nesting,
+// 4xx generics, 5xx failures, 6xx loops and methods.
+// ─────────────────────────────────────────────────────────────────────────────
+
+struct CsPoint {
+    int x
+    string name
+}
+
+class CsCounter {
+
+    int n
+
+    public CsCounter() {
+        this.n = 0
+    }
+}
+
+class CsHolder {
+
+    public (int)() f
+    private int hits
+    protected string name
+
+    public CsHolder() {
+        this.hits = 0
+        this.name = "h"
+    }
+
+    private int bump(const int by) {
+        this.hits = this.hits + by
+        return this.hits
+    }
+
+    // a lambda in a method reaches the object through `this.`, written; its
+    // private and protected members too
+    public (int)(const int) hitter() {
+        return (const int by) {
+            return this.bump(by) + this.hits
+        }
+    }
+
+    public (string)() namer() {
+        return () {
+            (string)() inner = () {
+                return this.name + "!"
+            }
+            return inner()
+        }
+    }
+
+    // a lambda in a method: its locals and parameters, not `this`
+    public (string)() label(const string prefix) {
+        string sep = ": "
+        return () {
+            return prefix + sep + "label"
+        }
+    }
+}
+
+struct CsJob {
+    (int)() run
+}
+
+enum CsColor {
+    RED,
+    GREEN
+}
+
+(int)(const int) csAdder(const int k) {
+    return (const int a) {
+        return a + k
+    }
+}
+
+(string)() csGreeter(const string who) {
+    string greeting = "hello "
+    return () {
+        return greeting + who
+    }
+}
+
+(int)() csCounter(const CsCounter c) {
+    return () {
+        c.n = c.n + 1
+        return c.n
+    }
+}
+
+int csApply(const (int)(const int) f, const int x) {
+    return f(x)
+}
+
+int csCheck(const int x) {
+    if x < 0 {
+        fail 7, "negative"
+    }
+    return x
+}
+
+int csSafe(const (int)() nofail f) {
+    return f()
+}
+
+T csKeep<T>(const T v) {
+    (T)() k = () {
+        return v
+    }
+    return k()
+}
+
+public class CsBox<T> {
+
+    T v
+
+    public CsBox(const T v) {
+        this.v = v
+    }
+
+    public (T)() later(const T other) {
+        T mine = other
+        return () {
+            return mine
+        }
+    }
+}
+
+suite ExecClosureSuite {
+
+    void kindTest() {
+        case "an int": {
+            int k = 40
+            (int)(const int) f = (const int a) {
+                return a + k
+            }
+            assert.assertEqI(f(2), 42, 101)
+        }
+        case "a parameter": {
+            (int)(const int) f = csAdder(10)
+            assert.assertEqI(f(5), 15, 102)
+        }
+        case "a string": {
+            string s = "abc" + "def"
+            (int)() f = () {
+                return str.len(s)
+            }
+            assert.assertEqI(f(), 6, 103)
+        }
+        case "an array": {
+            int[] xs = {1, 2, 3}
+            (int)() f = () {
+                return xs[0] + xs[2]
+            }
+            assert.assertEqI(f(), 4, 104)
+        }
+        case "a struct is copied when the lambda is created": {
+            CsPoint p = {x = 7, name = "p" + "t"}
+            (string)() f = () {
+                return p.name + str.convert(p.x)
+            }
+            p.x = 100
+            p.name = "changed"
+            assert.assertStr(f(), "pt7", 105)
+        }
+        case "an int is copied when the lambda is created": {
+            int k = 1
+            (int)() f = () {
+                return k
+            }
+            k = 2
+            assert.assertEqI(f(), 1, 106)
+            assert.assertEqI(k, 2, 107)
+        }
+        case "an object is shared": {
+            CsCounter c = new CsCounter()
+            (int)() f = () {
+                c.n = c.n + 1
+                return c.n
+            }
+            int a = f()
+            int b = f()
+            assert.assertEqI(a + b, 3, 108)
+            assert.assertEqI(c.n, 2, 109)
+            delete c
+        }
+        case "a function value": {
+            (int)(const int) add = csAdder(3)
+            (int)() f = () {
+                return add(4)
+            }
+            assert.assertEqI(f(), 7, 110)
+        }
+        case "a bool, a double and an enum": {
+            bool on = true
+            double d = 1.5
+            CsColor col = CsColor.GREEN
+            (int)() f = () {
+                if on && col == CsColor.GREEN {
+                    return (int)(d * 2.0)
+                }
+                return 0
+            }
+            assert.assertEqI(f(), 3, 111)
+        }
+        case "a variable read twice is captured once": {
+            int k = 5
+            (int)() f = () {
+                return k * k + k
+            }
+            assert.assertEqI(f(), 30, 112)
+        }
+        case "a capture passed to a const parameter": {
+            string s = "four"
+            (int)() f = () {
+                return csLen(s)
+            }
+            assert.assertEqI(f(), 4, 113)
+        }
+    }
+
+    void escapeTest() {
+        case "a closure outlives the function that made it": {
+            (string)() g = csGreeter("world")
+            assert.assertStr(g(), "hello world", 201)
+        }
+        case "two closures of one function keep their own captures": {
+            (int)(const int) a = csAdder(1)
+            (int)(const int) b = csAdder(100)
+            assert.assertEqI(a(1) + b(1), 103, 202)
+        }
+        case "a copy outlives the variable it was copied from": {
+            (string)() g = csGreeter("one")
+            (string)() keep = g
+            g = csGreeter("two")
+            assert.assertStr(keep(), "hello one", 203)
+            assert.assertStr(g(), "hello two", 204)
+        }
+        case "a closure in a field": {
+            CsHolder h = new CsHolder()
+            int k = 9
+            h.f = () {
+                return k
+            }
+            assert.assertEqI(h.f(), 9, 205)
+            h.f = () {
+                return k + 1
+            }
+            assert.assertEqI(h.f(), 10, 206)
+            delete h
+        }
+        case "closures in a List": {
+            List<(int)()> l = new List<(int)()>()
+            int i = 0
+            while i < 3 {
+                int v = i * 10
+                l.add(() {
+                    return v
+                })
+                i = i + 1
+            }
+            (int)() f0 = l.get(0)
+            (int)() f2 = l.get(2)
+            assert.assertEqI(f0() + f2(), 20, 207)
+            l.clear()
+            delete l
+        }
+        case "a closure in a struct": {
+            int k = 4
+            CsJob j = {run = () {
+                return k * 2
+            }}
+            CsJob copy = j
+            (int)() r = copy.run
+            assert.assertEqI(r(), 8, 208)
+        }
+        case "a closure over an object outlives its creator": {
+            CsCounter c = new CsCounter()
+            (int)() inc = csCounter(c)
+            int a = inc()
+            int b = inc()
+            assert.assertEqI(b, 2, 209)
+            assert.assertEqI(a, 1, 210)
+            delete c
+        }
+        case "a closure given to a call": {
+            int k = 3
+            assert.assertEqI(csApply((const int a) {
+                return a * k
+            }, 5), 15, 211)
+        }
+    }
+
+    void nestTest() {
+        case "a lambda in a lambda reads the outer one's capture": {
+            int base = 20
+            (int)() outer = () {
+                int two = 2
+                (int)() inner = () {
+                    return base * two
+                }
+                return inner() + 1
+            }
+            assert.assertEqI(outer(), 41, 301)
+        }
+        case "a lambda returns a closure": {
+            string tag = "t"
+            ((string)(const int))() mk = () {
+                return (const int n) {
+                    return tag + str.convert(n)
+                }
+            }
+            (string)(const int) f = mk()
+            assert.assertStr(f(3), "t3", 302)
+        }
+        case "three levels": {
+            int a = 1
+            (int)() f = () {
+                int b = 10
+                (int)() g = () {
+                    int c = 100
+                    (int)() h = () {
+                        return a + b + c
+                    }
+                    return h()
+                }
+                return g()
+            }
+            assert.assertEqI(f(), 111, 303)
+        }
+    }
+
+    void genericTest() {
+        case "a closure in a generic function": {
+            assert.assertEqI(csKeep(12), 12, 401)
+            assert.assertStr(csKeep("s"), "s", 402)
+        }
+        case "a closure in a method of a generic class": {
+            CsBox<string> b = new CsBox<string>("x")
+            (string)() f = b.later("y" + "z")
+            delete b
+            assert.assertStr(f(), "yz", 403)
+        }
+    }
+
+    void failureTest() {
+        case "a failure through a closure": {
+            int k = -1
+            (int)() f = () {
+                return csCheck(k)
+            }
+            int r = 0
+            handle {
+                r = f()
+            }
+            assert.assertTrue(error, 501)
+            assert.assertEqI(r, 0, 502)
+        }
+        case "a nofail closure": {
+            int k = 6
+            assert.assertEqI(csSafe(() {
+                return k
+            }), 6, 503)
+        }
+    }
+
+    void methodTest() {
+        case "a closure made in a method reads its locals and parameters": {
+            CsHolder h = new CsHolder()
+            (string)() f = h.label("my")
+            delete h
+            assert.assertStr(f(), "my: label", 601)
+        }
+        case "a closure reaches its object through this": {
+            CsHolder h = new CsHolder()
+            (int)(const int) hit = h.hitter()
+            int a = hit(1)
+            int b = hit(2)
+            assert.assertEqI(a, 2, 603)
+            assert.assertEqI(b, 6, 604)
+            assert.assertEqI(h.bump(0), 3, 605)
+            (string)() nm = h.namer()
+            assert.assertStr(nm(), "h!", 606)
+            delete h
+        }
+        case "each round of a loop captures its own value": {
+            int sum = 0
+            int i = 1
+            while i <= 3 {
+                (int)() f = () {
+                    return i * 100
+                }
+                sum = sum + f()
+                i = i + 1
+            }
+            assert.assertEqI(sum, 600, 602)
+        }
+    }
+
+    // a lambda whose value never leaves the call or the local it goes to has
+    // its environment on the stack (fly-lang/fly#379): the same values, the
+    // captured strings, arrays and structs released once
+    void stackTest() {
+        case "a lambda lent to a function reads strings, arrays and structs": {
+            string s = "ab" + "c"
+            int[] xs = {1, 2, 3}
+            CsPoint p = {x = 4, name = s + "!"}
+            int n = csEach(3, (const int i) {
+                return xs[i] + p.x + str.len(s) + str.len(p.name)
+            })
+            // (1 + 2 + 3) + 3 * (4 + 3 + 4)
+            assert.assertEqI(n, 39, 701)
+            assert.assertStr(s, "abc", 702)
+            assert.assertStr(p.name, "abc!", 703)
+        }
+        case "lent on, recursively": {
+            string s = "xy" + "z"
+            int n = csDeep(4, (const int i) {
+                return i * str.len(s)
+            })
+            assert.assertEqI(n, 30, 704)
+        }
+        case "a local only called and lent, in a loop": {
+            int total = 0
+            int i = 0
+            while i < 3 {
+                string tag = csTag(i)
+                (int)(const int) f = (const int x) {
+                    return x + str.len(tag)
+                }
+                total = total + f(1) + csEach(2, f)
+                i = i + 1
+            }
+            // per round: (1 + 2) + (0 + 2 + 1 + 2) = 8, tag "t0".."t2"
+            assert.assertEqI(total, 24, 705)
+        }
+        case "a lambda in a lent lambda": {
+            int k = 10
+            int n = csEach(2, (const int i) {
+                return csEach(2, (const int j) {
+                    return i + j + k
+                })
+            })
+            // i=0: (0+0+10)+(0+1+10)=21; i=1: 23
+            assert.assertEqI(n, 44, 706)
+        }
+        case "a failure through a lent lambda": {
+            int k = -1
+            string s = "kept" + "!"
+            int r = 0
+            handle {
+                r = csEach(2, (const int i) {
+                    return csCheck(k + i) + str.len(s)
+                })
+            }
+            assert.assertTrue(error, 707)
+            assert.assertEqI(r, 0, 708)
+            assert.assertStr(s, "kept!", 709)
+        }
+        case "the same lambda once lent, once kept": {
+            int k = 3
+            (int)(const int) f = (const int x) {
+                return x * k
+            }
+            List<(int)(const int)> l = new List<(int)(const int)>()
+            l.add(f)
+            assert.assertEqI(csEach(2, f), 3, 710)
+            (int)(const int) g = l.get(0)
+            assert.assertEqI(g(5), 15, 711)
+            delete l
+        }
+    }
+}
+
+// csEach — the sum of `f(i)` for i in 0..n-1: it only calls `f`
+int csEach(const int n, const (int)(const int) f) {
+    int sum = 0
+    int i = 0
+    while i < n {
+        sum = sum + f(i)
+        i = i + 1
+    }
+    return sum
+}
+
+// csDeep — `f(n) + … + f(1)`, lending `f` to itself and to csEach
+int csDeep(const int n, const (int)(const int) f) {
+    if n == 0 {
+        return 0
+    }
+    return f(n) + csDeep(n - 1, f) + csEach(0, f)
+}
+
+string csTag(const int i) {
+    return "t" + str.convert(i)
+}
+
+int csLen(const string s) {
+    return str.len(s)
+}

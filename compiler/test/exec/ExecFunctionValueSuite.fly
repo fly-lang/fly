@@ -1,0 +1,314 @@
+import fly.assert
+import fly.data.List
+import fly.data.Comparable
+
+// ─────────────────────────────────────────────────────────────────────────────
+// ExecFunctionValueSuite — function types `(R…)(P…) nofail` and named functions
+// as values, EXECUTED (fly-lang/fly#376): a value stored, passed, returned and
+// called; overloads and generic functions chosen by the target type; `nofail`
+// in the type; a value in a field and in a List; a call through a value that
+// holds no function (2993).
+//
+// Assert codes: 1xx named values, 2xx choice by type, 3xx failures and
+// nofail, 4xx fields and containers, 5xx several returns and strings.
+// ─────────────────────────────────────────────────────────────────────────────
+
+int fvDouble(const int x) {
+    return x * 2
+}
+
+int fvSquare(const int x) {
+    return x * x
+}
+
+int fvNeg(const int x) nofail {
+    return 0 - x
+}
+
+int fvTwice(const (int)(const int) f, const int x) {
+    return f(f(x))
+}
+
+(int)(const int) fvPick(const bool square) {
+    if square {
+        return fvSquare
+    }
+    return fvDouble
+}
+
+// overloads: the target type chooses
+int fvSize(const int x) {
+    return x + 1
+}
+
+int fvSize(const string s) {
+    return 100
+}
+
+T fvIdentity<T>(const T x) {
+    return x
+}
+
+T fvMax<T : Comparable<T>>(const T a, const T b) {
+    if a.compare(b) < 0 {
+        return b
+    }
+    return a
+}
+
+T fvApply<T>(const (T)(const T) f, const T x) {
+    return f(x)
+}
+
+int fvFails(const int x) {
+    if x < 0 {
+        fail 7, "negative"
+    }
+    return x
+}
+
+long fvAddL(const long a, const long b) {
+    return a + b
+}
+
+int fvSafe(const (int)(const int) nofail f, const int x) {
+    return f(x)
+}
+
+int, int fvDivMod(const int a, const int b) {
+    return a / b, a % b
+}
+
+string fvGreet(const string name) {
+    return "hello " + name
+}
+
+void fvCount(const FvCounter c) {
+    c.n = c.n + 1
+}
+
+public class FvCounter {
+    int n
+    public FvCounter() {
+        this.n = 0
+    }
+}
+
+public class FvHolder {
+    (int)(const int) op
+    public FvHolder(const (int)(const int) op) {
+        this.op = op
+    }
+    public int run(const int x) {
+        return this.op(x)
+    }
+}
+
+// a field, then a function-typed field without a modifier (fly-lang/fly#402)
+public class FvScaled {
+    int n
+    (int)(const int) op
+
+    public FvScaled(const int n, const (int)(const int) op) {
+        this.n = n
+        this.op = op
+    }
+
+    public int run() {
+        return this.op(this.n)
+    }
+}
+
+public class FvSorter<T> {
+    (bool)(const T, const T) less
+    public FvSorter(const (bool)(const T, const T) less) {
+        this.less = less
+    }
+    public T min(const T a, const T b) {
+        if this.less(b, a) {
+            return b
+        }
+        return a
+    }
+}
+
+bool fvLessI(const int a, const int b) {
+    return a < b
+}
+
+suite ExecFunctionValueSuite {
+
+    void namedValueTest() {
+        case "a named function in a variable": {
+            (int)(const int) f = fvDouble
+            assert.assertEqI(f(21), 42, 101)
+        }
+        case "a variable assigned again": {
+            (int)(const int) f = fvDouble
+            f = fvSquare
+            assert.assertEqI(f(5), 25, 111)
+        }
+        case "a value passed to a parameter": {
+            assert.assertEqI(fvTwice(fvSquare, 3), 81, 121)
+            (int)(const int) f = fvDouble
+            assert.assertEqI(fvTwice(f, 3), 12, 122)
+        }
+        case "a value returned": {
+            (int)(const int) f = fvPick(true)
+            (int)(const int) g = fvPick(false)
+            assert.assertEqI(f(4), 16, 131)
+            assert.assertEqI(g(4), 8, 132)
+        }
+        case "a void function value": {
+            FvCounter c = new FvCounter()
+            (void)(const FvCounter) inc = fvCount
+            inc(c)
+            inc(c)
+            assert.assertEqI(c.n, 2, 141)
+            delete c
+        }
+    }
+
+    void choiceTest() {
+        case "an overload chosen by the variable's type": {
+            (int)(const int) fi = fvSize
+            (int)(const string) fs = fvSize
+            assert.assertEqI(fi(1), 2, 201)
+            assert.assertEqI(fs("x"), 100, 202)
+        }
+        case "an overload chosen by the parameter": {
+            assert.assertEqI(fvTwice(fvSize, 1), 3, 211)
+        }
+        case "a generic function bound by the type": {
+            (int)(const int) f = fvIdentity
+            (string)(const string) g = fvIdentity
+            assert.assertEqI(f(9), 9, 221)
+            assert.assertStr(g("v"), "v", 222)
+        }
+        case "a constrained generic function bound by the type": {
+            (int)(const int, const int) m = fvMax
+            assert.assertEqI(m(3, 8), 8, 241)
+        }
+        case "a generic function taking a function value": {
+            assert.assertEqI(fvApply(fvDouble, 5), 10, 231)
+        }
+    }
+
+    void failureTest() {
+        case "a failure comes back through the value": {
+            (int)(const int) f = fvFails
+            int r = 0
+            handle {
+                r = f(-1)
+            }
+            bool caught = error
+            assert.assertTrue(caught, 301)
+            assert.assertEqI(f(3), 3, 302)
+        }
+        case "a nofail value called": {
+            (int)(const int) nofail n = fvNeg
+            assert.assertEqI(n(4), -4, 311)
+            assert.assertEqI(fvSafe(fvNeg, 2), -2, 312)
+        }
+        case "a nofail function where one may fail": {
+            (int)(const int) f = fvNeg
+            assert.assertEqI(fvTwice(fvNeg, 3), 3, 321)
+            assert.assertEqI(f(1), -1, 322)
+        }
+        case "a value that holds no function": {
+            (int)(const int) f
+            int r = f(1)
+            r = r + 1
+        } expect fail 2993
+        case "a value set to null": {
+            (int)(const int) f = fvDouble
+            f = null
+            int r = f(1)
+            r = r + 1
+        } expect fail 2993
+        // fly-lang/fly#389: no function of shape (long)(const long, const long)
+        // can fail, so the call has no check; one of shape (long)(const long)
+        // can, a lambda, so its failure still comes back
+        case "a shape whose functions never fail, and one with a lambda that fails": {
+            (long)(const long, const long) add = fvAddL
+            assert.assertEqL(add(2, 3), 5, 331)
+            (long)(const long) h = (const long x) {
+                if x < 0 {
+                    fail 9, "negative"
+                }
+                return x
+            }
+            long r = 0
+            handle {
+                r = h(-1)
+            }
+            bool caught = error
+            assert.assertTrue(caught, 332)
+            assert.assertEqL(h(4), 4, 333)
+        }
+    }
+
+    void containerTest() {
+        case "a value in a field": {
+            FvHolder h = new FvHolder(fvSquare)
+            assert.assertEqI(h.run(6), 36, 401)
+            h.op = fvDouble
+            assert.assertEqI(h.run(6), 12, 402)
+            assert.assertEqI(h.op(7), 14, 403)
+            delete h
+        }
+        case "values in a List": {
+            List<(int)(const int)> ops = new List<(int)(const int)>()
+            ops.add(fvDouble)
+            ops.add(fvSquare)
+            ops.add(fvNeg)
+            int acc = 3
+            for op in ops {
+                acc = op(acc)
+            }
+            assert.assertEqI(acc, -36, 411)
+            (int)(const int) second = ops.get(1)
+            assert.assertEqI(second(5), 25, 412)
+            assert.assertEqI((int)ops.size(), 3, 413)
+            delete ops
+        }
+        case "values in an array": {
+            (int)(const int)[] fs = {fvDouble, fvSquare}
+            (int)(const int) f1 = fs[1]
+            assert.assertEqI(f1(3), 9, 421)
+            int n = 0
+            for g in fs {
+                n = n + g(1)
+            }
+            assert.assertEqI(n, 3, 422)
+        }
+        case "a function-typed field after a field": {
+            FvScaled s = new FvScaled(5, fvSquare)
+            assert.assertEqI(s.run(), 25, 441)
+            s.n = 4
+            assert.assertEqI(s.run(), 16, 442)
+            delete s
+        }
+        case "a function type over a class's type parameter": {
+            FvSorter<int> s = new FvSorter<int>(fvLessI)
+            assert.assertEqI(s.min(4, 2), 2, 431)
+            assert.assertEqI(s.min(1, 5), 1, 432)
+            delete s
+        }
+    }
+
+    void shapeTest() {
+        case "a value with two results": {
+            (int, int)(const int, const int) dm = fvDivMod
+            int q = 0
+            int m = 0
+            q, m = dm(17, 5)
+            assert.assertEqI(q, 3, 501)
+            assert.assertEqI(m, 2, 502)
+        }
+        case "a value over strings": {
+            (string)(const string) g = fvGreet
+            assert.assertStr(g("fly"), "hello fly", 511)
+        }
+    }
+}

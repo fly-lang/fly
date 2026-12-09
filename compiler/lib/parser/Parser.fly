@@ -97,7 +97,7 @@ public ASTBinaryKind binKindFor(const string p) {
 
 // punctDiag — the diagnostic id for a missing/expected punctuator spelling.
 public DiagID punctDiag(const string p) {
-    if p == "{" {
+    if p == "\x7B" {
         return DiagID.err_parser_expected_lbrace
     }
     if p == ">" {
@@ -109,7 +109,7 @@ public DiagID punctDiag(const string p) {
     if p == "]" {
         return DiagID.err_parser_unclosed_bracket
     }
-    if p == "}" {
+    if p == "\x7D" {
         return DiagID.err_parser_unclosed_bracket
     }
     return DiagID.err_parser_syntax_error
@@ -124,6 +124,7 @@ public class Parser {
     List<Token> probed       // what a declaration probe has read so far (probeNext/probeRestore)
     List<ASTReturnStmt> bodyReturns   // every `return` in the body being parsed
     List<string> bodyLocals           // every local name declared in that body
+    bool probeFirst                   // lambdaTok: nxt not read yet (fly-lang/fly#377)
     // Every block parsed, in order, for `fly fmt` (which needs where each block
     // and each of its statements starts). Off unless asked for: compiling never
     // needs it.
@@ -165,6 +166,8 @@ public class Parser {
     int nest
     int exprDepth
     int exprOps
+    bool rangeOk             // the expression about to be parsed may be followed by `..`:
+                             // the first bound of a for-in range (fly-lang/fly#396)
 
     public Parser(const string src) {
         // what the parser builds joins the pool of the file (fly-lang/fly#238)
@@ -192,9 +195,11 @@ public class Parser {
         this.paramGroups = new List<int>()
         this.paramGroupId = 0
         this.bodyLocals = new List<string>()
+        this.probeFirst = false
         this.nest = 0
         this.exprDepth = 0
         this.exprOps = 0
+        this.rangeOk = false
         this.cur = this.lx.next()
         this.nxt = this.lx.next()
         this.prevLine = 0
@@ -289,10 +294,16 @@ public class Parser {
         return t
     }
 
+    // probeRestore — the probed tokens go back IN FRONT of those still pending:
+    // a probe that starts with tokens pending (one probe after another,
+    // fly-lang/fly#377) took them from the front.
     public void probeRestore() {
+        List<Token> rest = this.pending
+        this.pending = this.probed
+        this.probed = rest
         int i = 0
-        while i < this.probed.size() {
-            this.pending.add(this.probed.get(i))
+        while i < rest.size() {
+            this.pending.add(rest.get(i))
             i = i + 1
         }
         this.probed.clear()
@@ -393,6 +404,83 @@ public class Parser {
         return isDecl
     }
 
+    // typeArgsAhead — cur is the `<` right after a name in an expression: is it a
+    // list of type arguments (fly-lang/fly#384)? It is when everything up to
+    // the `>` that balances it can be written in a type (names, builtin type
+    // words, `const`, `nofail`, `.`, `,`, `[`, `]`, `(`, `)` and nested `<…>`),
+    // and the `>` is followed by `(` or ends the expression (a `)`, `,`, `]`,
+    // `}` or `;`, the end of the line or of the file). The other reading,
+    // `(f < int) > (x)`, compares a bool with a value, which Fly never accepts.
+    public bool typeArgsAhead() {
+        Token lt = this.cur
+        if lt.kind != TokenKind.PUNCT || this.lx.tokenText(lt) != "<" {
+            return false
+        }
+        this.probeFirst = true
+        int depth = 1
+        bool ok = false
+        bool go = true
+        while go {
+            Token t = this.lambdaTok()
+            string tx = this.lx.tokenText(t)
+            if t.isEof() {
+                go = false
+            } elsif t.kind == TokenKind.IDENT {
+                go = true
+            } elsif t.kind == TokenKind.KEYWORD {
+                if this.isBuiltinTypeWord(tx) == false && tx != "const" && tx != "nofail" {
+                    go = false
+                }
+            } elsif t.kind == TokenKind.PUNCT {
+                int opens = this.leadingRun(tx, 60)
+                int closes = this.leadingRun(tx, 62)
+                if opens > 0 && opens == str.len(tx) {
+                    depth = depth + opens
+                } elsif closes > 0 && closes == str.len(tx) {
+                    if closes > depth {
+                        go = false
+                    } else {
+                        depth = depth - closes
+                        if depth == 0 {
+                            int closeLine = this.sm.getLineNumber(t.getLoc())
+                            Token after = this.lambdaTok()
+                            ok = this.endsTypeArgs(after, closeLine)
+                            go = false
+                        }
+                    }
+                } elsif tx != "." && tx != "," && tx != "[" && tx != "]" && tx != "(" && tx != ")" {
+                    go = false
+                }
+            } else {
+                go = false
+            }
+        }
+        this.probeFirst = false
+        this.probeRestore()
+        return ok
+    }
+
+    // endsTypeArgs — `after` follows the `>` (on line `closeLine`) that closes a
+    // list of type arguments: a call's `(` on the same line, or the end of the
+    // expression.
+    public bool endsTypeArgs(const Token after, const int closeLine) {
+        if after.isEof() {
+            return true
+        }
+        int line = this.sm.getLineNumber(after.getLoc())
+        string tx = this.lx.tokenText(after)
+        if after.kind == TokenKind.PUNCT && tx == "(" {
+            return line == closeLine
+        }
+        if line != closeLine {
+            return true
+        }
+        if after.kind != TokenKind.PUNCT {
+            return false
+        }
+        return tx == ")" || tx == "," || tx == "]" || tx == "\x7D" || tx == ";"
+    }
+
     // genericDeclAhead — with cur=identifier and nxt='<', probe forward over a
     // balanced `<…>` and report whether a declaration's name follows the closing
     // '>' (i.e. `Name<…> name` or `Name<…>[2] name` is a declaration, not a
@@ -401,6 +489,229 @@ public class Parser {
         bool isDecl = this.probeTypeArgs(1)
         this.probeRestore()
         return isDecl
+    }
+
+    // fnTypeDeclAhead — cur is '(' at the start of a statement: a function type
+    // `(R…)(P…) nofail name` (or `…[2] name`) declares a variable, whereas a cast
+    // `(int)(x) + 1` or a parenthesized expression does not (fly-lang/fly#376).
+    // Two balanced groups, an optional `nofail`, optional brackets, then a name.
+    public bool fnTypeDeclAhead() {
+        int depth = 1
+        int groups = 0
+        bool isDecl = false
+        bool first = true
+        bool go = true
+        while go {
+            Token t = this.nxt
+            if first {
+                first = false
+            } else {
+                t = this.probeNext()
+            }
+            string tx = this.lx.tokenText(t)
+            if t.isEof() {
+                go = false
+            } elsif depth > 0 {
+                if t.kind == TokenKind.PUNCT && tx == "(" {
+                    depth = depth + 1
+                } elsif t.kind == TokenKind.PUNCT && tx == ")" {
+                    depth = depth - 1
+                    if depth == 0 {
+                        groups = groups + 1
+                    }
+                }
+            } elsif groups == 1 {
+                if t.kind == TokenKind.PUNCT && tx == "(" {
+                    depth = 1
+                } else {
+                    go = false
+                }
+            } elsif tx == "nofail" {
+                go = true
+            } elsif t.kind == TokenKind.PUNCT && tx == "[" {
+                isDecl = this.probeBracketRun()
+                go = false
+            } else {
+                isDecl = t.kind == TokenKind.IDENT
+                go = false
+            }
+        }
+        this.probeRestore()
+        return isDecl
+    }
+
+    // lambdaAhead — cur is '(' where an expression begins: a lambda
+    // `(Type name, …) {` or `() {` (fly-lang/fly#377), not a parenthesized
+    // expression `(a > b)` or a cast. Each parameter is optional modifiers, a
+    // type (a builtin, a dotted name with optional type arguments, or a
+    // function type), optional brackets and a name; after the `)` comes `{`.
+    // An expression never has a type followed by a name, and a parenthesized
+    // expression is never followed by `{` where a value is read.
+    public bool lambdaAhead() {
+        this.probeFirst = true
+        Token t = this.lambdaTok()
+        bool isLambda = false
+        bool go = true
+        if this.tokIs(t, ")") {
+            t = this.lambdaTok()
+            isLambda = this.tokIs(t, "\x7B")
+            go = false
+        }
+        while go {
+            while t.kind == TokenKind.KEYWORD && this.lx.tokenText(t) == "const" {
+                t = this.lambdaTok()
+            }
+            t = this.lambdaSkipType(t)
+            if t == null {
+                go = false
+            } elsif t.kind != TokenKind.IDENT {
+                go = false
+            } else {
+                t = this.lambdaTok()
+                if this.tokIs(t, ",") {
+                    t = this.lambdaTok()
+                } else {
+                    if this.tokIs(t, ")") {
+                        t = this.lambdaTok()
+                        isLambda = this.tokIs(t, "\x7B")
+                    }
+                    go = false
+                }
+            }
+        }
+        this.probeRestore()
+        return isLambda
+    }
+
+    // lambdaTok — the next token of the lambdaAhead probe: nxt first, then the
+    // probed ones.
+    public Token lambdaTok() {
+        if this.probeFirst {
+            this.probeFirst = false
+            return this.nxt
+        }
+        return this.probeNext()
+    }
+
+    // tokIs — `t` is the punctuation `p`.
+    public bool tokIs(const Token t, const string p) {
+        return t.kind == TokenKind.PUNCT && this.lx.tokenText(t) == p
+    }
+
+    // lambdaSkipType — `t` begins a type in the lambdaAhead probe: the token
+    // after the type and its brackets, or null when `t` begins no type.
+    public Token lambdaSkipType(const Token first) {
+        Token t = first
+        string tx = this.lx.tokenText(t)
+        if t.kind == TokenKind.KEYWORD && this.isBuiltinTypeWord(tx) {
+            t = this.lambdaTok()
+        } elsif this.tokIs(t, "(") {
+            // a function type: two balanced groups, then an optional `nofail`
+            if this.lambdaSkipGroup("(", ")") == false {
+                return null
+            }
+            t = this.lambdaTok()
+            if this.tokIs(t, "(") == false {
+                return null
+            }
+            if this.lambdaSkipGroup("(", ")") == false {
+                return null
+            }
+            t = this.lambdaTok()
+            if t.kind == TokenKind.KEYWORD && this.lx.tokenText(t) == "nofail" {
+                t = this.lambdaTok()
+            }
+        } elsif t.kind == TokenKind.IDENT {
+            t = this.lambdaTok()
+            while this.tokIs(t, ".") {
+                t = this.lambdaTok()
+                if t.kind != TokenKind.IDENT {
+                    return null
+                }
+                t = this.lambdaTok()
+            }
+            if this.tokIs(t, "<") {
+                if this.lambdaSkipAngles() == false {
+                    return null
+                }
+                t = this.lambdaTok()
+            }
+        } else {
+            return null
+        }
+        while this.tokIs(t, "[") {
+            if this.lambdaSkipGroup("[", "]") == false {
+                return null
+            }
+            t = this.lambdaTok()
+        }
+        return t
+    }
+
+    // lambdaSkipGroup — the `open` of a group was just read: read up to its
+    // balanced `close`. False at the end of the file.
+    public bool lambdaSkipGroup(const string open, const string close) {
+        int depth = 1
+        while depth > 0 {
+            Token t = this.lambdaTok()
+            if t.isEof() {
+                return false
+            }
+            if this.tokIs(t, open) {
+                depth = depth + 1
+            } elsif this.tokIs(t, close) {
+                depth = depth - 1
+            }
+        }
+        return true
+    }
+
+    // lambdaSkipAngles — the `<` of type arguments was just read: read up to its
+    // balanced `>` (a `>>` closes two). False at the end of the file or on a
+    // token no type argument list holds.
+    public bool lambdaSkipAngles() {
+        int depth = 1
+        while depth > 0 {
+            Token t = this.lambdaTok()
+            if t.isEof() || this.tokIs(t, "\x7B") || this.tokIs(t, ";") {
+                return false
+            }
+            if this.tokIs(t, "<") {
+                depth = depth + 1
+            } elsif this.tokIs(t, ">") {
+                depth = depth - 1
+            } elsif this.tokIs(t, ">>") {
+                depth = depth - 2
+            }
+        }
+        return depth == 0
+    }
+
+    // isBuiltinTypeWord — `w` is the keyword of a builtin type (curIsBuiltinType).
+    public bool isBuiltinTypeWord(const string w) {
+        return w == "void" || w == "bool" || w == "byte" || w == "short" || w == "ushort" || w == "int" ||
+            w == "uint" || w == "long" || w == "ulong" || w == "pointer" || w == "float" || w == "double" ||
+            w == "complex" || w == "string" || w == "error"
+    }
+
+    // takeBodyReturns / takeBodyLocals / restoreBody — the returns and locals collected for the body
+    // being parsed, set aside while a lambda's body inside it is parsed
+    // (fly-lang/fly#377): the lambda's belong to the lambda.
+    public List<ASTReturnStmt> takeBodyReturns() {
+        List<ASTReturnStmt> r = this.bodyReturns
+        this.bodyReturns = new List<ASTReturnStmt>()
+        return r
+    }
+    public List<string> takeBodyLocals() {
+        List<string> l = this.bodyLocals
+        this.bodyLocals = new List<string>()
+        return l
+    }
+    public void restoreBody(const List<ASTReturnStmt> returns, const List<string> locals) {
+        delete this.bodyReturns
+        delete this.bodyLocals
+        this.bodyReturns = returns
+        this.bodyLocals = locals
     }
 
     // bracketDeclAhead — cur is an identifier and nxt is '[', which is ambiguous:
@@ -498,7 +809,7 @@ public class Parser {
         if depth <= 0 {
             Token after = this.nextRaw()
             scanned.add(after)
-            if after.kind == TokenKind.PUNCT && str.equals(this.lx.tokenText(after), "{") {
+            if after.kind == TokenKind.PUNCT && str.equals(this.lx.tokenText(after), "\x7B") {
                 wrapped = true
             }
         }
@@ -532,8 +843,114 @@ public class Parser {
         return this.decodeEscapes(text)
     }
 
+    // stringLiteral — the current string literal as an expression
+    // (fly-lang/fly#390): a raw literal, or an ordinary one without `{expr}`, is a
+    // string value; an ordinary one with an interpolation is cut into its text,
+    // escapes decoded, and its expressions, each parsed where it is written. A
+    // `}` that closes nothing, a `{` not closed on its line and an empty `{}` are
+    // errors (the literal is then an empty string value).
+    public ASTExpr stringLiteral(const SourceLocation loc) {
+        if this.cur.isRaw() {
+            return ASTBuilder.CreateStringValue(loc, this.curText())
+        }
+        int s0 = this.cur.start
+        int s1 = this.cur.end
+        pointer p = 0
+        fly.llvm.strGetPtr(this.lx.getSource(), p)
+        List<string> texts = new List<string>()
+        List<ASTExpr> exprs = new List<ASTExpr>()
+        bool bad = false
+        int seg = s0
+        int i = s0
+        while i < s1 && bad == false {
+            int c = scanByte(p, s1, i)
+            if c == 92 {
+                i = scanEscapeEnd(p, s1, i)
+            } elsif c == 125 {
+                this.reportErrAt(slGetFileLocIn(i, this.sm), DiagID.err_parser_interp_lone_brace, "")
+                bad = true
+            } elsif c == 123 {
+                int e = scanInterp(p, s1, i + 1)
+                if e < 0 {
+                    this.reportErrAt(slGetFileLocIn(i, this.sm), DiagID.err_parser_interp_unclosed, "")
+                    bad = true
+                } else {
+                    texts.add(this.decodeEscapes(this.lx.spanText(seg, i)))
+                    ASTExpr x = this.interpExpr(i, e)
+                    if x == null {
+                        bad = true
+                    } else {
+                        exprs.add(x)
+                    }
+                    i = e + 1
+                    seg = i
+                }
+            } else {
+                i = i + 1
+            }
+        }
+        if bad {
+            delete texts
+            delete exprs
+            return ASTBuilder.CreateStringValue(loc, "")
+        }
+        if exprs.size() == 0 {
+            delete texts
+            delete exprs
+            return ASTBuilder.CreateStringValue(loc, this.curStringValue())
+        }
+        texts.add(this.decodeEscapes(this.lx.spanText(seg, s1)))
+        return ASTBuilder.CreateInterp(loc, texts, exprs)
+    }
+
+    // interpExpr — the expression of the interpolation whose braces are at
+    // `open` and `close`: the lexer is pointed at the bytes between them, the
+    // expression parsed, and the lexer and the token cursor put back as they
+    // were. Null after an error.
+    public ASTExpr interpExpr(const int open, const int close) {
+        int k = open + 1
+        while k < close && isWhitespace(this.lx.byteAt(k)) {
+            k = k + 1
+        }
+        if k == close {
+            this.reportErrAt(slGetFileLocIn(open, this.sm), DiagID.err_parser_interp_empty, "")
+            return null
+        }
+        Token savedCur = this.cur
+        Token savedNxt = this.nxt
+        List<Token> savedPending = this.pending
+        int savedPrevLine = this.prevLine
+        string savedBinOp = this.lastBinOp
+        int savedPos = this.lx.getPos()
+        int savedLen = this.lx.getLen()
+        this.pending = new List<Token>()
+        this.lx.setRange(open + 1, close)
+        this.cur = this.lx.next()
+        this.nxt = this.lx.next()
+        ASTExpr x = null
+        if this.enterNest() {
+            x = this.parseExpr()
+            this.leaveNest()
+            if x != null && this.hadErr() == false && this.cur.isEof() == false {
+                this.reportErr(DiagID.err_parser_interp_trailing)
+            }
+        }
+        if this.hadErr() {
+            x = null
+        }
+        delete this.pending
+        this.pending = savedPending
+        this.lx.setRange(savedPos, savedLen)
+        this.cur = savedCur
+        this.nxt = savedNxt
+        this.prevLine = savedPrevLine
+        this.lastBinOp = savedBinOp
+        return x
+    }
+
     // decodeEscapes — the bytes an ordinary string literal stands for: a backslash
-    // followed by n t r 0, a backslash, a quote or an apostrophe; xHH (one byte);
+    // followed by n t r 0, a backslash, a quote, an apostrophe or a brace (the
+    // braces since fly-lang/fly#390, where a bare one interpolates); xHH (one byte);
     // u{H…} (a code point up to 10FFFF, not a surrogate, written as UTF-8). Any
     // other backslash sequence is an error: a raw literal (three double quotes)
     // keeps backslashes as written. Up to 0.14 every literal was raw.
@@ -566,7 +983,7 @@ public class Parser {
                 v = 13
             } elsif e == 48 {
                 v = 0
-            } elsif e == 92 || e == 34 || e == 39 {
+            } elsif e == 92 || e == 34 || e == 39 || e == 123 || e == 125 {
                 v = e
             } elsif e == 120 {
                 // xHH: exactly two hex digits
@@ -862,6 +1279,11 @@ public class Parser {
     public void checkDeclName() {
         if this.cur.kind == TokenKind.KEYWORD {
             this.reportErrStr(DiagID.err_parser_reserved_name, this.curText())
+        }
+        // `_` discards a value in a multi-assignment: it names nothing
+        // (fly-lang/fly#391)
+        if str.equals(this.curText(), "_") {
+            this.reportErr(DiagID.err_parser_discard_name)
         }
     }
     // noteMix — record an ambiguous operator mix (ParserExpr.checkMix). It is a rule
@@ -1283,7 +1705,8 @@ public class Parser {
         }
         // Otherwise a function: <ReturnType> name ( params ) { body }. What
         // cannot begin a type does not begin one: say what the file holds there.
-        if this.curIsBuiltinType() == false && this.cur.kind != TokenKind.IDENT && this.curIsEof() == false {
+        if this.curIsBuiltinType() == false && this.cur.kind != TokenKind.IDENT && this.curIsEof() == false &&
+                this.curIsPunct("(") == false {
             this.reportErrStr(DiagID.err_parser_unexpected_top_level_token, this.curText())
             delete mods
             return
@@ -1372,6 +1795,11 @@ public class Parser {
         ASTType t = null
         if this.curIsBuiltinType() {
             t = this.parseBuiltinType()
+        } elsif this.curIsPunct("(") {
+            t = this.parseFunctionType()
+            if t == null {
+                return null
+            }
         } elsif this.curIsNamePart() {
             List<ASTName> names = this.parseNames()
             ASTNamedType nt = new ASTNamedType(loc, names)
@@ -1426,6 +1854,64 @@ public class Parser {
         return t
     }
 
+    // parseFunctionType — `(R, …)(P, …) nofail` (fly-lang/fly#376), the current
+    // token the `(` of the return types: they are always in parentheses, `(void)`
+    // for none. The parameters are types with their modifiers (`const`) and no
+    // names. Kept as a function with no name and no body (ASTFunctionType),
+    // whose parameters are called `p0`, `p1`, … for the resolver.
+    public ASTType parseFunctionType() {
+        SourceLocation loc = this.curLoc()
+        this.expectPunct("(")
+        List<ASTType> rets = new List<ASTType>()
+        bool go = true
+        while go {
+            ASTType rt = this.parseType()
+            if rt == null {
+                delete rets
+                return null
+            }
+            rets.add(rt)
+            if this.curIsPunct(",") {
+                this.bump()
+            } else {
+                go = false
+            }
+        }
+        this.expectPunct(")")
+        this.expectPunct("(")
+        List<ASTParam> params = new List<ASTParam>()
+        bool more = this.curIsPunct(")") == false && this.hadErr() == false
+        while more {
+            List<ASTModifier> pmods = this.parseModifiers()
+            SourceLocation ploc = this.curLoc()
+            ASTType pt = this.parseType()
+            if pt == null {
+                delete pmods
+                delete params
+                delete rets
+                return null
+            }
+            string pn = str.concat("p", str.convert((int)params.size()))
+            params.add(ASTBuilder.CreateParam(ploc, pt, pn, pmods, null))
+            if this.curIsPunct(",") {
+                this.bump()
+            } else {
+                more = false
+            }
+        }
+        this.expectPunct(")")
+        bool nf = this.parseNofail()
+        ASTFunction sig = new ASTFunction(loc, new List<ASTModifier>(), "", params, ASTFunctionKind.F_FUNCTION)
+        sig.setNofail(nf)
+        if rets.size() == 1 {
+            sig.setReturnType(rets.get(0))
+        } else {
+            sig.setReturnTypes(rets)
+        }
+        delete rets
+        return new ASTFunctionType(loc, sig)
+    }
+
     // ── ParseParams ───────────────────────────────────────────────────────────
     // ── ParseTypeParams ───────────────────────────────────────────────────────
     // Generic type parameter declarations: `<T, U : Bound>`. The bound is parsed
@@ -1476,7 +1962,7 @@ public class Parser {
                 List<ASTParam> hparams = this.parseParams()
                 bool hnf = this.parseNofail()
                 ASTBlockStmt hbody = null
-                if this.curIsPunct("{") {
+                if this.curIsPunct("\x7B") {
                     hbody = this.parseBlock()
                 }
                 ASTFunction hf = ASTBuilder.CreateFunction(this.module, loc, hn, mods, hparams, hbody)
@@ -1535,7 +2021,7 @@ public class Parser {
         bool fnf = this.parseNofail()
         ASTBlockStmt body = null
         this.beginBody()
-        if this.curIsPunct("{") {
+        if this.curIsPunct("\x7B") {
             body = this.parseBlock()
         }
         ASTFunction f = ASTBuilder.CreateFunction(this.module, loc, nm, mods, params, body)
@@ -1584,11 +2070,11 @@ public class Parser {
     public ASTBlockStmt parseBlock() {
         SourceLocation loc = this.curLoc()
         ASTBlockStmt block = ASTBuilder.CreateBlockStmt(loc)
-        this.expectPunct("{")
-        bool go = this.curIsPunct("}") == false && this.hadErr() == false
+        this.expectPunct("\x7B")
+        bool go = this.curIsPunct("\x7D") == false && this.hadErr() == false
         while go {
             this.parseStmt(block)
-            if this.curIsPunct("}") || this.curIsEof() || this.hadErr() {
+            if this.curIsPunct("\x7D") || this.curIsEof() || this.hadErr() {
                 go = false
             }
         }
@@ -1596,7 +2082,7 @@ public class Parser {
         // body's end, and HeaderGen slices [getLoc(), getEndLoc()] to ship a
         // generic template as source.
         block.setEndLoc(this.curLoc())
-        this.expectPunct("}")
+        this.expectPunct("\x7D")
         if this.recordBlocks {
             this.blocks.add(block)
         }
@@ -1664,7 +2150,7 @@ public class Parser {
             this.bump()
             return
         }
-        if this.curIsPunct("{") {
+        if this.curIsPunct("\x7B") {
             ASTBlockStmt inner = this.parseBlock()
             block.addContent(inner)
             return
@@ -1693,12 +2179,22 @@ public class Parser {
         this.reportWrappedCond()
         // for-in: `ident in expr { body }`
         if this.curIsIdent() && this.nxtIsKw("in") {
+            this.checkDeclName()
             ASTExpr item = ASTBuilder.CreateIdentifier(this.curLoc(), this.curText(), null)
             this.bump()
             this.bump()
+            // `a..b`, a range with b included, is written only here (fly-lang/fly#396)
+            this.rangeOk = true
             ASTExpr lst = this.parseExpr()
+            ASTExpr last = null
+            if this.curIsPunct("..") {
+                this.bump()
+                last = this.parseExpr()
+            }
+            this.rangeOk = false
             ASTBlockStmt inBody = this.parseBlock()
             ASTLoopInStmt li = new ASTLoopInStmt(loc, item, lst, inBody)
+            li.setRangeEnd(last)
             block.addContent(li)
             return
         }
@@ -1732,7 +2228,7 @@ public class Parser {
         this.expectPunct(";")
         // post: one or more comma-separated expressions (`...; i++, j--`)
         ASTBlockStmt postBlock = ASTBuilder.CreateBlockStmt(loc)
-        if this.curIsPunct("{") == false {
+        if this.curIsPunct("\x7B") == false {
             this.parseExprStmt(postBlock)
             bool goPost = this.curIsPunct(",")
             while goPost {
@@ -1776,9 +2272,9 @@ public class Parser {
         if this.recordBlocks {
             layout = ASTBuilder.CreateBlockStmt(this.curLoc())
         }
-        this.expectPunct("{")
+        this.expectPunct("\x7B")
         bool sawDefault = false
-        bool go = this.curIsPunct("}") == false && this.hadErr() == false
+        bool go = this.curIsPunct("\x7D") == false && this.hadErr() == false
         while go {
             if this.curIsKw("case") {
                 SourceLocation cloc = this.curLoc()
@@ -1820,14 +2316,14 @@ public class Parser {
             } else {
                 go = false
             }
-            if this.curIsPunct("}") || this.curIsEof() || this.hadErr() {
+            if this.curIsPunct("\x7D") || this.curIsEof() || this.hadErr() {
                 go = false
             }
         }
         if layout != null {
             layout.setEndLoc(this.curLoc())
         }
-        this.expectPunct("}")
+        this.expectPunct("\x7D")
         if layout != null {
             this.blocks.add(layout)
         }
@@ -1854,7 +2350,7 @@ public class Parser {
 
     // parseCaseBody — statements up to the next case/default/'}'.
     public void parseCaseBody(const ASTBlockStmt body) {
-        bool go = this.curIsPunct("}") == false && this.curIsKw("case") == false
+        bool go = this.curIsPunct("\x7D") == false && this.curIsKw("case") == false
                && this.curIsKw("default") == false && this.hadErr() == false
         while go {
             if this.curIsKw("break") {
@@ -1864,7 +2360,7 @@ public class Parser {
             } else {
                 this.parseStmt(body)
             }
-            if this.curIsPunct("}") || this.curIsKw("case") || this.curIsKw("default")
+            if this.curIsPunct("\x7D") || this.curIsKw("case") || this.curIsKw("default")
                || this.curIsEof() || this.hadErr() {
                    go = false
                }
@@ -1898,7 +2394,7 @@ public class Parser {
     // ── parseBlockOrStmt — `{ ... }` or a single inline statement wrapped in a
     // fresh block (doc: `if cond doSomething()`, `while cond doSomething()`). ──
     public ASTBlockStmt parseBlockOrStmt() {
-        if this.curIsPunct("{") {
+        if this.curIsPunct("\x7B") {
             return this.parseBlock()
         }
         ASTBlockStmt b = ASTBuilder.CreateBlockStmt(this.curLoc())
@@ -1945,7 +2441,7 @@ public class Parser {
         this.expectPunct(":")
 
         ASTBlockStmt body = null
-        if this.curIsPunct("}") == false && this.curIsKw("case") == false {
+        if this.curIsPunct("\x7D") == false && this.curIsKw("case") == false {
             body = this.parseBlockOrStmt()
         } else {
             body = ASTBuilder.CreateBlockStmt(this.curLoc())
@@ -2040,7 +2536,7 @@ public class Parser {
             // `{` starts an array or struct literal here — in value position it is
             // never a block, so `return {1, 2}` reads as the literal it looks like.
             bool startsValue = this.startsExpr()
-            if this.curIsPunct("{") {
+            if this.curIsPunct("\x7B") {
                 startsValue = true
             }
             if startsValue {
@@ -2115,6 +2611,11 @@ public class Parser {
         }
         if this.curIsBuiltinType() {
             return true
+        }
+        // a function type `(int)(const int) f` (fly-lang/fly#376), not a cast
+        // `(int)(x)`: a name follows the parameter list
+        if this.curIsPunct("(") {
+            return this.fnTypeDeclAhead()
         }
         if this.curIsIdent() {
             if this.nxt.kind == TokenKind.IDENT {
@@ -2271,7 +2772,17 @@ public class Parser {
     // (no stored Parser field) to avoid the Parser<->companion instance cycle that crashes
     // codegen (task #11).
     public ASTExpr parseExpr() {
-        return ParserExpr.parse(this)
+        bool rangeHere = this.rangeOk
+        this.rangeOk = false
+        ASTExpr e = ParserExpr.parse(this)
+        // a `..` after an expression that is not a bound of a for-in: reported
+        // once, then the rest of the range is read and dropped
+        if rangeHere == false && this.curIsPunct("..") {
+            this.reportErr(DiagID.err_parser_range_outside_for)
+            this.bump()
+            ASTExpr _dropped = ParserExpr.parse(this)
+        }
+        return e
     }
 }
 

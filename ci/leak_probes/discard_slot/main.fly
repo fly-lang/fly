@@ -1,0 +1,30 @@
+// A value discarded with `_` in a multi-assignment is released at the call: a
+// string, an array and a struct that holds a string (fly-lang/fly#391). Each
+// one leaked would grow the program by one buffer per call.
+struct Tag {
+    string name
+}
+
+string, int[], Tag make(const int i) {
+    string s = "abcdefghij" + "k"
+    int[] xs = {i, i + 1, i + 2, i + 3}
+    Tag t = {name = "lmnopqrstu" + "v"}
+    return s, xs, t
+}
+
+void main() {
+    int i = 0
+    string s = ""
+    int[] xs = {}
+    Tag t = {name = ""}
+    while i < 700000 {
+        _, _, _ = make(i)
+        s, _, _ = make(i)
+        _, xs, _ = make(i)
+        _, _, t = make(i)
+        i = i + 1
+    }
+    if s != "abcdefghijk" || xs[3] != i + 2 || t.name != "lmnopqrstuv" {
+        fail 1, "discard_slot"
+    }
+}

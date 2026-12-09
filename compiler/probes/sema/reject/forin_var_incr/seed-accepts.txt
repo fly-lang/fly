@@ -1,0 +1,1 @@
+the 0.17.0 seed lets the variable of a for-in be written (fly-lang/fly#397)

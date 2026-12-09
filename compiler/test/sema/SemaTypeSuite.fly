@@ -100,6 +100,7 @@ suite SemaTypeSuite {
             tp.setBound(elem)
             SemaType bd = tp.getBound()
             assert.assertTrue(bd.isInteger(), 57)
+            assert.assertTrue(tp.asTypeParam() == tp, 58)
             delete casePool
         }
     }

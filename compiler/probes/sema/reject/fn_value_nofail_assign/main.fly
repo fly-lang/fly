@@ -1,0 +1,9 @@
+int inc(const int x) {
+    return x + 1
+}
+
+void main() {
+    (int)(const int) nofail f = inc
+    int r = f(1)
+    r = r + 1
+}

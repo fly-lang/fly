@@ -1,6 +1,9 @@
 namespace fly.compiler.manifest
 
 import fly.str
+import fly.mem
+import fly.os.fs
+import fly.os.path
 import fly.data.*
 import fly.compiler.basic.*
 import fly.compiler.parser.*
@@ -28,6 +31,51 @@ import fly.compiler.ast.*
 //   targets  = { { name = "app", srcDirs = { "src", "gen" }, entry = "src/main.fly" } }
 //   profiles = { { name = "release", optLevel = 2, warningsAsErrors = true } }
 // ─────────────────────────────────────────────────────────────────────────────
+
+// manifestState — how directory `dir` ("" = the current one) holds a project
+// manifest, by the names its listing gives: 0 `Manifest.fly`, 1 `manifest.fly`
+// and no `Manifest.fly`, 2 neither. Only `Manifest.fly` is a manifest: the file
+// holds one class and is named like it (fly-lang/fly#404). The listing, not
+// fs.exists: on Windows and macOS `Manifest.fly` exists when the file on disk is
+// `manifest.fly`.
+public int manifestState(const string dir) {
+    string d = dir
+    if str.isEmpty(d) {
+        d = "."
+    }
+    if path.isDir(d) == false {
+        return 2
+    }
+    fly.os.fs.DirEntries de = fs.dirRead(d)
+    pointer items = de.items
+    if items == 0 {
+        return 2
+    }
+    long lenL = (long)de.len
+    int n = 0
+    fly.llvm.longToInt(lenL, n)
+    bool upper = false
+    bool lower = false
+    int i = 0
+    while i < n {
+        int off = i * 56
+        string name = str.fromBytes(mem.readPtr(items, off), mem.readInt(items, off + 8))
+        if str.equals(name, "Manifest.fly") {
+            upper = true
+        } elsif str.equals(name, "manifest.fly") {
+            lower = true
+        }
+        i = i + 1
+    }
+    fs.dirEntriesFree(de)
+    if upper {
+        return 0
+    }
+    if lower {
+        return 1
+    }
+    return 2
+}
 
 // ManifestIssue — one thing a manifest gets wrong, where it is written (1-based).
 public class ManifestIssue {
@@ -439,10 +487,10 @@ public class FlyManifestReader {
     // readRegistries — `{ { name = "central", url = "https://..." }, ... }`: the
     // servers dependencies are fetched from, each under the name it is called by.
     void readRegistries(const ASTExpr e, const Manifest m) {
-        string shape = "a registry is written '{ name = ..., url = ... }'"
+        string shape = "a registry is written '\x7B name = ..., url = ... \x7D'"
         ASTArrayValue arr = e.asArrayValue()
         if arr == null {
-            this.issue(e.getLoc(), "registries are a list, '{ { name = ..., url = ... }, ... }'")
+            this.issue(e.getLoc(), "registries are a list, '\x7B \x7B name = ..., url = ... \x7D, ... \x7D'")
             return
         }
         List<string> seenNames = new List<string>()
@@ -640,7 +688,7 @@ public class FlyManifestReader {
         string shape = "a dependency is written 'new Dependency(name, version, ...)', from 1 to 8 strings"
         ASTArrayValue arr = e.asArrayValue()
         if arr == null {
-            this.issue(e.getLoc(), "dependencies are a list, '{ new Dependency(name, version), ... }'")
+            this.issue(e.getLoc(), "dependencies are a list, '\x7B new Dependency(name, version), ... \x7D'")
             return
         }
         List<string> names = new List<string>()
@@ -744,10 +792,10 @@ public class FlyManifestReader {
     // readTargets — `{ { name = "app", ... }, ... }` or `{ new Target("name",
     // "path", "lib"), ... }`.
     void readTargets(const ASTExpr e, const Manifest m) {
-        string shape = "a target is written '{ name = ..., ... }' or 'new Target(name, path, lib)'"
+        string shape = "a target is written '\x7B name = ..., ... \x7D' or 'new Target(name, path, lib)'"
         ASTArrayValue arr = e.asArrayValue()
         if arr == null {
-            this.issue(e.getLoc(), "targets are a list, '{ { name = ..., ... }, ... }'")
+            this.issue(e.getLoc(), "targets are a list, '\x7B \x7B name = ..., ... \x7D, ... \x7D'")
             return
         }
         List<string> names = new List<string>()
@@ -974,10 +1022,10 @@ public class FlyManifestReader {
     // warningsAsErrors = true, debugPrefixMap = "@out=lib" }, ... }`. A field left
     // out keeps the built-in default of that profile (defaultProfile).
     void readProfiles(const ASTExpr e, const Manifest m) {
-        string shape = "a profile is written '{ name = ..., ... }'"
+        string shape = "a profile is written '\x7B name = ..., ... \x7D'"
         ASTArrayValue arr = e.asArrayValue()
         if arr == null {
-            this.issue(e.getLoc(), "profiles are a list, '{ { name = ..., ... }, ... }'")
+            this.issue(e.getLoc(), "profiles are a list, '\x7B \x7B name = ..., ... \x7D, ... \x7D'")
             return
         }
         List<string> names = new List<string>()

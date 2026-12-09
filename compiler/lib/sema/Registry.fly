@@ -7,7 +7,9 @@ import fly.compiler.sema.SemaNameSpace
 import fly.compiler.sema.SemaModule
 import fly.compiler.sema.SemaFunctionBase
 import fly.compiler.sema.SemaType
+import fly.compiler.sema.SemaKind
 import fly.compiler.sema.SemaClassType
+import fly.compiler.sema.SemaFunctionType
 import fly.compiler.sema.SemaNode
 import fly.compiler.sema.SemaBuiltin
 import fly.compiler.basic.DiagnosticsEngine
@@ -701,15 +703,37 @@ public bool matchClassOrEqual(const SemaType pt, const SemaType at) {
         SemaClassType pc = pt.asClass()
         if pc != null {
             return true
-        } else {
-            return false
         }
+        // a function parameter takes `null` (no function) and a function name
+        // still to be chosen by it (fly-lang/fly#376, SemaFuncRef)
+        return pt.isFunction()
+    }
+    // `_`, a discarded receiver of a multi-assignment, fits any slot
+    // (fly-lang/fly#391)
+    if at.getKind() == SemaKind.DISCARD {
+        return true
     }
     if pt.isEquals(at) {
         return true
     }
+    // a function value of the parameter's shape: whether its `nofail` fits is
+    // said once the callee is chosen (ResolverFunctionValue.bindArgs)
+    SemaFunctionType pf = pt.asFunctionType()
+    SemaFunctionType af = at.asFunctionType()
+    if pf != null && af != null {
+        return SemaFunctionType.sameShape(pf, af, true)
+    }
     SemaClassType pc = pt.asClass()
     SemaClassType ac = at.asClass()
+    // a T of a template's body goes where the class or interface of its
+    // constraint goes (fly-lang/fly#383)
+    SemaTypeParam atp = at.asTypeParam()
+    if atp != null {
+        ac = ResolverBound.boundClass(atp.getBound())
+        if ac == null {
+            ac = ResolverBound.boundClass(atp.getRestriction())
+        }
+    }
     if pc != null {
         if ac != null {
             if ac.isDerivedOrEquals(pc) {

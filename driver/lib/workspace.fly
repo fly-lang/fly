@@ -118,7 +118,7 @@ public bool inheritFromWorkspace(const Manifest m) {
         return true
     }
     string mf = path.join(ws, "Manifest.fly")
-    if fs.exists(mf) == false {
+    if manifestState(ws) != 0 {
         return true
     }
     int e = 0
@@ -150,8 +150,11 @@ public List<string> workspacePackages(int errOut) {
     }
     int i = 0
     while i < pkgs.size() {
-        string mf = path.join(pkgs.get(i), "Manifest.fly")
-        if fs.exists(mf) == false {
+        if misnamedManifest(pkgs.get(i)) {
+            errOut = 1
+            return pkgs
+        }
+        if manifestState(pkgs.get(i)) != 0 {
             string head = str.concat("error: package '", str.concat(pkgs.get(i), "' of Workspace.fly has no "))
             io.printErrLn(str.concat(head, "Manifest.fly"))
             errOut = 1

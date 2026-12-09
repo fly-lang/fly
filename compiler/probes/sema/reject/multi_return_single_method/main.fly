@@ -1,0 +1,22 @@
+// The rule of a function holds for a method, called on an object or through
+// an interface (fly-lang/fly#391).
+interface Pair {
+    int, int split(const int v)
+}
+
+class Tens : Pair {
+
+    public Tens() {
+    }
+
+    public int, int split(const int v) {
+        return v / 10, v % 10
+    }
+}
+
+void main() {
+    Tens t = new Tens()
+    Pair p = t
+    int q = p.split(47)
+    delete t
+}

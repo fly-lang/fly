@@ -1,0 +1,236 @@
+import fly.assert
+import fly.str
+
+// ─────────────────────────────────────────────────────────────────────────────
+// ExecInterpSuite — string interpolation, EXECUTED (fly-lang/fly#390): an
+// ordinary string literal writes the value of each `{expr}` in it. A string as
+// it is, an integer as str.convert writes it, a float or double as
+// str.convertD, a bool as true/false, an enum value as its name. `\{` and `\}`
+// are braces; a raw literal does not interpolate. The expression is any
+// expression, calls and string literals of its own included; one that fails
+// fails the literal.
+//
+// Assert codes: 1xx types, 2xx numbers as str writes them, 3xx escapes and raw
+// literals, 4xx expressions inside, 5xx the result as a string.
+// ─────────────────────────────────────────────────────────────────────────────
+
+enum InterpColor {
+    RED,
+    GREEN,
+    BLUE
+}
+
+// FREE functions on purpose: a suite helper called through `this` AVs (B018).
+int interpArmed(const int v) {
+    if v > 0 {
+        fail 77
+    }
+    return v
+}
+
+string interpName(const string first, const string last) {
+    return "{first} {last}"
+}
+
+suite ExecInterpSuite {
+
+    void typesTest() {
+        case "a string is written as it is": {
+            string name = "Ada"
+            assert.assertStr("user {name}!", "user Ada!", 101)
+            string none = ""
+            assert.assertStr("[{none}]", "[]", 102)
+        }
+        case "the integers in decimal": {
+            int n = 3
+            long l = -9000000000
+            byte b = 255
+            short s = -12
+            ushort us = 65535
+            uint u = 4294967295
+            ulong ul = 18446744073709551615
+            assert.assertStr("n={n}", "n=3", 111)
+            assert.assertStr("{l}", "-9000000000", 112)
+            assert.assertStr("{b} {s} {us}", "255 -12 65535", 113)
+            assert.assertStr("{u}", "4294967295", 114)
+            assert.assertStr("{ul}", "18446744073709551615", 115)
+        }
+        case "the extremes of int and long": {
+            int imin = -2147483647 - 1
+            int imax = 2147483647
+            long lmin = -9223372036854775807 - 1
+            long lmax = 9223372036854775807
+            assert.assertStr("{imin} {imax}", "-2147483648 2147483647", 121)
+            assert.assertStr("{lmin}", "-9223372036854775808", 122)
+            assert.assertStr("{lmax}", "9223372036854775807", 123)
+            int zero = 0
+            assert.assertStr("{zero}", "0", 124)
+        }
+        case "a double, the shortest text that reads back": {
+            double a = 0.1
+            double b = 1.0
+            double c = -2.5
+            double d = 10000000000000000.0
+            double e = 0.000015
+            assert.assertStr("{a} {b} {c}", "0.1 1.0 -2.5", 131)
+            assert.assertStr("{d} {e}", "1e+16 1.5e-05", 132)
+        }
+        case "a float as its double": {
+            float f = 0.5
+            assert.assertStr("{f}", "0.5", 141)
+            float g = 0.1
+            assert.assertStr("{g}", str.convertD((double)g), 142)
+        }
+        case "a bool as true or false": {
+            bool t = true
+            bool f = 1 > 2
+            assert.assertStr("{t}/{f}", "true/false", 151)
+        }
+        case "an enum value as its name": {
+            InterpColor c = InterpColor.GREEN
+            assert.assertStr("color {c}", "color GREEN", 161)
+            assert.assertStr("{InterpColor.BLUE}", "BLUE", 162)
+        }
+        case "the parts in order": {
+            string name = "Ada"
+            int n = 3
+            double avg = 1.5
+            assert.assertStr("user {name} has {n} items, avg {avg}", "user Ada has 3 items, avg 1.5", 171)
+        }
+    }
+
+    void numbersTest() {
+        case "an int reads as str.convert writes it": {
+            int[] xs = {0, 1, -1, 9, 10, -10, 99, 100, 123456789, -2147483647}
+            for x in xs {
+                assert.assertStr("{x}", str.convert(x), 201)
+            }
+        }
+        case "a long reads as str.convertL writes it": {
+            long[] xs = {0, 7, -7, 4294967296, -4294967296, 999999999999999999}
+            for x in xs {
+                assert.assertStr("{x}", str.convertL(x), 211)
+            }
+        }
+        case "a double reads as str.convertD writes it": {
+            double[] xs = {0.0, -0.0, 0.5, 3.14159, 123456.789, 1e15, 1e16, 1.5e-5, 0.0001, 0.00001, 5e-324,
+                    1.7976931348623157e308, 2.2250738585072014e-308, -1234.5e-10, 1e100}
+            for x in xs {
+                assert.assertStr("{x}", str.convertD(x), 221)
+            }
+        }
+        case "str.convertD keeps its texts": {
+            assert.assertStr(str.convertD(0.0), "0.0", 231)
+            assert.assertStr(str.convertD(-0.0), "-0.0", 232)
+            assert.assertStr(str.convertD(123456.789), "123456.789", 233)
+            assert.assertStr(str.convertD(1e15), "1000000000000000.0", 234)
+            assert.assertStr(str.convertD(0.0001), "0.0001", 235)
+            assert.assertStr(str.convertD(0.00001), "1e-05", 236)
+            assert.assertStr(str.convertD(5e-324), "5e-324", 237)
+            assert.assertStr(str.convertD(1e100), "1e+100", 238)
+            assert.assertStr(str.convertD(-1234.5e-10), "-1.2345e-07", 239)
+        }
+        case "infinities and nan": {
+            double z = 0.0
+            double inf = 1.0 / z
+            double ninf = -1.0 / z
+            double nan = z / z
+            assert.assertStr("{inf} {ninf} {nan}", "inf -inf nan", 241)
+        }
+    }
+
+    void escapesTest() {
+        case "\{ and \} are braces": {
+            int n = 3
+            assert.assertStr("\{\"a\": {n}\}", "\{\"a\": 3\}", 301)
+            assert.assertEqI(str.byteAt("\{", 0) & 255, 123, 302)
+            assert.assertEqI(str.byteAt("\}", 0) & 255, 125, 303)
+        }
+        case "\x7B and \x7D are braces too": {
+            assert.assertStr("\x7Bx\x7D", "\{x\}", 311)
+        }
+        case "a raw literal does not interpolate": {
+            assert.assertEqI(str.len("""{n}"""), 3, 321)
+            assert.assertEqI(str.byteAt("""{n}""", 0) & 255, 123, 322)
+        }
+        case "escapes around an interpolation": {
+            int n = 2
+            assert.assertStr("\t{n}\n", "\t2\n", 331)
+            assert.assertStr("\u{E9}{n}\u{E9}", "\u{E9}2\u{E9}", 332)
+        }
+    }
+
+    void expressionsTest() {
+        case "operators and calls": {
+            int a = 4
+            int b = 5
+            assert.assertStr("{a} + {b} = {a + b}", "4 + 5 = 9", 401)
+            assert.assertStr("{str.len("abc")}", "3", 402)
+            assert.assertStr("{str.padLeft(str.convert(a), 3, "0")}", "004", 403)
+            assert.assertStr("{interpName("Ada", "Lovelace")}!", "Ada Lovelace!", 404)
+        }
+        case "a literal inside an interpolation": {
+            int n = 7
+            assert.assertStr("<{"n={n}"}>", "<n=7>", 411)
+            assert.assertStr("{"\{"}", "\{", 412)
+        }
+        case "a ternary and a member": {
+            int n = 1
+            assert.assertStr("{n} item{n == 1 ? "" : "s"}", "1 item", 421)
+            InterpColor c = InterpColor.RED
+            assert.assertStr("{c.name} {c.value}", "RED 0", 422)
+        }
+        case "spaces around the expression": {
+            int n = 8
+            assert.assertStr("{ n }", "8", 431)
+        }
+        case "an expression evaluated once, left to right": {
+            int i = 0
+            i = i + 1
+            string s = "{i}{i + 1}{i + 2}"
+            assert.assertStr(s, "123", 441)
+        }
+        case "a failing expression fails the literal": {
+            string s = "x={interpArmed(1)}"
+            s = s + "!"
+        } expect fail 77
+        case "a failure is handled as outside a literal": {
+            string s = "none"
+            handle {
+                s = "x={interpArmed(2)}"
+            }
+            bool caught = error
+            assert.assertTrue(caught, 451)
+            assert.assertStr(s, "none", 452)
+            s = "x={interpArmed(-2)}"
+            assert.assertStr(s, "x=-2", 453)
+        }
+    }
+
+    void resultTest() {
+        case "the result is an ordinary string": {
+            int n = 3
+            string s = "n={n}"
+            s += "; m={n + 1}"
+            s = s + "."
+            assert.assertStr(s, "n=3; m=4.", 501)
+            assert.assertEqI(str.len(s), 9, 502)
+        }
+        case "built again in a loop": {
+            string all = ""
+            int i = 0
+            while i < 100 {
+                all += "[{i}]"
+                i = i + 1
+            }
+            assert.assertEqI(str.len(all), 390, 511)
+            assert.assertTrue(str.startsWith(all, "[0][1][2]"), 512)
+            assert.assertTrue(str.endsWith(all, "[98][99]"), 513)
+        }
+        case "passed to a call and compared": {
+            int n = 5
+            assert.assertTrue("{n}" == "5", 521)
+            assert.assertEqI(str.len("{n}{n}"), 2, 522)
+        }
+    }
+}

@@ -4,6 +4,7 @@ import fly.compiler.sema.*
 import fly.compiler.ast.*
 import fly.compiler.basic.*
 import fly.data.List
+import fly.str
 
 // ResolverType — type-node resolution companion (static methods threading the
 // Resolver). Sets r.currentType.
@@ -332,15 +333,100 @@ public class ResolverType {
             delete typeArgs
             return null
         }
+        // every argument satisfies the constraints of its parameter, checked
+        // where the instance is named (fly-lang/fly#382)
+        ASTClass tast = template.getAST()
+        bool boundsOk = true
+        if tast != null && targs.size() > 0 {
+            SymbolTable tscope = template.getSymbols()
+            ASTType first = targs.get(0)
+            boundsOk = ResolverBound.checkInstance(r, first.getLoc(), tast.getTypeParams(), typeArgs,
+                tscope.getParent(), template.getModule())
+        }
         SemaClassType spec = SemaBuilder.CreateSpecialization(template, typeArgs, r.getCurrentScope())
         ResolverClass.resolveClassTypeIsolated(r, spec)
         // Named inside a body (a local, a `new`, a cast): a use. Named only in a
-        // signature or a field of an unused specialization: not yet.
-        if r.isInBodies() {
+        // signature or a field of an unused specialization: not yet. A refused
+        // instance is no use: its methods would only repeat the error.
+        if r.isInBodies() && boundsOk {
             spec.markUsed()
         }
         delete typeArgs
         return spec
+    }
+
+    // function — a function type `(R…)(P…) nofail` (fly-lang/fly#376): its
+    // signature is a function with no name and no body, built here the way
+    // ResolverDecl.resolveSignature builds a declaration's (the explicit
+    // parameters, then one synthetic out slot per return value), without
+    // declaring anything in a scope: a type is resolved in the middle of a body.
+    // A part that does not resolve has reported its error: the type is null.
+    public static void function(const Resolver r, const ASTFunctionType node) {
+        ASTFunction sa = node.getSig()
+        SemaFunction sig = new SemaFunction(sa, r.getCurrentScope())
+        bool ok = true
+        List<ASTParam> aps = sa.getParams()
+        int i = 0
+        while i < aps.size() {
+            ASTParam ap = aps.get(i)
+            ASTType apt = ap.getType()
+            apt.accept(r)
+            SemaType pt = r.getCurrentType()
+            if pt == null {
+                ok = false
+            }
+            sig.addParam(SemaBuilder.CreateParam(ap, pt))
+            i = i + 1
+        }
+        List<ASTType> rts = new List<ASTType>()
+        ASTType rt1 = sa.getReturnType()
+        if rt1 != null {
+            rts.add(rt1)
+        } else {
+            List<ASTType> srts = sa.getReturnTypes()
+            int k = 0
+            while k < srts.size() {
+                rts.add(srts.get(k))
+                k = k + 1
+            }
+        }
+        int outs = 0
+        int j = 0
+        while j < rts.size() {
+            ASTType rt = rts.get(j)
+            // `(void)` alone is the one place a function type writes `void`
+            if rts.size() == 1 {
+                r.setVoidReturn(rt)
+            }
+            rt.accept(r)
+            r.setVoidReturn(null)
+            SemaType rtt = r.getCurrentType()
+            if rtt == null {
+                ok = false
+            } elsif rtt.isVoid() == false {
+                List<ASTModifier> noMods = new List<ASTModifier>()
+                string on = "__ret"
+                if rts.size() > 1 {
+                    on = str.concat("__ret_", str.convert(j))
+                }
+                ASTParam outAst = ASTBuilder.CreateParam(rt.getLoc(), rt, on, noMods, null)
+                SemaParam op = SemaBuilder.CreateParam(outAst, rtt)
+                op.setSynthetic(true)
+                sig.addParam(op)
+                outs = outs + 1
+            }
+            if rts.size() == 1 {
+                sig.setReturnType(rtt)
+            }
+            j = j + 1
+        }
+        delete rts
+        sig.setOutParamCount(outs)
+        if ok == false {
+            r.setCurrentType(null)
+            return
+        }
+        r.setCurrentType(new SemaFunctionType(sig))
     }
 
     public static void array(const Resolver r, const ASTArrayType node) {

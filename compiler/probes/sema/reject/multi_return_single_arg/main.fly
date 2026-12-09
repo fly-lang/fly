@@ -1,0 +1,12 @@
+// A call with several return values is no argument (fly-lang/fly#391).
+int, int divmod(const int a, const int b) {
+    return a / b, a % b
+}
+
+int twice(const int n) {
+    return n * 2
+}
+
+void main() {
+    int t = twice(divmod(17, 5))
+}

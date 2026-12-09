@@ -258,7 +258,7 @@ suite ExecStringSuite {
             assert.assertEqI((int)str.byteAt(s, 1) & 255, 34, 513)
             assert.assertEqI((int)str.byteAt(s, 2) & 255, 39, 514)
         }
-        case "xHH is one byte, u{...} a code point in UTF-8": {
+        case "xHH is one byte, u\x7B...\x7D a code point in UTF-8": {
             assert.assertStr("\x41\x42", "AB", 521)
             string e = "\u{E9}"
             assert.assertEqI(str.len(e), 2, 522)

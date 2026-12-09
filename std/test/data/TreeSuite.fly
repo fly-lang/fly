@@ -25,8 +25,15 @@ import fly.data.Tree
 //
 // Assert codes: 1xx empty, 2xx put/get, 3xx remove shapes, 4xx root removal,
 // 5xx bulk, 6xx string keys, 7xx string values, 8xx kinds, 9xx balance,
-// 10xx keys()/values() in ascending order (fly-lang/fly#213).
+// 10xx keys()/values() in ascending order (fly-lang/fly#213), 12xx find
+// (fly-lang/fly#388).
 // ─────────────────────────────────────────────────────────────────────────────
+
+// A key ordered member by member (find, 12xx).
+private struct TreeKeyPt {
+    int x
+    int y
+}
 
 suite TreeSuite {
 
@@ -845,6 +852,158 @@ suite TreeSuite {
             assert.assertTrue(ks.get(1) == 2147483648, 1017)
             assert.assertTrue(ks.get(2) == 3000000000, 1018)
             delete ks
+            delete t
+        }
+    }
+
+    // ── find: has and get in one walk down (fly-lang/fly#388) ────────────────
+    void findTest() {
+        case "find on a never-used tree": {
+            Tree<int, int> t = new Tree<int, int>()
+            bool found = true
+            int v = 9
+            found, v = t.find(1)
+            assert.assertFalse(found, 1201)
+            assert.assertEqI(v, 0, 1202)
+            delete t
+        }
+        case "find a present key on either side of the root": {
+            Tree<int, int> t = new Tree<int, int>()
+            t.put(5, 50)
+            t.put(2, 20)
+            t.put(8, 80)
+            t.put(-1, 10)
+            bool found = false
+            int v = 0
+            found, v = t.find(5)
+            assert.assertTrue(found, 1203)
+            assert.assertEqI(v, 50, 1204)
+            found, v = t.find(-1)
+            assert.assertTrue(found, 1205)
+            assert.assertEqI(v, 10, 1206)
+            found, v = t.find(8)
+            assert.assertTrue(found, 1207)
+            assert.assertEqI(v, 80, 1208)
+            delete t
+        }
+        case "find a missing key gives false and the zero value": {
+            Tree<int, int> t = new Tree<int, int>()
+            t.put(5, 50)
+            t.put(2, 20)
+            bool found = true
+            int v = 9
+            found, v = t.find(3)
+            assert.assertFalse(found, 1209)
+            assert.assertEqI(v, 0, 1210)
+            found, v = t.find(9)
+            assert.assertFalse(found, 1211)
+            assert.assertEqI(v, 0, 1212)
+            delete t
+        }
+        case "a stored zero is found, a missing key is not": {
+            Tree<int, int> t = new Tree<int, int>()
+            t.put(0, 0)
+            t.put(7, 0)
+            assert.assertEqI(t.get(7), t.get(8), 1213)        // get cannot tell them apart
+            bool found = false
+            int v = 9
+            found, v = t.find(7)
+            assert.assertTrue(found, 1214)
+            assert.assertEqI(v, 0, 1215)
+            found, v = t.find(0)
+            assert.assertTrue(found, 1216)
+            assert.assertEqI(v, 0, 1217)
+            found, v = t.find(8)
+            assert.assertFalse(found, 1218)
+            assert.assertEqI(v, 0, 1219)
+            delete t
+        }
+        case "find after removes": {
+            Tree<int, int> t = new Tree<int, int>()
+            int i = 0
+            while i < 100 {
+                t.put(i, i + 1)
+                i = i + 1
+            }
+            i = 0
+            while i < 100 {
+                t.remove(i)
+                i = i + 2
+            }
+            int bad = 0
+            bool found = false
+            int v = 0
+            i = 0
+            while i < 100 {
+                found, v = t.find(i)
+                if i % 2 == 0 {
+                    if found || v != 0 {
+                        bad = bad + 1
+                    }
+                } elsif found == false || v != i + 1 {
+                    bad = bad + 1
+                }
+                i = i + 1
+            }
+            assert.assertEqI(bad, 0, 1220)
+            delete t
+        }
+        case "string keys and string values": {
+            Tree<string, string> t = new Tree<string, string>()
+            t.put("ada", "lovelace")
+            t.put("empty", "")
+            bool found = false
+            string v = "x"
+            found, v = t.find(str.concat("a", "da"))           // an equal key built at run time
+            assert.assertTrue(found, 1221)
+            assert.assertStr(v, "lovelace", 1222)
+            found, v = t.find("empty")
+            assert.assertTrue(found, 1223)
+            assert.assertStr(v, "", 1224)
+            found, v = t.find("alan")
+            assert.assertFalse(found, 1225)
+            assert.assertStr(v, "", 1226)
+            found, v = t.find("ada")
+            delete t
+            assert.assertStr(v, "lovelace", 1227)              // the value outlives the tree
+        }
+        case "struct keys": {
+            Tree<TreeKeyPt, int> t = new Tree<TreeKeyPt, int>()
+            TreeKeyPt a = {x = 1, y = 2}
+            TreeKeyPt b = {x = 1, y = 3}
+            TreeKeyPt origin = {x = 0, y = 0}
+            t.put(a, 12)
+            t.put(b, 13)
+            t.put(origin, 0)
+            TreeKeyPt same = {x = 1, y = 3}
+            bool found = false
+            int v = 0
+            found, v = t.find(same)
+            assert.assertTrue(found, 1228)
+            assert.assertEqI(v, 13, 1229)
+            found, v = t.find(origin)
+            assert.assertTrue(found, 1230)
+            assert.assertEqI(v, 0, 1231)
+            TreeKeyPt miss = {x = 2, y = 1}
+            found, v = t.find(miss)
+            assert.assertFalse(found, 1232)
+            assert.assertEqI(v, 0, 1233)
+            delete t
+        }
+        case "a struct value": {
+            Tree<string, TreeKeyPt> t = new Tree<string, TreeKeyPt>()
+            TreeKeyPt p = {x = 3, y = 4}
+            t.put("p", p)
+            bool found = false
+            TreeKeyPt got = {x = 9, y = 9}
+            found, got = t.find("p")
+            assert.assertTrue(found, 1234)
+            assert.assertEqI(got.x, 3, 1235)
+            assert.assertEqI(got.y, 4, 1236)
+            found, got = t.find("q")
+            assert.assertFalse(found, 1237)
+            assert.assertEqI(got.x, 0, 1238)
+            assert.assertEqI(got.y, 0, 1239)
             delete t
         }
     }
