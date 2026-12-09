@@ -137,9 +137,12 @@ public class ResolverExpr {
             SemaTypeParam otp = typeParamOperand(left.getType(), right.getType())
             if otp != null {
                 r.diagStr(node.getOpLocation(), DiagID.err_sema_type_param_operator, otp.getName())
-                // a comparison is still a truth value: no second error where it goes
+                // no second error where the value goes: a comparison is still a
+                // truth value, an arithmetic result has no type to check
                 if node.isArith() == false && node.isCompoundAssign() == false {
                     b.setType(SemaBuiltin.getBoolType())
+                } elsif node.isArith() {
+                    b.setType(null)
                 }
                 r.setCurrentExpr(b)
                 return

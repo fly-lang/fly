@@ -121,7 +121,7 @@ public class ResolverFunctionValue {
         }
         List<SemaType> types = new List<SemaType>()
         SemaFunction spec = null
-        if ResolverCall.explicitTypeArgs(r, self.getLoc(), tpl, targs, types) {
+        if ResolverCall.explicitTypeArgs(r, self.getLoc(), tpl.getName(), tpl.getTypeParams(), targs, types) {
             spec = ResolverFunctionValue.instantiate(r, tpl, types, self.getLoc())
         }
         delete types

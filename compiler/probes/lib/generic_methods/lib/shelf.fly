@@ -1,0 +1,45 @@
+namespace probe.gm
+
+// The library side of the probe (compiler/test/probes/LibProbeSuite.fly): a
+// class that is not generic, with generic methods (fly-lang/fly#385). They get
+// no code here: the header ships their text, and the program makes the
+// instances it calls. A private method they call is declared in the header.
+// A virtual method declared after them keeps its slot.
+public class Shelf {
+
+    int count
+
+    public Shelf() {
+        this.count = 0
+    }
+
+    public U apply<U>(const (U)(const int) f) {
+        this.bump()
+        return f(this.count)
+    }
+
+    public T pick<T>(const T a, const T b, const bool second) {
+        this.bump()
+        if second {
+            return this.keep(b)
+        }
+        return this.keep(a)
+    }
+
+    T keep<T>(const T a) {
+        return a
+    }
+
+    public static T zero<T>() {
+        T t
+        return t
+    }
+
+    private void bump() {
+        this.count = this.count + 1
+    }
+
+    public int size() {
+        return this.count
+    }
+}

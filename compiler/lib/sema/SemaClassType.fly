@@ -53,6 +53,7 @@ public class SemaClassType : SemaType {
     List<SemaClassAttribute> attributeList   // own attributes in declaration order (for struct field layout)
     Map<string, SemaClassMethod> methods
     List<SemaClassMethod> methodList   // every method incl. ctors, in declaration order (typed; no asMethod downcast)
+    List<SemaClassMethod> genericMethods   // the generic methods' templates, no code of their own (fly-lang/fly#385)
     Map<string, SemaClassMethod> constructors
     SemaClassMethod defaultConstructor
     SemaClassMethod destructor    // `delete()` (fly-lang/fly#322), the first one declared; null if none
@@ -90,6 +91,7 @@ public class SemaClassType : SemaType {
         this.attributeList = new List<SemaClassAttribute>()
         this.methods = new Map<string, SemaClassMethod>()
         this.methodList = new List<SemaClassMethod>()
+        this.genericMethods = new List<SemaClassMethod>()
         this.constructors = new Map<string, SemaClassMethod>()
         this.typeParams = new List<SemaTypeParam>()
         this.specializations = new Map<string, SemaClassType>()
@@ -406,6 +408,12 @@ public class SemaClassType : SemaType {
         return this.attributeList
     }
 
+    public List<SemaClassMethod> getGenericMethods() {
+        return this.genericMethods
+    }
+    public void addGenericMethod(const SemaClassMethod method) {
+        this.genericMethods.add(method)
+    }
     public void addMethod(const SemaClassMethod method) {
         this.nodes.add(method)
         this.methodList.add(method)
@@ -529,6 +537,7 @@ public class SemaClassType : SemaType {
 
     // delete() — the objects this one owns go with it.
     delete() {
+        delete this.genericMethods
         delete this.nodes
         delete this.baseClasses
         delete this.attributes

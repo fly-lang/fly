@@ -1606,7 +1606,9 @@ public class CodeGenClass {
         // fly_std_lib.a). Weak linkage (WeakODR = 6) merges the duplicates;
         // keyed on the class being a specialization. The
         // comdat makes the dedup real on COFF too (no weak defs there).
-        if cls.getGenericTemplate() != null {
+        // An instance of a generic method (fly-lang/fly#385) is made in every
+        // object that calls it, the same way.
+        if cls.getGenericTemplate() != null || m.isGenericInstance() {
             llvm.setLinkage(f, 6)
             cgm.setWeakComdat(f, methodMangle(cgm, cls, m))
         }
@@ -2716,6 +2718,11 @@ public class CodeGenClass {
             return false
         }
         if m.getVisibility() == SemaVisibilityKind.PRIVATE {
+            return false
+        }
+        // an instance of a generic method is not virtual (fly-lang/fly#385):
+        // a library's table could never hold every type a program picks
+        if m.isGenericInstance() {
             return false
         }
         return true

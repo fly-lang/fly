@@ -416,6 +416,11 @@ public class ResolverDecl {
         }
         SemaClassMethod m = fb.asClassMethod()
         if m != null {
+            // a generic method and its instances, as a generic function
+            // (fly-lang/fly#385)
+            if m.isGenericMethod() || m.isGenericInstance() {
+                return
+            }
             SemaClassType mc = m.getClass()
             if mc != null {
                 if mc.getTypeParams().size() > 0 || mc.getGenericTemplate() != null {

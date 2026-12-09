@@ -136,6 +136,20 @@ public class ParserClass {
             delete retTypes
             return
         }
+        // a generic method's own type parameters: `List<U> map<U>(…)`
+        // (fly-lang/fly#385)
+        List<ASTType> mtps = new List<ASTType>()
+        if p.curIsPunct("<") {
+            delete mtps
+            mtps = p.parseTypeParams()
+        }
+        if mtps.size() > 0 && p.curIsPunct("(") == false {
+            p.reportErr(DiagID.err_parser_identifier_expected)
+            delete mmods
+            delete retTypes
+            delete mtps
+            return
+        }
         if retTypes.size() > 1 && p.curIsPunct("(") == false {
             p.reportErr(DiagID.err_parser_identifier_expected)
             delete mmods
@@ -153,12 +167,23 @@ public class ParserClass {
             ASTMethod meth = ASTBuilder.CreateClassMethod(loc, c, nm, mmods, params, mbody)
             meth.setNofail(mnf)
             p.endBody(meth)
+            // where it ends: a generic method is shipped whole in a header
+            // (HeaderGen.sliceDecl, fly-lang/fly#385)
+            if mbody != null {
+                meth.setEndLoc(mbody.getEndLoc())
+            }
             if retTypes.size() == 1 {
                 meth.setReturnType(ty)
             } else {
                 meth.setReturnTypes(retTypes)
             }
             meth.setNameLoc(nloc)
+            List<ASTType> mtpl = meth.getTypeParams()
+            int ti = 0
+            while ti < mtps.size() {
+                mtpl.add(mtps.get(ti))
+                ti = ti + 1
+            }
         } else {
             // Attribute, optionally with a field initializer: `Type name = expr`.
             // Mirrors the local-var decl path (Parser.parseDecl).
@@ -170,6 +195,7 @@ public class ParserClass {
             ASTAttribute attr = ASTBuilder.CreateClassAttribute(loc, c, ty, nm, mmods, init)
             attr.setNameLoc(nloc)
         }
+        delete mtps
         delete retTypes
     }
 

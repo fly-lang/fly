@@ -187,6 +187,8 @@ public enum DiagID {
     // fly-lang/fly#384: explicit type arguments
     err_sema_not_generic,
     err_sema_type_arg_count,
+    // fly-lang/fly#385: generic methods
+    warn_header_private_method,
     // fly-lang/fly#376: function values
     err_sema_fn_value_can_fail,
     err_sema_fn_arg_can_fail,
@@ -219,6 +221,9 @@ public DiagClass getDiagClass(const DiagID id) {
         return DiagClass.CLASS_ERROR
     }
     if id == DiagID.warn_header_private_shipped {
+        return DiagClass.CLASS_WARNING
+    }
+    if id == DiagID.warn_header_private_method {
         return DiagClass.CLASS_WARNING
     }
     if id == DiagID.warn_sema_unused_variable {
@@ -488,6 +493,9 @@ public string getDescription(const DiagID id) {
     }
     if id == DiagID.warn_header_private_shipped {
         return "private '%0' is shipped as readable source in '%1' because a generic template in this module uses it"
+    }
+    if id == DiagID.warn_header_private_method {
+        return "private method '%0' is declared in '%1' because a generic method of its class calls it"
     }
     if id == DiagID.warn_sema_unused_variable {
         return "unused variable '%0'"
@@ -832,6 +840,9 @@ public string warningName(const DiagID id) {
         return "free-not-destructor"
     }
     if id == DiagID.warn_header_private_shipped {
+        return "header-private"
+    }
+    if id == DiagID.warn_header_private_method {
         return "header-private"
     }
     return ""

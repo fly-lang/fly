@@ -1,0 +1,4 @@
+public U apply<U>(const (U)(const int) f) {
+T keep<T>(const T a) {
+private void bump()
+public int size()

@@ -885,17 +885,20 @@ public class CodeGenModule {
             }
             j = j + 1
         }
-        // 2b) method bodies — skip header-origin classes (defined in the archive).
+        // 2b) method bodies — skip header-origin classes (defined in the
+        // archive), but for the instances of their generic methods, which the
+        // program makes itself from the text the header ships (fly-lang/fly#385).
         int cb = 0
         while cb < classes.size() {
             SemaClassType cls2 = classes.get(cb)
-            if cls2.isFromHeader() == false {
-                List<SemaClassMethod> ms2 = cls2.getMethodList()
-                int bi = 0
-                while bi < ms2.size() {
-                    CodeGenClass.genMethodBody(this, cls2, ms2.get(bi))
-                    bi = bi + 1
+            List<SemaClassMethod> ms2 = cls2.getMethodList()
+            int bi = 0
+            while bi < ms2.size() {
+                SemaClassMethod m2 = ms2.get(bi)
+                if cls2.isFromHeader() == false || m2.isGenericInstance() {
+                    CodeGenClass.genMethodBody(this, cls2, m2)
                 }
+                bi = bi + 1
             }
             cb = cb + 1
         }
@@ -3017,7 +3020,10 @@ public class CodeGenModule {
     // class METHODS do not carry it (`FileWriter_F9fly.os.io5write_CBuf_ul` for
     // `long write(Buf, ulong)`), while free functions DO (`_F8fly.math3sin_d_d`).
     public string mangleMethod(const SemaFunctionBase fn) {
-        string nm = fn.getName()
+        // an instance of a generic method is named with its type arguments
+        // (`map<string>`): a type that appears only in its return is not in
+        // the parameters this mangling lists (fly-lang/fly#385)
+        string nm = fn.getLinkName()
         string ns = this.fnSymbolNs(fn)
         string r1 = str.concat("_F", str.convert(str.len(ns)))
         string r2 = str.concat(r1, ns)

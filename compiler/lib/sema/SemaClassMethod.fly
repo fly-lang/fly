@@ -8,6 +8,9 @@ import fly.compiler.sema.SemaComment
 import fly.compiler.sema.SemaVisibilityKind
 import fly.compiler.ast.ASTMethod
 import fly.compiler.sema.SymbolTable
+import fly.compiler.sema.SemaTypeParam
+import fly.data.List
+import fly.data.Map
 import fly.str
 
 // SemaClassMethod — a resolved class method or constructor: its class, the
@@ -17,6 +20,7 @@ import fly.str
 public class SemaClassMethod : SemaFunctionBase {
 
     SemaClassType classType
+    ASTMethod methodAst
     SemaClassInstance thisInstance
     bool ctorFlag
     bool abstractFlag
@@ -25,24 +29,41 @@ public class SemaClassMethod : SemaFunctionBase {
     bool finalFlag
     SemaClassMethod overridden
     SemaComment comment
+    // a generic method (fly-lang/fly#385): the TEMPLATE has type parameters and
+    // its instances, an INSTANCE the template it was made from
+    List<SemaTypeParam> typeParams
+    Map<string, SemaClassMethod> instances
+    SemaClassMethod methodTemplate
 
     public SemaClassMethod(const ASTMethod methodAst, const SemaClassType classType,
                            const SemaClassInstance thisInstance, const bool ctorFlag,
                            const SymbolTable scope) {
         super(methodAst, SemaKind.METHOD, scope)
         this.classType = classType
+        this.methodAst = methodAst
         this.thisInstance = thisInstance
         this.ctorFlag = ctorFlag
         this.abstractFlag = false
         this.visibility = SemaVisibilityKind.DEFAULT
         this.staticFlag = false
         this.finalFlag = false
+        this.typeParams = new List<SemaTypeParam>()
+        this.instances = new Map<string, SemaClassMethod>()
+    }
+
+    delete() {
+        delete this.typeParams
+        delete this.instances
     }
 
     public SemaClassMethod asClassMethod() {
         return this
     }
 
+    // getMethodAST — the declaration as a method (getAST gives it as a function)
+    public ASTMethod getMethodAST() {
+        return this.methodAst
+    }
     public SemaClassType getClass() {
         return this.classType
     }
@@ -86,6 +107,31 @@ public class SemaClassMethod : SemaFunctionBase {
     }
     public void setOverridden(const SemaClassMethod overridden) {
         this.overridden = overridden
+    }
+    public List<SemaTypeParam> getTypeParams() {
+        return this.typeParams
+    }
+    public void addTypeParam(const SemaTypeParam tp) {
+        this.typeParams.add(tp)
+    }
+    // isGenericMethod — a template: it has type parameters of its own and gets
+    // no code; its instances do.
+    public bool isGenericMethod() {
+        return this.typeParams.size() > 0 && this.methodTemplate == null
+    }
+    // isGenericInstance — an instance of a generic method: not virtual, called
+    // directly, one copy per program that uses it.
+    public bool isGenericInstance() {
+        return this.methodTemplate != null
+    }
+    public SemaClassMethod getMethodTemplate() {
+        return this.methodTemplate
+    }
+    public void setMethodTemplate(const SemaClassMethod t) {
+        this.methodTemplate = t
+    }
+    public Map<string, SemaClassMethod> getInstances() {
+        return this.instances
     }
     public SemaComment getComment() {
         return this.comment

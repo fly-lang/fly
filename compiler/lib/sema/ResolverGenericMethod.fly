@@ -1,0 +1,159 @@
+namespace fly.compiler.sema
+
+import fly.compiler.sema.*
+import fly.compiler.ast.*
+import fly.compiler.basic.*
+import fly.data.List
+import fly.data.Map
+
+// ─────────────────────────────────────────────────────────────────────────────
+// ResolverGenericMethod — generic methods (fly-lang/fly#385): a method with type
+// parameters of its own, `public List<U> map<U>((U)(const T) f)`.
+//
+// - The method as written is a TEMPLATE: it is checked where it is written
+//   (fly-lang/fly#383), kept apart from the class's methods
+//   (SemaClassType.getGenericMethods), and gets no code.
+// - A call makes an INSTANCE for its type arguments, written (`map<string>(…)`)
+//   or inferred from the arguments, as for a generic function: a method of the
+//   class with the type parameters bound, its signature resolved in the class's
+//   scope, its body queued, one per type arguments (SemaClassMethod.instances).
+// - An instance is not virtual: it takes no slot of the method table and is
+//   called directly (CodeGenClass.takesSlot), so a class compiled into a
+//   library earlier never needs a slot for a type a program picks.
+// ─────────────────────────────────────────────────────────────────────────────
+
+public class ResolverGenericMethod {
+
+    public ResolverGenericMethod() { }
+
+    // call — `recv.m(…)`, `Cls.m(…)` or `m(…)` inside the class, where `m` is a
+    // generic method of `cls` or of a base: the call of its instance for the
+    // type arguments; null when `cls` has no generic method of that name
+    // (ResolverClass.genericMethodNamed tells), and when the call is refused: a
+    // type argument missing or not inferable, or a constraint not met
+    // (reported), or arguments that do not fit (the caller's "no function").
+    public static SemaCall call(const Resolver r, const ASTCall node, const SemaClassType cls,
+            const List<SemaType> argTypes) {
+        SemaClassMethod tpl = ResolverClass.genericMethodNamed(cls, node.getName())
+        if tpl == null {
+            return null
+        }
+        List<SemaTypeParam> tps = tpl.getTypeParams()
+        List<SemaType> types = new List<SemaType>()
+        bool ok = true
+        if ResolverCall.hasTypeArgs(node) {
+            ok = ResolverCall.explicitTypeArgs(r, node.getLoc(), tpl.getName(), tps, node.getTypeArgs(), types)
+        } else {
+            ok = ResolverCall.inferTypeArgs(r, node, tps, tpl.getParams(), argTypes, types)
+        }
+        if ok == false {
+            delete types
+            return null
+        }
+        SemaClassMethod inst = ResolverGenericMethod.instance(r, tpl, types, node.getLoc())
+        delete types
+        if inst == null {
+            return null
+        }
+        if ResolverCall.genericArgsFit(r, inst, argTypes) == false {
+            return null
+        }
+        // a private generic method is called from its class only
+        Symbol isym = new Symbol(inst.getName(), SymbolKind.FUNCTION, inst)
+        checkCallAccess(r, node, isym)
+        return SemaBuilder.CreateCall(node, ResolverCall.callResultType(inst), inst)
+    }
+
+    // instance — the method `tpl` with its type parameters bound to `types`,
+    // made on first use: the constraints checked at `loc`, the signature
+    // resolved in the scope of its class, the body queued. An instance named
+    // on a type parameter still abstract (inside a template's body) is only
+    // checked: it gets no code.
+    public static SemaClassMethod instance(const Resolver r, const SemaClassMethod tpl, const List<SemaType> types,
+            const SourceLocation loc) {
+        SemaClassType cls = tpl.getClass()
+        ASTMethod am = tpl.getMethodAST()
+        if cls == null || am == null {
+            return null
+        }
+        SymbolTable tplScope = tpl.getSymbols()
+        if ResolverBound.checkInstance(r, loc, am.getTypeParams(), types, tplScope.getParent(),
+                cls.getModule()) == false {
+            return null
+        }
+        string key = buildMangleKey(tpl.getName(), types)
+        Map<string, SemaClassMethod> insts = tpl.getInstances()
+        if insts.has(key) {
+            return insts.get(key)
+        }
+
+        SymbolTable scope = new SymbolTable(tplScope.getParent())
+        List<SemaTypeParam> tps = tpl.getTypeParams()
+        bool abstractArgs = false
+        int i = 0
+        while i < tps.size() && i < types.size() {
+            SemaTypeParam tp = tps.get(i)
+            SemaType ta = types.get(i)
+            Symbol psym = new Symbol(tp.getName(), SymbolKind.CLASS, ta)
+            psym.setTypeRef(ta)
+            bool _ok = scope.insert(psym)
+            if ResolverBound.mentionsTypeParam(ta) {
+                abstractArgs = true
+            }
+            i = i + 1
+        }
+        SemaClassMethod inst = SemaBuilder.CreateClassMethod(cls, am, scope)
+        inst.setMethodTemplate(tpl)
+        inst.setLinkName(key)
+        insts.put(key, inst)
+
+        // the signature, in the class's file and scope: save what the call
+        // being resolved still needs
+        SymbolTable savedScope = r.getCurrentScope()
+        SemaClassType savedClass = r.getCurrentClass()
+        SemaEnumType savedEnum = r.getCurrentEnum()
+        SemaFunctionBase savedFn = r.getCurrentFunction()
+        SemaBlockStmt savedBlock = r.getCurrentSemaBlock()
+        SemaError savedEH = r.getCurrentErrorHandler()
+        SemaModule savedMod = r.getCurrentModule()
+        SemaType savedExp = r.getExpectedType()
+        ASTExpr savedArg = r.getPendingRefArg()
+
+        r.setCurrentScope(scope)
+        r.setCurrentClass(cls)
+        r.setCurrentFunctionBase(inst)
+        SemaModule cm = cls.getModule()
+        if cm != null {
+            r.setCurrentModule(cm)
+        }
+        ResolverClass.resolveMethodSignature(r, inst, am)
+        if inst.isStatic() == false {
+            SemaClassInstance ti = inst.getThis()
+            Symbol thisSym = new Symbol("this", SymbolKind.VAR, ti)
+            thisSym.setExprRef(ti)
+            bool _tok = scope.insert(thisSym)
+        }
+
+        r.setCurrentScope(savedScope)
+        r.setCurrentClass(savedClass)
+        r.setCurrentEnum(savedEnum)
+        r.setCurrentFunctionBase(savedFn)
+        r.setCurrentSemaBlock(savedBlock)
+        r.setCurrentErrorHandler(savedEH)
+        r.setCurrentModule(savedMod)
+        r.setExpectedType(savedExp)
+        r.setPendingRefArg(savedArg)
+
+        // code: for a class that has code, on concrete types only
+        if abstractArgs == false && ResolverClass.isTemplateClass(cls) == false {
+            cls.addMethod(inst)
+            Registry reg = r.getReg()
+            if cls.waitsForUse() {
+                cls.deferBody(inst, reg)
+            } else {
+                reg.addBody(inst)
+            }
+        }
+        return inst
+    }
+}

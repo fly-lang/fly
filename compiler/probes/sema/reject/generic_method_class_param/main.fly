@@ -1,0 +1,13 @@
+// fly-lang/fly#385: a method's own type parameter is a new name; restating
+// the class's is fly-lang/fly#386.
+class Box<T> {
+    public Box() {
+    }
+
+    public T pick<T>(const T x) {
+        return x
+    }
+}
+
+void main() {
+}

@@ -1,0 +1,28 @@
+namespace probe.gmprog
+
+// The program side: the generic methods of a library class, instantiated here
+// from the header's text, calling the library's private method.
+import fly.str
+import probe.gm
+
+string label(const int n) {
+    return str.concat("n", str.convert(n))
+}
+
+void main() {
+    probe.gm.Shelf s = new probe.gm.Shelf()
+    string a = s.apply(label)
+    long b = s.pick<long>(1, 2, true)
+    string c = s.pick("x", "y", false)
+    int z = probe.gm.Shelf.zero<int>()
+    if str.equals(a, "n1") == false {
+        fail 1, "apply<string> through a named function"
+    }
+    if b != 2 || str.equals(c, "x") == false || z != 0 {
+        fail 2, "pick and zero"
+    }
+    if s.size() != 3 {
+        fail 3, "the virtual size() after the generic methods, and the private bump()"
+    }
+    delete s
+}

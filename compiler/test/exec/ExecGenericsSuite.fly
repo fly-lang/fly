@@ -7,7 +7,7 @@ import fly.str
 // with inference, and bounds; explicit type arguments (fly-lang/fly#384).
 //
 // Assert codes: 1xx class instantiation, 2xx inference, 3xx bounds, 4xx mixes,
-// 5xx explicit type arguments.
+// 5xx explicit type arguments, 6xx generic methods (fly-lang/fly#385).
 // ─────────────────────────────────────────────────────────────────────────────
 
 public class ExecBox<T> {
@@ -72,6 +72,66 @@ T execGenPick<T>(const T a, const T b, const bool second = true) {
         return b
     }
     return a
+}
+
+// generic methods (fly-lang/fly#385): in a generic class and in a plain one
+public class ExecGmPerson {
+    public string name
+
+    public ExecGmPerson(const string n) {
+        this.name = n
+    }
+}
+
+public class ExecGmBox<T> {
+    T v
+
+    public ExecGmBox(const T v) {
+        this.v = v
+    }
+
+    public U apply<U>(const (U)(const T) f) {
+        return f(this.v)
+    }
+
+    public ExecGmBox<U> map<U>(const (U)(const T) f) {
+        return new ExecGmBox<U>(f(this.v))
+    }
+
+    public T get() {
+        return this.v
+    }
+}
+
+public class ExecGmUtil {
+    public ExecGmUtil() {
+    }
+
+    public A first<A, B>(const A a, const B b) {
+        return a
+    }
+
+    public static T make<T>() {
+        T t
+        return t
+    }
+
+    public int twice<T>(const T a) {
+        T b = this.keep(a)
+        return this.one(b) + one(b)
+    }
+
+    T keep<T>(const T a) {
+        return a
+    }
+
+    int one<T>(const T a) {
+        return 1
+    }
+}
+
+string execGmName(const ExecGmPerson p) {
+    return p.name
 }
 
 suite ExecGenericsSuite {
@@ -175,6 +235,41 @@ suite ExecGenericsSuite {
             bool both = a < b && b > a
             assert.assertTrue(lt, 541)
             assert.assertTrue(both, 542)
+        }
+    }
+
+    void methodTest() {
+        case "map<string> with a lambda in a generic class": {
+            ExecGmPerson p = new ExecGmPerson("ann")
+            ExecGmBox<ExecGmPerson> b = new ExecGmBox<ExecGmPerson>(p)
+            ExecGmBox<string> names = b.map<string>((const ExecGmPerson x) {
+                return x.name
+            })
+            assert.assertStr(names.get(), "ann", 601)
+            delete names
+            delete b
+            delete p
+        }
+        case "U inferred from a named function's signature": {
+            ExecGmPerson p = new ExecGmPerson("bob")
+            ExecGmBox<ExecGmPerson> b = new ExecGmBox<ExecGmPerson>(p)
+            string n = b.apply(execGmName)
+            assert.assertStr(n, "bob", 611)
+            delete b
+            delete p
+        }
+        case "in a plain class: inferred, written, static": {
+            ExecGmUtil u = new ExecGmUtil()
+            assert.assertEqI(u.first(3, "x"), 3, 621)
+            assert.assertStr(u.first<string, int>("a", 1), "a", 622)
+            assert.assertEqI(ExecGmUtil.make<int>(), 0, 623)
+            delete u
+        }
+        case "a generic method calls others, with and without this": {
+            ExecGmUtil u = new ExecGmUtil()
+            assert.assertEqI(u.twice(true), 2, 631)
+            assert.assertEqI(u.twice("s"), 2, 632)
+            delete u
         }
     }
 }
