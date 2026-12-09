@@ -1,0 +1,13 @@
+// fly-lang/fly#399: a struct declares only fields, not a constructor.
+public struct Pt {
+    int x
+    int y
+
+    Pt(const int x, const int y) {
+        this.x = x
+        this.y = y
+    }
+}
+
+void main() {
+}

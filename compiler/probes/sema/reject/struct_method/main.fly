@@ -1,0 +1,11 @@
+// fly-lang/fly#399: a struct declares only fields, not a method.
+public struct CountIter {
+    int left
+
+    public bool hasNext() {
+        return this.left > 0
+    }
+}
+
+void main() {
+}

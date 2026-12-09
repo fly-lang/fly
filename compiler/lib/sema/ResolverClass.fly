@@ -1251,6 +1251,14 @@ public class ResolverClass {
         // a destructor's shape (fly-lang/fly#322), before addMethod records it
         if meth.isDestructor() {
             ResolverClass.checkDestructor(r, cls, node)
+        } elsif cls.getClassKind() == SemaClassKind.STRUCT {
+            // a struct declares only fields (fly-lang/fly#399): no method, no constructor
+            string member = "a method"
+            if str.equals(node.getName(), cls.getName()) {
+                member = "a constructor"
+            }
+            r.diagStr2(node.getNameLoc(), DiagID.err_sema_declaration, node.getName(),
+                str.concat("a struct declares only fields, not ", member))
         }
         cls.addMethod(meth)
 
