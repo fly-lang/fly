@@ -1,0 +1,10 @@
+void bump(int n) {
+    n = n + 1
+}
+
+void main() {
+    int[] xs = {1, 2, 3}
+    for x in xs {
+        bump(x)
+    }
+}

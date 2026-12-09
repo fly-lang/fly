@@ -946,6 +946,7 @@ public class ResolverStmt {
                 new List<ASTModifier>())
         SemaLocalVar elVar = SemaBuilder.CreateLocalVar(elAst, elemT)
         Symbol elSym = new Symbol(itemName, SymbolKind.LOCAL_VAR, elVar)
+        elSym.setLoopVar(true)
         elSym.setExprRef(elVar)
         r.addSymbol(elSym)
         ASTExpr nextCall = ASTBuilder.CreateCall(loc, "next", noArgs, ASTCallKind.CALL_DIRECT,
@@ -1078,6 +1079,7 @@ public class ResolverStmt {
                 new List<ASTModifier>())
         SemaLocalVar iVar = SemaBuilder.CreateLocalVar(iAst, t)
         Symbol iSym = new Symbol(itemName, SymbolKind.LOCAL_VAR, iVar)
+        iSym.setLoopVar(true)
         iSym.setExprRef(iVar)
         r.addSymbol(iSym)
         ASTExpr curAst = ASTBuilder.CreateIdentifier(loc, cName, null)
@@ -1206,6 +1208,7 @@ public class ResolverStmt {
         ASTLocalVar itAst = ASTBuilder.CreateLocalVar(loc, ASTBuilder.CreatePtrSizeType(loc), itemName, noMods)
         SemaLocalVar itVar = SemaBuilder.CreateLocalVar(itAst, elemT)
         Symbol itSym = new Symbol(itemName, SymbolKind.LOCAL_VAR, itVar)
+        itSym.setLoopVar(true)
         itSym.setExprRef(itVar)
         r.addSymbol(itSym)
         SemaDeclStmt itDecl = SemaBuilder.CreateDeclStmt(node, itVar, null)
@@ -1483,7 +1486,8 @@ public class ResolverStmt {
         if re == null {
             return
         }
-        ResolverExpr.noteParamWrite(r, e)
+        // `delete x` of a for-in variable deletes the object it holds: allowed
+        ResolverExpr.noteWrite(r, e, false)
         string why = deleteTargetProblem(re)
         // a const field named bare (`delete f` in a method) carries no flag of its
         // own: writesConst judges it like the assignment does

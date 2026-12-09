@@ -215,7 +215,9 @@ public enum DiagID {
     err_sema_lambda_bare_method,
     // fly-lang/fly#396: ranges
     err_parser_range_outside_for,
-    err_sema_range_bounds
+    err_sema_range_bounds,
+    // fly-lang/fly#397: the variable of a for-in is read-only
+    err_sema_forin_var_assign
 }
 
 // getDiagClass — the class of a diagnostic id.
@@ -751,6 +753,9 @@ public string getDescription(const DiagID id) {
     }
     if id == DiagID.err_sema_lambda_needs_type {
         return "a lambda needs a function type to go to: a variable, a parameter, a field or a return value of a function type"
+    }
+    if id == DiagID.err_sema_forin_var_assign {
+        return "cannot assign to '%0': it is the variable of a 'for … in'"
     }
     if id == DiagID.err_parser_range_outside_for {
         return "a range 'a..b' is written only after 'for x in': it is not a value"

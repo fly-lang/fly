@@ -1,0 +1,31 @@
+// The variable of a for-in is read-only (fly-lang/fly#397), not what it refers
+// to: a field or an element written through it, and `delete` of the object.
+import fly.data.List
+
+class Cell {
+    int v
+}
+
+void main() {
+    List<Cell> cells = new List<Cell>()
+    cells.add(new Cell())
+    cells.add(new Cell())
+    int sum = 0
+    for c in cells {
+        c.v = 3
+        sum = sum + c.v
+    }
+    int[][] rows = {{1, 2}, {3, 4}}
+    for row in rows {
+        row[0] = 9
+    }
+    for i in 0..1 {
+        int copy = i
+        copy = copy + 1
+        sum = sum + copy
+    }
+    for c in cells {
+        delete c
+    }
+    delete cells
+}

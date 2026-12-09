@@ -824,6 +824,15 @@ public class ResolverExpr {
     // the body (fly-lang/fly#259). A field or an element (`p.x`, `p[i]`) does not
     // mark `p`: const protects the variable, not what it refers to.
     public static void noteParamWrite(const Resolver r, const ASTExpr target) {
+        ResolverExpr.noteWrite(r, target, true)
+    }
+
+    // noteWrite — noteParamWrite, which with `assigns` also refuses the variable
+    // of a `for … in` (fly-lang/fly#397): it is a copy of the element, or the
+    // counter's value, and a new value in it would change neither the collection
+    // nor the count. Its fields and elements stay writable (`x.n = 1`), and
+    // `delete x` deletes the object it holds (assigns = false).
+    public static void noteWrite(const Resolver r, const ASTExpr target, const bool assigns) {
         ASTIdentifier id = target.asIdentifier()
         if id == null {
             return
@@ -838,6 +847,9 @@ public class ResolverExpr {
         Symbol s = syms.get(0)
         if s.getKind() == SymbolKind.PARAM {
             s.setWritten(true)
+        }
+        if assigns && s.isLoopVar() {
+            r.diagStr(target.getLoc(), DiagID.err_sema_forin_var_assign, id.getName())
         }
     }
 
