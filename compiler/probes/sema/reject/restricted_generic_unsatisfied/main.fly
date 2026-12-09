@@ -1,0 +1,28 @@
+// fly-lang/fly#386: a generic method may restrict its class's type parameter
+// too; its instances are refused on an instance that does not satisfy it.
+import fly.data.*
+
+class Sock {
+    public Sock() {
+    }
+}
+
+class Box<T> {
+    T a
+
+    public Box(const T a) {
+        this.a = a
+    }
+
+    public U pick<T : Comparable<T>, U>(const U x) {
+        return x
+    }
+}
+
+void main() {
+    Sock s = new Sock()
+    Box<Sock> b = new Box<Sock>(s)
+    int x = b.pick(3)
+    delete b
+    delete s
+}

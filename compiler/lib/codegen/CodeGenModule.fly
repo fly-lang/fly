@@ -943,7 +943,10 @@ public class CodeGenModule {
             int bi = 0
             while bi < ms2.size() {
                 SemaClassMethod m2 = ms2.get(bi)
-                if cls2.isFromHeader() == false || m2.isGenericInstance() {
+                // a method no call reached, or refused for its instance, has no
+                // code (fly-lang/fly#386)
+                bool noCode = m2.waitsForCall() || m2.isRefused()
+                if (cls2.isFromHeader() == false || m2.isGenericInstance()) && noCode == false {
                     CodeGenClass.genMethodBody(this, cls2, m2)
                 }
                 bi = bi + 1

@@ -730,6 +730,9 @@ public bool matchClassOrEqual(const SemaType pt, const SemaType at) {
     SemaTypeParam atp = at.asTypeParam()
     if atp != null {
         ac = ResolverBound.boundClass(atp.getBound())
+        if ac == null {
+            ac = ResolverBound.boundClass(atp.getRestriction())
+        }
     }
     if pc != null {
         if ac != null {

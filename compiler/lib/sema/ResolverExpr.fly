@@ -663,6 +663,9 @@ public class ResolverExpr {
         SemaTypeParam ptp = pt.asTypeParam()
         if ptp != null {
             pcls = ResolverBound.boundClass(ptp.getBound())
+            if pcls == null {
+                pcls = ResolverBound.boundClass(ptp.getRestriction())
+            }
         }
         if pcls == null {
             // A member of a value that is not an object (an array, a number, a
@@ -1078,6 +1081,9 @@ public bool typeParamAssignable(const SemaType lhs, const SemaType rhs) {
     }
     SemaClassType lc = lhs.asClass()
     SemaClassType bc = ResolverBound.boundClass(rtp.getBound())
+    if bc == null {
+        bc = ResolverBound.boundClass(rtp.getRestriction())
+    }
     if lc == null || bc == null {
         return false
     }

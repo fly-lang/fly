@@ -77,7 +77,7 @@ public class ResolverGenericMethod {
             return null
         }
         SymbolTable tplScope = tpl.getSymbols()
-        if ResolverBound.checkInstance(r, loc, am.getTypeParams(), types, tplScope.getParent(),
+        if ResolverBound.checkInstance(r, loc, ResolverGenericMethod.ownParams(tpl), types, tplScope.getParent(),
                 cls.getModule()) == false {
             return null
         }
@@ -106,6 +106,20 @@ public class ResolverGenericMethod {
         inst.setMethodTemplate(tpl)
         inst.setLinkName(key)
         insts.put(key, inst)
+        // what the template asks of its class's type parameters (fly-lang/fly#386)
+        if tpl.isRestricted() {
+            inst.setRestricted(true)
+            if tpl.isRefused() {
+                inst.refuse(tpl.getRefusedType(), tpl.getRefusedBound())
+            }
+            List<SemaTypeParam> rps = tpl.getRestrictedParams()
+            List<SemaType> rbs = tpl.getRestrictions()
+            int ri = 0
+            while ri < rps.size() {
+                inst.addRestriction(rps.get(ri), rbs.get(ri))
+                ri = ri + 1
+            }
+        }
 
         // the signature, in the class's file and scope: save what the call
         // being resolved still needs
@@ -145,7 +159,7 @@ public class ResolverGenericMethod {
         r.setPendingRefArg(savedArg)
 
         // code: for a class that has code, on concrete types only
-        if abstractArgs == false && ResolverClass.isTemplateClass(cls) == false {
+        if abstractArgs == false && ResolverClass.isTemplateClass(cls) == false && inst.isRefused() == false {
             cls.addMethod(inst)
             Registry reg = r.getReg()
             if cls.waitsForUse() {
@@ -155,5 +169,16 @@ public class ResolverGenericMethod {
             }
         }
         return inst
+    }
+
+    // ownParams — the type parameters `tpl` declares of its own, as written:
+    // the class's ones it restricts are not its (fly-lang/fly#386).
+    public static List<ASTType> ownParams(const SemaClassMethod tpl) {
+        List<ASTType> own = tpl.getOwnTypeParamAsts()
+        if own != null {
+            return own
+        }
+        ASTMethod am = tpl.getMethodAST()
+        return am.getTypeParams()
     }
 }

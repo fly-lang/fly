@@ -320,6 +320,10 @@ public class SemaArrayType : SemaType {
 public class SemaTypeParam : SemaType {
 
     SemaType bound   // null = unconstrained
+    // the constraint a method of its class adds while that method is checked:
+    // `sortedKeys<K : Comparable<K>>()` in `Table<K : Hashable<K>, V>`
+    // (fly-lang/fly#386); null outside such a method
+    SemaType restriction
 
     public SemaTypeParam(const string typeName) {
         super(SemaKind.TYPE_PARAM, typeName)
@@ -330,6 +334,12 @@ public class SemaTypeParam : SemaType {
     }
     public void setBound(const SemaType bound) {
         this.bound = bound
+    }
+    public SemaType getRestriction() {
+        return this.restriction
+    }
+    public void setRestriction(const SemaType restriction) {
+        this.restriction = restriction
     }
     public SemaTypeParam asTypeParam() {
         return this

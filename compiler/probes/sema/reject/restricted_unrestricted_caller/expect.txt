@@ -1,0 +1,1 @@
+'max' needs 'T' to implement 'Comparable<T>'

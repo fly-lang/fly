@@ -1,0 +1,38 @@
+// fly-lang/fly#386: a method that restricts its class's type parameter is
+// there only for the instances that satisfy it; a call on another is the error.
+import fly.data.*
+
+class Sock {
+    public Sock() {
+    }
+}
+
+class Pair<T> {
+    T a
+    T b
+
+    public Pair(const T a, const T b) {
+        this.a = a
+        this.b = b
+    }
+
+    public T first() {
+        return this.a
+    }
+
+    public T max<T : Comparable<T>>() {
+        if this.a.compare(this.b) >= 0 {
+            return this.a
+        }
+        return this.b
+    }
+}
+
+void main() {
+    Sock s = new Sock()
+    Pair<Sock> p = new Pair<Sock>(s, s)
+    Sock f = p.first()
+    Sock m = p.max()
+    delete p
+    delete s
+}

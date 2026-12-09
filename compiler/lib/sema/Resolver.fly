@@ -1085,6 +1085,18 @@ public class Resolver : ASTVisitor {
             delete b
         }
     }
+    public void diagStr3(const SourceLocation loc, const DiagID id, const string a0, const string a1,
+            const string a2) {
+        DiagnosticsEngine d = this.reg.getDiags()
+        if d != null {
+            DiagnosticBuilder b = d.report(loc, id)
+            b.addStr(a0)
+            b.addStr(a1)
+            b.addStr(a2)
+            b.emit()
+            delete b
+        }
+    }
 
     // ── main resolve driver ──────────────────────────────────────────────────
     // Function/class declaration happens during module.accept(). Here:

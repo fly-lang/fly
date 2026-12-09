@@ -1,7 +1,8 @@
 namespace probe.gmprog
 
 // The program side: the generic methods of a library class, instantiated here
-// from the header's text, calling the library's private method.
+// from the header's text, calling the library's private method; a generic
+// class's method that restricts T (fly-lang/fly#386).
 import fly.str
 import probe.gm
 
@@ -21,6 +22,13 @@ void main() {
     if b != 2 || str.equals(c, "x") == false || z != 0 {
         fail 2, "pick and zero"
     }
+    probe.gm.Rack<string> r = new probe.gm.Rack<string>("a", "b")
+    probe.gm.Rack<int> ri = new probe.gm.Rack<int>(4, 9)
+    if str.equals(r.top(), "b") == false || ri.top() != 9 || probe.gm.rackTop(5, 2) != 5 {
+        fail 4, "a method that restricts T, in the library and in the program"
+    }
+    delete ri
+    delete r
     if s.size() != 3 {
         fail 3, "the virtual size() after the generic methods, and the private bump()"
     }

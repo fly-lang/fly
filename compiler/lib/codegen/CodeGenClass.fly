@@ -2724,8 +2724,9 @@ public class CodeGenClass {
             return false
         }
         // an instance of a generic method is not virtual (fly-lang/fly#385):
-        // a library's table could never hold every type a program picks
-        if m.isGenericInstance() {
+        // a library's table could never hold every type a program picks; nor
+        // is a method that restricts its class's T (fly-lang/fly#386)
+        if m.isGenericInstance() || m.isRestricted() {
             return false
         }
         return true

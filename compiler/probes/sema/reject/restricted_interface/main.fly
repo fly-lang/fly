@@ -1,0 +1,10 @@
+// fly-lang/fly#386: a method that restricts its class's type parameter is not
+// virtual, and an interface declares only virtual methods.
+import fly.data.*
+
+interface Holder<T> {
+    T max<T : Comparable<T>>()
+}
+
+void main() {
+}

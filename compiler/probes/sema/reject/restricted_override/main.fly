@@ -1,0 +1,20 @@
+// fly-lang/fly#386: a method that restricts its class's type parameter is not
+// virtual: no method of a subclass stands for it.
+import fly.data.*
+
+class Box<T> {
+    T a
+
+    public int max<T : Comparable<T>>() {
+        return 1
+    }
+}
+
+class Sub<T> : Box<T> {
+    public int max() {
+        return 2
+    }
+}
+
+void main() {
+}

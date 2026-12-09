@@ -1,4 +1,5 @@
 import fly.assert
+import fly.data.*
 import fly.str
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -7,7 +8,8 @@ import fly.str
 // with inference, and bounds; explicit type arguments (fly-lang/fly#384).
 //
 // Assert codes: 1xx class instantiation, 2xx inference, 3xx bounds, 4xx mixes,
-// 5xx explicit type arguments, 6xx generic methods (fly-lang/fly#385).
+// 5xx explicit type arguments, 6xx generic methods (fly-lang/fly#385), 7xx
+// methods that restrict the class's type parameter (fly-lang/fly#386).
 // ─────────────────────────────────────────────────────────────────────────────
 
 public class ExecBox<T> {
@@ -132,6 +134,79 @@ public class ExecGmUtil {
 
 string execGmName(const ExecGmPerson p) {
     return p.name
+}
+
+// methods that restrict the class's type parameter (fly-lang/fly#386): each is
+// there only for the instances that satisfy its constraint
+public class ExecRmSock {
+    public int fd
+
+    public ExecRmSock(const int fd) {
+        this.fd = fd
+    }
+}
+
+public class ExecRmPair<T> {
+    public T a
+    public T b
+
+    public ExecRmPair(const T a, const T b) {
+        this.a = a
+        this.b = b
+    }
+
+    public T first() {
+        return this.a
+    }
+
+    public T max<T : Comparable<T>>() {
+        if this.a.compare(this.b) >= 0 {
+            return this.a
+        }
+        return this.b
+    }
+
+    public T min<T : Comparable<T>>() {
+        if this.max().compare(this.a) == 0 {
+            return this.b
+        }
+        return this.a
+    }
+
+    public bool same<T : Equatable<T>>() {
+        return this.a.equals(this.b)
+    }
+
+    public U choose<T : Comparable<T>, U>(const U x, const U y) {
+        if this.a.compare(this.b) >= 0 {
+            return x
+        }
+        return y
+    }
+}
+
+public class ExecRmTable<K : Hashable<K>, V> {
+    public K k1
+    public K k2
+    public V v
+
+    public ExecRmTable(const K k1, const K k2, const V v) {
+        this.k1 = k1
+        this.k2 = k2
+        this.v = v
+    }
+
+    public K smaller<K : Comparable<K>>() {
+        if this.k1.compare(this.k2) <= 0 {
+            return this.k1
+        }
+        return this.k2
+    }
+
+    public int hashOfSmaller<K : Comparable<K>>() {
+        K s = this.smaller()
+        return s.hash()
+    }
 }
 
 suite ExecGenericsSuite {
@@ -270,6 +345,40 @@ suite ExecGenericsSuite {
             assert.assertEqI(u.twice(true), 2, 631)
             assert.assertEqI(u.twice("s"), 2, 632)
             delete u
+        }
+    }
+
+    void restrictedTest() {
+        case "a restricted method on instances that satisfy it": {
+            ExecRmPair<int> nums = new ExecRmPair<int>(3, 7)
+            assert.assertEqI(nums.max(), 7, 701)
+            assert.assertEqI(nums.min(), 3, 702)
+            assert.assertTrue(nums.same() == false, 703)
+            ExecRmPair<string> words = new ExecRmPair<string>("pear", "apple")
+            assert.assertStr(words.max(), "pear", 704)
+            assert.assertStr(words.choose("x", "y"), "x", 705)
+            assert.assertEqI(nums.choose(1, 2), 2, 706)
+            delete words
+            delete nums
+        }
+        case "an instance that does not satisfy it keeps its other methods": {
+            ExecRmSock s1 = new ExecRmSock(1)
+            ExecRmSock s2 = new ExecRmSock(2)
+            ExecRmPair<ExecRmSock> socks = new ExecRmPair<ExecRmSock>(s1, s2)
+            assert.assertEqI(socks.first().fd, 1, 711)
+            delete socks
+            delete s2
+            delete s1
+        }
+        case "the class's constraint and the method's both hold": {
+            ExecRmTable<int, string> t = new ExecRmTable<int, string>(9, 4, "x")
+            assert.assertEqI(t.smaller(), 4, 721)
+            int four = 4
+            assert.assertEqI(t.hashOfSmaller(), four.hash(), 722)
+            ExecRmTable<string, int> u = new ExecRmTable<string, int>("b", "a", 1)
+            assert.assertStr(u.smaller(), "a", 723)
+            delete u
+            delete t
         }
     }
 }

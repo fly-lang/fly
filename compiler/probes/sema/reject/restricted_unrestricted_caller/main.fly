@@ -1,0 +1,22 @@
+// fly-lang/fly#386: the body of a method that does not restrict T is checked
+// with T as its class declares it, so it cannot call a restricted method.
+import fly.data.*
+
+class Box<T> {
+    T a
+
+    public Box(const T a) {
+        this.a = a
+    }
+
+    public T max<T : Comparable<T>>() {
+        return this.a
+    }
+
+    public T top() {
+        return this.max()
+    }
+}
+
+void main() {
+}

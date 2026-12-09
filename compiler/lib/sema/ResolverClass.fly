@@ -1196,10 +1196,17 @@ public class ResolverClass {
         SymbolTable mscope = r.getCurrentScope()
         SemaClassMethod meth = SemaBuilder.CreateClassMethod(cls, node, mscope)
         ResolverClass.checkMemberPlacement(r, cls, node.getModifiers())
-        // a generic method's own type parameters (fly-lang/fly#385)
-        bool generic = node.getTypeParams().size() > 0
+        // a generic method's own type parameters (fly-lang/fly#385), and the
+        // class's ones it restates to restrict them (fly-lang/fly#386)
+        List<ASTType> ownTps = ResolverClass.ownTypeParams(cls, node)
+        bool generic = ownTps.size() > 0
+        bool restricted = ownTps.size() < node.getTypeParams().size()
         if generic {
-            ResolverClass.declareMethodTypeParams(r, cls, meth, node)
+            ResolverClass.declareMethodTypeParams(r, cls, meth, node, ownTps)
+        }
+        meth.setOwnTypeParamAsts(ownTps)
+        if restricted {
+            ResolverClass.restrictMethod(r, cls, meth, node)
         }
         ASTBlockStmt body = node.getBody()
         // No body means ABSTRACT in ordinary source — but inside a preloaded
@@ -1304,8 +1311,28 @@ public class ResolverClass {
                 str.concat(str.concat("it is a generic method of '", bgo), "', and a generic method is not overridden"))
         }
 
+        // a method that restricts its class's type parameter is not virtual
+        // either (fly-lang/fly#386): it stands for no method of a base, and no
+        // method of a subclass stands for it
+        if meth.isConstructor() == false && meth.isDestructor() == false {
+            SemaClassMethod rinh = ResolverClass.inheritedMethod(cls, mn, meth.getParamTypes())
+            if rinh != null && (restricted || rinh.isRestricted()) {
+                string ro = "?"
+                SemaClassType roc = rinh.getClass()
+                if roc != null {
+                    ro = roc.getName()
+                }
+                string why = "it restricts the type parameter of its class, and such a method overrides nothing"
+                if rinh.isRestricted() {
+                    why = str.concat(str.concat("it is a method of '", ro),
+                        "' that restricts its class's type parameter, and such a method is not overridden")
+                }
+                r.diagStr2(node.getNameLoc(), DiagID.err_sema_declaration, mn, why)
+            }
+        }
+
         // Link this method to the base method it overrides (skip constructors).
-        if meth.isConstructor() == false && generic == false {
+        if meth.isConstructor() == false && generic == false && restricted == false {
             ResolverClass.linkOverride(cls, meth, mn)
             // `final` on the base method forbids exactly this link.
             SemaClassMethod ovr = meth.getOverridden()
@@ -1392,8 +1419,14 @@ public class ResolverClass {
             if isTemplate == false {
                 Registry reg = r.getReg()
                 // An unused CLASS specialization holds its bodies back until its
-                // first use (SemaClassType.markUsed queues them then).
-                if cls.waitsForUse() {
+                // first use (SemaClassType.markUsed queues them then). A method of
+                // it without a slot waits for its own first call, and one its
+                // argument does not satisfy gets no body (fly-lang/fly#386).
+                if meth.isRefused() {
+                    // no code: a call to it is the error
+                } elsif ResolverClass.waitsForCall(cls, meth) {
+                    meth.waitForUse(reg)
+                } elsif cls.waitsForUse() {
                     cls.deferBody(meth, reg)
                 } else {
                     reg.addBody(meth)
@@ -1463,12 +1496,117 @@ public class ResolverClass {
         }
     }
 
-    // declareMethodTypeParams — the type parameters of the generic method `meth`
-    // (fly-lang/fly#385), each a type in its scope, with its constraint. A
+    // ownTypeParams — the type parameters `node` declares of its own, without
+    // the class's ones it restates to restrict them (fly-lang/fly#386). A new
+    // list: the caller deletes it.
+    public static List<ASTType> ownTypeParams(const SemaClassType cls, const ASTMethod node) {
+        List<ASTType> own = new List<ASTType>()
+        List<ASTType> tps = node.getTypeParams()
+        int i = 0
+        while i < tps.size() {
+            ASTType at = tps.get(i)
+            ASTTypeParam tp = at.asTypeParam()
+            if tp == null || ResolverClass.classHasTypeParam(cls, tp.getName()) == false {
+                own.add(at)
+            }
+            i = i + 1
+        }
+        return own
+    }
+
+    // restrictMethod — the type parameters of its class that `node` restates
+    // with a constraint (fly-lang/fly#386), `public void sort<T : Comparable<T>>()`:
+    // the method is for the instances that satisfy it. Like a generic method it is
+    // not virtual. On the class as written, where T is still abstract, the
+    // constraint is recorded and checked where the method is called; on an
+    // instance it holds for the argument, or the method is refused.
+    public static void restrictMethod(const Resolver r, const SemaClassType cls, const SemaClassMethod meth,
+            const ASTMethod node) {
+        meth.setRestricted(true)
+        SemaBuilderModifiers rm = SemaBuilderModifiers.Build(node.getModifiers())
+        if meth.getTypeParams().size() == 0 {
+            if cls.getClassKind() == SemaClassKind.INTERFACE {
+                r.diagStr2(node.getNameLoc(), DiagID.err_sema_declaration, node.getName(),
+                    str.concat("a method that restricts its class's type parameter is not virtual, and an ",
+                        "interface declares only virtual methods"))
+            } elsif rm.isAbstract() {
+                r.diagStr2(node.getNameLoc(), DiagID.err_sema_declaration, node.getName(),
+                    "a method that restricts its class's type parameter is not virtual: it cannot be abstract")
+            }
+        }
+        SymbolTable sc = r.getCurrentScope()
+        List<ASTType> tps = node.getTypeParams()
+        int i = 0
+        while i < tps.size() {
+            ASTType at = tps.get(i)
+            ASTTypeParam tp = at.asTypeParam()
+            if tp != null && ResolverClass.classHasTypeParam(cls, tp.getName()) {
+                ResolverClass.restrictOne(r, cls, meth, node, at, tp, sc)
+            }
+            i = i + 1
+        }
+    }
+
+    // restrictOne — the class's type parameter `tp`, restated by the method
+    // `meth` with its constraint.
+    public static void restrictOne(const Resolver r, const SemaClassType cls, const SemaClassMethod meth,
+            const ASTMethod node, const ASTType at, const ASTTypeParam tp, const SymbolTable sc) {
+        string name = tp.getName()
+        ASTType bt = tp.getBound()
+        if bt == null {
+            r.diagStr2(at.getLoc(), DiagID.err_sema_declaration, node.getName(),
+                str.concat(str.concat("'", name),
+                    "' is a type parameter of its class: a method restates it only to add a constraint"))
+            return
+        }
+        // what T is here: the class's parameter, or an instance's argument
+        SemaType cur = null
+        List<Symbol> syms = sc.lookupTypeInParents(name)
+        if syms != null && syms.size() > 0 {
+            Symbol s0 = syms.get(0)
+            cur = s0.getTypeRef()
+        }
+        r.setCurrentType(null)
+        bt.accept(r)
+        SemaType st = r.getCurrentType()
+        if st == null || cur == null {
+            return
+        }
+        SemaClassType bcls = ResolverBound.boundClass(st)
+        if bcls == null {
+            r.diagStr(bt.getLoc(), DiagID.err_sema_bound_not_type, ResolverBound.display(st))
+            return
+        }
+        SemaTypeParam ctp = cur.asTypeParam()
+        if ctp != null {
+            meth.addRestriction(ctp, st)
+        } elsif ResolverBound.mentionsTypeParam(cur) == false {
+            if ResolverBound.satisfies(cur, bcls) == false && meth.isRefused() == false {
+                meth.refuse(ResolverBound.display(cur), st)
+            }
+        }
+    }
+
+    // waitsForCall — a method of an instance of a generic class whose code waits
+    // for its first call (fly-lang/fly#386): one without a slot of the method
+    // table, so that nothing but a call reaches it. A constructor and a
+    // destructor are reached without one, by `new` and `delete`.
+    public static bool waitsForCall(const SemaClassType cls, const SemaClassMethod meth) {
+        if cls.getGenericTemplate() == null || cls.getClassKind() != SemaClassKind.CLASS {
+            return false
+        }
+        if meth.isConstructor() || meth.isDestructor() {
+            return false
+        }
+        return meth.isRestricted() || meth.isStatic() || meth.getVisibility() == SemaVisibilityKind.PRIVATE
+    }
+
+    // declareMethodTypeParams — the type parameters `tps` of the generic method
+    // `meth` (fly-lang/fly#385), each a type in its scope, with its constraint. A
     // generic method is not virtual: an interface does not declare one and it is
     // not abstract.
     public static void declareMethodTypeParams(const Resolver r, const SemaClassType cls, const SemaClassMethod meth,
-            const ASTMethod node) {
+            const ASTMethod node, const List<ASTType> tps) {
         SemaBuilderModifiers gm = SemaBuilderModifiers.Build(node.getModifiers())
         if cls.getClassKind() == SemaClassKind.INTERFACE {
             r.diagStr2(node.getNameLoc(), DiagID.err_sema_declaration, node.getName(),
@@ -1479,16 +1617,11 @@ public class ResolverClass {
                 "a generic method is not virtual: it cannot be abstract")
         }
         SymbolTable sc = r.getCurrentScope()
-        List<ASTType> tps = node.getTypeParams()
         int i = 0
         while i < tps.size() {
             ASTType at = tps.get(i)
             ASTTypeParam tp = at.asTypeParam()
             if tp != null {
-                if ResolverClass.classHasTypeParam(cls, tp.getName()) {
-                    r.diagStr2(at.getLoc(), DiagID.err_sema_declaration, node.getName(),
-                        str.concat(str.concat("'", tp.getName()), "' is already a type parameter of its class"))
-                }
                 SemaTypeParam sp = new SemaTypeParam(tp.getName())
                 meth.addTypeParam(sp)
                 Symbol psym = new Symbol(tp.getName(), SymbolKind.CLASS, sp)

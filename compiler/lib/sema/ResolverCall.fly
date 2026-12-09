@@ -416,6 +416,14 @@ public class ResolverCall {
             }
         }
         ResolverCall.checkPrivileged(r, node, sema)
+        // a method that restricts its class's type parameter (fly-lang/fly#386)
+        SemaFunctionBase rfn = sema.getFunction()
+        if rfn != null {
+            SemaClassMethod rcm = rfn.asClassMethod()
+            if rcm != null {
+                bool _rok = ResolverBound.checkRestricted(r, node.getLoc(), rcm)
+            }
+        }
         ResolverCall.checkArgNarrowing(r, sema, astArgs, argExprs, argLits)
         // Multi-assignment verification (B027): the parser lowered `q, r = f(x)`
         // to the full call form and recorded the receiver count — the matched
@@ -1463,6 +1471,13 @@ public class ResolverCall {
         SemaTypeParam ptp = parentType.asTypeParam()
         if ptp != null {
             Symbol bsym = ResolverBound.lookupInBound(r.getReg(), ptp, node.getName(), argTypes)
+            // and in the constraint a restricting method adds (fly-lang/fly#386)
+            Symbol rsym = ResolverBound.lookupInRestriction(r.getReg(), ptp, node.getName(), argTypes)
+            if bsym == null {
+                bsym = rsym
+            } elsif rsym != null && bsym.getRef() != rsym.getRef() {
+                r.diagStr2(node.getLoc(), DiagID.err_sema_restricted_ambiguous, node.getName(), ptp.getName())
+            }
             return ResolverCall.makeCall(node, bsym)
         }
         SemaClassType cls = parentType.asClass()

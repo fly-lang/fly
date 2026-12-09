@@ -1,0 +1,20 @@
+// fly-lang/fly#386: in a method that restricts T, T satisfies the class's
+// constraint and the method's; a method both declare is ambiguous.
+interface Keyed<T> {
+    int key()
+}
+
+interface Ranked<T> {
+    int key()
+}
+
+class Box<T : Keyed<T>> {
+    T a
+
+    public int k<T : Ranked<T>>() {
+        return this.a.key()
+    }
+}
+
+void main() {
+}

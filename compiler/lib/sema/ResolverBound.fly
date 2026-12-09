@@ -383,6 +383,74 @@ public class ResolverBound {
         return ResolverCall.lookupMethodInHierarchy(reg, bc, name, argTypes)
     }
 
+    // lookupInRestriction — the method `name` called on a value of `tp` in the
+    // body of a method that restricts it (fly-lang/fly#386), looked up in the
+    // constraint that method adds.
+    public static Symbol lookupInRestriction(const Registry reg, const SemaTypeParam tp, const string name,
+            const List<SemaType> argTypes) {
+        SemaClassType rc = ResolverBound.boundClass(tp.getRestriction())
+        if rc == null {
+            return null
+        }
+        return ResolverCall.lookupMethodInHierarchy(reg, rc, name, argTypes)
+    }
+
+    // typeParamSatisfies — does the abstract `tp` satisfy the constraint `b`:
+    // its own constraint, or the one the method being checked adds to it, is `b`
+    // or derives from it.
+    public static bool typeParamSatisfies(const SemaTypeParam tp, const SemaClassType b) {
+        SemaClassType bc = ResolverBound.boundClass(tp.getBound())
+        if bc != null && bc.isDerivedOrEquals(b) {
+            return true
+        }
+        SemaClassType rc = ResolverBound.boundClass(tp.getRestriction())
+        if rc != null && rc.isDerivedOrEquals(b) {
+            return true
+        }
+        return false
+    }
+
+    // checkRestricted — a call at `loc` of the method `m` that restricts its
+    // class's type parameter (fly-lang/fly#386): refused on an instance whose
+    // argument does not satisfy the constraint, and where the parameter is still
+    // abstract allowed when it satisfies it here. False when reported.
+    public static bool checkRestricted(const Resolver r, const SourceLocation loc, const SemaClassMethod m) {
+        if m.isRestricted() == false {
+            return true
+        }
+        if m.isRefused() {
+            ResolverBound.reportRestricted(r, loc, m.getName(), m.getRefusedType(), m.getRefusedBound())
+            return false
+        }
+        List<SemaTypeParam> tps = m.getRestrictedParams()
+        List<SemaType> bs = m.getRestrictions()
+        bool ok = true
+        int i = 0
+        while i < tps.size() {
+            SemaTypeParam tp = tps.get(i)
+            SemaType b = bs.get(i)
+            SemaClassType bcls = ResolverBound.boundClass(b)
+            if bcls != null && ResolverBound.typeParamSatisfies(tp, bcls) == false {
+                ResolverBound.reportRestricted(r, loc, m.getName(), tp.getName(), b)
+                ok = false
+            }
+            i = i + 1
+        }
+        return ok
+    }
+
+    // reportRestricted — `name` needs `typeName` to satisfy the constraint `b`.
+    public static void reportRestricted(const Resolver r, const SourceLocation loc, const string name,
+            const string typeName, const SemaType b) {
+        SemaClassType bcls = ResolverBound.boundClass(b)
+        string bn = ResolverBound.display(b)
+        if bcls != null && bcls.getClassKind() == SemaClassKind.CLASS {
+            r.diagStr3(loc, DiagID.err_sema_restricted_not_subclass, name, typeName, bn)
+        } else {
+            r.diagStr3(loc, DiagID.err_sema_restricted_unsatisfied, name, typeName, bn)
+        }
+    }
+
     // valueMethod — `x.equals(y)`, `x.compare(y)` or `x.hash()` on a value type
     // that has them on its own (valueSatisfies), y of the type of x: a
     // SemaValueOp. Null for anything else, and for a struct that declares the

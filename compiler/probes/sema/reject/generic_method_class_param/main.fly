@@ -1,5 +1,5 @@
-// fly-lang/fly#385: a method's own type parameter is a new name; restating
-// the class's is fly-lang/fly#386.
+// fly-lang/fly#386: a method restates its class's type parameter only to
+// restrict it; without a constraint there is nothing to restrict.
 class Box<T> {
     public Box() {
     }
