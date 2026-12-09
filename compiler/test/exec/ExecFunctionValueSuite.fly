@@ -100,6 +100,21 @@ public class FvHolder {
     }
 }
 
+// a field, then a function-typed field without a modifier (fly-lang/fly#402)
+public class FvScaled {
+    int n
+    (int)(const int) op
+
+    public FvScaled(const int n, const (int)(const int) op) {
+        this.n = n
+        this.op = op
+    }
+
+    public int run() {
+        return this.op(this.n)
+    }
+}
+
 public class FvSorter<T> {
     (bool)(const T, const T) less
     public FvSorter(const (bool)(const T, const T) less) {
@@ -242,6 +257,13 @@ suite ExecFunctionValueSuite {
                 n = n + g(1)
             }
             assert.assertEqI(n, 3, 422)
+        }
+        case "a function-typed field after a field": {
+            FvScaled s = new FvScaled(5, fvSquare)
+            assert.assertEqI(s.run(), 25, 441)
+            s.n = 4
+            assert.assertEqI(s.run(), 16, 442)
+            delete s
         }
         case "a function type over a class's type parameter": {
             FvSorter<int> s = new FvSorter<int>(fvLessI)

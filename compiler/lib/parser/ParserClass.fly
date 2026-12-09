@@ -143,20 +143,24 @@ public class ParserClass {
             delete mtps
             mtps = p.parseTypeParams()
         }
-        if mtps.size() > 0 && p.curIsPunct("(") == false {
+        // `(` opens the parameter list, unless it begins the next line with a
+        // function-typed member `(int)() f` (fly-lang/fly#402): then `int n`
+        // above it is a field
+        bool opens = ParserExpr.callOpens(p)
+        if mtps.size() > 0 && opens == false {
             p.reportErr(DiagID.err_parser_identifier_expected)
             delete mmods
             delete retTypes
             delete mtps
             return
         }
-        if retTypes.size() > 1 && p.curIsPunct("(") == false {
+        if retTypes.size() > 1 && opens == false {
             p.reportErr(DiagID.err_parser_identifier_expected)
             delete mmods
             delete retTypes
             return
         }
-        if p.curIsPunct("(") {
+        if opens {
             List<ASTParam> params = p.parseParams()
             bool mnf = p.parseNofail()
             ASTBlockStmt mbody = null
