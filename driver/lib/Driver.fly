@@ -2052,6 +2052,11 @@ public class Driver {
         if pr != 0 {
             return pr
         }
+        // a `manifest.fly` with no `Manifest.fly` is a project with a misnamed
+        // manifest: every project command stops on it (fly-lang/fly#404)
+        if str.equals(cmd, "fmt") == false && fly.driver.misnamedManifest("") {
+            return 1
+        }
         if str.equals(cmd, "init") {
             return fly.driver.cmdInit(this.pkgValue("--name"), this.pkgValue("--version"))
         }

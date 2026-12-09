@@ -204,7 +204,7 @@ public class DepBuilder {
             LockedPackage p = lf.packageAt(i)
             string dir = this.dirOf(p, cache)
             string mf = path.join(dir, "Manifest.fly")
-            if str.isEmpty(dir) || fs.exists(mf) == false {
+            if str.isEmpty(dir) || manifestState(dir) != 0 {
                 this.missing = p.getName()
                 delete cache
                 return false

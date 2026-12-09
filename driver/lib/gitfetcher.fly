@@ -243,7 +243,7 @@ public class GitFetcher {
     // manifest parser code.
     public Manifest readManifest(const string name, const string entry, int errOut) {
         string mpath = str.concat(entry, "/Manifest.fly")
-        if fs.exists(mpath) == false {
+        if manifestState(entry) != 0 {
             errOut = 1
             return new Manifest()
         }

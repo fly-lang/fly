@@ -1161,9 +1161,11 @@ public class Frontend {
                     // a file with no namespace is mapped under the empty name:
                     // the default namespace (fly-lang/fly#278)
                     // — except a project's manifest: Manifest.fly with no
-                    // namespace describes the build, it is not one of its sources
+                    // namespace describes the build, it is not one of its sources.
+                    // Only that name (fly-lang/fly#404): a `manifest.fly` is a source
+                    // like any other
                     string ns = this.extractNs(full)
-                    bool isManifest = str.equals(entry, "Manifest.fly") || str.equals(entry, "manifest.fly")
+                    bool isManifest = str.equals(entry, "Manifest.fly")
                     bool take = str.isEmpty(ns) == false || isManifest == false
                     // the default namespace is taken from its own directories
                     // when the options name them (FrontendOptions.addDefaultNsDir)

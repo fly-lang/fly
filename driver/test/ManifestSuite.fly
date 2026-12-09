@@ -1142,7 +1142,9 @@ suite ManifestSuite {
             delete none
             delete w
         }
-        case "lowercase manifest.fly is accepted": {
+        // fly-lang/fly#404: only `Manifest.fly` is a manifest. The listing
+        // decides, so Windows and macOS (case-insensitive) agree with Linux.
+        case "a lowercase manifest.fly is not a manifest": {
             string repo = env.cwdGet()
             string proj = path.join(tmpBase(), "man_suite_paths_lc")
             fs.dirDeleteAll(proj)
@@ -1153,18 +1155,47 @@ suite ManifestSuite {
             w.setVersion("0.3.0")
             string src = w.serialize()
             fs.writeStr("manifest.fly", src, 420)
-            // Windows resolves either spelling case-insensitively, so only assert
-            // that SOME spelling is found and that it loads.
             string p2 = driver.manifestPath()
             int e2 = 0
             Manifest m2 = driver.loadManifest(e2)
-            string n2 = m2.getName()
+            int state = manifestState("")
+            bool refused = driver.misnamedManifest("")
             env.cwdSet(repo)
             fs.dirDeleteAll(proj)
-            assert.assertNotEmpty(p2, 276)
-            assert.assertEqI(e2, 0, 277)
-            assert.assertStr(n2, "lcapp", 278)
+            assert.assertStr(p2, "", 276)
+            assert.assertEqI(e2, 2, 277)
+            assert.assertEqI(state, 1, 278)
+            assert.assertTrue(refused, 279)
             delete m2
+            delete w
+        }
+        case "manifestState reads the names a directory lists": {
+            string repo = env.cwdGet()
+            string proj = path.join(tmpBase(), "man_suite_paths_both")
+            fs.dirDeleteAll(proj)
+            fs.dirCreateAll(proj, 493)
+            string up = path.join(proj, "up")
+            string low = path.join(proj, "low")
+            fs.dirCreateAll(up, 493)
+            fs.dirCreateAll(low, 493)
+            Manifest w = new Manifest()
+            w.setName("upapp")
+            w.setVersion("0.4.0")
+            fs.writeStr(path.join(up, "Manifest.fly"), w.serialize(), 420)
+            fs.writeStr(path.join(low, "manifest.fly"), w.serialize(), 420)
+            int sUp = manifestState(up)
+            int sLow = manifestState(low)
+            int sNone = manifestState(path.join(proj, "none"))
+            env.cwdSet(up)
+            string p3 = driver.manifestPath()
+            bool refused = driver.misnamedManifest("")
+            env.cwdSet(repo)
+            fs.dirDeleteAll(proj)
+            assert.assertEqI(sUp, 0, 1290)
+            assert.assertEqI(sLow, 1, 1291)
+            assert.assertEqI(sNone, 2, 1292)
+            assert.assertStr(p3, "Manifest.fly", 1293)
+            assert.assertFalse(refused, 1294)
             delete w
         }
     }

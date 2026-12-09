@@ -18,21 +18,34 @@ import fly.compiler.parser.scanTopLevelDecls
 // notice for them.
 // ─────────────────────────────────────────────────────────────────────────────
 
-// manifestPath — the project manifest in the current directory: `Manifest.fly`
-// (canonical) or its lowercase alias `manifest.fly`. Empty string if neither
-// exists. Every package command reads the manifest through this so both spellings
-// are accepted uniformly.
+// manifestPath — the project manifest in the current directory, `Manifest.fly`;
+// "" when there is none. Only that name is a manifest (fly-lang/fly#404): a
+// `manifest.fly` is refused by misnamedManifest before a command runs.
 public string manifestPath() {
-    if fs.exists("Manifest.fly") {
+    if manifestState("") == 0 {
         return "Manifest.fly"
-    }
-    if fs.exists("manifest.fly") {
-        return "manifest.fly"
     }
     return ""
 }
 
-// loadManifest — read ./Manifest.fly (or ./manifest.fly), a class extending
+// misnamedManifest — does `dir` ("" = the current one) hold a `manifest.fly`
+// and no `Manifest.fly`? True after the error that says to rename it. Up to
+// 0.17 the lowercase name was read as a manifest too, and next to a
+// `Manifest.fly` ignored without a word (fly-lang/fly#404).
+public bool misnamedManifest(const string dir) {
+    if manifestState(dir) != 1 {
+        return false
+    }
+    string file = "manifest.fly"
+    if str.isEmpty(dir) == false {
+        file = path.join(dir, file)
+    }
+    io.printErrLn(str.concat(str.concat("error: '", file),
+            "' is not a project manifest: a manifest is named 'Manifest.fly', rename it"))
+    return true
+}
+
+// loadManifest — read ./Manifest.fly, a class extending
 // fly.meta.Manifest, with the compiler's own parser. errOut: 0 ok, 2 = missing,
 // else the reader code (210 parse error / 211 no fly.meta.Manifest class / 212
 // the manifest does not respect the schema: each issue is printed here, as
@@ -106,7 +119,7 @@ public void manifestError(const int e) {
         io.printErrLn("error: Manifest.fly is not valid")
         return
     }
-    string where = "no valid Manifest.fly / manifest.fly in the current directory"
+    string where = "no valid Manifest.fly in the current directory"
     io.printErrLn(str.concat("error: ", str.concat(where, " (a class extending fly.meta.Manifest)")))
 }
 
@@ -662,7 +675,7 @@ public class RealFetcher : ManifestFetcher {
             // a path dependency is read where it is (fly-lang/fly#301: it used to
             // be cloned as a git repository with no address)
             string dir = dep.getPath()
-            if fs.exists(path.join(dir, "Manifest.fly")) == false {
+            if manifestState(dir) != 0 {
                 string what = str.concat("dependency '", str.concat(name, "': no Manifest.fly in '"))
                 this.errors.add(str.concat(what, str.concat(dir, "'")))
                 return null
