@@ -45,6 +45,10 @@ public class SemaExpr : SemaNode {
                         // (fly-lang/fly#324). A plain field, like escapedFlag.
     bool capturedFlag   // a lambda's copy of a variable of the code around it
                         // (fly-lang/fly#378): read-only, like a const
+    int nameReads       // a local or a parameter: how many times its name was
+                        // resolved as a value, a lambda's capture of it included
+                        // (fly-lang/fly#379, CodeGenEscape). A plain field, like
+                        // escapedFlag.
 
     public SemaExpr(const SemaKind kind, const SemaType type) {
         super(kind)
@@ -55,6 +59,7 @@ public class SemaExpr : SemaNode {
         this.constVar = false
         this.staticStorage = false
         this.capturedFlag = false
+        this.nameReads = 0
     }
 
     public SemaType getType() {
@@ -88,6 +93,14 @@ public class SemaExpr : SemaNode {
     }
     public void setCaptured(const bool c) {
         this.capturedFlag = c
+    }
+    // getNameReads / addNameRead — the reads of a local or a parameter by its
+    // name (fly-lang/fly#379)
+    public int getNameReads() {
+        return this.nameReads
+    }
+    public void addNameRead() {
+        this.nameReads = this.nameReads + 1
     }
     public bool isStaticStorage() {
         return this.staticStorage

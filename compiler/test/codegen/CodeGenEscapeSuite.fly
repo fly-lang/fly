@@ -1,0 +1,409 @@
+namespace fly.compiler.codegen.test.escape
+
+import fly.compiler.basic.*
+import fly.compiler.ast.*
+import fly.compiler.parser.*
+import fly.compiler.sema.*
+import fly.compiler.codegen.*
+import fly.data.*
+import fly.assert
+import fly.os.fs
+import fly.str
+import fly.test.util.*
+
+// ─────────────────────────────────────────────────────────────────────────────
+// CodeGenEscapeSuite — where the environment of a lambda that captures goes
+// (fly-lang/fly#379). A lambda whose value never leaves — lent to a const
+// parameter that its function only calls or lends on, or kept in a local only
+// called or lent that way — gets its environment on the stack of `main`: no
+// `malloc` there. Every other one gets it on the heap, as before.
+//
+// Each program captures only an int and builds no string, so a `malloc` in
+// `main` is the environment's.
+//
+// Assert codes: 1xx lent to a function, 2xx kept in a local, 3xx methods,
+// 4xx generics.
+// ─────────────────────────────────────────────────────────────────────────────
+
+suite CodeGenEscapeSuite {
+
+    void lentTest() {
+        case "a lambda lent to a parameter that is only called": {
+            string m = mainIR("
+                int count(const int n, const (bool)(const int) keep) \x7B
+                    int c = 0
+                    int x = 0
+                    while x < n \x7B
+                        if keep(x) \x7B
+                            c = c + 1
+                        \x7D
+                        x = x + 1
+                    \x7D
+                    return c
+                \x7D
+                void main() \x7B
+                    int k = 5
+                    int q = count(10, (const int x) \x7B
+                        return x > k
+                    \x7D)
+                    fail q
+                \x7D
+            ")
+            assert.assertFalse(str.contains(m, "@malloc"), 101)
+            assert.assertTrue(str.contains(m, "env.stack"), 102)
+        }
+        case "lent on through two functions": {
+            string m = mainIR("
+                int inner(const (int)(const int) g) \x7B
+                    return g(1)
+                \x7D
+                int outer(const (int)(const int) g) \x7B
+                    return inner(g) + g(2)
+                \x7D
+                void main() \x7B
+                    int k = 5
+                    int q = outer((const int x) \x7B
+                        return x + k
+                    \x7D)
+                    fail q
+                \x7D
+            ")
+            assert.assertFalse(str.contains(m, "@malloc"), 103)
+        }
+        case "a recursive function that lends the value to itself": {
+            string m = mainIR("
+                int sum(const int n, const (int)(const int) g) \x7B
+                    if n == 0 \x7B
+                        return 0
+                    \x7D
+                    return g(n) + sum(n - 1, g)
+                \x7D
+                void main() \x7B
+                    int k = 2
+                    int q = sum(4, (const int x) \x7B
+                        return x * k
+                    \x7D)
+                    fail q
+                \x7D
+            ")
+            assert.assertFalse(str.contains(m, "@malloc"), 104)
+        }
+        case "a parameter stored in a field: on the heap": {
+            string m = mainIR("
+                class Box \x7B
+                    public (int)() f
+                    public Box() \x7B \x7D
+                \x7D
+                void keep(const Box b, const (int)() g) \x7B
+                    b.f = g
+                \x7D
+                void main() \x7B
+                    int k = 5
+                    Box b = new Box()
+                    keep(b, () \x7B
+                        return k
+                    \x7D)
+                    int q = b.f()
+                    delete b
+                    fail q
+                \x7D
+            ")
+            assert.assertTrue(str.contains(m, "@malloc"), 105)
+        }
+        case "a parameter returned: on the heap": {
+            string m = mainIR("
+                (int)() same(const (int)() g) \x7B
+                    return g
+                \x7D
+                void main() \x7B
+                    int k = 5
+                    (int)() h = same(() \x7B
+                        return k
+                    \x7D)
+                    fail h()
+                \x7D
+            ")
+            assert.assertTrue(str.contains(m, "@malloc"), 106)
+        }
+        case "a parameter captured by another lambda: on the heap": {
+            string m = mainIR("
+                (int)() wrap(const (int)() g) \x7B
+                    return () \x7B
+                        return g() + 1
+                    \x7D
+                \x7D
+                void main() \x7B
+                    int k = 5
+                    (int)() h = wrap(() \x7B
+                        return k
+                    \x7D)
+                    fail h()
+                \x7D
+            ")
+            assert.assertTrue(str.contains(m, "@malloc"), 107)
+        }
+        case "a parameter that is not const: on the heap": {
+            string m = mainIR("
+                int run((int)() g) \x7B
+                    return g()
+                \x7D
+                void main() \x7B
+                    int k = 5
+                    int q = run(() \x7B
+                        return k
+                    \x7D)
+                    fail q
+                \x7D
+            ")
+            assert.assertTrue(str.contains(m, "@malloc"), 108)
+        }
+        case "a call through a function value: on the heap": {
+            string m = mainIR("
+                int run(const (int)() g) \x7B
+                    return g()
+                \x7D
+                void main() \x7B
+                    int k = 5
+                    (int)(const (int)()) r = run
+                    int q = r(() \x7B
+                        return k
+                    \x7D)
+                    fail q
+                \x7D
+            ")
+            assert.assertTrue(str.contains(m, "@malloc"), 109)
+        }
+    }
+
+    void localTest() {
+        case "a local only called and lent": {
+            string m = mainIR("
+                int run(const (int)(const int) g) \x7B
+                    return g(3)
+                \x7D
+                void main() \x7B
+                    int k = 5
+                    (int)(const int) add = (const int x) \x7B
+                        return x + k
+                    \x7D
+                    int q = add(1) + run(add) + run(add)
+                    fail q
+                \x7D
+            ")
+            assert.assertFalse(str.contains(m, "@malloc"), 201)
+            assert.assertTrue(str.contains(m, "env.stack"), 202)
+        }
+        case "a local copied to another: on the heap": {
+            string m = mainIR("
+                void main() \x7B
+                    int k = 5
+                    (int)() f = () \x7B
+                        return k
+                    \x7D
+                    (int)() g = f
+                    fail g()
+                \x7D
+            ")
+            assert.assertTrue(str.contains(m, "@malloc"), 203)
+        }
+        case "a local assigned again: on the heap": {
+            string m = mainIR("
+                void main() \x7B
+                    int k = 5
+                    (int)() f = () \x7B
+                        return k
+                    \x7D
+                    int a = f()
+                    f = () \x7B
+                        return k + 1
+                    \x7D
+                    fail a + f()
+                \x7D
+            ")
+            assert.assertTrue(str.contains(m, "@malloc"), 204)
+        }
+        case "a local made in a loop and only called": {
+            string m = mainIR("
+                void main() \x7B
+                    int sum = 0
+                    int i = 1
+                    while i <= 3 \x7B
+                        (int)() f = () \x7B
+                            return i * 100
+                        \x7D
+                        sum = sum + f()
+                        i = i + 1
+                    \x7D
+                    fail sum
+                \x7D
+            ")
+            assert.assertFalse(str.contains(m, "@malloc"), 205)
+        }
+    }
+
+    void methodTest() {
+        case "a method of a class nobody extends": {
+            string m = mainIR("
+                class Runner \x7B
+                    public Runner() \x7B \x7D
+                    public int run(const (int)() g) \x7B
+                        return g()
+                    \x7D
+                \x7D
+                void main() \x7B
+                    int k = 5
+                    Runner r = new Runner()
+                    int q = r.run(() \x7B
+                        return k
+                    \x7D)
+                    delete r
+                    fail q
+                \x7D
+            ")
+            assert.assertFalse(str.contains(m, "@malloc"), 301)
+        }
+        case "an interface whose implementations only call": {
+            string m = mainIR("
+                interface Runs \x7B
+                    public int run(const (int)() g)
+                \x7D
+                class A : Runs \x7B
+                    public A() \x7B \x7D
+                    public int run(const (int)() g) \x7B
+                        return g()
+                    \x7D
+                \x7D
+                class B : Runs \x7B
+                    public B() \x7B \x7D
+                    public int run(const (int)() g) \x7B
+                        return g() + g()
+                    \x7D
+                \x7D
+                void main() \x7B
+                    int k = 5
+                    Runs r = new B()
+                    int q = r.run(() \x7B
+                        return k
+                    \x7D)
+                    delete r
+                    A a = new A()
+                    delete a
+                    fail q
+                \x7D
+            ")
+            assert.assertFalse(str.contains(m, "@malloc"), 302)
+        }
+        case "an implementation that stores the value: on the heap": {
+            string m = mainIR("
+                interface Runs \x7B
+                    public int run(const (int)() g)
+                \x7D
+                class A : Runs \x7B
+                    public A() \x7B \x7D
+                    public int run(const (int)() g) \x7B
+                        return g()
+                    \x7D
+                \x7D
+                class B : Runs \x7B
+                    (int)() kept
+                    public B() \x7B \x7D
+                    public int run(const (int)() g) \x7B
+                        this.kept = g
+                        return 0
+                    \x7D
+                \x7D
+                void main() \x7B
+                    int k = 5
+                    Runs r = new A()
+                    int q = r.run(() \x7B
+                        return k
+                    \x7D)
+                    delete r
+                    B b = new B()
+                    delete b
+                    fail q
+                \x7D
+            ")
+            assert.assertTrue(str.contains(m, "@malloc"), 303)
+        }
+        case "a constructor that only calls": {
+            string m = mainIR("
+                class Sum \x7B
+                    int v
+                    public Sum(const (int)() g) \x7B
+                        this.v = g()
+                    \x7D
+                    public int get() \x7B
+                        return this.v
+                    \x7D
+                \x7D
+                void main() \x7B
+                    int k = 5
+                    Sum s = new Sum(() \x7B
+                        return k
+                    \x7D)
+                    int q = s.get()
+                    delete s
+                    fail q
+                \x7D
+            ")
+            assert.assertFalse(str.contains(m, "@malloc"), 304)
+        }
+    }
+
+    void genericTest() {
+        case "a generic function": {
+            string m = mainIR("
+                T pick<T>(const T a, const T b, const (bool)(const T, const T) first) \x7B
+                    if first(a, b) \x7B
+                        return a
+                    \x7D
+                    return b
+                \x7D
+                void main() \x7B
+                    int k = 0
+                    int q = pick(3, 4, (const int a, const int b) \x7B
+                        return a + k > b
+                    \x7D)
+                    fail q
+                \x7D
+            ")
+            assert.assertFalse(str.contains(m, "@malloc"), 401)
+        }
+        case "a method of a generic class": {
+            string m = mainIR("
+                class Cell<T> \x7B
+                    T v
+                    public Cell(const T v) \x7B
+                        this.v = v
+                    \x7D
+                    public bool check(const (bool)(const T) p) \x7B
+                        return p(this.v)
+                    \x7D
+                \x7D
+                void main() \x7B
+                    int k = 2
+                    Cell<int> c = new Cell<int>(3)
+                    bool ok = c.check((const int x) \x7B
+                        return x > k
+                    \x7D)
+                    delete c
+                    if ok \x7B
+                        fail 1
+                    \x7D
+                \x7D
+            ")
+            assert.assertFalse(str.contains(m, "@malloc"), 402)
+        }
+    }
+}
+
+// mainIR — the IR of `main` in the module generated for `src`.
+string mainIR(const string src) {
+    string ir = cgIR(src)
+    int at = str.indexOf(ir, "4main(ptr")
+    assert.assertTrue(at >= 0, 91)
+    int end = str.indexOfFrom(ir, "\n\x7D\n", at)
+    assert.assertTrue(end > at, 92)
+    return str.substring(ir, at, end)
+}

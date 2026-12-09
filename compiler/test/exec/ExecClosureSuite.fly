@@ -407,6 +407,103 @@ suite ExecClosureSuite {
             assert.assertEqI(sum, 600, 602)
         }
     }
+
+    // a lambda whose value never leaves the call or the local it goes to has
+    // its environment on the stack (fly-lang/fly#379): the same values, the
+    // captured strings, arrays and structs released once
+    void stackTest() {
+        case "a lambda lent to a function reads strings, arrays and structs": {
+            string s = "ab" + "c"
+            int[] xs = {1, 2, 3}
+            CsPoint p = {x = 4, name = s + "!"}
+            int n = csEach(3, (const int i) {
+                return xs[i] + p.x + str.len(s) + str.len(p.name)
+            })
+            // (1 + 2 + 3) + 3 * (4 + 3 + 4)
+            assert.assertEqI(n, 39, 701)
+            assert.assertStr(s, "abc", 702)
+            assert.assertStr(p.name, "abc!", 703)
+        }
+        case "lent on, recursively": {
+            string s = "xy" + "z"
+            int n = csDeep(4, (const int i) {
+                return i * str.len(s)
+            })
+            assert.assertEqI(n, 30, 704)
+        }
+        case "a local only called and lent, in a loop": {
+            int total = 0
+            int i = 0
+            while i < 3 {
+                string tag = csTag(i)
+                (int)(const int) f = (const int x) {
+                    return x + str.len(tag)
+                }
+                total = total + f(1) + csEach(2, f)
+                i = i + 1
+            }
+            // per round: (1 + 2) + (0 + 2 + 1 + 2) = 8, tag "t0".."t2"
+            assert.assertEqI(total, 24, 705)
+        }
+        case "a lambda in a lent lambda": {
+            int k = 10
+            int n = csEach(2, (const int i) {
+                return csEach(2, (const int j) {
+                    return i + j + k
+                })
+            })
+            // i=0: (0+0+10)+(0+1+10)=21; i=1: 23
+            assert.assertEqI(n, 44, 706)
+        }
+        case "a failure through a lent lambda": {
+            int k = -1
+            string s = "kept" + "!"
+            int r = 0
+            handle {
+                r = csEach(2, (const int i) {
+                    return csCheck(k + i) + str.len(s)
+                })
+            }
+            assert.assertTrue(error, 707)
+            assert.assertEqI(r, 0, 708)
+            assert.assertStr(s, "kept!", 709)
+        }
+        case "the same lambda once lent, once kept": {
+            int k = 3
+            (int)(const int) f = (const int x) {
+                return x * k
+            }
+            List<(int)(const int)> l = new List<(int)(const int)>()
+            l.add(f)
+            assert.assertEqI(csEach(2, f), 3, 710)
+            (int)(const int) g = l.get(0)
+            assert.assertEqI(g(5), 15, 711)
+            delete l
+        }
+    }
+}
+
+// csEach — the sum of `f(i)` for i in 0..n-1: it only calls `f`
+int csEach(const int n, const (int)(const int) f) {
+    int sum = 0
+    int i = 0
+    while i < n {
+        sum = sum + f(i)
+        i = i + 1
+    }
+    return sum
+}
+
+// csDeep — `f(n) + … + f(1)`, lending `f` to itself and to csEach
+int csDeep(const int n, const (int)(const int) f) {
+    if n == 0 {
+        return 0
+    }
+    return f(n) + csDeep(n - 1, f) + csEach(0, f)
+}
+
+string csTag(const int i) {
+    return "t" + str.convert(i)
 }
 
 int csLen(const string s) {

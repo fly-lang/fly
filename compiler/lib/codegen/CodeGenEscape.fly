@@ -1,0 +1,453 @@
+namespace fly.compiler.codegen
+
+import fly.compiler.sema.*
+import fly.compiler.codegen.CodeGenModule
+import fly.compiler.codegen.CodeGenClass
+import fly.compiler.codegen.CodeGenExpr
+import fly.data.List
+
+// ─────────────────────────────────────────────────────────────────────────────
+// CodeGenEscape — lambdas whose value never leaves (fly-lang/fly#379).
+//
+// A lambda that captures has an environment `{count, drop, captures…}`
+// (CodeGenClosure). It goes on the heap when the value may outlive the code
+// that creates it. When the value is only lent — passed to a const parameter
+// that its function only calls or lends on in turn, or kept in a local that is
+// only called or lent that way — the environment is put on the stack of the
+// code that creates it: no allocation. Captures are read-only copies, so the
+// lambda reads the same values either way.
+//
+// The question is asked of a variable of a function type (a parameter or a
+// local) in the function whose body is `body`: does its value stay? Yes when
+// every read of its name (SemaExpr.getNameReads, counted by the resolver,
+// captures included) is one of
+//   - the callee of a call through the value: `keep(x)`;
+//   - an argument to a const parameter that, in turn, keeps the value: the
+//     function's body is compiled here (a function of a library compiled
+//     apart is not seen: its parameter lets the value go), and for a virtual
+//     call every method the call can reach is known (CodeGenModule.virtualGroup).
+// Anything else — a store, a return, a capture, a value call's argument, an
+// operand — lets it go. A read the walk below does not reach is counted by the
+// resolver but not here: the two counts differ, and the value goes.
+//
+// A parameter's answer is kept on it (SemaVar.getEscState). Functions that
+// lend the value to each other are decided assuming that the ones still being
+// decided keep it (the largest answer that holds); an answer that leaned on
+// such an assumption is kept only by the outermost of them.
+// ─────────────────────────────────────────────────────────────────────────────
+
+public class CodeGenEscape : SemaVisitor {
+
+    CodeGenModule cgm
+    SemaExpr target     // the variable whose reads are looked at
+    int lent            // its reads that keep the value
+    bool leaves         // a read that lets it go was seen
+    List<SemaCall> seen // the calls already looked at: a node reached twice
+                        // must not count its reads twice
+
+    public CodeGenEscape(const CodeGenModule cgm, const SemaExpr target) {
+        this.cgm = cgm
+        this.target = target
+        this.lent = 0
+        this.leaves = false
+        this.seen = new List<SemaCall>()
+    }
+
+    delete() {
+        delete this.seen
+    }
+
+    // ── the questions ─────────────────────────────────────────────────────────
+
+    // stays — does the value of `v`, a variable of the function whose body is
+    // `body`, stay in it (see above)?
+    public static bool stays(const CodeGenModule cgm, const SemaBlockStmt body, const SemaExpr v) {
+        CodeGenEscape w = new CodeGenEscape(cgm, v)
+        body.accept(w)
+        bool ok = w.leaves == false && w.lent == v.getNameReads()
+        delete w
+        return ok
+    }
+
+    // paramKeeps — does `fn` keep the value given to its parameter number `i`:
+    // a const parameter of a function type whose value stays in `fn`'s body?
+    public static bool paramKeeps(const CodeGenModule cgm, const SemaFunctionBase fn, const int i) {
+        List<SemaParam> ps = fn.getParams()
+        if i >= ps.size() {
+            return false
+        }
+        SemaParam p = ps.get(i)
+        SemaType pt = p.getType()
+        if p.isConstant() == false || pt == null {
+            return false
+        }
+        if pt.isFunction() == false {
+            return false
+        }
+        int st = p.getEscState()
+        if st == 2 {
+            return true
+        }
+        if st == 3 {
+            return false
+        }
+        if st == 1 {
+            // being decided further out: assumed to stay, which binds what is
+            // decided from here until that one is
+            if p.getEscDepth() < cgm.getEscLow() {
+                cgm.setEscLow(p.getEscDepth())
+            }
+            return true
+        }
+        SemaBlockStmt body = fn.getBody()
+        if body == null {
+            p.setEscState(3)
+            return false
+        }
+        int savedLow = cgm.getEscLow()
+        int depth = cgm.getEscDepth() + 1
+        cgm.setEscDepth(depth)
+        cgm.setEscLow(1000000)
+        p.setEscState(1)
+        p.setEscDepth(depth)
+        bool ok = CodeGenEscape.stays(cgm, body, p)
+        int low = cgm.getEscLow()
+        cgm.setEscDepth(depth - 1)
+        if ok == false {
+            p.setEscState(3)
+        } elsif low >= depth {
+            p.setEscState(2)
+        } else {
+            // it leaned on one still being decided: asked again later
+            p.setEscState(0)
+        }
+        if low < depth && low < savedLow {
+            savedLow = low
+        }
+        cgm.setEscLow(savedLow)
+        return ok
+    }
+
+    // argKeeps — does the call `c` keep the value of its argument number `i`?
+    // Not a call through a value (its function is not known), nor a non-const
+    // parameter (the callee may store another value there). A method call:
+    // every method it can reach must keep it.
+    public static bool argKeeps(const CodeGenModule cgm, const SemaCall c, const int i) {
+        if c.getCallee() != null {
+            return false
+        }
+        SemaFunctionBase fn = c.getFunction()
+        if fn == null {
+            return false
+        }
+        SemaClassMethod m = fn.asClassMethod()
+        if m == null || m.isConstructor() || c.isSuper() {
+            return CodeGenEscape.paramKeeps(cgm, fn, i)
+        }
+        // the dispatch of CodeGenClass.methodCall
+        SemaExpr recv = c.getParent()
+        if recv == null {
+            return false
+        }
+        SemaType rt = recv.getType()
+        if rt == null {
+            return false
+        }
+        SemaClassType cls = rt.asClass()
+        if cls == null {
+            return false
+        }
+        bool direct = cls.getClassKind() == SemaClassKind.STRUCT || CodeGenClass.takesSlot(m) == false
+        if direct == false && CodeGenModule.overridable(m) && cls.isFinal() == false {
+            bool iface = cls.getClassKind() == SemaClassKind.INTERFACE
+            int slot = 0
+            if iface {
+                slot = CodeGenClass.ifaceMethodIndex(cls, fn)
+            } else {
+                slot = CodeGenClass.methodSlot(cls, fn) - 1
+            }
+            int g = cgm.virtualGroup(cls, fn, slot, iface)
+            if g < 0 {
+                return false
+            }
+            int k = 0
+            while k < cgm.groupSize(g) {
+                if CodeGenEscape.paramKeeps(cgm, cgm.groupFn(g, k), i) == false {
+                    return false
+                }
+                k = k + 1
+            }
+            return true
+        }
+        return CodeGenEscape.paramKeeps(cgm, fn, i)
+    }
+
+    // markArg — the argument `a`, number `i` of the call `c`, is a lambda that
+    // captures, going to a parameter that keeps it: its environment goes on the
+    // stack.
+    public static void markArg(const CodeGenExpr cge, const SemaCall c, const int i, const SemaExpr a) {
+        SemaFuncRef fr = a.asFuncRef()
+        if fr == null {
+            return
+        }
+        SemaFunction lf = fr.getFunction()
+        if lf == null {
+            return
+        }
+        if lf.hasCaptures() == false {
+            return
+        }
+        if CodeGenEscape.argKeeps(cge.getCgm(), c, i) {
+            fr.setStackEnv(true)
+        }
+    }
+
+    // markLocal — the local `v` is declared with the lambda `init`, which
+    // captures, and its value stays in the function being generated: the
+    // environment goes on the stack. The local's release at the end of its
+    // scope gives back the reference and releases the captures
+    // (CodeGenModule.envReleaseFn), the block itself is not freed.
+    public static void markLocal(const CodeGenExpr cge, const SemaLocalVar v, const SemaExpr init) {
+        if init == null {
+            return
+        }
+        SemaFuncRef fr = init.asFuncRef()
+        if fr == null {
+            return
+        }
+        SemaFunction lf = fr.getFunction()
+        if lf == null {
+            return
+        }
+        if lf.hasCaptures() == false {
+            return
+        }
+        SemaFunctionBase fn = cge.getFunction()
+        if fn == null {
+            return
+        }
+        SemaBlockStmt body = fn.getBody()
+        if body == null {
+            return
+        }
+        if CodeGenEscape.stays(cge.getCgm(), body, v) {
+            fr.setStackEnv(true)
+        }
+    }
+
+    // ── the walk ──────────────────────────────────────────────────────────────
+
+    void walk(const SemaExpr e) {
+        if e != null {
+            e.accept(this)
+        }
+    }
+    void walkStmt(const SemaStmt s) {
+        if s != null {
+            s.accept(this)
+        }
+    }
+    void walkStmts(const List<SemaStmt> l) {
+        if l == null {
+            return
+        }
+        int i = 0
+        while i < l.size() {
+            this.walkStmt(l.get(i))
+            i = i + 1
+        }
+    }
+    void walkExprs(const List<SemaExpr> l) {
+        if l == null {
+            return
+        }
+        int i = 0
+        while i < l.size() {
+            this.walk(l.get(i))
+            i = i + 1
+        }
+    }
+    void walkRules(const List<SemaRuleStmt> l) {
+        if l == null {
+            return
+        }
+        int i = 0
+        while i < l.size() {
+            SemaRuleStmt r = l.get(i)
+            this.walk(r.getExpr())
+            this.walkStmt(r.getStmt())
+            i = i + 1
+        }
+    }
+    // read — a read of a variable outside the places that keep the value
+    void read(const SemaExpr v) {
+        if v == this.target {
+            this.leaves = true
+        }
+    }
+    bool seenCall(const SemaCall c) {
+        int i = 0
+        while i < this.seen.size() {
+            if this.seen.get(i) == c {
+                return true
+            }
+            i = i + 1
+        }
+        this.seen.add(c)
+        return false
+    }
+
+    // ── statements ────────────────────────────────────────────────────────────
+    public void visit(const SemaBlockStmt node) {
+        this.walkStmts(node.getContent())
+    }
+    public void visit(const SemaDeclStmt node) {
+        this.walk(node.getExpr())
+    }
+    public void visit(const SemaExprStmt node) {
+        this.walk(node.getExpr())
+    }
+    public void visit(const SemaReturnStmt node) {
+        this.walk(node.getExpr())
+    }
+    public void visit(const SemaIfStmt node) {
+        this.walk(node.getCond())
+        this.walkStmt(node.getThen())
+        this.walkRules(node.getElsif())
+        this.walkStmt(node.getElse())
+    }
+    public void visit(const SemaSwitchStmt node) {
+        this.walk(node.getExpr())
+        this.walkRules(node.getCases())
+        this.walkStmt(node.getDefault())
+    }
+    public void visit(const SemaLoopStmt node) {
+        this.walkStmts(node.getInit())
+        this.walk(node.getCond())
+        this.walkStmt(node.getBody())
+        this.walkStmts(node.getPost())
+    }
+    public void visit(const SemaLoopInStmt node) {
+        this.walk(node.getItem())
+        this.walk(node.getList())
+        this.walkStmt(node.getBody())
+    }
+    public void visit(const SemaBreakStmt node) { }
+    public void visit(const SemaContinueStmt node) { }
+    public void visit(const SemaFailStmt node) {
+        this.walk(node.getFirst())
+        this.walk(node.getSecond())
+        this.walk(node.getThird())
+    }
+    public void visit(const SemaHandleStmt node) {
+        this.walkStmt(node.getHandle())
+    }
+    public void visit(const SemaDeleteStmt node) {
+        this.walk(node.getExpr())
+    }
+    public void visit(const SemaCaseStmt node) {
+        this.walkStmt(node.getBody())
+    }
+    public void visit(const SemaTestStmt node) {
+        this.walkStmt(node.getBody())
+    }
+
+    // ── expressions ───────────────────────────────────────────────────────────
+
+    // a call: the value called, or lent to a parameter that keeps it, is a read
+    // that keeps it; the synthetic out slots after the arguments are not reads
+    public void visit(const SemaCall node) {
+        if this.seenCall(node) {
+            return
+        }
+        SemaExpr callee = node.getCallee()
+        if callee != null {
+            if callee == this.target {
+                this.lent = this.lent + 1
+            } else {
+                this.walk(callee)
+            }
+        }
+        this.walk(node.getParent())
+        List<SemaExpr> args = node.getArgs()
+        int outCount = (int)node.getOutVars().size()
+        if node.getOutVar() != null && outCount == 0 {
+            outCount = 1
+        }
+        int realCount = (int)args.size() - outCount
+        int i = 0
+        while i < realCount {
+            SemaExpr a = args.get(i)
+            if a == this.target {
+                if CodeGenEscape.argKeeps(this.cgm, node, i) {
+                    this.lent = this.lent + 1
+                } else {
+                    this.leaves = true
+                }
+            } else {
+                this.walk(a)
+            }
+            i = i + 1
+        }
+    }
+    public void visit(const SemaBinary node) {
+        this.walk(node.getLeft())
+        this.walk(node.getRight())
+    }
+    public void visit(const SemaUnary node) {
+        this.walk(node.getExpr())
+    }
+    public void visit(const SemaTernary node) {
+        this.walk(node.getCond())
+        this.walk(node.getTrueExpr())
+        this.walk(node.getFalseExpr())
+    }
+    public void visit(const SemaMember node) {
+        this.walk(node.getRef())
+        this.walk(node.getParent())
+    }
+    public void visit(const SemaCast node) {
+        this.walk(node.getExpr())
+    }
+    public void visit(const SemaEnumEntry node) { }
+    public void visit(const SemaEnumList node) { }
+    public void visit(const SemaEnumAccessor node) { }
+
+    // values
+    public void visit(const SemaBoolValue node) { }
+    public void visit(const SemaIntValue node) { }
+    public void visit(const SemaFloatValue node) { }
+    public void visit(const SemaComplexValue node) { }
+    public void visit(const SemaStringValue node) { }
+    public void visit(const SemaArrayValue node) {
+        this.walkExprs(node.getValues())
+    }
+    public void visit(const SemaStructValue node) {
+        this.walkExprs(node.getExprs())
+    }
+    public void visit(const SemaNullValue node) { }
+
+    // variable references
+    public void visit(const SemaLocalVar node) {
+        this.read(node)
+    }
+    public void visit(const SemaParam node) {
+        this.read(node)
+    }
+    public void visit(const SemaClassInstance node) { }
+    public void visit(const SemaClassAttribute node) { }
+    public void visit(const SemaError node) { }
+
+    public void visit(const SemaArrayAccess node) {
+        this.walk(node.getBase())
+        this.walk(node.getIndex())
+    }
+    public void visit(const SemaValueOp node) {
+        this.walk(node.getReceiver())
+        this.walk(node.getArg())
+    }
+    public void visit(const SemaFuncRef node) { }
+    public void visit(const SemaInterp node) {
+        this.walkExprs(node.getExprs())
+    }
+}

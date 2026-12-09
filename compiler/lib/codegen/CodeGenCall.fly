@@ -7,6 +7,7 @@ import fly.compiler.codegen.CodeGenLLVM
 import fly.compiler.codegen.CodeGenIntrinsics
 import fly.compiler.codegen.CodeGenError
 import fly.compiler.codegen.CodeGenClosure
+import fly.compiler.codegen.CodeGenEscape
 import llvm.api.*
 import fly.data.List
 import fly.str
@@ -59,7 +60,7 @@ public class CodeGenCall {
         // a lambda that captures: a new environment, a value nobody else
         // holds yet (fly-lang/fly#378)
         if fn.hasCaptures() {
-            node.setLlvmValue(CodeGenClosure.create(cge, fn, fn.getLlvmFn()))
+            node.setLlvmValue(CodeGenClosure.create(cge, fn, fn.getLlvmFn(), node.isStackEnv()))
             node.setOwnedStrTemp(true)
             return
         }
@@ -210,6 +211,7 @@ public class CodeGenCall {
                 }
             }
             if passedDirect == false {
+                CodeGenEscape.markArg(cge, node, i, a)
                 pointer av = cge.gen(a)
                 SemaType aTy = a.getType()
                 SemaType pTy = aTy

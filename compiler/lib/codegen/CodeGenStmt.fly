@@ -9,6 +9,7 @@ import fly.compiler.codegen.CodeGenClass
 import fly.compiler.codegen.CodeGenTrace
 import fly.compiler.codegen.CodeGenDebug
 import fly.compiler.codegen.CodeGenError
+import fly.compiler.codegen.CodeGenEscape
 import llvm.api.*
 import fly.os.io
 import fly.str
@@ -33,6 +34,9 @@ public class CodeGenStmt {
     // upper half as stack garbage.
     public static void decl(const CodeGenExpr cge, const SemaDeclStmt node) {
         SemaLocalVar v = node.getVar()
+        // a lambda kept in a local whose value never leaves: its environment
+        // on the stack (fly-lang/fly#379)
+        CodeGenEscape.markLocal(cge, v, node.getExpr())
         LLVM llvm = cge.getLLVM()
         pointer b = cge.getBuilder()
         pointer ty = cge.lowerType(v.getType())

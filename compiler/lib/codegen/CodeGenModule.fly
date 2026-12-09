@@ -77,6 +77,11 @@ public class CodeGenModule {
     List<int> subOff
     List<int> subLen
     List<int> subIdx
+    // fly-lang/fly#379: the escape analysis being run (CodeGenEscape) — the
+    // depth of the parameter being decided, and the lowest depth of a parameter
+    // still being decided that a deeper one assumed would not let its value go
+    int escDepth
+    int escLow
     // fly-lang/fly#364: another compilation may extend the classes of this one
     // (a library, a header); the non-public types its headers declare all the
     // same (HeaderGen.typeKey); the classes of this module while it is generated,
@@ -122,6 +127,8 @@ public class CodeGenModule {
         this.subOff = new List<int>()
         this.subLen = new List<int>()
         this.subIdx = new List<int>()
+        this.escDepth = 0
+        this.escLow = 1000000
         this.openWorld = false
         this.exportedTypes = null
         this.genClasses = null
@@ -579,6 +586,13 @@ public class CodeGenModule {
         delete args
     }
 
+    // envStackCount — the count of an environment on the stack (fly-lang/fly#379)
+    // when no reference to it is left, 2^62 as a literal string's: created at
+    // one more, it is never freed.
+    public static long envStackCount() {
+        return 4611686018427387904
+    }
+
     // envDropTy — `void (ptr)`: an environment's drop function and envReleaseFn.
     public pointer envDropTy() {
         LLVM llvm = this.cg.getLLVM()
@@ -630,8 +644,42 @@ public class CodeGenModule {
         llvm.buildICmp(nb, 32, rc1, zero, "erel.last", last)     // 32 = EQ
         pointer freeBB
         llvm.appendBasicBlockInContext(this.ctx, f, "erel.free", freeBB)
+        pointer keptBB
+        llvm.appendBasicBlockInContext(this.ctx, f, "erel.kept", keptBB)
         pointer br
-        llvm.buildCondBr(nb, last, freeBB, doneBB, br)
+        llvm.buildCondBr(nb, last, freeBB, keptBB, br)
+        // an environment on the stack (fly-lang/fly#379) back to envStackCount:
+        // its captures released, the block is a frame slot and stays
+        llvm.positionBuilderAtEnd(nb, keptBB)
+        pointer stackC
+        llvm.constInt(i64t, CodeGenModule.envStackCount(), false, stackC)
+        pointer onStack
+        llvm.buildICmp(nb, 32, rc1, stackC, "erel.stack", onStack)
+        pointer stackBB
+        llvm.appendBasicBlockInContext(this.ctx, f, "erel.stackdrop", stackBB)
+        pointer brk
+        llvm.buildCondBr(nb, onStack, stackBB, doneBB, brk)
+        llvm.positionBuilderAtEnd(nb, stackBB)
+        pointer sDropAddr
+        llvm.buildStructGEP2(nb, this.envHeaderTy(), env, 1, "erel.sdropa", sDropAddr)
+        pointer sDrop
+        llvm.buildLoad2(nb, pty, sDropAddr, "erel.sdrop", sDrop)
+        pointer sNull
+        llvm.constNull(pty, sNull)
+        pointer sNoDrop
+        llvm.buildICmp(nb, 32, sDrop, sNull, "erel.snodrop", sNoDrop)
+        pointer sCallBB
+        llvm.appendBasicBlockInContext(this.ctx, f, "erel.scall", sCallBB)
+        pointer brs
+        llvm.buildCondBr(nb, sNoDrop, doneBB, sCallBB, brs)
+        llvm.positionBuilderAtEnd(nb, sCallBB)
+        List<pointer> sargs = new List<pointer>()
+        sargs.add(env)
+        pointer scv
+        this.cg.buildCallN(nb, fty, sDrop, sargs, "", scv)
+        delete sargs
+        pointer brs2
+        llvm.buildBr(nb, doneBB, brs2)
         llvm.positionBuilderAtEnd(nb, freeBB)
         pointer dropAddr
         llvm.buildStructGEP2(nb, this.envHeaderTy(), env, 1, "erel.dropa", dropAddr)
@@ -1002,6 +1050,28 @@ public class CodeGenModule {
         }
         this.grpNofail.add(allNofail)
         return g
+    }
+
+    // groupSize / groupFn — the functions of group `g` (fly-lang/fly#379)
+    public int groupSize(const int g) {
+        return this.grpLen.get(g)
+    }
+    public SemaFunctionBase groupFn(const int g, const int k) {
+        return this.grpFns.get(this.grpOff.get(g) + k)
+    }
+
+    // escape analysis state (fly-lang/fly#379, CodeGenEscape)
+    public int getEscDepth() {
+        return this.escDepth
+    }
+    public void setEscDepth(const int d) {
+        this.escDepth = d
+    }
+    public int getEscLow() {
+        return this.escLow
+    }
+    public void setEscLow(const int d) {
+        this.escLow = d
     }
 
     // groupNofail — is every function of group `g` `nofail` (or is it empty)?

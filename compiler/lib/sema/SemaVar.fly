@@ -21,6 +21,11 @@ public class SemaVar : SemaExpr {
     // so building it field by field writes straight into the returned struct and
     // `return name` copies nothing — the speed the old `out.field = …` had.
     bool returnSlot
+    // a local or a parameter of a function type: does its value leave the
+    // function (fly-lang/fly#379)? 0 not known yet, 1 being decided (escDepth
+    // its depth), 2 it never leaves, 3 it may leave (CodeGenEscape)
+    int escState
+    int escDepth
 
     public SemaVar(const ASTVar varAst, const SemaKind kind, const SemaType type) {
         super(kind, type)
@@ -28,6 +33,21 @@ public class SemaVar : SemaExpr {
         this.constant = false
         this.llvmAlloca = 0
         this.returnSlot = false
+        this.escState = 0
+        this.escDepth = 0
+    }
+
+    public int getEscState() {
+        return this.escState
+    }
+    public void setEscState(const int s) {
+        this.escState = s
+    }
+    public int getEscDepth() {
+        return this.escDepth
+    }
+    public void setEscDepth(const int d) {
+        this.escDepth = d
     }
 
     public ASTVar getAST() {

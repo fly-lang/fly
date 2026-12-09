@@ -135,18 +135,32 @@ public class CodeGenClosure {
     // reference, a struct is copied member by member, a function value takes a
     // reference to its environment, an object is the same object. A value nobody
     // else holds: the first place it is stored takes it as it is.
-    public static pointer create(const CodeGenExpr cge, const SemaFunction fn, const pointer code) {
+    //
+    // `onStack` (fly-lang/fly#379, CodeGenEscape): the value never leaves the
+    // call or the local it goes to, so the environment is a slot of this
+    // function's frame, its count envStackCount() + 1. The release that brings it
+    // back to envStackCount() releases the captures and frees nothing
+    // (CodeGenModule.envReleaseFn); a reference taken in between only counts.
+    public static pointer create(const CodeGenExpr cge, const SemaFunction fn, const pointer code,
+            const bool onStack) {
         CodeGenModule cgm = cge.getCgm()
         LLVM llvm = cge.getLLVM()
         pointer b = cge.getBuilder()
         pointer envT = CodeGenClosure.envTy(cge, fn)
-        pointer szV
-        llvm.sizeOf(envT, szV)
-        pointer env = cgm.emitMalloc(szV)
+        pointer env = 0
+        long count = 1
+        if onStack {
+            llvm.buildAlloca(b, envT, "env.stack", env)
+            count = CodeGenModule.envStackCount() + 1
+        } else {
+            pointer szV
+            llvm.sizeOf(envT, szV)
+            env = cgm.emitMalloc(szV)
+        }
         pointer i64t
         llvm.int64TypeInContext(cgm.getCtx(), i64t)
         pointer one
-        llvm.constInt(i64t, 1, false, one)
+        llvm.constInt(i64t, count, false, one)
         llvm.buildStore(b, one, env)
         pointer drop = CodeGenClosure.dropFn(cge, fn)
         if drop == 0 {

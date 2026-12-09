@@ -77,6 +77,12 @@ public class ResolverExpr {
                     r.setCurrentExpr(null)
                     return
                 }
+                // every read of a local or a parameter is counted: one whose
+                // reads are all known not to let its value go may hold a
+                // lambda whose environment is on the stack (fly-lang/fly#379)
+                if ResolverLambda.isVariable(sym) {
+                    e.addNameRead()
+                }
             } else {
                 // The name resolved to a symbol that yields no value — a namespace
                 // (`int x = fly`), a type/class/enum name (`int y = C`), or a function

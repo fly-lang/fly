@@ -13,6 +13,7 @@ import fly.compiler.codegen.CodeGenTrace
 import fly.compiler.codegen.CodeGenError
 import fly.compiler.codegen.CodeGenArray
 import fly.compiler.codegen.CodeGenCall
+import fly.compiler.codegen.CodeGenEscape
 import llvm.api.*
 import fly.data.List
 import fly.str
@@ -1947,6 +1948,7 @@ public class CodeGenClass {
             int i = 0
             while i < args.size() {
                 SemaExpr a = args.get(i)
+                CodeGenEscape.markArg(cge, node, i, a)
                 pointer av = cge.gen(a)
                 // coerce to the CTOR PARAM's type and size the slot by it — a
                 // literal `new Wrapper<long>(9999)` otherwise stores i32 into a
@@ -2198,6 +2200,7 @@ public class CodeGenClass {
                 }
             }
             if passedDirect == false {
+                CodeGenEscape.markArg(cge, node, i, a)
                 pointer av = cge.gen(a)
                 SemaType aTy = a.getType()
                 SemaType pTy = aTy

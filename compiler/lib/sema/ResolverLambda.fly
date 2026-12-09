@@ -306,6 +306,8 @@ public class ResolverLambda {
             return have
         }
         SemaExpr src = sym.getExprRef()
+        // a read of its name, which never counts as a call (fly-lang/fly#379)
+        src.addNameRead()
         SemaFunctionBase outer = f.getLambdaOuter()
         if outer != null {
             SemaFunction of = outer.asFunction()

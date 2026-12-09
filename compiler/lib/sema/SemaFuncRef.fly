@@ -23,12 +23,23 @@ public class SemaFuncRef : SemaExpr {
     string name
     SemaFunction function
     List<SemaFunction> candidates
+    bool stackEnv     // a lambda whose value never leaves the call or the local
+                      // it goes to: its environment is on the stack of the code
+                      // that creates it (fly-lang/fly#379, CodeGenEscape)
 
     public SemaFuncRef(const ASTExpr refAst, const string name, const List<SemaFunction> candidates) {
         super(SemaKind.FUNC_REF, null)
         this.refAst = refAst
         this.name = name
         this.candidates = candidates
+        this.stackEnv = false
+    }
+
+    public bool isStackEnv() {
+        return this.stackEnv
+    }
+    public void setStackEnv(const bool s) {
+        this.stackEnv = s
     }
 
     public ASTExpr getAST() {

@@ -1,0 +1,62 @@
+// Lambdas whose value never leaves (fly-lang/fly#379): their environment is on
+// the stack of the code that makes them, and the release at the end of the
+// call or of the local still releases what they captured. A string, an array
+// or a struct captured and never released grows the heap by tens of MB over
+// the run; an environment left on the heap would too.
+
+struct Tag {
+    int id
+    string label
+}
+
+// sum — f(0) + … + f(n - 1): it only calls `f`
+int sum(const int n, const (int)(const int) f) {
+    int s = 0
+    int i = 0
+    while i < n {
+        s = s + f(i)
+        i = i + 1
+    }
+    return s
+}
+
+// deep — lends `f` to itself and to sum
+int deep(const int n, const (int)(const int) f) {
+    if n == 0 {
+        return 0
+    }
+    return f(n) + deep(n - 1, f) + sum(1, f)
+}
+
+int len(const string s) {
+    return 0
+}
+
+void main() {
+    long total = 0
+    int i = 0
+    while i < 2000000 {
+        string s = "iteration" + "-x"
+        int[] xs = {i, 2, 3}
+        Tag tag = {id = i, label = s + "?"}
+        // lent to a call
+        total = total + (long)sum(2, (const int k) {
+            return xs[k] + tag.id + len(s) + len(tag.label)
+        })
+        // kept in a local, called and lent
+        (int)(const int) f = (const int k) {
+            return k + len(s) + xs[0]
+        }
+        total = total + (long)(f(1) + deep(2, f))
+        // a lent lambda that makes one of its own
+        total = total + (long)sum(1, (const int k) {
+            return sum(1, (const int j) {
+                return j + len(tag.label)
+            })
+        })
+        i = i + 1
+    }
+    if total == 0 {
+        fail 1
+    }
+}
