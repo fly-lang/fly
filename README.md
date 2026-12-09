@@ -61,8 +61,11 @@ automatically, class instances are released explicitly.
 Download the archive for your platform — Linux x86_64, Windows x64 or, from 0.14.9,
 macOS arm64 — from the
 [releases page](https://github.com/fly-lang/fly/releases) and unpack it anywhere. It is
-self-contained: `bin/` holds `fly`, `fly-lsp`, `fly-registry`, the linker and `lldb`;
-`lib/` holds the runtime, the standard library and its headers. Put `bin/` on your `PATH`.
+self-contained. On Linux and macOS, `bin/` holds `fly`, `fly-lsp`, `fly-registry`, the
+linker and `lldb`, and `lib/` holds the runtime, the standard library and its headers: put
+`bin/` on your `PATH`. On Windows there is no `bin/`: `fly.exe`, the tools and every DLL
+they load sit at the top of the archive, next to `lib\` and `mingw\` (the UCRT sysroot
+programs link against): put that top directory on your `PATH`.
 
 ```bash
 mkdir hello && cd hello
@@ -97,7 +100,7 @@ The seed version is pinned in `ci/linux/stage0.sh` and `ci/windows/stage0.ps1`.
 Requires `gcc` and `libc6-dev` (for the C start-up objects), `ar` and `objcopy`.
 
 ```bash
-git clone --branch release/0.17.X https://github.com/fly-lang/fly.git
+git clone --branch release/0.18.X https://github.com/fly-lang/fly.git
 cd fly
 . ./ci/linux/stage0.sh        # sourced: it exports PATH and the library paths
 ./ci/linux/stage1.sh
@@ -116,7 +119,7 @@ that programs link against. The same POSIX scripts as Linux are used; Homebrew i
 not needed.
 
 ```bash
-git clone --branch release/0.17.X https://github.com/fly-lang/fly.git
+git clone --branch release/0.18.X https://github.com/fly-lang/fly.git
 cd fly
 . ./ci/linux/stage0.sh
 ./ci/linux/stage1.sh
@@ -130,7 +133,7 @@ No Visual Studio is needed, to build Fly or to use it: programs link against a b
 llvm-mingw / UCRT sysroot.
 
 ```powershell
-git clone --branch release/0.17.X --config core.autocrlf=false https://github.com/fly-lang/fly.git
+git clone --branch release/0.18.X --config core.autocrlf=false https://github.com/fly-lang/fly.git
 cd fly
 . .\ci\windows\stage0.ps1
 .\ci\windows\stage1.ps1
