@@ -1,6 +1,6 @@
 namespace llvm.api
 
-import fly.bridge.*
+import fly.bridge.c.*
 import fly.mem
 import fly.str
 

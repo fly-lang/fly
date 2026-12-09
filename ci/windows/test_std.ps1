@@ -2,7 +2,7 @@
 # test_std.ps1 - run every std/test/**/*Suite.fly (Windows). PowerShell port of
 # test_std.sh. These are `suite`/`case` programs exercising the standard library,
 # grouped in subdirectories:
-#   data/  fly.data.* containers     core/  fly.str, fly.math, fly.mem, fly.bridge
+#   data/  fly.data.* containers     core/  fly.str, fly.math, fly.mem, fly.bridge.c
 #   os/    fly.os.*                  lang/  casts, enums, generics, interfaces,
 #   meta/  fly.meta schema                  override/super/deep inheritance
 # Each is compiled against the std archive via -L and driven with --suite: fly

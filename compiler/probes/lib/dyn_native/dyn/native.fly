@@ -1,6 +1,6 @@
 namespace probe.native
 
-import fly.bridge.*
+import fly.bridge.c.*
 
 // The library side of the probe (compiler/test/probes/LibProbeSuite.fly): a
 // dynamic library whose code calls a native library through CLang, as the

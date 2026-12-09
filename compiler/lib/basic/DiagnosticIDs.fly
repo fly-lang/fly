@@ -223,7 +223,9 @@ public enum DiagID {
     err_sema_restricted_not_subclass,
     err_sema_restricted_ambiguous,
     // fly-lang/fly#401: a const passed to a non-const parameter
-    note_sema_param_not_const
+    note_sema_param_not_const,
+    // fly-lang/fly#409: the old C bridge namespace fly.bridge is gone
+    err_sema_bridge_removed
 }
 
 // getDiagClass — the class of a diagnostic id.
@@ -801,6 +803,9 @@ public string getDescription(const DiagID id) {
     }
     if id == DiagID.err_sema_capture_assign {
         return "'%0' is captured: it cannot be assigned"
+    }
+    if id == DiagID.err_sema_bridge_removed {
+        return "'%0' was removed: the C bridge is the namespace 'fly.bridge.c' (write 'import %1')"
     }
     if id == DiagID.note_sema_param_not_const {
         return "parameter '%0' of '%1' is not 'const': the call may write '%2'; declare it 'const' or pass a copy"

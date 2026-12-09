@@ -184,4 +184,30 @@ suite DiagnosticsNegativeSuite {
             assert.assertTrue(err, 81)
         }
     }
+
+    // The C bridge of 0.17 and 0.18 was the namespace fly.bridge; it is now
+    // fly.bridge.c and the old imports are an error that names it
+    // (fly-lang/fly#409).
+    void removedBridgeTest() {
+        case "import fly.bridge.* is reported": {
+            bool err = resolveSrc("import fly.bridge.*\nvoid f() \x7B \x7D", 82)
+            assert.assertTrue(err, 83)
+        }
+        case "import fly.bridge.CLang is reported": {
+            bool err = resolveSrc("import fly.bridge.CLang\nvoid f() \x7B \x7D", 84)
+            assert.assertTrue(err, 85)
+        }
+        case "import fly.bridge.Args is reported": {
+            bool err = resolveSrc("import fly.bridge.Args\nvoid f() \x7B \x7D", 86)
+            assert.assertTrue(err, 87)
+        }
+        case "import fly.bridge.c.* stays clean": {
+            bool err = resolveSrc("import fly.bridge.c.*\nvoid f() \x7B \x7D", 88)
+            assert.assertFalse(err, 89)
+        }
+        case "import fly.bridge.c.CLang stays clean": {
+            bool err = resolveSrc("import fly.bridge.c.CLang\nvoid f() \x7B \x7D", 90)
+            assert.assertFalse(err, 91)
+        }
+    }
 }

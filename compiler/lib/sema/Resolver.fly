@@ -1230,6 +1230,7 @@ public class Resolver : ASTVisitor {
         int i = 0
         while i < imps.size() {
             SemaImport imp = imps.get(i)
+            this.checkRemovedBridge(imp)
             if imp.isWildcard() {
                 SemaNameSpace target = this.reg.lookupNameSpaceByNames(imp.getNames())
                 if target != null {
@@ -1295,6 +1296,40 @@ public class Resolver : ASTVisitor {
             own = this.reg.getDefaultNameSpace()
         }
         this.injectAll(own.getSymbols(), modScope)
+    }
+
+    // checkRemovedBridge — `import fly.bridge.*`, `import fly.bridge.CLang` and
+    // `import fly.bridge.Args` name the C bridge of 0.17 and 0.18, whose namespace
+    // is now fly.bridge.c (fly-lang/fly#405, removed in fly-lang/fly#409): an
+    // error that names the new import, instead of an import that matches nothing
+    // and a `CLang` that is not found.
+    public void checkRemovedBridge(const SemaImport imp) {
+        List<ASTName> names = imp.getNames()
+        if names == null || names.size() < 2 || names.size() > 3 {
+            return
+        }
+        ASTName n0 = names.get(0)
+        ASTName n1 = names.get(1)
+        if str.equals(n0.getName(), "fly") == false || str.equals(n1.getName(), "bridge") == false {
+            return
+        }
+        string repl = ""
+        if names.size() == 2 {
+            if imp.isWildcard() {
+                repl = "fly.bridge.c.*"
+            }
+        } elsif imp.isWildcard() == false {
+            ASTName n2 = names.get(2)
+            string last = n2.getName()
+            if str.equals(last, "CLang") || str.equals(last, "Args") {
+                repl = str.concat("fly.bridge.c.", last)
+            }
+        }
+        if str.isEmpty(repl) {
+            return
+        }
+        ASTImport ia = imp.getAST()
+        this.diagStr2(ia.getLoc(), DiagID.err_sema_bridge_removed, importDisplayName(imp), repl)
     }
 
     // warnUnusedImports — an import whose name the file never writes: the
