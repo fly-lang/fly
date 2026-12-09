@@ -73,6 +73,15 @@ public class CodeGenModule {
     List<int> grpNofail       // 1: every function of the group is `nofail`
     List<SemaFunctionBase> grpFns
     Map<string, int> grpMemo  // the group of a class's slot or destructors, -1 = open
+    // fly-lang/fly#389: the shapes of the function values of a program (a
+    // function type, `nofail` aside), whether one can hold a function from
+    // outside it (1: a header names the shape), and every function made a value
+    // here with its shape. A check after a call through a value of shape `s` is
+    // recorded with group -2 - s.
+    List<SemaFunctionType> shpTypes
+    List<int> shpOpen
+    List<int> valShape
+    List<SemaFunctionBase> valFns
     Map<string, int> subMemo  // the dynamic classes below a class: subOff/subLen into subIdx, -1 = open
     List<int> subOff
     List<int> subLen
@@ -123,6 +132,10 @@ public class CodeGenModule {
         this.grpFns = new List<SemaFunctionBase>()
         this.grpNofail = new List<int>()
         this.grpMemo = new Map<string, int>()
+        this.shpTypes = new List<SemaFunctionType>()
+        this.shpOpen = new List<int>()
+        this.valShape = new List<int>()
+        this.valFns = new List<SemaFunctionBase>()
         this.subMemo = new Map<string, int>()
         this.subOff = new List<int>()
         this.subLen = new List<int>()
@@ -830,6 +843,10 @@ public class CodeGenModule {
         List<SemaFunctionBase> bodies = reg.getBodies()
         List<SemaClassType> classes = this.concreteClasses(reg)
         this.genClasses = classes
+        // the shapes of function value a header names (fly-lang/fly#389)
+        if this.openWorld == false {
+            this.markOutsideShapes(reg)
+        }
 
         // Interface dispatch needs no module-wide preparation: each class carries
         // its own itables (CodeGenClass.buildVTable) and a call looks its
@@ -1083,13 +1100,175 @@ public class CodeGenModule {
     }
 
     // checkFails — can a failure come back through check `i`: from its callee,
-    // or from any function of its group.
+    // from any function of its group, or from any function made a value of its
+    // shape.
     public bool checkFails(const int i) {
         int g = this.chkGroup.get(i)
-        if g < 0 {
+        if g == 0 - 1 {
             return this.calleeFails(this.chkCallees.get(i))
         }
+        if g < 0 {
+            return this.shapeFails(0 - 2 - g)
+        }
         return this.groupFails(g)
+    }
+
+    // shapeOf — the number of the shape of function type `t` (fly-lang/fly#389):
+    // its parameters, `const` and returns; `nofail` aside, since a `nofail`
+    // value goes where a type that may fail is expected.
+    public int shapeOf(const SemaFunctionType t) {
+        int i = 0
+        while i < this.shpTypes.size() {
+            if SemaFunctionType.sameShape(this.shpTypes.get(i), t, true) {
+                return i
+            }
+            i = i + 1
+        }
+        this.shpTypes.add(t)
+        this.shpOpen.add(0)
+        return i
+    }
+
+    // noteFuncValue — `fn` is made a value of type `t` here (fly-lang/fly#389):
+    // a call through a value of its shape may reach it.
+    public void noteFuncValue(const SemaFunctionBase fn, const SemaFunctionType t) {
+        int s = this.shapeOf(t)
+        int i = 0
+        while i < this.valFns.size() {
+            if this.valFns.get(i) == fn && this.valShape.get(i) == s {
+                return
+            }
+            i = i + 1
+        }
+        this.valShape.add(s)
+        this.valFns.add(fn)
+    }
+
+    // valueGroup — the group a check after a call through a value of type `t`
+    // is recorded with (fly-lang/fly#389): -2 - its shape in a program, where
+    // every function a value of the shape can hold is made a value here; -1
+    // (a check that stays) in a library, or for a shape a header names: a value
+    // of it can come from another compilation.
+    public int valueGroup(const SemaFunctionType t) {
+        if this.openWorld || t == null {
+            return 0 - 1
+        }
+        int s = this.shapeOf(t)
+        if this.shpOpen.get(s) == 1 {
+            return 0 - 1
+        }
+        return 0 - 2 - s
+    }
+
+    // shapeFails — can a failure come back from a call through a value of shape
+    // `s`: from any function made a value of it.
+    public bool shapeFails(const int s) {
+        int i = 0
+        while i < this.valFns.size() {
+            if this.valShape.get(i) == s {
+                if this.calleeFails(this.valFns.get(i)) {
+                    return true
+                }
+            }
+            i = i + 1
+        }
+        return false
+    }
+
+    // markOutsideShapes — the shapes of the function types a header of this
+    // build names (fly-lang/fly#389), at any depth (a parameter of a function
+    // type, a type argument, an array's element): a value of one can be made in
+    // another compilation and come in through it. Signatures of the functions
+    // and of the methods and constructors of the classes a header declares,
+    // and the types of their fields. The specializations of a generic are
+    // left to the type arguments of the declarations that name them.
+    public void markOutsideShapes(const Registry reg) {
+        List<SemaFunctionBase> bodies = reg.getBodies()
+        int i = 0
+        while i < bodies.size() {
+            SemaFunctionBase fn = bodies.get(i)
+            if fn.isFromHeader() {
+                this.markSigShapes(fn)
+            }
+            i = i + 1
+        }
+        List<SemaClassType> classes = reg.getClasses()
+        int c = 0
+        while c < classes.size() {
+            SemaClassType cls = classes.get(c)
+            if cls.isFromHeader() {
+                List<SemaClassMethod> ms = cls.getMethodList()
+                int m = 0
+                while m < ms.size() {
+                    this.markSigShapes(ms.get(m))
+                    m = m + 1
+                }
+                List<SemaClassMethod> cs = cls.getConstructors().values()
+                int k = 0
+                while k < cs.size() {
+                    this.markSigShapes(cs.get(k))
+                    k = k + 1
+                }
+                delete cs
+                List<SemaClassAttribute> attrs = cls.getAttributes().values()
+                int a = 0
+                while a < attrs.size() {
+                    this.markTypeShapes(attrs.get(a).getType())
+                    a = a + 1
+                }
+                delete attrs
+            }
+            c = c + 1
+        }
+    }
+
+    // markSigShapes — the shapes the parameters and returns of `fn` name.
+    public void markSigShapes(const SemaFunctionBase fn) {
+        List<SemaParam> ps = fn.getParams()
+        int i = 0
+        while i < ps.size() {
+            this.markTypeShapes(ps.get(i).getType())
+            i = i + 1
+        }
+    }
+
+    // markTypeShapes — the shapes type `t` names, at any depth.
+    public void markTypeShapes(const SemaType t) {
+        if t == null {
+            return
+        }
+        SemaFunctionType ft = t.asFunctionType()
+        if ft != null {
+            int s = this.shapeOf(ft)
+            this.shpOpen.set(s, 1)
+            int i = 0
+            while i < ft.paramCount() {
+                this.markTypeShapes(ft.param(i).getType())
+                i = i + 1
+            }
+            int k = 0
+            while k < ft.returnCount() {
+                this.markTypeShapes(ft.returnType(k))
+                k = k + 1
+            }
+            return
+        }
+        SemaArrayType at = t.asArray()
+        if at != null {
+            this.markTypeShapes(at.getElementType())
+            return
+        }
+        SemaClassType ct = t.asClass()
+        if ct != null {
+            List<SemaType> args = ct.getTypeArgs()
+            if args != null {
+                int j = 0
+                while j < args.size() {
+                    this.markTypeShapes(args.get(j))
+                    j = j + 1
+                }
+            }
+        }
     }
 
     // groupFails — can a failure come back from a call reaching any function of
@@ -4824,6 +5003,10 @@ public class CodeGenModule {
         delete this.grpFns
         delete this.grpNofail
         delete this.grpMemo
+        delete this.shpTypes
+        delete this.shpOpen
+        delete this.valShape
+        delete this.valFns
         delete this.subMemo
         delete this.subOff
         delete this.subLen

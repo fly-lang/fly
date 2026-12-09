@@ -344,4 +344,96 @@ suite CodeGenErrorSuite {
             assert.assertTrue(str.contains(fir, "br i1 %pfailed"), 140)
         }
     }
+
+    // fly-lang/fly#389: in a program every function a value of a shape can hold
+    // is made a value there (a named function, a specialization, a lambda), so a
+    // call through a value keeps its check only if one of them can fail. A
+    // library keeps it: a value may come from another compilation.
+    void valueCallTest() {
+        case "a call through a value keeps its check only if a function of its shape can fail": {
+            string ir = cgIR("
+                int same(const int x) \x7B
+                    return x
+                \x7D
+                int one(const int x) \x7B
+                    return 1
+                \x7D
+                void main() \x7B
+                    (int)(const int) f = same
+                    int r = f(3)
+                    f = one
+                    r = r + f(4)
+                \x7D
+            ")
+            assert.assertTrue(str.contains(ir, "br i1 %pfailed") == false, 141)
+            string fir = cgIR("
+                int same(const int x) \x7B
+                    return x
+                \x7D
+                int bad(const int x) \x7B
+                    fail 3
+                \x7D
+                void main() \x7B
+                    (int)(const int) f = same
+                    int r = f(3)
+                    (int)(const int) g = bad
+                \x7D
+            ")
+            assert.assertTrue(str.contains(fir, "br i1 %pfailed"), 142)
+        }
+        case "a lambda is one of the functions of its shape": {
+            string ir = cgIR("
+                void main() \x7B
+                    (int)(const int) f = (const int x) \x7B
+                        return x
+                    \x7D
+                    int r = f(3)
+                    r = r + 1
+                \x7D
+            ")
+            assert.assertTrue(str.contains(ir, "br i1 %pfailed") == false, 143)
+            string fir = cgIR("
+                void main() \x7B
+                    (int)(const int) f = (const int x) \x7B
+                        return x
+                    \x7D
+                    int r = f(3)
+                    (int)(const int) g = (const int x) \x7B
+                        fail 4
+                    \x7D
+                    r = r + 1
+                \x7D
+            ")
+            assert.assertTrue(str.contains(fir, "br i1 %pfailed"), 144)
+        }
+        case "a function of another shape does not count": {
+            string ir = cgIR("
+                int same(const int x) \x7B
+                    return x
+                \x7D
+                long bad(const long x) \x7B
+                    fail 3
+                \x7D
+                void main() \x7B
+                    (int)(const int) f = same
+                    int r = f(3)
+                    (long)(const long) g = bad
+                    r = r + 1
+                \x7D
+            ")
+            assert.assertTrue(str.contains(ir, "br i1 %pfailed") == false, 145)
+        }
+        case "in a library a call through a value keeps its check": {
+            string ir = cgIRLib("
+                int same(const int x) \x7B
+                    return x
+                \x7D
+                public int run(const int x) \x7B
+                    (int)(const int) f = same
+                    return f(x)
+                \x7D
+            ")
+            assert.assertTrue(str.contains(ir, "br i1 %pfailed"), 146)
+        }
+    }
 }

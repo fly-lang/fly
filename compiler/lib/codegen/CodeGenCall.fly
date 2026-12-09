@@ -57,6 +57,14 @@ public class CodeGenCall {
         if fn.getLlvmFn() == 0 {
             cgm.declareFunction(fn)
         }
+        // a call through a value of its shape may reach it (fly-lang/fly#389)
+        SemaType ft = node.getType()
+        if ft != null {
+            SemaFunctionType fft = ft.asFunctionType()
+            if fft != null {
+                cgm.noteFuncValue(fn, fft)
+            }
+        }
         // a lambda that captures: a new environment, a value nobody else
         // holds yet (fly-lang/fly#378)
         if fn.hasCaptures() {
@@ -79,8 +87,9 @@ public class CodeGenCall {
     // valueCall — a call through a function value (fly-lang/fly#376): the value
     // read, a value that holds no function is the null failure 2993, then an
     // indirect call to its code under the uniform convention of the value's
-    // signature. The caller checks for a failure unless the type is `nofail`:
-    // which function the value holds is not known here.
+    // signature. The caller checks for a failure unless the type is `nofail`,
+    // or, in a program, no function made a value of its shape can fail
+    // (fly-lang/fly#389, CodeGenModule.valueGroup).
     public static void valueCall(const CodeGenExpr cge, const SemaCall node) {
         SemaFunctionBase sig = node.getFunction()
         SemaExpr callee = node.getCallee()
@@ -291,8 +300,15 @@ public class CodeGenCall {
         cg.buildCallN(b, fnTy, fnVal, argAddrs, "", callV)
         CodeGenExprOps.freeArgTemps(cge, argTemps)
         if indirect {
+            // in a program, the functions a value of this shape can hold are
+            // known: the check goes when none of them can fail (fly-lang/fly#389)
             if fn.isNofail() == false {
-                CodeGenError.propagateTo(cge, null, 0 - 1)
+                SemaType vt = node.getCallee().getType()
+                SemaFunctionType vft = null
+                if vt != null {
+                    vft = vt.asFunctionType()
+                }
+                CodeGenError.propagateTo(cge, null, m.valueGroup(vft))
             }
         } else {
             CodeGenError.propagateCall(cge, fn)

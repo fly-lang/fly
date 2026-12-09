@@ -27,6 +27,19 @@ public (int)(const int) pick(const bool negate) {
     return inc
 }
 
+// a function value made here that can fail: a program whose own values of
+// this shape never fail still checks a call through it (fly-lang/fly#389)
+int capped(const long x) {
+    if x > 100 {
+        fail 17, "too big"
+    }
+    return (int)x
+}
+
+public (int)(const long) risky() {
+    return capped
+}
+
 public int, int split(const (int, int)(const int) f, const int x) {
     int a = 0
     int b = 0

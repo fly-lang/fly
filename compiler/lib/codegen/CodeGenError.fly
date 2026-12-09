@@ -269,7 +269,8 @@ public class CodeGenError {
     }
 
     // propagateTo — the check itself, recorded with `callee`, or with group
-    // `g` when it is not -1; with neither, one that always stays.
+    // `g` when it is not -1 (-2 - s: the shape `s` of a function value,
+    // fly-lang/fly#389); with neither, one that always stays.
     public static void propagateTo(const CodeGenExpr cge, const SemaFunctionBase callee, const int g) {
         if cge.isTerminated() {
             return
@@ -330,7 +331,7 @@ public class CodeGenError {
         }
         cge.setTerminated(true)
         cge.position(okBB)
-        if g >= 0 {
+        if g != 0 - 1 {
             cge.getCgm().noteCheckGroup(cge.getFailNode(), g, cbr, exitsHere)
         } elsif callee != null {
             cge.getCgm().noteCheck(cge.getFailNode(), callee, cbr, exitsHere)

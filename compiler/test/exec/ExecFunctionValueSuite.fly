@@ -67,6 +67,10 @@ int fvFails(const int x) {
     return x
 }
 
+long fvAddL(const long a, const long b) {
+    return a + b
+}
+
 int fvSafe(const (int)(const int) nofail f, const int x) {
     return f(x)
 }
@@ -222,6 +226,26 @@ suite ExecFunctionValueSuite {
             int r = f(1)
             r = r + 1
         } expect fail 2993
+        // fly-lang/fly#389: no function of shape (long)(const long, const long)
+        // can fail, so the call has no check; one of shape (long)(const long)
+        // can, a lambda, so its failure still comes back
+        case "a shape whose functions never fail, and one with a lambda that fails": {
+            (long)(const long, const long) add = fvAddL
+            assert.assertEqL(add(2, 3), 5, 331)
+            (long)(const long) h = (const long x) {
+                if x < 0 {
+                    fail 9, "negative"
+                }
+                return x
+            }
+            long r = 0
+            handle {
+                r = h(-1)
+            }
+            bool caught = error
+            assert.assertTrue(caught, 332)
+            assert.assertEqL(h(4), 4, 333)
+        }
     }
 
     void containerTest() {
