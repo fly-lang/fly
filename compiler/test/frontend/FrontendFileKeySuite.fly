@@ -74,7 +74,8 @@ suite FrontendFileKeySuite {
     }
 
     // Headers of a library land flat in the output directory: the modules that
-    // share a base name put their namespace in the header's name.
+    // share a base name put their namespace in the header's name, and the
+    // directory too when they share the namespace (fly-lang/fly#403).
     void headerPathsTest() {
         case "files with one base name get their namespace in the header name": {
             Frontend fe = new Frontend(null)
@@ -107,13 +108,65 @@ suite FrontendFileKeySuite {
             delete mods
             delete fe
         }
-        case "one base name and one namespace is refused": {
+        case "one base name and one namespace: the directory goes in the name too": {
             Frontend fe = new Frontend(null)
             List<ASTModule> mods = new List<ASTModule>()
-            mods.add(parsed("namespace a", "src/a/p.fly"))
-            mods.add(parsed("namespace a", "src/b/p.fly"))
+            mods.add(parsed("namespace a", "src/x/p.fly"))
+            mods.add(parsed("namespace a", "src/y/z/p.fly"))
+            mods.add(parsed("namespace a", "src/q.fly"))
             List<string> res = new List<string>()
-            assert.assertFalse(fe.headerPaths(mods, "out", res), 50)
+            assert.assertTrue(fe.headerPaths(mods, "out", res), 50)
+            assert.assertStr(res.get(0), "out/a.x.p.fly.h", 51)
+            assert.assertStr(res.get(1), "out/a.y.z.p.fly.h", 52)
+            assert.assertStr(res.get(2), "out/q.fly.h", 53)
+            dropModules(mods)
+            delete res
+            delete mods
+            delete fe
+        }
+        // fly-lang/fly#403: on Windows and macOS `Util.fly.h` and `util.fly.h`
+        // are one file, so names are compared without case.
+        case "base names that differ only by case are one name": {
+            Frontend fe = new Frontend(null)
+            List<ASTModule> mods = new List<ASTModule>()
+            mods.add(parsed("namespace pa", "src/x/Util.fly"))
+            mods.add(parsed("namespace pb", "src/y/util.fly"))
+            mods.add(parsed("namespace probe", "src/x/Kit.fly"))
+            mods.add(parsed("namespace probe", "src/y/kit.fly"))
+            List<string> res = new List<string>()
+            assert.assertTrue(fe.headerPaths(mods, "out", res), 60)
+            assert.assertStr(res.get(0), "out/pa.Util.fly.h", 61)
+            assert.assertStr(res.get(1), "out/pb.util.fly.h", 62)
+            assert.assertStr(res.get(2), "out/probe.x.Kit.fly.h", 63)
+            assert.assertStr(res.get(3), "out/probe.y.kit.fly.h", 64)
+            dropModules(mods)
+            delete res
+            delete mods
+            delete fe
+        }
+        case "files with no namespace get the directory alone": {
+            Frontend fe = new Frontend(null)
+            List<ASTModule> mods = new List<ASTModule>()
+            mods.add(parsed("", "src/x/Util.fly"))
+            mods.add(parsed("", "src/y/util.fly"))
+            List<string> res = new List<string>()
+            assert.assertTrue(fe.headerPaths(mods, "out", res), 70)
+            assert.assertStr(res.get(0), "out/x.Util.fly.h", 71)
+            assert.assertStr(res.get(1), "out/y.util.fly.h", 72)
+            dropModules(mods)
+            delete res
+            delete mods
+            delete fe
+        }
+        // Two files of one directory that differ only by case exist on Linux
+        // alone; no directory tells their headers apart.
+        case "one directory, names that differ only by case: refused": {
+            Frontend fe = new Frontend(null)
+            List<ASTModule> mods = new List<ASTModule>()
+            mods.add(parsed("namespace a", "src/x/P.fly"))
+            mods.add(parsed("namespace a", "src/x/p.fly"))
+            List<string> res = new List<string>()
+            assert.assertFalse(fe.headerPaths(mods, "out", res), 80)
             dropModules(mods)
             delete res
             delete mods

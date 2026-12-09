@@ -23,7 +23,9 @@ import fly.str
 // spelled so that two paths never give one tag (`..d_a_2fp` for `a/p.fly`,
 // `..d_b_2fp` for `b/p.fly`). Every other file keeps its base name, so a tag
 // changes only for the files that share one. A header never takes part: its
-// symbols were emitted by the build of its library, under the base name.
+// symbols were emitted by the build of its library, under the tag its name
+// gives, or the one its `// fly-file` line names (HeaderGen.fileMark,
+// fly-lang/fly#403), which the reader set.
 // ─────────────────────────────────────────────────────────────────────────────
 
 public class FileTags {
@@ -40,8 +42,8 @@ public class FileTags {
         int i = 0
         while i < mods.size() {
             ASTModule m = mods.get(i)
-            m.setFileTag("")
             if FileTags.isSource(m) {
+                m.setFileTag("")
                 string flat = SemaBuilder.moduleNsFlat(m)
                 string g = str.concat(flat, str.concat(" ", SemaBuilder.fileTag(m)))
                 groups.add(g)
@@ -95,7 +97,7 @@ public class FileTags {
 
     // commonDir — the length of the directory part the paths `same` share: up to
     // and including the last '/' of their common prefix (0 when they share none).
-    static int commonDir(const List<string> keys, const List<int> same) {
+    public static int commonDir(const List<string> keys, const List<int> same) {
         string first = keys.get(same.get(0))
         int n = str.len(first)
         int k = 1

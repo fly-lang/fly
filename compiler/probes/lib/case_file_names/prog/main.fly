@@ -1,0 +1,33 @@
+namespace probe.prog
+
+// fly-lang/fly#403: a library whose source files share a name, case aside, in
+// one namespace or in two. Up to 0.17 on Windows and macOS `Util.fly.h` and
+// `util.fly.h` were one file, the second header replaced the first and the
+// program did not see one(); two files called `same.fly` in one namespace were
+// refused. Every header is now written under a name of its own
+// (`probe.files.x.Util.fly.h`, `probe.pa.Tool.fly.h`, ...), and each file's
+// private helper keeps its own symbol across the boundary.
+import probe.files
+import probe.pa
+import probe.pb
+
+void main() {
+    if files.one() != 1 || files.oneOf(0) != 1 {
+        fail 1, "x/Util.fly"
+    }
+    if files.two() != 2 || files.twoOf(0) != 2 {
+        fail 2, "y/util.fly"
+    }
+    if files.three() != 3 || files.threeOf(0) != 3 {
+        fail 3, "a/same.fly"
+    }
+    if files.four() != 4 || files.fourOf(0) != 4 {
+        fail 4, "b/same.fly"
+    }
+    if pa.five() != 5 || pa.fiveOf(0) != 5 {
+        fail 5, "p/Tool.fly"
+    }
+    if pb.six() != 6 || pb.sixOf(0) != 6 {
+        fail 6, "q/tool.fly"
+    }
+}

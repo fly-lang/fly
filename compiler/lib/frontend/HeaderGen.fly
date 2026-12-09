@@ -2,6 +2,7 @@ namespace fly.compiler.frontend
 
 import fly.compiler.ast.*
 import fly.compiler.basic.*
+import fly.compiler.sema.SemaBuilder
 import fly.data.List
 import fly.os.fs
 import fly.os.path
@@ -401,6 +402,41 @@ public class HeaderGen {
         return path.join(outDir, file)
     }
 
+    // dirHeaderPath — the header of a module whose qualified name another module
+    // of the build shares, case aside (two files of one namespace, or of none,
+    // with one base name: `x/Util.fly` and `y/util.fly`, fly-lang/fly#403): the
+    // path `rel` that tells them apart goes in the name too, its directories
+    // joined with '.', after the namespace: `probe.x.Util.fly.h`.
+    public static string dirHeaderPath(const ASTModule m, const string rel, const string outDir) {
+        string stem = HeaderGen.stripFlySuffix(rel)
+        if str.isEmpty(outDir) {
+            return HeaderGen.headerPath(HeaderGen.stripFlySuffix(m.getName()), outDir)
+        }
+        string name = ""
+        ASTNameSpace ns = m.getNameSpace()
+        if ns != null {
+            List<ASTName> nn = ns.getNames()
+            int i = 0
+            while i < nn.size() {
+                string part = str.concat(name, str.concat(nn.get(i).getName(), "."))
+                name = part
+                i = i + 1
+            }
+        }
+        int k = 0
+        int n = str.len(stem)
+        while k < n {
+            byte c = str.byteAt(stem, k)
+            if c == 47 || c == 92 {         // '/' or ''
+                name = str.concat(name, ".")
+            } else {
+                name = str.concat(name, str.substring(stem, k, k + 1))
+            }
+            k = k + 1
+        }
+        return path.join(outDir, str.concat(name, ".fly.h"))
+    }
+
     // generateAt — generate(), with the header's path chosen by the caller, and
     // `needed` the non-public types the headers of the build must declare
     // (neededTypes, computed once over every module of the library).
@@ -502,8 +538,40 @@ public class HeaderGen {
             }
         }
 
-        fs.writeStr(hpath, str.concat(str.concat(HeaderGen.abiMark(), lf), h), 420)
+        string head = str.concat(HeaderGen.abiMark(), lf)
+        string tag = SemaBuilder.fileTag(m)
+        if str.equals(tag, SemaBuilder.stemTag(SemaBuilder.stemOf(hpath, m.getNameSpace()))) == false {
+            head = str.concat(head, str.concat(HeaderGen.fileMarkPrefix(), str.concat(tag, lf)))
+        }
+        fs.writeStr(hpath, str.concat(head, h), 420)
         return hpath
+    }
+
+    // fileMarkPrefix — the second line of a header whose name does not give
+    // back the file tag of its source (fly-lang/fly#403): `// fly-file ` and
+    // the tag. The private symbols of that file carry the tag, so a program
+    // that reads the header must spell them the same way. A header named after
+    // its source (`p.fly.h`, `a.p.fly.h`) has no such line.
+    public static string fileMarkPrefix() {
+        return "// fly-file "
+    }
+
+    // fileMark — the tag the `// fly-file` line of header text `src` names,
+    // "" when it has none.
+    public static string fileMark(const string src) {
+        string first = str.concat(HeaderGen.abiMark(), "
+")
+        string pfx = str.concat(first, HeaderGen.fileMarkPrefix())
+        if str.startsWith(src, pfx) == false {
+            return ""
+        }
+        int from = str.len(pfx)
+        int to = from
+        int n = str.len(src)
+        while to < n && str.byteAt(src, to) != 10 && str.byteAt(src, to) != 13 {
+            to = to + 1
+        }
+        return str.substring(src, from, to)
     }
 
     // abiMark — the first line of every header (fly-lang/fly#319): the layout of

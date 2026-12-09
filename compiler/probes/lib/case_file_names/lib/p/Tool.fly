@@ -1,0 +1,16 @@
+namespace probe.pa
+
+// lib/p/Tool.fly and lib/q/tool.fly: two namespaces, names that differ only by case.
+private int pick() {
+    return 5
+}
+
+public int five() {
+    return pick()
+}
+
+// A template that reaches the file's private helper: the program instantiates
+// it and calls that helper's symbol, spelled with the file tag the header keeps.
+public int fiveOf<T>(T v) {
+    return pick()
+}

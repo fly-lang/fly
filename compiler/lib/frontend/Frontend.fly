@@ -718,6 +718,9 @@ public class Frontend {
                         // a name instead of a file.
                         ASTModule parsed = hp.parseModule(full)
                         hp.takeTree(parsed)
+                        // the file tag its name does not give (fly-lang/fly#403);
+                        // a cache hit keeps the one set here
+                        parsed.setFileTag(HeaderGen.fileMark(src))
                         if hp.isSuccess() && this.modCache != null {
                             this.modCache.store(full, parsed)
                         } else {
@@ -1327,8 +1330,12 @@ public class Frontend {
     // one base name in two directories would write one header twice, the first
     // lost without a word (fly-lang/fly#266): the modules that share a base name
     // put their namespace in the file name (`a.p.fly.h`, `b.p.fly.h`); every other
-    // header keeps `<name>.fly.h`. Two that still meet (one namespace, or none)
-    // are an error: false, after the message.
+    // header keeps `<name>.fly.h`. Two of one namespace (or none) that still meet
+    // put the directory that tells them apart in it too (`probe.x.Util.fly.h`,
+    // `probe.y.util.fly.h`, fly-lang/fly#403). Names are compared without case:
+    // on Windows and macOS `Util.fly.h` and `util.fly.h` are one file, and the
+    // second replaced the first. Two that meet even so are an error: false, after
+    // the message.
     public bool headerPaths(const List<ASTModule> mods, const string outDir, List<string> res) {
         List<string> plain = new List<string>()
         int i = 0
@@ -1337,28 +1344,45 @@ public class Frontend {
             plain.add(HeaderGen.headerPath(stem, outDir))
             i = i + 1
         }
+        List<string> named = new List<string>()
         i = 0
         while i < mods.size() {
-            bool shared = false
-            int j = 0
-            while j < mods.size() {
-                if j != i && str.equals(plain.get(j), plain.get(i)) {
-                    shared = true
-                }
-                j = j + 1
-            }
-            if shared {
-                res.add(HeaderGen.qualifiedHeaderPath(mods.get(i), outDir))
+            if this.sharesName(plain, i) {
+                named.add(HeaderGen.qualifiedHeaderPath(mods.get(i), outDir))
             } else {
-                res.add(plain.get(i))
+                named.add(plain.get(i))
             }
             i = i + 1
         }
         i = 0
+        while i < mods.size() {
+            if this.sharesName(named, i) {
+                List<int> same = new List<int>()
+                List<string> keys = new List<string>()
+                int j = 0
+                while j < mods.size() {
+                    keys.add(FileTags.pathKey(mods.get(j).getName()))
+                    if str.equalsIgnoreCase(named.get(j), named.get(i)) {
+                        same.add(j)
+                    }
+                    j = j + 1
+                }
+                int common = FileTags.commonDir(keys, same)
+                string rel = str.substring(keys.get(i), common, str.len(keys.get(i)))
+                res.add(HeaderGen.dirHeaderPath(mods.get(i), rel, outDir))
+                delete keys
+                delete same
+            } else {
+                res.add(named.get(i))
+            }
+            i = i + 1
+        }
+        delete named
+        i = 0
         while i < res.size() {
             int k = i + 1
             while k < res.size() {
-                if str.equals(res.get(k), res.get(i)) {
+                if str.equalsIgnoreCase(res.get(k), res.get(i)) {
                     string msg = str.concat("error: ", mods.get(i).getName())
                     string msg2 = str.concat(msg, str.concat(" and ", mods.get(k).getName()))
                     string msg3 = str.concat(msg2, str.concat(" would both write ", res.get(i)))
@@ -1372,6 +1396,19 @@ public class Frontend {
         }
         delete plain
         return true
+    }
+
+    // sharesName — does another entry of `paths` name the same file as entry
+    // `at`, case aside?
+    public bool sharesName(const List<string> paths, const int at) {
+        int j = 0
+        while j < paths.size() {
+            if j != at && str.equalsIgnoreCase(paths.get(j), paths.get(at)) {
+                return true
+            }
+            j = j + 1
+        }
+        return false
     }
 
     // fileKey — what identifies a source file in the discovery tables: its
