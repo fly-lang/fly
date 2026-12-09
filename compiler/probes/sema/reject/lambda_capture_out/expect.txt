@@ -1,0 +1,1 @@
+'k' is captured: it cannot be assigned

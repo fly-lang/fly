@@ -24,6 +24,8 @@ import fly.data.List
 //   - the container releases what it holds when it goes: an object at `delete`,
 //     an array when its last reference goes, a struct local at the end of its
 //     scope.
+// A function value counts as a string: it holds one reference to its
+// environment, when it has one (fly-lang/fly#378).
 // ─────────────────────────────────────────────────────────────────────────────
 
 public class CodeGenOwn {
@@ -51,7 +53,7 @@ public class CodeGenOwn {
         if t == null {
             return false
         }
-        if t.isString() || t.isArray() {
+        if t.isString() || t.isArray() || t.isFunction() {
             return true
         }
         SemaClassType sc = CodeGenOwn.structOf(t)
@@ -126,6 +128,12 @@ public class CodeGenOwn {
             CodeGenArray.emitRelease(cge, addr, at)
             return
         }
+        if t.isFunction() {
+            pointer fv
+            llvm.buildLoad2(b, cgm.getFnValTy(), addr, "own.fv", fv)
+            CodeGenOwn.releaseValue(cge, fv, t)
+            return
+        }
         SemaClassType sc = CodeGenOwn.structOf(t)
         if sc == null {
             return
@@ -135,6 +143,44 @@ public class CodeGenOwn {
         } else {
             CodeGenOwn.releaseFields(cge, sc, addr)
         }
+    }
+
+    // releaseValue — give back the reference the value `v` of type `t` holds:
+    // a string's (its buffer), a function value's (its environment,
+    // fly-lang/fly#378). Nothing for any other type.
+    public static void releaseValue(const CodeGenExpr cge, const pointer v, const SemaType t) {
+        if t == null {
+            return
+        }
+        LLVM llvm = cge.getLLVM()
+        pointer b = cge.getBuilder()
+        if t.isString() {
+            pointer sp
+            llvm.buildExtractValue(b, v, 0, "own.rsp", sp)
+            cge.getCgm().emitStrRelease(sp)
+            return
+        }
+        if t.isFunction() {
+            pointer env
+            llvm.buildExtractValue(b, v, 1, "own.renv", env)
+            cge.getCgm().emitEnvRelease(env)
+        }
+    }
+
+    // retainValue — one more reference for the value `v` of type `t`, about to
+    // be stored in a second place: a string's buffer, a function value's
+    // environment (fly-lang/fly#378). Returns `v`. Nothing for any other type.
+    public static pointer retainValue(const CodeGenExpr cge, const pointer v, const SemaType t) {
+        if t == null {
+            return v
+        }
+        if t.isFunction() {
+            pointer env
+            cge.getLLVM().buildExtractValue(cge.getBuilder(), v, 1, "own.tenv", env)
+            cge.getCgm().emitEnvRetain(env)
+            return v
+        }
+        return CodeGenIntrinsics.retainIfString(cge, v, t)
     }
 
     // callRelease — release the members of the struct `sc` at `addr` through its
@@ -285,6 +331,12 @@ public class CodeGenOwn {
             llvm.buildStore(b, cv, addr)
             return
         }
+        if t.isFunction() {
+            pointer fv
+            llvm.buildLoad2(b, cgm.getFnValTy(), addr, "own.dfv", fv)
+            pointer _fv = CodeGenOwn.retainValue(cge, fv, t)
+            return
+        }
         if t.isArray() {
             pointer f0
             llvm.buildStructGEP2(b, cgm.getArrayTy(), addr, 0, "own.da", f0)
@@ -307,11 +359,11 @@ public class CodeGenOwn {
         if t == null {
             return v
         }
-        if t.isString() {
+        if t.isString() || t.isFunction() {
             if e.isOwnedStrTemp() {
                 return v
             }
-            return CodeGenIntrinsics.retainIfString(cge, v, t)
+            return CodeGenOwn.retainValue(cge, v, t)
         }
         if t.isArray() {
             CodeGenArray.retainValueIfLValue(cge, v, e)

@@ -104,6 +104,7 @@ public class ResolverLambda {
         fn.setLambda(ResolverLambda.inTemplate(r), ResolverLambda.enclosingClass(r))
 
         SemaFunctionBase savedFn = r.getCurrentFunction()
+        fn.setLambdaOuter(savedFn)
         SemaVar savedVar = r.getCurrentVar()
         SemaParam savedParam = r.getCurrentParam()
         SemaLocalVar savedLocal = r.getCurrentLocalVar()
@@ -254,8 +255,23 @@ public class ResolverLambda {
         if k != SymbolKind.LOCAL_VAR && k != SymbolKind.PARAM {
             return false
         }
+        return ResolverLambda.capturedBy(f, r.getCurrentScope(), name, sym)
+    }
+
+    // isVariable — `sym` is a local or a parameter: what a lambda captures
+    // (fly-lang/fly#378).
+    public static bool isVariable(const Symbol sym) {
+        SymbolKind k = sym.getKind()
+        return k == SymbolKind.LOCAL_VAR || k == SymbolKind.PARAM
+    }
+
+    // capturedBy — the variable `sym`, found for `name` from the scope `from`
+    // inside the lambda `f`, is declared outside `f`: not in a scope between
+    // `from` and `f`'s own (its parameters).
+    public static bool capturedBy(const SemaFunction f, const SymbolTable from, const string name,
+            const Symbol sym) {
         SymbolTable stop = f.getSymbols()
-        SymbolTable s = r.getCurrentScope()
+        SymbolTable s = from
         while s != null {
             List<Symbol> here = s.lookup(name)
             if here != null {
@@ -271,6 +287,63 @@ public class ResolverLambda {
                 return true
             }
             s = s.getParent()
+        }
+        return true
+    }
+
+    // capture — what the lambda `f` reads for the variable `sym` of the code
+    // around it (fly-lang/fly#378): its capture, a read-only copy made when the
+    // lambda is created and kept in its environment. One per variable. The
+    // creation copies the variable itself, or, when the lambda is written in
+    // another lambda that does not declare it, that lambda's own capture of it,
+    // captured in turn.
+    public static SemaExpr capture(const SemaFunction f, const string name, const Symbol sym,
+            const SourceLocation loc) {
+        // a read of the variable, in the code around the lambda
+        sym.setUsed(true)
+        SemaParam have = f.captureOf(sym)
+        if have != null {
+            return have
+        }
+        SemaExpr src = sym.getExprRef()
+        SemaFunctionBase outer = f.getLambdaOuter()
+        if outer != null {
+            SemaFunction of = outer.asFunction()
+            if of != null {
+                SymbolTable fs = f.getSymbols()
+                if of.isLambda() && ResolverLambda.capturedBy(of, fs.getParent(), name, sym) {
+                    src = ResolverLambda.capture(of, name, sym, loc)
+                }
+            }
+        }
+        List<ASTModifier> noMods = new List<ASTModifier>()
+        ASTParam pa = ASTBuilder.CreateParam(loc, null, name, noMods, null)
+        SemaParam cp = SemaBuilder.CreateParam(pa, src.getType())
+        cp.setConstant(true)
+        cp.setConstVar(true)
+        cp.setCaptured(true)
+        f.addCapture(sym, src, cp)
+        return cp
+    }
+
+    // inConstructor — the lambda `f` is written (maybe in other lambdas) in a
+    // constructor or a field initializer: there `this` is only a receiver, the
+    // object is not complete yet (fly-lang/fly#260).
+    public static bool inConstructor(const SemaFunction f) {
+        SemaFunctionBase cur = f.getLambdaOuter()
+        while cur != null {
+            SemaFunction lf = cur.asFunction()
+            if lf == null {
+                SemaClassMethod m = cur.asClassMethod()
+                if m == null {
+                    return false
+                }
+                return m.isConstructor()
+            }
+            if lf.isLambda() == false {
+                return false
+            }
+            cur = lf.getLambdaOuter()
         }
         return true
     }

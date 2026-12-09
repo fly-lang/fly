@@ -206,7 +206,11 @@ public enum DiagID {
     // fly-lang/fly#391: `_` discards a return value, a call with several is no value
     err_parser_discard_name,
     err_sema_discard_read,
-    err_sema_multi_value_call
+    err_sema_multi_value_call,
+    // fly-lang/fly#378: closures
+    err_sema_capture_assign,
+    err_sema_lambda_bare_field,
+    err_sema_lambda_bare_method
 }
 
 // getDiagClass — the class of a diagnostic id.
@@ -755,8 +759,17 @@ public string getDescription(const DiagID id) {
     if id == DiagID.err_sema_interp_type {
         return "a value of type '%0' cannot be interpolated: only a string, an integer, a float or double, a bool or an enum value can; write a call that returns a string, as '\x7Bp.describe()\x7D'"
     }
+    if id == DiagID.err_sema_capture_assign {
+        return "'%0' is captured: it cannot be assigned"
+    }
     if id == DiagID.err_sema_lambda_capture {
-        return "'%0' belongs to the code around the lambda: a lambda without captures cannot use it"
+        return "'%0' cannot be used inside a lambda"
+    }
+    if id == DiagID.err_sema_lambda_bare_field {
+        return "'%0' is a field of the object: inside a lambda write 'this.%0'"
+    }
+    if id == DiagID.err_sema_lambda_bare_method {
+        return "'%0' is a method of the object: inside a lambda write 'this.%0(…)'"
     }
     if id == DiagID.err_parser_discard_name {
         return "'_' cannot be declared: it is not a name, it discards a value in a multi-assignment"

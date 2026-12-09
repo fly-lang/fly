@@ -1,5 +1,6 @@
 int g(const int k) {
     (int)(const int) f = (const int a) {
+        k++
         return a + k
     }
     return f(1)

@@ -135,6 +135,11 @@ public class CodeGenExprOps {
                     llvm.buildExtractValue(cge.getBuilder(), oldv, 0, "oldstrp", oldp)
                     cge.getCgm().emitStrRelease(oldp)
                 }
+            } elsif lt.isFunction() {
+                // the environment of the value it held (fly-lang/fly#378)
+                if CodeGenOwn.ownedSlot(left) {
+                    CodeGenOwn.releaseAt(cge, addr, lt)
+                }
             }
         }
         llvm.buildStore(cge.getBuilder(), rhs, addr)
@@ -285,7 +290,7 @@ public class CodeGenExprOps {
             } else {
                 pointer v
                 llvm.buildLoad2(b, cge.lowerType(t), cell, "recv.v", v)
-                if t.isString() || t.isArray() {
+                if t.isString() || t.isArray() || t.isFunction() {
                     if CodeGenOwn.ownedSlot(r) {
                         CodeGenOwn.releaseAt(cge, addr, t)
                     }
@@ -304,7 +309,7 @@ public class CodeGenExprOps {
             const SemaExpr right, const SemaType t) {
         pointer v = val
         if t != null {
-            if t.isString() {
+            if t.isString() || t.isFunction() {
                 if right.isOwnedStrTemp() == false {
                     v = CodeGenIntrinsics.retainIfString(cge, val, t)
                 }
@@ -1188,7 +1193,9 @@ public class CodeGenExprOps {
         if t == null {
             return
         }
-        if t.isString() {
+        // so is a function value, holding a reference to its environment
+        // (fly-lang/fly#378)
+        if t.isString() || t.isFunction() {
             node.setOwnedStrTemp(true)
         }
     }
@@ -1206,16 +1213,28 @@ public class CodeGenExprOps {
         if t == null {
             return
         }
-        if t.isString() {
+        if t.isString() || t.isFunction() {
             temps.add(av)
         }
     }
+    // A function value (fly-lang/fly#378) is told from a string by its LLVM type.
     public static void freeArgTemps(const CodeGenExpr cge, const List<pointer> temps) {
+        LLVM llvm = cge.getLLVM()
+        pointer fnValTy = cge.getCgm().getFnValTy()
         int i = 0
         while i < temps.size() {
-            pointer p
-            cge.getLLVM().buildExtractValue(cge.getBuilder(), temps.get(i), 0, "argtmpp", p)
-            cge.getCgm().emitStrRelease(p)
+            pointer tv = temps.get(i)
+            pointer vty
+            llvm.typeOf(tv, vty)
+            if vty == fnValTy {
+                pointer env
+                llvm.buildExtractValue(cge.getBuilder(), tv, 1, "argtmpe", env)
+                cge.getCgm().emitEnvRelease(env)
+            } else {
+                pointer p
+                llvm.buildExtractValue(cge.getBuilder(), tv, 0, "argtmpp", p)
+                cge.getCgm().emitStrRelease(p)
+            }
             i = i + 1
         }
     }

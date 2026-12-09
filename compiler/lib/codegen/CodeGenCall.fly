@@ -6,6 +6,7 @@ import fly.compiler.codegen.CodeGenModule
 import fly.compiler.codegen.CodeGenLLVM
 import fly.compiler.codegen.CodeGenIntrinsics
 import fly.compiler.codegen.CodeGenError
+import fly.compiler.codegen.CodeGenClosure
 import llvm.api.*
 import fly.data.List
 import fly.str
@@ -55,6 +56,13 @@ public class CodeGenCall {
         if fn.getLlvmFn() == 0 {
             cgm.declareFunction(fn)
         }
+        // a lambda that captures: a new environment, a value nobody else
+        // holds yet (fly-lang/fly#378)
+        if fn.hasCaptures() {
+            node.setLlvmValue(CodeGenClosure.create(cge, fn, fn.getLlvmFn()))
+            node.setOwnedStrTemp(true)
+            return
+        }
         pointer ptrTy = cge.ptrType()
         pointer env
         cge.getLLVM().constPointerNull(ptrTy, env)
@@ -82,6 +90,9 @@ public class CodeGenCall {
         llvm.buildExtractValue(b, fv, 0, "fncode", code)
         string what = str.concat(str.concat("calling the function value '", node.getAST().getName()), "'")
         cge.nullCheck(callee, code, what)
+        // the environment goes last (fly-lang/fly#378); a value nobody else
+        // holds (a call's result) is released after the call
+        cge.setCallValue(fv, callee.isOwnedStrTemp())
         CodeGenCall.emit(cge, node, sig, CodeGenCall.sigType(cge, sig), code, true)
     }
 
@@ -99,6 +110,9 @@ public class CodeGenCall {
             ptypes.add(cge.ptrType())
             i = i + 1
         }
+        // the environment, read only by the code of a lambda that captures
+        // (fly-lang/fly#378)
+        ptypes.add(cge.ptrType())
         pointer fnTy
         cge.getCgm().getCg().functionTypeN(voidTy, ptypes, false, fnTy)
         delete ptypes
@@ -112,6 +126,15 @@ public class CodeGenCall {
             const pointer fnVal, const bool indirect) {
         LLVM llvm = cge.getLLVM()
         pointer b = cge.getBuilder()
+        // through a value: the value's environment goes after the out slots
+        // (fly-lang/fly#378), read before the arguments, which may hold calls
+        // through other values
+        pointer callFv = 0
+        bool callFvOwned = false
+        if indirect {
+            callFv = cge.getCallValue()
+            callFvOwned = cge.isCallValueOwned()
+        }
 
         List<pointer> argAddrs = new List<pointer>()
 
@@ -250,6 +273,14 @@ public class CodeGenCall {
         pointer outPtr = 0
         if hasOut {
             outPtr = CodeGenCall.outSlots(cge, outVar, outVars, outCount, argAddrs)
+        }
+        if indirect {
+            pointer callEnv
+            llvm.buildExtractValue(b, callFv, 1, "fnenv", callEnv)
+            argAddrs.add(callEnv)
+            if callFvOwned {
+                argTemps.add(callFv)
+            }
         }
 
         CodeGenModule m = cge.getCgm()

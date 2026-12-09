@@ -1,1 +1,1 @@
-'this' belongs to the code around the lambda: a lambda without captures cannot use it
+'get' is a method of the object: inside a lambda write 'this.get(…)'

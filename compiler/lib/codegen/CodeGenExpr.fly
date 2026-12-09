@@ -70,6 +70,9 @@ public class CodeGenExpr : SemaVisitor {
     bool relayReturns      // handleSafe is a relay (a half-built object released, then on
                            // to the outer exit) and that exit returns from the function
     NullFacts nn           // the references known not null here (fly-lang/fly#367)
+    pointer callValue      // a call through a function value: the value, whose environment
+                           // the call passes last (fly-lang/fly#378)
+    bool callValueOwned    // ...a value nobody else holds, released after the call
     SemaLocalVar movedVar  // `return x`: the local whose reference moves into the
                            // return slot, neither retained nor released (fly-lang/fly#369)
     bool failCleanup       // emitting the cleanup of a failure's exit (emitFailCleanup)
@@ -103,6 +106,8 @@ public class CodeGenExpr : SemaVisitor {
         this.staticInitAt = 0
         this.nn = new NullFacts()
         this.movedVar = null
+        this.callValue = 0
+        this.callValueOwned = false
         this.failCleanup = false
         this.returnCleanup = false
     }
@@ -153,6 +158,19 @@ public class CodeGenExpr : SemaVisitor {
     }
 
     // isMoved — is `e` the local `return` is moving (its reference taken as it is)
+    // setCallValue — the function value the next call through a value calls
+    // (CodeGenCall.valueCall), and whether nobody else holds it.
+    public void setCallValue(const pointer fv, const bool owned) {
+        this.callValue = fv
+        this.callValueOwned = owned
+    }
+    public pointer getCallValue() {
+        return this.callValue
+    }
+    public bool isCallValueOwned() {
+        return this.callValueOwned
+    }
+
     public bool isMoved(const SemaExpr e) {
         if this.movedVar == null {
             return false
@@ -820,7 +838,7 @@ public class CodeGenExpr : SemaVisitor {
         if vty == null {
             return false
         }
-        return vty.isString() || vty.isArray()
+        return vty.isString() || vty.isArray() || vty.isFunction()
     }
 
     // emitFrameCleanup — release one scope's owned locals: a string's buffer, one
@@ -894,6 +912,10 @@ public class CodeGenExpr : SemaVisitor {
                     if isArr {
                         CodeGenArray.emitRelease(this, v.getLlvmAlloca(), vty.asArray())
                     }
+                    // a function value: one reference to its environment (fly-lang/fly#378)
+                    if vty != null && vty.isFunction() {
+                        CodeGenOwn.releaseAt(this, v.getLlvmAlloca(), vty)
+                    }
                 }
             }
         }
@@ -942,12 +964,11 @@ public class CodeGenExpr : SemaVisitor {
         SemaExpr e = node.getExpr()
         if e != null {
             e.accept(this)
-            // a discarded owned string (`mk()` as a statement) has no one to free it
+            // a discarded owned string (`mk()` as a statement) has no one to free it,
+            // nor a function value nobody holds (fly-lang/fly#378)
             if e.isOwnedStrTemp() {
                 if this.terminated == false {
-                    pointer dp
-                    this.llvm.buildExtractValue(this.builder, e.getLlvmValue(), 0, "discp", dp)
-                    this.cgm.emitStrRelease(dp)
+                    CodeGenOwn.releaseValue(this, e.getLlvmValue(), e.getType())
                 }
             }
         }

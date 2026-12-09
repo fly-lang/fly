@@ -135,6 +135,9 @@ public class Resolver : ASTVisitor {
     // (fly-lang/fly#382, ResolverBound).
     List<BoundCheck> pendingBounds
     List<string> boundReports
+    // locals a lambda may read, judged unused once every body is resolved
+    // (fly-lang/fly#378)
+    List<Symbol> unusedPending
 
     // the name paths built while resolving calls (flattenNsPath, expandNsPath),
     // read only during the resolution: deleted with the resolver (fly-lang/fly#238)
@@ -151,6 +154,7 @@ public class Resolver : ASTVisitor {
         this.pendingInits = new List<SemaClassAttribute>()
         this.pendingBounds = new List<BoundCheck>()
         this.boundReports = new List<string>()
+        this.unusedPending = new List<Symbol>()
         ResolverRun.last = ResolverRun.last + 1
         this.run = ResolverRun.last
         this.currentModuleIsHeader = false
@@ -209,6 +213,7 @@ public class Resolver : ASTVisitor {
         }
         delete this.pendingBounds
         delete this.boundReports
+        delete this.unusedPending
         delete this.scratch
         delete this.sigLists
     }
@@ -432,6 +437,15 @@ public class Resolver : ASTVisitor {
     }
     // nextLambdaName — the name of the next lambda's function, unique in what
     // this resolver compiles (fly-lang/fly#377): `.` is no part of a name written.
+    // lambdaCount — how many lambdas this resolver has created.
+    public int lambdaCount() {
+        return this.lambdaCounter
+    }
+    // unusedLater — `s` is unused when its block ends, but a lambda of the block
+    // may read it: judged after the bodies (ResolverStmt.warnUnused).
+    public void unusedLater(const Symbol s) {
+        this.unusedPending.add(s)
+    }
     public string nextLambdaName() {
         string n = str.concat("lambda.", str.convert(this.lambdaCounter))
         this.lambdaCounter = this.lambdaCounter + 1
@@ -1143,6 +1157,8 @@ public class Resolver : ASTVisitor {
             ResolverDecl.resolveBody(this, fb)
             bi = bi + 1
         }
+        ResolverStmt.warnUnusedLater(this, this.unusedPending)
+        this.unusedPending.clear()
         this.inBodies = false
     }
 

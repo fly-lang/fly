@@ -16,6 +16,7 @@ public class ResolverStmt {
     // statements. The previous currentSemaBlock is restored; the finished block is
     // left in r.lastBlock for the caller (function body / control-flow stmt).
     public static void block(const Resolver r, const ASTBlockStmt node) {
+        int lambdasBefore = r.lambdaCount()
         r.enterScope()
         SemaBlockStmt blk = SemaBuilder.CreateBlockStmt(node)
         SemaBlockStmt prev = r.getCurrentSemaBlock()
@@ -69,7 +70,7 @@ public class ResolverStmt {
         }
         r.setCurrentSemaBlock(prev)
         r.setLastBlock(blk)
-        ResolverStmt.warnUnused(r)
+        ResolverStmt.warnUnused(r, r.lambdaCount() != lambdasBefore)
         r.exitScope()
         r.setStmtExits(anyExit)
         r.setBlockJumps(jumps)
@@ -77,15 +78,21 @@ public class ResolverStmt {
 
     // warnUnused — at the end of a block, the locals it declared that no name ever
     // referred to: a leftover, or a typo that made another name the one in use. Not
-    // reported: a name starting with `_` (unused on purpose).
-    public static void warnUnused(const Resolver r) {
+    // reported: a name starting with `_` (unused on purpose). `later`: a lambda
+    // written in the block may still read them, and its body is resolved after
+    // this one (fly-lang/fly#378): they are judged once every body is.
+    public static void warnUnused(const Resolver r, const bool later) {
         List<Symbol> syms = r.getCurrentScope().getAllSymbols()
         int i = 0
         while i < syms.size() {
             Symbol s = syms.get(i)
             if s.getKind() == SymbolKind.LOCAL_VAR && s.isUsed() == false && s.getDeclLoc() != null {
                 if str.startsWith(s.getName(), "_") == false {
-                    r.diagStr(s.getDeclLoc(), DiagID.warn_sema_unused_variable, s.getName())
+                    if later {
+                        r.unusedLater(s)
+                    } else {
+                        r.diagStr(s.getDeclLoc(), DiagID.warn_sema_unused_variable, s.getName())
+                    }
                 }
             }
             i = i + 1
@@ -127,6 +134,18 @@ public class ResolverStmt {
         }
         if sameKind {
             slv.setConstInit(cv)
+        }
+    }
+
+    // warnUnusedLater — the locals warnUnused set aside that no lambda read.
+    public static void warnUnusedLater(const Resolver r, const List<Symbol> syms) {
+        int i = 0
+        while i < syms.size() {
+            Symbol s = syms.get(i)
+            if s.isUsed() == false {
+                r.diagStr(s.getDeclLoc(), DiagID.warn_sema_unused_variable, s.getName())
+            }
+            i = i + 1
         }
     }
 
@@ -256,6 +275,11 @@ public class ResolverStmt {
             // CodeGenExprOps.assign), so two names mean a count of two and two
             // releases; the buffer goes back when the last one leaves.
             if svt.isArray() {
+                blk.addAlloc(slv)
+            }
+            // A FUNCTION VALUE local holds a reference to its environment, as a
+            // string to its buffer (fly-lang/fly#378)
+            if svt.isFunction() {
                 blk.addAlloc(slv)
             }
             // A STRUCT local owns the strings and arrays of its members, which
@@ -931,7 +955,7 @@ public class ResolverStmt {
         wrap.addContent(bodyBlk)
         // the item holds its own reference to a string, an array or a struct's
         // members, as any local does: released at the end of each round
-        if elemT.isString() || elemT.isArray() {
+        if elemT.isString() || elemT.isArray() || elemT.isFunction() {
             wrap.addAlloc(elVar)
         } else {
             SemaClassType esc = elemT.asClass()
@@ -1188,6 +1212,10 @@ public class ResolverStmt {
         if t.isArray() {
             return
         }
+        // a function value is counted as a string (fly-lang/fly#378)
+        if t.isFunction() {
+            return
+        }
         e.setEscaped(true)
     }
 
@@ -1321,6 +1349,9 @@ public class ResolverStmt {
         }
         if cls.getClassKind() == SemaClassKind.STRUCT {
             return str.concat(str.concat("'", cls.getName()), "' is a struct, released at the end of its scope")
+        }
+        if re.isCaptured() {
+            return "the variable is captured by the lambda, which cannot set it to null"
         }
         if re.isConstVar() {
             return "the variable is declared 'const'"

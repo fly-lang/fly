@@ -32,4 +32,22 @@ void main() {
     if mine(1) != 101 || d(1) != 2 {
         fail 6
     }
+    // closures across the header (fly-lang/fly#378)
+    (string)() g = lam.greeter("lib")
+    if str.equals(g(), "hello lib") == false {
+        fail 7
+    }
+    string tail = "!" + "?"
+    lam.Keeper k = new lam.Keeper()
+    k.keep(() {
+        return "prog" + tail
+    })
+    if str.equals(k.call(), "prog!?") == false {
+        fail 8
+    }
+    delete k
+    (int)() l = lam.later(42)
+    if l() != 42 {
+        fail 9
+    }
 }

@@ -1,0 +1,11 @@
+void bump(int x) {
+    x = x + 1
+}
+
+void main() {
+    int k = 1
+    (void)() f = () {
+        bump(k)
+    }
+    f()
+}

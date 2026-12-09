@@ -8,6 +8,10 @@ import fly.compiler.sema.SemaVisibilityKind
 import fly.compiler.sema.SemaTypeParam
 import fly.compiler.sema.SymbolTable
 import fly.compiler.sema.SemaClassType
+import fly.compiler.sema.SemaFunctionBase
+import fly.compiler.sema.SemaParam
+import fly.compiler.sema.SemaExpr
+import fly.compiler.sema.Symbol
 import fly.compiler.ast.ASTFunction
 import fly.data.List
 import fly.data.Map
@@ -31,6 +35,20 @@ public class SemaFunction : SemaFunctionBase {
     // the class whose method (or field initializer) holds the lambda, or null:
     // its instance fields and methods need a `this` the lambda does not have
     SemaClassType lambdaClass
+    // the function whose body holds the lambda (fly-lang/fly#378)
+    SemaFunctionBase lambdaOuter
+    // the captures of a closure (fly-lang/fly#378), one per variable of the
+    // code around it the lambda reads: `captureSyms` the variable's symbol,
+    // `captureSources` what the creation of the lambda copies into its
+    // environment (the variable, or the capture of an enclosing lambda),
+    // `captures` the read-only copy the body reads
+    List<Symbol> captureSyms
+    List<SemaExpr> captureSources
+    List<SemaParam> captures
+    // codegen: the LLVM type of the environment, `{i64 count, ptr drop,
+    // captures…}`, and the function that releases the captures
+    pointer llvmEnvTy
+    pointer llvmDropFn
 
     public SemaFunction(const ASTFunction funcAst, const SymbolTable scope) {
         super(funcAst, SemaKind.FUNCTION, scope)
@@ -40,6 +58,11 @@ public class SemaFunction : SemaFunctionBase {
         this.mangledName = ""
         this.lambda = false
         this.lambdaInTemplate = false
+        this.captureSyms = new List<Symbol>()
+        this.captureSources = new List<SemaExpr>()
+        this.captures = new List<SemaParam>()
+        this.llvmEnvTy = 0
+        this.llvmDropFn = 0
     }
 
     public SemaModule getModule() {
@@ -109,10 +132,57 @@ public class SemaFunction : SemaFunctionBase {
     public SemaClassType getLambdaClass() {
         return this.lambdaClass
     }
+    public SemaFunctionBase getLambdaOuter() {
+        return this.lambdaOuter
+    }
+    public void setLambdaOuter(const SemaFunctionBase f) {
+        this.lambdaOuter = f
+    }
+
+    // captureOf — the capture of the variable `sym`, or null.
+    public SemaParam captureOf(const Symbol sym) {
+        int i = 0
+        while i < this.captureSyms.size() {
+            if this.captureSyms.get(i) == sym {
+                return this.captures.get(i)
+            }
+            i = i + 1
+        }
+        return null
+    }
+    public void addCapture(const Symbol sym, const SemaExpr src, const SemaParam cap) {
+        this.captureSyms.add(sym)
+        this.captureSources.add(src)
+        this.captures.add(cap)
+    }
+    public bool hasCaptures() {
+        return this.captures.size() > 0
+    }
+    public List<SemaParam> getCaptures() {
+        return this.captures
+    }
+    public List<SemaExpr> getCaptureSources() {
+        return this.captureSources
+    }
+    public pointer getLlvmEnvTy() {
+        return this.llvmEnvTy
+    }
+    public void setLlvmEnvTy(const pointer t) {
+        this.llvmEnvTy = t
+    }
+    public pointer getLlvmDropFn() {
+        return this.llvmDropFn
+    }
+    public void setLlvmDropFn(const pointer f) {
+        this.llvmDropFn = f
+    }
 
     // delete() — the objects this one owns go with it.
     delete() {
         delete this.typeParams
         delete this.specializations
+        delete this.captureSyms
+        delete this.captureSources
+        delete this.captures
     }
 }

@@ -13,6 +13,7 @@ import fly.compiler.codegen.CodeGenExpr
 import fly.compiler.codegen.CodeGenClass
 import fly.compiler.codegen.CodeGenTrace
 import fly.compiler.codegen.CodeGenStmt
+import fly.compiler.codegen.CodeGenClosure
 import llvm.api.*
 import fly.data.List
 import fly.data.Map
@@ -519,6 +520,165 @@ public class CodeGenModule {
         this.callVoidRt("str_release", tys, args)
         delete args
         delete tys
+    }
+
+    // ── closure environments (fly-lang/fly#378) ──────────────────────────────
+    //
+    // A function value is `{code, env}`. A lambda that captures has an
+    // environment `{i64 count, ptr drop, captures…}` on the heap; every other
+    // function value has a null one. Storing the value somewhere takes one more
+    // reference (emitEnvRetain), dropping it gives one back (emitEnvRelease),
+    // and the last one calls `drop` (the lambda's, which releases the strings,
+    // arrays, structs and function values it captured; null when there are
+    // none) and frees the block. Objects it captured are never released. The
+    // count is not atomic, as a string's.
+
+    // swapBuilder — make `b` the builder code is generated with, returning the
+    // one it replaces: a helper function is built with a builder of its own,
+    // while the function being generated keeps its position.
+    public pointer swapBuilder(const pointer b) {
+        pointer old = this.builder
+        this.builder = b
+        return old
+    }
+
+    // emitEnvRetain — one more reference to the environment `env`. Nothing for a
+    // null environment (a named function, a lambda without captures).
+    public void emitEnvRetain(const pointer env) {
+        LLVM llvm = this.cg.getLLVM()
+        if llvm.isConstantValue(env) {
+            return
+        }
+        pointer i64t
+        llvm.int64TypeInContext(this.ctx, i64t)
+        pointer doneBB = this.strLiveBlock(env, "eret")
+        pointer rc
+        llvm.buildLoad2(this.builder, i64t, env, "eret.rc", rc)
+        pointer one
+        llvm.constInt(i64t, 1, false, one)
+        pointer rc1
+        llvm.buildAdd(this.builder, rc, one, "eret.rc1", rc1)
+        llvm.buildStore(this.builder, rc1, env)
+        pointer br
+        llvm.buildBr(this.builder, doneBB, br)
+        llvm.positionBuilderAtEnd(this.builder, doneBB)
+    }
+
+    // emitEnvRelease — give back one reference to the environment `env`: a call
+    // to this module's envReleaseFn. Nothing for a constant (a null one).
+    public void emitEnvRelease(const pointer env) {
+        LLVM llvm = this.cg.getLLVM()
+        if llvm.isConstantValue(env) {
+            return
+        }
+        pointer fn = this.envReleaseFn()
+        List<pointer> args = new List<pointer>()
+        args.add(env)
+        pointer cv
+        this.cg.buildCallN(this.builder, this.envDropTy(), fn, args, "", cv)
+        delete args
+    }
+
+    // envDropTy — `void (ptr)`: an environment's drop function and envReleaseFn.
+    public pointer envDropTy() {
+        LLVM llvm = this.cg.getLLVM()
+        pointer voidTy
+        llvm.voidTypeInContext(this.ctx, voidTy)
+        List<pointer> ps = new List<pointer>()
+        ps.add(this.types.ptrType())
+        pointer fty
+        this.cg.functionTypeN(voidTy, ps, false, fty)
+        delete ps
+        return fty
+    }
+
+    // envReleaseFn — `fly.env.release(ptr env)`, internal to this module, built
+    // on first use: nothing for null; the count minus one; at zero the drop
+    // function, when there is one, then the block freed.
+    public pointer envReleaseFn() {
+        LLVM llvm = this.cg.getLLVM()
+        pointer f
+        llvm.getNamedFunction(this.module, "fly.env.release", f)
+        if f != 0 {
+            return f
+        }
+        pointer fty = this.envDropTy()
+        llvm.addFunction(this.module, "fly.env.release", fty, f)
+        llvm.setLinkage(f, 8)                       // internal
+        pointer nb
+        llvm.createBuilderInContext(this.ctx, nb)
+        pointer saved = this.swapBuilder(nb)
+        pointer entry
+        llvm.appendBasicBlockInContext(this.ctx, f, "entry", entry)
+        llvm.positionBuilderAtEnd(nb, entry)
+        pointer env
+        llvm.getParam(f, 0, env)
+        pointer i64t
+        llvm.int64TypeInContext(this.ctx, i64t)
+        pointer pty = this.types.ptrType()
+        pointer doneBB = this.strLiveBlock(env, "erel")
+        pointer rc
+        llvm.buildLoad2(nb, i64t, env, "erel.rc", rc)
+        pointer one
+        llvm.constInt(i64t, 1, false, one)
+        pointer rc1
+        llvm.buildSub(nb, rc, one, "erel.rc1", rc1)
+        llvm.buildStore(nb, rc1, env)
+        pointer zero
+        llvm.constInt(i64t, 0, false, zero)
+        pointer last
+        llvm.buildICmp(nb, 32, rc1, zero, "erel.last", last)     // 32 = EQ
+        pointer freeBB
+        llvm.appendBasicBlockInContext(this.ctx, f, "erel.free", freeBB)
+        pointer br
+        llvm.buildCondBr(nb, last, freeBB, doneBB, br)
+        llvm.positionBuilderAtEnd(nb, freeBB)
+        pointer dropAddr
+        llvm.buildStructGEP2(nb, this.envHeaderTy(), env, 1, "erel.dropa", dropAddr)
+        pointer drop
+        llvm.buildLoad2(nb, pty, dropAddr, "erel.drop", drop)
+        pointer callBB
+        llvm.appendBasicBlockInContext(this.ctx, f, "erel.call", callBB)
+        pointer freeOnlyBB
+        llvm.appendBasicBlockInContext(this.ctx, f, "erel.freeonly", freeOnlyBB)
+        pointer nullp
+        llvm.constNull(pty, nullp)
+        pointer noDrop
+        llvm.buildICmp(nb, 32, drop, nullp, "erel.nodrop", noDrop)
+        pointer br2
+        llvm.buildCondBr(nb, noDrop, freeOnlyBB, callBB, br2)
+        llvm.positionBuilderAtEnd(nb, callBB)
+        List<pointer> dargs = new List<pointer>()
+        dargs.add(env)
+        pointer dcv
+        this.cg.buildCallN(nb, fty, drop, dargs, "", dcv)
+        delete dargs
+        pointer br3
+        llvm.buildBr(nb, freeOnlyBB, br3)
+        llvm.positionBuilderAtEnd(nb, freeOnlyBB)
+        this.freeHandle(env)
+        pointer br4
+        llvm.buildBr(nb, doneBB, br4)
+        llvm.positionBuilderAtEnd(nb, doneBB)
+        pointer ret
+        llvm.buildRetVoid(nb, ret)
+        pointer _nb = this.swapBuilder(saved)
+        llvm.disposeBuilder(nb)
+        return f
+    }
+
+    // envHeaderTy — `{i64 count, ptr drop}`: the head of every environment.
+    public pointer envHeaderTy() {
+        LLVM llvm = this.cg.getLLVM()
+        pointer i64t
+        llvm.int64TypeInContext(this.ctx, i64t)
+        List<pointer> fs = new List<pointer>()
+        fs.add(i64t)
+        fs.add(this.types.ptrType())
+        pointer t
+        this.cg.structTypeN(this.ctx, fs, t)
+        delete fs
+        return t
     }
 
     // callRt — declare (get-or-add) and call a C-ABI runtime function returning
@@ -2515,6 +2675,13 @@ public class CodeGenModule {
             ptypes.add(pp)
             i = i + 1
         }
+        // a lambda that captures takes its environment last (fly-lang/fly#378)
+        SemaFunction lf = fn.asFunction()
+        if lf != null {
+            if lf.hasCaptures() {
+                ptypes.add(this.types.ptrType())
+            }
+        }
 
         pointer fnTy
         this.cg.functionTypeN(voidTy, ptypes, false, fnTy)
@@ -2601,6 +2768,12 @@ public class CodeGenModule {
 
         CodeGenExpr cge = new CodeGenExpr(this)
         cge.setFunction(fn)
+        // a lambda that captures reads them in its environment (fly-lang/fly#378)
+        if sfn != null {
+            if sfn.hasCaptures() {
+                CodeGenClosure.bindCaptures(cge, sfn, f, (int)params.size() + 1)
+            }
+        }
         // a body of its own here: calls to it are judged by what it does
         // (fly-lang/fly#317); without one it is defined elsewhere
         fn.setBodyEmitted(fn.getBody() != null)

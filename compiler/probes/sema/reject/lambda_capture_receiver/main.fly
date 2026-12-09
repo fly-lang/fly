@@ -1,0 +1,12 @@
+int, int two() {
+    return 1, 2
+}
+
+void main() {
+    int a = 0
+    int b = 0
+    (void)() f = () {
+        a, b = two()
+    }
+    f()
+}

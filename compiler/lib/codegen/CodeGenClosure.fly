@@ -1,0 +1,215 @@
+namespace fly.compiler.codegen
+
+import fly.compiler.sema.*
+import fly.compiler.codegen.CodeGenExpr
+import fly.compiler.codegen.CodeGenModule
+import fly.compiler.codegen.CodeGenClass
+import fly.compiler.codegen.CodeGenOwn
+import llvm.api.*
+import fly.data.List
+import fly.str
+
+// ─────────────────────────────────────────────────────────────────────────────
+// CodeGenClosure — the environment of a lambda that captures (fly-lang/fly#378).
+//
+// A lambda that reads variables of the code around it gets, when it is
+// created, an environment on the heap: `{i64 count, ptr drop, captures…}`, one
+// copy of each variable it captures, in the order the body first read them.
+// Its value is `{code, env}`; its code takes the environment as one more
+// argument, after the out slots, and reads each capture there, read-only.
+//
+// The environment is counted like a string (CodeGenModule.emitEnvRetain,
+// emitEnvRelease): a copy of the value takes a reference, the end of a scope,
+// an overwrite and the release of what holds it give one back, and the last
+// one calls `drop`, which releases the strings, arrays, structs and function
+// values the lambda captured. A captured object is a reference: it is never
+// released, its owner deletes it.
+//
+// A call through a value always passes the environment of the value; the code
+// of a named function or of a lambda without captures (environment null) has
+// no parameter for it and never reads it.
+// ─────────────────────────────────────────────────────────────────────────────
+
+public class CodeGenClosure {
+
+    public CodeGenClosure() { }
+
+    // fieldTy — the LLVM type of a capture of type `t` in an environment: a
+    // struct inline, anything else as a variable holds it.
+    public static pointer fieldTy(const CodeGenExpr cge, const SemaType t) {
+        SemaClassType sc = CodeGenOwn.structOf(t)
+        if sc != null {
+            if sc.getLlvmStructType() == 0 {
+                CodeGenClass.declareStruct(cge.getCgm(), sc)
+            }
+            return sc.getLlvmStructType()
+        }
+        return cge.lowerType(t)
+    }
+
+    // envTy — `{i64 count, ptr drop, captures…}`, the environment of `fn`.
+    public static pointer envTy(const CodeGenExpr cge, const SemaFunction fn) {
+        if fn.getLlvmEnvTy() != 0 {
+            return fn.getLlvmEnvTy()
+        }
+        CodeGenModule cgm = cge.getCgm()
+        LLVM llvm = cge.getLLVM()
+        pointer i64t
+        llvm.int64TypeInContext(cgm.getCtx(), i64t)
+        List<pointer> fs = new List<pointer>()
+        fs.add(i64t)
+        fs.add(cge.ptrType())
+        List<SemaParam> caps = fn.getCaptures()
+        int i = 0
+        while i < caps.size() {
+            SemaParam c = caps.get(i)
+            fs.add(CodeGenClosure.fieldTy(cge, c.getType()))
+            i = i + 1
+        }
+        pointer t
+        cgm.getCg().structTypeN(cgm.getCtx(), fs, t)
+        delete fs
+        fn.setLlvmEnvTy(t)
+        return t
+    }
+
+    // dropFn — the drop function of `fn`'s environment: it releases each
+    // capture that owns something. 0 when none does: the release only frees
+    // the block.
+    public static pointer dropFn(const CodeGenExpr cge, const SemaFunction fn) {
+        if fn.getLlvmDropFn() != 0 {
+            return fn.getLlvmDropFn()
+        }
+        List<SemaParam> caps = fn.getCaptures()
+        bool any = false
+        int k = 0
+        while k < caps.size() {
+            SemaParam ck = caps.get(k)
+            if CodeGenOwn.owns(ck.getType()) {
+                any = true
+            }
+            k = k + 1
+        }
+        if any == false {
+            return 0
+        }
+        CodeGenModule cgm = cge.getCgm()
+        LLVM llvm = cge.getLLVM()
+        pointer envT = CodeGenClosure.envTy(cge, fn)
+        pointer f
+        llvm.addFunction(cgm.getModule(), str.concat(cgm.mangle(fn), ".drop"), cgm.envDropTy(), f)
+        llvm.setLinkage(f, 8)                       // internal, as the lambda
+        fn.setLlvmDropFn(f)
+        pointer nb
+        llvm.createBuilderInContext(cgm.getCtx(), nb)
+        pointer saved = cgm.swapBuilder(nb)
+        pointer entry
+        llvm.appendBasicBlockInContext(cgm.getCtx(), f, "entry", entry)
+        llvm.positionBuilderAtEnd(nb, entry)
+        CodeGenExpr dc = new CodeGenExpr(cgm)
+        pointer env
+        llvm.getParam(f, 0, env)
+        int i = 0
+        while i < caps.size() {
+            SemaParam c = caps.get(i)
+            SemaType t = c.getType()
+            if CodeGenOwn.owns(t) {
+                pointer fp
+                llvm.buildStructGEP2(nb, envT, env, i + 2, "drop.c", fp)
+                CodeGenOwn.releaseAt(dc, fp, t)
+            }
+            i = i + 1
+        }
+        pointer ret
+        llvm.buildRetVoid(nb, ret)
+        delete dc
+        pointer _nb = cgm.swapBuilder(saved)
+        llvm.disposeBuilder(nb)
+        return f
+    }
+
+    // create — the value of the lambda `fn`, whose code is `code`, created
+    // here: its environment allocated, count 1, each capture copied from its
+    // source (a variable of this code, or the capture of the lambda this code
+    // belongs to) as a variable would copy it — a string or an array takes a
+    // reference, a struct is copied member by member, a function value takes a
+    // reference to its environment, an object is the same object. A value nobody
+    // else holds: the first place it is stored takes it as it is.
+    public static pointer create(const CodeGenExpr cge, const SemaFunction fn, const pointer code) {
+        CodeGenModule cgm = cge.getCgm()
+        LLVM llvm = cge.getLLVM()
+        pointer b = cge.getBuilder()
+        pointer envT = CodeGenClosure.envTy(cge, fn)
+        pointer szV
+        llvm.sizeOf(envT, szV)
+        pointer env = cgm.emitMalloc(szV)
+        pointer i64t
+        llvm.int64TypeInContext(cgm.getCtx(), i64t)
+        pointer one
+        llvm.constInt(i64t, 1, false, one)
+        llvm.buildStore(b, one, env)
+        pointer drop = CodeGenClosure.dropFn(cge, fn)
+        if drop == 0 {
+            llvm.constPointerNull(cge.ptrType(), drop)
+        }
+        pointer dropAddr
+        llvm.buildStructGEP2(b, envT, env, 1, "env.drop", dropAddr)
+        llvm.buildStore(b, drop, dropAddr)
+        List<SemaParam> caps = fn.getCaptures()
+        List<SemaExpr> srcs = fn.getCaptureSources()
+        int i = 0
+        while i < caps.size() {
+            SemaParam c = caps.get(i)
+            SemaType t = c.getType()
+            SemaExpr src = srcs.get(i)
+            pointer fp
+            llvm.buildStructGEP2(b, envT, env, i + 2, "env.c", fp)
+            pointer v = cge.gen(src)
+            SemaClassType sc = CodeGenOwn.structOf(t)
+            if sc != null {
+                CodeGenOwn.copyStruct(cge, sc, fp, v, false)
+            } else {
+                llvm.buildStore(b, v, fp)
+                CodeGenOwn.deepenAt(cge, fp, t)
+            }
+            i = i + 1
+        }
+        pointer zero
+        llvm.constNull(cgm.getFnValTy(), zero)
+        pointer v0
+        llvm.buildInsertValue(b, zero, code, 0, "fnv.code", v0)
+        pointer v1
+        llvm.buildInsertValue(b, v0, env, 1, "fnv", v1)
+        return v1
+    }
+
+    // bindCaptures — in the body of the lambda `fn` (LLVM function `f`, its
+    // environment the argument `envIndex`), each capture reads its slot of the
+    // environment: the slot is the capture's storage, as an argument's pointer
+    // is a parameter's. A struct capture, a const struct parameter, gets a cell
+    // holding the address of its storage (CodeGenModule.genBody).
+    public static void bindCaptures(const CodeGenExpr cge, const SemaFunction fn, const pointer f,
+            const int envIndex) {
+        LLVM llvm = cge.getLLVM()
+        pointer b = cge.getBuilder()
+        pointer envT = CodeGenClosure.envTy(cge, fn)
+        pointer env
+        llvm.getParam(f, envIndex, env)
+        List<SemaParam> caps = fn.getCaptures()
+        int i = 0
+        while i < caps.size() {
+            SemaParam c = caps.get(i)
+            pointer fp
+            llvm.buildStructGEP2(b, envT, env, i + 2, "cap", fp)
+            if CodeGenOwn.structOf(c.getType()) != null {
+                pointer cell
+                llvm.buildAlloca(b, cge.ptrType(), "capcell", cell)
+                llvm.buildStore(b, fp, cell)
+                c.setLlvmAlloca(cell)
+            } else {
+                c.setLlvmAlloca(fp)
+            }
+            i = i + 1
+        }
+    }
+}

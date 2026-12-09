@@ -53,9 +53,27 @@ public class ResolverExpr {
                 if e.getKind() == SemaKind.INSTANCE_VAR {
                     r.noteThis(node)
                 }
-                // a lambda uses none of the code around it (fly-lang/fly#377)
+                // a lambda reads a variable of the code around it through its
+                // capture (fly-lang/fly#378)
                 if ResolverLambda.captured(r, node.getName(), sym) {
-                    r.diagStr(node.getLoc(), DiagID.err_sema_lambda_capture, node.getName())
+                    SemaFunction lf = ResolverLambda.currentLambda(r)
+                    if ResolverLambda.isVariable(sym) {
+                        r.setCurrentExpr(ResolverLambda.capture(lf, node.getName(), sym, node.getLoc()))
+                        return
+                    }
+                    // `this`, written: the object, captured as a reference
+                    if sym.getKind() == SymbolKind.VAR {
+                        if ResolverLambda.inConstructor(lf) {
+                            r.diag(node.getLoc(), DiagID.err_sema_this_value_in_ctor)
+                            r.setCurrentExpr(null)
+                            return
+                        }
+                        r.setCurrentExpr(ResolverLambda.capture(lf, node.getName(), sym, node.getLoc()))
+                        return
+                    }
+                    // a field named without `this.`: inside a lambda the object
+                    // is written (fly-lang/fly#378)
+                    r.diagStr(node.getLoc(), DiagID.err_sema_lambda_bare_field, node.getName())
                     r.setCurrentExpr(null)
                     return
                 }
@@ -214,7 +232,8 @@ public class ResolverExpr {
                         bool rIsStr = false
                         bool rIsArr = false
                         if rvt != null {
-                            rIsStr = rvt.isString()
+                            // a function value is counted as a string (fly-lang/fly#378)
+                            rIsStr = rvt.isString() || rvt.isFunction()
                             rIsArr = rvt.isArray()
                         }
                         if rIsStr == false {
@@ -252,7 +271,7 @@ public class ResolverExpr {
                         if cmem != null {
                             cn = cmem.getName()
                         }
-                        r.diagStr(node.getOpLocation(), DiagID.err_sema_const_assign, cn)
+                        ResolverExpr.diagConstWrite(r, node.getOpLocation(), cn, left)
                     }
                 }
                 // `s += t` appends (CodeGenExprOps.compoundAssign), as `s = s + t`;
@@ -330,7 +349,7 @@ public class ResolverExpr {
                     if umem != null {
                         un = umem.getName()
                     }
-                    r.diagStr(node.getLoc(), DiagID.err_sema_const_assign, un)
+                    ResolverExpr.diagConstWrite(r, node.getLoc(), un, inner)
                 }
             }
         }
@@ -817,6 +836,17 @@ public class ResolverExpr {
         if s.getKind() == SymbolKind.PARAM {
             s.setWritten(true)
         }
+    }
+
+    // diagConstWrite — `name`, the variable `target`, is written but is
+    // read-only: a const, or a lambda's capture (fly-lang/fly#378).
+    public static void diagConstWrite(const Resolver r, const SourceLocation loc, const string name,
+            const SemaExpr target) {
+        if target.isCaptured() {
+            r.diagStr(loc, DiagID.err_sema_capture_assign, name)
+            return
+        }
+        r.diagStr(loc, DiagID.err_sema_const_assign, name)
     }
 
     public static bool writesConst(const Resolver r, const ASTExpr ast, const SemaExpr left) {
@@ -1496,7 +1526,7 @@ public string constOpSymbol(const ASTBinaryKind k) {
 // (name and namespace) second: a generic specialization resolves its methods against its own member
 // copies, but a member inherited into one may still name the template.
 public bool classMayAccess(const Resolver r, const SemaClassType owner) {
-    SemaClassType here = r.getCurrentClass()
+    SemaClassType here = accessClass(r)
     if here == null {
         return false
     }
@@ -1518,11 +1548,26 @@ public bool classMayAccessProtected(const Resolver r, const SemaClassType owner)
     if owner == null {
         return false
     }
-    SemaClassType here = r.getCurrentClass()
+    SemaClassType here = accessClass(r)
     if here == null {
         return false
     }
     return derivesFrom(here, owner, 0)
+}
+
+// accessClass — the class whose private and protected members the code being
+// resolved may touch: the class of the method, or, in a lambda, of the method
+// the lambda is written in (fly-lang/fly#378).
+public SemaClassType accessClass(const Resolver r) {
+    SemaClassType here = r.getCurrentClass()
+    if here != null {
+        return here
+    }
+    SemaFunction lf = ResolverLambda.currentLambda(r)
+    if lf == null {
+        return null
+    }
+    return lf.getLambdaClass()
 }
 
 // derivesFrom — `cls` is `owner` or one of its descendants, compared like

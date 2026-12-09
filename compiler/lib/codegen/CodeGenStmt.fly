@@ -542,7 +542,7 @@ public class CodeGenStmt {
         if t == null {
             return null
         }
-        if t.isString() == false && t.isArray() == false {
+        if t.isString() == false && t.isArray() == false && t.isFunction() == false {
             return null
         }
         return cge.ownedLocal(rb.getRight())

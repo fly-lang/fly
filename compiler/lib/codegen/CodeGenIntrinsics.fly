@@ -340,8 +340,9 @@ public class CodeGenIntrinsics {
                 owned = st.isString()
             }
             // a struct element releases its members (fly-lang/fly#330), an array
-            // element its reference
-            if CodeGenOwn.structOf(st) != null || (st != null && st.isArray()) {
+            // element its reference, a function value its environment's
+            // (fly-lang/fly#378)
+            if CodeGenOwn.structOf(st) != null || (st != null && (st.isArray() || st.isFunction())) {
                 pointer bps = CodeGenIntrinsics.slotAddr(cge, args.get(0), args.get(1))
                 CodeGenOwn.releaseAt(cge, bps, st)
                 return
@@ -1482,8 +1483,16 @@ public class CodeGenIntrinsics {
     // retainIfString — a %string value about to be stored in a second place
     // takes one more reference to its buffer (fly-lang/fly#319): strings are
     // shared, never copied. Returns the value unchanged. No-op for other types.
+    // A function value takes one more reference to its environment
+    // (fly-lang/fly#378): it is stored like a string.
     public static pointer retainIfString(const CodeGenExpr cge, const pointer val, const SemaType t) {
         if t == null {
+            return val
+        }
+        if t.isFunction() {
+            pointer env
+            cge.getLLVM().buildExtractValue(cge.getBuilder(), val, 1, "fenv", env)
+            cge.getCgm().emitEnvRetain(env)
             return val
         }
         if t.isString() == false {

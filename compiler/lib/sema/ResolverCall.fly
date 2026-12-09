@@ -38,6 +38,13 @@ public class ResolverCall {
                 }
             }
         }
+        // `super` is not used in a lambda (fly-lang/fly#378): it would call the
+        // base's method of an object the lambda reaches only through `this.`
+        if (superCtor || superRecv) && ResolverLambda.currentLambda(r) != null {
+            r.diagStr(node.getLoc(), DiagID.err_sema_lambda_capture, "super")
+            r.setCurrentExpr(null)
+            return
+        }
 
         // Namespace-qualified free-function call `fly.os.io.printLn(...)`: if the
         // receiver is a pure name path that names a registered namespace, resolve the
@@ -252,7 +259,8 @@ public class ResolverCall {
                     bool axStr = false
                     bool axArr = false
                     if at != null {
-                        axStr = at.isString()
+                        // a function value is counted as a string (fly-lang/fly#378)
+                        axStr = at.isString() || at.isFunction()
                         axArr = at.isArray()
                     }
                     if axStr == false {
@@ -394,13 +402,17 @@ public class ResolverCall {
         // function names chosen by their parameters, `nofail` parameters
         // (fly-lang/fly#376)
         ResolverFunctionValue.bindArgs(r, sema.getFunction(), astArgs, argExprs)
-        // a method of the class around a lambda, called without a receiver, or
-        // `super`, needs the `this` a lambda does not have (fly-lang/fly#377)
+        // a method of the class around a lambda is called through `this.`,
+        // written (fly-lang/fly#378); `super` is not used in a lambda
         bool viaSuper = superCtor || superRecv
         bool noReceiver = parent == null && ck != ASTCallKind.CALL_NEW && valueCalled == false
         if noReceiver || viaSuper {
             if ResolverLambda.capturesThis(r, sema, viaSuper) {
-                r.diagStr(node.getLoc(), DiagID.err_sema_lambda_capture, "this")
+                if viaSuper {
+                    r.diagStr(node.getLoc(), DiagID.err_sema_lambda_capture, "super")
+                } else {
+                    r.diagStr(node.getLoc(), DiagID.err_sema_lambda_bare_method, node.getName())
+                }
             }
         }
         ResolverCall.checkPrivileged(r, node, sema)
@@ -808,6 +820,18 @@ public class ResolverCall {
                     if oe != null {
                         ResolverExpr.noteParamWrite(r, oe)
                     }
+                    // the callee may write it: a capture is read-only (fly-lang/fly#378)
+                    if ax.isCaptured() {
+                        string cname = "?"
+                        ASTIdentifier cid = null
+                        if oe != null {
+                            cid = oe.asIdentifier()
+                        }
+                        if cid != null {
+                            cname = cid.getName()
+                        }
+                        r.diagStr(ae.getLoc(), DiagID.err_sema_capture_assign, cname)
+                    }
                 }
             }
             i = i + 1
@@ -852,7 +876,7 @@ public class ResolverCall {
                     if rid != null {
                         rname = rid.getName()
                     }
-                    r.diagStr(re.getLoc(), DiagID.err_sema_const_assign, rname)
+                    ResolverExpr.diagConstWrite(r, re.getLoc(), rname, rx)
                 }
             }
             i = i + 1

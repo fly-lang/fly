@@ -1,0 +1,21 @@
+class C {
+    int n
+
+    public C() {
+        this.n = 1
+    }
+
+    public (int)() make() {
+        return () {
+            return n
+        }
+    }
+}
+
+void main() {
+    C c = new C()
+    (int)() f = c.make()
+    int r = f()
+    r = r + 1
+    delete c
+}
