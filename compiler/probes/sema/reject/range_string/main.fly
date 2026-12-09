@@ -1,0 +1,6 @@
+void main() {
+    int hits = 0
+    for i in "a".."c" {
+        hits = hits + 1
+    }
+}

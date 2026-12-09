@@ -6,17 +6,29 @@ import fly.compiler.ast.ASTStmt
 import fly.compiler.ast.ASTStmtKind
 import fly.compiler.ast.ASTVisitor
 
+// ASTLoopInStmt — `for item in list { … }`, or over a range `for item in list..rangeEnd`
+// (fly-lang/fly#396): then `list` is the first value and `rangeEnd` the last, included.
 public class ASTLoopInStmt : ASTStmt {
 
     ASTExpr item
     ASTExpr list
+    ASTExpr rangeEnd
     ASTStmt stmt
 
     public ASTLoopInStmt(const SourceLocation loc, const ASTExpr item, const ASTExpr list, const ASTStmt stmt) {
         super(loc, ASTStmtKind.STMT_LOOP_IN)
         this.item = item
         this.list = list
+        this.rangeEnd = null
         this.stmt = stmt
+    }
+
+    public ASTExpr getRangeEnd() {
+        return this.rangeEnd
+    }
+
+    public void setRangeEnd(const ASTExpr e) {
+        this.rangeEnd = e
     }
 
     public ASTExpr getItem() {

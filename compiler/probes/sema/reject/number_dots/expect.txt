@@ -1,2 +1,2 @@
 invalid number literal '2.5.3'
-invalid number literal '1..2'
+a range 'a..b' is written only after 'for x in'

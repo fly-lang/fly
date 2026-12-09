@@ -166,6 +166,8 @@ public class Parser {
     int nest
     int exprDepth
     int exprOps
+    bool rangeOk             // the expression about to be parsed may be followed by `..`:
+                             // the first bound of a for-in range (fly-lang/fly#396)
 
     public Parser(const string src) {
         // what the parser builds joins the pool of the file (fly-lang/fly#238)
@@ -197,6 +199,7 @@ public class Parser {
         this.nest = 0
         this.exprDepth = 0
         this.exprOps = 0
+        this.rangeOk = false
         this.cur = this.lx.next()
         this.nxt = this.lx.next()
         this.prevLine = 0
@@ -2180,9 +2183,18 @@ public class Parser {
             ASTExpr item = ASTBuilder.CreateIdentifier(this.curLoc(), this.curText(), null)
             this.bump()
             this.bump()
+            // `a..b`, a range with b included, is written only here (fly-lang/fly#396)
+            this.rangeOk = true
             ASTExpr lst = this.parseExpr()
+            ASTExpr last = null
+            if this.curIsPunct("..") {
+                this.bump()
+                last = this.parseExpr()
+            }
+            this.rangeOk = false
             ASTBlockStmt inBody = this.parseBlock()
             ASTLoopInStmt li = new ASTLoopInStmt(loc, item, lst, inBody)
+            li.setRangeEnd(last)
             block.addContent(li)
             return
         }
@@ -2760,7 +2772,17 @@ public class Parser {
     // (no stored Parser field) to avoid the Parser<->companion instance cycle that crashes
     // codegen (task #11).
     public ASTExpr parseExpr() {
-        return ParserExpr.parse(this)
+        bool rangeHere = this.rangeOk
+        this.rangeOk = false
+        ASTExpr e = ParserExpr.parse(this)
+        // a `..` after an expression that is not a bound of a for-in: reported
+        // once, then the rest of the range is read and dropped
+        if rangeHere == false && this.curIsPunct("..") {
+            this.reportErr(DiagID.err_parser_range_outside_for)
+            this.bump()
+            ASTExpr _dropped = ParserExpr.parse(this)
+        }
+        return e
     }
 }
 

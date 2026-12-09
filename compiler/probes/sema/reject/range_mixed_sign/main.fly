@@ -1,0 +1,8 @@
+void main() {
+    int a = 0
+    uint b = 3
+    int hits = 0
+    for i in a..b {
+        hits = hits + 1
+    }
+}

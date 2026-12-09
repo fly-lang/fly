@@ -829,6 +829,10 @@ public class ResolverStmt {
     public static void loopInStmt(const Resolver r, const ASTLoopInStmt node) {
         SourceLocation loc = node.getLoc()
 
+        if node.getRangeEnd() != null {
+            ResolverStmt.loopInRange(r, node)
+            return
+        }
         // 1) resolve the collection; derive the element type from get()
         ASTExpr lst = node.getList()
         lst.accept(r)
@@ -976,6 +980,179 @@ public class ResolverStmt {
             prev.addContent(outer)
         }
         delete noArgs
+    }
+
+    // loopInRange — `for i in a..b { body }` (fly-lang/fly#396): every integer
+    // from a to b, b included; nothing when a > b. The bounds are integers,
+    // evaluated once, and i has the wider of their two types (a literal takes the
+    // other bound's). DESUGARED to a counting loop that never steps past b, so b
+    // may be the largest value of the type:
+    //
+    //   {
+    //       T __c = a
+    //       T __e = b
+    //       bool __m = __c <= __e
+    //       for ; __m ; __m = __c < __e, __c = __m ? __c + 1 : __c {
+    //           T i = __c
+    //           <body>
+    //       }
+    //   }
+    public static void loopInRange(const Resolver r, const ASTLoopInStmt node) {
+        SourceLocation loc = node.getLoc()
+        ASTExpr loAst = node.getList()
+        ASTExpr hiAst = node.getRangeEnd()
+        loAst.accept(r)
+        SemaExpr lo = r.getCurrentExpr()
+        hiAst.accept(r)
+        SemaExpr hi = r.getCurrentExpr()
+        if lo == null || hi == null {
+            return
+        }
+        SemaType tl = lo.getType()
+        SemaType th = hi.getType()
+        if tl == null || th == null {
+            return
+        }
+        if tl.isInteger() == false || th.isInteger() == false {
+            r.diagStr2(loc, DiagID.err_sema_range_bounds, tl.getName(), th.getName())
+            return
+        }
+        SemaType t = tl
+        if th.getRank() > tl.getRank() {
+            t = th
+        }
+        // each bound goes into a T as an initializer does: a signed with an
+        // unsigned, or a literal that does not fit, is the usual error
+        checkAssignTypes(r, loAst.getLoc(), t, tl)
+        checkNarrowing(r, loAst.getLoc(), t, lo)
+        checkAssignTypes(r, hiAst.getLoc(), t, th)
+        checkNarrowing(r, hiAst.getLoc(), t, hi)
+
+        ASTIdentifier itemId = node.getItem().asIdentifier()
+        if itemId == null {
+            return
+        }
+        string itemName = itemId.getName()
+        string cName = r.nextForInName()
+        string eName = r.nextForInName()
+        string mName = r.nextForInName()
+
+        SemaBlockStmt outer = SemaBuilder.CreateBlockStmt(null)
+        SemaBlockStmt prev = r.getCurrentSemaBlock()
+        r.setCurrentSemaBlock(outer)
+        r.enterScope()
+
+        // T __c = a, T __e = b
+        ASTLocalVar cAst = ASTBuilder.CreateLocalVar(loc, ASTBuilder.CreatePtrSizeType(loc), cName,
+                new List<ASTModifier>())
+        SemaLocalVar cVar = SemaBuilder.CreateLocalVar(cAst, t)
+        Symbol cSym = new Symbol(cName, SymbolKind.LOCAL_VAR, cVar)
+        cSym.setExprRef(cVar)
+        r.addSymbol(cSym)
+        outer.addContent(SemaBuilder.CreateDeclStmt(node, cVar, lo))
+        ASTLocalVar eAst = ASTBuilder.CreateLocalVar(loc, ASTBuilder.CreatePtrSizeType(loc), eName,
+                new List<ASTModifier>())
+        SemaLocalVar eVar = SemaBuilder.CreateLocalVar(eAst, t)
+        Symbol eSym = new Symbol(eName, SymbolKind.LOCAL_VAR, eVar)
+        eSym.setExprRef(eVar)
+        r.addSymbol(eSym)
+        outer.addContent(SemaBuilder.CreateDeclStmt(node, eVar, hi))
+
+        // bool __m = __c <= __e  (resolved as written: it lands in `outer`)
+        ASTLocalVar mAst = ASTBuilder.CreateLocalVar(loc, ASTBuilder.CreateBoolType(loc), mName,
+                new List<ASTModifier>())
+        ASTDeclStmt mDecl = new ASTDeclStmt(loc, mAst)
+        mDecl.setExpr(ASTBuilder.CreateBinary(loc, ASTBinaryKind.OP_BINARY_COMPARE_LTE,
+                ASTBuilder.CreateIdentifier(loc, cName, null), ASTBuilder.CreateIdentifier(loc, eName, null)))
+        mDecl.accept(r)
+
+        SemaLoopStmt slp = SemaBuilder.CreateLoopStmt(node, false)
+        r.enterLoop()
+        r.enterScope()
+        ASTExpr condAst = ASTBuilder.CreateIdentifier(loc, mName, null)
+        condAst.accept(r)
+        slp.setCond(r.getCurrentExpr())
+
+        // T i = __c — registered before the body resolves so the body finds it
+        ASTLocalVar iAst = ASTBuilder.CreateLocalVar(loc, ASTBuilder.CreatePtrSizeType(loc), itemName,
+                new List<ASTModifier>())
+        SemaLocalVar iVar = SemaBuilder.CreateLocalVar(iAst, t)
+        Symbol iSym = new Symbol(itemName, SymbolKind.LOCAL_VAR, iVar)
+        iSym.setExprRef(iVar)
+        r.addSymbol(iSym)
+        ASTExpr curAst = ASTBuilder.CreateIdentifier(loc, cName, null)
+        curAst.accept(r)
+        SemaDeclStmt iDecl = SemaBuilder.CreateDeclStmt(node, iVar, r.getCurrentExpr())
+
+        SemaBlockStmt bodyBlk = ResolverStmt.resolveBlock(r, node.getStmt())
+        SemaBlockStmt wrap = SemaBuilder.CreateBlockStmt(null)
+        wrap.addContent(iDecl)
+        wrap.addContent(bodyBlk)
+        slp.setBody(wrap)
+
+        // post: __m = __c < __e ; __c = __m ? __c + 1 : __c
+        ASTExprStmt moreStmt = new ASTExprStmt(loc)
+        moreStmt.setExpr(ASTBuilder.CreateBinary(loc, ASTBinaryKind.OP_BINARY_ASSIGN,
+                ASTBuilder.CreateIdentifier(loc, mName, null),
+                ASTBuilder.CreateBinary(loc, ASTBinaryKind.OP_BINARY_COMPARE_LT,
+                        ASTBuilder.CreateIdentifier(loc, cName, null),
+                        ASTBuilder.CreateIdentifier(loc, eName, null))))
+        // (T)(__c + 1): a byte or a short plus one is an int
+        ASTExpr next = ASTBuilder.CreateCast(ASTBuilder.CreateBinary(loc, ASTBinaryKind.OP_BINARY_ARITH_ADD,
+                ASTBuilder.CreateIdentifier(loc, cName, null), ASTBuilder.CreateNumberValue(loc, "1")),
+                ResolverStmt.intTypeAst(loc, t))
+        ASTExprStmt stepStmt = new ASTExprStmt(loc)
+        stepStmt.setExpr(ASTBuilder.CreateBinary(loc, ASTBinaryKind.OP_BINARY_ASSIGN,
+                ASTBuilder.CreateIdentifier(loc, cName, null),
+                ASTBuilder.CreateTernary(ASTBuilder.CreateIdentifier(loc, mName, null), loc, next, loc,
+                        ASTBuilder.CreateIdentifier(loc, cName, null))))
+        List<ASTStmt> postList = new List<ASTStmt>()
+        postList.add(moreStmt)
+        postList.add(stepStmt)
+        SemaBlockStmt postCap = ResolverStmt.captureStmts(r, postList)
+        List<SemaStmt> postC = postCap.getContent()
+        int j = 0
+        while j < postC.size() {
+            slp.addPost(postC.get(j))
+            j = j + 1
+        }
+        delete postList
+
+        r.exitScope()
+        r.exitLoop()
+        outer.addContent(slp)
+        r.exitScope()
+        r.setCurrentSemaBlock(prev)
+        if prev != null {
+            prev.addContent(outer)
+        }
+    }
+
+    // intTypeAst — the integer type `t` as written in source, for a cast built here.
+    public static ASTType intTypeAst(const SourceLocation loc, const SemaType t) {
+        string n = t.getName()
+        if str.equals(n, "byte") {
+            return ASTBuilder.CreateByteType(loc)
+        }
+        if str.equals(n, "ushort") {
+            return ASTBuilder.CreateUShortType(loc)
+        }
+        if str.equals(n, "short") {
+            return ASTBuilder.CreateShortType(loc)
+        }
+        if str.equals(n, "uint") {
+            return ASTBuilder.CreateUIntType(loc)
+        }
+        if str.equals(n, "int") {
+            return ASTBuilder.CreateIntType(loc)
+        }
+        if str.equals(n, "ulong") {
+            return ASTBuilder.CreateULongType(loc)
+        }
+        if str.equals(n, "long") {
+            return ASTBuilder.CreateLongType(loc)
+        }
+        return ASTBuilder.CreatePtrSizeType(loc)
     }
 
     // iterableOf — the instance of fly.data's `Iterable<T>` that `cls` is or

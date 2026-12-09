@@ -158,6 +158,9 @@ public class Lexer {
             return ">>="
         }
         // 2-char
+        if c1 == 46 && c2 == 46 {       // `..`, the range of a for-in (fly-lang/fly#396)
+            return ".."
+        }
         if c1 == 61 && c2 == 61 {
             return "=="
         }
@@ -321,7 +324,10 @@ public class Lexer {
         bool more = true
         while more && this.pos < this.len {
             int d = this.byteAt(this.pos)
-            if isIdentifierBody(d) || d == 46 {
+            // a number stops before `..`: `0..3` is `0`, `..`, `3` (fly-lang/fly#396)
+            if d == 46 && this.byteAt(this.pos + 1) == 46 {
+                more = false
+            } elsif isIdentifierBody(d) || d == 46 {
                 this.advance()
                 bool isExp = d == 101 || d == 69        // e / E
                 if isExp && hex == false {
