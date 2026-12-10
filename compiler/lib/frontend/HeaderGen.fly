@@ -3,6 +3,7 @@ namespace fly.compiler.frontend
 import fly.compiler.ast.*
 import fly.compiler.basic.*
 import fly.compiler.sema.SemaBuilder
+import fly.compiler.basic.charinfo
 import fly.data.List
 import fly.os.fs
 import fly.os.path
@@ -437,10 +438,41 @@ public class HeaderGen {
         return path.join(outDir, str.concat(name, ".fly.h"))
     }
 
+    // leaveOut — a library's file with no `namespace` (fly-lang/fly#421): the
+    // default namespace is the program's, so a library does not export it. No
+    // header (a stale one from an earlier build goes), and a warning on the file
+    // when it declares something public, naming the first such declaration.
+    public static void leaveOut(const ASTModule m, const string hpath, const DiagnosticsEngine diags) {
+        // not a header another library shares (writeLibParts)
+        if fs.exists(hpath) && str.contains(fs.readStr(hpath), "\n// fly-lib ") == false {
+            fs.del(hpath)
+        }
+        List<ASTNode> nodes = m.getNodes()
+        int i = 0
+        while i < nodes.size() {
+            ASTNode nd = nodes.get(i)
+            if HeaderGen.isPublicDecl(nd) {
+                DiagnosticBuilder b = diags.report(m.getLoc(), DiagID.warn_header_lib_default_namespace)
+                b.addStr(HeaderGen.declName(nd))
+                b.emit()
+                delete b
+                return
+            }
+            i = i + 1
+        }
+    }
+
     // generateAt — generate(), with the header's path chosen by the caller, and
     // `needed` the non-public types the headers of the build must declare
     // (neededTypes, computed once over every module of the library).
     public static string generateAt(const ASTModule m, const string hpath, const DiagnosticsEngine diags,
+            const List<string> needed) {
+        HeaderGen.writeHeader(hpath, HeaderGen.headerText(m, hpath, diags, needed))
+        return hpath
+    }
+
+    // headerText — the text of the header of `m` written at `hpath`.
+    public static string headerText(const ASTModule m, const string hpath, const DiagnosticsEngine diags,
             const List<string> needed) {
         string stem = HeaderGen.stripFlySuffix(m.getName())
         string lf = "\n"
@@ -543,8 +575,230 @@ public class HeaderGen {
         if str.equals(tag, SemaBuilder.stemTag(SemaBuilder.stemOf(hpath, m.getNameSpace()))) == false {
             head = str.concat(head, str.concat(HeaderGen.fileMarkPrefix(), str.concat(tag, lf)))
         }
-        fs.writeStr(hpath, str.concat(head, h), 420)
-        return hpath
+        return str.concat(head, h)
+    }
+
+    // writeHeader — write `text` at `hpath`, creating the directories of its
+    // namespace (fly-lang/fly#411).
+    public static void writeHeader(const string hpath, const string text) {
+        string dir = path.dirname(hpath)
+        if str.isEmpty(dir) == false && path.isDir(dir) == false {
+            fs.dirCreateAll(dir, 493)
+        }
+        fs.writeStr(hpath, text, 420)
+    }
+
+    // nsHeaderPath — the one header of `m`'s namespace in a library's output
+    // directory (fly-lang/fly#411): named after the namespace's last segment, in
+    // the directories of the ones before it (`my.little.app` →
+    // `<outDir>/my/little/app.fly.h`, `mypkg` → `<outDir>/mypkg.fly.h`).
+    public static string nsHeaderPath(const ASTModule m, const string outDir) {
+        string dir = outDir
+        List<ASTName> nn = m.getNameSpace().getNames()
+        int i = 0
+        while i < nn.size() - 1 {
+            dir = path.join(dir, nn.get(i).getName())
+            i = i + 1
+        }
+        return path.join(dir, str.concat(nn.get(nn.size() - 1).getName(), ".fly.h"))
+    }
+
+    // writeLibParts — the one header of a namespace (fly-lang/fly#411): `texts`
+    // holds the header of each file of the namespace that library `lib` builds,
+    // each with its own head (`// fly-abi`, its `// fly-file` line, the
+    // namespace, its imports), so each file keeps its own imports and the file
+    // tag of its private names; the reader takes them apart again (headerParts).
+    // Each part is marked `// fly-lib <lib>`: another library of the same output
+    // directory and namespace (the runtime and the TLS libraries, all
+    // fly.runtime) keeps its own parts there, and a rebuild of `lib` replaces
+    // only the ones it marked (a part with no mark is an older build's, and goes
+    // too). The parts are written grouped by library name, so a rebuild in any
+    // order writes the same file.
+    public static void writeLibParts(const string hpath, const List<string> texts, const string lib) {
+        List<string> libs = new List<string>()
+        List<string> parts = new List<string>()
+        if str.isEmpty(lib) == false && path.isFile(hpath) {
+            List<string> old = HeaderGen.rawParts(fs.readStr(hpath))
+            int k = 0
+            while k < old.size() {
+                string pl = HeaderGen.partLib(old.get(k))
+                if str.isEmpty(pl) == false && str.equals(pl, lib) == false {
+                    libs.add(pl)
+                    parts.add(old.get(k))
+                }
+                k = k + 1
+            }
+            delete old
+        }
+        int i = 0
+        while i < texts.size() {
+            libs.add(lib)
+            parts.add(HeaderGen.markLib(texts.get(i), lib))
+            i = i + 1
+        }
+        // grouped by library, in name order; each library's parts in their order
+        string out = ""
+        List<bool> done = new List<bool>()
+        i = 0
+        while i < parts.size() {
+            done.add(false)
+            i = i + 1
+        }
+        int left = (int)parts.size()
+        while left > 0 {
+            string least = ""
+            bool any = false
+            i = 0
+            while i < parts.size() {
+                if done.get(i) == false && (any == false || str.compare(libs.get(i), least) < 0) {
+                    least = libs.get(i)
+                    any = true
+                }
+                i = i + 1
+            }
+            i = 0
+            while i < parts.size() {
+                if done.get(i) == false && str.equals(libs.get(i), least) {
+                    out = str.concat(out, parts.get(i))
+                    done.set(i, true)
+                    left = left - 1
+                }
+                i = i + 1
+            }
+        }
+        delete done
+        delete parts
+        delete libs
+        HeaderGen.writeHeader(hpath, out)
+    }
+
+    // libMarkPrefix — the line that names the library a part of a header comes
+    // from (writeLibParts).
+    public static string libMarkPrefix() {
+        return "// fly-lib "
+    }
+
+    // markLib — header text `text` with the `// fly-lib <lib>` line before its
+    // namespace line; `text` itself when `lib` is "".
+    public static string markLib(const string text, const string lib) {
+        if str.isEmpty(lib) {
+            return text
+        }
+        string mark = str.concat(HeaderGen.libMarkPrefix(), str.concat(lib, "\n"))
+        int at = str.indexOf(text, "\nnamespace ")
+        if at < 0 {
+            return str.concat(text, mark)
+        }
+        return str.concat(str.substring(text, 0, at + 1), str.concat(mark, str.substring(text, at + 1, str.len(text))))
+    }
+
+    // partLib — the library a part of a header is marked with, "" when none.
+    public static string partLib(const string part) {
+        string key = str.concat("\n", HeaderGen.libMarkPrefix())
+        int at = str.indexOf(part, key)
+        if at < 0 {
+            return ""
+        }
+        int from = at + str.len(key)
+        int to = from
+        int n = str.len(part)
+        while to < n && str.byteAt(part, to) != 10 && str.byteAt(part, to) != 13 {
+            to = to + 1
+        }
+        return str.substring(part, from, to)
+    }
+
+    // rawParts — the parts of a header text as written, one per `// fly-abi`
+    // line, without the padding headerParts adds.
+    public static List<string> rawParts(const string src) {
+        List<string> res = new List<string>()
+        string lf = "\n"
+        List<string> lines = str.split(src, lf)
+        string cur = ""
+        int k = 0
+        while k < lines.size() {
+            string l = lines.get(k)
+            if k > 0 && str.startsWith(l, "// fly-abi ") {
+                res.add(cur)
+                cur = ""
+            }
+            if k < lines.size() - 1 || str.isEmpty(l) == false {
+                cur = str.concat(cur, str.concat(l, lf))
+            }
+            k = k + 1
+        }
+        if str.isEmpty(cur) == false {
+            res.add(cur)
+        }
+        delete lines
+        return res
+    }
+
+    // headerParts — the parts of a header text: one per `// fly-abi` line, as
+    // writeLibParts writes them (fly-lang/fly#411); the whole text when it has one.
+    // A later part starts with as many blank lines as come before it, so what
+    // it says keeps its line numbers in the file.
+    public static List<string> headerParts(const string src) {
+        List<string> res = new List<string>()
+        if str.contains(src, "\n// fly-abi ") == false {
+            res.add(src)
+            return res
+        }
+        string lf = "\n"
+        List<string> lines = str.split(src, lf)
+        string cur = ""
+        string pad = ""
+        int k = 0
+        while k < lines.size() {
+            string l = lines.get(k)
+            if k > 0 && str.startsWith(l, "// fly-abi ") {
+                res.add(cur)
+                cur = pad
+            }
+            cur = str.concat(cur, str.concat(l, lf))
+            pad = str.concat(pad, lf)
+            k = k + 1
+        }
+        res.add(cur)
+        delete lines
+        return res
+    }
+
+    // dropLegacy — the flat header an older build of `m` left in `outDir`
+    // (`<outDir>/Util.fly.h`, `<outDir>/my.little.app.Util.fly.h`) goes once its
+    // header is written in the namespace's directory (fly-lang/fly#411), so a
+    // library directory never holds both.
+    public static void dropLegacy(const ASTModule m, const string outDir, const string hpath) {
+        ASTNameSpace ns = m.getNameSpace()
+        if ns == null || str.isEmpty(outDir) {
+            return
+        }
+        string stem = path.basename(HeaderGen.stripFlySuffix(m.getName()))
+        string dotted = ""
+        List<ASTName> nn = ns.getNames()
+        int i = 0
+        while i < nn.size() {
+            if i > 0 {
+                dotted = str.concat(dotted, ".")
+            }
+            dotted = str.concat(dotted, nn.get(i).getName())
+            i = i + 1
+        }
+        string nsLine = str.concat(str.concat("\nnamespace ", dotted), "\n")
+        List<string> olds = new List<string>()
+        olds.add(path.join(outDir, str.concat(stem, ".fly.h")))
+        olds.add(path.join(outDir, str.concat(str.concat(dotted, "."), str.concat(stem, ".fly.h"))))
+        int k = 0
+        while k < olds.size() {
+            string old = olds.get(k)
+            // the header it writes now is merged by writeLibParts, not dropped
+            bool now = str.equals(path.normalize(old), path.normalize(hpath))
+            if now == false && path.isFile(old) && str.contains(fs.readStr(old), nsLine) {
+                fs.del(old)
+            }
+            k = k + 1
+        }
+        delete olds
     }
 
     // fileMarkPrefix — the second line of a header whose name does not give
@@ -558,7 +812,13 @@ public class HeaderGen {
 
     // fileMark — the tag the `// fly-file` line of header text `src` names,
     // "" when it has none.
-    public static string fileMark(const string src) {
+    public static string fileMark(const string padded) {
+        // a later part of a merged header starts with blank lines (headerParts)
+        int lead = 0
+        while lead < str.len(padded) && (str.byteAt(padded, lead) == 10 || str.byteAt(padded, lead) == 13) {
+            lead = lead + 1
+        }
+        string src = str.substring(padded, lead, str.len(padded))
         string first = str.concat(HeaderGen.abiMark(), "
 ")
         string pfx = str.concat(first, HeaderGen.fileMarkPrefix())
@@ -817,12 +1077,12 @@ public class HeaderGen {
                 int p = from + at
                 bool okL = true
                 if p > 0 {
-                    okL = isIdentifierBody(HeaderGen.charAt(hay, p - 1)) == false
+                    okL = charinfo.isIdentifierBody(HeaderGen.charAt(hay, p - 1)) == false
                 }
                 bool okR = true
                 int after = p + nl
                 if after < hl {
-                    okR = isIdentifierBody(HeaderGen.charAt(hay, after)) == false
+                    okR = charinfo.isIdentifierBody(HeaderGen.charAt(hay, after)) == false
                 }
                 if okL && okR {
                     return true

@@ -1,0 +1,12 @@
+namespace fly.compiler.target.arm
+import fly.compiler.target.*
+
+// ARM — 32-bit ARM (ILP32), AAPCS ELF. Layouts of the LLVM 22 target machines.
+
+public void populate(const TargetInfo ti) {
+    ti.applyData("e-m:e-p:32:32-Fi8-i64:64-v128:64:128-a:0:32-n32-S64", 32, false, 32, 32)
+}
+
+public void populateEb(const TargetInfo ti) {
+    ti.applyData("E-m:e-p:32:32-Fi8-i64:64-v128:64:128-a:0:32-n32-S64", 32, true, 32, 32)
+}

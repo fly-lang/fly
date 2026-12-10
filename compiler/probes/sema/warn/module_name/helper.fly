@@ -1,0 +1,4 @@
+// named after its function, in the default namespace: not reported
+int helper() {
+    return 1
+}

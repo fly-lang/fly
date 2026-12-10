@@ -94,7 +94,7 @@ for probe in ci/abi_probes/*/; do
                 libOk=0; break
             fi
             header=0
-            for f in "$dir"/*.fly.h; do if [ -f "$f" ]; then header=1; fi; done
+            [ -n "$(find "$dir" -name '*.fly.h' -print -quit)" ] && header=1
             if { [ ! -f "$dir/$libStem.so" ] && [ ! -f "$dir/$libStem.dylib" ]; } || [ "$header" -eq 0 ]; then
                 echo "  FAIL  $name (--lib-dyn $libName produced no $libStem.so/.dylib or no header)"
                 libOk=0; break
@@ -116,7 +116,7 @@ for probe in ci/abi_probes/*/; do
         archive=0
         for f in "$libDir"/*.a "$libDir"/*.lib; do if [ -f "$f" ]; then archive=1; fi; done
         header=0
-        for f in "$libDir"/*.fly.h; do if [ -f "$f" ]; then header=1; fi; done
+        [ -n "$(find "$libDir" -name '*.fly.h' -print -quit)" ] && header=1
         if [ "$archive" -eq 0 ] || [ "$header" -eq 0 ]; then
             echo "  FAIL  $name (--lib $libName produced no archive/header)"
             libOk=0; break

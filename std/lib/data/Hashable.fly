@@ -1,0 +1,7 @@
+namespace fly.data
+
+// Hashable — values with a hash, equal for equal values.
+public interface Hashable<T> {
+    // hash is the hash of this value.
+    int hash()
+}

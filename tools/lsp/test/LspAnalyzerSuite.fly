@@ -17,13 +17,13 @@ import fly.lsp
 
 // ─────────────────────────────────────────────────────────────────────────────
 // LspAnalyzerSuite — coverage of tools/lsp/lib/LspAnalyzer.fly and, through it,
-// LspNav.fly. It covers the BEFORE-COMPILE behaviour (queries on a fresh
+// LspNavVisitor.fly. It covers the BEFORE-COMPILE behaviour (queries on a fresh
 // analyzer), then compiles a real file on disk and asserts on real navigation
 // results.
 //
 // The fixture is written once, in FIXTURE_LINES order, and every position in the
 // assertions is expressed in 1-BASED COMPILER coordinates — the same convention
-// the analyzer speaks. The 0-based LSP conversion belongs to LspProtocol and is
+// the analyzer speaks. The 0-based LSP conversion belongs to LspDiag.fly and is
 // covered in its own suite.
 //
 //   1  import fly.str
@@ -63,7 +63,7 @@ string navFixtureDir() {
     return "lsp_suite_fx_nav"
 }
 string navFixturePath() {
-    return "lsp_suite_fx_nav/nav.fly"
+    return "lsp_suite_fx_nav/main.fly"
 }
 
 // writeNavFixture — the file above, written to CWD. Kept as one string so the
@@ -224,11 +224,11 @@ void writeLibDirsFixture() {
 //     src/main.fly              no namespace: main() calls helper()
 //     src/helper.fly            no namespace: helper()
 //     examples/a/main.fly       no namespace: main() calls twice()   (line 2, col 13)
-//     examples/a/sub/util.fly   no namespace: twice()
+//     examples/a/sub/twice.fly   no namespace: twice()
 //     examples/b/main.fly       no namespace: main()
-//     examples/c/lonely.fly     namespace fxprog.c: seven()
+//     examples/c/c.fly     namespace fxprog.c: seven()
 //     examples/d/main.fly       namespace fxprog.d: main() calls lib.three()
-//     examples/d/lib/part.fly   namespace fxprog.d.lib: three()
+//     examples/d/lib/lib.fly   namespace fxprog.d.lib: three()
 //     checks/ProgSuite.fly      no namespace: a suite that imports fxprog.c
 //
 // Three `main` with no namespace under one manifest.
@@ -251,17 +251,17 @@ void writeProgFixture() {
     string am = "void main() \x7B\n    int v = twice(2)\n    if v == 4 \x7B\n        return\n    \x7D\n\x7D\n"
     fs.writeStr("lsp_suite_fx_prog/examples/a/main.fly", am, 420)
     string ut = "int twice(const int n) \x7B\n    return n * 2\n\x7D\n"
-    fs.writeStr("lsp_suite_fx_prog/examples/a/sub/util.fly", ut, 420)
+    fs.writeStr("lsp_suite_fx_prog/examples/a/sub/twice.fly", ut, 420)
     string bm = "void main() \x7B\n    int v = 3\n    if v == 3 \x7B\n        return\n    \x7D\n\x7D\n"
     fs.writeStr("lsp_suite_fx_prog/examples/b/main.fly", bm, 420)
     string lo = "namespace fxprog.c\n\npublic int seven() \x7B\n    return 7\n\x7D\n"
-    fs.writeStr("lsp_suite_fx_prog/examples/c/lonely.fly", lo, 420)
+    fs.writeStr("lsp_suite_fx_prog/examples/c/c.fly", lo, 420)
     fs.dirCreateAll("lsp_suite_fx_prog/examples/d/lib", 493)
     string dm = "namespace fxprog.d\n\nimport fxprog.d.lib\n\nvoid main() \x7B\n    int v = lib.three()\n"
     dm = str.concat(dm, "    if v == 3 \x7B\n        return\n    \x7D\n\x7D\n")
     fs.writeStr("lsp_suite_fx_prog/examples/d/main.fly", dm, 420)
     string dp = "namespace fxprog.d.lib\n\npublic int three() \x7B\n    return 3\n\x7D\n"
-    fs.writeStr("lsp_suite_fx_prog/examples/d/lib/part.fly", dp, 420)
+    fs.writeStr("lsp_suite_fx_prog/examples/d/lib/lib.fly", dp, 420)
     string su = "import fxprog.c\n\nsuite ProgSuite \x7B\n    void oneTest() \x7B\n        case \"first\": \x7B\n"
     su = str.concat(su, "            int v = c.seven()\n            if v != 7 \x7B\n                fail 1, \"seven\"\n")
     su = str.concat(su, "            \x7D\n        \x7D\n    \x7D\n\x7D\n")
@@ -593,7 +593,7 @@ suite LspAnalyzerSuite {
         case "a sema error is reported with its real position": {
             string dir = "lsp_suite_fx_broken"
             fs.dirCreateAll(dir, 493)
-            string p = "lsp_suite_fx_broken/broken.fly"
+            string p = "lsp_suite_fx_broken/main.fly"
             string src = "void main() \x7B\n    nosuchfn(1)\n\x7D\n"
             fs.writeStr(p, src, 420)
             LspAnalyzer a = new LspAnalyzer()
@@ -671,7 +671,7 @@ suite LspAnalyzerSuite {
             LspLoc loc = a.declLocationOf(tgt1)
             assert.assertTrue(loc.ok, 401)
             assert.assertEqI(loc.line, 3, 402)
-            assert.assertTrue(str.contains(loc.file, "nav.fly"), 403)
+            assert.assertTrue(str.contains(loc.file, "main.fly"), 403)
             // ON THE NAME, not on the return type. Line 3 is
             // "int square(const int n) {": `square` starts at column 5, `int` at
             // column 1. A declaration's getLoc() is where the declaration
@@ -1157,7 +1157,7 @@ suite LspAnalyzerSuite {
             delete a
         }
         case "an import served by a lib header yields no link, not a bogus one": {
-            // nav.fly imports fly.str, which resolves from the shipped header —
+            // the nav fixture imports fly.str, which resolves from the shipped header —
             // there is no project file to open, and inventing one would send the
             // user to the wrong place.
             LspAnalyzer a = compiled()
@@ -1332,12 +1332,12 @@ suite LspAnalyzerSuite {
         case "no manifest anywhere: the workspace root from initialize": {
             LspAnalyzer a = new LspAnalyzer()
             a.setProjectRoot("some_workspace")
-            assert.assertStr(a.resolveRoot("lsp_suite_fx_nav/nav.fly"), "some_workspace", 1102)
+            assert.assertStr(a.resolveRoot("lsp_suite_fx_nav/main.fly"), "some_workspace", 1102)
             delete a
         }
         case "no manifest, no workspace: the file's own directory": {
             LspAnalyzer a = new LspAnalyzer()
-            assert.assertStr(a.resolveRoot("lsp_suite_fx_nav/nav.fly"), "lsp_suite_fx_nav", 1103)
+            assert.assertStr(a.resolveRoot("lsp_suite_fx_nav/main.fly"), "lsp_suite_fx_nav", 1103)
             delete a
         }
         case "a dependency edited on disk is re-read, never served from cache": {
@@ -1481,7 +1481,7 @@ suite LspAnalyzerSuite {
         case "a helper below a program: the program's directory": {
             writeProgFixture()
             LspAnalyzer a = new LspAnalyzer()
-            assert.assertStr(a.compileRoot("lsp_suite_fx_prog/examples/a/sub/util.fly", false),
+            assert.assertStr(a.compileRoot("lsp_suite_fx_prog/examples/a/sub/twice.fly", false),
                              "lsp_suite_fx_prog/examples/a", 1504)
             fs.dirDeleteAll(progFixtureDir())
             delete a
@@ -1489,7 +1489,7 @@ suite LspAnalyzerSuite {
         case "a file with a namespace and no program above it: its own directory": {
             writeProgFixture()
             LspAnalyzer a = new LspAnalyzer()
-            assert.assertStr(a.compileRoot("lsp_suite_fx_prog/examples/c/lonely.fly", false),
+            assert.assertStr(a.compileRoot("lsp_suite_fx_prog/examples/c/c.fly", false),
                              "lsp_suite_fx_prog/examples/c", 1505)
             fs.dirDeleteAll(progFixtureDir())
             delete a
@@ -1511,9 +1511,9 @@ suite LspAnalyzerSuite {
         case "a file below a program that declares a namespace: that program's directory": {
             writeProgFixture()
             LspAnalyzer a = new LspAnalyzer()
-            assert.assertStr(a.compileRoot("lsp_suite_fx_prog/examples/d/lib/part.fly", false),
+            assert.assertStr(a.compileRoot("lsp_suite_fx_prog/examples/d/lib/lib.fly", false),
                              "lsp_suite_fx_prog/examples/d", 1522)
-            List<LspDiag> d = a.compileFile("lsp_suite_fx_prog/examples/d/lib/part.fly")
+            List<LspDiag> d = a.compileFile("lsp_suite_fx_prog/examples/d/lib/lib.fly")
             assert.assertEqI((int)d.size(), 0, 1523)
             List<LspDiag> dm = a.compileFile("lsp_suite_fx_prog/examples/d/main.fly")
             assert.assertEqI((int)dm.size(), 0, 1524)
@@ -1529,8 +1529,8 @@ suite LspAnalyzerSuite {
             LspAnalyzer a = new LspAnalyzer()
             assert.assertTrue(a.declaresProgram("lsp_suite_fx_prog/examples/d/main.fly"), 1525)
             assert.assertTrue(a.declaresProgram("lsp_suite_fx_prog/examples/a/main.fly"), 1508)
-            assert.assertFalse(a.declaresProgram("lsp_suite_fx_prog/examples/a/sub/util.fly"), 1509)
-            assert.assertFalse(a.declaresProgram("lsp_suite_fx_prog/examples/c/lonely.fly"), 1510)
+            assert.assertFalse(a.declaresProgram("lsp_suite_fx_prog/examples/a/sub/twice.fly"), 1509)
+            assert.assertFalse(a.declaresProgram("lsp_suite_fx_prog/examples/c/c.fly"), 1510)
             assert.assertFalse(a.declaresProgram("lsp_suite_fx_prog/no_such_file.fly"), 1511)
             fs.dirDeleteAll(progFixtureDir())
             delete a
@@ -1556,7 +1556,7 @@ suite LspAnalyzerSuite {
         case "a helper below a program is compiled with its program": {
             writeProgFixture()
             LspAnalyzer a = new LspAnalyzer()
-            List<LspDiag> d = a.compileFile("lsp_suite_fx_prog/examples/a/sub/util.fly")
+            List<LspDiag> d = a.compileFile("lsp_suite_fx_prog/examples/a/sub/twice.fly")
             assert.assertEqI((int)d.size(), 0, 1515)
             fs.dirDeleteAll(progFixtureDir())
             lsp.dropDiags(d)

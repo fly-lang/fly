@@ -1,0 +1,51 @@
+namespace fly.runtime
+
+import fly.llvm
+
+// ─────────────────────────────────────────────────────────────────────────────
+// HashState.fly — the key of the hash Map and Set use (fly-lang/fly#327).
+//
+// env_init draws it once, from the system's random source, before main runs and
+// before any thread starts; the code the compiler emits for slotHashT and
+// slotHashAtT reads it with hash_seed and mixes it into every hash, so keys
+// cannot be chosen to collide in one probe chain (HashDoS). Until env_init runs
+// (a library called by a host that is not Fly) it is 0: the hash still works,
+// with fixed keys.
+// ─────────────────────────────────────────────────────────────────────────────
+
+class HashState {
+    static ulong seed = 0
+    public HashState() { }
+}
+
+public void hash_seed(ulong out) {
+    out = HashState.seed
+}
+
+// hash_set_seed — replaces the key, for the std suites that check the spread of
+// the hash over many seeds (fly-lang/fly#360). A Map or Set filled under the old
+// key cannot find its keys under the new one: free them before, and set the old
+// key back after.
+public void hash_set_seed(const ulong seed) {
+    HashState.seed = seed
+}
+
+// hash_init — the key from 8 random bytes (rand_fill, one per system). If the
+// system gives none, the clock: weaker, still different at every run.
+public void hash_init() {
+    pointer buf = 0
+    fly.runtime.malloc(8, buf)
+    if buf == 0 {
+        fly.runtime.mem_oom()
+    }
+    int ok = 0
+    fly.runtime.rand_fill(buf, 8, ok)
+    long bits = 0
+    if ok != 0 {
+        llvm.ptrReadLong(buf, 0, bits)
+    } else {
+        fly.runtime.time_now_ns(bits)
+    }
+    fly.runtime.free(buf)
+    HashState.seed = (ulong)bits
+}

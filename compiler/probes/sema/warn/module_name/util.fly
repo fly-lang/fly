@@ -1,0 +1,6 @@
+namespace probe.util
+
+// named after its namespace: not reported
+public int half(const int v) {
+    return v / 2
+}

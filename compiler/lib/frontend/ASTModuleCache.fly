@@ -6,6 +6,7 @@ import fly.data.List
 import fly.data.Map
 import fly.os.fs
 import fly.os.fs.Stat
+import fly.str
 
 // ─────────────────────────────────────────────────────────────────────────────
 // ASTModuleCache — parsed modules reused across compiles of the same process.
@@ -39,6 +40,11 @@ import fly.os.fs.Stat
 // analysis is gone.
 // ─────────────────────────────────────────────────────────────────────────────
 
+// partKey — the key of part `k` of the header `path` (fly-lang/fly#411).
+string partKey(const string path, const int k) {
+    return str.concat(str.concat(path, "#"), str.convert(k))
+}
+
 // CachedModule — a parsed module plus the file identity it was parsed from.
 public class CachedModule {
     public ASTModule mod
@@ -60,6 +66,7 @@ public class ASTModuleCache {
     Map<string, CachedModule> byPath
     List<CachedModule> entries      // what byPath holds, to delete it
     List<Pool> retired              // the pools of the modules replaced since dropRetired
+    Map<string, int> partsOf        // header path → how many modules it holds (fly-lang/fly#411)
     int hits
     int misses
 
@@ -67,6 +74,7 @@ public class ASTModuleCache {
         this.byPath = new Map<string, CachedModule>()
         this.entries = new List<CachedModule>()
         this.retired = new List<Pool>()
+        this.partsOf = new Map<string, int>()
         this.hits = 0
         this.misses = 0
     }
@@ -86,17 +94,55 @@ public class ASTModuleCache {
         delete this.byPath
         delete this.entries
         delete this.retired
+        delete this.partsOf
     }
 
     // lookup — the module parsed from this path, still matching the file on
     // disk; null when absent or out of date. A miss leaves the stale entry in
     // place: store() replaces it right after.
     public ASTModule lookup(const string path) {
-        if this.byPath.has(path) == false {
+        return this.lookupKey(path, path)
+    }
+
+    // lookupParts — the modules of a header of several parts (one per file of
+    // its namespace, fly-lang/fly#411), in order, into `res`; false, with `res`
+    // left empty, when one is absent or out of date.
+    public bool lookupParts(const string path, List<ASTModule> res) {
+        if this.partsOf.has(path) == false {
+            this.misses = this.misses + 1
+            return false
+        }
+        int n = this.partsOf.get(path)
+        int k = 0
+        while k < n {
+            ASTModule m = this.lookupKey(path, partKey(path, k))
+            if m == null {
+                res.clear()
+                return false
+            }
+            res.add(m)
+            k = k + 1
+        }
+        return true
+    }
+
+    // storeParts — keep the modules of a header of several parts; see lookupParts.
+    public void storeParts(const string path, const List<ASTModule> ms) {
+        int k = 0
+        while k < ms.size() {
+            this.storeKey(path, partKey(path, k), ms.get(k))
+            k = k + 1
+        }
+        this.partsOf.put(path, (int)ms.size())
+    }
+
+    // lookupKey — the module stored under `key`, still matching the file `path`.
+    public ASTModule lookupKey(const string path, const string key) {
+        if this.byPath.has(key) == false {
             this.misses = this.misses + 1
             return null
         }
-        CachedModule c = this.byPath.get(path)
+        CachedModule c = this.byPath.get(key)
         Stat st = fs.stat(path)
         if st.size == c.size && st.mtime_sec == c.mtimeSec && st.mtime_nsec == c.mtimeNsec {
             this.hits = this.hits + 1
@@ -109,8 +155,13 @@ public class ASTModuleCache {
     // store — keep `m` (and the pool of its file) for this path; a module stored
     // before for it is retired.
     public void store(const string path, const ASTModule m) {
-        if this.byPath.has(path) {
-            CachedModule old = this.byPath.get(path)
+        this.storeKey(path, path, m)
+    }
+
+    // storeKey — store(), under `key`, for the file `path`.
+    public void storeKey(const string path, const string key, const ASTModule m) {
+        if this.byPath.has(key) {
+            CachedModule old = this.byPath.get(key)
             Pool p = old.mod.getPool()
             if p != null {
                 this.retired.add(p)
@@ -128,7 +179,7 @@ public class ASTModuleCache {
         }
         Stat st = fs.stat(path)
         CachedModule c = new CachedModule(m, st.size, st.mtime_sec, st.mtime_nsec)
-        this.byPath.put(path, c)
+        this.byPath.put(key, c)
         this.entries.add(c)
     }
 

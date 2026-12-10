@@ -1,0 +1,10 @@
+import probe.json
+
+void main() {
+    if parse() != 2 {
+        fail 1, "parse is the program's"
+    }
+    if json.fromLib() != 41 {
+        fail 2, "fromLib"
+    }
+}

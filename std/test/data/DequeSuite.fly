@@ -3,7 +3,7 @@ import fly.str
 import fly.data.Deque
 
 // ─────────────────────────────────────────────────────────────────────────────
-// DequeSuite — exhaustive coverage of fly.data.Deque<T> (std/lib/data/deque.fly),
+// DequeSuite — exhaustive coverage of fly.data.Deque<T> (std/lib/data/Deque.fly),
 // a double-ended queue over a power-of-two circular buffer.
 // Branches, all of them ring arithmetic:
 //

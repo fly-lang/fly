@@ -1,0 +1,242 @@
+namespace fly.compiler.test.probes
+
+import fly.os.fs
+import fly.os.env
+import fly.os.path
+import fly.os.proc
+import fly.os.io
+import fly.str
+import fly.mem
+import fly.data.List
+
+// ─────────────────────────────────────────────────────────────────────────────
+// fly.compiler.test.probes — what the probe suites share (fly-lang/fly#305).
+//
+// A probe is a whole program under compiler/probes/<family>/<name>/: it is
+// compiled by the fly under test, as a process of its own, and the program it
+// makes is run the same way. The suites check what only shows from outside: a
+// program the compiler must refuse, its diagnostics and warnings, the object
+// report after main, a library and a program compiled apart. compiler/probes is
+// reached by no build: the compiler's suites are discovered under compiler/test.
+// The run-time errors a program stops on are suite cases with an `expect`
+// (compiler/test/traps, fly-lang/fly#309).
+//
+// The fly under test is $FLY, or the one of $STAGE (default 2) under
+// .fly/bootstrap; the suites run from the repository root, as test_compiler
+// runs them. What a probe writes goes to .fly/bootstrap/test/probes.
+// ─────────────────────────────────────────────────────────────────────────────
+
+// onWindows — is this host Windows?
+bool onWindows() {
+    return str.equals(env.osname(), "windows")
+}
+
+// exeName — the file name of an executable called `stem` on this host.
+string exeName(const string stem) {
+    if onWindows() {
+        return str.concat(stem, ".exe")
+    }
+    return stem
+}
+
+// stageFly — the fly of a bootstrap stage, as an absolute path: in the stage's
+// top directory on Windows, in its bin/ elsewhere (fly-lang/fly#365). The seed
+// of stage 0 is always in bin/ (stage0.ps1 puts it there).
+string stageFly(const string stage) {
+    string dir = str.concat(".fly/bootstrap/stage", stage)
+    if onWindows() == false || str.equals(stage, "0") {
+        dir = str.concat(dir, "/bin")
+    }
+    return path.absolute(path.join(dir, exeName("fly")))
+}
+
+// flyLib — the lib/ of the installation `fly` belongs to: next to it (a Windows
+// stage or release), else beside its bin/ (fly-lang/fly#365).
+string flyLib(const string fly) {
+    string next = path.join(path.dirname(fly), "lib")
+    if path.isDir(next) {
+        return next
+    }
+    return path.join(path.dirname(path.dirname(fly)), "lib")
+}
+
+// flyUnderTest — $FLY, or the fly of $STAGE (default 2).
+string flyUnderTest() {
+    string f = env.get("FLY")
+    if str.isEmpty(f) == false {
+        return path.absolute(f)
+    }
+    string stage = env.get("STAGE")
+    if str.isEmpty(stage) {
+        stage = "2"
+    }
+    return stageFly(stage)
+}
+
+// optimizedOnly — why the probe in `src` is not given to this fly, or "". A
+// probe with an optimized-only.txt needs the optimized compiler a release ships
+// (stage 2 and later, -O2): stage 1's is built by the seed at -O0, with stack
+// frames several times larger, and runs out of its stack below the nesting
+// limits that probe stands at (fly-lang/fly#341).
+string optimizedOnly(const string src) {
+    string marker = path.join(src, "optimized-only.txt")
+    if fs.exists(marker) == false {
+        return ""
+    }
+    string stage = env.get("STAGE")
+    if str.equals(stage, "0") == false && str.equals(stage, "1") == false {
+        return ""
+    }
+    return str.trim(readText(marker))
+}
+
+// probeRoot — compiler/probes/<family>.
+string probeRoot(const string family) {
+    return path.join("compiler/probes", family)
+}
+
+// freshOut — an empty directory for one probe's files:
+// .fly/bootstrap/test/probes/<family>/<name>.
+string freshOut(const string family, const string name) {
+    string dir = path.join(path.join(".fly/bootstrap/test/probes", family), name)
+    fs.dirDeleteAll(dir)
+    fs.dirCreateAll(dir, 493)
+    return path.absolute(dir)
+}
+
+// entryNames — the names in `dir`, in name order; directories only when
+// `dirs`, files only otherwise (str.fromBytes copies each name).
+List<string> entryNames(const string dir, const bool dirs) {
+    List<string> names = new List<string>()
+    fly.os.fs.DirEntries de = fs.dirRead(dir)
+    pointer items = de.items
+    if items == 0 {
+        return names
+    }
+    long lenL = (long)de.len
+    int n = 0
+    fly.llvm.longToInt(lenL, n)
+    int i = 0
+    while i < n {
+        int off = i * 56
+        pointer namePtr = mem.readPtr(items, off)
+        int nameLen = mem.readInt(items, off + 8)
+        if nameLen > 0 {
+            string name = str.fromBytes(namePtr, nameLen)
+            if path.isDir(path.join(dir, name)) == dirs {
+                names.add(name)
+            }
+        }
+        i = i + 1
+    }
+    fs.dirEntriesFree(de)
+    return names
+}
+
+// addTarget — the explicit target of a build on this host: Windows builds
+// gnu/UCRT, as the bootstrap does; elsewhere the host's default.
+void addTarget(List<string> args) {
+    if onWindows() {
+        args.add("--target")
+        args.add("x86_64-w64-windows-gnu")
+    }
+}
+
+// run — `prog` with `args`, stdout and stderr captured into <dir>/<tag>.out
+// and <dir>/<tag>.err. Returns the exit code and the two texts.
+int, string, string run(const string prog, const List<string> args, const string dir, const string tag) {
+    pointer h = proc.argsNew()
+    int i = 0
+    while i < args.size() {
+        proc.argsAdd(h, args.get(i))
+        i = i + 1
+    }
+    string outPath = path.join(dir, str.concat(tag, ".out"))
+    string errPath = path.join(dir, str.concat(tag, ".err"))
+    int code = proc.execCaptureAll(prog, h, outPath, errPath)
+    proc.argsFree(h)
+    return code, readText(outPath), readText(errPath)
+}
+
+// readText — a file's text, or "" when it does not exist.
+string readText(const string p) {
+    if fs.exists(p) {
+        return fs.readStr(p)
+    }
+    return ""
+}
+
+// norm — `s` without carriage returns and without trailing newlines: the
+// line endings of a host do not count.
+string norm(const string s) {
+    string t = str.replace(s, "\r", "")
+    int n = str.len(t)
+    while n > 0 && str.byteAt(t, n - 1) == 10 {
+        n = n - 1
+    }
+    return str.substring(t, 0, n)
+}
+
+// hasLine — is one line of `text` exactly `want`?
+bool hasLine(const string text, const string want) {
+    List<string> ls = str.split(norm(text), "\n")
+    bool found = false
+    int i = 0
+    while i < ls.size() {
+        if str.equals(ls.get(i), want) {
+            found = true
+        }
+        i = i + 1
+    }
+    delete ls
+    return found
+}
+
+// show — the first `n` lines of `text`, each indented under a probe's report.
+void show(const string text, const int n) {
+    List<string> ls = str.split(norm(text), "\n")
+    int i = 0
+    while i < ls.size() && i < n {
+        io.printLn(str.concat("        ", ls.get(i)))
+        i = i + 1
+    }
+    delete ls
+}
+
+// fileLines — the lines of a probe's text file, carriage returns dropped.
+List<string> fileLines(const string p) {
+    return str.split(norm(readText(p)), "\n")
+}
+
+// begin — a new line before a family's verdicts: the suite prints a case's
+// name and its result on one line.
+void begin() {
+    io.printLn("")
+}
+
+// addFail — the failed probes so far, with `what` added: the text a case
+// reports when a family fails.
+string addFail(const string acc, const string what) {
+    if str.isEmpty(acc) {
+        return what
+    }
+    return str.concat(str.concat(acc, ", "), what)
+}
+
+// exitCode — the exit code a program that ends with `code` reports on this
+// host: Windows keeps all of it, POSIX the low 8 bits (2989 is 173 there).
+int exitCode(const int code) {
+    if onWindows() {
+        return code
+    }
+    return code % 256
+}
+
+// ok / bad — one probe's verdict, on its own line of the suite's output.
+void ok(const string what) {
+    io.printLn(str.concat("  ok    ", what))
+}
+
+void bad(const string what, const string why) {
+    io.printLn(str.concat(str.concat(str.concat("  FAIL  ", what), " - "), why))
+}

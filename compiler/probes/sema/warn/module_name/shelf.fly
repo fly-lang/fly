@@ -1,0 +1,6 @@
+namespace probe.things
+
+// a class of the file, in the wrong case: reported (the name is compared exactly)
+public class Shelf {
+    public int size = 4
+}

@@ -1,0 +1,18 @@
+namespace probe.prog
+
+// fly-lang/fly#411: the library of this probe is abi_subns, with the
+// namespaces abi_subns and abi_subns.schema. One header per namespace,
+// `abi_subns.fly.h` and `abi_subns/schema.fly.h`; the archive is written as
+// abi_subns.lib (abi_subns.a), so it does not take the name of the directory
+// abi_subns/.
+import abi_subns
+import abi_subns.schema
+
+void main() {
+    if abi_subns.version() != 7 {
+        fail 1, "abi_subns"
+    }
+    if schema.check() != 8 {
+        fail 2, "abi_subns.schema"
+    }
+}

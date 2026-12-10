@@ -6,6 +6,10 @@ import fly.compiler.basic.*
 import fly.compiler.parser.*
 import fly.compiler.target.*
 import fly.compiler.sema.FileTags
+import fly.compiler.basic.strlist
+import fly.compiler.parser.declscan
+import fly.driver.commands
+import fly.driver.format
 import fly.os.env
 import fly.os.proc
 import fly.os.fs
@@ -171,6 +175,8 @@ public class Driver {
         string mingwSysrootDir = ""     // --mingw-sysroot: mingw/UCRT sysroot (Windows link)
         string llvmLibDir = ""          // --llvm-lib-dir: dir holding LLVM-22.lib (Windows LLVM-C link)
         string linkLibs = ";"           // ";-lfoo;" native [link] deps
+        string packageName = ""         // --package-name (fly build, fly-lang/fly#416)
+        string indirectNs = ";"         // ";ns=pkg;" --indirect-ns (fly build, fly-lang/fly#416)
         string rpaths = ";"             // ";dir;" --rpath run-time search paths
         string libInputs = ";"          // ";lib1.a;lib2.a;" — package archives from the -L dir
         string srcInputs = ";"          // ";a.fly;b.fly;" — the DISCOVERED .fly inputs
@@ -464,11 +470,26 @@ public class Driver {
                     // imports and has its archives linked (fly-lang/fly#287 — the
                     // value used to be one string, so the last -L won). Distinct
                     // temp: same self-alias gotcha as --src-dir above.
-                    ldNew = segAppend(toolchainLibDirs, this.argAt(args, i))
+                    ldNew = strlist.segAppend(toolchainLibDirs, this.argAt(args, i))
                     toolchainLibDirs = ldNew
                 } else {
                     return this.missingValue(a)
                 }
+            } elsif str.equals(a, "--package-name") {
+                i = i + 1
+                if i >= n {
+                    return this.missingValue(a)
+                }
+                packageName = this.argAt(args, i)
+            } elsif str.equals(a, "--indirect-ns") {
+                // a namespace of a package the one compiled does not depend on,
+                // `<ns>=<package>`: importing it is an error (fly-lang/fly#416)
+                i = i + 1
+                if i >= n {
+                    return this.missingValue(a)
+                }
+                string inNew = str.concat(indirectNs, str.concat(this.argAt(args, i), ";"))
+                indirectNs = inNew
             } elsif str.equals(a, "--link-lib") {
                 i = i + 1
                 if i < n {
@@ -666,13 +687,13 @@ public class Driver {
                 return 1
             }
             // stem, not basename: the fallback artifact name for
-            // tools/lsp/FlyLsp.fly must be "FlyLsp", not "FlyLsp.fly".
+            // tools/lsp/lib/main.fly must be "main", not "main.fly".
             this.discStem = path.stem(path.basename(entryFile))
             discovered = str.concat(";", str.concat(entryFile, ";"))
         } else {
             string discRoot = "."
-            if segCount(srcDirs) > 0 {
-                discRoot = segAt(srcDirs, 0)
+            if strlist.segCount(srcDirs) > 0 {
+                discRoot = strlist.segAt(srcDirs, 0)
             }
             discovered = this.discoverInputs(discRoot, createLibrary || isShared, testMode, linkStep, suiteName)
         }
@@ -680,7 +701,7 @@ public class Driver {
             return 1
         }
         srcInputs = discovered
-        input = segAt(discovered, 0)
+        input = strlist.segAt(discovered, 0)
 
         // Auto-discover the lib/ of the installation the running fly belongs to,
         // for both the std headers (stdLibDir) and the archives (runtimeLibDir):
@@ -766,10 +787,10 @@ public class Driver {
         // into the options object that owns it.
         CodeGenOptions cgo = new CodeGenOptions()
         cgo.setRuntimeLibDir(runtimeLibDir)
-        int nld = segCount(toolchainLibDirs)
+        int nld = strlist.segCount(toolchainLibDirs)
         int ldi = 0
         while ldi < nld {
-            cgo.addToolchainLibDir(segAt(toolchainLibDirs, ldi))
+            cgo.addToolchainLibDir(strlist.segAt(toolchainLibDirs, ldi))
             ldi = ldi + 1
         }
         cgo.setMingwSysrootDir(mingwSysrootDir)
@@ -820,16 +841,16 @@ public class Driver {
         if isShared {
             cgo.setRelocationModel("pic")
         }
-        int nl = segCount(linkLibs)
+        int nl = strlist.segCount(linkLibs)
         int li = 0
         while li < nl {
-            cgo.addLinkerOption(segAt(linkLibs, li))
+            cgo.addLinkerOption(strlist.segAt(linkLibs, li))
             li = li + 1
         }
-        int nr = segCount(rpaths)
+        int nr = strlist.segCount(rpaths)
         int ri = 0
         while ri < nr {
-            cgo.addRpath(segAt(rpaths, ri))
+            cgo.addRpath(strlist.segAt(rpaths, ri))
             ri = ri + 1
         }
 
@@ -841,6 +862,15 @@ public class Driver {
             topts.setCodeModel(codeModel)
         }
 
+        // --lib writes the archive with the extension the linker looks for (`-o
+        // mypkg` gives mypkg.lib on Windows, mypkg.a elsewhere), so the archive
+        // never takes the name of the directory of a namespace's headers
+        // (`mypkg/schema.fly.h`, fly-lang/fly#411)
+        if createLibrary {
+            Triple libTr = tripleParse(effTriple)
+            finalPath = archiveArtifactPath(finalPath, libTr.isOSWindows())
+            delete libTr
+        }
         FrontendOptions fo = new FrontendOptions(finalPath)
         fo.setVerbose(verbose)
         fo.setTestMode(testMode)
@@ -851,6 +881,7 @@ public class Driver {
         fo.setCreateShared(isShared)
         fo.setCreateLibrary(createLibrary)
         fo.setCreateHeader(createHeader)
+        fo.setImportRules(packageName, indirectNs)
         fo.setShowStats(showStats)
         fo.setShowTimers(showTimers)
         fo.setStatsFile(statsFile)
@@ -877,24 +908,24 @@ public class Driver {
         }
         // Register every .fly source input; the Frontend parses each into its own module
         // and merges them (multi-file --lib) — the single-file path uses inputAt(0).
-        int ni = segCount(srcInputs)
+        int ni = strlist.segCount(srcInputs)
         int nii = 0
         while nii < ni {
-            fo.addInputFile(segAt(srcInputs, nii))
+            fo.addInputFile(strlist.segAt(srcInputs, nii))
             nii = nii + 1
         }
         ldi = 0
         while ldi < nld {
-            fo.addLibDir(segAt(toolchainLibDirs, ldi))
+            fo.addLibDir(strlist.segAt(toolchainLibDirs, ldi))
             ldi = ldi + 1
         }
         if str.isEmpty(stdLibDir) == false {
             fo.setStdLibDir(stdLibDir)
         }
-        int sd = segCount(srcDirs)
+        int sd = strlist.segCount(srcDirs)
         int sdi = 0
         while sdi < sd {
-            fo.addSrcDir(segAt(srcDirs, sdi))
+            fo.addSrcDir(strlist.segAt(srcDirs, sdi))
             sdi = sdi + 1
         }
         // No --src-dir: the current directory, said outright. A Frontend with no
@@ -1015,7 +1046,7 @@ public class Driver {
         if this.discFailed {
             return ""
         }
-        if segCount(sorted) <= 0 {
+        if strlist.segCount(sorted) <= 0 {
             io.printErrLn(str.concat(str.concat("error: no .fly source files found in source directory '", root), "'"))
             return ""
         }
@@ -1031,30 +1062,30 @@ public class Driver {
         string suiteFiles = ";"     // files declaring at least one suite
         string chosen = ";"         // files declaring the suite named `suiteSel`
         string allSuites = ";"      // every declared suite name
-        int n = segCount(sorted)
+        int n = strlist.segCount(sorted)
         int i = 0
         while i < n {
-            string f = segAt(sorted, i)
+            string f = strlist.segAt(sorted, i)
             string fsrc = fs.readStr(f)
             if str.isEmpty(fsrc) == false {
-                string decls = scanTopLevelDecls(fsrc)
-                if str.equals(segAt(decls, 0), "1") {
-                    mains = segAppend(mains, f)
+                string decls = declscan.scanTopLevelDecls(fsrc)
+                if str.equals(strlist.segAt(decls, 0), "1") {
+                    mains = strlist.segAppend(mains, f)
                 }
-                int ds = segCount(decls)
+                int ds = strlist.segCount(decls)
                 if ds > 1 {
-                    suiteFiles = segAppend(suiteFiles, f)
+                    suiteFiles = strlist.segAppend(suiteFiles, f)
                     bool fileChosen = false
                     int k = 1
                     while k < ds {
-                        string sn = segAt(decls, k)
-                        allSuites = segAppend(allSuites, sn)
+                        string sn = strlist.segAt(decls, k)
+                        allSuites = strlist.segAppend(allSuites, sn)
                         if str.isEmpty(suiteSel) == false {
                             // namespace-aware selection (bare name, ns.Name,
                             // or namespace prefix — declSuiteSelMatches)
                             if declSuiteSelMatches(sn, suiteSel) {
                                 if fileChosen == false {
-                                    chosen = segAppend(chosen, f)
+                                    chosen = strlist.segAppend(chosen, f)
                                     fileChosen = true
                                 }
                             }
@@ -1069,7 +1100,7 @@ public class Driver {
         // Test mode on a linking build: the suites are the entry points.
         if wantTest && wantLink {
             if str.isEmpty(suiteSel) == false {
-                if segCount(chosen) <= 0 {
+                if strlist.segCount(chosen) <= 0 {
                     io.printErrLn(str.concat(str.concat(str.concat("error: no suite or namespace matches '", suiteSel),
                             "' in source directory '"), str.concat(root, "'")))
                     return ""
@@ -1077,9 +1108,9 @@ public class Driver {
                 this.discStem = suiteSel
                 return chosen
             }
-            if segCount(suiteFiles) > 0 {
-                if segCount(allSuites) == 1 {
-                    this.discStem = segAt(allSuites, 0)
+            if strlist.segCount(suiteFiles) > 0 {
+                if strlist.segCount(allSuites) == 1 {
+                    this.discStem = strlist.segAt(allSuites, 0)
                 } else {
                     this.discStem = this.rootStem(root)
                 }
@@ -1091,7 +1122,7 @@ public class Driver {
         // One top-level main() selects the entry (its import closure pulls the
         // rest) — for the non-linking stages too, so `-c --src-dir <proj>`
         // compiles the PROGRAM, not every stray test source in the tree.
-        int mc = segCount(mains)
+        int mc = strlist.segCount(mains)
         if mc > 1 {
             string list = this.segJoin(mains)
             io.printErrLn(str.concat(str.concat(str.concat("error: multiple main() functions found in source directory '", root), "': "), list))
@@ -1118,7 +1149,7 @@ public class Driver {
     //     subtree adds nothing, and `acc = f(acc)` then self-aliases (the
     //     documented `x = concat(x, …)` gotcha, generalized);
     //   - a List<string> accumulator drops entries past its growth boundary
-    //     (fly.data.List stores long — see the StrList.fly note).
+    //     (fly.data.List stores long — see the strlist.fly note).
     // The per-entry work lives in scanOneDirAt, called with a SCALAR index only:
     // every string argument at a call site inside this loop would cost a dynamic
     // call-site alloca under the pinned seed's codegen, and a repo-sized walk
@@ -1128,9 +1159,9 @@ public class Driver {
     public string collectFlySources(const string root) {
         this.discFailed = false
         this.discFiles = ";"
-        this.discPending = segAppend(";", root)
+        this.discPending = strlist.segAppend(";", root)
         int qi = 0
-        while qi < segCount(this.discPending) {
+        while qi < strlist.segCount(this.discPending) {
             this.scanOneDirAt(qi)
             qi = qi + 1
         }
@@ -1141,7 +1172,7 @@ public class Driver {
     // on discPending, append its *.fly files to discFiles. Same DirEntry-stride
     // read pattern as Frontend.scanSrcDir.
     public void scanOneDirAt(const int qi) {
-        string dir = segAt(this.discPending, qi)
+        string dir = strlist.segAt(this.discPending, qi)
         if path.isDir(dir) == false {
             return
         }
@@ -1175,10 +1206,10 @@ public class Driver {
                 // never project sources — a stray .fly inside them used to
                 // break root discovery with "multiple main()".
                 if discoverySkipsDir(entry) == false {
-                    this.discPending = segAppend(this.discPending, full)
+                    this.discPending = strlist.segAppend(this.discPending, full)
                 }
             } elsif str.endsWith(entry, ".fly") {
-                this.discFiles = segAppend(this.discFiles, full)
+                this.discFiles = strlist.segAppend(this.discFiles, full)
             }
             i = i + 1
         }
@@ -1239,7 +1270,7 @@ public class Driver {
             bool isArchive = str.endsWith(entry, ".a") || str.endsWith(entry, ".lib")
             if isArchive && this.isFlyInternalArchive(entry) == false {
                 string full = path.join(dir, entry)
-                string a2 = segAppend(acc, full)
+                string a2 = strlist.segAppend(acc, full)
                 acc = a2
             }
             i = i + 1
@@ -1252,16 +1283,16 @@ public class Driver {
     // dirs in the order given. Two -L naming one directory link it once.
     public string scanLibDirsArchives(const string dirs) {
         string acc = ";"
-        int n = segCount(dirs)
+        int n = strlist.segCount(dirs)
         int i = 0
         while i < n {
-            string one = this.scanLibDirArchives(segAt(dirs, i))
-            int m = segCount(one)
+            string one = this.scanLibDirArchives(strlist.segAt(dirs, i))
+            int m = strlist.segCount(one)
             int k = 0
             while k < m {
-                string f = segAt(one, k)
+                string f = strlist.segAt(one, k)
                 if str.contains(acc, str.concat(";", str.concat(f, ";"))) == false {
-                    string a2 = segAppend(acc, f)
+                    string a2 = strlist.segAppend(acc, f)
                     acc = a2
                 }
                 k = k + 1
@@ -1335,7 +1366,7 @@ public class Driver {
                 }
                 bool isSelf = str.isEmpty(self) == false && str.equals(FileTags.pathKey(full), self)
                 if asArchive == false && isSelf == false {
-                    string a2 = segAppend(acc, full)
+                    string a2 = strlist.segAppend(acc, full)
                     acc = a2
                 }
             }
@@ -1349,16 +1380,16 @@ public class Driver {
     // dirs in the order given. Two -L naming one directory link it once.
     public string scanLibDirsDynLibs(const string dirs, const string ext, const string archives, const string self) {
         string acc = ";"
-        int n = segCount(dirs)
+        int n = strlist.segCount(dirs)
         int i = 0
         while i < n {
-            string one = this.scanLibDirDynLibs(segAt(dirs, i), ext, archives, self)
-            int m = segCount(one)
+            string one = this.scanLibDirDynLibs(strlist.segAt(dirs, i), ext, archives, self)
+            int m = strlist.segCount(one)
             int k = 0
             while k < m {
-                string f = segAt(one, k)
+                string f = strlist.segAt(one, k)
                 if str.contains(acc, str.concat(";", str.concat(f, ";"))) == false {
-                    string a2 = segAppend(acc, f)
+                    string a2 = strlist.segAppend(acc, f)
                     acc = a2
                 }
                 k = k + 1
@@ -1393,14 +1424,14 @@ public class Driver {
     // segJoin — ";a;b;" → "a, b" (for error messages).
     public string segJoin(const string xs) {
         string res = ""
-        int n = segCount(xs)
+        int n = strlist.segCount(xs)
         int i = 0
         while i < n {
             if i > 0 {
                 string r2 = str.concat(res, ", ")
                 res = r2
             }
-            string r3 = str.concat(res, segAt(xs, i))
+            string r3 = str.concat(res, strlist.segAt(xs, i))
             res = r3
             i = i + 1
         }
@@ -1460,10 +1491,10 @@ public class Driver {
             self = FileTags.pathKey(dynLibArtifactPath(sfo.getOutputFile(), dynExt))
         }
         string dynLibs = this.scanLibDirsDynLibs(lcgo.getToolchainLibDirs(), dynExt, libInputs, self)
-        int dc = segCount(dynLibs)
+        int dc = strlist.segCount(dynLibs)
         int di = 0
         while di < dc {
-            lcgo.addDynLib(segAt(dynLibs, di))
+            lcgo.addDynLib(strlist.segAt(dynLibs, di))
             di = di + 1
         }
         ToolChain tc = new ToolChain(null, tr, lcgo)
@@ -1471,10 +1502,10 @@ public class Driver {
         // passed (e.g. the compiler archive when building the driver). BuildOutput links
         // every .a/.lib input it finds in this ";"-delimited list.
         string inFiles = str.concat(";", str.concat(objFile, ";"))
-        int lc = segCount(libInputs)
+        int lc = strlist.segCount(libInputs)
         int li = 0
         while li < lc {
-            inFiles = segAppend(inFiles, segAt(libInputs, li))
+            inFiles = strlist.segAppend(inFiles, strlist.segAt(libInputs, li))
             li = li + 1
         }
         bool ok = tc.BuildOutput(inFiles, ci.getFrontendOptions())
@@ -1947,19 +1978,19 @@ public class Driver {
                     if this.segFind(this.pkgNames, name) >= 0 {
                         return this.packageError(cmd, str.concat(str.concat("option '", name), "' given twice"))
                     }
-                    this.pkgNames = segAppend(this.pkgNames, name)
-                    this.pkgValues = segAppend(this.pkgValues, value)
+                    this.pkgNames = strlist.segAppend(this.pkgNames, name)
+                    this.pkgValues = strlist.segAppend(this.pkgValues, value)
                 } elsif hasEq == false && this.segFind(flagOpts, name) >= 0 {
-                    this.pkgFlags = segAppend(this.pkgFlags, name)
+                    this.pkgFlags = strlist.segAppend(this.pkgFlags, name)
                 } else {
                     string what = str.concat(str.concat("unknown option '", a), "' for fly ")
                     return this.packageError(cmd, str.concat(what, cmd))
                 }
             } else {
-                if maxPos >= 0 && segCount(this.pkgPos) >= maxPos {
+                if maxPos >= 0 && strlist.segCount(this.pkgPos) >= maxPos {
                     return this.packageError(cmd, str.concat(str.concat("unexpected argument '", a), "'"))
                 }
-                this.pkgPos = segAppend(this.pkgPos, a)
+                this.pkgPos = strlist.segAppend(this.pkgPos, a)
             }
             i = i + 1
         }
@@ -1971,10 +2002,10 @@ public class Driver {
 
     // segFind — the index of `v` in the ";"-list `list`, -1 when absent.
     public int segFind(const string list, const string v) {
-        int c = segCount(list)
+        int c = strlist.segCount(list)
         int k = 0
         while k < c {
-            if str.equals(segAt(list, k), v) {
+            if str.equals(strlist.segAt(list, k), v) {
                 return k
             }
             k = k + 1
@@ -1988,7 +2019,7 @@ public class Driver {
         if k < 0 {
             return ""
         }
-        return segAt(this.pkgValues, k)
+        return strlist.segAt(this.pkgValues, k)
     }
 
     // pkgFlag — was flag `name` given?
@@ -1998,10 +2029,10 @@ public class Driver {
 
     // pkgArg — positional argument `k`, "" if absent.
     public string pkgArg(const int k) {
-        if k >= segCount(this.pkgPos) {
+        if k >= strlist.segCount(this.pkgPos) {
             return ""
         }
-        return segAt(this.pkgPos, k)
+        return strlist.segAt(this.pkgPos, k)
     }
 
     // pkgProfile — --release → "release", else the --profile value, else "".
@@ -2044,7 +2075,7 @@ public class Driver {
         } elsif str.equals(cmd, "fmt") {
             pr = this.parsePackageArgs(args, n, cmd, ";", ";--check;", 0 - 1)
         } else {
-            return fly.driver.cmdNotPorted(cmd)
+            return commands.cmdNotPorted(cmd)
         }
         if pr < 0 {
             return 0
@@ -2054,40 +2085,40 @@ public class Driver {
         }
         // a `manifest.fly` with no `Manifest.fly` is a project with a misnamed
         // manifest: every project command stops on it (fly-lang/fly#404)
-        if str.equals(cmd, "fmt") == false && fly.driver.misnamedManifest("") {
+        if str.equals(cmd, "fmt") == false && commands.misnamedManifest("") {
             return 1
         }
         if str.equals(cmd, "init") {
-            return fly.driver.cmdInit(this.pkgValue("--name"), this.pkgValue("--version"))
+            return commands.cmdInit(this.pkgValue("--name"), this.pkgValue("--version"))
         }
         if str.equals(cmd, "build") {
-            return fly.driver.cmdBuild(this.pkgProfile(), this.pkgValue("--target"), this.pkgFlag("--force"),
+            return commands.cmdBuild(this.pkgProfile(), this.pkgValue("--target"), this.pkgFlag("--force"),
                     this.pkgValue("--out-dir"), this.pkgFlag("--keep-objects"))
         }
         if str.equals(cmd, "run") {
-            return fly.driver.cmdRun(this.pkgProfile(), this.pkgValue("--bin"), this.pkgFlag("--force"))
+            return commands.cmdRun(this.pkgProfile(), this.pkgValue("--bin"), this.pkgFlag("--force"))
         }
         if str.equals(cmd, "test") {
-            return fly.driver.cmdTest(this.pkgProfile(), this.pkgFlag("--force"), this.pkgValue("--target"),
+            return commands.cmdTest(this.pkgProfile(), this.pkgFlag("--force"), this.pkgValue("--target"),
                     this.pkgValue("--out-dir"))
         }
         if str.equals(cmd, "clean") {
-            return fly.driver.cmdClean(this.pkgProfile())
+            return commands.cmdClean(this.pkgProfile())
         }
         if str.equals(cmd, "lock") {
-            return fly.driver.cmdLock()
+            return commands.cmdLock()
         }
         if str.equals(cmd, "add") {
-            return fly.driver.cmdAdd(this.pkgArg(0), this.pkgValue("--git"), this.pkgValue("--tag"),
+            return commands.cmdAdd(this.pkgArg(0), this.pkgValue("--git"), this.pkgValue("--tag"),
                     this.pkgValue("--branch"), this.pkgValue("--rev"), this.pkgFlag("--dev"))
         }
         if str.equals(cmd, "remove") {
-            return fly.driver.cmdRemove(this.pkgArg(0))
+            return commands.cmdRemove(this.pkgArg(0))
         }
         if str.equals(cmd, "why") {
-            return fly.driver.cmdWhy(this.pkgArg(0))
+            return commands.cmdWhy(this.pkgArg(0))
         }
-        return fly.driver.cmdFmt(this.pkgPos, this.pkgFlag("--check"))
+        return format.cmdFmt(this.pkgPos, this.pkgFlag("--check"))
     }
 
     // defaultOut — `<input>.fly` → `<input>.ll` (default IR extension). Kept as a

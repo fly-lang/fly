@@ -573,7 +573,7 @@ public class CodeGenStmt {
         llvm.buildCondBr(b, cv, thenBB, nextBB, cbr)
         cge.setTerminated(true)
         // each branch knows what the condition proves for it; after the `if`,
-        // what every branch that reaches its end knows (CodeGenNull)
+        // what every branch that reaches its end knows (NullState.fly)
         NullFacts nn = cge.getNull()
         NullState base = nn.save(false)
 
@@ -639,7 +639,7 @@ public class CodeGenStmt {
             cge.br(condBB)
         }
         // what was known before the loop holds in it only if the loop does not
-        // write it (CodeGenNull)
+        // write it (NullState.fly)
         NullFacts nn = cge.getNull()
         nn.loopBegin()
         NullState atHead = nn.save(false)
@@ -724,7 +724,7 @@ public class CodeGenStmt {
 
         pointer sel = cge.gen(node.getExpr())
         // every case starts from what the selector left; after the switch,
-        // what held before and no case wrote (CodeGenNull)
+        // what held before and no case wrote (NullState.fly)
         NullFacts nn = cge.getNull()
         NullState atSel = nn.save(false)
         pointer swMark = nn.mark()

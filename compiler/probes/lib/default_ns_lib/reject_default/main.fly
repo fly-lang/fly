@@ -1,0 +1,8 @@
+import probe.json
+
+// the library's parse() is not exported: it is in no header
+void main() {
+    if parse() + json.fromLib() != 42 {
+        fail 1, "parse"
+    }
+}

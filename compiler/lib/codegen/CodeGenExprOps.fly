@@ -989,7 +989,7 @@ public class CodeGenExprOps {
 
         // the right operand knows what the left proves (`x != null && x.ok()`);
         // after the operator, what the left left and the right did not write
-        // (CodeGenNull)
+        // (NullState.fly)
         NullFacts nn = cge.getNull()
         NullState afterLeft = nn.save(false)
         pointer rmark = nn.mark()
@@ -1602,7 +1602,7 @@ public class CodeGenExprOps {
         llvm.buildCondBr(b, cv, thenBB, elseBB, cbr)
         cge.setTerminated(true)
         // like an `if`: each side knows what the condition proves for it
-        // (CodeGenNull)
+        // (NullState.fly)
         NullFacts nn = cge.getNull()
         SemaExpr cond = node.getCond()
         NullState base = nn.save(false)

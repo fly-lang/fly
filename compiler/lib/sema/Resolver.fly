@@ -5,6 +5,7 @@ import fly.compiler.ast.*
 import fly.compiler.basic.*
 import fly.data.List
 import fly.data.Map
+import fly.os.path
 import fly.str
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -565,9 +566,11 @@ public class Resolver : ASTVisitor {
     // depended on the declaration or the link order. The files with no `namespace`
     // are one namespace, the default one, under the same rule (fly-lang/fly#278).
     // Header declarations (a header and the source it
-    // describes declare the same function) and generic templates are skipped.
+    // describes declare the same function) and generic templates are skipped,
+    // but for a header of another library that declares what the sources define
+    // (fly-lang/fly#418): the source definition is then a second one.
     public void noteSignature(const SemaFunctionBase fb) {
-        if fb.isFromHeader() {
+        if fb.isFromHeader() && this.definesAgain(fb) == false {
             return
         }
         ASTFunction af = fb.getAST()
@@ -608,7 +611,8 @@ public class Resolver : ASTVisitor {
         int i = 0
         while i < same.size() && prev == null {
             SemaFunctionBase other = same.get(i)
-            if signaturesEqual(other.getParamTypes(), pts) {
+            bool twoHeaders = fb.isFromHeader() && other.isFromHeader()
+            if twoHeaders == false && signaturesEqual(other.getParamTypes(), pts) {
                 bool apart = false
                 SemaFunction of = other.asFunction()
                 if priv && of != null {
@@ -627,10 +631,34 @@ public class Resolver : ASTVisitor {
             if this.sameFile(prev, fb) {
                 where = "this file"
             }
-            this.diagStr2(af.getLoc(), DiagID.err_sema_duplicate_function, fb.getName(), where)
+            // the error at the source, the note at the header
+            ASTFunction at = af
             ASTFunction pa = prev.getAST()
+            if fb.isFromHeader() {
+                at = pa
+                pa = af
+            }
+            this.diagStr2(at.getLoc(), DiagID.err_sema_duplicate_function, fb.getName(), where)
             this.diagStr(pa.getLoc(), DiagID.note_sema_previous_definition, fb.getName())
         }
+    }
+
+    // definesAgain — is `fb` declared by a header of another library that declares
+    // what the sources define (Frontend.loadHeadersFromDir, fly-lang/fly#418)?
+    public bool definesAgain(const SemaFunctionBase fb) {
+        SemaFunction ff = fb.asFunction()
+        if ff == null {
+            return false
+        }
+        SemaModule m = ff.getModule()
+        if m == null {
+            return false
+        }
+        ASTModule am = m.getAST()
+        if am == null {
+            return false
+        }
+        return am.getDefinesAgain()
     }
 
     // sameFile — were two functions defined in one source file?
@@ -1113,6 +1141,7 @@ public class Resolver : ASTVisitor {
         while mi < mods.size() {
             this.resolveImports(mods.get(mi))
             this.warnUnusedImports(mods.get(mi))
+            this.warnModuleName(mods.get(mi))
             mi = mi + 1
         }
 
@@ -1231,6 +1260,7 @@ public class Resolver : ASTVisitor {
         while i < imps.size() {
             SemaImport imp = imps.get(i)
             this.checkRemovedBridge(imp)
+            this.checkIndirectImport(module, imp)
             if imp.isWildcard() {
                 SemaNameSpace target = this.reg.lookupNameSpaceByNames(imp.getNames())
                 if target != null {
@@ -1330,6 +1360,114 @@ public class Resolver : ASTVisitor {
         }
         ASTImport ia = imp.getAST()
         this.diagStr2(ia.getLoc(), DiagID.err_sema_bridge_removed, importDisplayName(imp), repl)
+    }
+
+    // checkIndirectImport — a package imports the standard library and the
+    // namespaces of the packages its own Manifest.fly lists (fly-lang/fly#416): a
+    // namespace of a package it reaches only through another one is built and
+    // linked, not importable. `fly build` names those namespaces
+    // (Registry.indirectOwner). `import util`, `import util.*` and `import util.f`
+    // name namespace util; `import util.x` names util.x when that is a namespace.
+    // The headers of the dependencies are not checked: a dependency imports its
+    // own dependencies.
+    public void checkIndirectImport(const SemaModule module, const SemaImport imp) {
+        ASTModule am = module.getAST()
+        if am == null || am.isHeader() {
+            return
+        }
+        List<ASTName> names = imp.getNames()
+        if names == null || names.size() == 0 {
+            return
+        }
+        string full = ""
+        string head = ""
+        int i = 0
+        while i < names.size() {
+            ASTName nm = names.get(i)
+            if i > 0 {
+                full = str.concat(full, ".")
+            }
+            full = str.concat(full, nm.getName())
+            if i == names.size() - 2 {
+                head = full
+            }
+            i = i + 1
+        }
+        string ns = full
+        string owner = this.reg.indirectOwner(full)
+        bool isNs = this.reg.lookupNameSpaceByNames(names) != null
+        if str.isEmpty(owner) && isNs == false && imp.isWildcard() == false && str.isEmpty(head) == false {
+            ns = head
+            owner = this.reg.indirectOwner(head)
+        }
+        if str.isEmpty(owner) == false {
+            ASTName first = names.get(0)
+            this.diagStr3(first.getLoc(), DiagID.err_sema_import_indirect, ns, owner, this.reg.getPackageName())
+        }
+    }
+
+    // warnModuleName — a source file is named after what it holds (fly-lang/fly#210,
+    // fly-lang/fly#408): the last segment of its namespace, a class, struct,
+    // interface, enum or suite it declares, or a function it declares, compared
+    // exactly. Headers, buffers that are not a `.fly` file and a file with no
+    // namespace and no declaration are not checked.
+    public void warnModuleName(const SemaModule module) {
+        ASTModule am = module.getAST()
+        if am == null || am.isHeader() {
+            return
+        }
+        SourceLocation loc = am.getLoc()
+        if loc == null {
+            return
+        }
+        SourceManager sm = loc.getSourceManager()
+        if sm == null {
+            return
+        }
+        string file = sm.getFilename()
+        if str.endsWith(file, ".fly") == false {
+            return
+        }
+        string base = path.stem(path.basename(file))
+        bool checked = false
+        ASTNameSpace ns = am.getNameSpace()
+        if ns != null {
+            List<ASTName> parts = ns.getNames()
+            if parts != null && parts.size() > 0 {
+                checked = true
+                ASTName last = parts.get(parts.size() - 1)
+                if str.equals(last.getName(), base) {
+                    return
+                }
+            }
+        }
+        List<ASTNode> nodes = am.getNodes()
+        int i = 0
+        while i < nodes.size() {
+            ASTNode n = nodes.get(i)
+            string name = ""
+            ASTKind k = n.getKind()
+            if k == ASTKind.CLASS {
+                ASTClass c = n.asClass()
+                name = c.getName()
+            } elsif k == ASTKind.ENUM {
+                ASTEnum e = n.asEnum()
+                name = e.getName()
+            } elsif k == ASTKind.FUNCTION {
+                ASTFunction f = n.asFunction()
+                name = f.getName()
+            }
+            if str.isEmpty(name) == false {
+                checked = true
+                if str.equals(name, base) {
+                    return
+                }
+            }
+            i = i + 1
+        }
+        if checked {
+            this.diagStr(loc, DiagID.warn_sema_module_name, base)
+        }
     }
 
     // warnUnusedImports — an import whose name the file never writes: the

@@ -4,7 +4,7 @@ import fly.data.List
 import fly.data.Map
 
 // ─────────────────────────────────────────────────────────────────────────────
-// MapSuite — exhaustive coverage of fly.data.Map<K,V> (std/lib/data/map.fly), an
+// MapSuite — exhaustive coverage of fly.data.Map<K,V> (std/lib/data/Map.fly), an
 // open-addressing hash map with tombstones (unordered).
 // flags: 0 = empty, 1 = occupied, 2 = tombstone.
 // Every branch is reached:

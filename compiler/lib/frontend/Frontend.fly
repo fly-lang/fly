@@ -48,6 +48,8 @@ public class Frontend {
     bool programEntry     // --entry names the program's main() (FrontendOptions.getProgramEntry)
     List<string> defaultNsKeys   // the directories of the default namespace, as fileKeys (empty = all)
     bool walkFailed       // a directory or an entry of a walk could not be read (reportUnreadable)
+    string ownHeaderDir   // the --out-dir as a fileKey ("" without one): the headers this build writes
+    string toolchainDir   // the toolchain's lib dir as a fileKey ("" without one)
     List<Pool> pools      // the pools of the files this compile parsed and no cache keeps
     TextDiagnosticPrinter printer    // the Sema diagnostics on stderr
     TargetInfo target                // the target of this compile (targetInfoCreate), deleted by the destructor
@@ -59,6 +61,8 @@ public class Frontend {
         this.programEntry = false
         this.defaultNsKeys = new List<string>()
         this.walkFailed = false
+        this.ownHeaderDir = ""
+        this.toolchainDir = ""
         this.pools = new List<Pool>()
         this.printer = null
         this.target = null
@@ -372,6 +376,10 @@ public class Frontend {
             return 1
         }
         SemaContext ctx = new SemaContext(diags)
+        ctx.setImportRules(fo.getPackageName(), fo.getIndirectNs())
+        if fo.getCreateHeader() {
+            ctx.setLibrary(path.stem(path.basename(fo.getOutputFile())))
+        }
         List<SemaModule> _resModules = ctx.Resolve(mods, fo.getTestMode())
         if diags.hasErrorOccurred() {
             delete ctx
@@ -465,10 +473,44 @@ public class Frontend {
             // before the code (fly-lang/fly#364)
             int hgi = 0
             while hgi < entryMods.size() {
-                HeaderGen.generateAt(entryMods.get(hgi), hpaths.get(hgi), diags, needed)
+                ASTModule hm = entryMods.get(hgi)
+                string hp = hpaths.get(hgi)
+                if hm.getNameSpace() == null {
+                    // a library does not export the default namespace (fly-lang/fly#421)
+                    string stale = hp
+                    if this.namedHeaderAt(entryMods, hpaths, hp) {
+                        stale = ""
+                    }
+                    HeaderGen.leaveOut(hm, stale, diags)
+                } elsif this.firstWith(hpaths, hgi) {
+                    // the files of one namespace share one header (fly-lang/fly#411)
+                    // and so do the libraries of one output directory: each
+                    // writes its own parts and keeps the others'
+                    List<string> texts = new List<string>()
+                    int hj = hgi
+                    while hj < entryMods.size() {
+                        if str.equals(hpaths.get(hj), hp) {
+                            HeaderGen.dropLegacy(entryMods.get(hj), fo.getOutDir(), hp)
+                            texts.add(HeaderGen.headerText(entryMods.get(hj), hp, diags, needed))
+                        }
+                        hj = hj + 1
+                    }
+                    HeaderGen.writeLibParts(hp, texts, path.stem(path.basename(fo.getOutputFile())))
+                    delete texts
+                }
                 hgi = hgi + 1
             }
             delete hpaths
+            if diags.hasErrorOccurred() {
+                delete cgm
+                delete ctx
+                delete mods
+                delete entryNs
+                delete diags
+                delete opts
+                delete entryMods
+                return 1
+            }
         }
 
         // 4) emit — for link mode (action 3) write an object to objPath and record it
@@ -585,7 +627,15 @@ public class Frontend {
     // resolve; their symbols are tagged fromHeader (by the Resolver) and linked from
     // fly_std_lib.a rather than defined. No-op when no lib dirs are configured.
     public void loadLibHeaders(const FrontendOptions fo, List<ASTModule> mods, const List<string> skipNs) {
+        this.ownHeaderDir = ""
+        if str.isEmpty(fo.getOutDir()) == false {
+            this.ownHeaderDir = this.fileKey(fo.getOutDir())
+        }
         string stdDir = fo.getStdLibDir()
+        this.toolchainDir = ""
+        if str.isEmpty(stdDir) == false {
+            this.toolchainDir = this.fileKey(stdDir)
+        }
         if str.isEmpty(stdDir) == false {
             this.loadHeadersFromDir(stdDir, mods, skipNs)
         }
@@ -655,6 +705,47 @@ public class Frontend {
         this.walkFailed = true
     }
 
+    // ownHeaders — does `dir` hold headers of the sources being built: this build's
+    // output directory, or the toolchain's lib dir (fly-lang/fly#418)?
+    public bool ownHeaders(const string dir) {
+        string key = this.fileKey(dir)
+        return this.underDir(key, this.ownHeaderDir) || this.underDir(key, this.toolchainDir)
+    }
+
+    // underDir — is the fileKey `key` the directory `root` or one below it (the
+    // directories of a namespace, fly-lang/fly#411)?
+    public bool underDir(const string key, const string root) {
+        if str.isEmpty(root) {
+            return false
+        }
+        return str.equals(key, root) || str.startsWith(key, str.concat(root, "/"))
+    }
+
+    // holdsLibrary — does `dir` hold a library of its own (an archive or a dynamic
+    // library)? Such a directory is a lib directory in its own right, read only
+    // when a -L names it: the compiler's `lib/compiler` below the toolchain's `lib`.
+    public bool holdsLibrary(const string dir) {
+        fly.os.fs.DirEntries de = fs.dirRead(dir)
+        pointer items = de.items
+        if items == 0 {
+            return false
+        }
+        long lenL = (long)de.len
+        int n = 0
+        fly.llvm.longToInt(lenL, n)
+        bool found = false
+        int i = 0
+        while i < n && found == false {
+            int off = i * 56
+            string name = str.fromBytes(mem.readPtr(items, off), mem.readInt(items, off + 8))
+            found = str.endsWith(name, ".lib") || str.endsWith(name, ".a") || str.endsWith(name, ".dll")
+                    || str.endsWith(name, ".so") || str.endsWith(name, ".dylib")
+            i = i + 1
+        }
+        fs.dirEntriesFree(de)
+        return found
+    }
+
     // loadHeadersFromDir — walk one directory, parse each `*.fly.h` as a header module.
     // A header whose namespace is in `skipNs` (provided by an entry source in --lib mode)
     // is dropped, so the source definition isn't shadowed by a colliding declaration.
@@ -691,6 +782,14 @@ public class Frontend {
             // artifact: parsing it would declare its namespace a second time, and
             // SymbolTable.insert is silent and first-wins.
             bool isLibModule = str.endsWith(name, ".fly.h")
+            // the headers of a namespace sit in its directories (fly-lang/fly#411):
+            // the walk goes down, but not into a library directory of its own
+            if isLibModule == false && str.startsWith(name, ".") == false {
+                string sub = path.join(dir, name)
+                if path.isDir(sub) && this.holdsLibrary(sub) == false {
+                    this.loadHeadersFromDir(sub, mods, skipNs)
+                }
+            }
             // mode 0: the listing names the header and its lstat failed
             if isLibModule && mem.readInt(items, off + 40) == 0 {
                 this.reportUnreadable(path.join(dir, name), false)
@@ -700,39 +799,61 @@ public class Frontend {
                 string full = path.join(dir, name)
                 // A cache hit was parsed successfully when it was stored, so
                 // only a miss checks isSuccess — and only a miss reads the file.
-                ASTModule hm = null
+                List<ASTModule> parts = new List<ASTModule>()
                 bool older = false
                 if this.modCache != null {
-                    hm = this.modCache.lookup(full)
+                    this.modCache.lookupParts(full, parts)
                 }
-                if hm == null {
+                if parts.size() == 0 {
                     string src = fs.readStr(full)
                     older = HeaderGen.olderAbi(src)
-                    if str.isEmpty(src) == false {
-                        Parser hp = new Parser(src)
-                        // The FULL path, not the bare entry name: a module's
-                        // name is the identity anything downstream uses to
-                        // reopen it. Registered as "str.fly.h" it could not be
-                        // found again — go-to-definition on a std symbol
-                        // silently did nothing, and header diagnostics reported
-                        // a name instead of a file.
-                        ASTModule parsed = hp.parseModule(full)
-                        hp.takeTree(parsed)
-                        // the file tag its name does not give (fly-lang/fly#403);
-                        // a cache hit keeps the one set here
-                        parsed.setFileTag(HeaderGen.fileMark(src))
-                        if hp.isSuccess() && this.modCache != null {
-                            this.modCache.store(full, parsed)
-                        } else {
-                            this.keepPool(parsed)
+                    // one header holds the files of a namespace whose names meet
+                    // (fly-lang/fly#411): each part is a module of its own, and the
+                    // cache keeps them together when all of them parsed
+                    List<string> texts = HeaderGen.headerParts(src)
+                    List<ASTModule> fresh = new List<ASTModule>()
+                    bool allParsed = true
+                    int pk = 0
+                    while pk < texts.size() {
+                        string text = texts.get(pk)
+                        if str.isEmpty(text) == false {
+                            Parser hp = new Parser(text)
+                            // The FULL path, not the bare entry name: a module's
+                            // name is the identity anything downstream uses to
+                            // reopen it. Registered as "str.fly.h" it could not be
+                            // found again — go-to-definition on a std symbol
+                            // silently did nothing, and header diagnostics reported
+                            // a name instead of a file.
+                            ASTModule parsed = hp.parseModule(full)
+                            hp.takeTree(parsed)
+                            // the file tag its name does not give (fly-lang/fly#403);
+                            // a cache hit keeps the one set here
+                            parsed.setFileTag(HeaderGen.fileMark(text))
+                            fresh.add(parsed)
+                            if hp.isSuccess() {
+                                parts.add(parsed)
+                            } else {
+                                allParsed = false
+                            }
+                            delete hp
                         }
-                        if hp.isSuccess() {
-                            hm = parsed
-                        }
-                        delete hp
+                        pk = pk + 1
                     }
+                    if allParsed && this.modCache != null {
+                        this.modCache.storeParts(full, fresh)
+                    } else {
+                        int fk = 0
+                        while fk < fresh.size() {
+                            this.keepPool(fresh.get(fk))
+                            fk = fk + 1
+                        }
+                    }
+                    delete fresh
+                    delete texts
                 }
-                if hm != null {
+                int hk = 0
+                while hk < parts.size() {
+                    ASTModule hm = parts.get(hk)
                     // skip a header whose namespace is built from source (--lib entry)
                     ASTNameSpace hns = hm.getNameSpace()
                     string hnsStr = ""
@@ -749,6 +870,17 @@ public class Frontend {
                     if skip && this.entryDefs != null && this.declaresAny(hm, this.entryDefs) == false {
                         skip = false
                     }
+                    // Only this build's output directory holds headers of these very
+                    // sources (an earlier build of them, or a sibling target such as the
+                    // TLS stub next to its backend), and the toolchain's lib dir those of
+                    // the toolchain Fly is rebuilding (no other package declares fly.*,
+                    // fly-lang/fly#415). A colliding header of any other directory
+                    // belongs to another library: it is kept, and the Resolver reports
+                    // its functions as second definitions (fly-lang/fly#418).
+                    if skip && this.entryDefs != null && this.ownHeaders(dir) == false {
+                        skip = false
+                        hm.setDefinesAgain(true)
+                    }
                     // A header written before strings carried a count (fly-lang/fly#319)
                     // that passes strings, and is used: refused. The runtime's and the
                     // intrinsics' are exempt: the runtime never builds a string (it only
@@ -764,7 +896,9 @@ public class Frontend {
                         mods.add(hm)
                         this.statHeaderModules = this.statHeaderModules + 1
                     }
+                    hk = hk + 1
                 }
+                delete parts
             }
             i = i + 1
         }
@@ -1292,17 +1426,94 @@ public class Frontend {
     }
 
     // headerPaths — where the `.fly.h` of each module of `mods` goes, in order.
-    // Headers land flat in outDir under the file's base name, so two files with
-    // one base name in two directories would write one header twice, the first
-    // lost without a word (fly-lang/fly#266): the modules that share a base name
-    // put their namespace in the file name (`a.p.fly.h`, `b.p.fly.h`); every other
-    // header keeps `<name>.fly.h`. Two of one namespace (or none) that still meet
-    // put the directory that tells them apart in it too (`probe.x.Util.fly.h`,
-    // `probe.y.util.fly.h`, fly-lang/fly#403). Names are compared without case:
-    // on Windows and macOS `Util.fly.h` and `util.fly.h` are one file, and the
-    // second replaced the first. Two that meet even so are an error: false, after
-    // the message.
+    // In a library's output directory (fly-lang/fly#411) every file of one
+    // namespace shares one header, named after the namespace's last segment in
+    // the directories of the ones before it: `mypkg` → `<outDir>/mypkg.fly.h`,
+    // `app.mypkg` → `<outDir>/app/mypkg.fly.h`. Files with no namespace keep the
+    // flat names of flatHeaderPaths (the library leaves them out, fly-lang/fly#421);
+    // so does every file when there is no output directory. Two namespaces whose
+    // headers are one file case aside (`app.Util`, `app.util`: one file on Windows
+    // and macOS) are an error: false, after the message.
     public bool headerPaths(const List<ASTModule> mods, const string outDir, List<string> res) {
+        if str.isEmpty(outDir) {
+            return this.flatHeaderPaths(mods, outDir, res)
+        }
+        List<ASTModule> noNs = new List<ASTModule>()
+        int i = 0
+        while i < mods.size() {
+            if mods.get(i).getNameSpace() == null {
+                noNs.add(mods.get(i))
+            }
+            i = i + 1
+        }
+        List<string> flat = new List<string>()
+        bool flatOk = this.flatHeaderPaths(noNs, outDir, flat)
+        delete noNs
+        if flatOk == false {
+            delete flat
+            return false
+        }
+        int fk = 0
+        i = 0
+        while i < mods.size() {
+            ASTModule m = mods.get(i)
+            if m.getNameSpace() == null {
+                res.add(flat.get(fk))
+                fk = fk + 1
+            } else {
+                res.add(HeaderGen.nsHeaderPath(m, outDir))
+            }
+            i = i + 1
+        }
+        delete flat
+        i = 0
+        while i < res.size() {
+            int k = i + 1
+            while k < res.size() {
+                bool bothNs = mods.get(i).getNameSpace() != null && mods.get(k).getNameSpace() != null
+                bool caseOnly = str.equals(res.get(k), res.get(i)) == false
+                if bothNs && caseOnly && str.equalsIgnoreCase(res.get(k), res.get(i)) {
+                    string msg = str.concat("error: ", mods.get(i).getName())
+                    string msg2 = str.concat(msg, str.concat(" and ", mods.get(k).getName()))
+                    string msg3 = str.concat(msg2, str.concat(" would both write ", res.get(i)))
+                    io.printErrLn(str.concat(msg3, ": their namespaces differ only in case"))
+                    return false
+                }
+                k = k + 1
+            }
+            i = i + 1
+        }
+        return true
+    }
+
+    // namedHeaderAt — does a file with a namespace write its header at `p`, case
+    // aside? A file with no namespace then leaves that header alone.
+    public bool namedHeaderAt(const List<ASTModule> mods, const List<string> paths, const string p) {
+        int j = 0
+        while j < mods.size() {
+            if mods.get(j).getNameSpace() != null && str.equalsIgnoreCase(paths.get(j), p) {
+                return true
+            }
+            j = j + 1
+        }
+        return false
+    }
+
+    // firstWith — is `i` the first index of `paths` holding its path?
+    public bool firstWith(const List<string> paths, const int i) {
+        int j = 0
+        while j < i {
+            if str.equals(paths.get(j), paths.get(i)) {
+                return false
+            }
+            j = j + 1
+        }
+        return true
+    }
+
+    // flatHeaderPaths — the flat names headers took before fly-lang/fly#411: what a
+    // file with no namespace still gets, and every file without an output directory.
+    public bool flatHeaderPaths(const List<ASTModule> mods, const string outDir, List<string> res) {
         List<string> plain = new List<string>()
         int i = 0
         while i < mods.size() {

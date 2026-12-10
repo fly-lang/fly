@@ -31,7 +31,7 @@ void main() {
     undefinedFunction(n)
 }
 EOF
-cat > "$D/clean/clean.fly" << 'EOF'
+cat > "$D/clean/main.fly" << 'EOF'
 import fly.str
 
 void main() {
@@ -107,7 +107,7 @@ void main() {
     }
 }
 EOF
-cat > "$D/progs/examples/one/part/util.fly" << 'EOF'
+cat > "$D/progs/examples/one/part/twice.fly" << 'EOF'
 int twice(const int n) {
     return n * 2
 }
@@ -130,7 +130,7 @@ EOF
 } > "$D/utf/utf.fly"
 
 BROKEN_URI="file://$DIRABS/broken/broken.fly"
-CLEAN_URI="file://$DIRABS/clean/clean.fly"
+CLEAN_URI="file://$DIRABS/clean/main.fly"
 
 # frame <json> [<header name>] — emit "Content-Length: N\r\n\r\n<json>" with REAL
 # CR bytes (the bodies are ASCII: ${#body} is their length in bytes).
@@ -184,7 +184,7 @@ SESSION="$D/session.bin"
     frame '{"jsonrpc":"2.0","id":42,"method":"textDocument/definition","params":{'"$NTD"',"position":{"line":12,"character":15}}}'
     frame '{"jsonrpc":"2.0","id":43,"method":"textDocument/hover","params":{'"$NTD"',"position":{"line":12,"character":15}}}'
     # programs of one project, each opened in turn (fly-lang/fly#282)
-    for prog in examples/one/main.fly examples/two/main.fly examples/one/part/util.fly src/main.fly Manifest.fly; do
+    for prog in examples/one/main.fly examples/two/main.fly examples/one/part/twice.fly src/main.fly Manifest.fly; do
         frame '{"jsonrpc":"2.0","method":"textDocument/didOpen","params":{"textDocument":{"uri":"'"file://$DIRABS/progs/$prog"'"}}}'
     done
     frame '{"jsonrpc":"2.0","method":"textDocument/didOpen","params":{"textDocument":{"uri":"'"file://$DIRABS/badmf/Manifest.fly"'"}}}'
@@ -225,7 +225,7 @@ check "$([ "$BOPEN" -ge 2 ] && echo 1 || echo 0)" "broken file published twice (
 check "$(grep -q '\-32601' "$OUT" && echo 1 || echo 0)" "unknown request answered -32601"
 check "$(grep -q '"id":2,"result":null' "$OUT" && echo 1 || echo 0)" "shutdown answered null"
 # programs of one project: each published once, clean, and nothing about another
-for prog in examples/one/main.fly examples/two/main.fly examples/one/part/util.fly src/main.fly Manifest.fly; do
+for prog in examples/one/main.fly examples/two/main.fly examples/one/part/twice.fly src/main.fly Manifest.fly; do
     PN=$(grep -o "file://$DIRABS/progs/$prog" "$OUT" | wc -l)
     check "$([ "$PN" -eq 1 ] && grep -q "file://$DIRABS/progs/$prog\",\"diagnostics\":\[\]" "$OUT" && echo 1 || echo 0)" "progs/$prog is analysed on its own: one publish, no diagnostic"
 done

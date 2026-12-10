@@ -53,7 +53,7 @@ echo "  ok    the packages' manifests write no version: they take the one of Man
 # -- the layout of the release ----------------------------------------------------
 R=".fly/bootstrap/stage$STAGE"
 WANT="bin/fly bin/fly-lsp bin/fly-registry bin/lldb bin/lldb-dap lib/fly_std_lib.a lib/fly_runtime_lib.a"
-WANT="$WANT lib/fly_tls_stub.a lib/fly_tls_lib.a lib/llvm.fly.h lib/str.fly.h"
+WANT="$WANT lib/fly_tls_stub.a lib/fly_tls_lib.a lib/llvm.fly.h lib/fly/str.fly.h"
 if is_macos; then
     WANT="$WANT bin/ld64.lld lib/libLLVM.dylib lib/fly_compiler.dylib lib/libfly_runtime.dylib"
 else
@@ -311,6 +311,55 @@ sed -i.bak 's/^namespace fly.str$/namespace hello/' "$P/hello/src/hello.fly"; rm
     echo "  FAIL  two dependencies with namespaces of their own"; tail -10 "$P/build7.log"; exit 1
 }
 echo "  ok    two dependencies with namespaces of their own build"
+# A package imports the namespaces of the packages its Manifest.fly lists, not
+# of the ones it reaches through them (fly-lang/fly#416): `greet` depends on
+# `hello`, `app` on `greet` alone. `greet` imports `hello`; `app` importing it
+# too is an error that names both packages; with `hello` in its manifest it builds.
+cat > "$P/greet/Manifest.fly" <<'EOF'
+class Manifest : fly.meta.Manifest {
+    string name = "greet"
+    string version = "1.0.0"
+    Dependency[] dependencies = { new Dependency("hello", "", "", "", "", "", "", "../hello") }
+    Target[] targets = { { name = "greet", lib = "static", srcDirs = { "src" } } }
+}
+EOF
+cat > "$P/greet/src/greet.fly" <<'EOF'
+namespace greet
+
+import hello
+
+public string word() {
+    return hello.other()
+}
+EOF
+cp "$P/app/Manifest.fly" "$P/app/Manifest.two"
+sed -i.bak 's#, new Dependency("hello", "", "", "", "", "", "", "../hello")##' "$P/app/Manifest.fly"
+rm -f "$P/app/Manifest.fly.bak"
+cat > "$P/app/src/main.fly" <<'EOF'
+import fly.os.io
+import greet
+import hello
+
+void main() {
+    io.printLn(greet.word())
+    io.printLn(hello.other())
+}
+EOF
+nl="$(cd "$P/app" && FLYLANG_CACHE="$P/cache" "$FLY" build 2>&1)" && nrc=0 || nrc=$?
+case "$nl" in
+    *greet.fly.h*) nrc=0 ;;
+    *"namespace 'hello' belongs to package 'hello', which is not a dependency of 'app'"*) ;;
+    *) nrc=0 ;;
+esac
+[ "$nrc" != 0 ] || { echo "  FAIL  importing the namespace of a dependency of a dependency:"; echo "$nl"; exit 1; }
+echo "  ok    a namespace reached only through a dependency is not importable, and the error names both packages"
+mv "$P/app/Manifest.two" "$P/app/Manifest.fly"
+(cd "$P/app" && FLYLANG_CACHE="$P/cache" "$FLY" build > "$P/build9.log" 2>&1) || {
+    echo "  FAIL  the program with the dependency declared"; tail -10 "$P/build9.log"; exit 1
+}
+dr="$("$P/app/.fly/debug/app" 2>&1 || true)"
+[ "$dr" = "$(printf 'other\nother')" ] || { echo "  FAIL  with the dependency declared: the program printed '$dr'"; exit 1; }
+echo "  ok    once the manifest lists it, the program imports it and builds"
 
 
 # A target is linked again when a library it reads has changed (fly-lang/fly#310):

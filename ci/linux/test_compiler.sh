@@ -54,7 +54,7 @@ STAGE="${STAGE:-2}"
 STAGE_PREV="stage$STAGE"
 STAGE_FLY=".fly/bootstrap/$STAGE_PREV/bin/fly"
 FLY="${FLY:-$STAGE_FLY}"
-# The `fly.meta.package` module the compiler sources import (Version.fly), as
+# The `fly.meta.package` module the compiler sources import (driver/lib/flyVersion.fly), as
 # `fly build` wrote it for the stage's own compiler from Manifest.fly.
 PKG=".fly/bootstrap/$STAGE_PREV/.state/gen/fly-$OSKEY"
 [ -f "$PKG/package.fly" ] || { echo "error: $PKG/package.fly missing — run ci/linux/$STAGE_PREV.sh first." >&2; exit 1; }

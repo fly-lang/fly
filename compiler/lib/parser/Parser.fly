@@ -3,6 +3,9 @@ namespace fly.compiler.parser
 import fly.compiler.basic.*
 import fly.compiler.ast.*
 import fly.compiler.parser.*
+import fly.compiler.basic.charinfo
+import fly.compiler.parser.escapes
+import fly.compiler.parser.stringscan
 import fly.data.*
 import fly.str
 import fly.mem
@@ -863,14 +866,14 @@ public class Parser {
         int seg = s0
         int i = s0
         while i < s1 && bad == false {
-            int c = scanByte(p, s1, i)
+            int c = stringscan.scanByte(p, s1, i)
             if c == 92 {
-                i = scanEscapeEnd(p, s1, i)
+                i = stringscan.scanEscapeEnd(p, s1, i)
             } elsif c == 125 {
                 this.reportErrAt(slGetFileLocIn(i, this.sm), DiagID.err_parser_interp_lone_brace, "")
                 bad = true
             } elsif c == 123 {
-                int e = scanInterp(p, s1, i + 1)
+                int e = stringscan.scanInterp(p, s1, i + 1)
                 if e < 0 {
                     this.reportErrAt(slGetFileLocIn(i, this.sm), DiagID.err_parser_interp_unclosed, "")
                     bad = true
@@ -909,7 +912,7 @@ public class Parser {
     // were. Null after an error.
     public ASTExpr interpExpr(const int open, const int close) {
         int k = open + 1
-        while k < close && isWhitespace(this.lx.byteAt(k)) {
+        while k < close && charinfo.isWhitespace(this.lx.byteAt(k)) {
             k = k + 1
         }
         if k == close {
@@ -990,8 +993,8 @@ public class Parser {
                 int h1 = -1
                 int h2 = -1
                 if i + 3 < n {
-                    h1 = hexDigit(str.byteAt(text, i + 2) & 255)
-                    h2 = hexDigit(str.byteAt(text, i + 3) & 255)
+                    h1 = escapes.hexDigit(str.byteAt(text, i + 2) & 255)
+                    h2 = escapes.hexDigit(str.byteAt(text, i + 3) & 255)
                 }
                 if h1 < 0 || h2 < 0 {
                     int xe = i + 4
@@ -1012,9 +1015,9 @@ public class Parser {
                 bool ok = j < n && (str.byteAt(text, j) & 255) == 123
                 if ok {
                     j = j + 1
-                    while j < n && hexDigit(str.byteAt(text, j) & 255) >= 0 && digits < 7 {
+                    while j < n && escapes.hexDigit(str.byteAt(text, j) & 255) >= 0 && digits < 7 {
                         if digits < 6 {
-                            cp = cp * 16 + hexDigit(str.byteAt(text, j) & 255)
+                            cp = cp * 16 + escapes.hexDigit(str.byteAt(text, j) & 255)
                         }
                         digits = digits + 1
                         j = j + 1
@@ -1033,7 +1036,7 @@ public class Parser {
                     fly.runtime.str_free(buf)
                     return text
                 }
-                o = o + utf8Encode(buf, o, cp)
+                o = o + escapes.utf8Encode(buf, o, cp)
                 i = j + 1
                 continue
             } else {

@@ -5,7 +5,7 @@ import fly.driver.*
 
 import fly.assert
 
-// SemVerRangeSuite — SemVer range matching of the package manager (semver.fly).
+// SemVerRangeSuite — SemVer range matching of the package manager (SemVer.fly).
 // rangeMatchesStr(range, version) parses both strings and tests the version against the range.
 
 suite SemVerRangeSuite {

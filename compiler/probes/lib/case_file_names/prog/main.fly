@@ -4,9 +4,10 @@ namespace probe.prog
 // one namespace or in two. Up to 0.17 on Windows and macOS `Util.fly.h` and
 // `util.fly.h` were one file, the second header replaced the first and the
 // program did not see one(); two files called `same.fly` in one namespace were
-// refused. Every header is now written under a name of its own
-// (`probe.files.x.Util.fly.h`, `probe.pa.Tool.fly.h`, ...), and each file's
-// private helper keeps its own symbol across the boundary.
+// refused. The headers go in the directories of their namespace, and the files
+// of probe.files share `probe/files.fly.h`, one part
+// each (fly-lang/fly#411); each file's private helper keeps its own symbol
+// across the boundary.
 import probe.files
 import probe.pa
 import probe.pb

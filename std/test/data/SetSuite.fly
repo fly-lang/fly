@@ -4,7 +4,7 @@ import fly.data.List
 import fly.data.Set
 
 // ─────────────────────────────────────────────────────────────────────────────
-// SetSuite — exhaustive coverage of fly.data.Set<T> (std/lib/data/set.fly), an
+// SetSuite — exhaustive coverage of fly.data.Set<T> (std/lib/data/Set.fly), an
 // open-addressing hash set with tombstones (unordered).
 // Same table machinery as Map minus the value array, so
 // the same branch list applies:

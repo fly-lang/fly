@@ -1,0 +1,436 @@
+namespace fly.driver
+
+import fly.compiler.basic.Pooled
+import fly.compiler.manifest.*
+import fly.data.List
+import fly.str
+
+// ─────────────────────────────────────────────────────────────────────────────
+// SemVer — SemVer triplet + SemVerRange expressions: the versions and version
+// constraints of the package manager (the resolver in MVSResolver.fly orders and matches them).
+//
+// Range syntax (comma = AND): *  1.2.3  ^1.2.3  ~1.2.3 / ~1.2 / ~1  >=x >x <=x <x
+// 1.x / 1.*  >=1.0,<2.0. The operators work on canonical versions (numbers and
+// dots); a free version (`1.0.0-RC1`, `nightly`) is matched by its own text
+// alone (fly-lang/fly#300).
+// ─────────────────────────────────────────────────────────────────────────────
+
+// A version. Two kinds (fly-lang/fly#300):
+//
+//   - CANONICAL: numbers and dots alone — `1`, `1.2`, `1.2.3`, `1.2.3.4` (a
+//     leading `v` is dropped: `v1.2.3` is 1.2.3). It has an order, number by
+//     number, a missing one counting 0, and it is what `^`, `~`, `>=` and the
+//     other operators of a requirement work on.
+//   - FREE: anything else an author writes — `1.0.0-RC1`, `2026.11-beta`,
+//     `nightly`. It has no order: it is equal to the same text and to nothing
+//     else, no operator selects it, and it is had by writing it in full.
+public class SemVer : Pooled {
+    int major
+    int minor
+    int patch
+    List<int> more       // the numbers after the third, in order
+    string free          // the text of a free version; empty for a canonical one
+
+    public SemVer(const int ma, const int mi, const int pa) {
+        super()
+        this.major = ma
+        this.minor = mi
+        this.patch = pa
+        this.more = new List<int>()
+        this.free = ""
+    }
+
+    public int getMajor() {
+        return this.major
+    }
+    public int getMinor() {
+        return this.minor
+    }
+    public int getPatch() {
+        return this.patch
+    }
+
+    // The numbers after major.minor.patch.
+    public int moreCount() {
+        return (int)this.more.size()
+    }
+    public int moreAt(const int idx) {
+        if idx < this.more.size() {
+            return this.more.get(idx)
+        }
+        return 0
+    }
+    public void addMore(const int n) {
+        this.more.add(n)
+    }
+
+    public bool isFree() {
+        return fly.str.isEmpty(this.free) == false
+    }
+    public string getFree() {
+        return this.free
+    }
+    public void setFree(const string text) {
+        this.free = text
+    }
+
+    // fully-qualified: inside a method named `str` the short prefix is shadowed
+    public string str() {
+        if this.isFree() {
+            return this.free
+        }
+        string a = fly.str.convert(this.major)
+        string b = fly.str.concat(a, ".")
+        string c = fly.str.concat(b, fly.str.convert(this.minor))
+        string d = fly.str.concat(c, ".")
+        string s = fly.str.concat(d, fly.str.convert(this.patch))
+        int i = 0
+        while i < this.more.size() {
+            s = fly.str.concat(s, fly.str.concat(".", fly.str.convert(this.more.get(i))))
+            i = i + 1
+        }
+        return s
+    }
+
+    // cmpInt — 0 if a < b, 1 if equal, 2 if a > b.
+    int cmpInt(const int a, const int b) {
+        if a < b {
+            return 0
+        }
+        if a > b {
+            return 2
+        }
+        return 1
+    }
+
+    // cmp — 0 if this < o, 1 if equal, 2 if this > o (no negative literals: the
+    // reference parser rejects `-1` in an expression). Number by number. A free
+    // version has no order: two of them are equal when their text is, and any
+    // other pair involving one compares as "less", so that no `>=` or `>` takes
+    // a free version in — callers that order versions ask isFree() first.
+    public int cmp(const SemVer o) {
+        if this.isFree() || o.isFree() {
+            if fly.str.equals(this.free, o.getFree()) {
+                return 1
+            }
+            return 0
+        }
+        int c = this.cmpInt(this.major, o.getMajor())
+        if c != 1 {
+            return c
+        }
+        c = this.cmpInt(this.minor, o.getMinor())
+        if c != 1 {
+            return c
+        }
+        c = this.cmpInt(this.patch, o.getPatch())
+        if c != 1 {
+            return c
+        }
+        int n = this.moreCount()
+        if o.moreCount() > n {
+            n = o.moreCount()
+        }
+        int i = 0
+        while i < n {
+            c = this.cmpInt(this.moreAt(i), o.moreAt(i))
+            if c != 1 {
+                return c
+            }
+            i = i + 1
+        }
+        return 1
+    }
+
+    public bool eq(const SemVer o) {
+        return this.cmp(o) == 1
+    }
+    public bool lt(const SemVer o) {
+        return this.cmp(o) == 0
+    }
+    public bool gt(const SemVer o) {
+        return this.cmp(o) == 2
+    }
+    public bool lte(const SemVer o) {
+        return this.cmp(o) <= 1
+    }
+    public bool gte(const SemVer o) {
+        return this.cmp(o) >= 1
+    }
+
+    // delete() — the objects this one owns go with it.
+    delete() {
+        delete this.more
+    }
+}
+
+// One atom of a range: an operator plus a version. op codes:
+// 0=Any 1=Eq 2=Gt 3=Gte 4=Lt 5=Lte
+public class Atom : Pooled {
+    int op
+    SemVer ver
+
+    public Atom(const int o, const SemVer v) {
+        super()
+        this.op = o
+        this.ver = v
+    }
+
+    // A free version matches the atom that names it and no other: it has no
+    // order for an operator to work on.
+    public bool matches(const SemVer v) {
+        if v.isFree() || this.ver.isFree() {
+            return this.op == 1 && v.cmp(this.ver) == 1
+        }
+        if this.op == 0 {
+            return true
+        }
+        int c = v.cmp(this.ver)        // 0=lt 1=eq 2=gt
+        if this.op == 1 { // Eq
+            return c == 1
+        }
+        if this.op == 2 { // Gt
+            return c == 2
+        }
+        if this.op == 3 { // Gte
+            return c >= 1
+        }
+        if this.op == 4 { // Lt
+            return c == 0
+        }
+        if this.op == 5 { // Lte
+            return c <= 1
+        }
+        return true
+    }
+}
+
+// A conjunction of atoms (all must match).
+public class SemVerRange : Pooled {
+    List<Atom> atoms
+
+    public SemVerRange() {
+        super()
+        this.atoms = new List<Atom>()
+    }
+
+    public void add(const Atom a) {
+        this.atoms.add(a)
+    }
+    public bool isAny() {
+        return this.atoms.size() == 0
+    }
+
+    public bool matches(const SemVer v) {
+        // `int i` (not pointer): matches the compiler-sources convention so this
+        // compiles under BOTH std trees (reference List.size()=int, self-host=pointer).
+        bool ok = true
+        int i = 0
+        while i < this.atoms.size() {
+            Atom a = this.atoms.get(i)
+            if a.matches(v) == false {
+                ok = false
+            }
+            i = i + 1
+        }
+        return ok
+    }
+
+    // delete() — the objects this one owns go with it.
+    delete() {
+        delete this.atoms
+    }
+}
+
+// ── parsing (free functions; class methods must not call same-file free fns) ──
+
+// parseUIntAt — read a run of decimal digits at [pos] of s, returning the value
+// and advancing `pos` past it. Missing digits → 0.
+public int parseUIntAt(const string s, int pos) {
+    int n = str.len(s)
+    int v = 0
+    while pos < n {
+        byte b = str.byteAt(s, pos)
+        int c = b
+        if c < 48 {
+            return v
+        }
+        if c > 57 {
+            return v
+        }
+        v = v * 10 + (c - 48)
+        pos = pos + 1
+    }
+    return v
+}
+
+// semverParse — a canonical version (a leading v/V dropped) as its numbers, any
+// other text as a free version holding that text.
+public SemVer semverParse(const string s) {
+    if versionIsCanonical(s) == false {
+        SemVer f = new SemVer(0, 0, 0)
+        f.setFree(s)
+        return f
+    }
+    int pos = 0
+    int n = str.len(s)
+    byte b0 = str.byteAt(s, 0)
+    if b0 == 118 || b0 == 86 { // 'v' | 'V'
+        pos = 1
+    }
+    List<int> extra = new List<int>()
+    int ma = 0
+    int mi = 0
+    int pa = 0
+    int idx = 0
+    int cur = 0
+    while pos <= n {
+        bool atEnd = pos == n
+        int c = 46
+        if atEnd == false {
+            byte b = str.byteAt(s, pos)
+            c = b
+        }
+        if c == 46 {                                 // '.' or the end: one number read
+            if idx == 0 {
+                ma = cur
+            } elsif idx == 1 {
+                mi = cur
+            } elsif idx == 2 {
+                pa = cur
+            } else {
+                extra.add(cur)
+            }
+            idx = idx + 1
+            cur = 0
+        } else {
+            cur = cur * 10 + (c - 48)
+        }
+        pos = pos + 1
+    }
+    SemVer r = new SemVer(ma, mi, pa)
+    int k = 0
+    while k < extra.size() {
+        r.addMore(extra.get(k))
+        k = k + 1
+    }
+    delete extra
+    return r
+}
+
+// rangeParse — parse a range expression into a SemVerRange (empty/"*" → any).
+public SemVerRange rangeParse(const string s) {
+    SemVerRange range = new SemVerRange()
+    string t = str.trim(s)
+    if str.isEmpty(t) {
+        return range
+    }
+    if str.equals(t, "*") {
+        return range
+    }
+
+    // split on ',' (AND) into trimmed tokens
+    int n = str.len(t)
+    int start = 0
+    int i = 0
+    while i <= n {
+        bool atEnd = i == n
+        bool isComma = false
+        if atEnd == false {
+            byte b = str.byteAt(t, i)
+            if b == 44 { // ','
+                isComma = true
+            }
+        }
+        if atEnd || isComma {
+            string tok = str.trim(str.substring(t, start, i))
+            if str.isEmpty(tok) == false {
+                rangeAddAtom(range, tok)
+            }
+            start = i + 1
+        }
+        i = i + 1
+    }
+    return range
+}
+
+// rangeAddAtom — dispatch one trimmed token to atoms.
+public void rangeAddAtom(const SemVerRange range, const string tok) {
+    byte b0 = str.byteAt(tok, 0)
+    int c0 = b0
+    int len = str.len(tok)
+
+    // caret: ^1.2.3 → >=1.2.3,<upper
+    if c0 == 94 {
+        SemVer base = semverParse(str.substring(tok, 1, len))
+        range.add(new Atom(3, base))
+        SemVer up = caretUpper(base)
+        range.add(new Atom(4, up))
+        return
+    }
+    // tilde: ~ → >=base,<upper (upper depends on how many dots were present)
+    if c0 == 126 {
+        string rest = str.substring(tok, 1, len)
+        int dots = str.count(rest, ".")
+        SemVer base = semverParse(rest)
+        range.add(new Atom(3, base))
+        SemVer up = tildeUpper(base, dots)
+        range.add(new Atom(4, up))
+        return
+    }
+    // comparison operators
+    if len >= 2 {
+        byte b1 = str.byteAt(tok, 1)
+        if c0 == 62 && b1 == 61 {                    // ">="
+            range.add(new Atom(3, semverParse(str.substring(tok, 2, len))))
+            return
+        }
+        if c0 == 60 && b1 == 61 {                    // "<="
+            range.add(new Atom(5, semverParse(str.substring(tok, 2, len))))
+            return
+        }
+    }
+    if c0 == 62 {                                    // ">"
+        range.add(new Atom(2, semverParse(str.substring(tok, 1, len))))
+        return
+    }
+    if c0 == 60 {                                    // "<"
+        range.add(new Atom(4, semverParse(str.substring(tok, 1, len))))
+        return
+    }
+    // wildcard shorthand: 1.x or 1.*
+    if str.contains(tok, ".x") || str.contains(tok, ".*") {
+        int dot = str.lastIndexOf(tok, ".")
+        SemVer base = semverParse(str.substring(tok, 0, dot))
+        range.add(new Atom(3, base))
+        range.add(new Atom(4, new SemVer(base.getMajor() + 1, 0, 0)))
+        return
+    }
+    // exact
+    range.add(new Atom(1, semverParse(tok)))
+}
+
+public SemVer caretUpper(const SemVer base) {
+    if base.getMajor() > 0 {
+        return new SemVer(base.getMajor() + 1, 0, 0)
+    } elsif base.getMinor() > 0 {
+        return new SemVer(0, base.getMinor() + 1, 0)
+    } else {
+        return new SemVer(0, 0, base.getPatch() + 1)
+    }
+}
+
+public SemVer tildeUpper(const SemVer base, const int dots) {
+    if dots >= 1 {
+        return new SemVer(base.getMajor(), base.getMinor() + 1, 0)
+    } else {
+        return new SemVer(base.getMajor() + 1, 0, 0)
+    }
+}
+
+// rangeMatchesStr — convenience used by tests/callers: parse both and test.
+public bool rangeMatchesStr(const string rangeStr, const string version) {
+    SemVerRange r = rangeParse(rangeStr)
+    SemVer v = semverParse(version)
+    return r.matches(v)
+}

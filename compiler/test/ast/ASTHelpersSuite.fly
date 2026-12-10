@@ -1,6 +1,7 @@
 import fly.compiler.basic.*
 import fly.compiler.ast.*
 import fly.compiler.parser.*
+import fly.compiler.basic.charinfo
 import fly.data.*
 import fly.assert
 
@@ -54,16 +55,16 @@ suite ASTHelpersSuite {
 
     void charTest() {
         case "classification": {
-            assert.assertTrue(isDigit(48), 18)
-            assert.assertTrue(isDigit(57), 19)
-            assert.assertFalse(isDigit(47), 20)
-            assert.assertTrue(isIdentifierHead(65), 21)
-            assert.assertTrue(isIdentifierHead(122), 22)
-            assert.assertTrue(isIdentifierHead(95), 23)
-            assert.assertTrue(isIdentifierBody(48), 24)
-            assert.assertTrue(isWhitespace(32), 25)
-            assert.assertTrue(isWhitespace(10), 26)
-            assert.assertFalse(isWhitespace(65), 27)
+            assert.assertTrue(charinfo.isDigit(48), 18)
+            assert.assertTrue(charinfo.isDigit(57), 19)
+            assert.assertFalse(charinfo.isDigit(47), 20)
+            assert.assertTrue(charinfo.isIdentifierHead(65), 21)
+            assert.assertTrue(charinfo.isIdentifierHead(122), 22)
+            assert.assertTrue(charinfo.isIdentifierHead(95), 23)
+            assert.assertTrue(charinfo.isIdentifierBody(48), 24)
+            assert.assertTrue(charinfo.isWhitespace(32), 25)
+            assert.assertTrue(charinfo.isWhitespace(10), 26)
+            assert.assertFalse(charinfo.isWhitespace(65), 27)
         }
     }
 }

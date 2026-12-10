@@ -16,7 +16,7 @@ import fly.data.List
 // parsed request and returns the response.
 //
 // API (exactly what the driver's RegistryFetcher,
-// driver/lib/registryfetcher.fly, speaks):
+// driver/lib/RegistryFetcher.fly, speaks):
 //   GET  /v1/{name}                    → JSON array of available versions
 //   GET  /v1/{name}/{version}          → package metadata
 //   GET  /v1/{name}/{version}/download → source tarball (.tar.gz)

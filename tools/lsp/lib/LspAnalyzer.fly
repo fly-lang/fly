@@ -12,7 +12,6 @@ import fly.os.time.Time
 import fly.os.time.Duration
 import fly.compiler.basic.*
 import fly.compiler.target.*
-import fly.compiler.target
 import fly.compiler.ast.*
 import fly.compiler.parser.Parser
 import fly.compiler.sema.*
@@ -22,11 +21,12 @@ import fly.compiler.frontend.CompilerInstance
 import fly.compiler.frontend.ASTModuleCache
 import fly.compiler.frontend.installLibDir
 import fly.compiler.manifest.*
+import fly.compiler.target.host
 
 // ─────────────────────────────────────────────────────────────────────────────
 // LspAnalyzer — compiler integration: compile() plus the navigation features.
 // Its shape follows from one property of the compiler's resolved tree (see
-// LspNav.fly's header): identifier uses are re-resolved by NAME through the
+// LspNavVisitor.fly's header): identifier uses are re-resolved by NAME through the
 // SymbolTable scopes Sema built, because the resolved tree keeps no per-use
 // nodes.
 //
@@ -185,7 +185,7 @@ public class LspRun {
         this.diags = new DiagnosticsEngine(this.opts, this.consumer, this.sm)
         this.fo = new FrontendOptions("")
         this.cgo = new CodeGenOptions()
-        this.topts = new TargetOptions(target.hostTripleStr())
+        this.topts = new TargetOptions(host.tripleStr())
         this.ci = new CompilerInstance(this.diags, this.fo, this.cgo, this.topts)
     }
 
@@ -580,7 +580,7 @@ public class LspAnalyzer {
     // names it in comments AND emits it inside a string literal, since its job
     // is to write manifests. Only a DECLARATION line counts: one starting with
     // `class`/`public class` that names fly.meta.Manifest as its base, which is
-    // exactly what the driver's reader requires (flymanifest.fly, error 211).
+    // exactly what the driver's reader requires (FlyManifestReader.fly, error 211).
     bool isProjectManifest(const string p) {
         if fs.exists(p) == false {
             return false

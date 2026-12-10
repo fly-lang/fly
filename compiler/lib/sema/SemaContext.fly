@@ -8,6 +8,7 @@ import fly.compiler.basic.DiagnosticsEngine
 import fly.compiler.basic.Pool
 import fly.compiler.ast.ASTModule
 import fly.data.List
+import fly.str
 
 // ─────────────────────────────────────────────────────────────────────────────
 // SemaContext — the semantic-analysis entry point.
@@ -26,12 +27,28 @@ public class SemaContext {
     DiagnosticsEngine diags
     Registry reg
     Pool pool
+    // the library being built ("" for a program): its default-namespace symbols
+    // carry it (FileTags.tagLibrary, fly-lang/fly#421)
+    string libName
 
     public SemaContext(const DiagnosticsEngine diags) {
         this.pool = new Pool()
         this.pool.activate()
         this.diags = diags
         this.reg = new Registry(diags)
+        this.libName = ""
+    }
+
+    // setLibrary — the build is the library `name` (--lib): what its files with no
+    // `namespace` declare stays its own.
+    public void setLibrary(const string name) {
+        this.libName = name
+    }
+
+    // setImportRules — the package compiled and the namespaces it cannot import
+    // (fly-lang/fly#416).
+    public void setImportRules(const string pkg, const string indirect) {
+        this.reg.setImportRules(pkg, indirect)
     }
 
     // endRun — the pool stops taking members while the context is kept (a
@@ -56,6 +73,9 @@ public class SemaContext {
     public List<SemaModule> Resolve(const List<ASTModule> modules, const bool testMode) {
         // which file each file tag in a symbol names, before anything is named
         FileTags.assign(modules)
+        if str.isEmpty(this.libName) == false {
+            FileTags.tagLibrary(modules, this.libName)
+        }
         Resolver r = new Resolver(this.reg, testMode)
         int i = 0
         while i < modules.size() {

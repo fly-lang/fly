@@ -354,4 +354,58 @@ suite HeaderGenTypeSuite {
             assert.assertFalse(str.contains(hdr, "Spare"), 316)
         }
     }
+    // fly-lang/fly#411: one header per namespace, shared by the libraries of one
+    // output directory (the runtime and the TLS libraries, all fly.runtime):
+    // each library writes its own parts and keeps the others'.
+    void libPartsTest() {
+        case "two libraries share the header of their namespace": {
+            string dir = str.concat(tmpBase(), "/hg_lib_parts")
+            fs.dirCreateAll(dir, 493)
+            string hp = str.concat(dir, "/rt.fly.h")
+            if fs.exists(hp) {
+                fs.del(hp)
+            }
+            List<string> one = new List<string>()
+            one.add("// fly-abi 2
+namespace rt
+
+public void tls()
+")
+            HeaderGen.writeLibParts(hp, one, "tls")
+            List<string> two = new List<string>()
+            two.add("// fly-abi 2
+namespace rt
+
+public void alloc()
+")
+            HeaderGen.writeLibParts(hp, two, "core")
+            string hdr = fs.readStr(hp)
+            assert.assertTrue(str.contains(hdr, "// fly-lib tls
+namespace rt
+"), 320)
+            assert.assertTrue(str.contains(hdr, "// fly-lib core
+namespace rt
+"), 321)
+            // grouped by library name: core before tls, whichever wrote first
+            assert.assertTrue(str.indexOf(hdr, "alloc") < str.indexOf(hdr, "tls()"), 322)
+            // a rebuild of tls replaces its part alone
+            List<string> three = new List<string>()
+            three.add("// fly-abi 2
+namespace rt
+
+public void tls2()
+")
+            HeaderGen.writeLibParts(hp, three, "tls")
+            hdr = fs.readStr(hp)
+            assert.assertTrue(str.contains(hdr, "tls2()"), 323)
+            assert.assertFalse(str.contains(hdr, "tls()"), 324)
+            assert.assertTrue(str.contains(hdr, "alloc()"), 325)
+            List<string> parts = HeaderGen.headerParts(hdr)
+            assert.assertEqI((int)parts.size(), 2, 326)
+            delete parts
+            delete three
+            delete two
+            delete one
+        }
+    }
 }

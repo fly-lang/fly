@@ -51,17 +51,39 @@ bool isDynDir(const string name) {
     return str.equals(name, "dyn") || str.startsWith(name, "dyn_")
 }
 
-// hasHeader — does `dir` hold a .fly.h?
-bool hasHeader(const string dir) {
+// headerFiles — the .fly.h under `dir`, in the directories of their namespace
+// too (fly-lang/fly#411).
+List<string> headerFiles(const string dir) {
+    List<string> res = new List<string>()
+    addHeaderFiles(dir, res)
+    return res
+}
+
+void addHeaderFiles(const string dir, List<string> res) {
     List<string> files = entryNames(dir, false)
-    bool found = false
     int i = 0
     while i < files.size() {
         if str.endsWith(files.get(i), ".fly.h") {
-            found = true
+            res.add(path.join(dir, files.get(i)))
         }
         i = i + 1
     }
+    delete files
+    List<string> dirs = entryNames(dir, true)
+    int j = 0
+    while j < dirs.size() {
+        if str.startsWith(dirs.get(j), ".") == false {
+            addHeaderFiles(path.join(dir, dirs.get(j)), res)
+        }
+        j = j + 1
+    }
+    delete dirs
+}
+
+// hasHeader — does `dir` hold a .fly.h?
+bool hasHeader(const string dir) {
+    List<string> files = headerFiles(dir)
+    bool found = files.size() > 0
     delete files
     return found
 }
@@ -76,12 +98,10 @@ string headerExpect(const string srcDir, const string libDir, const string sub) 
         return ""
     }
     string text = ""
-    List<string> files = entryNames(libDir, false)
+    List<string> files = headerFiles(libDir)
     int i = 0
     while i < files.size() {
-        if str.endsWith(files.get(i), ".fly.h") {
-            text = str.concat(text, readText(path.join(libDir, files.get(i))))
-        }
+        text = str.concat(text, readText(files.get(i)))
         i = i + 1
     }
     delete files
@@ -179,7 +199,9 @@ string buildLibs(const string fly, const string src, const string dir, const str
                     why = str.concat(str.concat("--lib ", sub), str.concat(", exit ", str.convert(code)))
                     show(str.concat(out, err), 8)
                 } else {
-                    if fs.exists(bare) {
+                    // a compiler before fly-lang/fly#411 writes the archive under
+                    // the bare -o name; a directory of that name holds headers
+                    if path.isFile(bare) {
                         fs.move(bare, archive)
                     }
                     if fs.exists(archive) == false || hasHeader(libDir) == false {

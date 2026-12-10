@@ -40,6 +40,8 @@ public class Registry {
     List<SemaFunctionBase> bodies
     List<SemaClassType> classes           // pending member resolution (typed; avoids SemaNode downcast)
     Map<string, SemaNameSpace> nsByPath   // dotted path → namespace (avoids ref downcast)
+    string packageName                    // the package compiled ("" outside fly build)
+    string indirectNs                     // ";ns=pkg;": namespaces it cannot import (fly-lang/fly#416)
 
     public Registry(const DiagnosticsEngine diags) {
         this.diags = diags
@@ -53,6 +55,34 @@ public class Registry {
         this.bodies = new List<SemaFunctionBase>()
         this.classes = new List<SemaClassType>()
         this.nsByPath = new Map<string, SemaNameSpace>()
+        this.packageName = ""
+        this.indirectNs = ";"
+    }
+
+    // setImportRules — see FrontendOptions.setImportRules (fly-lang/fly#416).
+    public void setImportRules(const string pkg, const string indirect) {
+        this.packageName = pkg
+        this.indirectNs = indirect
+    }
+    public string getPackageName() {
+        return this.packageName
+    }
+
+    // indirectOwner — the package of namespace `ns` when the package compiled
+    // does not depend on it, "" otherwise.
+    public string indirectOwner(const string ns) {
+        string key = str.concat(";", str.concat(ns, "="))
+        int at = str.indexOf(this.indirectNs, key)
+        if at < 0 {
+            return ""
+        }
+        int from = at + str.len(key)
+        int to = from
+        int n = str.len(this.indirectNs)
+        while to < n && str.byteAt(this.indirectNs, to) != 59 {     // ';'
+            to = to + 1
+        }
+        return str.substring(this.indirectNs, from, to)
     }
 
     public DiagnosticsEngine getDiags() {

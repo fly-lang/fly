@@ -55,7 +55,7 @@ void main() {
         fail 1, "len"
     }
 }
-"@ | Set-Content -NoNewline -Encoding ascii "$D/clean/clean.fly"
+"@ | Set-Content -NoNewline -Encoding ascii "$D/clean/main.fly"
 # Navigation fixture: a call, a local, a class — every nav feature has a target.
 # The class sits AFTER main so the earlier assertions' line numbers stay fixed.
 @"
@@ -134,7 +134,7 @@ void main() {
 int twice(const int n) {
     return n * 2
 }
-"@ | Set-Content -NoNewline -Encoding ascii "$D/progs/examples/one/part/util.fly"
+"@ | Set-Content -NoNewline -Encoding ascii "$D/progs/examples/one/part/twice.fly"
 @"
 void main() {
     int v = 2
@@ -153,7 +153,7 @@ class Bad : fly.meta.Manifest {
     }
 }
 "@ | Set-Content -NoNewline -Encoding ascii "$D/badmf/Manifest.fly"
-$PROGS = 'examples/one/main.fly', 'examples/two/main.fly', 'examples/one/part/util.fly', 'src/main.fly', 'Manifest.fly'
+$PROGS = 'examples/one/main.fly', 'examples/two/main.fly', 'examples/one/part/twice.fly', 'src/main.fly', 'Manifest.fly'
 
 function Frame([string]$json, [string]$name = 'Content-Length: ') {
     $body = [System.Text.Encoding]::UTF8.GetBytes($json)
@@ -161,7 +161,7 @@ function Frame([string]$json, [string]$name = 'Content-Length: ') {
     return $hdr + $body
 }
 $brokenUri = "file:///" + ($DirAbs.Replace([char]92, [char]47)) + "/broken/broken.fly"
-$cleanUri  = "file:///" + ($DirAbs.Replace([char]92, [char]47)) + "/clean/clean.fly"
+$cleanUri  = "file:///" + ($DirAbs.Replace([char]92, [char]47)) + "/clean/main.fly"
 $bytes = @()
 $bytes += Frame('{"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}')
 $bytes += Frame('{"jsonrpc":"2.0","method":"initialized","params":{}}')

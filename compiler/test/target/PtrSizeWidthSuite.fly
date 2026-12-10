@@ -25,7 +25,7 @@ public string cgIRTarget(const string src, const string triple) {
     assert.assertTrue(p.isSuccess(), 90)
     List<ASTModule> mods = new List<ASTModule>()
     mods.add(m)
-    // Twin of TestUtil.cgIR, and it needs the same guard: resolve with a REAL
+    // Twin of fly.test.util cgIR, and it needs the same guard: resolve with a REAL
     // engine (a null one swallows every semantic error, so a bad source reached
     // codegen as a half-built AST and segfaulted the suite binary). The old body
     // also assigned the out slot before failing, so a caller that read it after

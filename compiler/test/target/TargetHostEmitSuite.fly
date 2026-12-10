@@ -6,6 +6,7 @@ import fly.compiler.parser.*
 import fly.compiler.sema.*
 import fly.compiler.codegen.*
 import fly.compiler.target.*
+import fly.compiler.target.host
 import fly.data.*
 import fly.assert
 
@@ -21,13 +22,13 @@ suite TargetHostEmitSuite {
 
     void hostEmitTest() {
         case "emit an object for the host architecture": {
-            Arch ha = hostArch()
+            Arch ha = host.arch()
             if ha == Arch.UNKNOWN {
                 assert.assertTrue(true, 1)
                 return
             }
 
-            string tri = hostTripleStr()
+            string tri = host.tripleStr()
             TargetOptions tiOpts = new TargetOptions(tri)
             TargetInfo ti = targetInfoCreate(tiOpts)
             if ti.isValid() == false {

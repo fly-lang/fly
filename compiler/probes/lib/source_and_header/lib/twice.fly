@@ -1,0 +1,6 @@
+namespace probe.twice
+
+// the library's definition, shipped to programs in twice.fly.h
+public int f() {
+    return 1
+}

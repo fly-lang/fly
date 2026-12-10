@@ -3,7 +3,7 @@ import fly.str
 import fly.data.Wrapper
 
 // ─────────────────────────────────────────────────────────────────────────────
-// WrapperSuite — coverage of fly.data.Wrapper<T> (std/lib/data/wrapper.fly), the
+// WrapperSuite — coverage of fly.data.Wrapper<T> (std/lib/data/Wrapper.fly), the
 // minimal single-slot generic box. It has no branches, so full coverage is its
 // three members (constructor, get, set) instantiated over every type kind the
 // generic machinery has to handle: trivial scalars, `string` (an owned value),

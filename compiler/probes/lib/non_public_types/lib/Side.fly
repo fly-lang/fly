@@ -1,0 +1,13 @@
+namespace probe.shapes
+
+// A type without a modifier is seen by every file of its namespace: S (in
+// shapes.fly) and Box (in Box.fly) name this one, and nothing here does. The
+// header of this file declares it.
+class Side {
+
+    public int q
+
+    public Side() {
+        this.q = 8
+    }
+}

@@ -19,12 +19,12 @@ import fly.test.util.*
 // cross-check case pins them to what the mangler actually produces for the
 // real fly.log signatures, so a mangling change cannot silently detach them.
 //
-// Assert codes: 91-93 reserved by TestUtil-shaped helpers, 1xx free functions,
+// Assert codes: 91-93 reserved by fly.test.util-shaped helpers, 1xx free functions,
 // 2xx methods, 3xx fail/handle exits, 4xx the off/exclusion gates, 5xx the
 // mangling cross-check.
 // ─────────────────────────────────────────────────────────────────────────────
 
-// cgIRTrace — TestUtil.cgIR with traceCalls switched on before generate().
+// cgIRTrace — fly.test.util cgIR with traceCalls switched on before generate().
 string cgIRTrace(const string src) {
     string ret
     Parser p = new Parser(src)

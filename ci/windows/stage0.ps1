@@ -211,7 +211,7 @@ if (-not (Test-Path "$llvmLib\LLVM-C.lib") -or -not (Test-Path "$llvmBin\LLVM-C.
 
 # --- Configure LLVM for the linker -------------------------------------------
 # The self-host compiler declares its backend as `libLLVM-22.so` (see
-# compiler/lib/codegen/LLVMApi.fly); on Windows the toolchain maps that to the link
+# compiler/lib/codegen/api.fly); on Windows the toolchain maps that to the link
 # name `LLVM-22.lib`. Alias LLVM-C.lib -> LLVM-22.lib: it is the import lib for
 # LLVM-C.dll, which (in the fly-lang build) exports every symbol the generated
 # code references. A copy avoids symlink privilege gotchas.

@@ -13,6 +13,9 @@ public class ASTModule : ASTNode {
     ASTNameSpace nameSpace
     string name
     bool header
+    // a header of another directory that declares what the entry sources define
+    // (fly-lang/fly#418): its functions are checked as second definitions
+    bool definesAgain
     // the file tag of this module's symbols when its base name is not enough
     // (fly.compiler.sema.FileTags); empty otherwise
     string fileTag
@@ -28,6 +31,7 @@ public class ASTModule : ASTNode {
         super(ASTKind.MODULE, loc)
         this.name = name
         this.header = false
+        this.definesAgain = false
         this.fileTag = ""
         this.nodes = new List<ASTNode>()
         this.imports = new List<ASTImport>()
@@ -46,6 +50,12 @@ public class ASTModule : ASTNode {
     }
     public void setHeader(const bool header) {
         this.header = header
+    }
+    public bool getDefinesAgain() {
+        return this.definesAgain
+    }
+    public void setDefinesAgain(const bool again) {
+        this.definesAgain = again
     }
     public string getName() {
         return this.name

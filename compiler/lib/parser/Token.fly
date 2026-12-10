@@ -9,8 +9,8 @@ import fly.compiler.parser.*
 // auto-freed once per field at scope exit (double free).
 //
 // Token kinds, their names, and keyword recognition now live in
-// compiler/basic/TokenKinds.fly (the `TokenKind` enum); character classification
-// lives in compiler/basic/CharInfo.fly.
+// compiler/lib/basic/TokenKind.fly (the `TokenKind` enum); character classification
+// lives in compiler/lib/basic/charinfo.fly.
 // ─────────────────────────────────────────────────────────────────────────────
 
 // Token — a single lexical token, recorded as a [start,end) slice of the source.

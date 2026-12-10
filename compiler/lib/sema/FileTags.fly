@@ -77,6 +77,22 @@ public class FileTags {
         delete groups
     }
 
+    // tagLibrary — a library does not export the default namespace
+    // (fly-lang/fly#421): the symbols of its files with no `namespace` carry the
+    // library too (`..l_json..f_parse`), so they never meet those of a program's
+    // default namespace, or of another library's, at link. Runs after assign().
+    public static void tagLibrary(const List<ASTModule> mods, const string lib) {
+        string prefix = str.concat("..l_", FileTags.encode(lib))
+        int i = 0
+        while i < mods.size() {
+            ASTModule m = mods.get(i)
+            if FileTags.isSource(m) && m.getNameSpace() == null {
+                m.setFileTag(str.concat(prefix, SemaBuilder.fileTag(m)))
+            }
+            i = i + 1
+        }
+    }
+
     // tagGroup — give the files `same` (indexes in mods) their path tags.
     static void tagGroup(const List<ASTModule> mods, const List<string> keys, const List<int> same) {
         int common = FileTags.commonDir(keys, same)

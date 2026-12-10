@@ -209,7 +209,7 @@ if [ ! -f "$FORK_LLVM/lib/libLLVM.$DYLIB_EXT" ] || [ ! -f "$RT_BUILTINS" ] || [ 
     rm -f "$tarball"
     printf '%s' "$LLVM_VERSION" > "$FORK_LLVM/fly-llvm-version"
 fi
-# The codegen bridge emits `-lLLVM-22` (see compiler/lib/codegen/LLVMApi.fly); the fork
+# The codegen bridge emits `-lLLVM-22` (see compiler/lib/codegen/api.fly); the fork
 # ships the shared lib as `libLLVM.so` / `libLLVM.dylib`, so alias it to that link name.
 [ -e "$FORK_LLVM/lib/libLLVM-$LLVM_MAJOR.$DYLIB_EXT" ] \
     || ln -sf "libLLVM.$DYLIB_EXT" "$FORK_LLVM/lib/libLLVM-$LLVM_MAJOR.$DYLIB_EXT"

@@ -1,9 +1,0 @@
-namespace fly.compiler.target
-import fly.compiler.target.*
-
-// SystemZ — IBM z/Architecture (s390x, 64-bit BE). Layout of the LLVM 22 target machine
-// (the vector-capable default).
-
-public void systemzPopulate(const TargetInfo ti) {
-    ti.applyData("E-m:e-i1:8:16-i8:8:16-i64:64-f128:64-v128:64-a:8:16-n32:64", 64, true, 32, 64)
-}

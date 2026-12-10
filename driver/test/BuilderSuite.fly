@@ -2,9 +2,10 @@ namespace fly.driver.test.builder
 
 import fly.compiler.manifest.*
 import fly.driver.*
-import fly.driver
 import fly.compiler.basic.*
 import fly.compiler.sema.FileTags
+import fly.compiler.basic.strlist
+import fly.driver.commands
 import fly.os.fs
 import fly.os.env
 import fly.os.path
@@ -190,7 +191,7 @@ suite BuilderSuite {
             env.cwdSet(proj)
 
             int e = 0
-            Manifest m = driver.loadManifest(e)
+            Manifest m = commands.loadManifest(e)
             int targets = m.targetCount()
             string name = m.getName()
 
@@ -260,7 +261,7 @@ suite BuilderSuite {
             env.cwdSet(proj)
 
             int e = 0
-            Manifest m = driver.loadManifest(e)
+            Manifest m = commands.loadManifest(e)
             Builder b = new Builder(m, "debug", false)
             Target t = m.targetAt(0)
 
@@ -694,13 +695,13 @@ suite BuilderSuite {
             Driver walker = new Driver()
             string all = walker.collectFlySources(proj)
             fs.dirDeleteAll(proj)     // before the asserts: a failure must not leave it behind
-            assert.assertEqI(segCount(all), 6, 566)
-            assert.assertTrue(str.endsWith(segAt(all, 0), "ASuite.fly"), 567)
-            assert.assertTrue(str.endsWith(segAt(all, 1), "BSuite.fly"), 568)
-            assert.assertTrue(str.endsWith(segAt(all, 2), "CSuite.fly"), 569)
-            assert.assertTrue(str.endsWith(segAt(all, 3), "FirstSuite.fly"), 570)
-            assert.assertTrue(str.endsWith(segAt(all, 4), "LastSuite.fly"), 571)
-            assert.assertTrue(str.endsWith(segAt(all, 5), "OnlySuite.fly"), 572)
+            assert.assertEqI(strlist.segCount(all), 6, 566)
+            assert.assertTrue(str.endsWith(strlist.segAt(all, 0), "ASuite.fly"), 567)
+            assert.assertTrue(str.endsWith(strlist.segAt(all, 1), "BSuite.fly"), 568)
+            assert.assertTrue(str.endsWith(strlist.segAt(all, 2), "CSuite.fly"), 569)
+            assert.assertTrue(str.endsWith(strlist.segAt(all, 3), "FirstSuite.fly"), 570)
+            assert.assertTrue(str.endsWith(strlist.segAt(all, 4), "LastSuite.fly"), 571)
+            assert.assertTrue(str.endsWith(strlist.segAt(all, 5), "OnlySuite.fly"), 572)
             delete walker
         }
     }
@@ -737,7 +738,7 @@ suite BuilderSuite {
             fs.writeStr(path.join(proj, "y/FooSuite.fly"), str.concat(head, str.concat("y", tail)), 420)
 
             env.cwdSet(proj)
-            int rc1 = driver.cmdTest("", false, "", "")        // cold: builds and runs the two suites
+            int rc1 = commands.cmdTest("", false, "", "")        // cold: builds and runs the two suites
             bool exeX = fs.exists(".fly/test/x/FooSuite") || fs.exists(".fly/test/x/FooSuite.exe")
             bool exeY = fs.exists(".fly/test/y/FooSuite") || fs.exists(".fly/test/y/FooSuite.exe")
             bool exeFlat = fs.exists(".fly/test/FooSuite") || fs.exists(".fly/test/FooSuite.exe")
@@ -745,13 +746,13 @@ suite BuilderSuite {
             bool fpY = fs.exists(".fly/test/.state/y/FooSuite.fp")
             // what cmdTest asks before compiling a suite again
             int e = 0
-            Manifest m = driver.loadManifest(e)
+            Manifest m = commands.loadManifest(e)
             Builder b = new Builder(m, "debug", true)
             string compX = b.suiteFp("x/FooSuite")
             string compY = b.suiteFp("y/FooSuite")
             bool freshX = b.isUpToDate(b.fpPath("x/FooSuite"), compX)
             bool freshY = b.isUpToDate(b.fpPath("y/FooSuite"), compY)
-            int rc2 = driver.cmdTest("", false, "", "")        // warm: nothing to compile, the suites run
+            int rc2 = commands.cmdTest("", false, "", "")        // warm: nothing to compile, the suites run
 
             // restore + clean up BEFORE asserting
             env.cwdSet(repo)
@@ -818,7 +819,7 @@ suite BuilderSuite {
                     str.concat(top, str.concat(str.replace(mark, "@", "top"), tail)), 420)
 
             env.cwdSet(proj)
-            int rc1 = driver.cmdTest("", false, "", "")        // cold: builds and runs the three suites
+            int rc1 = commands.cmdTest("", false, "", "")        // cold: builds and runs the three suites
             string ran1 = ""
             if fs.exists("ran.log") {
                 ran1 = fs.readStr("ran.log")
@@ -828,12 +829,12 @@ suite BuilderSuite {
             bool exeY = fs.exists(".fly/test/y/FooSuite") || fs.exists(".fly/test/y/FooSuite.exe")
             // what cmdTest asks before compiling a suite again
             int e = 0
-            Manifest m = driver.loadManifest(e)
+            Manifest m = commands.loadManifest(e)
             Builder b = new Builder(m, "debug", true)
             bool freshTop = b.isUpToDate(b.fpPath("TopSuite"), b.suiteFp("TopSuite"))
             bool freshX = b.isUpToDate(b.fpPath("x/FooSuite"), b.suiteFp("x/FooSuite"))
             bool freshY = b.isUpToDate(b.fpPath("y/FooSuite"), b.suiteFp("y/FooSuite"))
-            int rc2 = driver.cmdTest("", false, "", "")        // warm: nothing to compile, the suites run
+            int rc2 = commands.cmdTest("", false, "", "")        // warm: nothing to compile, the suites run
             string ran2 = ""
             if fs.exists("ran.log") {
                 ran2 = fs.readStr("ran.log")
@@ -881,14 +882,14 @@ suite BuilderSuite {
             string dyn = d.scanLibDirsDynLibs(dirs, ".so", archives, self)
             string all = d.scanLibDirsDynLibs(dirs, ".so", ";", "")
             fs.dirDeleteAll(root)
-            assert.assertEqI(segCount(archives), 1, 590)
-            assert.assertEqI(segCount(dyn), 1, 591)                  // the directory twice: once
-            assert.assertStr(path.basename(segAt(dyn, 0)), "one.so", 592)
+            assert.assertEqI(strlist.segCount(archives), 1, 590)
+            assert.assertEqI(strlist.segCount(dyn), 1, 591)                  // the directory twice: once
+            assert.assertStr(path.basename(strlist.segAt(dyn, 0)), "one.so", 592)
             // no archive, nothing being written: the three libraries, by name
-            assert.assertEqI(segCount(all), 3, 593)
-            assert.assertStr(path.basename(segAt(all, 0)), "one.so", 594)
-            assert.assertStr(path.basename(segAt(all, 1)), "self.so", 595)
-            assert.assertStr(path.basename(segAt(all, 2)), "two.so", 596)
+            assert.assertEqI(strlist.segCount(all), 3, 593)
+            assert.assertStr(path.basename(strlist.segAt(all, 0)), "one.so", 594)
+            assert.assertStr(path.basename(strlist.segAt(all, 1)), "self.so", 595)
+            assert.assertStr(path.basename(strlist.segAt(all, 2)), "two.so", 596)
             delete d
         }
         case "a dynamic library target is named with the system's extension": {

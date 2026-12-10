@@ -1,0 +1,6 @@
+namespace probe.target
+
+// named after a topic, not after anything it declares: reported
+public int x86Bits() {
+    return 32
+}

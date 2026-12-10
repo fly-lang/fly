@@ -6,7 +6,7 @@ import fly.os.fs
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Manifest — the in-memory package manifest model. It is populated by
-// FlyManifestReader (flymanifest.fly) from the Fly-native `Manifest.fly` — a class
+// FlyManifestReader (FlyManifestReader.fly) from the Fly-native `Manifest.fly` — a class
 // extending fly.meta.Manifest, parsed by the compiler's own parser — and serialized
 // back to `Manifest.fly` by serialize()/save(). There is no TOML: the manifest IS
 // Fly source, one language and one parser.

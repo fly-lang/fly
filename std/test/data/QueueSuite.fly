@@ -3,7 +3,7 @@ import fly.str
 import fly.data.Queue
 
 // ─────────────────────────────────────────────────────────────────────────────
-// QueueSuite — exhaustive coverage of fly.data.Queue<T> (std/lib/data/queue.fly),
+// QueueSuite — exhaustive coverage of fly.data.Queue<T> (std/lib/data/Queue.fly),
 // a FIFO over a power-of-two circular buffer.
 // The interesting branches are all about the ring:
 //

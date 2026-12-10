@@ -4,6 +4,9 @@ import fly.compiler.manifest.*
 import fly.driver.*
 import fly.driver
 import fly.compiler.basic.*
+import fly.driver.commands
+import fly.driver.shell
+import fly.driver.workspace
 import fly.str
 import fly.os.fs
 import fly.os.env
@@ -332,9 +335,9 @@ suite ManifestSuite {
             fs.dirCreateAll(proj, 493)
             env.cwdSet(proj)
 
-            int rc = driver.cmdInit("initapp", "0.1.0")
+            int rc = commands.cmdInit("initapp", "0.1.0")
             int e = 0
-            Manifest m = driver.loadManifest(e)
+            Manifest m = commands.loadManifest(e)
             string stamped = m.getFlyVersion()
 
             // restore + clean up BEFORE asserting (a failing assert aborts the case)
@@ -1055,7 +1058,7 @@ suite ManifestSuite {
         case "isStale tracks the manifest checksum": {
             string fp = path.join(tmpBase(), "man_suite_stale.txt")
             fs.writeStr(fp, "manifest body", 420)
-            string h = driver.sha256File(fp)
+            string h = shell.sha256File(fp)
             Lockfile lf = new Lockfile()
             bool s1 = lf.isStale(fp)
             lf.setTomlChecksum(h)
@@ -1116,16 +1119,16 @@ suite ManifestSuite {
             fs.dirCreateAll(proj, 493)
             env.cwdSet(proj)
 
-            string p0 = driver.manifestPath()
+            string p0 = commands.manifestPath()
             int e0 = 0
-            Manifest none = driver.loadManifest(e0)
+            Manifest none = commands.loadManifest(e0)
             Manifest w = new Manifest()
             w.setName("pathapp")
             w.setVersion("0.2.0")
             w.save()
-            string p1 = driver.manifestPath()
+            string p1 = commands.manifestPath()
             int e1 = 0
-            Manifest m1 = driver.loadManifest(e1)
+            Manifest m1 = commands.loadManifest(e1)
             string n1 = m1.getName()
             string v1 = m1.getVersion()
 
@@ -1155,11 +1158,11 @@ suite ManifestSuite {
             w.setVersion("0.3.0")
             string src = w.serialize()
             fs.writeStr("manifest.fly", src, 420)
-            string p2 = driver.manifestPath()
+            string p2 = commands.manifestPath()
             int e2 = 0
-            Manifest m2 = driver.loadManifest(e2)
+            Manifest m2 = commands.loadManifest(e2)
             int state = manifestState("")
-            bool refused = driver.misnamedManifest("")
+            bool refused = commands.misnamedManifest("")
             env.cwdSet(repo)
             fs.dirDeleteAll(proj)
             assert.assertStr(p2, "", 276)
@@ -1187,8 +1190,8 @@ suite ManifestSuite {
             int sLow = manifestState(low)
             int sNone = manifestState(path.join(proj, "none"))
             env.cwdSet(up)
-            string p3 = driver.manifestPath()
-            bool refused = driver.misnamedManifest("")
+            string p3 = commands.manifestPath()
+            bool refused = commands.misnamedManifest("")
             env.cwdSet(repo)
             fs.dirDeleteAll(proj)
             assert.assertEqI(sUp, 0, 1290)
@@ -1208,10 +1211,10 @@ suite ManifestSuite {
             fs.dirCreateAll(proj, 493)
             env.cwdSet(proj)
 
-            int rc = driver.cmdInit("scaffapp", "1.0.0")
+            int rc = commands.cmdInit("scaffapp", "1.0.0")
             bool hasMain = fs.exists("src/main.fly")
             int e = 0
-            Manifest m = driver.loadManifest(e)
+            Manifest m = commands.loadManifest(e)
             string nm = m.getName()
             string vr = m.getVersion()
             int tcnt = m.targetCount()
@@ -1224,7 +1227,7 @@ suite ManifestSuite {
                 tp = t0.getPath()
                 tb = t0.isBin()
             }
-            int rc2 = driver.cmdInit("other", "9.9.9")
+            int rc2 = commands.cmdInit("other", "9.9.9")
 
             env.cwdSet(repo)
             fs.dirDeleteAll(proj)
@@ -1480,16 +1483,16 @@ suite ManifestSuite {
             env.cwdSet(ws)
             string wsReal = path.absolute(env.cwdGet())
             env.cwdSet(path.join(ws, "tools/one"))
-            string encl = driver.enclosingWorkspace()
+            string encl = workspace.enclosing()
             int e1 = 0
-            Manifest one = driver.loadManifest(e1)
+            Manifest one = commands.loadManifest(e1)
             Builder b = new Builder(one, "debug", false)
             b.setWorkspace(encl)
             string out = b.outDir()
             env.cwdSet(path.join(ws, "other"))
-            string encl2 = driver.enclosingWorkspace()
+            string encl2 = workspace.enclosing()
             int e2 = 0
-            Manifest other = driver.loadManifest(e2)
+            Manifest other = commands.loadManifest(e2)
             env.cwdSet(repo)
 
             assert.assertStr(encl, wsReal, 1192)

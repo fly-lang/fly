@@ -55,7 +55,7 @@ $R = ".fly/bootstrap/stage$STAGE"
 $want = @('fly.exe', 'fly-lsp.exe', 'fly-registry.exe', 'fly_compiler.dll', 'fly_runtime.dll',
           'LLVM-C.dll', 'ld.lld.exe', 'lldb.exe', 'liblldb.dll',
           'lldb-dap.exe', 'mingw/lib/crt2.o', 'lib/fly_std_lib.lib', 'lib/fly_runtime_lib.lib',
-          'lib/fly_tls_stub.lib', 'lib/fly_tls_lib.lib', 'lib/llvm.fly.h', 'lib/str.fly.h')
+          'lib/fly_tls_stub.lib', 'lib/fly_tls_lib.lib', 'lib/llvm.fly.h', 'lib/fly/str.fly.h')
 foreach ($a in $want) {
     if (-not (Test-Path "$R/$a")) { Write-Host "  FAIL  $R/$a missing"; exit 1 }
 }
@@ -314,6 +314,50 @@ Write-Host '  ok    a dependency declaring a namespace of fly.* stops the build'
 $helloSource.Replace('namespace greet', 'namespace hello') | Set-Content "$P/hello/src/hello.fly" -Encoding UTF8
 if ((Invoke-AppBuild "$P/build7.log") -ne 0) { Write-Host '  FAIL  two dependencies with namespaces of their own'; Get-Content "$P/build7.log" | Select-Object -Last 10; exit 1 }
 Write-Host '  ok    two dependencies with namespaces of their own build'
+# A package imports the namespaces of the packages its Manifest.fly lists, not
+# of the ones it reaches through them (fly-lang/fly#416): `greet` depends on
+# `hello`, `app` on `greet` alone. `greet` imports `hello`; `app` importing it
+# too is an error that names both packages; with `hello` in its manifest it builds.
+@'
+class Manifest : fly.meta.Manifest {
+    string name = "greet"
+    string version = "1.0.0"
+    Dependency[] dependencies = { new Dependency("hello", "", "", "", "", "", "", "../hello") }
+    Target[] targets = { { name = "greet", lib = "static", srcDirs = { "src" } } }
+}
+'@ | Set-Content "$P/greet/Manifest.fly" -Encoding UTF8
+@'
+namespace greet
+
+import hello
+
+public string word() {
+    return hello.other()
+}
+'@ | Set-Content "$P/greet/src/greet.fly" -Encoding UTF8
+$appManifest | Set-Content "$P/app/Manifest.fly" -Encoding UTF8
+@'
+import fly.os.io
+import greet
+import hello
+
+void main() {
+    io.printLn(greet.word())
+    io.printLn(hello.other())
+}
+'@ | Set-Content "$P/app/src/main.fly" -Encoding UTF8
+$nrc = Invoke-AppBuild "$P/build8.log"
+$want = "namespace 'hello' belongs to package 'hello', which is not a dependency of 'app'"
+$log8 = Get-Content "$P/build8.log" -Raw
+if ($nrc -eq 0 -or -not $log8.Contains($want) -or $log8.Contains('greet.fly.h')) {
+    Write-Host "  FAIL  importing the namespace of a dependency of a dependency (exit $nrc):"; Get-Content "$P/build8.log"; exit 1
+}
+Write-Host '  ok    a namespace reached only through a dependency is not importable, and the error names both packages'
+$appManifest.Replace('new Dependency("greet", "", "", "", "", "", "", "../greet")', $twoDeps) | Set-Content "$P/app/Manifest.fly" -Encoding UTF8
+if ((Invoke-AppBuild "$P/build9.log") -ne 0) { Write-Host '  FAIL  the program with the dependency declared'; Get-Content "$P/build9.log" | Select-Object -Last 10; exit 1 }
+$dr = (& "$P/app/.fly/debug/app.exe" 2>&1 | Out-String).Trim() -replace "`r", ''
+if ($dr -ne "other`nother") { Write-Host "  FAIL  with the dependency declared: the program printed '$dr'"; exit 1 }
+Write-Host '  ok    once the manifest lists it, the program imports it and builds'
 
 
 # A target is linked again when a library it reads has changed (fly-lang/fly#310):

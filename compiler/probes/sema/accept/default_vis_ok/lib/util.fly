@@ -1,7 +1,7 @@
 namespace lib.util
 
 // The public face of lib.util. What it declares without a modifier (here and
-// in parts.fly) stays inside the namespace.
+// in Plain.fly) stays inside the namespace.
 
 // hands out a value whose type has no modifier
 public Plain asPlain(Wide w) {

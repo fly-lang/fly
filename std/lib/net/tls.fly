@@ -21,7 +21,7 @@ import fly.net
 //             verbatim — configuration, not new code.
 //
 // Without --tls the link picks up a no-op stub instead of the real backend (see
-// runtime/lib/TlsStub.fly), so a program that never asked for TLS still links on
+// runtime/lib/tls_available.fly), so a program that never asked for TLS still links on
 // a machine with no libssl — and tlsAvailable() tells the truth rather than
 // failing mysteriously at handshake time.
 //

@@ -10,7 +10,7 @@ import fly.str
 // Representation conventions:
 //   • a list of strings → a single ";a;b;" string (fly.data.List stores
 //     `long`, so List<string> is avoided); addX appends, getX returns the raw
-//     string, callers iterate with segCount/segAt (basic/StrList.fly).
+//     string, callers iterate with strlist.segCount/segAt (basic/strlist.fly).
 //   • relocation model and denormal mode → the canonical string
 //     ("static"/"pic"/… ; "ieee").
 //   • the sanitizer sets (sanitizeRecover/sanitizeTrap) → ";"-delimited

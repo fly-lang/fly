@@ -1,0 +1,6 @@
+// a library file with no namespace: the default namespace is the program's, so
+// the library keeps parse() to itself - no header, a lib-default-namespace
+// warning, and a symbol of its own (fly-lang/fly#421)
+public int parse() {
+    return 1
+}

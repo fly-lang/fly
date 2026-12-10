@@ -6,8 +6,7 @@ import fly.compiler.sema.SemaClassType
 import fly.compiler.sema.SemaEnumType
 import fly.compiler.sema.SemaFunctionType
 import fly.compiler.sema.SemaBuilder
-import fly.compiler.sema.semaIntRank
-import fly.compiler.sema.semaFloatRank
+import fly.compiler.sema.rank
 import fly.str as s   // aliased: this class defines a str() method
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -20,7 +19,7 @@ import fly.str as s   // aliased: this class defines a str() method
 // or an enum, the namespace it is declared in (fly-lang/fly#264).
 // ─────────────────────────────────────────────────────────────────────────────
 
-// Bit widths used as numeric promotion ranks (semaIntRank, SemaRank.fly). The
+// Bit widths used as numeric promotion ranks (rank.ofInt, sema/rank.fly). The
 // parity also encodes signedness (even = unsigned).
 public enum SemaIntTypeKind {
     TYPE_BYTE,    // 8  (unsigned)
@@ -226,7 +225,7 @@ public class SemaIntType : SemaNumberType {
     SemaIntTypeKind intKind
 
     public SemaIntType(const SemaIntTypeKind intKind, const string typeName) {
-        super(SemaKind.TYPE_INTEGER, typeName, semaIntRank(intKind))
+        super(SemaKind.TYPE_INTEGER, typeName, rank.ofInt(intKind))
         this.intKind = intKind
     }
 
@@ -236,7 +235,7 @@ public class SemaIntType : SemaNumberType {
 
     // even bit-width = unsigned (byte/ushort/uint/ulong), odd = signed.
     public bool isUnsigned() {
-        return (semaIntRank(this.intKind) % 2) == 0
+        return (rank.ofInt(this.intKind) % 2) == 0
     }
     public bool isSigned() {
         return this.isUnsigned() == false
@@ -248,7 +247,7 @@ public class SemaFloatType : SemaNumberType {
     SemaFloatTypeKind floatKind
 
     public SemaFloatType(const SemaFloatTypeKind floatKind, const string typeName) {
-        super(SemaKind.TYPE_FLOAT, typeName, semaFloatRank(floatKind))
+        super(SemaKind.TYPE_FLOAT, typeName, rank.ofFloat(floatKind))
         this.floatKind = floatKind
     }
 

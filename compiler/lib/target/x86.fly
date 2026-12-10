@@ -1,0 +1,17 @@
+namespace fly.compiler.target.x86
+import fly.compiler.target.*
+
+// ─────────────────────────────────────────────────────────────────────────────
+// X86 — x86 / x86_64 target descriptions (Linux/ELF). Datalayout strings are
+// the ELF layouts of the LLVM 22 target machines.
+// ─────────────────────────────────────────────────────────────────────────────
+
+// i386 (32-bit, ILP32, little-endian)
+public void populate(const TargetInfo ti) {
+    ti.applyData("e-m:e-p:32:32-p270:32:32-p271:32:32-p272:64:64-i128:128-f64:32:64-f80:32-n8:16:32-S128", 32, false, 32, 32)
+}
+
+// x86_64 (64-bit, LP64, little-endian)
+public void populate64(const TargetInfo ti) {
+    ti.applyData("e-m:e-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128", 64, false, 32, 64)
+}

@@ -45,12 +45,14 @@ public class LeafFetcher : ManifestFetcher {
     }
 }
 
-// libB pulls libA v2.0.0 (same URL); everything else is a leaf.
+// libB pulls libA at tag `aTag` (same URL); everything else is a leaf.
 public class MaxVerFetcher : ManifestFetcher {
     List<Manifest> fetched      // what fetch handed out: the resolver does not own it
+    string aTag
 
-    public MaxVerFetcher() {
+    public MaxVerFetcher(const string tag) {
         this.fetched = new List<Manifest>()
+        this.aTag = tag
     }
 
     delete() {
@@ -64,7 +66,7 @@ public class MaxVerFetcher : ManifestFetcher {
         m.setName(name)
         m.setVersion("1.0.0")
         if str.equals(name, "libB") {
-            m.addDep("libA", tagDep("https://host/A.git", "v2.0.0"))
+            m.addDep("libA", tagDep("https://host/A.git", this.aTag))
         }
         return m
     }
@@ -92,6 +94,63 @@ public class ConflictFetcher : ManifestFetcher {
             m.addDep("libA", tagDep("https://DIFFERENT-HOST/A.git", "v1.0.0"))
         }
         return m
+    }
+}
+
+// A registry with libA 1.0.0, 1.1.0, 1.3.0 and 2.0.0; libB (1.3.0) requires
+// libA `bReq`. `asked` records each version fetchAt was asked for, as
+// "<name>@<version>" (fly-lang/fly#417).
+public class RegistryMock : ManifestFetcher {
+    List<Manifest> fetched      // what fetch handed out: the resolver does not own it
+    string bReq
+    public List<string> asked
+
+    public RegistryMock(const string req) {
+        this.fetched = new List<Manifest>()
+        this.bReq = req
+        this.asked = new List<string>()
+    }
+
+    delete() {
+        dropManifests(this.fetched)
+        delete this.fetched
+        delete this.asked
+    }
+
+    public Manifest made(const string name, const string version) {
+        Manifest m = new Manifest()
+        this.fetched.add(m)
+        m.setName(name)
+        m.setVersion(version)
+        if str.equals(name, "libB") {
+            m.addDep("libA", regDep(this.bReq))
+        }
+        return m
+    }
+
+    public Manifest fetch(const string name, const GitDep dep) {
+        if str.equals(name, "libB") {
+            return this.made(name, "1.3.0")
+        }
+        return this.made(name, "1.0.0")
+    }
+
+    public Manifest fetchAt(const string name, const GitDep dep, const string version) {
+        this.asked.add(str.concat(name, str.concat("@", version)))
+        return this.made(name, version)
+    }
+
+    public List<string> versions(const string name, const GitDep dep) {
+        List<string> res = new List<string>()
+        if str.equals(name, "libA") {
+            res.add("1.0.0")
+            res.add("1.1.0")
+            res.add("1.3.0")
+            res.add("2.0.0")
+        } elsif str.equals(name, "libB") {
+            res.add("1.3.0")
+        }
+        return res
     }
 }
 
@@ -189,7 +248,7 @@ suite MVSResolverSuite {
             root.setVersion("0.1.0")
             root.addDep("libA", tagDep("https://host/A.git", "nightly"))
             root.addDep("libB", tagDep("https://host/B.git", "v1.0.0"))
-            MaxVerFetcher f = new MaxVerFetcher()
+            MaxVerFetcher f = new MaxVerFetcher("v2.0.0")
             List<ResolvedPackage> res = r.resolve(root, f)
             assert.assertFalse(r.errorsEmpty(), 81)
             assert.assertEqL((long)res.size(), 0, 82)
@@ -244,8 +303,11 @@ suite MVSResolverSuite {
         }
     }
 
+    // fly-lang/fly#417: one version of a package, satisfying every requirement.
+    // A git tag asks for its major: the highest tag asked for wins when every
+    // other one reaches it within its major.
     void maxVersionTest() {
-        case "MVS picks the highest required version": {
+        case "git tags of one major: the highest asked for": {
             Pool casePool = new Pool()
             casePool.activate()
             MVSResolver r = new MVSResolver(false)
@@ -254,11 +316,101 @@ suite MVSResolverSuite {
             root.setVersion("0.1.0")
             root.addDep("libA", tagDep("https://host/A.git", "v1.0.0"))
             root.addDep("libB", tagDep("https://host/B.git", "v1.0.0"))
-            MaxVerFetcher f = new MaxVerFetcher()
+            MaxVerFetcher f = new MaxVerFetcher("v1.2.0")
             List<ResolvedPackage> res = r.resolve(root, f)
             assert.assertTrue(r.errorsEmpty(), 20)
             ResolvedPackage a = r.findResolved(res, "libA")
-            assert.assertStr(a.getVersion(), "2.0.0", 21)
+            assert.assertStr(a.getVersion(), "1.2.0", 21)
+            assert.assertStr(a.getRefValue(), "v1.2.0", 22)
+            delete res
+            delete f
+            delete root
+            delete r
+            delete casePool
+        }
+        case "git tags of two majors: a conflict naming both": {
+            Pool casePool = new Pool()
+            casePool.activate()
+            MVSResolver r = new MVSResolver(false)
+            Manifest root = new Manifest()
+            root.setName("app")
+            root.setVersion("0.1.0")
+            root.addDep("libA", tagDep("https://host/A.git", "v1.0.0"))
+            root.addDep("libB", tagDep("https://host/B.git", "v1.0.0"))
+            MaxVerFetcher f = new MaxVerFetcher("v2.0.0")
+            List<ResolvedPackage> res = r.resolve(root, f)
+            assert.assertFalse(r.errorsEmpty(), 23)
+            assert.assertEqL((long)res.size(), 0, 24)
+            string want = "no version of 'libA' satisfies every requirement:\n  app  requires tag v1.0.0"
+            want = str.concat(want, "\n  libB requires tag v2.0.0  (libB 1.0.0)")
+            assert.assertStr(r.errorAt(0).getMessage(), want, 25)
+            delete res
+            delete f
+            delete root
+            delete r
+            delete casePool
+        }
+    }
+
+    // fly-lang/fly#417: from a registry, the highest version within every range;
+    // none is a conflict that names each requirement and who asks for it.
+    void registryTest() {
+        case "compatible ranges: the highest version within all of them": {
+            Pool casePool = new Pool()
+            casePool.activate()
+            MVSResolver r = new MVSResolver(false)
+            Manifest root = new Manifest()
+            root.setName("app")
+            root.setVersion("0.1.0")
+            root.addDep("libA", regDep("^1.0"))
+            root.addDep("libB", regDep("^1.0"))
+            RegistryMock f = new RegistryMock("~1.1")
+            List<ResolvedPackage> res = r.resolve(root, f)
+            assert.assertTrue(r.errorsEmpty(), 90)
+            assert.assertStr(r.findResolved(res, "libA").getVersion(), "1.1.0", 91)
+            // the version chosen is the one fetched
+            assert.assertTrue(f.asked.has("libA@1.1.0"), 92)
+            delete res
+            delete f
+            delete root
+            delete r
+            delete casePool
+        }
+        case "with no narrower range: the highest of the major": {
+            Pool casePool = new Pool()
+            casePool.activate()
+            MVSResolver r = new MVSResolver(false)
+            Manifest root = new Manifest()
+            root.setName("app")
+            root.setVersion("0.1.0")
+            root.addDep("libA", regDep("^1.0"))
+            root.addDep("libB", regDep("^1.0"))
+            RegistryMock f = new RegistryMock("^1.1")
+            List<ResolvedPackage> res = r.resolve(root, f)
+            assert.assertTrue(r.errorsEmpty(), 93)
+            assert.assertStr(r.findResolved(res, "libA").getVersion(), "1.3.0", 94)
+            delete res
+            delete f
+            delete root
+            delete r
+            delete casePool
+        }
+        case "incompatible ranges: no version, each requirement named": {
+            Pool casePool = new Pool()
+            casePool.activate()
+            MVSResolver r = new MVSResolver(false)
+            Manifest root = new Manifest()
+            root.setName("app")
+            root.setVersion("0.1.0")
+            root.addDep("libA", regDep("^2.0"))
+            root.addDep("libB", regDep("^1.0"))
+            RegistryMock f = new RegistryMock("^1.0")
+            List<ResolvedPackage> res = r.resolve(root, f)
+            assert.assertFalse(r.errorsEmpty(), 95)
+            assert.assertEqL((long)res.size(), 0, 96)
+            string want = "no version of 'libA' satisfies every requirement:\n  app  requires ^2.0"
+            want = str.concat(want, "\n  libB requires ^1.0  (libB 1.3.0)")
+            assert.assertStr(r.errorAt(0).getMessage(), want, 97)
             delete res
             delete f
             delete root

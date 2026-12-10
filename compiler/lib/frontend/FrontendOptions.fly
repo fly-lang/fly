@@ -1,6 +1,7 @@
 namespace fly.compiler.frontend
 
 import fly.compiler.basic.*
+import fly.compiler.basic.strlist
 import fly.str
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -9,7 +10,7 @@ import fly.str
 // action, the show-* flags and the diagnostics log / warning switches. Each list
 // (input files, library dirs, source dirs, …) is kept in a single ";"-delimited
 // string and iterated with the shared segCount/segAt/segAppend helpers
-// (basic/StrList.fly).
+// (basic/strlist.fly).
 // ─────────────────────────────────────────────────────────────────────────────
 
 public class FrontendOptions {
@@ -24,6 +25,8 @@ public class FrontendOptions {
     bool createLibrary   // CreateLibrary (--lib)
     bool createShared    // CreateSharedLib (--shared)
     bool createHeader    // CreateHeader (--header)
+    string packageName   // --package-name: the package this compile belongs to (fly build)
+    string indirectNs    // ";ns=pkg;" — --indirect-ns: namespaces of packages it does not depend on
     bool verbose         // Verbose (-v)
     bool testMode        // --test: resolve test {} blocks
     bool suiteEntry      // --entry in test mode: one suite file built on its own (fly test)
@@ -56,6 +59,8 @@ public class FrontendOptions {
         this.createLibrary = false
         this.createShared = false
         this.createHeader = false
+        this.packageName = ""
+        this.indirectNs = ";"
         this.verbose = false
         this.testMode = false
         this.suiteEntry = false
@@ -87,6 +92,20 @@ public class FrontendOptions {
     }
     public void setOutputLib(const bool b) {
         this.outputLib = b
+    }
+
+    // setImportRules — the package being compiled and the namespaces of the
+    // packages it reaches only through another (";ns=pkg;"), which it cannot
+    // import (fly-lang/fly#416). `fly build` gives them.
+    public void setImportRules(const string pkg, const string indirect) {
+        this.packageName = pkg
+        this.indirectNs = indirect
+    }
+    public string getPackageName() {
+        return this.packageName
+    }
+    public string getIndirectNs() {
+        return this.indirectNs
     }
 
     public string getStdLibDir() {
@@ -160,13 +179,13 @@ public class FrontendOptions {
     // each with its `main` - stay out (fly-lang/fly#282). None named: every
     // source directory, as a build.
     public void addDefaultNsDir(const string d) {
-        this.defaultNsDirs = segAppend(this.defaultNsDirs, d)
+        this.defaultNsDirs = strlist.segAppend(this.defaultNsDirs, d)
     }
     public int defaultNsDirCount() {
-        return segCount(this.defaultNsDirs)
+        return strlist.segCount(this.defaultNsDirs)
     }
     public string defaultNsDirAt(const int idx) {
-        return segAt(this.defaultNsDirs, idx)
+        return strlist.segAt(this.defaultNsDirs, idx)
     }
     public int getBackendAction() {
         return this.backendAction
@@ -244,30 +263,30 @@ public class FrontendOptions {
 
     // ── LibDirs (-L) ──
     public void addLibDir(const string d) {
-        this.libDirs = segAppend(this.libDirs, d)
+        this.libDirs = strlist.segAppend(this.libDirs, d)
     }
     public string getLibDirs() {
         return this.libDirs
     }
     public int libDirCount() {
-        return segCount(this.libDirs)
+        return strlist.segCount(this.libDirs)
     }
     public string libDirAt(const int idx) {
-        return segAt(this.libDirs, idx)
+        return strlist.segAt(this.libDirs, idx)
     }
 
     // ── SrcDirs (--src-dir) ──
     public void addSrcDir(const string d) {
-        this.srcDirs = segAppend(this.srcDirs, d)
+        this.srcDirs = strlist.segAppend(this.srcDirs, d)
     }
     public string getSrcDirs() {
         return this.srcDirs
     }
     public int srcDirCount() {
-        return segCount(this.srcDirs)
+        return strlist.segCount(this.srcDirs)
     }
     public string srcDirAt(const int idx) {
-        return segAt(this.srcDirs, idx)
+        return strlist.segAt(this.srcDirs, idx)
     }
 
     public void addInputFile(const string f) {

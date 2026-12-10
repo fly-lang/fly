@@ -929,7 +929,7 @@ public class CodeGenClass {
     // ── what the static fields hold (fly-lang/fly#256) ────────────────────────
     //
     // An object a static field refers to lives to the end of the program: the
-    // object heap does not count it as "not deleted" (ObjHeap.fly, the static
+    // object heap does not count it as "not deleted" (ObjHeapState.fly, the static
     // fields). An object that stores into such a field registers the class once
     // (`staticroots.<ns>.<T>`, internal to the object): a node { next, mark
     // routine } whose routine hands the heap every static field of the class
@@ -1476,7 +1476,7 @@ public class CodeGenClass {
 
     // vtableMagic — entry -3 of every class vtable: the 64-bit word "FlyVTbl1"
     // (little-endian bytes), as a pointer constant. The runtime's teardown
-    // (runtime/lib/ObjHeap.fly) compares it before reading -2 and -1.
+    // (runtime/lib/ObjHeapState.fly) compares it before reading -2 and -1.
     public static pointer vtableMagic(const CodeGenModule cgm) {
         LLVM llvm = cgm.getCg().getLLVM()
         pointer i64Ty

@@ -1,0 +1,14 @@
+namespace probe.twice
+
+// probe.twice.f is also declared by the library header read through -L: a second
+// definition of one name, refused when compiled instead of a duplicate symbol at
+// link (fly-lang/fly#418)
+public int f() {
+    return 2
+}
+
+void main() {
+    if f() != 2 {
+        fail 1, "f"
+    }
+}

@@ -311,7 +311,7 @@ public class CodeGenIntrinsics {
         if str.equals(bn, "slotCmpT") {
             // slotCmpT(const pointer buf, const int off, const T key, int out):
             // 3-WAY compare of the stored element vs key, 0 = EQUAL (memcmp-style
-            // — map.fly/tree.fly probe with `if c == 0`), the natural order of
+            // — Map.fly/Tree.fly probe with `if c == 0`), the natural order of
             // valueCmp; a struct (inline in the slot, its value the address of its
             // storage) member by member.
             pointer cp = CodeGenIntrinsics.slotAddr(cge, args.get(0), args.get(1))

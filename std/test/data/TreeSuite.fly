@@ -4,7 +4,7 @@ import fly.data.List
 import fly.data.Tree
 
 // ─────────────────────────────────────────────────────────────────────────────
-// TreeSuite — exhaustive coverage of fly.data.Tree<K,V> (std/lib/data/tree.fly),
+// TreeSuite — exhaustive coverage of fly.data.Tree<K,V> (std/lib/data/Tree.fly),
 // an ordered map over an AVL tree (fly-lang/fly#327).
 // A node is [ key | val | left(8) | right(8) | height(1) ]; slotCmpT orders
 // keys (signed for integers, lexicographic for string).

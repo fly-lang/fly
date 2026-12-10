@@ -18,7 +18,7 @@ import fly.lsp
 import fly.data.List
 
 // ─────────────────────────────────────────────────────────────────────────────
-// LspProtocolSuite — coverage of tools/lsp/lib/LspProtocol.fly: the URI and
+// LspProtocolSuite — coverage of tools/lsp/lib/LspDiag.fly: the URI and
 // position conversions, the JSON builders, parseRendered and the kind maps.
 //
 // Every public symbol of the module is exercised. The JSON builders return
