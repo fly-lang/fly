@@ -281,6 +281,39 @@ if ($nrc -eq 0 -or -not (Get-Content "$P/build4.log" -Raw).Contains("error: depe
     Write-Host "  FAIL  a dependency with no library target (exit $nrc):"; Get-Content "$P/build4.log"; exit 1
 }
 Write-Host '  ok    a dependency with no library target stops the build, and says so'
+# A namespace belongs to one package, `fly.*` to the toolchain (fly-lang/fly#415):
+# a second dependency declaring `namespace greet` stops the build before anything
+# is compiled, naming both packages (it used to be a duplicate symbol at link, or
+# nothing); one declaring `fly.str` is refused; with a namespace of its own it builds.
+$greetManifest | Set-Content "$P/greet/Manifest.fly" -Encoding UTF8
+New-Item -ItemType Directory -Force "$P/hello/src" | Out-Null
+$greetManifest.Replace('"greet"', '"hello"') | Set-Content "$P/hello/Manifest.fly" -Encoding UTF8
+$helloSource = @'
+namespace greet
+
+public string other() {
+    return "other"
+}
+'@
+$helloSource | Set-Content "$P/hello/src/hello.fly" -Encoding UTF8
+$twoDeps = 'new Dependency("greet", "", "", "", "", "", "", "../greet"), new Dependency("hello", "", "", "", "", "", "", "../hello")'
+$appManifest = Get-Content "$P/app/Manifest.fly" -Raw
+$appManifest.Replace('new Dependency("greet", "", "", "", "", "", "", "../greet")', $twoDeps) | Set-Content "$P/app/Manifest.fly" -Encoding UTF8
+$nrc = Invoke-AppBuild "$P/build5.log"
+$nlog = Get-Content "$P/build5.log" -Raw
+if ($nrc -eq 0 -or -not $nlog.Contains("error: namespace 'greet' is declared by package 'greet' and by package 'hello'") -or $nlog.Contains('  fly greet')) {
+    Write-Host "  FAIL  two packages declaring one namespace (exit $nrc):"; Get-Content "$P/build5.log"; exit 1
+}
+Write-Host '  ok    two packages declaring one namespace stop the build before it compiles, naming both'
+$helloSource.Replace('namespace greet', 'namespace fly.str') | Set-Content "$P/hello/src/hello.fly" -Encoding UTF8
+$nrc = Invoke-AppBuild "$P/build6.log"
+if ($nrc -eq 0 -or -not (Get-Content "$P/build6.log" -Raw).Contains("error: package 'hello' declares namespace 'fly.str': 'fly.*' belongs to the Fly toolchain")) {
+    Write-Host "  FAIL  a dependency declaring fly.str (exit $nrc):"; Get-Content "$P/build6.log"; exit 1
+}
+Write-Host '  ok    a dependency declaring a namespace of fly.* stops the build'
+$helloSource.Replace('namespace greet', 'namespace hello') | Set-Content "$P/hello/src/hello.fly" -Encoding UTF8
+if ((Invoke-AppBuild "$P/build7.log") -ne 0) { Write-Host '  FAIL  two dependencies with namespaces of their own'; Get-Content "$P/build7.log" | Select-Object -Last 10; exit 1 }
+Write-Host '  ok    two dependencies with namespaces of their own build'
 
 
 # A target is linked again when a library it reads has changed (fly-lang/fly#310):

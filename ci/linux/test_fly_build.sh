@@ -274,6 +274,43 @@ case "$nl" in
 esac
 [ "$nrc" != 0 ] || { echo "  FAIL  a dependency with no library target:"; echo "$nl"; exit 1; }
 echo "  ok    a dependency with no library target stops the build, and says so"
+# A namespace belongs to one package, `fly.*` to the toolchain (fly-lang/fly#415):
+# a second dependency declaring `namespace greet` stops the build before anything
+# is compiled, naming both packages (it used to be a duplicate symbol at link, or
+# nothing); one declaring `fly.str` is refused; with a namespace of its own it builds.
+sed -i.bak 's/name = "greet", srcDirs/name = "greet", lib = "static", srcDirs/' "$P/greet/Manifest.fly"; rm -f "$P/greet/Manifest.fly.bak"
+mkdir -p "$P/hello/src"
+sed 's/"greet"/"hello"/g' "$P/greet/Manifest.fly" > "$P/hello/Manifest.fly"
+cat > "$P/hello/src/hello.fly" <<'EOF'
+namespace greet
+
+public string other() {
+    return "other"
+}
+EOF
+sed -i.bak 's#new Dependency("greet", "", "", "", "", "", "", "../greet")#&, new Dependency("hello", "", "", "", "", "", "", "../hello")#' "$P/app/Manifest.fly"
+rm -f "$P/app/Manifest.fly.bak"
+nl="$(cd "$P/app" && FLYLANG_CACHE="$P/cache" "$FLY" build 2>&1)" && nrc=0 || nrc=$?
+case "$nl" in
+    *"  fly greet"*) nrc=0 ;;
+    *"error: namespace 'greet' is declared by package 'greet' and by package 'hello'"*) ;;
+    *) nrc=0 ;;
+esac
+[ "$nrc" != 0 ] || { echo "  FAIL  two packages declaring one namespace:"; echo "$nl"; exit 1; }
+echo "  ok    two packages declaring one namespace stop the build before it compiles, naming both"
+sed -i.bak 's/^namespace greet$/namespace fly.str/' "$P/hello/src/hello.fly"; rm -f "$P/hello/src/hello.fly.bak"
+nl="$(cd "$P/app" && FLYLANG_CACHE="$P/cache" "$FLY" build 2>&1)" && nrc=0 || nrc=$?
+case "$nl" in
+    *"error: package 'hello' declares namespace 'fly.str': 'fly.*' belongs to the Fly toolchain"*) ;;
+    *) nrc=0 ;;
+esac
+[ "$nrc" != 0 ] || { echo "  FAIL  a dependency declaring fly.str:"; echo "$nl"; exit 1; }
+echo "  ok    a dependency declaring a namespace of fly.* stops the build"
+sed -i.bak 's/^namespace fly.str$/namespace hello/' "$P/hello/src/hello.fly"; rm -f "$P/hello/src/hello.fly.bak"
+(cd "$P/app" && FLYLANG_CACHE="$P/cache" "$FLY" build > "$P/build7.log" 2>&1) || {
+    echo "  FAIL  two dependencies with namespaces of their own"; tail -10 "$P/build7.log"; exit 1
+}
+echo "  ok    two dependencies with namespaces of their own build"
 
 
 # A target is linked again when a library it reads has changed (fly-lang/fly#310):

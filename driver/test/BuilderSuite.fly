@@ -588,6 +588,87 @@ suite BuilderSuite {
             delete db
             delete m
         }
+        // A namespace belongs to one package, `fly.*` to the toolchain (fly-lang/fly#415).
+        case "a namespace is claimed by one package, fly.* by no dependency": {
+            string tmp = env.get("TMPDIR")
+            if str.isEmpty(tmp) {
+                tmp = env.get("TEMP")
+            }
+            if str.isEmpty(tmp) {
+                tmp = "/tmp"
+            }
+            string proj = path.join(tmp, "bld_suite_ns")
+            fs.dirDeleteAll(proj)     // stale leftover from a previous failed run
+            fs.dirCreateAll(path.join(proj, "a/src/deep"), 493)
+            fs.dirCreateAll(path.join(proj, "b/src"), 493)
+            fs.dirCreateAll(path.join(proj, "b/tool"), 493)
+            fs.writeStr(path.join(proj, "a/src/deep/util.fly"), "// util\nnamespace util\n", 420)
+            fs.writeStr(path.join(proj, "a/src/main.fly"), "void main() \x7B \x7D\n", 420)
+            fs.writeStr(path.join(proj, "b/src/util.fly"), "namespace util\n", 420)
+            fs.writeStr(path.join(proj, "b/tool/str.fly"), "namespace fly.str\n", 420)
+            Manifest ma = new Manifest()
+            Target la = new Target("a", "a", "", "static")
+            la.getSrcDirs().add("src")
+            ma.addTarget(la)
+            Manifest mb = new Manifest()
+            Target lb = new Target("b", "b", "", "static")
+            lb.getSrcDirs().add("src")
+            mb.addTarget(lb)
+            mb.addTarget(new Target("tool", "tool", "tool/str.fly", ""))
+            DepBuilder db = new DepBuilder(ma, "debug", false)
+            List<string> nss = new List<string>()
+            List<string> owners = new List<string>()
+            List<string> files = new List<string>()
+            List<string> msgs = new List<string>()
+            // the project's executable target counts, a dependency's does not
+            bool okA = db.claimNamespaces(ma, path.join(proj, "a"), "a", true, nss, owners, files, msgs)
+            bool okB = db.claimNamespaces(mb, path.join(proj, "b"), "b", true, nss, owners, files, msgs)
+            int claimed = (int)nss.size()
+            string first = owners.get(0)
+            string clash = msgs.get(0)
+            msgs.clear()
+            List<string> nss2 = new List<string>()
+            List<string> owners2 = new List<string>()
+            List<string> files2 = new List<string>()
+            bool okRoot = db.claimNamespaces(mb, path.join(proj, "b"), "b", false, nss2, owners2, files2, msgs)
+            int rootClaimed = (int)nss2.size()
+            Target tb = new Target("tb", "tb", "", "static")
+            tb.getSrcDirs().add("tool")
+            mb.addTarget(tb)
+            List<string> nss3 = new List<string>()
+            List<string> owners3 = new List<string>()
+            List<string> files3 = new List<string>()
+            bool okFly = db.claimNamespaces(mb, path.join(proj, "b"), "b", true, nss3, owners3, files3, msgs)
+            string flyMsg = ""
+            if msgs.size() > 0 {
+                flyMsg = msgs.get(0)
+            }
+            fs.dirDeleteAll(proj)     // before the asserts: a failure must not leave it behind
+            assert.assertTrue(okA, 682)
+            assert.assertFalse(okB, 683)
+            assert.assertEqI(claimed, 1, 684)
+            assert.assertStr(first, "b", 685)
+            assert.assertTrue(okRoot, 686)
+            assert.assertEqI(rootClaimed, 2, 687)
+            assert.assertFalse(okFly, 688)
+            string wantClash = "error: namespace 'util' is declared by package 'a' and by package 'b'"
+            string wantFly = "error: package 'b' declares namespace 'fly.str': 'fly.*' belongs to the Fly toolchain"
+            assert.assertStr(clash, wantClash, 689)
+            assert.assertStr(flyMsg, wantFly, 690)
+            delete files3
+            delete owners3
+            delete nss3
+            delete files2
+            delete owners2
+            delete nss2
+            delete msgs
+            delete files
+            delete owners
+            delete nss
+            delete db
+            delete mb
+            delete ma
+        }
     }
 
     void walkOrderTest() {

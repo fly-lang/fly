@@ -1201,45 +1201,9 @@ public class Frontend {
         return false
     }
 
-    // extractNs — "namespace foo.bar" from the first non-comment, non-blank line
-    // (a textual scan, no parse). Empty when the file has no
-    // namespace declaration: the file is in the default namespace, which no import names.
+    // extractNs — the namespace a source file declares (sourceNamespace).
     public string extractNs(const string path) {
-        string src = fs.readStr(path)
-        int n = str.len(src)
-        int pos = 0
-        while pos < n {
-            int e = pos
-            while e < n {
-                byte c = str.byteAt(src, e)
-                if c == 10 {
-                    break
-                }
-                e = e + 1
-            }
-            string line = str.trim(str.substring(src, pos, e))
-            pos = e + 1
-            if str.isEmpty(line) {
-                continue
-            }
-            if str.startsWith(line, "/") {
-                continue
-            }
-            if str.startsWith(line, "*") {
-                continue
-            }
-            if str.startsWith(line, "namespace ") {
-                string rest = str.trim(str.substring(line, 10, str.len(line)))
-                int sp = str.indexOf(rest, " ")
-                if sp >= 0 {
-                    return str.substring(rest, 0, sp)
-                }
-                return rest
-            }
-            // first significant line is not a namespace declaration → no namespace
-            return ""
-        }
-        return ""
+        return sourceNamespace(path)
     }
 
     // joinNames — "fly.compiler.ast" from a name list (import or namespace).
@@ -1508,4 +1472,47 @@ public class Frontend {
             io.printErrLn(str.concat(str.concat("warning: unable to open log file '", path), "'"))
         }
     }
+}
+
+// sourceNamespace — "foo.bar" from a `namespace foo.bar` on the first non-comment,
+// non-blank line of the file at `path` (a textual scan, no parse). Empty when the
+// file has no namespace declaration: the file is in the default namespace, which
+// no import names. The driver reads it too: the namespaces of a package
+// (fly-lang/fly#415).
+public string sourceNamespace(const string path) {
+    string src = fs.readStr(path)
+    int n = str.len(src)
+    int pos = 0
+    while pos < n {
+        int e = pos
+        while e < n {
+            byte c = str.byteAt(src, e)
+            if c == 10 {
+                break
+            }
+            e = e + 1
+        }
+        string line = str.trim(str.substring(src, pos, e))
+        pos = e + 1
+        if str.isEmpty(line) {
+            continue
+        }
+        if str.startsWith(line, "/") {
+            continue
+        }
+        if str.startsWith(line, "*") {
+            continue
+        }
+        if str.startsWith(line, "namespace ") {
+            string rest = str.trim(str.substring(line, 10, str.len(line)))
+            int sp = str.indexOf(rest, " ")
+            if sp >= 0 {
+                return str.substring(rest, 0, sp)
+            }
+            return rest
+        }
+        // first significant line is not a namespace declaration → no namespace
+        return ""
+    }
+    return ""
 }
