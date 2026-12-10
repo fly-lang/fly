@@ -28,9 +28,12 @@ import fly.data.List
 //             heapsort through sortWithin(0)) on ascending, descending, equal,
 //             organ-pipe and random input, checked sorted and a permutation;
 //             the natural order of every element kind
+//   sort(cmp) every path by a comparator: lambdas, a capture, a named function,
+//             strings, structs and objects by a member; a comparator that fails
+//             leaves every element (fly-lang/fly#380)
 //
 // Assert codes: 1xx access, 2xx mutate, 3xx grow, 4xx clear, 5xx string
-// ownership, 6xx element kinds, 7xx free, 8xx has, 9xx insert, 10xx-12xx sort.
+// ownership, 6xx element kinds, 7xx free, 8xx has, 9xx insert, 10xx-12xx sort, 13xx sort(cmp).
 // ─────────────────────────────────────────────────────────────────────────────
 
 // Element used to prove class handles are stored as-is, not cloned: mutating
@@ -53,6 +56,11 @@ private enum SortLevel {
     LOW,
     MID,
     HIGH
+}
+
+// byValue — ascending ints: a named function as a comparator.
+private int byValue(const int a, const int b) {
+    return a - b
 }
 
 suite ListSuite {
@@ -741,6 +749,190 @@ suite ListSuite {
             assert.assertEqI(g1.major, 1, 1144)
             assert.assertStr(g2.minor, "B", 1145)
             assert.assertStr(g3.minor, "a", 1146)
+            delete l
+        }
+    }
+
+    // ── sort(cmp): the order of a comparator (fly-lang/fly#380) ─────────────
+    void sortCmpTest() {
+        case "descending through every introsort path": {
+            int shape = 0
+            while shape < 5 {
+                int n = 2
+                while n <= 2000 {
+                    List<int> l = this.shaped(n, shape)
+                    long sum = this.sumOf(l)
+                    long sq = this.squaresOf(l)
+                    l.sort((const int a, const int b) {
+                        return b - a
+                    })
+                    pointer i = 1
+                    while i < l.size() {
+                        assert.assertTrue(l.get(i - 1) >= l.get(i), 1301)
+                        i = i + 1
+                    }
+                    assert.assertEqL(this.sumOf(l), sum, 1302)
+                    assert.assertEqL(this.squaresOf(l), sq, 1303)
+                    delete l
+                    n = n * 3
+                }
+                shape = shape + 1
+            }
+        }
+        case "heapsort alone by a comparator": {
+            List<int> l = this.shaped(1000, 4)
+            long sum = this.sumOf(l)
+            l.sortBy(0, (const int a, const int b) {
+                return b - a
+            })
+            pointer i = 1
+            while i < l.size() {
+                assert.assertTrue(l.get(i - 1) >= l.get(i), 1304)
+                i = i + 1
+            }
+            assert.assertEqL(this.sumOf(l), sum, 1305)
+            delete l
+        }
+        case "a named function as the comparator": {
+            List<int> l = this.shaped(300, 4)
+            l.sort(byValue)
+            this.checkSorted(l, 300, 1306)
+            delete l
+        }
+        case "a comparator that captures": {
+            List<int> l = new List<int>()
+            l.add(1)
+            l.add(9)
+            l.add(4)
+            l.add(6)
+            int mid = 5
+            l.sort((const int a, const int b) {
+                int da = a - mid
+                if da < 0 {
+                    da = 0 - da
+                }
+                int db = b - mid
+                if db < 0 {
+                    db = 0 - db
+                }
+                if da != db {
+                    return da - db
+                }
+                return a - b
+            })
+            assert.assertEqI(l.get(0), 4, 1307)
+            assert.assertEqI(l.get(1), 6, 1308)
+            assert.assertEqI(l.get(2), 1, 1309)
+            assert.assertEqI(l.get(3), 9, 1310)
+            delete l
+        }
+        case "strings by length, then by content, stay owned through the moves": {
+            List<string> l = new List<string>()
+            int i = 0
+            while i < 500 {
+                l.add(str.convert((i * 7919) % 500))
+                i = i + 1
+            }
+            l.sort((const string a, const string b) {
+                int d = (int)str.len(a) - (int)str.len(b)
+                if d != 0 {
+                    return d
+                }
+                return str.compare(a, b)
+            })
+            assert.assertStr(l.get(0), "0", 1311)
+            assert.assertStr(l.get(9), "9", 1312)
+            assert.assertStr(l.get(10), "10", 1313)
+            assert.assertStr(l.get(499), "499", 1314)
+            assert.assertEqI((int)l.size(), 500, 1315)
+            delete l
+        }
+        case "structs by one member": {
+            List<SortPair> l = new List<SortPair>()
+            SortPair p1 = {major = 2, minor = "b"}
+            SortPair p2 = {major = 1, minor = "c"}
+            SortPair p3 = {major = 3, minor = "a"}
+            l.add(p1)
+            l.add(p2)
+            l.add(p3)
+            l.sort((const SortPair a, const SortPair b) {
+                return str.compare(a.minor, b.minor)
+            })
+            SortPair g0 = l.get(0)
+            SortPair g2 = l.get(2)
+            assert.assertEqI(g0.major, 3, 1316)
+            assert.assertEqI(g2.major, 1, 1317)
+            delete l
+        }
+        case "objects by a field, not by address": {
+            List<Cell> l = new List<Cell>()
+            Cell c1 = new Cell(30)
+            Cell c2 = new Cell(10)
+            Cell c3 = new Cell(20)
+            l.add(c1)
+            l.add(c2)
+            l.add(c3)
+            l.sort((const Cell a, const Cell b) {
+                return a.v - b.v
+            })
+            assert.assertEqI(l.get(0).v, 10, 1318)
+            assert.assertEqI(l.get(1).v, 20, 1319)
+            assert.assertEqI(l.get(2).v, 30, 1320)
+            delete l
+            delete c1
+            delete c2
+            delete c3
+        }
+        case "a comparator that fails fails the sort and leaves every element": {
+            List<int> l = this.shaped(500, 4)
+            l.add(999)
+            long sum = this.sumOf(l)
+            long sq = this.squaresOf(l)
+            handle {
+                l.sort((const int a, const int b) {
+                    if a == 999 || b == 999 {
+                        fail 77, "no order for 999"
+                    }
+                    return a - b
+                })
+            }
+            assert.assertTrue(error, 1321)
+            assert.assertEqI((int)l.size(), 501, 1322)
+            assert.assertEqL(this.sumOf(l), sum, 1323)
+            assert.assertEqL(this.squaresOf(l), sq, 1324)
+            assert.assertTrue(l.has(999), 1325)
+            delete l
+        }
+        case "the failure of a comparator reaches the caller": {
+            List<int> l = new List<int>()
+            l.add(2)
+            l.add(1)
+            l.sort((const int a, const int b) {
+                fail 77, "no order"
+            })
+        } expect fail 77, "no order"
+        case "strings stay owned when a comparator fails": {
+            List<string> l = new List<string>()
+            int i = 0
+            while i < 100 {
+                l.add(str.convert(i))
+                i = i + 1
+            }
+            handle {
+                l.sort((const string a, const string b) {
+                    if str.equals(a, "42") {
+                        fail 78, "no order for 42"
+                    }
+                    return str.compare(a, b)
+                })
+            }
+            assert.assertTrue(error, 1326)
+            assert.assertEqI((int)l.size(), 100, 1327)
+            i = 0
+            while i < 100 {
+                assert.assertTrue(l.has(str.convert(i)), 1328)
+                i = i + 1
+            }
             delete l
         }
     }

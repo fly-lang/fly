@@ -16,12 +16,15 @@ import fly.data.Deque
 //                (→ default T); popBack recomputes `(tail - 1) & (cap - 1)`
 //   isEmpty() / size()
 //   clear()      on a never-used deque; delete with a wrapped live range
+//   sort()       natural and by a comparator, on a wrapped range and on a full
+//                buffer (laid out from the start, grown by the sort)
 //
 // Growth is triggered separately from pushBack and from pushFront, because the
 // two copies of the grow block are distinct code paths.
 //
 // Assert codes: 1xx empty, 2xx both ends, 3xx wraparound, 4xx growth,
-// 5xx strings, 6xx element kinds, 7xx has() (fly-lang/fly#213).
+// 5xx strings, 6xx element kinds, 7xx has() (fly-lang/fly#213), 8xx sort() and
+// sort(cmp) (fly-lang/fly#380).
 // ─────────────────────────────────────────────────────────────────────────────
 
 suite DequeSuite {
@@ -411,6 +414,121 @@ suite DequeSuite {
             d.pushFront("right")
             assert.assertTrue(d.has(str.concat("le", "ft")), 710)
             assert.assertFalse(d.has("lef"), 711)
+            delete d
+        }
+    }
+
+    // ── sort() and sort(cmp) (fly-lang/fly#380) ──────────────────────────────
+    void sortTest() {
+        case "natural order across the wraparound": {
+            Deque<int> d = new Deque<int>()
+            int i = 0
+            while i < 6 {
+                d.pushBack(10 - i)
+                i = i + 1
+            }
+            int _a = d.popFront()
+            int _b = d.popFront()
+            d.pushBack(3)
+            d.pushBack(42)
+            d.pushFront(-1)                                // 7 live, head and tail wrapped
+            d.sort()
+            assert.assertEqI((int)d.size(), 7, 801)
+            assert.assertEqI(d.popFront(), -1, 802)
+            assert.assertEqI(d.popFront(), 3, 803)
+            assert.assertEqI(d.popFront(), 5, 804)
+            assert.assertEqI(d.popBack(), 42, 805)
+            assert.assertEqI(d.popBack(), 8, 806)
+            delete d
+        }
+        case "a full buffer grows for the sort, the ends still work": {
+            Deque<int> d = new Deque<int>()
+            int i = 0
+            while i < 8 {
+                d.pushFront(i)                             // exactly cap 8
+                i = i + 1
+            }
+            d.sort()
+            d.pushFront(-5)
+            d.pushBack(100)
+            assert.assertEqI((int)d.size(), 10, 807)
+            assert.assertEqI(d.popFront(), -5, 808)
+            i = 0
+            while i < 8 {
+                assert.assertEqI(d.popFront(), i, 809)
+                i = i + 1
+            }
+            assert.assertEqI(d.popFront(), 100, 810)
+            assert.assertTrue(d.isEmpty(), 811)
+            delete d
+        }
+        case "descending by a comparator, many elements": {
+            Deque<int> d = new Deque<int>()
+            long x = 12345
+            long sum = 0
+            int i = 0
+            while i < 1000 {
+                x = (x * 1103 + 12345) % 1000003
+                int v = (int)(x % 1000) - 500
+                if i % 2 == 0 {
+                    d.pushBack(v)
+                } else {
+                    d.pushFront(v)
+                }
+                sum = sum + v
+                i = i + 1
+            }
+            d.sort((const int a, const int b) {
+                return b - a
+            })
+            int prev = d.popFront()
+            long got = prev
+            while d.isEmpty() == false {
+                int v = d.popFront()
+                assert.assertTrue(prev >= v, 812)
+                got = got + v
+                prev = v
+            }
+            assert.assertEqL(got, sum, 813)
+            delete d
+        }
+        case "strings by length stay owned": {
+            Deque<string> d = new Deque<string>()
+            d.pushBack("ccc")
+            d.pushFront("a")
+            d.pushBack("dddd")
+            d.pushFront("bb")
+            d.sort((const string a, const string b) {
+                return (int)str.len(a) - (int)str.len(b)
+            })
+            assert.assertStr(d.popFront(), "a", 814)
+            assert.assertStr(d.popFront(), "bb", 815)
+            assert.assertStr(d.popFront(), "ccc", 816)
+            assert.assertStr(d.popFront(), "dddd", 817)
+            delete d
+        }
+        case "a comparator that fails leaves every element": {
+            Deque<string> d = new Deque<string>()
+            int i = 0
+            while i < 40 {
+                d.pushFront(str.convert(i))
+                i = i + 1
+            }
+            handle {
+                d.sort((const string a, const string b) {
+                    if str.equals(a, "17") || str.equals(b, "17") {
+                        fail 79, "no order for 17"
+                    }
+                    return str.compare(a, b)
+                })
+            }
+            assert.assertTrue(error, 818)
+            assert.assertEqI((int)d.size(), 40, 819)
+            i = 0
+            while i < 40 {
+                assert.assertTrue(d.has(str.convert(i)), 820)
+                i = i + 1
+            }
             delete d
         }
     }
