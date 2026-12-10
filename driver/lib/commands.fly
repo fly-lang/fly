@@ -799,12 +799,24 @@ public class RealFetcher : ManifestFetcher {
         if dep.isPathDep() {
             fr.setVersion(m.getVersion())
         }
-        // a path dependency of this package is relative to this package
+        // a path dependency of this package is relative to this package; so is
+        // a git dependency on a relative local path, when this package is a
+        // directory of this machine (a path dependency) - in a fetched copy it
+        // would name a place inside the cache (fly-lang/fly#419)
         int pi = 0
         while pi < m.depCount() {
             GitDep pd = m.depAt(pi).getDep()
             if pd.isPathDep() && path.isAbsolute(pd.getPath()) == false {
                 pd.setPath(path.join(fr.getLocalPath(), pd.getPath()))
+            } elsif pd.isGitDep() && isRelativeGitPath(pd.getGitUrl()) {
+                if dep.isPathDep() == false {
+                    string what = str.concat("dependency '", str.concat(m.depAt(pi).getName(), "' of '"))
+                    what = str.concat(what, str.concat(name, "': the git address '"))
+                    what = str.concat(what, str.concat(pd.getGitUrl(), "' is a relative path in a fetched package"))
+                    this.errors.add(what)
+                    return null
+                }
+                pd.setGitUrl(path.join(fr.getLocalPath(), pd.getGitUrl()))
             }
             pi = pi + 1
         }

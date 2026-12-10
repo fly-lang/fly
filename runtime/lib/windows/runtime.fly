@@ -764,12 +764,49 @@ public void fs_unlink(const pointer path, int out) {
     }
     int ok = 0
     fly.runtime.DeleteFileW(w, ok)
+    if ok == 0 {
+        // Windows refuses to delete a read-only file (git writes its packs
+        // read-only); Linux and macOS delete it, only the directory's permission
+        // counts. Clear the flag and delete again, so fs.del is the same
+        // everywhere (fly-lang/fly#419).
+        winUnlinkReadOnly(path, w, ok)
+    }
     fly.runtime.free(w)
     if ok == 0 {
         out = 0 - 1
     } else {
         out = 0
     }
+}
+// winUnlinkReadOnly — `path` (wide `w`) is read-only: clear the flag and delete
+// it; 1 when it is gone. A file that was not read-only is left as it was.
+private void winUnlinkReadOnly(const pointer path, const pointer w, int out) {
+    out = 0
+    pointer info = 0
+    fly.runtime.malloc(40, info)
+    if info == 0 {
+        fly.runtime.mem_oom()
+    }
+    int there = 0
+    winAttrs(path, info, there)
+    int attr = 0
+    llvm.ptrReadInt(info, 0, attr)
+    fly.runtime.free(info)
+    if there == 0 || (attr & 1) == 0 || (attr & 16) != 0 {  // READONLY, not a DIRECTORY
+        return
+    }
+    int set = 0
+    fly.runtime.SetFileAttributesW(w, attr & (0 - 2), set)
+    if set == 0 {
+        return
+    }
+    int ok = 0
+    fly.runtime.DeleteFileW(w, ok)
+    if ok == 0 {
+        int back = 0
+        fly.runtime.SetFileAttributesW(w, attr, back)  // still there: read-only again
+    }
+    out = ok
 }
 public void fs_rename(const pointer src, const pointer dst, int out) {
     pointer ws = 0

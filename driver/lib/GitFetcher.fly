@@ -7,7 +7,6 @@ import fly.str
 import fly.targz
 import fly.os.fs
 import fly.os.proc
-import fly.os.env
 
 // ─────────────────────────────────────────────────────────────────────────────
 // GitFetcher — clone/fetch a git dependency into the cache and resolve its ref to a
@@ -100,12 +99,25 @@ public class GitFetcher {
         int refKind = dep.getRefKind()       // 0=Tag 1=Branch 2=Rev
         string refVal = dep.getRefValue()
 
-        string tmpdir = env.get("TMPDIR")
-        if str.isEmpty(tmpdir) {
-            tmpdir = "/tmp"
+        // A repository on this machine is cloned from its absolute path: a
+        // relative one is relative to the project, whose Manifest.fly is in the
+        // current directory (fly-lang/fly#419).
+        bool local = isLocalGitUrl(url)
+        string from = url
+        if local && str.startsWith(url, "file:") == false {
+            from = localGitPath(url)
         }
-        string bare = str.concat(tmpdir, str.concat("/fly-bare-", name))
-        fs.dirDeleteAll(bare)
+
+        // The bare clone goes to a directory of its own, removed on every way
+        // out: a fixed /tmp/fly-bare-<name> collided between two runs, and one
+        // left behind (Windows could not delete git's read-only packs) made
+        // every later fetch of the name fail (fly-lang/fly#419).
+        string work = shell.tmpDir("fly-bare-")
+        if str.isEmpty(work) {
+            r.errMsg = str.concat("could not create a temporary directory to clone ", url)
+            return r
+        }
+        string bare = str.concat(work, "/repo.git")
 
         // 1) clone --bare (shallow for tag/branch, full for rev)
         pointer ca = proc.argsNew()
@@ -113,16 +125,20 @@ public class GitFetcher {
         proc.argsAdd(ca, "--quiet")
         proc.argsAdd(ca, "--bare")
         if refKind != 2 {
-            proc.argsAdd(ca, "--depth=1")
+            // git ignores a depth for a local path, with a warning: no history
+            // is downloaded there anyway
+            if local == false {
+                proc.argsAdd(ca, "--depth=1")
+            }
             proc.argsAdd(ca, "--branch")
             proc.argsAdd(ca, refVal)
         }
-        proc.argsAdd(ca, url)
+        proc.argsAdd(ca, from)
         proc.argsAdd(ca, bare)
         int rc = shell.runArgs("git", ca)
         proc.argsFree(ca)
         if rc != 0 {
-            fs.dirDeleteAll(bare)
+            fs.dirDeleteAll(work)
             r.errMsg = str.concat("failed to clone ", str.concat(url, str.concat(" ref=", refVal)))
             return r
         }
@@ -143,7 +159,7 @@ public class GitFetcher {
         proc.argsFree(ra)
         string rev = shell.trimTrailingNewline(revRaw)
         if str.len(rev) != 40 {
-            fs.dirDeleteAll(bare)
+            fs.dirDeleteAll(work)
             r.errMsg = str.concat("could not resolve commit hash for ", name)
             return r
         }
@@ -157,7 +173,7 @@ public class GitFetcher {
 
         // 3) cache hit?
         if this.cache.has(url, rev) {
-            fs.dirDeleteAll(bare)
+            fs.dirDeleteAll(work)
             string entry = this.cache.entryPath(url, rev)
             r.rev = rev
             r.version = version
@@ -183,7 +199,7 @@ public class GitFetcher {
         proc.argsAdd(aa, bare)
         proc.argsAdd(aa, "archive")
         proc.argsAdd(aa, rev)
-        int arc = proc.execCapture("git", aa, tarTmp)
+        int arc = proc.execCapture(shell.programPath("git"), aa, tarTmp)
         proc.argsFree(aa)
         if arc == 0 {
             // `git archive` emits an UNCOMPRESSED tar, so this is extractTar and
@@ -194,8 +210,8 @@ public class GitFetcher {
                 arc = 1
             }
         }
-        fs.del(tarTmp)
-        fs.dirDeleteAll(bare)
+        shell.dropTmpPath(tarTmp)
+        fs.dirDeleteAll(work)
 
         string tomlPath = str.concat(entry, "/Manifest.fly")
         if arc != 0 || fs.exists(tomlPath) == false {
@@ -204,7 +220,7 @@ public class GitFetcher {
             pointer fa = proc.argsNew()
             proc.argsAdd(fa, "clone")
             proc.argsAdd(fa, "--quiet")
-            proc.argsAdd(fa, url)
+            proc.argsAdd(fa, from)
             proc.argsAdd(fa, entry)
             shell.runArgs("git", fa)
             proc.argsFree(fa)
@@ -279,7 +295,11 @@ public class GitFetcher {
         pointer la = proc.argsNew()
         proc.argsAdd(la, "ls-remote")
         proc.argsAdd(la, "--tags")
-        proc.argsAdd(la, url)
+        if isLocalGitUrl(url) && str.startsWith(url, "file:") == false {
+            proc.argsAdd(la, localGitPath(url))
+        } else {
+            proc.argsAdd(la, url)
+        }
         int rc = 0
         string raw = shell.captureArgs("git", la, rc)
         proc.argsFree(la)

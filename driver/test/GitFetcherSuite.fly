@@ -1,0 +1,200 @@
+namespace fly.driver.test
+
+import fly.compiler.basic.Pool
+import fly.compiler.manifest.*
+import fly.driver.*
+import fly.driver.shell
+import fly.driver.test.util.*
+
+import fly.assert
+import fly.str
+import fly.os.env
+import fly.os.fs
+import fly.os.path
+import fly.os.proc
+
+// ─────────────────────────────────────────────────────────────────────────────
+// GitFetcherSuite — a git dependency on a repository of this machine
+// (fly-lang/fly#419): the address as a relative path and as a `file:` URL, the
+// cache entry it gets (cache/local/<repo>-<id>/<rev>, a valid directory name on
+// every system), and the temporary clone, removed on every way out so the next
+// fetch of the same name works. The repository is made here with git, which a
+// git dependency needs anyway: two commits, tagged v1.0.0 and v2.0.0.
+//
+// Free helpers, not `this.` methods (suite `this` is invalid).
+// ─────────────────────────────────────────────────────────────────────────────
+
+// gitIn — run git in `dir` with the space-separated `args` (none holds a
+// space); the exit code.
+int gitIn(const string dir, const string args) {
+    pointer a = proc.argsNew()
+    proc.argsAdd(a, "-C")
+    proc.argsAdd(a, dir)
+    proc.argsAdd(a, "-c")
+    proc.argsAdd(a, "user.name=fly")
+    proc.argsAdd(a, "-c")
+    proc.argsAdd(a, "user.email=fly@localhost")
+    int n = str.len(args)
+    int pos = 0
+    while pos < n {
+        int sp = str.indexOf(str.substring(args, pos, n), " ")
+        int stop = n
+        if sp >= 0 {
+            stop = pos + sp
+        }
+        proc.argsAdd(a, str.substring(args, pos, stop))
+        pos = stop + 1
+    }
+    int rc = shell.runArgs("git", a)
+    proc.argsFree(a)
+    return rc
+}
+
+// commitTagged — write the package's Manifest.fly at `version`, commit it and
+// tag it v<version>; the exit code of the last git step that failed, else 0.
+int commitTagged(const string repo, const string version) {
+    string man = "class Manifest : fly.meta.Manifest \x7B\n    string name = \"json\"\n"
+    man = str.concat(man, str.concat("    string version = \"", str.concat(version, "\"\n\x7D\n")))
+    fs.writeStr(str.concat(repo, "/Manifest.fly"), man, 420)
+    int rc = gitIn(repo, "add Manifest.fly")
+    if rc == 0 {
+        rc = gitIn(repo, str.concat("commit --quiet -m v", version))
+    }
+    if rc == 0 {
+        rc = gitIn(repo, str.concat("tag v", version))
+    }
+    return rc
+}
+
+suite GitFetcherSuite {
+
+    void localUrlTest() {
+        case "which git addresses are on this machine": {
+            assert.assertTrue(isLocalGitUrl("../jsonrepo"), 1)
+            assert.assertTrue(isLocalGitUrl("/srv/git/jsonrepo"), 2)
+            assert.assertTrue(isLocalGitUrl("C:/work/jsonrepo"), 3)
+            assert.assertTrue(isLocalGitUrl("C:\\work\\jsonrepo"), 4)
+            assert.assertTrue(isLocalGitUrl("file:///C:/work/jsonrepo"), 5)
+            assert.assertTrue(isLocalGitUrl("file:///srv/git/jsonrepo"), 6)
+            assert.assertFalse(isLocalGitUrl("https://github.com/o/jsonrepo.git"), 7)
+            assert.assertFalse(isLocalGitUrl("git@github.com:o/jsonrepo.git"), 8)
+            assert.assertFalse(isLocalGitUrl("github.com:o/jsonrepo"), 9)
+            assert.assertFalse(isLocalGitUrl("ssh://git@host:22/o/r"), 10)
+        }
+        case "a local repository's entry is <repo>-<id>, the same for every way to write it": {
+            Pool casePool = new Pool()
+            casePool.activate()
+            string here = env.cwdGet()
+            string abs = path.join(path.dirname(here), "jsonrepo.git")
+            string viaRel = localEntryName("../jsonrepo.git")
+            string viaAbs = localEntryName(abs)
+            string viaFile = localEntryName(str.concat("file:///", abs))
+            if str.startsWith(abs, "/") {
+                viaFile = localEntryName(str.concat("file://", abs))
+            }
+            assert.assertTrue(str.startsWith(viaRel, "jsonrepo-"), 11)
+            assert.assertEqI(str.len(viaRel), 21, 12)
+            assert.assertStr(viaAbs, viaRel, 13)
+            assert.assertStr(viaFile, viaRel, 14)
+            assert.assertFalse(str.equals(localEntryName("../other/jsonrepo"), viaRel), 15)
+            Cache c = new Cache()
+            string p = c.entryPath("file:///C:/work/jsonrepo", "0123456789012345678901234567890123456789")
+            string below = str.substring(p, str.len(c.getRoot()), str.len(p))
+            assert.assertFalse(str.contains(below, ":"), 16)
+            assert.assertFalse(str.contains(below, ".."), 17)
+            assert.assertTrue(str.startsWith(below, "/local/jsonrepo-"), 18)
+            string q = c.entryPath("../../../escape", "0123456789012345678901234567890123456789")
+            assert.assertTrue(str.startsWith(q, c.getRoot()), 19)
+            assert.assertFalse(str.contains(str.substring(q, str.len(c.getRoot()), str.len(q)), ".."), 20)
+            delete c
+            delete casePool
+        }
+    }
+
+    void fetchTest() {
+        case "a local repository fetched by relative path and file: URL, twice each": {
+            Pool casePool = new Pool()
+            casePool.activate()
+            string here = env.cwdGet()
+            string oldTmp = env.get("TMPDIR")
+            string oldCache = env.get("FLYLANG_CACHE")
+
+            // <scratch>/jsonrepo (the repository), proj (the project), cache, tmp
+            string scratch = shell.tmpDir("fly-gitfetch-")
+            string repo = path.join(scratch, "jsonrepo")
+            string proj = path.join(scratch, "proj")
+            string cacheDir = path.join(scratch, "cache")
+            string tmp = path.join(scratch, "tmp")
+            fs.dirCreateAll(repo, 493)
+            fs.dirCreateAll(proj, 493)
+            fs.dirCreateAll(tmp, 493)
+            int made = gitIn(repo, "init --quiet")
+            if made == 0 {
+                made = commitTagged(repo, "1.0.0")
+            }
+            if made == 0 {
+                made = commitTagged(repo, "2.0.0")
+            }
+            env.set("FLYLANG_CACHE", cacheDir)
+            env.set("TMPDIR", tmp)
+            env.cwdSet(proj)
+
+            Cache c = new Cache()
+            GitFetcher g = new GitFetcher(c)
+            GitDep relDep = tagDep("../jsonrepo", "v1.0.0")
+            string fileUrl = str.concat("file:///", path.absolute(repo))
+            if str.startsWith(path.absolute(repo), "/") {
+                fileUrl = str.concat("file://", path.absolute(repo))
+            }
+            GitDep fileDep = tagDep(fileUrl, "v2.0.0")
+            FetchResult r1 = g.fetch("json", relDep)
+            FetchResult r2 = g.fetch("json", relDep)       // again: the cache entry, no leftover clone
+            FetchResult r3 = g.fetch("json", fileDep)
+            FetchResult r4 = g.fetch("json", fileDep)
+            string m1 = fs.readStr(str.concat(r1.getLocalPath(), "/Manifest.fly"))
+            string m3 = fs.readStr(str.concat(r3.getLocalPath(), "/Manifest.fly"))
+            string local = path.join(cacheDir, "local")
+            bool r1Local = str.startsWith(r1.getLocalPath(), local)
+            bool sameRepo = str.equals(path.dirname(r1.getLocalPath()), path.dirname(r3.getLocalPath()))
+            // every temporary directory the fetches made is gone: tmp is empty
+            fs.dirDelete(tmp)
+            bool tmpClean = fs.exists(tmp) == false
+
+            // restore + clean up BEFORE asserting
+            env.cwdSet(here)
+            env.set("TMPDIR", oldTmp)
+            if str.isEmpty(oldTmp) {
+                env.del("TMPDIR")
+            }
+            env.set("FLYLANG_CACHE", oldCache)
+            if str.isEmpty(oldCache) {
+                env.del("FLYLANG_CACHE")
+            }
+            fs.dirDeleteAll(scratch)
+            bool scratchGone = fs.exists(scratch) == false
+
+            assert.assertEqI(made, 0, 21)
+            assert.assertTrue(r1.getOk(), 22)
+            assert.assertTrue(r2.getOk(), 23)
+            assert.assertTrue(r3.getOk(), 24)
+            assert.assertTrue(r4.getOk(), 25)
+            assert.assertEqI(str.len(r1.getRev()), 40, 26)
+            assert.assertStr(r2.getRev(), r1.getRev(), 27)
+            assert.assertStr(r4.getRev(), r3.getRev(), 28)
+            assert.assertFalse(str.equals(r1.getRev(), r3.getRev()), 29)
+            assert.assertStr(r1.getVersion(), "1.0.0", 30)
+            assert.assertStr(r3.getVersion(), "2.0.0", 31)
+            assert.assertTrue(str.contains(m1, "\"1.0.0\""), 32)
+            assert.assertTrue(str.contains(m3, "\"2.0.0\""), 33)
+            assert.assertTrue(r1Local, 34)
+            assert.assertTrue(sameRepo, 35)
+            assert.assertTrue(tmpClean, 36)
+            assert.assertTrue(scratchGone, 37)
+            delete relDep
+            delete fileDep
+            delete g
+            delete c
+            delete casePool
+        }
+    }
+}

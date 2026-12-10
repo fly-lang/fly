@@ -2,13 +2,15 @@ namespace fly.driver
 
 import fly.compiler.basic.Pooled
 import fly.str
+import fly.hash
 import fly.os.env
 import fly.os.path
 import fly.os.fs
 import fly.os.io
 
 // ─────────────────────────────────────────────────────────────────────────────
-// Cache — the ~/.fly/cache/<host>/<owner>/<repo>/<rev40>/ store.
+// Cache — the ~/.fly/cache/<host>/<owner>/<repo>/<rev40>/ store; a repository on
+// this machine is ~/.fly/cache/local/<repo>-<id>/<rev40>/ (fly-lang/fly#419).
 // parseUrl is hand-rolled (no regular expressions): it splits a git URL into
 // host/owner/repo for the directory layout.
 // ─────────────────────────────────────────────────────────────────────────────
@@ -78,6 +80,76 @@ public UrlParts parseUrl(const string gitUrl) {
     return new UrlParts(host, owner, repo)
 }
 
+// isLocalGitUrl — does a git URL name a repository on this machine: a `file:`
+// URL or a path (`../repo`, `/srv/repo`, `C:/repo`, `C:\repo`)? Anything with
+// `://`, and the scp form `[user@]host:path`, is remote.
+public bool isLocalGitUrl(const string url) {
+    if str.startsWith(url, "file:") {
+        return true
+    }
+    if str.contains(url, "://") {
+        return false
+    }
+    int n = str.len(url)
+    if n >= 2 && str.byteAt(url, 1) == 58 {
+        byte d = str.byteAt(url, 0)
+        if (d >= 65 && d <= 90) || (d >= 97 && d <= 122) {
+            return true             // a drive: `C:` is not a host
+        }
+    }
+    int colon = str.indexOf(url, ":")
+    if colon < 0 {
+        return true
+    }
+    int slash = str.indexOf(url, "/")
+    int back = str.indexOf(url, "\\")
+    bool before = (slash < 0 || colon < slash) && (back < 0 || colon < back)
+    return before == false
+}
+
+// isRelativeGitPath — a local git URL written as a relative path (`../repo`).
+public bool isRelativeGitPath(const string url) {
+    if isLocalGitUrl(url) == false || str.startsWith(url, "file:") {
+        return false
+    }
+    return path.isAbsolute(url) == false
+}
+
+// localGitPath — the absolute, normalized path of a local git URL: `file://` is
+// dropped (and the `/` before a drive, `file:///C:/repo`), a relative path is
+// taken from the current directory, the one holding the project's Manifest.fly.
+public string localGitPath(const string url) {
+    string p = url
+    if str.startsWith(p, "file://") {
+        p = str.substring(p, 7, str.len(p))
+        int n = str.len(p)
+        if n >= 3 && str.byteAt(p, 0) == 47 && str.byteAt(p, 2) == 58 {
+            p = str.substring(p, 1, n)
+        }
+    } elsif str.startsWith(p, "file:") {
+        p = str.substring(p, 5, str.len(p))
+    }
+    return path.absolute(p)
+}
+
+// localEntryName — `<repo>-<id>` for a local repository: its last directory
+// without `.git`, and the first 12 hex digits of the SHA-256 of its absolute
+// path, so two repositories of the same name never share an entry and the name
+// stays short (fly-lang/fly#419: the path itself, with a drive's `:`, was no
+// valid directory name on Windows, and `..` climbed out of the cache).
+public string localEntryName(const string url) {
+    string abs = localGitPath(url)
+    string repo = path.basename(abs)
+    if str.isEmpty(repo) {
+        repo = "repo"
+    }
+    if str.endsWith(repo, ".git") && str.len(repo) > 4 {
+        repo = str.substring(repo, 0, str.len(repo) - 4)
+    }
+    string id = str.substring(hash.sha256Hex(abs), 0, 12)
+    return str.concat(repo, str.concat("-", id))
+}
+
 // The cache directory manager.
 public class Cache {
     string root
@@ -100,8 +172,13 @@ public class Cache {
         return this.root
     }
 
-    // entryPath — <root>/<host>/<owner>/<repo>/<rev40>
+    // entryPath — <root>/<host>/<owner>/<repo>/<rev40>, or
+    // <root>/local/<repo>-<id>/<rev40> for a repository on this machine
     public string entryPath(const string gitUrl, const string rev40) {
+        if isLocalGitUrl(gitUrl) {
+            string l = path.join(this.root, "local")
+            return path.join(path.join(l, localEntryName(gitUrl)), rev40)
+        }
         UrlParts u = parseUrl(gitUrl)
         // A host may carry a port (`127.0.0.1:5000`), and `:` cannot be in a
         // file name on Windows: the directory is `127.0.0.1_5000`

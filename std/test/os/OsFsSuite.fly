@@ -100,6 +100,15 @@ suite OsFsSuite {
             fs.del(f)
             assert.assertFalse(fs.exists(f), 111)
         }
+        case "a read-only file is deleted too": {
+            // as on Linux and macOS: the file's own permission does not stop
+            // its deletion (git writes its packs read-only, fly-lang/fly#419)
+            string f = "fly_fs_readonly.txt"
+            fs.writeStr(f, "x", 420)
+            fs.chmod(f, 292)
+            fs.del(f)
+            assert.assertFalse(fs.exists(f), 915)
+        }
     }
 
     // ── writeStr / readStr ───────────────────────────────────────────────────
@@ -302,6 +311,14 @@ suite OsFsSuite {
             assert.assertTrue(fs.isFile("fly_fs_tree/sub/b.txt"), 508)
             fs.dirDeleteAll(dir)
             assert.assertFalse(fs.exists(dir), 509)
+        }
+        case "dirDeleteAll removes a tree holding read-only files": {
+            string dir = "fly_fs_rotree"
+            fs.dirCreateAll("fly_fs_rotree/objects/pack", 493)
+            fs.writeStr("fly_fs_rotree/objects/pack/p.pack", "p", 420)
+            fs.chmod("fly_fs_rotree/objects/pack/p.pack", 292)
+            fs.dirDeleteAll(dir)
+            assert.assertFalse(fs.exists(dir), 916)
         }
         case "dirRead lists the entries it created": {
             string dir = "fly_fs_read_dir"

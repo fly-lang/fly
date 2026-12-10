@@ -5,6 +5,7 @@ import fly.hash
 import fly.os.proc
 import fly.os.fs
 import fly.os.env
+import fly.os.path
 
 // ─────────────────────────────────────────────────────────────────────────────
 // subprocess helpers — NO SHELL.
@@ -26,17 +27,39 @@ import fly.os.env
 // rather than sent to /dev/null: a failing command's diagnostics reach the user.
 // ─────────────────────────────────────────────────────────────────────────────
 
-// tmpPath — a fresh temporary file path under the platform temp dir.
-public string tmpPath(const string tag) {
+// tmpRoot — the platform temp dir: TMPDIR, else TEMP, else /tmp (the current
+// directory on Windows, which has no /tmp).
+public string tmpRoot() {
     string tmpdir = env.get("TMPDIR")
     if str.isEmpty(tmpdir) {
         tmpdir = env.get("TEMP")
     }
     if str.isEmpty(tmpdir) {
-        tmpdir = "."
+        if str.equals(env.osname(), "windows") {
+            tmpdir = "."
+        } else {
+            tmpdir = "/tmp"
+        }
     }
-    string d = fs.tempDir(tmpdir, tag)
-    return str.concat(d, "/out")
+    return tmpdir
+}
+
+// tmpDir — a fresh, empty directory under tmpRoot(), named <tag><unique>; the
+// caller removes it (fs.dirDeleteAll) on every way out.
+public string tmpDir(const string tag) {
+    return fs.tempDir(tmpRoot(), tag)
+}
+
+// tmpPath — a fresh temporary file path, `<a new tmpDir>/out`; dropTmpPath
+// removes the file and its directory.
+public string tmpPath(const string tag) {
+    return str.concat(tmpDir(tag), "/out")
+}
+
+// dropTmpPath — remove what tmpPath made: the file, if written, and its
+// directory (fly-lang/fly#419: the directories were left behind).
+public void dropTmpPath(const string p) {
+    fs.dirDeleteAll(str.substring(p, 0, str.len(p) - 4))
 }
 
 // captureArgs — run `prog` with the ArgList `h` and return its stdout. The exit
@@ -44,20 +67,65 @@ public string tmpPath(const string tag) {
 // what the callers want (git prints a usable answer and still fails sometimes).
 public string captureArgs(const string prog, const pointer h, int rcOut) {
     string tmp = tmpPath("flycap")
-    int rc = proc.execCapture(prog, h, tmp)
+    int rc = proc.execCapture(programPath(prog), h, tmp)
     rcOut = rc
     string data = ""
     if fs.exists(tmp) {
         data = fs.readStr(tmp)
-        fs.del(tmp)
     }
+    dropTmpPath(tmp)
     return data
 }
 
 // runArgs — run `prog` with the ArgList `h`, output inherited; returns the exit
 // code, or -1 if the program could not be spawned.
 public int runArgs(const string prog, const pointer h) {
-    return proc.exec(prog, h)
+    return proc.exec(programPath(prog), h)
+}
+
+// programPath — the program `prog` names, found in $PATH when it is a bare
+// name: proc_exec is execv on Linux and macOS, which does not search $PATH, so
+// a bare `git` never started there and every git dependency failed
+// (fly-lang/fly#419). On Windows each directory is probed for `prog` and
+// `prog.exe`. A name with a directory, or one not found, is returned as it is
+// (its run then fails with the usual "could not be spawned").
+public string programPath(const string prog) {
+    if str.contains(prog, "/") || str.contains(prog, "\\") || path.isAbsolute(prog) {
+        return prog
+    }
+    bool win = str.equals(env.osname(), "windows")
+    string sep = ":"
+    if win {
+        sep = ";"
+    }
+    string pathEnv = env.get("PATH")
+    if str.isEmpty(pathEnv) && win == false {
+        pathEnv = "/usr/bin:/bin"
+    }
+    int len = str.len(pathEnv)
+    int from = 0
+    while from < len {
+        int rel = str.indexOf(str.substring(pathEnv, from, len), sep)
+        int end = len
+        if rel >= 0 {
+            end = from + rel
+        }
+        string dir = str.substring(pathEnv, from, end)
+        if str.isEmpty(dir) == false {
+            string cand = path.join(dir, prog)
+            if fs.exists(cand) && fs.isDir(cand) == false {
+                return cand
+            }
+            if win {
+                string candExe = str.concat(cand, ".exe")
+                if fs.exists(candExe) && fs.isDir(candExe) == false {
+                    return candExe
+                }
+            }
+        }
+        from = end + 1
+    }
+    return prog
 }
 
 // trimTrailingNewline — drop a single trailing '\n'/'\r\n' (command output tidy).
