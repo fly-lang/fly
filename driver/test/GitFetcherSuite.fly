@@ -142,9 +142,14 @@ suite GitFetcherSuite {
             Cache c = new Cache()
             GitFetcher g = new GitFetcher(c)
             GitDep relDep = tagDep("../jsonrepo", "v1.0.0")
-            string fileUrl = str.concat("file:///", path.absolute(repo))
-            if str.startsWith(path.absolute(repo), "/") {
-                fileUrl = str.concat("file://", path.absolute(repo))
+            // the file: URL is the absolute path `../jsonrepo` resolves to from
+            // the project: the temporary directory may be reached through a
+            // symbolic link (/var -> /private/var on macOS), and a path through a
+            // link is another cache entry - the cache does not resolve links
+            string repoAbs = path.absolute("../jsonrepo")
+            string fileUrl = str.concat("file:///", repoAbs)
+            if str.startsWith(repoAbs, "/") {
+                fileUrl = str.concat("file://", repoAbs)
             }
             GitDep fileDep = tagDep(fileUrl, "v2.0.0")
             FetchResult r1 = g.fetch("json", relDep)
