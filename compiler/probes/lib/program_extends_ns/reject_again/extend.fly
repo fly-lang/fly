@@ -1,0 +1,7 @@
+namespace probe.extend
+
+// probe.extend.one is also declared by the library header: the program's own
+// file defines it a second time, refused when compiled (fly-lang/fly#422)
+public int one() {
+    return 2
+}

@@ -1,0 +1,7 @@
+namespace probe.extend
+
+// the program's own file of a namespace the library provides: read next to the
+// header, not dropped (fly-lang/fly#422)
+public int two() {
+    return one() + 1
+}

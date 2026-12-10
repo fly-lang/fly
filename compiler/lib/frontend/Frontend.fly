@@ -950,6 +950,9 @@ public class Frontend {
         List<string> known = new List<string>()
         // namespaces provided by header modules: never pulled from source
         List<string> headerNs = new List<string>()
+        // those of them a library outside the toolchain provides: the program's own
+        // files of such a namespace are read too, next to the header (fly-lang/fly#422)
+        List<string> libNs = new List<string>()
         int mi = 0
         while mi < mods.size() {
             ASTModule mm = mods.get(mi)
@@ -961,7 +964,16 @@ public class Frontend {
             if mm.isHeader() {
                 ASTNameSpace hns = mm.getNameSpace()
                 if hns != null {
-                    headerNs.add(this.joinNames(hns.getNames()))
+                    string hname = this.joinNames(hns.getNames())
+                    headerNs.add(hname)
+                    // fly and fly.* are the toolchain's (fly-lang/fly#415), wherever
+                    // their header lies: the runtime's beside the TLS backends in
+                    // the toolchain's own build
+                    bool ofToolchain = this.underDir(this.fileKey(mm.getName()), this.toolchainDir)
+                            || str.equals(hname, "fly") || str.startsWith(hname, "fly.")
+                    if ofToolchain == false && this.listHas(libNs, hname) == false {
+                        libNs.add(hname)
+                    }
                 }
             }
             mi = mi + 1
@@ -996,12 +1008,14 @@ public class Frontend {
                 if curNs != null {
                     own = this.joinNames(curNs.getNames())
                 }
-                if this.listHas(headerNs, own) == false && this.listHas(doneNs, own) == false {
+                bool fromSource = this.listHas(headerNs, own) == false || this.listHas(libNs, own)
+                if fromSource && this.listHas(doneNs, own) == false {
                     if scanned == false {
                         scanned = true
                         this.scanSrcDirs(fo, mapNs, mapPath, known)
                         if this.walkFailed {
                             delete doneNs
+                            delete libNs
                             delete headerNs
                             delete known
                             delete mapPath
@@ -1013,6 +1027,7 @@ public class Frontend {
                     bool ownOk = this.pullNamespace(own, mapNs, mapPath, known, mods)
                     if ownOk == false {
                         delete doneNs
+                        delete libNs
                         delete headerNs
                         delete known
                         delete mapPath
@@ -1034,16 +1049,48 @@ public class Frontend {
                 // project's own namespace under the std's `fly.meta`, and it must
                 // be pulled from source.
                 bool headerServed = this.listHas(headerNs, ns)
+                string servedNs = ns
                 if headerServed == false && imp.isWildcard() == false {
                     string hcand = this.dropLastSegment(ns)
                     while str.isEmpty(hcand) == false {
                         if this.listHas(headerNs, hcand) {
                             string sym = str.substring(ns, str.len(hcand) + 1, str.len(ns))
                             headerServed = this.headerDeclares(mods, hcand, sym)
+                            servedNs = hcand
                             break
                         }
                         string hcand2 = this.dropLastSegment(hcand)
                         hcand = hcand2
+                    }
+                }
+
+                // A namespace a library provides may have files in the program too:
+                // they are read next to the header, one namespace over both
+                // (fly-lang/fly#422). Not for the toolchain's: fly.* is its own.
+                if headerServed && this.listHas(libNs, servedNs) && this.listHas(doneNs, servedNs) == false {
+                    if scanned == false {
+                        scanned = true
+                        this.scanSrcDirs(fo, mapNs, mapPath, known)
+                        if this.walkFailed {
+                            delete doneNs
+                            delete libNs
+                            delete headerNs
+                            delete known
+                            delete mapPath
+                            delete mapNs
+                            return false
+                        }
+                    }
+                    doneNs.add(servedNs)
+                    bool lok = this.pullNamespace(servedNs, mapNs, mapPath, known, mods)
+                    if lok == false {
+                        delete doneNs
+                        delete libNs
+                        delete headerNs
+                        delete known
+                        delete mapPath
+                        delete mapNs
+                        return false
                     }
                 }
 
@@ -1054,6 +1101,7 @@ public class Frontend {
                         this.scanSrcDirs(fo, mapNs, mapPath, known)
                         if this.walkFailed {
                             delete doneNs
+                            delete libNs
                             delete headerNs
                             delete known
                             delete mapPath
@@ -1087,6 +1135,7 @@ public class Frontend {
                         bool pok = this.pullNamespace(ns, mapNs, mapPath, known, mods)
                         if pok == false {
                             delete doneNs
+                            delete libNs
                             delete headerNs
                             delete known
                             delete mapPath
@@ -1113,6 +1162,7 @@ public class Frontend {
                                         bool pok2 = this.pullNamespace(cns, mapNs, mapPath, known, mods)
                                         if pok2 == false {
                                             delete doneNs
+                                            delete libNs
                                             delete headerNs
                                             delete known
                                             delete mapPath
@@ -1130,12 +1180,50 @@ public class Frontend {
             }
             bi = bi + 1
         }
+        this.markDefinedAgain(mods, libNs)
         delete doneNs
+        delete libNs
         delete headerNs
         delete known
         delete mapPath
         delete mapNs
         return true
+    }
+
+    // markDefinedAgain — a library header of a namespace the program's own files
+    // extend (fly-lang/fly#422) that declares a function or class those files
+    // define: its functions are second definitions, reported like those of
+    // fly-lang/fly#418, not a duplicate symbol at link.
+    public void markDefinedAgain(const List<ASTModule> mods, const List<string> libNs) {
+        int hi = 0
+        while hi < mods.size() {
+            ASTModule hm = mods.get(hi)
+            ASTNameSpace hns = hm.getNameSpace()
+            if hm.isHeader() && hns != null {
+                string hname = this.joinNames(hns.getNames())
+                if this.listHas(libNs, hname) {
+                    List<ASTModule> srcs = new List<ASTModule>()
+                    int si = 0
+                    while si < mods.size() {
+                        ASTModule sm = mods.get(si)
+                        ASTNameSpace sns = sm.getNameSpace()
+                        if sm.isHeader() == false && sns != null {
+                            if str.equals(this.joinNames(sns.getNames()), hname) {
+                                srcs.add(sm)
+                            }
+                        }
+                        si = si + 1
+                    }
+                    List<string> names = this.topLevelNames(srcs)
+                    if this.declaresAny(hm, names) {
+                        hm.setDefinesAgain(true)
+                    }
+                    delete names
+                    delete srcs
+                }
+            }
+            hi = hi + 1
+        }
     }
 
     // scanSrcDirs — map the project's sources by namespace: the current directory,
