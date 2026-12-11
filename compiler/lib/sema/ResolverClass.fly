@@ -1279,6 +1279,23 @@ public class ResolverClass {
                 r.diagStr2(node.getNameLoc(), DiagID.err_sema_wipe_placement, wipeName, wipeWhy)
             }
         }
+        // `wait` waits, at its end, for the threads a body started
+        // (fly-lang/fly#433): the same places as `wipe`
+        if node.isWait() {
+            string waitWhy = ""
+            string waitName = node.getName()
+            if meth.isDestructor() {
+                waitName = "delete()"
+                waitWhy = "a destructor starts no thread to wait for"
+            } elsif meth.isConstructor() {
+                waitWhy = "a constructor builds an object, its threads outlive it"
+            } elsif body == null {
+                waitWhy = "a method without a body starts no thread"
+            }
+            if str.isEmpty(waitWhy) == false {
+                r.diagStr2(node.getNameLoc(), DiagID.err_sema_wait_placement, waitName, waitWhy)
+            }
+        }
         // a destructor's shape (fly-lang/fly#322), before addMethod records it
         if meth.isDestructor() {
             ResolverClass.checkDestructor(r, cls, node)

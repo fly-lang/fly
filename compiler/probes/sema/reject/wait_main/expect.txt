@@ -1,0 +1,1 @@
+'main' cannot be 'wait': the end of main already waits for every thread

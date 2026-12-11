@@ -1,0 +1,32 @@
+// fly-lang/fly#433: a `wait` function ends when the threads started during
+// the call have ended. The failures of their bodies that no join took become
+// the call's failure: the first in the order the threads were started, the
+// others attached to it.
+import fly.sync
+import fly.os.io
+import fly.os.time
+
+void pause(const long millis) {
+    time.Duration d = new time.Duration()
+    d.nsec = millis * 1000000
+    time.sleep(d)
+}
+
+void work() wait {
+    sync.Thread a = sync.spawn(() {
+        pause(100)
+        io.printLn("first ends")
+        fail 52, "started first"
+    })
+    sync.Thread b = sync.spawn(() {
+        fail 53, "started second"
+    })
+    delete a
+    delete b
+    io.printLn("body done")
+}
+
+void main() {
+    work()
+    io.printLn("not reached")
+}

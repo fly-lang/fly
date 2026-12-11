@@ -41,6 +41,7 @@ public class ASTFunction : ASTNode {
     // call creates is freed when it returns or fails. A property of the body:
     // not part of the function's type, not written into a header.
     bool wipeFlag
+    bool waitFlag
 
     public ASTFunction(const SourceLocation loc, const List<ASTModifier> modifiers, const string name,
             const List<ASTParam> params, const ASTFunctionKind functionKind) {
@@ -56,6 +57,7 @@ public class ASTFunction : ASTNode {
         this.nofailFlag = false
         this.inferredNofail = false
         this.wipeFlag = false
+        this.waitFlag = false
     }
 
     public bool isNofail() {
@@ -70,11 +72,18 @@ public class ASTFunction : ASTNode {
     public void setWipe(const bool v) {
         this.wipeFlag = v
     }
+    public bool isWait() {
+        return this.waitFlag
+    }
+    public void setWait(const bool v) {
+        this.waitFlag = v
+    }
     // setSigMods — the modifiers after the parameters, as Parser.parseSigMods
-    // reads them: 1 `nofail`, 2 `wipe`, 3 both.
+    // reads them: the sum of 1 `nofail`, 2 `wipe`, 4 `wait`.
     public void setSigMods(const int mods) {
-        this.nofailFlag = mods == 1 || mods == 3
-        this.wipeFlag = mods >= 2
+        this.nofailFlag = mods % 2 == 1
+        this.wipeFlag = mods / 2 % 2 == 1
+        this.waitFlag = mods >= 4
     }
     public bool isInferredNofail() {
         return this.inferredNofail

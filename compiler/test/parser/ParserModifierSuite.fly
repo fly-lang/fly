@@ -66,6 +66,33 @@ suite ParserModifierSuite {
             assert.assertStr(nodes.get(2).asFunction().getName(), "nofail", 22)
             delete p
         }
+        // fly-lang/fly#433: `wait`, a third word, in any order with the others
+        case "wait after the parameters, with nofail and wipe in any order": {
+            Parser p = new Parser("int f() wait \x7B return 1 \x7D  int g() wipe wait \x7B return 2 \x7D  int h() wait nofail wipe \x7B return 3 \x7D  int k() nofail \x7B return 4 \x7D")
+            ASTModule m = p.parseModule("t")
+            assert.assertTrue(p.isSuccess(), 30)
+            List<ASTNode> nodes = m.getNodes()
+            ASTFunction f = nodes.get(0).asFunction()
+            ASTFunction g = nodes.get(1).asFunction()
+            ASTFunction h = nodes.get(2).asFunction()
+            ASTFunction k = nodes.get(3).asFunction()
+            assert.assertTrue(f.isWait() && f.isWipe() == false && f.isNofail() == false, 31)
+            assert.assertTrue(g.isWait() && g.isWipe() && g.isNofail() == false, 32)
+            assert.assertTrue(h.isWait() && h.isWipe() && h.isNofail(), 33)
+            assert.assertTrue(k.isWait() == false && k.isWipe() == false && k.isNofail(), 34)
+            delete p
+        }
+        case "wait is a name everywhere else": {
+            Parser p = new Parser("int wait(const int wait) \x7B return wait \x7D  void f()  wait g()")
+            ASTModule m = p.parseModule("t")
+            assert.assertTrue(p.isSuccess(), 35)
+            List<ASTNode> nodes = m.getNodes()
+            assert.assertEqI((int)nodes.size(), 3, 36)
+            assert.assertStr(nodes.get(0).asFunction().getName(), "wait", 37)
+            assert.assertFalse(nodes.get(0).asFunction().isWait(), 38)
+            assert.assertFalse(nodes.get(1).asFunction().isWait(), 39)
+            delete p
+        }
         case "nofail and wipe are names everywhere else": {
             Parser p = new Parser("int nofail(const int wipe) \x7B int nofail = wipe  return nofail \x7D")
             ASTModule m = p.parseModule("t")

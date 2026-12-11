@@ -168,6 +168,17 @@ public class ResolverDecl {
                     "a function without a body has nothing to free")
             }
         }
+        // `wait` waits for the threads a body started, and the end of `main`
+        // waits for every thread already (fly-lang/fly#433)
+        if node.isWait() {
+            if str.equals(node.getName(), "main") {
+                r.diagStr2(node.getNameLoc(), DiagID.err_sema_wait_placement, "main",
+                    "the end of main already waits for every thread")
+            } elsif node.getBody() == null {
+                r.diagStr2(node.getNameLoc(), DiagID.err_sema_wait_placement, node.getName(),
+                    "a function without a body starts no thread")
+            }
+        }
         if node.isNofail() && str.equals(node.getName(), "main") {
             r.diag(node.getNameLoc(), DiagID.err_sema_main_nofail)
         }

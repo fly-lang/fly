@@ -234,7 +234,9 @@ public enum DiagID {
     err_sema_import_indirect,
     // fly-lang/fly#429: where `wipe` and `nofail` may be written
     err_sema_wipe_placement,
-    err_sema_main_nofail
+    err_sema_main_nofail,
+    // fly-lang/fly#433: where `wait` may be written
+    err_sema_wait_placement
 }
 
 // getDiagClass — the class of a diagnostic id.
@@ -881,6 +883,9 @@ public string getDescription(const DiagID id) {
     }
     if id == DiagID.err_sema_wipe_placement {
         return "'%0' cannot be 'wipe': %1"
+    }
+    if id == DiagID.err_sema_wait_placement {
+        return "'%0' cannot be 'wait': %1"
     }
     if id == DiagID.err_sema_main_nofail {
         return "'main' cannot be 'nofail': a failure that reaches main ends the program with its code"

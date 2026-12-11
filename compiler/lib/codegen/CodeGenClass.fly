@@ -1672,7 +1672,7 @@ public class CodeGenClass {
         // a `wipe` method (fly-lang/fly#430): the body in an internal function,
         // the method the wrapper around it (CodeGenModule.emitWipeWrapper)
         pointer wipeOuter = 0
-        if m.isWipe() && m.getBody() != null {
+        if (m.isWipe() || m.isWait()) && m.getBody() != null {
             wipeOuter = f
             string bodyName = str.concat(methodMangle(cgm, cls, m), ".wipe")
             llvm.addFunction(cgm.getModule(), bodyName, m.getLlvmFnType(), f)

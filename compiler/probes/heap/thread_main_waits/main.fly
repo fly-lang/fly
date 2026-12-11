@@ -1,0 +1,16 @@
+// fly-lang/fly#433: the end of main waits for every thread still running,
+// before the objects are released.
+import fly.sync
+import fly.os.io
+import fly.os.time
+
+void main() {
+    sync.Thread t = sync.spawn(() {
+        time.Duration d = new time.Duration()
+        d.nsec = 100000000
+        time.sleep(d)
+        io.printLn("thread done")
+    })
+    delete t
+    io.printLn("main done")
+}

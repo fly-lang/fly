@@ -68,6 +68,7 @@ public void pthread_getspecific(const uint key, pointer out) {}
 public void pthread_setspecific(const uint key, const pointer value, int out) {}
 public void pthread_attr_setstacksize(const pointer attr, const ulong size, int out) {}
 public void pthread_attr_destroy(const pointer attr, int out) {}
+public void pthread_attr_setdetachstate(const pointer attr, const int state, int out) {}
 // futex via libc's syscall() wrapper (@syscall). One fixed arity (number + 5 args);
 // SYS_futex ignores the trailing args it doesn't use.
 // Raw syscall(2). Address-carrying args are `pointer` (a1/a4/a5 = uaddr/timeout/
@@ -1108,7 +1109,7 @@ public void proc_symbol(const pointer name, pointer out) {
 // thread_spawn → pthread_create with a stack of stackSize bytes reserved (a
 // multiple of the page size, at least PTHREAD_STACK_MIN: fly.sync rounds it);
 // returns the pthread_t handle (truncated to int) on success, -1 on failure.
-// Detached-style spawn: not joined.
+// The thread is detached: fly.sync.join waits on the state word the thread sets.
 public void thread_spawn(const pointer fn, const pointer arg, const ulong stackSize, int out) {
     objHeapThreaded()                    // alloc and free lock from now on
     pointer th = 0
@@ -1126,6 +1127,11 @@ public void thread_spawn(const pointer fn, const pointer arg, const ulong stackS
     fly.runtime.pthread_attr_init(attr, rc)
     if rc == 0 {
         fly.runtime.pthread_attr_setstacksize(attr, stackSize, rc)
+    }
+    if rc == 0 {
+        // detached (PTHREAD_CREATE_DETACHED = 1): nothing is kept for a
+        // pthread_join; fly.sync waits on the thread's own state word
+        fly.runtime.pthread_attr_setdetachstate(attr, 1, rc)
     }
     if rc == 0 {
         fly.runtime.pthread_create(th, attr, fn, arg, rc)

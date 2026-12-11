@@ -1,0 +1,1011 @@
+import fly.sync
+import fly.str
+import fly.os.time
+import fly.assert
+
+// ─────────────────────────────────────────────────────────────────────────────
+// SyncSuite — fly.sync (std/lib/sync.fly): threads (fly-lang/fly#414).
+//
+// `sync.spawn(body)` starts a function value in a new thread and returns a
+// Thread; `join()` waits for it. A failure of the body is the failure of join.
+// A Thread deleted without join leaves its thread running; a failure of that
+// thread's body stops the program.
+//
+// `sync.Group` starts threads and waits for them together (fly-lang/fly#434);
+// `sync.Mutex` is a lock, `with(body)` holds it around a body (fly-lang/fly#435).
+//
+// `sync.Channel<T>(capacity)` is a queue between threads (fly-lang/fly#436).
+//
+// A function marked `wait` ends, by a return or a failure, when the threads
+// started during the call have ended (fly-lang/fly#433).
+//
+// `sync.RWMutex`, `sync.Once`, `sync.Semaphore`, `sync.Condition`,
+// `sync.AtomicInt` and `sync.AtomicLong` are classes (fly-lang/fly#217).
+//
+// Assert codes: 1xx spawn and join, 2xx failures, 3xx Group, 4xx Mutex,
+// 5xx Channel, 6xx wait, 7xx RWMutex, 8xx Once, 9xx Semaphore,
+// 10xx Condition, 11xx atomics.
+// ─────────────────────────────────────────────────────────────────────────────
+
+class SyncBox {
+    public int n
+    public string text
+
+    public SyncBox() {
+        this.n = 0
+        this.text = ""
+    }
+}
+
+void syncFill(const SyncBox box, const int n) {
+    box.n = n
+}
+
+void syncPause(const long millis) {
+    time.Duration d = new time.Duration()
+    d.nsec = millis * 1000000
+    time.sleep(d)
+}
+
+// the functions of waitTest
+void syncWaitOne(const SyncBox box) wait {
+    sync.Thread t = sync.spawn(() {
+        syncPause(50)
+        syncFill(box, 5)
+    })
+    delete t
+}
+
+void syncWaitNested(const SyncBox box) wait {
+    sync.Thread t = sync.spawn(() {
+        sync.Thread inner = sync.spawn(() {
+            syncPause(80)
+            syncFill(box, 6)
+        })
+        delete inner
+    })
+    delete t
+}
+
+void syncWaitFails(const SyncBox box) wait {
+    sync.Thread t = sync.spawn(() {
+        syncPause(50)
+        syncFill(box, 7)
+    })
+    delete t
+    fail 71, "the body failed"
+}
+
+void syncWaitThreadFails() wait {
+    sync.Thread t = sync.spawn(() {
+        syncPause(20)
+        fail 72, "in a waited thread"
+    })
+    delete t
+}
+
+void syncWaitJoined(const SyncBox box) wait {
+    sync.Thread t = sync.spawn(() {
+        fail 73, "taken by join"
+    })
+    handle {
+        t.join()
+    }
+    if error {
+        syncFill(box, 8)
+    }
+    delete t
+}
+
+int syncWaitWipe(const int n) wait wipe {
+    SyncBox local = new SyncBox()
+    SyncBox out = new SyncBox()
+    sync.Thread t = sync.spawn(() {
+        syncPause(50)
+        syncFill(local, n)
+        syncFill(out, local.n + 1)
+    })
+    syncPause(100)
+    return out.n
+}
+
+int syncWipeWait(const SyncBox seen, const int n) wipe wait {
+    SyncBox local = new SyncBox()
+    sync.Thread t = sync.spawn(() {
+        syncPause(50)
+        syncFill(local, n)
+        syncFill(seen, local.n)
+    })
+    return n
+}
+
+class SyncWorker {
+    public int done
+
+    public SyncWorker() {
+        this.done = 0
+    }
+
+    public void run(const int n) wait {
+        sync.Thread t = sync.spawn(() {
+            syncPause(30)
+            this.done = n
+        })
+        delete t
+    }
+}
+
+suite SyncSuite {
+
+    void waitTest() {
+        case "a wait function returns when its thread has ended": {
+            SyncBox box = new SyncBox()
+            syncWaitOne(box)
+            assert.assertEqI(box.n, 5, 601)
+            delete box
+        }
+        case "it waits for the threads its threads started": {
+            SyncBox box = new SyncBox()
+            syncWaitNested(box)
+            assert.assertEqI(box.n, 6, 611)
+            delete box
+        }
+        case "a wait function that fails still waits": {
+            SyncBox box = new SyncBox()
+            handle {
+                syncWaitFails(box)
+            }
+            bool caught = error
+            assert.assertTrue(caught, 621)
+            assert.assertEqI(box.n, 7, 622)
+            delete box
+        }
+        case "a failure of a waited thread is the call's failure": {
+            bool after = false
+            handle {
+                syncWaitThreadFails()
+                after = true
+            }
+            bool caught = error
+            assert.assertTrue(caught, 631)
+            assert.assertFalse(after, 632)
+        }
+        case "its code and message are the body's": {
+            syncWaitThreadFails()
+        } expect fail 72, "in a waited thread"
+        case "a failure join took is not the call's": {
+            SyncBox box = new SyncBox()
+            syncWaitJoined(box)
+            assert.assertEqI(box.n, 8, 641)
+            delete box
+        }
+        case "wait wipe: the objects are released after the threads end": {
+            assert.assertEqI(syncWaitWipe(4), 5, 651)
+        }
+        case "wipe wait: the same, in the other order": {
+            SyncBox seen = new SyncBox()
+            assert.assertEqI(syncWipeWait(seen, 9), 9, 661)
+            assert.assertEqI(seen.n, 9, 662)
+            delete seen
+        }
+        case "a wait method": {
+            SyncWorker w = new SyncWorker()
+            w.run(3)
+            assert.assertEqI(w.done, 3, 671)
+            delete w
+        }
+    }
+
+    void spawnTest() {
+        case "a spawned body runs, join waits for it": {
+            SyncBox box = new SyncBox()
+            sync.Thread t = sync.spawn(() {
+                syncPause(20)
+                syncFill(box, 7)
+            })
+            t.join()
+            assert.assertEqI(box.n, 7, 101)
+            delete t
+            delete box
+        }
+        case "two threads run at once": {
+            SyncBox a = new SyncBox()
+            SyncBox b = new SyncBox()
+            sync.Thread ta = sync.spawn(() {
+                syncFill(a, 1)
+            })
+            sync.Thread tb = sync.spawn(() {
+                syncFill(b, 2)
+            })
+            ta.join()
+            tb.join()
+            assert.assertEqI(a.n, 1, 111)
+            assert.assertEqI(b.n, 2, 112)
+            delete ta
+            delete tb
+            delete a
+            delete b
+        }
+        case "a second join returns at once": {
+            SyncBox box = new SyncBox()
+            sync.Thread t = sync.spawn(() {
+                syncFill(box, 3)
+            })
+            t.join()
+            t.join()
+            assert.assertEqI(box.n, 3, 121)
+            delete t
+            delete box
+        }
+        case "a named function is a body": {
+            sync.Thread t = sync.spawn(syncNothing)
+            t.join()
+            delete t
+        }
+        case "a thread with a small stack": {
+            SyncBox box = new SyncBox()
+            sync.Thread t = sync.spawn(() {
+                syncFill(box, 5)
+            }, 131072)
+            t.join()
+            assert.assertEqI(box.n, 5, 131)
+            delete t
+            delete box
+        }
+        case "a thread reads a string its body captured": {
+            SyncBox box = new SyncBox()
+            string word = str.concat("fl", "y")
+            sync.Thread t = sync.spawn(() {
+                box.text = str.concat(word, "!")
+            })
+            t.join()
+            assert.assertStr(box.text, "fly!", 141)
+            delete t
+            delete box
+        }
+        case "a Thread deleted without join: its thread still runs": {
+            SyncBox box = new SyncBox()
+            sync.Thread t = sync.spawn(() {
+                syncPause(20)
+                syncFill(box, 9)
+            })
+            delete t
+            int waited = 0
+            while box.n == 0 && waited < 200 {
+                syncPause(10)
+                waited = waited + 1
+            }
+            assert.assertEqI(box.n, 9, 151)
+            syncPause(20)
+            delete box
+        }
+    }
+
+    void failureTest() {
+        case "a body that fails: join fails": {
+            sync.Thread t = sync.spawn(() {
+                fail 41, "boom"
+            })
+            bool after = false
+            handle {
+                t.join()
+                after = true
+            }
+            bool caught = error
+            assert.assertTrue(caught, 201)
+            assert.assertFalse(after, 202)
+            delete t
+        }
+        case "the failure of join is the body's: code and message": {
+            sync.Thread t = sync.spawn(() {
+                fail 41, "boom in a thread"
+            })
+            t.join()
+        } expect fail 41, "boom in a thread"
+        case "a body that fails and nobody joins stops the program": {
+            sync.Thread t = sync.spawn(() {
+                syncPause(20)
+                fail 42, "nobody joined"
+            })
+            delete t
+            syncPause(2000)
+        } expect fail 42, "nobody joined"
+        case "a thread that ended in a failure, deleted without join, stops the program": {
+            sync.Thread t = sync.spawn(() {
+                fail 43, "ended before the delete"
+            })
+            syncPause(200)
+            delete t
+        } expect fail 43, "ended before the delete"
+    }
+
+    void groupTest() {
+        case "a group of one thread": {
+            SyncBox box = new SyncBox()
+            sync.Group g = new sync.Group()
+            g.spawn(() {
+                syncFill(box, 4)
+            })
+            g.wait()
+            assert.assertEqI(box.n, 4, 301)
+            delete g
+            delete box
+        }
+        case "a group of 64 threads, each adds under a mutex": {
+            SyncBox box = new SyncBox()
+            sync.Mutex m = new sync.Mutex()
+            sync.Group g = new sync.Group()
+            int i = 0
+            while i < 64 {
+                g.spawn(() {
+                    m.with(() {
+                        box.n = box.n + 1
+                    })
+                })
+                i = i + 1
+            }
+            g.wait()
+            assert.assertEqI(box.n, 64, 311)
+            delete g
+            delete m
+            delete box
+        }
+        case "an empty group waits for nothing": {
+            sync.Group g = new sync.Group()
+            g.wait()
+            delete g
+        }
+        case "a group is used again after wait": {
+            SyncBox box = new SyncBox()
+            sync.Group g = new sync.Group()
+            g.spawn(() {
+                syncFill(box, 1)
+            })
+            g.wait()
+            assert.assertEqI(box.n, 1, 321)
+            g.spawn(() {
+                syncFill(box, 2)
+            }, 131072)
+            g.wait()
+            assert.assertEqI(box.n, 2, 322)
+            delete g
+            delete box
+        }
+        case "a body that fails: wait fails, after every thread has ended": {
+            SyncBox box = new SyncBox()
+            sync.Group g = new sync.Group()
+            g.spawn(() {
+                fail 51, "first"
+            })
+            g.spawn(() {
+                syncPause(50)
+                syncFill(box, 8)
+            })
+            bool after = false
+            handle {
+                g.wait()
+                after = true
+            }
+            bool caught = error
+            assert.assertTrue(caught, 331)
+            assert.assertFalse(after, 332)
+            assert.assertEqI(box.n, 8, 333)
+            delete g
+            delete box
+        }
+        // the other failure is attached (`  also: error 53: started second` when
+        // main reports it); a case's own report prints the first one only
+        case "two bodies that fail: wait fails with the one started first": {
+            sync.Group g = new sync.Group()
+            g.spawn(() {
+                syncPause(50)
+                fail 52, "started first"
+            })
+            g.spawn(() {
+                fail 53, "started second"
+            })
+            g.wait()
+        } expect fail 52, "started first"
+        case "a group deleted without wait: a body that fails stops the program": {
+            sync.Group g = new sync.Group()
+            g.spawn(() {
+                syncPause(20)
+                fail 54, "nobody waited"
+            })
+            delete g
+            syncPause(2000)
+        } expect fail 54, "nobody waited"
+    }
+
+    void mutexTest() {
+        case "two threads add under with: no update is lost": {
+            SyncBox box = new SyncBox()
+            sync.Mutex m = new sync.Mutex()
+            sync.Group g = new sync.Group()
+            int k = 0
+            while k < 2 {
+                g.spawn(() {
+                    int i = 0
+                    while i < 1000000 {
+                        m.with(() {
+                            box.n = box.n + 1
+                        })
+                        i = i + 1
+                    }
+                })
+                k = k + 1
+            }
+            g.wait()
+            assert.assertEqI(box.n, 2000000, 401)
+            delete g
+            delete m
+            delete box
+        }
+        case "lock and unlock by hand": {
+            SyncBox box = new SyncBox()
+            sync.Mutex m = new sync.Mutex()
+            sync.Group g = new sync.Group()
+            int k = 0
+            while k < 4 {
+                g.spawn(() {
+                    int i = 0
+                    while i < 100000 {
+                        m.lock()
+                        box.n = box.n + 1
+                        m.unlock()
+                        i = i + 1
+                    }
+                })
+                k = k + 1
+            }
+            g.wait()
+            assert.assertEqI(box.n, 400000, 411)
+            delete g
+            delete m
+            delete box
+        }
+        case "tryLock on a held mutex is false": {
+            sync.Mutex m = new sync.Mutex()
+            assert.assertTrue(m.tryLock(), 421)
+            assert.assertFalse(m.tryLock(), 422)
+            m.unlock()
+            assert.assertTrue(m.tryLock(), 423)
+            m.unlock()
+            delete m
+        }
+        case "a body of with that fails leaves the mutex unlocked": {
+            sync.Mutex m = new sync.Mutex()
+            bool after = false
+            handle {
+                m.with(() {
+                    fail 61, "inside with"
+                })
+                after = true
+            }
+            bool caught = error
+            assert.assertTrue(caught, 431)
+            assert.assertFalse(after, 432)
+            assert.assertTrue(m.tryLock(), 433)
+            m.unlock()
+            delete m
+        }
+        case "the failure of with is the body's: code and message": {
+            sync.Mutex m = new sync.Mutex()
+            m.with(() {
+                fail 62, "inside with"
+            })
+        } expect fail 62, "inside with"
+    }
+
+    void channelTest() {
+        case "values come out in the order they went in": {
+            sync.Channel<int> ch = new sync.Channel<int>(4)
+            ch.send(1)
+            ch.send(2)
+            ch.send(3)
+            bool ok = false
+            int v = 0
+            ok, v = ch.receive()
+            assert.assertTrue(ok, 501)
+            assert.assertEqI(v, 1, 502)
+            ok, v = ch.receive()
+            assert.assertEqI(v, 2, 503)
+            ok, v = ch.receive()
+            assert.assertEqI(v, 3, 504)
+            delete ch
+        }
+        case "receive on a closed, empty channel is false": {
+            sync.Channel<int> ch = new sync.Channel<int>(2)
+            ch.send(9)
+            ch.close()
+            bool ok = false
+            int v = 0
+            ok, v = ch.receive()
+            assert.assertTrue(ok, 511)
+            assert.assertEqI(v, 9, 512)
+            ok, v = ch.receive()
+            assert.assertFalse(ok, 513)
+            assert.assertEqI(v, 0, 514)
+            delete ch
+        }
+        case "send on a closed channel fails": {
+            sync.Channel<int> ch = new sync.Channel<int>(2)
+            ch.close()
+            handle {
+                ch.send(1)
+            }
+            bool caught = error
+            assert.assertTrue(caught, 521)
+            delete ch
+        }
+        case "a negative capacity fails": {
+            sync.Channel<int> ch = null
+            handle {
+                ch = new sync.Channel<int>(0 - 1)
+            }
+            bool caught = error
+            assert.assertTrue(caught, 526)
+            assert.assertTrue(ch == null, 527)
+        }
+        case "one producer, one consumer: for-in ends after close": {
+            sync.Channel<int> ch = new sync.Channel<int>(8)
+            SyncBox box = new SyncBox()
+            sync.Thread producer = sync.spawn(() {
+                int i = 1
+                while i <= 10000 {
+                    ch.send(i)
+                    i = i + 1
+                }
+                ch.close()
+            })
+            long sum = 0
+            int count = 0
+            for v in ch {
+                sum = sum + v
+                count = count + 1
+            }
+            producer.join()
+            assert.assertEqI(count, 10000, 531)
+            assert.assertTrue(sum == 50005000, 532)
+            delete producer
+            delete box
+            delete ch
+        }
+        case "four producers, four consumers: every value once": {
+            sync.Channel<int> ch = new sync.Channel<int>(16)
+            SyncBox total = new SyncBox()
+            SyncBox count = new SyncBox()
+            sync.Mutex m = new sync.Mutex()
+            sync.Group producers = new sync.Group()
+            sync.Group consumers = new sync.Group()
+            int k = 0
+            while k < 4 {
+                producers.spawn(() {
+                    int i = 1
+                    while i <= 5000 {
+                        ch.send(i)
+                        i = i + 1
+                    }
+                })
+                consumers.spawn(() {
+                    int mine = 0
+                    int n = 0
+                    for v in ch {
+                        mine = mine + v
+                        n = n + 1
+                    }
+                    m.with(() {
+                        total.n = total.n + mine
+                        count.n = count.n + n
+                    })
+                })
+                k = k + 1
+            }
+            producers.wait()
+            ch.close()
+            consumers.wait()
+            assert.assertEqI(count.n, 20000, 541)
+            assert.assertEqI(total.n, 50010000, 542)
+            delete producers
+            delete consumers
+            delete m
+            delete total
+            delete count
+            delete ch
+        }
+        case "capacity 0: send returns when the value was taken": {
+            sync.Channel<int> ch = new sync.Channel<int>(0)
+            SyncBox box = new SyncBox()
+            sync.Thread sender = sync.spawn(() {
+                ch.send(7)
+                syncFill(box, 1)
+            })
+            syncPause(100)
+            assert.assertEqI(box.n, 0, 551)
+            bool ok = false
+            int v = 0
+            ok, v = ch.receive()
+            sender.join()
+            assert.assertTrue(ok, 552)
+            assert.assertEqI(v, 7, 553)
+            assert.assertEqI(box.n, 1, 554)
+            delete sender
+            delete box
+            delete ch
+        }
+        case "a full channel: send waits until a receiver takes a value": {
+            sync.Channel<int> ch = new sync.Channel<int>(1)
+            SyncBox box = new SyncBox()
+            ch.send(1)
+            sync.Thread sender = sync.spawn(() {
+                ch.send(2)
+                syncFill(box, 1)
+            })
+            syncPause(100)
+            assert.assertEqI(box.n, 0, 561)
+            bool ok = false
+            int v = 0
+            ok, v = ch.receive()
+            assert.assertEqI(v, 1, 562)
+            sender.join()
+            assert.assertEqI(box.n, 1, 563)
+            ok, v = ch.receive()
+            assert.assertEqI(v, 2, 564)
+            delete sender
+            delete box
+            delete ch
+        }
+        case "a channel of strings": {
+            sync.Channel<string> ch = new sync.Channel<string>(2)
+            sync.Thread producer = sync.spawn(() {
+                ch.send(str.concat("a", "b"))
+                ch.send(str.concat("c", "d"))
+                ch.close()
+            })
+            string all = ""
+            for word in ch {
+                all = str.concat(all, word)
+            }
+            producer.join()
+            assert.assertStr(all, "abcd", 571)
+            delete producer
+            delete ch
+        }
+    }
+
+    void rwMutexTest() {
+        case "readers enter together, a writer waits for them": {
+            sync.RWMutex rw = new sync.RWMutex()
+            SyncBox box = new SyncBox()
+            rw.readLock()
+            rw.readLock()
+            sync.Thread writer = sync.spawn(() {
+                rw.writeLock()
+                box.n = 1
+                rw.writeUnlock()
+            })
+            syncPause(100)
+            assert.assertEqI(box.n, 0, 701)
+            rw.readUnlock()
+            rw.readUnlock()
+            writer.join()
+            assert.assertEqI(box.n, 1, 702)
+            delete writer
+            delete box
+            delete rw
+        }
+        case "writers and readers: no update is lost, no reader sees half": {
+            sync.RWMutex rw = new sync.RWMutex()
+            SyncBox box = new SyncBox()
+            SyncBox bad = new SyncBox()
+            sync.Group g = new sync.Group()
+            int k = 0
+            while k < 2 {
+                g.spawn(() {
+                    int i = 0
+                    while i < 100000 {
+                        rw.withWrite(() {
+                            box.n = box.n + 1
+                            box.text = "odd"
+                            box.n = box.n + 1
+                            box.text = ""
+                        })
+                        i = i + 1
+                    }
+                })
+                g.spawn(() {
+                    int i = 0
+                    while i < 100000 {
+                        rw.withRead(() {
+                            if box.n % 2 != 0 {
+                                bad.n = 1
+                            }
+                        })
+                        i = i + 1
+                    }
+                })
+                k = k + 1
+            }
+            g.wait()
+            assert.assertEqI(box.n, 400000, 711)
+            assert.assertEqI(bad.n, 0, 712)
+            delete g
+            delete bad
+            delete box
+            delete rw
+        }
+        case "a body that fails leaves the lock free": {
+            sync.RWMutex rw = new sync.RWMutex()
+            handle {
+                rw.withWrite(() {
+                    fail 81, "inside withWrite"
+                })
+            }
+            bool caught = error
+            assert.assertTrue(caught, 721)
+            handle {
+                rw.withRead(() {
+                    fail 82, "inside withRead"
+                })
+            }
+            bool caught2 = error
+            assert.assertTrue(caught2, 722)
+            rw.writeLock()
+            rw.writeUnlock()
+            delete rw
+        }
+        case "the failure of withRead is the body's": {
+            sync.RWMutex rw = new sync.RWMutex()
+            rw.withRead(() {
+                fail 83, "inside withRead"
+            })
+        } expect fail 83, "inside withRead"
+    }
+
+    void onceTest() {
+        case "the body runs once, whoever asks": {
+            sync.Once once = new sync.Once()
+            sync.AtomicInt runs = new sync.AtomicInt(0)
+            sync.Group g = new sync.Group()
+            int k = 0
+            while k < 8 {
+                g.spawn(() {
+                    once.run(() {
+                        syncPause(20)
+                        runs.add(1)
+                    })
+                })
+                k = k + 1
+            }
+            g.wait()
+            once.run(() {
+                runs.add(1)
+            })
+            assert.assertEqI(runs.get(), 1, 801)
+            delete g
+            delete runs
+            delete once
+        }
+        case "a body that fails is not done: the next call runs": {
+            sync.Once once = new sync.Once()
+            SyncBox box = new SyncBox()
+            handle {
+                once.run(() {
+                    fail 84, "first try"
+                })
+            }
+            bool caught = error
+            assert.assertTrue(caught, 811)
+            once.run(() {
+                syncFill(box, 2)
+            })
+            once.run(() {
+                syncFill(box, 3)
+            })
+            assert.assertEqI(box.n, 2, 812)
+            delete box
+            delete once
+        }
+    }
+
+    void semaphoreTest() {
+        case "tryAcquire takes the permits there are": {
+            sync.Semaphore s = new sync.Semaphore(2)
+            assert.assertTrue(s.tryAcquire(), 901)
+            assert.assertTrue(s.tryAcquire(), 902)
+            assert.assertFalse(s.tryAcquire(), 903)
+            s.release()
+            assert.assertTrue(s.tryAcquire(), 904)
+            delete s
+        }
+        case "at most as many bodies at once as permits": {
+            sync.Semaphore s = new sync.Semaphore(3)
+            sync.AtomicInt inside = new sync.AtomicInt(0)
+            sync.AtomicInt most = new sync.AtomicInt(0)
+            sync.Group g = new sync.Group()
+            int k = 0
+            while k < 12 {
+                g.spawn(() {
+                    s.with(() {
+                        int now = inside.add(1)
+                        int seen = most.get()
+                        while now > seen && most.compareAndSet(seen, now) == false {
+                            seen = most.get()
+                        }
+                        syncPause(10)
+                        inside.add(0 - 1)
+                    })
+                })
+                k = k + 1
+            }
+            g.wait()
+            assert.assertTrue(most.get() <= 3, 911)
+            assert.assertTrue(most.get() >= 1, 912)
+            assert.assertEqI(inside.get(), 0, 913)
+            delete g
+            delete most
+            delete inside
+            delete s
+        }
+        case "acquire waits for a release": {
+            sync.Semaphore s = new sync.Semaphore(0)
+            SyncBox box = new SyncBox()
+            sync.Thread t = sync.spawn(() {
+                s.acquire()
+                syncFill(box, 1)
+            })
+            syncPause(100)
+            assert.assertEqI(box.n, 0, 921)
+            s.release()
+            t.join()
+            assert.assertEqI(box.n, 1, 922)
+            delete t
+            delete box
+            delete s
+        }
+        case "a body that fails gives its permit back": {
+            sync.Semaphore s = new sync.Semaphore(1)
+            handle {
+                s.with(() {
+                    fail 85, "inside with"
+                })
+            }
+            bool caught = error
+            assert.assertTrue(caught, 931)
+            assert.assertTrue(s.tryAcquire(), 932)
+            delete s
+        }
+        case "a negative count fails": {
+            sync.Semaphore s = null
+            handle {
+                s = new sync.Semaphore(0 - 1)
+            }
+            bool caught = error
+            assert.assertTrue(caught, 941)
+        }
+    }
+
+    void conditionTest() {
+        case "wait sleeps until a signal, holding the mutex again after": {
+            sync.Mutex m = new sync.Mutex()
+            sync.Condition ready = new sync.Condition(m)
+            SyncBox box = new SyncBox()
+            SyncBox got = new SyncBox()
+            sync.Thread waiter = sync.spawn(() {
+                m.lock()
+                while box.n == 0 {
+                    ready.wait()
+                }
+                got.n = box.n
+                m.unlock()
+            })
+            syncPause(50)
+            m.lock()
+            box.n = 6
+            m.unlock()
+            ready.signal()
+            waiter.join()
+            assert.assertEqI(got.n, 6, 1001)
+            delete waiter
+            delete got
+            delete box
+            delete ready
+            delete m
+        }
+        case "broadcast wakes every waiter": {
+            sync.Mutex m = new sync.Mutex()
+            sync.Condition go = new sync.Condition(m)
+            SyncBox flag = new SyncBox()
+            sync.AtomicInt woke = new sync.AtomicInt(0)
+            sync.Group g = new sync.Group()
+            int k = 0
+            while k < 6 {
+                g.spawn(() {
+                    m.lock()
+                    while flag.n == 0 {
+                        go.wait()
+                    }
+                    m.unlock()
+                    woke.add(1)
+                })
+                k = k + 1
+            }
+            syncPause(100)
+            m.lock()
+            flag.n = 1
+            m.unlock()
+            go.broadcast()
+            g.wait()
+            assert.assertEqI(woke.get(), 6, 1011)
+            delete g
+            delete woke
+            delete flag
+            delete go
+            delete m
+        }
+    }
+
+    void atomicTest() {
+        case "AtomicInt: get, set, add, compareAndSet": {
+            sync.AtomicInt a = new sync.AtomicInt(5)
+            assert.assertEqI(a.get(), 5, 1101)
+            a.set(7)
+            assert.assertEqI(a.add(3), 10, 1102)
+            assert.assertFalse(a.compareAndSet(9, 1), 1103)
+            assert.assertTrue(a.compareAndSet(10, 1), 1104)
+            assert.assertEqI(a.get(), 1, 1105)
+            delete a
+        }
+        case "AtomicInt: four threads add, no update is lost": {
+            sync.AtomicInt a = new sync.AtomicInt(0)
+            sync.Group g = new sync.Group()
+            int k = 0
+            while k < 4 {
+                g.spawn(() {
+                    int i = 0
+                    while i < 500000 {
+                        a.add(1)
+                        i = i + 1
+                    }
+                })
+                k = k + 1
+            }
+            g.wait()
+            assert.assertEqI(a.get(), 2000000, 1111)
+            delete g
+            delete a
+        }
+        case "AtomicLong: values past 32 bits": {
+            sync.AtomicLong a = new sync.AtomicLong(4294967296)
+            assert.assertTrue(a.get() == 4294967296, 1121)
+            assert.assertTrue(a.add(4294967296) == 8589934592, 1122)
+            assert.assertFalse(a.compareAndSet(1, 2), 1123)
+            assert.assertTrue(a.compareAndSet(8589934592, 0 - 3), 1124)
+            a.set(a.get() - 1)
+            assert.assertTrue(a.get() == 0 - 4, 1125)
+            delete a
+        }
+        case "AtomicLong: four threads add, no update is lost": {
+            sync.AtomicLong a = new sync.AtomicLong(0)
+            sync.Group g = new sync.Group()
+            int k = 0
+            while k < 4 {
+                g.spawn(() {
+                    int i = 0
+                    while i < 500000 {
+                        a.add(3000000000)
+                        i = i + 1
+                    }
+                })
+                k = k + 1
+            }
+            g.wait()
+            assert.assertTrue(a.get() == 6000000000000000, 1131)
+            delete g
+            delete a
+        }
+    }
+}
+
+void syncNothing() {
+}

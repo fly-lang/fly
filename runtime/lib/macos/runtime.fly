@@ -87,6 +87,7 @@ public void pthread_getspecific(const ulong key, pointer out) {}
 public void pthread_setspecific(const ulong key, const pointer value, int out) {}
 public void pthread_attr_setstacksize(const pointer attr, const ulong size, int out) {}
 public void pthread_attr_destroy(const pointer attr, int out) {}
+public void pthread_attr_setdetachstate(const pointer attr, const int state, int out) {}
 public void dlopen(const pointer path, const int mode, pointer out) {}
 public void dlsym(const pointer lib, const pointer name, pointer out) {}
 public void __ulock_wait(const int op, const pointer addr, const long value, const int timeout, int out) {}
@@ -1047,6 +1048,11 @@ public void thread_spawn(const pointer fn, const pointer arg, const ulong stackS
     fly.runtime.pthread_attr_init(attr, rc)
     if rc == 0 {
         fly.runtime.pthread_attr_setstacksize(attr, stackSize, rc)
+    }
+    if rc == 0 {
+        // detached (PTHREAD_CREATE_DETACHED = 2): nothing is kept for a
+        // pthread_join; fly.sync waits on the thread's own state word
+        fly.runtime.pthread_attr_setdetachstate(attr, 2, rc)
     }
     if rc == 0 {
         fly.runtime.pthread_create(th, attr, fn, arg, rc)

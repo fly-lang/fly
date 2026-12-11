@@ -508,6 +508,12 @@ public class CodeGenIntrinsics {
         if CodeGenIntrinsics.genStrBuffer(cge, node) {
             return
         }
+        if CodeGenIntrinsics.genThreadBuiltin(cge, node) {
+            return
+        }
+        if CodeGenIntrinsics.genAtomic64(cge, node) {
+            return
+        }
         LLVM llvm = cge.getLLVM()
         pointer b = cge.getBuilder()
         CodeGenModule cgm = cge.getCgm()
@@ -627,6 +633,193 @@ public class CodeGenIntrinsics {
         pointer ni
         llvm.buildPtrToInt(b, nd, i64t, "srea.i", ni)
         CodeGenIntrinsics.storeIntOut(cge, ni, 64, args.get(2))
+        return true
+    }
+
+    // genAtomic64 — the runtime's four 8-byte atomics (fly-lang/fly#217) become
+    // LLVM atomic instructions, sequentially consistent, in the caller; their
+    // bodies in the runtime serve a std built by the 0.18.0 seed. Returns false
+    // for any other function.
+    //   atomic_load_i64(addr, out)                     load atomic
+    //   atomic_store_i64(addr, val)                    atomicrmw xchg
+    //   atomic_cas_i64(addr, expected, desired, out)   cmpxchg; out = the value found
+    //   atomic_fetch_add_i64(addr, delta, out)         atomicrmw add; out = the value before
+    public static bool genAtomic64(const CodeGenExpr cge, const SemaCall node) {
+        SemaFunctionBase fn = node.getFunction()
+        string fname = fn.getName()
+        bool isLoad = str.equals(fname, "atomic_load_i64")
+        bool isStore = str.equals(fname, "atomic_store_i64")
+        bool isCas = str.equals(fname, "atomic_cas_i64")
+        bool isAdd = str.equals(fname, "atomic_fetch_add_i64")
+        bool known = isLoad || isStore
+        if isCas {
+            known = true
+        }
+        if isAdd {
+            known = true
+        }
+        if known == false {
+            return false
+        }
+        LLVM llvm = cge.getLLVM()
+        pointer b = cge.getBuilder()
+        CodeGenModule cgm = cge.getCgm()
+        List<SemaExpr> args = node.getArgs()
+        List<SemaParam> params = fn.getParams()
+        pointer i64t
+        llvm.int64TypeInContext(cgm.getCtx(), i64t)
+        int seqCst = 7
+        pointer pv = cge.gen(args.get(0))
+        pointer addr
+        llvm.buildIntToPtr(b, pv, cge.ptrType(), "atomic.ptr", addr)
+        if isLoad {
+            pointer lv
+            llvm.buildLoad2(b, i64t, addr, "atomic.load", lv)
+            llvm.setOrdering(lv, seqCst)
+            llvm.buildStore(b, lv, cge.genAddr(args.get(1)))
+            return true
+        }
+        // the i64 operand: arg 1 for store and fetch_add, arg 2 (desired) for cas
+        int valIdx = 1
+        if isCas {
+            valIdx = 2
+        }
+        SemaExpr ve = args.get(valIdx)
+        SemaParam vp = params.get(valIdx)
+        pointer vv0 = cge.gen(ve)
+        pointer vv = cge.coerce(vv0, ve.getType(), vp.getType())
+        if isStore {
+            pointer old
+            llvm.buildAtomicRMW(b, 0, addr, vv, seqCst, old)    // 0 = xchg
+            return true
+        }
+        if isAdd {
+            pointer prev
+            llvm.buildAtomicRMW(b, 1, addr, vv, seqCst, prev)   // 1 = add
+            llvm.buildStore(b, prev, cge.genAddr(args.get(2)))
+            return true
+        }
+        SemaExpr ee = args.get(1)
+        SemaParam ep = params.get(1)
+        pointer ev0 = cge.gen(ee)
+        pointer expected = cge.coerce(ev0, ee.getType(), ep.getType())
+        pointer pair
+        llvm.buildAtomicCmpXchg(b, addr, expected, vv, seqCst, pair)
+        pointer found
+        llvm.buildExtractValue(b, pair, 0, "atomic.old", found)
+        llvm.buildStore(b, found, cge.genAddr(args.get(3)))
+        return true
+    }
+
+    // genThreadBuiltin — three runtime functions only generated code can answer
+    // (fly-lang/fly#414), which fly.sync calls; their bodies in the runtime
+    // serve a std built by the 0.18.0 seed. Returns false for any other function.
+    //   fn_run(at, slot, out) the function value stored at `at` called with the
+    //                         failure slot `slot` in place of the current one,
+    //                         and no check after it; out = true
+    //   thread_entry(out)     the address of this module's thread entry
+    //                         (CodeGenModule.threadEntryFn)
+    //   err_raise(src, out)   the failure in the slot `src` joins the failure
+    //                         slot of the function being generated (err_attach);
+    //                         out = true. The caller returns right after, and
+    //                         its own caller finds the failure.
+    public static bool genThreadBuiltin(const CodeGenExpr cge, const SemaCall node) {
+        SemaFunctionBase fn = node.getFunction()
+        string fname = fn.getName()
+        bool isEntry = str.equals(fname, "thread_entry")
+        bool isRaise = str.equals(fname, "err_raise")
+        bool isRun = str.equals(fname, "fn_run")
+        bool known = isEntry || isRaise
+        if isRun {
+            known = true
+        }
+        if known == false {
+            return false
+        }
+        LLVM llvm = cge.getLLVM()
+        pointer b = cge.getBuilder()
+        CodeGenModule cgm = cge.getCgm()
+        List<SemaExpr> args = node.getArgs()
+        List<SemaParam> params = fn.getParams()
+        pointer ptrTy = cge.ptrType()
+        if isEntry {
+            pointer entry = cgm.threadEntryFn()
+            pointer i64t
+            llvm.int64TypeInContext(cgm.getCtx(), i64t)
+            pointer ev
+            llvm.buildPtrToInt(b, entry, i64t, "thread.entry", ev)
+            pointer outA = cge.genAddr(args.get(0))
+            llvm.buildStore(b, ev, outA)
+            return true
+        }
+        if isRun {
+            // the code and the environment stored at `at`, called with the
+            // given slot; out = true
+            pointer atV = cge.gen(args.get(0))
+            pointer at
+            llvm.buildIntToPtr(b, atV, ptrTy, "run.at", at)
+            pointer code
+            llvm.buildLoad2(b, ptrTy, at, "run.code", code)
+            pointer i8t
+            llvm.int8TypeInContext(cgm.getCtx(), i8t)
+            pointer i64t
+            llvm.int64TypeInContext(cgm.getCtx(), i64t)
+            List<pointer> idx = new List<pointer>()
+            pointer off8
+            llvm.constInt(i64t, 8, false, off8)
+            idx.add(off8)
+            pointer envP
+            cgm.getCg().buildGEP2N(b, i8t, at, idx, "run.envp", envP)
+            pointer env
+            llvm.buildLoad2(b, ptrTy, envP, "run.env", env)
+            pointer slotV = cge.gen(args.get(1))
+            pointer slot
+            llvm.buildIntToPtr(b, slotV, ptrTy, "run.slot", slot)
+            pointer voidTy
+            llvm.voidTypeInContext(cgm.getCtx(), voidTy)
+            List<pointer> bps = new List<pointer>()
+            bps.add(ptrTy)
+            bps.add(ptrTy)
+            pointer bodyTy
+            cgm.getCg().functionTypeN(voidTy, bps, false, bodyTy)
+            List<pointer> bargs = new List<pointer>()
+            bargs.add(slot)
+            bargs.add(env)
+            pointer cv
+            cgm.getCg().buildCallN(b, bodyTy, code, bargs, "", cv)
+            delete bargs
+            delete bps
+            delete idx
+            pointer i1r
+            llvm.int1TypeInContext(cgm.getCtx(), i1r)
+            pointer ran
+            llvm.constInt(i1r, 1, false, ran)
+            SemaParam ranP = params.get(2)
+            pointer ranA = cge.genAddr(args.get(2))
+            pointer ranV = cge.coerce(ran, SemaBuiltin.getBoolType(), ranP.getType())
+            llvm.buildStore(b, ranV, ranA)
+            return true
+        }
+        pointer sv = cge.gen(args.get(0))
+        pointer src
+        llvm.buildIntToPtr(b, sv, ptrTy, "raise.src", src)
+        List<pointer> tys = new List<pointer>()
+        tys.add(ptrTy)
+        tys.add(ptrTy)
+        List<pointer> cargs = new List<pointer>()
+        cargs.add(cge.getErrPtr())
+        cargs.add(src)
+        cgm.callVoidRt("err_attach", tys, cargs)
+        delete cargs
+        delete tys
+        pointer i1t
+        llvm.int1TypeInContext(cgm.getCtx(), i1t)
+        pointer yes
+        llvm.constInt(i1t, 1, false, yes)
+        SemaParam okP = params.get(1)
+        pointer okA = cge.genAddr(args.get(1))
+        pointer okV = cge.coerce(yes, SemaBuiltin.getBoolType(), okP.getType())
+        llvm.buildStore(b, okV, okA)
         return true
     }
 

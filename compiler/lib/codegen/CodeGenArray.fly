@@ -782,13 +782,7 @@ public class CodeGenArray {
 
         cge.position(liveBB)
         pointer hdr = CodeGenArray.headerOf(cge, dataPtr, "aret.hdr")
-        pointer rc
-        llvm.buildLoad2(b, i64t, hdr, "aret.rc", rc)
-        pointer one
-        llvm.constInt(i64t, 1, false, one)
-        pointer rc1
-        llvm.buildAdd(b, rc, one, "aret.rc1", rc1)
-        llvm.buildStore(b, rc1, hdr)
+        cge.getCgm().emitCountAdd(b, hdr, 1, "aret.rc1")
         cge.br(doneBB)
 
         cge.position(doneBB)
@@ -854,13 +848,7 @@ public class CodeGenArray {
 
         cge.position(liveBB)
         pointer hdr = CodeGenArray.headerOf(cge, dataPtr, "arel.hdr")
-        pointer rc
-        llvm.buildLoad2(b, i64t, hdr, "arel.rc", rc)
-        pointer one
-        llvm.constInt(i64t, 1, false, one)
-        pointer rc1
-        llvm.buildSub(b, rc, one, "arel.rc1", rc1)
-        llvm.buildStore(b, rc1, hdr)
+        pointer rc1 = cge.getCgm().emitCountAdd(b, hdr, 0 - 1, "arel.rc1")
         pointer zero64
         llvm.constInt(i64t, 0, false, zero64)
         pointer isZero

@@ -1,0 +1,12 @@
+// fly-lang/fly#433: `wait` waits for the threads a body started; an abstract
+// method has no body.
+abstract class Handler {
+
+    public Handler() {
+    }
+
+    abstract void serve(const int id) wait
+}
+
+void main() {
+}

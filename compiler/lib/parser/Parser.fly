@@ -1939,13 +1939,14 @@ public class Parser {
     }
 
     // parseSigMods — the modifiers written after the `)` of a function's or a
-    // method's parameters, in either order: `nofail` (fly-lang/fly#317) and
-    // `wipe` (fly-lang/fly#429): 0 none, 1 `nofail`, 2 `wipe`, 3 both
-    // (ASTFunction.setSigMods). A word written twice is left for the caller,
-    // which then expects the body.
+    // method's parameters, in any order: `nofail` (fly-lang/fly#317), `wipe`
+    // (fly-lang/fly#429) and `wait` (fly-lang/fly#433): the sum of 1 `nofail`,
+    // 2 `wipe`, 4 `wait` (ASTFunction.setSigMods). A word written twice is left
+    // for the caller, which then expects the body.
     public int parseSigMods() {
         bool sawNofail = false
         bool sawWipe = false
+        bool sawWait = false
         bool go = true
         while go {
             if sawNofail == false && this.sigModHere("nofail") {
@@ -1954,6 +1955,9 @@ public class Parser {
             } elsif sawWipe == false && this.sigModHere("wipe") {
                 this.bump()
                 sawWipe = true
+            } elsif sawWait == false && this.sigModHere("wait") {
+                this.bump()
+                sawWait = true
             } else {
                 go = false
             }
@@ -1965,11 +1969,14 @@ public class Parser {
         if sawWipe {
             mods = mods + 2
         }
+        if sawWait {
+            mods = mods + 4
+        }
         return mods
     }
 
     // sigModHere — cur is the word `w` used as a modifier after a signature.
-    // Neither `nofail` nor `wipe` is a reserved word (fly-lang/fly#429): the
+    // None of `nofail`, `wipe` and `wait` is a reserved word (fly-lang/fly#429): the
     // word begins the NEXT declaration when `(` or `<` follows it (a function
     // or constructor named so) or a name and then `(` or `<` (its return type),
     // as in a header that declares functions without a body one after the

@@ -504,6 +504,153 @@ public class CodeGenModule {
         return doneBB
     }
 
+    // countAddFn — `fly.count.add(ptr count, i64 delta) -> i64`, internal to this
+    // module, built on first use: every update of the count of a string, an
+    // array or an environment (fly-lang/fly#432). While the program has one
+    // thread it is a plain load, add and store; from the first spawn on it is
+    // an atomic add, since two threads may hold the same value. Which one is
+    // read from the runtime's word (thread_flag), whose address the module
+    // keeps in `fly.threaded.p` after its first update. Returns the new count.
+    public pointer countAddFn() {
+        LLVM llvm = this.cg.getLLVM()
+        pointer f
+        llvm.getNamedFunction(this.module, "fly.count.add", f)
+        if f != 0 {
+            return f
+        }
+        pointer ptrTy = this.types.ptrType()
+        pointer i64t
+        llvm.int64TypeInContext(this.ctx, i64t)
+        pointer i32t
+        llvm.int32TypeInContext(this.ctx, i32t)
+        pointer fty = this.countAddTy()
+        llvm.addFunction(this.module, "fly.count.add", fty, f)
+        llvm.setLinkage(f, 8)                       // internal
+        pointer cache
+        llvm.addGlobal(this.module, ptrTy, "fly.threaded.p", cache)
+        pointer nullP
+        llvm.constPointerNull(ptrTy, nullP)
+        llvm.setInitializer(cache, nullP)
+        llvm.setLinkage(cache, 8)
+
+        pointer savedLoc = 0
+        if this.dbg != null {
+            savedLoc = this.dbg.suspend()
+        }
+        pointer nb
+        llvm.createBuilderInContext(this.ctx, nb)
+        pointer entry
+        llvm.appendBasicBlockInContext(this.ctx, f, "entry", entry)
+        pointer firstBB
+        llvm.appendBasicBlockInContext(this.ctx, f, "first", firstBB)
+        pointer testBB
+        llvm.appendBasicBlockInContext(this.ctx, f, "test", testBB)
+        pointer plainBB
+        llvm.appendBasicBlockInContext(this.ctx, f, "plain", plainBB)
+        pointer atomBB
+        llvm.appendBasicBlockInContext(this.ctx, f, "atomic", atomBB)
+        pointer addr
+        llvm.getParam(f, 0, addr)
+        pointer delta
+        llvm.getParam(f, 1, delta)
+
+        llvm.positionBuilderAtEnd(nb, entry)
+        pointer known
+        llvm.buildLoad2(nb, ptrTy, cache, "flag.p", known)
+        pointer isNull
+        llvm.buildICmp(nb, 32, known, nullP, "flag.none", isNull)    // 32 = EQ
+        pointer br0
+        llvm.buildCondBr(nb, isNull, firstBB, testBB, br0)
+
+        // the module's first update: ask the runtime where its word is
+        llvm.positionBuilderAtEnd(nb, firstBB)
+        List<pointer> noTys = new List<pointer>()
+        pointer askTy
+        this.cg.functionTypeN(i64t, noTys, false, askTy)
+        pointer ask
+        llvm.getNamedFunction(this.module, "thread_flag", ask)
+        if ask == 0 {
+            llvm.addFunction(this.module, "thread_flag", askTy, ask)
+        }
+        List<pointer> noArgs = new List<pointer>()
+        pointer got
+        this.cg.buildCallN(nb, askTy, ask, noArgs, "flag.addr", got)
+        pointer gotP
+        llvm.buildIntToPtr(nb, got, ptrTy, "flag.new", gotP)
+        llvm.buildStore(nb, gotP, cache)
+        pointer br1
+        llvm.buildBr(nb, testBB, br1)
+
+        llvm.positionBuilderAtEnd(nb, testBB)
+        pointer flagP
+        llvm.buildLoad2(nb, ptrTy, cache, "flag.at", flagP)
+        pointer flag
+        llvm.buildLoad2(nb, i32t, flagP, "flag", flag)
+        pointer zero32
+        llvm.constInt(i32t, 0, false, zero32)
+        pointer threaded
+        llvm.buildICmp(nb, 33, flag, zero32, "threaded", threaded)   // 33 = NE
+        pointer br2
+        llvm.buildCondBr(nb, threaded, atomBB, plainBB, br2)
+
+        llvm.positionBuilderAtEnd(nb, plainBB)
+        pointer rc
+        llvm.buildLoad2(nb, i64t, addr, "count", rc)
+        pointer rc1
+        llvm.buildAdd(nb, rc, delta, "count.new", rc1)
+        llvm.buildStore(nb, rc1, addr)
+        pointer r1
+        llvm.buildRet(nb, rc1, r1)
+
+        llvm.positionBuilderAtEnd(nb, atomBB)
+        pointer old
+        llvm.buildAtomicRMW(nb, 1, addr, delta, 7, old)              // 1 = add, 7 = seq_cst
+        pointer rc2
+        llvm.buildAdd(nb, old, delta, "count.anew", rc2)
+        pointer r2
+        llvm.buildRet(nb, rc2, r2)
+
+        delete noArgs
+        delete noTys
+        llvm.disposeBuilder(nb)
+        if this.dbg != null {
+            this.dbg.resume(savedLoc)
+        }
+        return f
+    }
+
+    // countAddTy — `i64 (ptr, i64)`, the type of countAddFn.
+    public pointer countAddTy() {
+        LLVM llvm = this.cg.getLLVM()
+        pointer i64t
+        llvm.int64TypeInContext(this.ctx, i64t)
+        List<pointer> ps = new List<pointer>()
+        ps.add(this.types.ptrType())
+        ps.add(i64t)
+        pointer fty
+        this.cg.functionTypeN(i64t, ps, false, fty)
+        delete ps
+        return fty
+    }
+
+    // emitCountAdd — `delta` added to the count at `addr` with the builder `b`,
+    // plain or atomic as countAddFn decides; the new count.
+    public pointer emitCountAdd(const pointer b, const pointer addr, const long delta, const string name) {
+        LLVM llvm = this.cg.getLLVM()
+        pointer i64t
+        llvm.int64TypeInContext(this.ctx, i64t)
+        pointer d
+        llvm.constInt(i64t, delta, true, d)
+        pointer fn = this.countAddFn()
+        List<pointer> args = new List<pointer>()
+        args.add(addr)
+        args.add(d)
+        pointer cv
+        this.cg.buildCallN(b, this.countAddTy(), fn, args, name, cv)
+        delete args
+        return cv
+    }
+
     // emitStrRetain — one more reference to the string whose bytes are at
     // `dataPtr`. Nothing for the empty string, nor for a constant (a literal:
     // its count would only grow).
@@ -512,17 +659,9 @@ public class CodeGenModule {
         if llvm.isConstantValue(dataPtr) {
             return
         }
-        pointer i64t
-        llvm.int64TypeInContext(this.ctx, i64t)
         pointer doneBB = this.strLiveBlock(dataPtr, "sret")
         pointer hdr = this.strCountAddr(dataPtr)
-        pointer rc
-        llvm.buildLoad2(this.builder, i64t, hdr, "sret.rc", rc)
-        pointer one
-        llvm.constInt(i64t, 1, false, one)
-        pointer rc1
-        llvm.buildAdd(this.builder, rc, one, "sret.rc1", rc1)
-        llvm.buildStore(this.builder, rc1, hdr)
+        this.emitCountAdd(this.builder, hdr, 1, "sret.rc1")
         pointer br
         llvm.buildBr(this.builder, doneBB, br)
         llvm.positionBuilderAtEnd(this.builder, doneBB)
@@ -574,16 +713,8 @@ public class CodeGenModule {
         if llvm.isConstantValue(env) {
             return
         }
-        pointer i64t
-        llvm.int64TypeInContext(this.ctx, i64t)
         pointer doneBB = this.strLiveBlock(env, "eret")
-        pointer rc
-        llvm.buildLoad2(this.builder, i64t, env, "eret.rc", rc)
-        pointer one
-        llvm.constInt(i64t, 1, false, one)
-        pointer rc1
-        llvm.buildAdd(this.builder, rc, one, "eret.rc1", rc1)
-        llvm.buildStore(this.builder, rc1, env)
+        this.emitCountAdd(this.builder, env, 1, "eret.rc1")
         pointer br
         llvm.buildBr(this.builder, doneBB, br)
         llvm.positionBuilderAtEnd(this.builder, doneBB)
@@ -649,13 +780,7 @@ public class CodeGenModule {
         llvm.int64TypeInContext(this.ctx, i64t)
         pointer pty = this.types.ptrType()
         pointer doneBB = this.strLiveBlock(env, "erel")
-        pointer rc
-        llvm.buildLoad2(nb, i64t, env, "erel.rc", rc)
-        pointer one
-        llvm.constInt(i64t, 1, false, one)
-        pointer rc1
-        llvm.buildSub(nb, rc, one, "erel.rc1", rc1)
-        llvm.buildStore(nb, rc1, env)
+        pointer rc1 = this.emitCountAdd(nb, env, 0 - 1, "erel.rc1")
         pointer zero
         llvm.constInt(i64t, 0, false, zero)
         pointer last
@@ -2917,6 +3042,13 @@ public class CodeGenModule {
         // so a destructor that fails in it is reported and sets the exit code when
         // main ended cleanly, or is reported as attached when main failed.
         llvm.positionBuilderAtEnd(this.builder, tdBB)
+        // the end of main waits for every thread still running
+        // (fly-lang/fly#433), before the objects are released
+        List<pointer> waTys = new List<pointer>()
+        List<pointer> waArgs = new List<pointer>()
+        this.callVoidRt("thread_wait_all", waTys, waArgs)
+        delete waArgs
+        delete waTys
         List<pointer> tdArgs = new List<pointer>()
         tdArgs.add(errSlot)
         pointer tdc
@@ -3010,8 +3142,10 @@ public class CodeGenModule {
         // a `wipe` function (fly-lang/fly#430): the body goes into an internal
         // function of the same type, and the function itself becomes the
         // wrapper that frees what a call to the body created (emitWipeWrapper)
+        // a `wait` function (fly-lang/fly#433) has the same wrapper, which
+        // waits for the threads the body started
         pointer wipeOuter = 0
-        if fn.isWipe() && fn.getBody() != null {
+        if (fn.isWipe() || fn.isWait()) && fn.getBody() != null {
             wipeOuter = f
             string bodyName = str.concat(this.mangle(fn), ".wipe")
             llvm.addFunction(this.module, bodyName, fn.getLlvmFnType(), f)
@@ -3143,7 +3277,14 @@ public class CodeGenModule {
         }
     }
 
-    // emitWipeWrapper — the function `fn`, marked `wipe` (fly-lang/fly#430), as
+    // emitWipeWrapper — the wrapper of a function marked `wipe`, `wait` or both.
+    // `wait` (fly-lang/fly#433): a frame on the wrapper's stack becomes the
+    // thread's innermost wait call (thread_wait_enter); after the body,
+    // thread_wait_leave waits for every thread started during the call and
+    // brings the failures of their bodies, which join the call's error as a
+    // failing destructor does. With both words the threads end first, then
+    // what the call created is released.
+    // The function `fn`, marked `wipe` (fly-lang/fly#430), as
     // `outer`: a frame on its stack becomes the thread's innermost wipe call
     // (obj_wipe_enter), the body `inner` runs with the same arguments, then
     // @__fly_wipe_run releases every object the call created, its destructors
@@ -3169,14 +3310,30 @@ public class CodeGenModule {
         llvm.int8TypeInContext(this.ctx, i8Ty)
         pointer frameTy
         llvm.arrayType(i8Ty, 96, frameTy)
-        pointer frame
-        llvm.buildAlloca(b, frameTy, "wipe.frame", frame)
-        llvm.setAlignment(frame, 16)
+        bool wipes = fn.isWipe()
+        bool waits = fn.isWait()
+        pointer frame = 0
         List<pointer> fTys = new List<pointer>()
         fTys.add(ptrTy)
         List<pointer> fArgs = new List<pointer>()
-        fArgs.add(frame)
-        this.callVoidRt("obj_wipe_enter", fTys, fArgs)
+        if wipes {
+            llvm.buildAlloca(b, frameTy, "wipe.frame", frame)
+            llvm.setAlignment(frame, 16)
+            fArgs.add(frame)
+            this.callVoidRt("obj_wipe_enter", fTys, fArgs)
+        }
+        // `wait` (fly-lang/fly#433): a frame of this call becomes the thread's
+        // innermost wait call; the threads started from here on belong to it
+        pointer waitFrame = 0
+        List<pointer> wArgs = new List<pointer>()
+        if waits {
+            pointer waitTy
+            llvm.arrayType(i8Ty, 64, waitTy)
+            llvm.buildAlloca(b, waitTy, "wait.frame", waitFrame)
+            llvm.setAlignment(waitFrame, 16)
+            wArgs.add(waitFrame)
+            this.callVoidRt("thread_wait_enter", fTys, wArgs)
+        }
         List<pointer> args = new List<pointer>()
         int i = 0
         while i < nargs {
@@ -3189,7 +3346,23 @@ public class CodeGenModule {
         this.cg.buildCallN(b, fn.getLlvmFnType(), inner, args, "", cv)
         pointer errParam
         llvm.getParam(outer, 0, errParam)
-        if this.wipeChecks {
+        // the body has returned or failed: the threads first. Their failures
+        // that no join took join the call's error as a failing destructor
+        // does (errMerge); then what the call created is released
+        if waits {
+            pointer waitErr = this.freshErrSlot("wait.err")
+            List<pointer> lTys = new List<pointer>()
+            lTys.add(ptrTy)
+            lTys.add(ptrTy)
+            List<pointer> lArgs = new List<pointer>()
+            lArgs.add(waitFrame)
+            lArgs.add(waitErr)
+            this.callVoidRt("thread_wait_leave", lTys, lArgs)
+            this.errMerge(errParam, waitErr)
+            delete lArgs
+            delete lTys
+        }
+        if wipes && this.wipeChecks {
             CodeGenExpr rcg = new CodeGenExpr(this)
             rcg.setFunction(fn)
             rcg.setErrPtr(errParam)
@@ -3250,13 +3423,15 @@ public class CodeGenModule {
             llvm.positionBuilderAtEnd(b, contBB)
             delete rcg
         }
-        pointer wipeErr = this.freshErrSlot("wipe.err")
         List<pointer> rArgs = new List<pointer>()
-        rArgs.add(wipeErr)
-        rArgs.add(frame)
-        pointer rv0
-        this.cg.buildCallN(b, this.wipeRunFnTy(), this.wipeRunFn(), rArgs, "", rv0)
-        this.errMerge(errParam, wipeErr)
+        if wipes {
+            pointer wipeErr = this.freshErrSlot("wipe.err")
+            rArgs.add(wipeErr)
+            rArgs.add(frame)
+            pointer rv0
+            this.cg.buildCallN(b, this.wipeRunFnTy(), this.wipeRunFn(), rArgs, "", rv0)
+            this.errMerge(errParam, wipeErr)
+        }
         if fn.isNofail() {
             pointer i32
             llvm.int32TypeInContext(this.ctx, i32)
@@ -3287,6 +3462,7 @@ public class CodeGenModule {
         this.helperLeave(callerBB, savedLoc)
         delete rArgs
         delete args
+        delete wArgs
         delete fArgs
         delete fTys
     }
@@ -5139,6 +5315,123 @@ public class CodeGenModule {
         delete epTys
         delete ps
         return fn
+    }
+
+    // threadEntryFn — `__fly_thread_entry`, internal to this module, built on
+    // first use: the C function a thread of fly.sync.spawn starts in
+    // (fly-lang/fly#414). Its argument is the thread's state block (the layout
+    // is in the runtime, ObjHeapState.fly): the body's code and environment,
+    // then the failure slot the body is called with, so that a failure of the
+    // body stays in the block for whoever joins. The thread's reference to the
+    // environment is given back, then the runtime's thread_end wakes the joiner.
+    // On Windows `i32 (ptr)`, a thread start routine; elsewhere `ptr (ptr)`.
+    public pointer threadEntryFn() {
+        LLVM llvm = this.cg.getLLVM()
+        pointer f
+        llvm.getNamedFunction(this.module, "__fly_thread_entry", f)
+        if f != 0 {
+            return f
+        }
+        pointer ptrTy = this.types.ptrType()
+        pointer voidTy
+        llvm.voidTypeInContext(this.ctx, voidTy)
+        pointer i32Ty
+        llvm.int32TypeInContext(this.ctx, i32Ty)
+        pointer i8t
+        llvm.int8TypeInContext(this.ctx, i8t)
+        pointer i64t
+        llvm.int64TypeInContext(this.ctx, i64t)
+        List<pointer> ps = new List<pointer>()
+        ps.add(ptrTy)
+        pointer fty
+        if this.windowsTarget {
+            this.cg.functionTypeN(i32Ty, ps, false, fty)
+        } else {
+            this.cg.functionTypeN(ptrTy, ps, false, fty)
+        }
+        llvm.addFunction(this.module, "__fly_thread_entry", fty, f)
+        llvm.setLinkage(f, 8)                       // internal
+
+        // no subprogram: the caller's debug location must not follow
+        pointer savedLoc = 0
+        if this.dbg != null {
+            savedLoc = this.dbg.suspend()
+        }
+        pointer nb
+        llvm.createBuilderInContext(this.ctx, nb)
+        pointer saved = this.swapBuilder(nb)
+        pointer entry
+        llvm.appendBasicBlockInContext(this.ctx, f, "entry", entry)
+        llvm.positionBuilderAtEnd(nb, entry)
+        pointer st
+        llvm.getParam(f, 0, st)
+        pointer code
+        llvm.buildLoad2(nb, ptrTy, st, "thread.code", code)
+        List<pointer> i8 = new List<pointer>()
+        pointer off8
+        llvm.constInt(i64t, 8, false, off8)
+        i8.add(off8)
+        pointer envP
+        this.cg.buildGEP2N(nb, i8t, st, i8, "thread.envp", envP)
+        pointer env
+        llvm.buildLoad2(nb, ptrTy, envP, "thread.env", env)
+        List<pointer> i16 = new List<pointer>()
+        pointer off16
+        llvm.constInt(i64t, 16, false, off16)
+        i16.add(off16)
+        pointer errP
+        this.cg.buildGEP2N(nb, i8t, st, i16, "thread.err", errP)
+
+        // the wait call the thread belongs to (fly-lang/fly#433)
+        List<pointer> stTys = new List<pointer>()
+        stTys.add(ptrTy)
+        List<pointer> stArgs = new List<pointer>()
+        stArgs.add(st)
+        this.callVoidRt("thread_begin", stTys, stArgs)
+        delete stArgs
+        delete stTys
+
+        // the body: `void (errPtr, env)`, the code of a `(void)()` value
+        List<pointer> bps = new List<pointer>()
+        bps.add(ptrTy)
+        bps.add(ptrTy)
+        pointer bodyTy
+        this.cg.functionTypeN(voidTy, bps, false, bodyTy)
+        List<pointer> bargs = new List<pointer>()
+        bargs.add(errP)
+        bargs.add(env)
+        pointer cv
+        this.cg.buildCallN(nb, bodyTy, code, bargs, "", cv)
+        this.emitEnvRelease(env)
+
+        List<pointer> etys = new List<pointer>()
+        etys.add(ptrTy)
+        List<pointer> eargs = new List<pointer>()
+        eargs.add(st)
+        this.callVoidRt("thread_end", etys, eargs)
+        pointer r
+        if this.windowsTarget {
+            pointer zero
+            llvm.constInt(i32Ty, 0, true, zero)
+            llvm.buildRet(nb, zero, r)
+        } else {
+            pointer nullP
+            llvm.constPointerNull(ptrTy, nullP)
+            llvm.buildRet(nb, nullP, r)
+        }
+        delete eargs
+        delete etys
+        delete bargs
+        delete bps
+        delete i16
+        delete i8
+        delete ps
+        this.swapBuilder(saved)
+        llvm.disposeBuilder(nb)
+        if this.dbg != null {
+            this.dbg.resume(savedLoc)
+        }
+        return f
     }
 
     // emitCrashInit — (0.16) before the program runs, install the crash report: a

@@ -396,6 +396,7 @@ public List<string> declarationKeywords() {
     k.add("final")
     k.add("nofail")
     k.add("wipe")
+    k.add("wait")
     return k
 }
 
