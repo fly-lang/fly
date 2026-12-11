@@ -59,7 +59,8 @@ public class CodeGenExprOps {
         // write is range-checked exactly like a read.
         if left.getKind() == SemaKind.ARRAY_ACCESS {
             pointer eaddr = cge.genAddr(left)
-            CodeGenExprOps.storeOwned(cge, eaddr, rhs, right, left.getType())
+            pointer adata = cge.getLastArrayData()
+            CodeGenExprOps.storeOwned(cge, eaddr, rhs, right, left.getType(), adata)
             node.setLlvmValue(rhs)
             return
         }
@@ -78,6 +79,13 @@ public class CodeGenExprOps {
         if alt != null {
             if alt.isArray() {
                 pointer aaddr = cge.genAddr(left)
+                // an array a wipe call made may not outlive the call
+                // (fly-lang/fly#437)
+                if left.isStaticStorage() {
+                    cge.getCgm().emitWipeCheckValue(cge, 0, 0, rhs, alt, "in a static field")
+                } elsif left.getKind() == SemaKind.MEMBER || left.getKind() == SemaKind.ATTRIBUTE {
+                    cge.getCgm().emitWipeCheckValue(cge, aaddr, 0, rhs, alt, "in an object that outlives the call")
+                }
                 if cge.isMoved(right) == false {
                     CodeGenArray.retainValueIfLValue(cge, rhs, right)
                 }
@@ -145,9 +153,9 @@ public class CodeGenExprOps {
                 // outlive the call stops the program (fly-lang/fly#431)
                 SemaKind lk = left.getKind()
                 if left.isStaticStorage() {
-                    cge.getCgm().emitWipeCheck(cge, 0, rhs, CodeGenModule.wipeWhat(lt, "in a static field"))
+                    cge.getCgm().emitWipeCheck(cge, 0, 0, rhs, 0, CodeGenModule.wipeWhat(lt, "in a static field"))
                 } elsif lk == SemaKind.MEMBER || lk == SemaKind.ATTRIBUTE {
-                    cge.getCgm().emitWipeCheck(cge, addr, rhs,
+                    cge.getCgm().emitWipeCheck(cge, addr, 0, rhs, 0,
                         CodeGenModule.wipeWhat(lt, "in an object that outlives the call"))
                 }
             }
@@ -216,9 +224,10 @@ public class CodeGenExprOps {
     }
 
     // wipeCheckStructAt — a struct `src` of class `sc` is about to be copied into
-    // `left` at `dst`: when that is a field or a static, check the object
-    // references it holds (fly-lang/fly#431). A local or a parameter is not
-    // checked: a copy of it into a field is.
+    // `left` at `dst`: when that is a field, a static or an array element,
+    // check the object references and arrays it holds (fly-lang/fly#431,
+    // fly-lang/fly#437). A local or a parameter is not checked: a copy of it
+    // into a field is.
     public static void wipeCheckStructAt(const CodeGenExpr cge, const SemaExpr left, const pointer dst,
             const pointer src, const SemaClassType sc) {
         if left == null {
@@ -226,12 +235,16 @@ public class CodeGenExprOps {
         }
         CodeGenModule cgm = cge.getCgm()
         if left.isStaticStorage() {
-            cgm.emitWipeCheckStruct(cge, 0, src, sc, "in a static field")
+            cgm.emitWipeCheckStruct(cge, 0, 0, src, sc, "in a static field")
             return
         }
         SemaKind k = left.getKind()
         if k == SemaKind.MEMBER || k == SemaKind.ATTRIBUTE {
-            cgm.emitWipeCheckStruct(cge, dst, src, sc, "in an object that outlives the call")
+            cgm.emitWipeCheckStruct(cge, dst, 0, src, sc, "in an object that outlives the call")
+        } elsif k == SemaKind.ARRAY_ACCESS {
+            // an element: the array whose element address was just computed
+            // (fly-lang/fly#437)
+            cgm.emitWipeCheckStruct(cge, cge.getLastArrayData(), 1, src, sc, "in an array that outlives the call")
         }
     }
 
@@ -339,7 +352,8 @@ public class CodeGenExprOps {
     // nobody else holds, an array retained when it comes from a variable, then
     // what the slot held released, then the store (fly-lang/fly#324).
     public static void storeOwned(const CodeGenExpr cge, const pointer addr, const pointer val,
-            const SemaExpr right, const SemaType t) {
+            const SemaExpr right, const SemaType t,
+            const pointer arrData) {
         pointer v = val
         if t != null {
             if t.isString() || t.isFunction() {
@@ -352,7 +366,7 @@ public class CodeGenExprOps {
                 CodeGenOwn.releaseAt(cge, addr, t)
             }
         }
-        CodeGenArray.storeElement(cge, addr, v, t)
+        CodeGenArray.storeElement(cge, addr, v, t, arrData, false)
     }
 
     // assignStructOut — assigning a STRUCT to a PARAMETER copies the aggregate into

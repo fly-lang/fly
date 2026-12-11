@@ -240,13 +240,8 @@ public class CodeGenIntrinsics {
             // its slot: an object created by a wipe call it outlives stops
             // there (fly-lang/fly#431)
             pointer holder = CodeGenIntrinsics.slotHolder(cge)
+            cge.getCgm().emitWipeCheckValue(cge, holder, 0, vv, ve.getType(), "in a container that outlives the call")
             SemaClassType psc = CodeGenOwn.structOf(ve.getType())
-            if psc != null {
-                cge.getCgm().emitWipeCheckStruct(cge, holder, vv, psc, "in a container that outlives the call")
-            } elsif CodeGenModule.isObjectRef(ve.getType()) {
-                cge.getCgm().emitWipeCheck(cge, holder, vv,
-                    CodeGenModule.wipeWhat(ve.getType(), "in a container that outlives the call"))
-            }
             // a struct is copied member by member into the slot, which then owns
             // its strings and arrays (fly-lang/fly#330)
             if psc != null {

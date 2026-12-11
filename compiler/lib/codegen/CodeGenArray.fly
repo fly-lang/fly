@@ -58,6 +58,11 @@ public class CodeGenArray {
             pointer total
             llvm.buildMul(b, nConst, elemSz, "arrbytes", total)
             dataPtr = cgm.emitRCBufferAlloc(total)
+            // an array that can hold objects, made while a wipe call runs,
+            // belongs to it (fly-lang/fly#437)
+            if CodeGenModule.holdsObjects(node.getType()) {
+                cgm.emitWipeArray(dataPtr, true)
+            }
             int i = 0
             while i < n {
                 SemaExpr el = vals.get(i)
@@ -73,7 +78,9 @@ public class CodeGenArray {
                 // (fly-lang/fly#324): `{"a", name}` copies both strings
                 SemaType elT = at.getElementType()
                 ev = CodeGenOwn.ownValue(cge, ev, el, elT)
-                CodeGenArray.storeElement(cge, elemPtr, ev, elT)
+                // a literal's array is made right here, in the running call:
+                // whatever goes in lives at least as long (no check)
+                CodeGenArray.storeElement(cge, elemPtr, ev, elT, dataPtr, true)
                 SemaClassType elS = CodeGenOwn.structOf(elT)
                 if elS != null {
                     if CodeGenOwn.ownedStructTemp(el) == false {
@@ -104,20 +111,21 @@ public class CodeGenArray {
     // field and leave the rest as it was (fly-lang/fly#272). Every other element
     // is one value and is stored as it comes.
     public static void storeElement(const CodeGenExpr cge, const pointer elemPtr, const pointer val,
-            const SemaType elemT) {
+            const SemaType elemT, const pointer arrData, const bool fresh) {
         LLVM llvm = cge.getLLVM()
         pointer b = cge.getBuilder()
         pointer sty = 0
-        // an array outlives every wipe call as far as the check can tell: an
-        // object one created stops there (fly-lang/fly#431)
+        // the array lives as long as the wipe call that made it (none: to the
+        // end of the program): what a call it outlives created stops there
+        // (fly-lang/fly#431, fly-lang/fly#437)
+        if fresh == false {
+            cge.getCgm().emitWipeCheckValue(cge, arrData, 1, val, elemT, "in an array that outlives the call")
+        }
         if elemT != null {
             SemaClassType ec = elemT.asClass()
             if ec != null {
                 if ec.getClassKind() == SemaClassKind.STRUCT {
                     sty = ec.getLlvmStructType()
-                    cge.getCgm().emitWipeCheckStruct(cge, 0, val, ec, "in an array")
-                } else {
-                    cge.getCgm().emitWipeCheck(cge, 0, val, CodeGenModule.wipeWhat(elemT, "in an array"))
                 }
             }
         }
@@ -239,6 +247,11 @@ public class CodeGenArray {
         // away), the zeroing has simply moved into the allocator. A block the
         // system cannot give stops the program as out of memory.
         pointer dataPtr = cgm.emitRCBufferAlloc(total)
+        // an array that can hold objects, made while a wipe call runs, belongs
+        // to it (fly-lang/fly#437)
+        if CodeGenModule.holdsObjects(at) {
+            cgm.emitWipeArray(dataPtr, true)
+        }
 
         // An array of CLASSES is born FULL: one `new C()` per index, built with the
         // no-argument constructor. The buffer alone would be a row of nulls and the
@@ -560,10 +573,10 @@ public class CodeGenArray {
         if isStruct {
             CodeGenClass.callFieldInit(cge, cls, slot)
         } else {
+            // the array and its default instances are made by the same call: no
+            // wipe check is needed here (fly-lang/fly#437)
             pointer obj = CodeGenClass.emitDefaultInstance(cge, cls)
             if obj != 0 {
-                cgm.emitWipeCheck(cge, 0, obj, str.concat(str.concat("a '", cls.getName()),
-                    "' created by a wipe call is stored in an array"))
                 llvm.buildStore(b, obj, slot)
             }
         }
@@ -618,6 +631,7 @@ public class CodeGenArray {
 
         cge.setErrPtr(errPtr)
         cgm.errMerge(errPtr, relErr)
+        cgm.emitWipeArray(dataPtr, false)
         cgm.freeHandle(CodeGenArray.headerOf(cge, dataPtr, "afail.hdr"))
         CodeGenError.takeFailExit(cge)
 
@@ -732,6 +746,7 @@ public class CodeGenArray {
         pointer last
         llvm.buildSub(b, lenV, one, "arow.last", last)
         CodeGenArray.emitDestroyBuilt(cge, dataPtr, last, rowT.getElementType())
+        cgm.emitWipeArray(dataPtr, false)
         cgm.freeHandle(CodeGenArray.headerOf(cge, dataPtr, "arow.hdr"))
         cge.br(doneBB)
 
@@ -859,6 +874,9 @@ public class CodeGenArray {
         SemaType elemT = at.getElementType()
         if CodeGenOwn.owns(elemT) {
             CodeGenArray.releaseElements(cge, slot, dataPtr, elemT)
+        }
+        if CodeGenModule.holdsObjects(at) {
+            cgm.emitWipeArray(dataPtr, false)
         }
         cgm.freeHandle(hdr)
         cge.br(doneBB)
@@ -1063,6 +1081,7 @@ public class CodeGenArray {
         pointer elemPtr
         cg.buildGEP2N(b, elemLL, dataPtr, gidx, "arr.elem", elemPtr)
         delete gidx
+        cge.setLastArrayData(dataPtr)
         return elemPtr
     }
 

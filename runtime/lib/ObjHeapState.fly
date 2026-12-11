@@ -76,6 +76,10 @@ class ObjHeapState {
     static pointer allocClass = 0   // the class's own state while an allocation serves a wipe call
     static pointer wipeTop = 0      // the innermost wipe call while no thread was spawned
     static pointer wipeGate = 0     // 4 bytes, `wipes` for the generated code (obj_wipe_gate)
+    static pointer arrTab = 0       // the arrays created by running wipe calls (fly-lang/fly#437)
+    static long arrCap = 0
+    static long arrUsed = 0         // entries and tombstones
+    static long arrLive = 0         // entries
     public ObjHeapState() { }
 }
 
@@ -2650,23 +2654,229 @@ private void ohWipeFrameOf(const pointer p, long out) {
     out = f
 }
 
-// obj_wipe_held — may the object `obj` be stored at `holder` (fly-lang/fly#431)?
-// 0 yes, 1 no: `obj` was created by a wipe call and `holder` outlives it. The
-// holder is the address of a field of an object (it lives as long as the
-// object), or 0 for what lives until the end of the program (a static field,
-// an array). An address outside the object heap (a struct on the stack) is
-// not judged. It may be stored when the holder belongs to the same call or to
-// one nested in it, which ends first.
-public void obj_wipe_held(const pointer holder, const pointer obj, int out) {
+// ── the arrays of the wipe calls (fly-lang/fly#437) ─────────────────────────
+//
+// An array is a reference-counted buffer outside the object heap: nothing in
+// it says which wipe call created it. The runtime keeps the record instead:
+// one table, its data pointer to the frame of the call that was running when
+// it was made (obj_wipe_array_new), dropped when the buffer is freed
+// (obj_wipe_array_gone) or when the call ends (obj_wipe_exit). The generated
+// code calls both only while a wipe call runs (the gate). Open addressing,
+// 16-byte entries { data, frame }; key 0 free, 1 a removed entry.
+
+// ohArrSlot — the entry of `key` in the array table, or the first free one on
+// its way (out: its address; 0 when the table has none yet).
+private void ohArrSlot(const long key, pointer out) {
     out = 0
-    long of = 0
-    ohWipeFrameOf(obj, of)
-    if of <= 0 {
+    pointer tab = ObjHeapState.arrTab
+    if tab == 0 {
+        return
+    }
+    long mask = ObjHeapState.arrCap - 1
+    long h = (key >> 4) & mask
+    pointer firstFree = 0
+    bool go = true
+    while go {
+        pointer e = tab + h * 16
+        long k = 0
+        llvm.ptrReadLong(e, 0, k)
+        if k == key {
+            out = e
+            go = false
+        } elsif k == 0 {
+            out = e
+            if firstFree != 0 {
+                out = firstFree
+            }
+            go = false
+        } else {
+            if k == 1 && firstFree == 0 {
+                firstFree = e
+            }
+            h = (h + 1) & mask
+        }
+    }
+}
+
+// ohArrGrow — a table of twice the entries (16 at first), the removed ones dropped.
+private void ohArrGrow() {
+    long oldCap = ObjHeapState.arrCap
+    pointer old = ObjHeapState.arrTab
+    long cap = 16
+    if oldCap != 0 {
+        cap = oldCap * 2
+    }
+    while ObjHeapState.arrLive * 2 >= cap {
+        cap = cap * 2
+    }
+    pointer nt = 0
+    fly.runtime.malloc((ulong)(cap * 16), nt)
+    if nt == 0 {
+        fly.runtime.mem_oom()
+    }
+    pointer bytes = cap * 16
+    llvm.memset(nt, 0, bytes)
+    ObjHeapState.arrTab = nt
+    ObjHeapState.arrCap = cap
+    ObjHeapState.arrUsed = 0
+    ObjHeapState.arrLive = 0
+    if old != 0 {
+        long i = 0
+        while i < oldCap {
+            long k = 0
+            llvm.ptrReadLong(old, i * 16, k)
+            if k > 1 {
+                long v = 0
+                llvm.ptrReadLong(old, i * 16 + 8, v)
+                pointer e = 0
+                ohArrSlot(k, e)
+                llvm.ptrPokeLong(e, 0, k)
+                llvm.ptrPokeLong(e, 8, v)
+                ObjHeapState.arrUsed = ObjHeapState.arrUsed + 1
+                ObjHeapState.arrLive = ObjHeapState.arrLive + 1
+            }
+            i = i + 1
+        }
+        fly.runtime.free(old)
+    }
+}
+
+// ohArrFrame — the wipe call the array at `data` was created by (0: none,
+// it lives until no one holds it).
+private void ohArrFrame(const pointer data, long out) {
+    out = 0
+    if data == 0 || ObjHeapState.arrLive == 0 {
+        return
+    }
+    pointer e = 0
+    ohArrSlot((long)data, e)
+    if e == 0 {
+        return
+    }
+    long k = 0
+    llvm.ptrReadLong(e, 0, k)
+    if k == (long)data {
+        long f = 0
+        llvm.ptrReadLong(e, 8, f)
+        out = f
+    }
+}
+
+// obj_wipe_array_new — the array at `data` was just created: it belongs to
+// the thread's innermost wipe call, if one runs.
+public void obj_wipe_array_new(const pointer data) {
+    if data == 0 {
+        return
+    }
+    bool locked = ObjHeapState.threaded != 0 && ObjHeapState.state == 1
+    if locked {
+        ohLock()
+    }
+    pointer fr = 0
+    ohWipeCur(fr)
+    if fr != 0 {
+        if (ObjHeapState.arrUsed + 1) * 2 >= ObjHeapState.arrCap {
+            ohArrGrow()
+        }
+        pointer e = 0
+        ohArrSlot((long)data, e)
+        long k = 0
+        llvm.ptrReadLong(e, 0, k)
+        if k != (long)data {
+            if k == 0 {
+                ObjHeapState.arrUsed = ObjHeapState.arrUsed + 1
+            }
+            ObjHeapState.arrLive = ObjHeapState.arrLive + 1
+        }
+        llvm.ptrPokeLong(e, 0, (long)data)
+        llvm.ptrPokeLong(e, 8, (long)fr)
+    }
+    if locked {
+        ohUnlock()
+    }
+}
+
+// obj_wipe_array_gone — the array at `data` is about to be freed: its record goes.
+public void obj_wipe_array_gone(const pointer data) {
+    if data == 0 || ObjHeapState.arrLive == 0 {
+        return
+    }
+    bool locked = ObjHeapState.threaded != 0 && ObjHeapState.state == 1
+    if locked {
+        ohLock()
+    }
+    pointer e = 0
+    ohArrSlot((long)data, e)
+    if e != 0 {
+        long k = 0
+        llvm.ptrReadLong(e, 0, k)
+        if k == (long)data {
+            llvm.ptrPokeLong(e, 0, 1)
+            llvm.ptrPokeLong(e, 8, 0)
+            ObjHeapState.arrLive = ObjHeapState.arrLive - 1
+        }
+    }
+    if locked {
+        ohUnlock()
+    }
+}
+
+// ohArrDropFrame — the wipe call of `frame` ends: what is left of its arrays
+// (held by no one it frees) belongs to no call from now on (lock held).
+private void ohArrDropFrame(const pointer frame) {
+    if ObjHeapState.arrLive == 0 {
+        return
+    }
+    pointer tab = ObjHeapState.arrTab
+    long i = 0
+    while i < ObjHeapState.arrCap {
+        long k = 0
+        llvm.ptrReadLong(tab, i * 16, k)
+        if k > 1 {
+            long v = 0
+            llvm.ptrReadLong(tab, i * 16 + 8, v)
+            if v == (long)frame {
+                llvm.ptrPokeLong(tab, i * 16, 1)
+                llvm.ptrPokeLong(tab, i * 16 + 8, 0)
+                ObjHeapState.arrLive = ObjHeapState.arrLive - 1
+            }
+        }
+        i = i + 1
+    }
+}
+
+// ohWipeFrameOfValue — the wipe call `p` belongs to, `kind` 0 for an object
+// (its span), 1 for an array's data (the table); 0 for none, -1 for an
+// address outside the object heap (kind 0).
+private void ohWipeFrameOfValue(const pointer p, const int kind, long out) {
+    long f = 0
+    if kind == 1 {
+        ohArrFrame(p, f)
+    } else {
+        ohWipeFrameOf(p, f)
+    }
+    out = f
+}
+
+// obj_wipe_held — may `value` be stored at `holder` (fly-lang/fly#431,
+// fly-lang/fly#437)? 0 yes, 1 no: `value` was created by a wipe call and
+// `holder` outlives it. `value` is an object (`vkind` 0) or an array's data
+// (1). The holder is the address of a field of an object (`hkind` 0: it
+// lives as long as the object; an address outside the object heap, a struct
+// on the stack, is not judged), an array's data (1: as long as the array's
+// call, or until the end of the program when no call made it), or 0 for what
+// lives until the end of the program (a static field). It may be stored when
+// the holder belongs to the value's call or to one nested in it.
+public void obj_wipe_held(const pointer holder, const int hkind, const pointer value, const int vkind, int out) {
+    out = 0
+    long vf = 0
+    ohWipeFrameOfValue(value, vkind, vf)
+    if vf <= 0 {
         return
     }
     long hf = 0
     if holder != 0 {
-        ohWipeFrameOf(holder, hf)
+        ohWipeFrameOfValue(holder, hkind, hf)
         if hf < 0 {
             return
         }
@@ -2677,7 +2887,7 @@ public void obj_wipe_held(const pointer holder, const pointer obj, int out) {
     }
     out = 1
     while hf != 0 {
-        if hf == of {
+        if hf == vf {
             out = 0
             hf = 0
         } else {
@@ -2690,14 +2900,15 @@ public void obj_wipe_held(const pointer holder, const pointer obj, int out) {
     }
 }
 
-// obj_wipe_returned — 1 when `obj`, returned by the wipe call of `frame` or
-// carried by its failure, was created by that call (fly-lang/fly#431): the
-// caller would get an object the call is about to free.
-public void obj_wipe_returned(const pointer frame, const pointer obj, int out) {
+// obj_wipe_returned — 1 when `value` (an object, `vkind` 0, or an array's
+// data, 1), returned by the wipe call of `frame` or carried by its failure,
+// was created by that call (fly-lang/fly#431): the caller would get what the
+// call is about to free.
+public void obj_wipe_returned(const pointer frame, const pointer value, const int vkind, int out) {
     out = 0
-    long of = 0
-    ohWipeFrameOf(obj, of)
-    if of > 0 && of == (long)frame {
+    long vf = 0
+    ohWipeFrameOfValue(value, vkind, vf)
+    if vf > 0 && vf == (long)frame {
         out = 1
     }
 }
@@ -2774,6 +2985,7 @@ public void obj_wipe_exit(const pointer frame) {
         }
         fly.runtime.free(tab)
     }
+    ohArrDropFrame(frame)
     llvm.ptrPokeLong(frame, 8, 0)
     llvm.ptrPokeLong(frame, 32, 0)
     llvm.ptrPokeLong(frame, 56, 0)

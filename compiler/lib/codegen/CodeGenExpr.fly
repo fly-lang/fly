@@ -41,6 +41,7 @@ public class CodeGenExpr : SemaVisitor {
     pointer builder
     bool addrMode
     bool terminated            // current block already has a terminator?
+    pointer lastArrayData      // the data of the array the last element address indexed (fly-lang/fly#437)
     pointer breakTarget    // innermost loop/switch exit block
     pointer continueTarget // innermost loop post block
     pointer errPtr         // current function's error-handler pointer (LLVM param 0)
@@ -420,6 +421,16 @@ public class CodeGenExpr : SemaVisitor {
         }
         this.position(okBB)
         this.nn.add(recv)
+    }
+
+    // getLastArrayData / setLastArrayData — the data of the array whose element
+    // address was computed last (CodeGenArray.elementPtr): the holder of an
+    // element store for the wipe check (fly-lang/fly#437).
+    public pointer getLastArrayData() {
+        return this.lastArrayData
+    }
+    public void setLastArrayData(const pointer d) {
+        this.lastArrayData = d
     }
 
     // trapIf — stop the program with "error 134: <what> at <file>:<line>:<col>" when
