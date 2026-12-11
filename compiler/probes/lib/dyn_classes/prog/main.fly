@@ -31,4 +31,13 @@ void main() {
     if probe.shapes.droppedHere() != 23 {
         fail 6, "destructors of objects the program built, as the library counts them"
     }
+    probe.shapes.Square q = new probe.shapes.Square(3)
+    if q.area() != 9 || q.sides() != 4 {
+        fail 7, "direct calls to a final class of the library"
+    }
+    probe.shapes.Shape qs = q
+    if qs.sides() != 4 {
+        fail 8, "a final class of the library through its base"
+    }
+    delete q
 }

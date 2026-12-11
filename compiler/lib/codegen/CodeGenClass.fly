@@ -1209,6 +1209,50 @@ public class CodeGenClass {
         }
     }
 
+    // declareGenericStaticMethods — declare the static methods of generic
+    // `tpl`, under its own name: one function for the generic and all its
+    // instances (fly-lang/fly#427). Defined where the generic is
+    // (emitGenericStaticMethods); a generic from a header has them in its
+    // library.
+    public static void declareGenericStaticMethods(const CodeGenModule cgm, const SemaClassType tpl) {
+        if ResolverClass.isTemplateClass(tpl) == false || tpl.getClassKind() == SemaClassKind.INTERFACE {
+            return
+        }
+        List<SemaClassMethod> ms = tpl.getMethodList()
+        int i = 0
+        while i < ms.size() {
+            SemaClassMethod m = ms.get(i)
+            if m.isStatic() {
+                declareMethod(cgm, tpl, m)
+            }
+            i = i + 1
+        }
+    }
+
+    // emitGenericStaticMethods — the bodies of the static methods of generic
+    // `tpl` compiled here (fly-lang/fly#427), even when nothing here calls
+    // them: a program that makes an instance from the library's header calls
+    // these. The instances of its static generic methods (`Box.pick<int>`) are
+    // made by every object that calls them, from a header too.
+    public static void emitGenericStaticMethods(const CodeGenModule cgm, const SemaClassType tpl) {
+        if ResolverClass.isTemplateClass(tpl) == false {
+            return
+        }
+        if tpl.getClassKind() == SemaClassKind.INTERFACE {
+            return
+        }
+        List<SemaClassMethod> ms = tpl.getMethodList()
+        int i = 0
+        while i < ms.size() {
+            SemaClassMethod m = ms.get(i)
+            bool here = tpl.isFromHeader() == false || m.isGenericInstance()
+            if here && m.isStatic() && m.isAbstract() == false && m.getBody() != null {
+                genMethodBody(cgm, tpl, m)
+            }
+            i = i + 1
+        }
+    }
+
     // buildVTable — emit `@vtable.<ns>.<Class> = constant [N x ptr] [null, m0, …]`.
     // emitInitCtor — define `ptr <ns>.<Class>.init_ctor(ptr obj)`: zero the instance then store
     // the vtable at slot 0, returning obj. A program
@@ -2107,10 +2151,11 @@ public class CodeGenClass {
         if cls.getClassKind() == SemaClassKind.STRUCT {
             direct = true
         }
-        // a `private` method has no slot (takesSlot): it is called directly
+        // a method without a slot (takesSlot), or one no override can stand for
+        // (callsDirect), is called directly
         SemaClassMethod asMeth = fn.asClassMethod()
         if asMeth != null {
-            if takesSlot(asMeth) == false {
+            if callsDirect(cls, asMeth) {
                 direct = true
             }
         }
@@ -2603,7 +2648,7 @@ public class CodeGenClass {
         pointer b = cge.getBuilder()
         pointer ptrTy = cgm.getTypes().ptrType()
         pointer fnPtr = 0
-        if cls.getClassKind() == SemaClassKind.STRUCT || takesSlot(m) == false {
+        if callsDirect(cls, m) {
             fnPtr = m.getLlvmFn()
         } else {
             pointer vtSlot
@@ -2708,6 +2753,22 @@ public class CodeGenClass {
             j = j + 1
         }
         return r
+    }
+
+    // callsDirect — can a call to `m` on a receiver whose type is `cls` skip the
+    // method table? Yes for a struct and for a method without a slot (takesSlot),
+    // and for a method no override can stand for: a `final` method, or any method
+    // of a `final` class (fly-lang/fly#424). The method keeps its slot, so a call
+    // through an interface or a base class still reads it. A destructor keeps
+    // going through the table.
+    public static bool callsDirect(const SemaClassType cls, const SemaClassMethod m) {
+        if cls.getClassKind() == SemaClassKind.STRUCT || takesSlot(m) == false {
+            return true
+        }
+        if cls.getClassKind() != SemaClassKind.CLASS || m.isDestructor() {
+            return false
+        }
+        return CodeGenModule.overridable(m) == false || cls.isFinal()
     }
 
     // takesSlot — does this method have a slot of the method table? A constructor

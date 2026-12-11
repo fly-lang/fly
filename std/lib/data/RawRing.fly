@@ -1,0 +1,253 @@
+namespace fly.data
+
+// RawRing<T> — the circular buffer under Queue and Deque (fly-lang/fly#387):
+// elements added and taken at both ends in O(1), in a power-of-two block where
+// the element at position i sits at slot (head + i) & (cap - 1). A building block
+// for containers: it has no iterator and no change count, which the container
+// around it keeps.
+// Ownership: as RawList — owned values (string) are cloned on insert and freed on
+// removal, clear and delete; trivial values are copied; handles are borrowed.
+//
+// Sizes, cursors and positions are `pointer` (the Fly usize); `(head - 1) &
+// (cap - 1)` stays right under unsigned wraparound. The class is final: a
+// container calls its methods directly (fly-lang/fly#424).
+public final class RawRing<T> {
+    pointer items
+    pointer head
+    pointer len
+    pointer cap
+    pointer stride
+    RawList<T> line         // sort lends it the block, laid out from slot 0 (sort)
+
+    public RawRing() {
+        this.items = 0
+        this.head = 0
+        this.len = 0
+        this.cap = 0
+        this.stride = 0
+        this.line = null
+    }
+
+    public pointer size() {
+        return this.len
+    }
+
+    // get — the element at position `idx` from the front; the zero value of T
+    // past the end.
+    public T get(const pointer idx) {
+        T res
+        if idx < this.len {
+            fly.llvm.slotReadT(this.items, this.slot(idx) * this.stride, res)
+        }
+        return res
+    }
+
+    // addLast — `val` after the last element.
+    public void addLast(const T val) {
+        this.room(val)
+        fly.llvm.slotPokeT(this.items, this.slot(this.len) * this.stride, val)
+        this.len = this.len + 1
+    }
+
+    // addFirst — `val` before the first element.
+    public void addFirst(const T val) {
+        this.room(val)
+        pointer h = (this.head - 1) & (this.cap - 1)
+        fly.llvm.slotPokeT(this.items, h * this.stride, val)
+        this.head = h
+        this.len = this.len + 1
+    }
+
+    // removeFirst — the first element, taken out: the caller owns it. The zero
+    // value of T when the buffer is empty.
+    public T removeFirst() {
+        T res
+        if this.len == 0 {
+            return res
+        }
+        fly.llvm.slotReadT(this.items, this.head * this.stride, res)
+        T probe
+        fly.llvm.slotFreeT(this.items, this.head * this.stride, probe)
+        this.head = (this.head + 1) & (this.cap - 1)
+        this.len = this.len - 1
+        return res
+    }
+
+    // removeLast — the last element, taken out: the caller owns it. The zero
+    // value of T when the buffer is empty.
+    public T removeLast() {
+        T res
+        if this.len == 0 {
+            return res
+        }
+        pointer last = this.slot(this.len - 1)
+        fly.llvm.slotReadT(this.items, last * this.stride, res)
+        T probe
+        fly.llvm.slotFreeT(this.items, last * this.stride, probe)
+        this.len = this.len - 1
+        return res
+    }
+
+    // has — an element equal to `val` is in the buffer: a walk from the front.
+    public bool has<T : Equatable<T>>(const T val) {
+        return this.hasIn<T>(this, val)
+    }
+
+    // sort — the elements in their natural order from the front, as
+    // RawList.sort. The elements are laid out from slot 0 first, and the block
+    // goes through the one sort engine of RawList.
+    public void sort<T : Comparable<T>>() {
+        this.sortIn<T>(this)
+    }
+
+    // sort(cmp) — the elements in the order of `cmp` from the front, as
+    // RawList.sort(cmp).
+    public void sort(const (int)(const T, const T) cmp) {
+        if this.len < 2 {
+            return
+        }
+        this.layOut()
+        RawList<T> l = this.lend()
+        l.sort(cmp)
+        this.takeBack()
+    }
+
+    // hasIn — `ring.has(val)`, for a class whose own type parameter stands for
+    // the element: a container calls `this.ring.hasIn<T>(this.ring, val)` (see
+    // RawList.hasIn, fly-lang/fly#426).
+    public bool hasIn<Q : Equatable<Q>>(const RawRing<Q> ring, const Q val) {
+        pointer i = 0
+        while i < ring.len {
+            Q e
+            fly.llvm.slotReadT(ring.items, ring.slot(i) * ring.stride, e)
+            if e.equals(val) {
+                return true
+            }
+            i = i + 1
+        }
+        return false
+    }
+
+    // sortIn — `ring.sort()`, for a class whose own type parameter stands for
+    // the element: a container calls `this.ring.sortIn<T>(this.ring)` (see
+    // RawList.hasIn, fly-lang/fly#426).
+    public void sortIn<R : Comparable<R>>(const RawRing<R> ring) {
+        if ring.len < 2 {
+            return
+        }
+        ring.layOut()
+        RawList<R> l = ring.lend()
+        l.sortIn<R>(l)
+        ring.takeBack()
+    }
+
+    // clear — every element goes; the storage stays for the next add.
+    public void clear() {
+        T probe
+        pointer i = 0
+        while i < this.len {
+            fly.llvm.slotFreeT(this.items, this.slot(i) * this.stride, probe)
+            i = i + 1
+        }
+        this.head = 0
+        this.len = 0
+    }
+
+    // release — every element and the storage go: the buffer is empty, as a new
+    // one, and the next add allocates again.
+    public void release() {
+        this.clear()
+        if this.items != 0 {
+            fly.runtime.mem_free(this.items, this.cap * this.stride)
+        }
+        this.items = 0
+        this.cap = 0
+    }
+
+    // delete() — the elements and the storage go with the buffer.
+    delete() {
+        if this.line != null {
+            this.takeBack()
+            delete this.line
+        }
+        this.release()
+    }
+
+    // ── internals ────────────────────────────────────────────────────────────
+
+    // slot — the slot of position `i` from the front.
+    private pointer slot(const pointer i) {
+        return (this.head + i) & (this.cap - 1)
+    }
+
+    // room — room for one element more: the first block holds 8, each next one
+    // twice the last. `val` gives the size of an element on the first call.
+    private void room(const T val) {
+        if this.stride == 0 {
+            int s = 0
+            fly.llvm.slotSizeT(val, s)
+            this.stride = s
+        }
+        if this.len < this.cap {
+            return
+        }
+        pointer newcap = this.cap * 2
+        if newcap == 0 {
+            newcap = 8
+        }
+        this.moveTo(newcap)
+    }
+
+    // moveTo — the elements move to a new block of `newcap` slots, the front at
+    // slot 0.
+    private void moveTo(const pointer newcap) {
+        pointer ni = 0
+        fly.runtime.mem_alloc(newcap * this.stride, ni)
+        pointer i = 0
+        while i < this.len {
+            pointer src = this.items + this.slot(i) * this.stride
+            pointer dst = ni + i * this.stride
+            pointer nb = this.stride
+            fly.llvm.memcpy(dst, src, nb)
+            i = i + 1
+        }
+        if this.items != 0 {
+            fly.runtime.mem_free(this.items, this.cap * this.stride)
+        }
+        this.items = ni
+        this.head = 0
+        this.cap = newcap
+    }
+
+    // layOut — the elements from slot 0 with a free slot after the last: the
+    // shape of a RawList the sort engine works on, and the room it moves
+    // elements through.
+    private void layOut() {
+        if this.len >= this.cap {
+            this.moveTo(this.cap * 2)
+        } elsif this.head != 0 {
+            this.moveTo(this.cap)
+        }
+    }
+
+    // lend — `line` holds the block for the sort engine. The block has a free
+    // slot after the last element (layOut): the engine never moves it.
+    private RawList<T> lend() {
+        if this.line == null {
+            this.line = new RawList<T>()
+        }
+        this.line.items = this.items
+        this.line.len = this.len
+        this.line.cap = this.cap
+        this.line.stride = this.stride
+        return this.line
+    }
+
+    // takeBack — `line` holds nothing again. A sort that failed leaves the block
+    // lent: delete() takes it back before `line` goes.
+    private void takeBack() {
+        this.line.items = 0
+        this.line.len = 0
+        this.line.cap = 0
+    }
+}

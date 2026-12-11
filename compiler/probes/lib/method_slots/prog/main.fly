@@ -170,4 +170,26 @@ void main() {
     if on != 5 {
         fail 25, "class built by its static method"
     }
+
+    // fly-lang/fly#424: direct calls to methods no override can stand for
+    shapes.Fixed f = new shapes.Fixed(4)
+    int fget = f.get()
+    int fsize = f.size()
+    shapes.Sized fz = f
+    int fzsize = fz.size()
+    delete f
+    if fget != 4 || fsize != 2004 {
+        fail 26, "methods of a final class"
+    }
+    if fzsize != 2004 {
+        fail 27, "a final class through the interface"
+    }
+    Leaf sl = new Leaf()
+    int lstay = sl.stay()
+    shapes.Base sb = sl
+    int bstay = sb.stay()
+    delete sl
+    if lstay != 41 || bstay != 41 {
+        fail 28, "final method of the base"
+    }
 }

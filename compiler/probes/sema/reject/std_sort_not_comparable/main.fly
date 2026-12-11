@@ -1,0 +1,14 @@
+// fly-lang/fly#387: List.sort() needs an element that is Comparable; a class
+// that is not has only sort(cmp).
+import fly.data.List
+
+class Sock {
+    public Sock() {
+    }
+}
+
+void main() {
+    List<Sock> l = new List<Sock>()
+    l.sort()
+    delete l
+}

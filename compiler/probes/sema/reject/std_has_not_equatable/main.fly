@@ -1,0 +1,16 @@
+// fly-lang/fly#387: List.has() needs an element that is Equatable; a class that
+// is not is never compared by its address.
+import fly.data.List
+
+class Sock {
+    public Sock() {
+    }
+}
+
+void main() {
+    List<Sock> l = new List<Sock>()
+    Sock s = new Sock()
+    bool h = l.has(s)
+    delete s
+    delete l
+}

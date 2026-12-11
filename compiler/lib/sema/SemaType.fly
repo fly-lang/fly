@@ -319,6 +319,7 @@ public class SemaArrayType : SemaType {
 public class SemaTypeParam : SemaType {
 
     SemaType bound   // null = unconstrained
+    int id           // the key of the type parameter written (ASTTypeParam.getKey): tells apart two `T`
     // the constraint a method of its class adds while that method is checked:
     // `sortedKeys<K : Comparable<K>>()` in `Table<K : Hashable<K>, V>`
     // (fly-lang/fly#386); null outside such a method
@@ -326,6 +327,18 @@ public class SemaTypeParam : SemaType {
 
     public SemaTypeParam(const string typeName) {
         super(SemaKind.TYPE_PARAM, typeName)
+    }
+
+    // getId — the number of the type parameter written this one is made from
+    // (ASTTypeParam.getKey): two templates may each have a `T`, and an instance
+    // built on one is not the instance built on the other (fly-lang/fly#426).
+    // Every SemaTypeParam made from one declaration has its number, so the
+    // instances a template's own instances name close on themselves.
+    public int getId() {
+        return this.id
+    }
+    public void setId(const int id) {
+        this.id = id
     }
 
     public SemaType getBound() {

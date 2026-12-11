@@ -1,6 +1,8 @@
 import fly.assert
 import fly.str
 import fly.data.List
+import fly.data.Comparable
+import fly.data.Equatable
 
 // ─────────────────────────────────────────────────────────────────────────────
 // ListSuite — exhaustive coverage of fly.data.List<T> (std/lib/data/List.fly),
@@ -31,6 +33,9 @@ import fly.data.List
 //   sort(cmp) every path by a comparator: lambdas, a capture, a named function,
 //             strings, structs and objects by a member; a comparator that fails
 //             leaves every element (fly-lang/fly#380)
+//   class     sort() and has() by the compare and equals of a class; a compare
+//             that fails leaves every element (fly-lang/fly#387)
+//   map()     and filter(): a new list, in order (fly-lang/fly#387)
 //
 // Assert codes: 1xx access, 2xx mutate, 3xx grow, 4xx clear, 5xx string
 // ownership, 6xx element kinds, 7xx free, 8xx has, 9xx insert, 10xx-12xx sort, 13xx sort(cmp).
@@ -56,6 +61,38 @@ private enum SortLevel {
     LOW,
     MID,
     HIGH
+}
+
+// Score — a class with its own order and equality (fly-lang/fly#387): sort()
+// and has() go through compare and equals, not through the address. A negative
+// score has no order: its compare fails.
+class Score : Comparable<Score>, Equatable<Score> {
+    int v
+
+    public Score(const int v) {
+        this.v = v
+    }
+
+    public int compare(const Score o) {
+        if this.v < 0 || o.v < 0 {
+            fail 78, "no order for a negative score"
+        }
+        return this.v - o.v
+    }
+
+    public bool equals(const Score o) {
+        return this.v == o.v
+    }
+}
+
+// twice — a named function for map().
+private long twice(const int x) {
+    return (long)x * 2
+}
+
+// isEven — a named function for filter().
+private bool isEven(const int x) {
+    return x % 2 == 0
 }
 
 // byValue — ascending ints: a named function as a comparator.
@@ -551,7 +588,7 @@ suite ListSuite {
                 List<int> l = this.shaped(1000, shape)
                 long sum = this.sumOf(l)
                 long sq = this.squaresOf(l)
-                l.sortWithin(0)
+                l.slots.sortWithin(0)
                 this.checkSorted(l, 1000, 1007)
                 assert.assertEqL(this.sumOf(l), sum, 1008)
                 assert.assertEqL(this.squaresOf(l), sq, 1009)
@@ -562,7 +599,7 @@ suite ListSuite {
         case "a few quicksort levels, then heapsort": {
             List<int> l = this.shaped(5000, 4)
             long sum = this.sumOf(l)
-            l.sortWithin(2)
+            l.slots.sortWithin(2)
             this.checkSorted(l, 5000, 1010)
             assert.assertEqL(this.sumOf(l), sum, 1011)
             delete l
@@ -782,7 +819,7 @@ suite ListSuite {
         case "heapsort alone by a comparator": {
             List<int> l = this.shaped(1000, 4)
             long sum = this.sumOf(l)
-            l.sortBy(0, (const int a, const int b) {
+            l.slots.sortBy(0, (const int a, const int b) {
                 return b - a
             })
             pointer i = 1
@@ -964,6 +1001,120 @@ suite ListSuite {
             i = i + 1
         }
         return l
+    }
+
+    // ── a class with its own order and equality (fly-lang/fly#387) ───────────
+    void classTest() {
+        case "sort() by the compare of a class": {
+            List<Score> l = new List<Score>()
+            Score a = new Score(30)
+            Score b = new Score(10)
+            Score c = new Score(20)
+            l.add(a)
+            l.add(b)
+            l.add(c)
+            l.sort()
+            assert.assertEqI(l.get(0).v, 10, 1401)
+            assert.assertEqI(l.get(1).v, 20, 1402)
+            assert.assertEqI(l.get(2).v, 30, 1403)
+            delete l
+            delete a
+            delete b
+            delete c
+        }
+        case "has() by the equals of a class, not by the address": {
+            List<Score> l = new List<Score>()
+            Score a = new Score(7)
+            Score same = new Score(7)
+            Score other = new Score(8)
+            l.add(a)
+            assert.assertTrue(l.has(same), 1404)
+            assert.assertFalse(l.has(other), 1405)
+            delete l
+            delete a
+            delete same
+            delete other
+        }
+        case "a compare that fails fails the sort and leaves every element": {
+            List<Score> l = new List<Score>()
+            List<Score> owned = new List<Score>()
+            int i = 0
+            while i < 40 {
+                Score s = new Score((i * 37) % 41)
+                if i == 20 {
+                    s.v = -1
+                }
+                l.add(s)
+                owned.add(s)
+                i = i + 1
+            }
+            handle {
+                l.sort()
+            }
+            assert.assertTrue(error, 1406)
+            assert.assertEqI((int)l.size(), 40, 1407)
+            pointer j = 0
+            while j < owned.size() {
+                Score s = owned.get(j)
+                delete s
+                j = j + 1
+            }
+            delete l
+            delete owned
+        }
+    }
+
+    // ── map and filter (fly-lang/fly#387) ────────────────────────────────────
+    void mapFilterTest() {
+        case "map: a new list of the results, in order": {
+            List<int> l = this.shaped(10, 0)
+            List<long> d = l.map(twice)
+            assert.assertEqI((int)d.size(), 10, 1501)
+            pointer i = 0
+            while i < d.size() {
+                assert.assertEqL(d.get(i), (long)l.get(i) * 2, 1502)
+                i = i + 1
+            }
+            delete d
+            delete l
+        }
+        case "map by a lambda with a capture": {
+            List<int> l = this.shaped(5, 0)
+            int k = 100
+            List<int> d = l.map<int>((const int x) {
+                return x + k
+            })
+            assert.assertEqI(d.get(0), l.get(0) + 100, 1503)
+            assert.assertEqI(d.get(4), l.get(4) + 100, 1504)
+            delete d
+            delete l
+        }
+        case "filter: the elements kept, in order": {
+            List<int> l = this.shaped(10, 0)
+            List<int> e = l.filter(isEven)
+            pointer i = 0
+            pointer kept = 0
+            while i < l.size() {
+                if l.get(i) % 2 == 0 {
+                    assert.assertEqI(e.get(kept), l.get(i), 1505)
+                    kept = kept + 1
+                }
+                i = i + 1
+            }
+            assert.assertEqI((int)e.size(), (int)kept, 1506)
+            delete e
+            delete l
+        }
+        case "map and filter of an empty list": {
+            List<int> l = new List<int>()
+            List<long> d = l.map(twice)
+            List<int> e = l.filter(isEven)
+            assert.assertEqI((int)d.size(), 0, 1507)
+            assert.assertEqI((int)e.size(), 0, 1508)
+            delete d
+            delete e
+            delete l
+        }
     }
 
     // checkSorted — `l` holds `n` ints in ascending order.

@@ -1,78 +1,46 @@
 namespace fly.data
 
-// Stack<T> — LIFO over a growable contiguous buffer: push, pop and peek at the top.
-// Ownership: push deep-clones owned values (string); pop transfers ownership to the
-// caller (returns a fresh value and releases the slot); free releases live elements.
-// Sizes and indices are `pointer` (the Fly usize); len==0 guards make the
-// top-of-stack decrements unsigned-safe.
+// Stack<T> — LIFO over a RawList (fly-lang/fly#387): push, pop and peek at the
+// top. Ownership: push clones owned values (string); pop hands the value to the
+// caller and releases the slot; clear and delete release the live elements.
+// Sizes are `pointer` (the Fly usize).
 public class Stack<T> : Iterable<T> {
-    pointer items
-    pointer len
-    pointer cap
-    pointer stride
+    RawList<T> slots
     pointer mods            // structural changes so far: what an iterator checks (fly-lang/fly#395)
 
     public Stack() {
+        this.slots = new RawList<T>()
         this.mods = 0
-        this.items = 0
-        this.len = 0
-        this.cap = 0
-        this.stride = 0
     }
 
     public void push(const T val) {
-        if this.stride == 0 {
-            int s = 0
-            fly.llvm.slotSizeT(val, s)
-            this.stride = s
-        }
-        if this.len >= this.cap {
-            pointer newcap = this.cap * 2
-            if newcap == 0 {
-                newcap = 8
-            }
-            pointer ni = 0
-            if this.items == 0 {
-                fly.runtime.mem_alloc(newcap * this.stride, ni)
-            } else {
-                fly.runtime.mem_realloc(this.items, newcap * this.stride, ni)
-            }
-            this.items = ni
-            this.cap = newcap
-        }
-        fly.llvm.slotPokeT(this.items, this.len * this.stride, val)
-        this.len = this.len + 1
+        this.slots.add(val)
         this.mods = this.mods + 1
     }
 
+    // pop — the top element, taken off; the zero value of T when the stack is
+    // empty.
     public T pop() {
-        T res
-        if this.len == 0 {
+        if this.slots.len == 0 {
             T def
             return def
         }
-        pointer newlen = this.len - 1
-        fly.llvm.slotReadT(this.items, newlen * this.stride, res)
-        T probe
-        fly.llvm.slotFreeT(this.items, newlen * this.stride, probe)
-        this.len = newlen
         this.mods = this.mods + 1
-        return res
+        return this.slots.removeLast()
     }
 
+    // peek — the top element, left on; the zero value of T when the stack is
+    // empty.
     public T peek() {
         T res
-        if this.len == 0 {
-            T def
-            return def
+        if this.slots.len > 0 {
+            res = this.slots.get(this.slots.len - 1)
         }
-        pointer top = this.len - 1
-        fly.llvm.slotReadT(this.items, top * this.stride, res)
         return res
     }
 
     public bool isEmpty() {
-        return this.len == 0
+        return this.slots.len == 0
     }
 
     // iterator — a new iterator over the elements, the top first: the order pop()
@@ -82,33 +50,19 @@ public class Stack<T> : Iterable<T> {
     }
 
     public pointer size() {
-        return this.len
+        return this.slots.len
     }
 
     // clear — release every element and the storage: the container is empty, as a
     // new one, and may be filled again.
     public void clear() {
         this.mods = this.mods + 1
-        T probe
-        pointer i = 0
-        while i < this.len {
-            fly.llvm.slotFreeT(this.items, i * this.stride, probe)
-            i = i + 1
-        }
-        this.len = 0
-        if this.items != 0 {
-            fly.runtime.mem_free(this.items, this.cap * this.stride)
-        }
-        // Back to the empty state: the freed buffers must not stay reachable, and
-        // an add() after clear() allocates again (lazily, as in a new container).
-        this.items = 0
-        this.len = 0
-        this.cap = 0
+        this.slots.release()
     }
 
     // delete() — the elements and the storage go with the container.
     delete() {
-        this.clear()
+        delete this.slots
     }
 }
 
@@ -120,7 +74,7 @@ public class StackIterator<T> : Iterator<T> {
 
     public StackIterator(const Stack<T> stack) {
         this.stack = stack
-        this.left = stack.len
+        this.left = stack.slots.len
         this.seen = stack.mods
     }
 
@@ -133,11 +87,10 @@ public class StackIterator<T> : Iterator<T> {
         this.check()
         T res
         if this.left == 0 {
-            T def
-            return def
+            return res
         }
         this.left = this.left - 1
-        fly.llvm.slotReadT(this.stack.items, this.left * this.stack.stride, res)
+        res = this.stack.slots.get(this.left)
         return res
     }
 

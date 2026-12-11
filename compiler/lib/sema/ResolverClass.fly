@@ -40,6 +40,7 @@ public class ResolverClass {
             ASTTypeParam tp = tpt.asTypeParam()
             if tp != null {
                 SemaTypeParam sp = new SemaTypeParam(tp.getName())
+                sp.setId(tp.getKey())
                 cls.addTypeParam(sp)
                 Symbol psym = new Symbol(tp.getName(), SymbolKind.CLASS, sp)
                 psym.setTypeRef(sp)
@@ -1416,7 +1417,10 @@ public class ResolverClass {
                 Registry treg = r.getReg()
                 treg.addBody(meth)
             }
-            if isTemplate == false {
+            // a static method of an instance of a generic runs the generic's
+            // own (staticMethodOwner, fly-lang/fly#427): no body of its own
+            bool sharedStatic = meth.isStatic() && cls.getGenericTemplate() != null
+            if isTemplate == false && sharedStatic == false {
                 Registry reg = r.getReg()
                 // An unused CLASS specialization holds its bodies back until its
                 // first use (SemaClassType.markUsed queues them then). A method of
@@ -1502,11 +1506,15 @@ public class ResolverClass {
     public static List<ASTType> ownTypeParams(const SemaClassType cls, const ASTMethod node) {
         List<ASTType> own = new List<ASTType>()
         List<ASTType> tps = node.getTypeParams()
+        // a static method is a function of its own: a type parameter named
+        // like its class's is its own, not a restriction (fly-lang/fly#427)
+        SemaBuilderModifiers mods = SemaBuilderModifiers.Build(node.getModifiers())
+        bool isStatic = mods.isStatic()
         int i = 0
         while i < tps.size() {
             ASTType at = tps.get(i)
             ASTTypeParam tp = at.asTypeParam()
-            if tp == null || ResolverClass.classHasTypeParam(cls, tp.getName()) == false {
+            if tp == null || isStatic || ResolverClass.classHasTypeParam(cls, tp.getName()) == false {
                 own.add(at)
             }
             i = i + 1
@@ -1623,6 +1631,7 @@ public class ResolverClass {
             ASTTypeParam tp = at.asTypeParam()
             if tp != null {
                 SemaTypeParam sp = new SemaTypeParam(tp.getName())
+                sp.setId(tp.getKey())
                 meth.addTypeParam(sp)
                 Symbol psym = new Symbol(tp.getName(), SymbolKind.CLASS, sp)
                 psym.setTypeRef(sp)
@@ -1631,6 +1640,35 @@ public class ResolverClass {
             i = i + 1
         }
         ResolverBound.resolveBounds(r, tps, meth.getTypeParams())
+    }
+
+    // staticMethodOwner — the method that runs for static method `m`: `m`
+    // itself, or, for a static method of an instance of a generic class
+    // (`Box<int>`), the generic's own (`Box`). A static method is a function
+    // of its own: one for the generic and all its instances, compiled where
+    // the generic is, like a static field (fly-lang/fly#366, fly-lang/fly#427).
+    public static SemaClassMethod staticMethodOwner(const SemaClassMethod m) {
+        if m.isStatic() == false || m.isGenericInstance() {
+            return m
+        }
+        SemaClassType cls = m.getClass()
+        if cls == null {
+            return m
+        }
+        SemaClassType tpl = cls.getGenericTemplate()
+        if tpl == null {
+            return m
+        }
+        List<SemaClassMethod> own = tpl.getMethodList()
+        int i = 0
+        while i < own.size() {
+            SemaClassMethod o = own.get(i)
+            if o.getAST() == m.getAST() {
+                return o
+            }
+            i = i + 1
+        }
+        return m
     }
 
     // classHasTypeParam — `name` is a type parameter of `cls`, or of the

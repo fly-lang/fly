@@ -3,15 +3,16 @@ namespace fly.data
 // Tree<K,V> — ordered map backed by an AVL tree (fly-lang/fly#327): the heights of
 // the two subtrees of every node differ by at most one, so the tree holds n keys in
 // at most ~1.44·log2(n) levels whatever the order they come in, and put, get, has
-// and remove take O(log n). Keys are ordered with slotCmpT (signed for integers,
-// lexicographic for string).
+// and remove take O(log n). Keys are ordered by compare() (fly-lang/fly#387):
+// numbers by value, strings byte by byte, enums by position, structs member by
+// member, a class key by its own compare (Comparable).
 // A node is [ key | val | left(8) | right(8) | height(1) ]; a leaf has height 1.
 // Ownership: put clones owned key/value; remove/free release them.
 // Sizes, strides and node-field offsets are `pointer` (the Fly usize).
 // put and remove recurse once per level (at most ~90 frames for any n); get and
 // has walk down iteratively; free walks with an explicit stack and decrements it
 // only under `while top > 0` (unsigned-safe).
-public class Tree<K, V> : Iterable<Entry<K, V>> {
+public class Tree<K : Comparable<K>, V> : Iterable<Entry<K, V>> {
     pointer root
     pointer count
     pointer kstride
@@ -51,8 +52,7 @@ public class Tree<K, V> : Iterable<Entry<K, V>> {
             if cur == 0 {
                 done = true
             } else {
-                int c = 0
-                fly.llvm.slotCmpT(cur, 0, key, c)
+                int c = this.cmpKey(cur, key)
                 if c == 0 {
                     fly.llvm.slotReadT(cur, valOff, res)
                     return res
@@ -77,8 +77,7 @@ public class Tree<K, V> : Iterable<Entry<K, V>> {
             if cur == 0 {
                 done = true
             } else {
-                int c = 0
-                fly.llvm.slotCmpT(cur, 0, key, c)
+                int c = this.cmpKey(cur, key)
                 if c == 0 {
                     found = true
                     done = true
@@ -108,8 +107,7 @@ public class Tree<K, V> : Iterable<Entry<K, V>> {
             if cur == 0 {
                 done = true
             } else {
-                int c = 0
-                fly.llvm.slotCmpT(cur, 0, key, c)
+                int c = this.cmpKey(cur, key)
                 if c == 0 {
                     fly.llvm.slotReadT(cur, valOff, res)
                     found = true
@@ -259,6 +257,14 @@ public class Tree<K, V> : Iterable<Entry<K, V>> {
     // ── AVL internals (after the public methods: the v0.15.2 seed gives every
     // method a slot in the method table) ────────────────────────────────────────
 
+    // cmpKey — the key of `node` against `key`, by compare(): < 0 when it comes
+    // first, 0 when they are equal, > 0 when it comes after.
+    private int cmpKey(const pointer node, const K key) {
+        K k
+        fly.llvm.slotReadT(node, 0, k)
+        return k.compare(key)
+    }
+
     // insertAt — put into the subtree at `node`; the subtree's new root.
     private pointer insertAt(const pointer node, const K key, const V val) {
         pointer valOff = this.kstride
@@ -277,8 +283,7 @@ public class Tree<K, V> : Iterable<Entry<K, V>> {
             this.mods = this.mods + 1
             return fresh
         }
-        int c = 0
-        fly.llvm.slotCmpT(node, 0, key, c)
+        int c = this.cmpKey(node, key)
         if c == 0 {
             V vprobe
             fly.llvm.slotFreeT(node, valOff, vprobe)
@@ -313,8 +318,7 @@ public class Tree<K, V> : Iterable<Entry<K, V>> {
         fly.llvm.ptrReadLong(node, leftOff, left)
         pointer right = 0
         fly.llvm.ptrReadLong(node, rightOff, right)
-        int c = 0
-        fly.llvm.slotCmpT(node, 0, key, c)
+        int c = this.cmpKey(node, key)
         if c > 0 {
             pointer nl = this.removeAt(left, key)
             fly.llvm.ptrPokeLong(node, leftOff, (long)nl)
@@ -505,7 +509,7 @@ public class Tree<K, V> : Iterable<Entry<K, V>> {
 // TreeIterator — the iterator of a Tree: an in-order walk, with a stack of the
 // nodes whose left side is being walked, as deep as the tree. A change of the
 // tree frees or moves nodes: check() stops before any is read again.
-public class TreeIterator<K, V> : Iterator<Entry<K, V>> {
+public class TreeIterator<K : Comparable<K>, V> : Iterator<Entry<K, V>> {
     Tree<K, V> tree
     pointer stk             // the stack, 8 bytes a node
     pointer stkCap

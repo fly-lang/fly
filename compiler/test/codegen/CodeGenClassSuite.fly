@@ -16,8 +16,7 @@ import fly.test.util.*
 // constructor, `new` (malloc + vtable store + ctor call), member access (GEP),
 // method calls via vtable dispatch, and a method call on a call result.
 //
-// Not covered here: static attributes and static methods, abstract classes,
-// final classes.
+// Not covered here: static attributes and static methods, abstract classes.
 // ─────────────────────────────────────────────────────────────────────────────
 
 suite CodeGenClassSuite {
@@ -131,6 +130,77 @@ suite CodeGenClassSuite {
             ")
             assert.assertTrue(str.contains(ir, "makeBox"), 41)            // receiver call emitted
             assert.assertTrue(str.contains(ir, "getelementptr ptr"), 42)  // get() via vtable on the result
+        }
+    }
+
+    // fly-lang/fly#424: a method no override can stand for - any method of a
+    // final class, a final method - is called directly, with no load of the
+    // method table; the call through an interface still reads the slot.
+    void finalTest() {
+        case "a method of a final class is called directly": {
+            string ir = cgIR("
+                final class Box \x7B
+                    int v
+                    public Box() \x7B
+                        this.v = 3
+                    \x7D
+                    public int get() \x7B
+                        return this.v
+                    \x7D
+                \x7D
+                void main() \x7B
+                    Box b = new Box()
+                    int x = b.get()
+                    fail x
+                \x7D
+            ")
+            assert.assertTrue(str.contains(ir, "call void @Box_F5..f_t3get"), 61)
+            assert.assertFalse(str.contains(ir, "%vfn"), 62)
+        }
+        case "a final method is called directly, the others through the table": {
+            string ir = cgIR("
+                class Base \x7B
+                    public Base() \x7B
+                    \x7D
+                    public final int stay() \x7B
+                        return 1
+                    \x7D
+                    public int open() \x7B
+                        return 2
+                    \x7D
+                \x7D
+                void main() \x7B
+                    Base b = new Base()
+                    int x = b.stay()
+                    int y = b.open()
+                    fail x + y
+                \x7D
+            ")
+            assert.assertTrue(str.contains(ir, "call void @Base_F5..f_t4stay"), 63)
+            assert.assertTrue(str.contains(ir, "%vfn"), 64)
+        }
+        case "a final class through an interface still reads the slot": {
+            string ir = cgIR("
+                interface Getter \x7B
+                    int get()
+                \x7D
+                final class Box : Getter \x7B
+                    public Box() \x7B
+                    \x7D
+                    public int get() \x7B
+                        return 3
+                    \x7D
+                \x7D
+                int use(const Getter g) \x7B
+                    return g.get()
+                \x7D
+                void main() \x7B
+                    Box b = new Box()
+                    int x = use(b)
+                    fail x
+                \x7D
+            ")
+            assert.assertTrue(str.contains(ir, "%vfn"), 65)
         }
     }
 

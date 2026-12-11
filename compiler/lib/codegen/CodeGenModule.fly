@@ -871,14 +871,29 @@ public class CodeGenModule {
             }
             i = i + 1
         }
-        // 1c) method signatures (typed via methodList)
+        // 1c) method signatures (typed via methodList). The static methods of a
+        // generic are declared once, under the generic's name, and its
+        // instances' are those (fly-lang/fly#427).
+        List<SemaClassType> tplClasses = reg.getClasses()
+        int tc = 0
+        while tc < tplClasses.size() {
+            CodeGenClass.declareGenericStaticMethods(this, tplClasses.get(tc))
+            tc = tc + 1
+        }
         int cm = 0
         while cm < classes.size() {
             SemaClassType cls = classes.get(cm)
             List<SemaClassMethod> ms = cls.getMethodList()
             int mi = 0
             while mi < ms.size() {
-                CodeGenClass.declareMethod(this, cls, ms.get(mi))
+                SemaClassMethod dm = ms.get(mi)
+                SemaClassMethod down = ResolverClass.staticMethodOwner(dm)
+                if down != dm {
+                    dm.setLlvmFnType(down.getLlvmFnType())
+                    dm.setLlvmFn(down.getLlvmFn())
+                } else {
+                    CodeGenClass.declareMethod(this, cls, dm)
+                }
                 mi = mi + 1
             }
             cm = cm + 1
@@ -963,12 +978,23 @@ public class CodeGenModule {
                 // a method no call reached, or refused for its instance, has no
                 // code (fly-lang/fly#386)
                 bool noCode = m2.waitsForCall() || m2.isRefused()
+                // a static method of an instance is the generic's (fly-lang/fly#427)
+                if ResolverClass.staticMethodOwner(m2) != m2 {
+                    noCode = true
+                }
                 if (cls2.isFromHeader() == false || m2.isGenericInstance()) && noCode == false {
                     CodeGenClass.genMethodBody(this, cls2, m2)
                 }
                 bi = bi + 1
             }
             cb = cb + 1
+        }
+        // 2c) the static methods of the generic classes defined here, once for
+        // the generic and its instances (fly-lang/fly#427)
+        int gb = 0
+        while gb < tplClasses.size() {
+            CodeGenClass.emitGenericStaticMethods(this, tplClasses.get(gb))
+            gb = gb + 1
         }
 
         // Entry-point emission — exactly ONE `@main` per module:
@@ -2635,11 +2661,13 @@ public class CodeGenModule {
     // hasTypeParamSignature — true for a generic TEMPLATE: some param or the
     // return type is still an unbound TYPE_PARAM (a specialization has all
     // concrete types). A lambda written in a template is one too
-    // (fly-lang/fly#377): each specialization has lambdas of its own.
+    // (fly-lang/fly#377): each specialization has lambdas of its own. So is a
+    // template whose T is not in its signature, or only inside a function type,
+    // and a specialization made on a template's abstract T (fly-lang/fly#420).
     public bool hasTypeParamSignature(const SemaFunctionBase fn) {
         SemaFunction lf = fn.asFunction()
         if lf != null {
-            if lf.isLambdaInTemplate() {
+            if lf.isLambdaInTemplate() || lf.isGeneric() || lf.hasAbstractArgs() {
                 return true
             }
         }

@@ -395,6 +395,18 @@ public class ResolverCall {
             return
         }
 
+        // a static method of an instance of a generic is the generic's own:
+        // one function for all of them (fly-lang/fly#427)
+        SemaFunctionBase sfn = sema.getFunction()
+        if sfn != null {
+            SemaClassMethod scm = sfn.asClassMethod()
+            if scm != null {
+                SemaClassMethod sown = ResolverClass.staticMethodOwner(scm)
+                if sown != scm {
+                    sema.setFunction(sown)
+                }
+            }
+        }
         // a function without a modifier belongs to its namespace
         if valueCalled == false {
             r.checkFunctionAccess(node.getLoc(), node.getName(), sema.getFunction())

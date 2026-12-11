@@ -131,10 +131,18 @@ public class ASTNamedType : ASTType {
 // ASTTypeParam — a generic type parameter as declared: `T`, or `T : Bound`
 // with its constraint (fly-lang/fly#382), an interface or a class. One
 // constraint per parameter.
+// ASTTypeParamKeys — the last key given to a type parameter (ASTTypeParam.key).
+class ASTTypeParamKeys {
+    static int last = 0
+    public ASTTypeParamKeys() {
+    }
+}
+
 public class ASTTypeParam : ASTType {
 
     string name
     ASTType bound   // null = unconstrained
+    int key         // 0 until asked: one per type parameter written (getKey)
 
     public ASTTypeParam(const SourceLocation loc, const string name) {
         super(loc, ASTTypeKind.TYPE_PARAM)
@@ -149,6 +157,17 @@ public class ASTTypeParam : ASTType {
     }
     public void setBound(const ASTType t) {
         this.bound = t
+    }
+
+    // getKey — this type parameter's number, the same for every SemaTypeParam
+    // made from it: two templates may each write a `T`, and an instance built on
+    // one is not the instance built on the other (fly-lang/fly#426).
+    public int getKey() {
+        if this.key == 0 {
+            ASTTypeParamKeys.last = ASTTypeParamKeys.last + 1
+            this.key = ASTTypeParamKeys.last
+        }
+        return this.key
     }
 
     public ASTTypeParam asTypeParam() {

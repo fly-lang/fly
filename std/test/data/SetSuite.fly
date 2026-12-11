@@ -2,6 +2,7 @@ import fly.assert
 import fly.str
 import fly.data.List
 import fly.data.Set
+import fly.data.Hashable
 
 // ─────────────────────────────────────────────────────────────────────────────
 // SetSuite — exhaustive coverage of fly.data.Set<T> (std/lib/data/Set.fly), an
@@ -26,13 +27,32 @@ import fly.data.Set
 //
 // Assert codes: 1xx empty, 2xx basics, 3xx collisions, 4xx tombstones,
 // 5xx rehash, 6xx strings, 7xx element kinds, 8xx values() (fly-lang/fly#213),
-// 9xx seeded hash, 10xx float, double and struct elements by value (fly-lang/fly#373).
+// 9xx seeded hash, 10xx float, double and struct elements by value (fly-lang/fly#373),
+// 11xx class elements by their hash and equals (fly-lang/fly#387).
 // ─────────────────────────────────────────────────────────────────────────────
 
 // An element hashed member by member (fly-lang/fly#373).
 private struct SetKeyPt {
     int x
     double y
+}
+
+// A class element (fly-lang/fly#387): two objects with the same field are one
+// element, by the class's own hash and equals.
+class SetBox : Hashable<SetBox> {
+    string name
+
+    public SetBox(const string name) {
+        this.name = name
+    }
+
+    public int hash() {
+        return this.name.hash()
+    }
+
+    public bool equals(const SetBox o) {
+        return this.name.equals(o.name)
+    }
 }
 
 suite SetSuite {
@@ -474,7 +494,7 @@ suite SetSuite {
                 i = i + 1
             }
             assert.assertEqI((int)s.size(), 1000, 901)
-            assert.assertTrue(s.longestProbe() < 64, 902)
+            assert.assertTrue(s.table.longestProbe() < 64, 902)
             assert.assertTrue(s.has(1000 * 4294967296), 903)
             delete s
         }
@@ -485,7 +505,7 @@ suite SetSuite {
                 s.add(i * 1024)
                 i = i + 1
             }
-            assert.assertTrue(s.longestProbe() < 64, 904)
+            assert.assertTrue(s.table.longestProbe() < 64, 904)
             assert.assertTrue(s.has(999 * 1024), 905)
             assert.assertFalse(s.has(999 * 1024 + 1), 906)
             delete s
@@ -634,6 +654,27 @@ suite SetSuite {
             SetKeyPt miss = {x = 10, y = 0.0}
             assert.assertFalse(s.has(miss), 1011)
             delete s
+        }
+    }
+
+    // ── class elements (fly-lang/fly#387) ─────────────────────────────────────
+    void classTest() {
+        case "a class element by its hash and equals, not by the address": {
+            Set<SetBox> s = new Set<SetBox>()
+            SetBox a = new SetBox("fly")
+            SetBox same = new SetBox("fly")
+            SetBox other = new SetBox("bee")
+            s.add(a)
+            s.add(same)
+            assert.assertEqI((int)s.size(), 1, 1101)
+            assert.assertTrue(s.has(same), 1102)
+            assert.assertFalse(s.has(other), 1103)
+            s.remove(same)
+            assert.assertFalse(s.has(a), 1104)
+            delete s
+            delete a
+            delete same
+            delete other
         }
     }
 }

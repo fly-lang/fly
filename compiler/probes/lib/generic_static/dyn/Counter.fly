@@ -8,7 +8,17 @@ public class Counter<T> {
     public static int base = first()
 
     public Counter(const T v) {
-        made = made + 1
+        made = made + step()
+    }
+
+    // half — a static method, exported by the dynamic library (fly-lang/fly#427)
+    public static int half(const int n) {
+        return n / 2
+    }
+
+    // step — a private one, called by the constructor the program compiles
+    private static int step() {
+        return 1
     }
 }
 

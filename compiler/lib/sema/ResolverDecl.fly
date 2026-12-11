@@ -33,7 +33,9 @@ public class ResolverDecl {
             ASTType gt = gtp.get(gi)
             ASTTypeParam gp = gt.asTypeParam()
             if gp != null {
-                fn.addTypeParam(new SemaTypeParam(gp.getName()))
+                SemaTypeParam gsp = new SemaTypeParam(gp.getName())
+                gsp.setId(gp.getKey())
+                fn.addTypeParam(gsp)
             }
             gi = gi + 1
         }
@@ -131,6 +133,7 @@ public class ResolverDecl {
                     }
                     if fsp == null {
                         fsp = new SemaTypeParam(ftp.getName())
+                        fsp.setId(ftp.getKey())
                     }
                     isTemplate = true
                     Symbol fpsym = new Symbol(ftp.getName(), SymbolKind.CLASS, fsp)

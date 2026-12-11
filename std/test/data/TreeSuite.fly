@@ -2,6 +2,7 @@ import fly.assert
 import fly.str
 import fly.data.List
 import fly.data.Tree
+import fly.data.Comparable
 
 // ─────────────────────────────────────────────────────────────────────────────
 // TreeSuite — exhaustive coverage of fly.data.Tree<K,V> (std/lib/data/Tree.fly),
@@ -26,13 +27,26 @@ import fly.data.Tree
 // Assert codes: 1xx empty, 2xx put/get, 3xx remove shapes, 4xx root removal,
 // 5xx bulk, 6xx string keys, 7xx string values, 8xx kinds, 9xx balance,
 // 10xx keys()/values() in ascending order (fly-lang/fly#213), 12xx find
-// (fly-lang/fly#388).
+// (fly-lang/fly#388), 13xx class keys by their compare (fly-lang/fly#387).
 // ─────────────────────────────────────────────────────────────────────────────
 
 // A key ordered member by member (find, 12xx).
 private struct TreeKeyPt {
     int x
     int y
+}
+
+// A class key (fly-lang/fly#387): ordered by the class's own compare.
+class TreeBox : Comparable<TreeBox> {
+    int rank
+
+    public TreeBox(const int rank) {
+        this.rank = rank
+    }
+
+    public int compare(const TreeBox o) {
+        return o.rank - this.rank
+    }
 }
 
 suite TreeSuite {
@@ -1005,6 +1019,33 @@ suite TreeSuite {
             assert.assertEqI(got.x, 0, 1238)
             assert.assertEqI(got.y, 0, 1239)
             delete t
+        }
+    }
+
+    // ── class keys (fly-lang/fly#387) ─────────────────────────────────────────
+    void classKeyTest() {
+        case "a class key in the order of its compare, found by an equal one": {
+            Tree<TreeBox, string> t = new Tree<TreeBox, string>()
+            TreeBox a = new TreeBox(1)
+            TreeBox b = new TreeBox(3)
+            TreeBox c = new TreeBox(2)
+            t.put(a, "one")
+            t.put(b, "three")
+            t.put(c, "two")
+            List<string> vs = t.values()
+            // compare puts the higher rank first
+            assert.assertTrue(vs.get(0) == "three", 1301)
+            assert.assertTrue(vs.get(1) == "two", 1302)
+            assert.assertTrue(vs.get(2) == "one", 1303)
+            TreeBox probe = new TreeBox(2)
+            assert.assertTrue(t.has(probe), 1304)
+            assert.assertTrue(t.get(probe) == "two", 1305)
+            delete probe
+            delete vs
+            delete t
+            delete a
+            delete b
+            delete c
         }
     }
 }

@@ -26,6 +26,12 @@ void main() {
     if probe.gstaticdyn.Counter.base != 10 {
         fail 5, "the dynamic library's initializer"
     }
+    if probe.gstatic.Tally.twice(3) != 6 || probe.gstaticdyn.Counter.half(8) != 4 {
+        fail 6, "a static method of a generic, defined by its library"
+    }
+    if probe.gstatic.Tally.first<int>(4, 5) != 4 {
+        fail 7, "a static generic method of a generic from a header"
+    }
     delete a
     delete b
     delete c

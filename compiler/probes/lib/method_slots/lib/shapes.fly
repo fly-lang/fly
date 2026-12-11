@@ -102,6 +102,12 @@ public class Base {
     public int tail() {
         return 9
     }
+
+    // final: no override can stand for it, the program calls it directly
+    // (fly-lang/fly#424)
+    public final int stay() {
+        return this.secret() + 40
+    }
 }
 
 public class Derived : Base {
@@ -130,5 +136,24 @@ public class Only {
 
     public static Only make() {
         return new Only(5)
+    }
+}
+
+// A final class: the program calls its methods directly (fly-lang/fly#424),
+// and through the interface by the slot they keep.
+public final class Fixed : Sized {
+
+    int n
+
+    public Fixed(const int n) {
+        this.n = n
+    }
+
+    public int get() {
+        return this.n
+    }
+
+    public int size() {
+        return this.get() + 2000
     }
 }

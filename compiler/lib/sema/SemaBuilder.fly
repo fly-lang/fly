@@ -112,6 +112,7 @@ public class SemaBuilder {
         SymbolTable specScope = new SymbolTable(parent)
 
         List<SemaTypeParam> tps = template.getTypeParams()
+        bool abstractArgs = false
         int i = 0
         while i < tps.size() {
             if i < typeArgs.size() {
@@ -120,6 +121,9 @@ public class SemaBuilder {
                 Symbol psym = new Symbol(tp.getName(), SymbolKind.CLASS, ta)
                 psym.setTypeRef(ta)
                 bool _ok = specScope.insert(psym)
+                if ResolverBound.mentionsTypeParam(ta) {
+                    abstractArgs = true
+                }
             }
             i = i + 1
         }
@@ -128,6 +132,7 @@ public class SemaBuilder {
         SemaFunction spec = new SemaFunction(tast, specScope)
         spec.setMangledName(key)
         spec.setGenericTemplate(template)
+        spec.setAbstractArgs(abstractArgs)
         spec.setNamespaceName(template.getNamespaceName())
         spec.setModule(template.getModule())
         spec.setVisibility(template.getVisibility())
@@ -772,6 +777,51 @@ public class SemaBuilder {
 // written `Box_int` has too (the two shared one initializer and one release
 // helper), and a class argument was its short name plus a number computed from
 // the path its file was given to the compiler with (fly-lang/fly#288).
+// typeParamIds — `#<id>` for each type parameter `t` is built on, in order
+// (SemaTypeParam.getId), "" for a type built on none. Not `@`: in an ELF
+// symbol it starts a version, and a shared library does not link.
+public string typeParamIds(const SemaType t) {
+    if t == null {
+        return ""
+    }
+    SemaTypeParam tp = t.asTypeParam()
+    if tp != null {
+        return str.concat("#", str.convert(tp.getId()))
+    }
+    SemaArrayType at = t.asArray()
+    if at != null {
+        return typeParamIds(at.getElementType())
+    }
+    string r = ""
+    SemaFunctionType ft = t.asFunctionType()
+    if ft != null {
+        int pi = 0
+        while pi < ft.paramCount() {
+            SemaParam fp = ft.param(pi)
+            r = str.concat(r, typeParamIds(fp.getType()))
+            pi = pi + 1
+        }
+        int ri = 0
+        while ri < ft.returnCount() {
+            r = str.concat(r, typeParamIds(ft.returnType(ri)))
+            ri = ri + 1
+        }
+        return r
+    }
+    SemaClassType c = t.asClass()
+    if c != null {
+        List<SemaType> targs = c.getTypeArgs()
+        if targs != null {
+            int i = 0
+            while i < targs.size() {
+                r = str.concat(r, typeParamIds(targs.get(i)))
+                i = i + 1
+            }
+        }
+    }
+    return r
+}
+
 public string buildMangleKey(const string base, const List<SemaType> typeArgs) {
     string key = str.concat(base, "<")
     int i = 0
@@ -780,9 +830,17 @@ public string buildMangleKey(const string base, const List<SemaType> typeArgs) {
             string k1 = str.concat(key, ",")
             key = k1
         }
-        string tn = SemaBuilder.typeSymbolName(typeArgs.get(i))
+        SemaType ta = typeArgs.get(i)
+        string tn = SemaBuilder.typeSymbolName(ta)
         string k2 = str.concat(key, tn)
         key = k2
+        // an argument built on a type parameter names which one: the `T` of
+        // List and the `T` of Deque give two instances (fly-lang/fly#426). Such an
+        // instance is never emitted, so the key is no symbol.
+        if ResolverBound.mentionsTypeParam(ta) {
+            string k4 = str.concat(key, typeParamIds(ta))
+            key = k4
+        }
         i = i + 1
     }
     string k3 = str.concat(key, ">")

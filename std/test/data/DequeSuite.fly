@@ -1,6 +1,8 @@
 import fly.assert
 import fly.str
 import fly.data.Deque
+import fly.data.Comparable
+import fly.data.Equatable
 
 // ─────────────────────────────────────────────────────────────────────────────
 // DequeSuite — exhaustive coverage of fly.data.Deque<T> (std/lib/data/Deque.fly),
@@ -24,8 +26,26 @@ import fly.data.Deque
 //
 // Assert codes: 1xx empty, 2xx both ends, 3xx wraparound, 4xx growth,
 // 5xx strings, 6xx element kinds, 7xx has() (fly-lang/fly#213), 8xx sort() and
-// sort(cmp) (fly-lang/fly#380).
+// sort(cmp) (fly-lang/fly#380), 9xx a class by its compare and equals
+// (fly-lang/fly#387).
 // ─────────────────────────────────────────────────────────────────────────────
+
+// DequeScore — a class with its own order and equality (fly-lang/fly#387).
+class DequeScore : Comparable<DequeScore>, Equatable<DequeScore> {
+    int v
+
+    public DequeScore(const int v) {
+        this.v = v
+    }
+
+    public int compare(const DequeScore o) {
+        return this.v - o.v
+    }
+
+    public bool equals(const DequeScore o) {
+        return this.v == o.v
+    }
+}
 
 suite DequeSuite {
 
@@ -530,6 +550,29 @@ suite DequeSuite {
                 i = i + 1
             }
             delete d
+        }
+    }
+
+    // ── a class with its own order and equality (fly-lang/fly#387) ───────────
+    void classTest() {
+        case "sort() and has() by the compare and equals of a class": {
+            Deque<DequeScore> d = new Deque<DequeScore>()
+            DequeScore a = new DequeScore(30)
+            DequeScore b = new DequeScore(10)
+            DequeScore c = new DequeScore(20)
+            d.pushBack(a)
+            d.pushFront(b)
+            d.pushBack(c)
+            d.sort()
+            assert.assertEqI(d.peekFront().v, 10, 901)
+            assert.assertEqI(d.peekBack().v, 30, 902)
+            DequeScore same = new DequeScore(20)
+            assert.assertTrue(d.has(same), 903)
+            delete same
+            delete d
+            delete a
+            delete b
+            delete c
         }
     }
 }

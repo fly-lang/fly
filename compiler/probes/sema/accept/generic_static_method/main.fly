@@ -1,0 +1,42 @@
+// fly-lang/fly#427: a static method of a generic class is a function of its
+// own, one for the generic and all its instances: `Box.twice(3)` outside the
+// class or inside it, and `twice(3)` bare inside it, call the same function.
+// It may declare a type parameter of its own, even one named like the class's.
+class Box<T> {
+    T v
+
+    Box(const T v) {
+        this.v = v
+    }
+
+    int depth() {
+        return Box.twice(3) + twice(1)
+    }
+
+    static int twice(const int n) {
+        Box.calls = Box.calls + 1
+        return n * 2
+    }
+
+    static T pick<T>(const T a, const T b) {
+        return b
+    }
+
+    static int calls = 0
+}
+
+void main() {
+    Box<int> a = new Box<int>(1)
+    Box<string> b = new Box<string>("x")
+    if a.depth() != 8 || b.depth() != 8 {
+        fail 1, "every instance calls the generic's static method"
+    }
+    if Box.twice(5) != 10 || Box.calls != 5 {
+        fail 2, "the class name outside the class calls the same function"
+    }
+    if Box.pick<int>(1, 2) != 2 {
+        fail 3, "a static method with a type parameter of its own"
+    }
+    delete a
+    delete b
+}

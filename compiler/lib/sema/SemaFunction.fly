@@ -27,6 +27,10 @@ public class SemaFunction : SemaFunctionBase {
     Map<string, SemaFunction> specializations
     SemaFunction genericTemplate
     string mangledName
+    // a specialization made inside a template's body on its abstract T
+    // (`slotOrder<T>(v, cmp)` in `order<T>`, fly-lang/fly#420): checked like the
+    // template, never emitted
+    bool abstractArgs
     // a lambda (fly-lang/fly#377): never named in a scope, emitted with internal
     // linkage; `lambdaInTemplate` when it is written in a generic template,
     // whose body is checked but never emitted
@@ -56,6 +60,7 @@ public class SemaFunction : SemaFunctionBase {
         this.typeParams = new List<SemaTypeParam>()
         this.specializations = new Map<string, SemaFunction>()
         this.mangledName = ""
+        this.abstractArgs = false
         this.lambda = false
         this.lambdaInTemplate = false
         this.captureSyms = new List<Symbol>()
@@ -97,6 +102,13 @@ public class SemaFunction : SemaFunctionBase {
             r = this.genericTemplate == null
         }
         return r
+    }
+
+    public bool hasAbstractArgs() {
+        return this.abstractArgs
+    }
+    public void setAbstractArgs(const bool abstractArgs) {
+        this.abstractArgs = abstractArgs
     }
 
     public SemaFunction getGenericTemplate() {

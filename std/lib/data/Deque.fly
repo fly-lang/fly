@@ -1,184 +1,73 @@
 namespace fly.data
 
-// Deque<T> — double-ended queue over a power-of-two circular buffer: push, pop and
-// peek at both ends. Ownership: pushes deep-clone owned values (string); pops
-// transfer ownership to the caller; free releases live elements.
-// Sizes, cursors and indices are `pointer` (the Fly usize). head/tail wrap with
-// `& (cap - 1)` over power-of-two capacities, so `(head - 1) & (cap - 1)` stays
-// correct under unsigned wraparound (0-1 ≡ 2^64-1, masked back to cap-1).
+// Deque<T> — double-ended queue over a RawRing (fly-lang/fly#387): push, pop and
+// peek at both ends. Ownership: pushes clone owned values (string); pops hand the
+// value to the caller; clear and delete release the live elements. Sizes are
+// `pointer` (the Fly usize).
 public class Deque<T> : Iterable<T> {
-    pointer items
-    pointer head
-    pointer tail
-    pointer len
-    pointer cap
-    pointer stride
+    RawRing<T> ring
     pointer mods            // structural changes so far: what an iterator checks (fly-lang/fly#395)
 
     public Deque() {
+        this.ring = new RawRing<T>()
         this.mods = 0
-        this.items = 0
-        this.head = 0
-        this.tail = 0
-        this.len = 0
-        this.cap = 0
-        this.stride = 0
     }
 
     public void pushBack(const T val) {
-        if this.stride == 0 {
-            int s = 0
-            fly.llvm.slotSizeT(val, s)
-            this.stride = s
-        }
-        if this.items == 0 {
-            pointer a0 = 0
-            fly.runtime.mem_alloc(8 * this.stride, a0)
-            this.items = a0
-            this.cap = 8
-        }
-        if this.len >= this.cap {
-            pointer newcap = this.cap * 2
-            pointer ni = 0
-            fly.runtime.mem_alloc(newcap * this.stride, ni)
-            pointer gi = 0
-            while gi < this.len {
-                pointer idx = (this.head + gi) & (this.cap - 1)
-                pointer soff = idx * this.stride
-                pointer doff = gi * this.stride
-                pointer src = this.items + soff
-                pointer dst = ni + doff
-                pointer nb = this.stride
-                fly.llvm.memcpy(dst, src, nb)
-                gi = gi + 1
-            }
-            fly.runtime.mem_free(this.items, this.cap * this.stride)
-            this.items = ni
-            this.head = 0
-            this.tail = this.len
-            this.cap = newcap
-        }
-        fly.llvm.slotPokeT(this.items, this.tail * this.stride, val)
-        this.tail = (this.tail + 1) & (this.cap - 1)
-        this.len = this.len + 1
+        this.ring.addLast(val)
         this.mods = this.mods + 1
     }
 
     public void pushFront(const T val) {
-        if this.stride == 0 {
-            int s = 0
-            fly.llvm.slotSizeT(val, s)
-            this.stride = s
-        }
-        if this.items == 0 {
-            pointer a0 = 0
-            fly.runtime.mem_alloc(8 * this.stride, a0)
-            this.items = a0
-            this.cap = 8
-        }
-        if this.len >= this.cap {
-            pointer newcap = this.cap * 2
-            pointer ni = 0
-            fly.runtime.mem_alloc(newcap * this.stride, ni)
-            pointer gi = 0
-            while gi < this.len {
-                pointer idx = (this.head + gi) & (this.cap - 1)
-                pointer soff = idx * this.stride
-                pointer doff = gi * this.stride
-                pointer src = this.items + soff
-                pointer dst = ni + doff
-                pointer nb = this.stride
-                fly.llvm.memcpy(dst, src, nb)
-                gi = gi + 1
-            }
-            fly.runtime.mem_free(this.items, this.cap * this.stride)
-            this.items = ni
-            this.head = 0
-            this.tail = this.len
-            this.cap = newcap
-        }
-        pointer newhead = (this.head - 1) & (this.cap - 1)
-        fly.llvm.slotPokeT(this.items, newhead * this.stride, val)
-        this.head = newhead
-        this.len = this.len + 1
+        this.ring.addFirst(val)
         this.mods = this.mods + 1
     }
 
+    // popFront — the front element, taken out; the zero value of T when the
+    // deque is empty.
     public T popFront() {
-        T res
-        if this.len == 0 {
+        if this.ring.len == 0 {
             T def
             return def
         }
-        fly.llvm.slotReadT(this.items, this.head * this.stride, res)
-        T probe
-        fly.llvm.slotFreeT(this.items, this.head * this.stride, probe)
-        this.head = (this.head + 1) & (this.cap - 1)
-        this.len = this.len - 1
         this.mods = this.mods + 1
-        return res
+        return this.ring.removeFirst()
     }
 
+    // popBack — the back element, taken out; the zero value of T when the deque
+    // is empty.
     public T popBack() {
-        T res
-        if this.len == 0 {
+        if this.ring.len == 0 {
             T def
             return def
         }
-        pointer newtail = (this.tail - 1) & (this.cap - 1)
-        fly.llvm.slotReadT(this.items, newtail * this.stride, res)
-        T probe
-        fly.llvm.slotFreeT(this.items, newtail * this.stride, probe)
-        this.tail = newtail
-        this.len = this.len - 1
         this.mods = this.mods + 1
-        return res
+        return this.ring.removeLast()
     }
 
     public T peekFront() {
-        T res
-        if this.len == 0 {
-            T def
-            return def
-        }
-        fly.llvm.slotReadT(this.items, this.head * this.stride, res)
-        return res
+        return this.ring.get(0)
     }
 
     public T peekBack() {
         T res
-        if this.len == 0 {
-            T def
-            return def
+        if this.ring.len > 0 {
+            res = this.ring.get(this.ring.len - 1)
         }
-        pointer last = (this.tail - 1) & (this.cap - 1)
-        fly.llvm.slotReadT(this.items, last * this.stride, res)
         return res
     }
 
-    // has — an element equal to `val` is in the deque (fly-lang/fly#213), in the
-    // natural order of List.sort: strings by content, structs member by member.
-    // A walk from the front.
-    public bool has(const T val) {
-        pointer i = 0
-        while i < this.len {
-            pointer idx = (this.head + i) & (this.cap - 1)
-            int c = 0
-            fly.llvm.slotCmpT(this.items, idx * this.stride, val, c)
-            if c == 0 {
-                return true
-            }
-            i = i + 1
-        }
-        return false
+    // has — an element equal to `val` is in the deque, by equals(), as List.has
+    // (fly-lang/fly#387). A walk from the front.
+    public bool has<T : Equatable<T>>(const T val) {
+        return this.ring.hasIn<T>(this.ring, val)
     }
 
-    // sort — the elements in their natural order, from the front, as List.sort
-    // (fly-lang/fly#380): in place and not stable. The elements are first laid
-    // out from the start of the buffer, so the sort runs on them as on a list's.
-    public void sort() {
+    // sort — the elements in their natural order from the front, by compare(),
+    // as List.sort (fly-lang/fly#387): the same engine, in place and not stable.
+    public void sort<T : Comparable<T>>() {
         this.mods = this.mods + 1
-        this.sortWithin(this.sortDepth())
+        this.ring.sortIn<T>(this.ring)
     }
 
     // sort(cmp) — the elements in the order of `cmp`, from the front, as
@@ -187,11 +76,11 @@ public class Deque<T> : Iterable<T> {
     // every element is still in the deque, in some order.
     public void sort(const (int)(const T, const T) cmp) {
         this.mods = this.mods + 1
-        this.sortBy(this.sortDepth(), cmp)
+        this.ring.sort(cmp)
     }
 
     public bool isEmpty() {
-        return this.len == 0
+        return this.ring.len == 0
     }
 
     // iterator — a new iterator over the elements, from the front to the back
@@ -201,440 +90,19 @@ public class Deque<T> : Iterable<T> {
     }
 
     public pointer size() {
-        return this.len
+        return this.ring.len
     }
 
     // clear — release every element and the storage: the container is empty, as a
     // new one, and may be filled again.
     public void clear() {
         this.mods = this.mods + 1
-        T probe
-        pointer i = 0
-        while i < this.len {
-            pointer idx = (this.head + i) & (this.cap - 1)
-            fly.llvm.slotFreeT(this.items, idx * this.stride, probe)
-            i = i + 1
-        }
-        this.len = 0
-        if this.items != 0 {
-            fly.runtime.mem_free(this.items, this.cap * this.stride)
-        }
-        // Back to the empty state: the freed buffers must not stay reachable, and
-        // an add() after clear() allocates again (lazily, as in a new container).
-        this.items = 0
-        this.head = 0
-        this.tail = 0
-        this.len = 0
-        this.cap = 0
+        this.ring.release()
     }
 
     // delete() — the elements and the storage go with the container.
     delete() {
-        this.clear()
-    }
-
-    // ── sort internals (after the public methods: the seed gives every method a
-    // slot in the method table). Elements move as raw bytes, through `tmp`
-    // (one element), the spare slot after the last once the elements are laid
-    // out from the start of the buffer (spareSlot): a move keeps what the
-    // element owns. A copy of List's until List and Deque share one buffer
-    // (fly-lang/fly#387). The `…By` methods are
-    // the same introsort by a comparator, kept apart so that sort() pays nothing
-    // for it. They allocate nothing, so a `cmp` that fails leaves nothing behind, and it
-    // fails the sort between two moves, with every element still there. ──────
-
-    // sortDepth — the quicksort levels before heapsort takes over: 2·log2(len).
-    private int sortDepth() {
-        int depth = 0
-        pointer n = this.len
-        while n > 1 {
-            depth = depth + 2
-            n = n / 2
-        }
-        return depth
-    }
-
-    // sortWithin — sort() with `depth` quicksort levels before heapsort takes
-    // over; the suites call it with 0 to sort by heapsort alone.
-    private void sortWithin(const int depth) {
-        if this.len < 2 {
-            return
-        }
-        this.spareSlot()
-        pointer tmp = this.items + this.len * this.stride
-        this.sortRange(0, this.len, depth, tmp)
-    }
-
-    // sortBy — sort(cmp) with `depth` quicksort levels before heapsort takes
-    // over; the suites call it with 0 to sort by heapsort alone.
-    private void sortBy(const int depth, const (int)(const T, const T) cmp) {
-        if this.len < 2 {
-            return
-        }
-        this.spareSlot()
-        pointer tmp = this.items + this.len * this.stride
-        this.sortRangeBy(0, this.len, depth, tmp, cmp)
-    }
-
-    // sortRange — sort the elements [lo, hi); `depth` quicksort levels are left
-    // before heapsort takes over. Recurses into the smaller part, loops on the
-    // larger: at most log2(n) frames.
-    private void sortRange(const pointer lo, const pointer hi, const int depth, const pointer tmp) {
-        pointer l = lo
-        pointer h = hi
-        int d = depth
-        while h - l > 16 {
-            if d == 0 {
-                this.heapSort(l, h, tmp)
-                return
-            }
-            d = d - 1
-            // the median of the first, middle and last element ends in the middle
-            // (the lower one): the scans below stop at it, or at what was swapped
-            pointer m = l + (h - l - 1) / 2
-            this.order(l, m, tmp)
-            this.order(m, h - 1, tmp)
-            this.order(l, m, tmp)
-            T pivot
-            fly.llvm.slotReadT(this.items, m * this.stride, pivot)
-            // Hoare partition: [l, j] <= pivot <= [j + 1, h), both parts non-empty
-            pointer i = l
-            pointer j = h - 1
-            bool scanning = true
-            while scanning {
-                int ci = 0
-                fly.llvm.slotCmpT(this.items, i * this.stride, pivot, ci)
-                while ci < 0 {
-                    i = i + 1
-                    fly.llvm.slotCmpT(this.items, i * this.stride, pivot, ci)
-                }
-                int cj = 0
-                fly.llvm.slotCmpT(this.items, j * this.stride, pivot, cj)
-                while cj > 0 {
-                    j = j - 1
-                    fly.llvm.slotCmpT(this.items, j * this.stride, pivot, cj)
-                }
-                if i >= j {
-                    scanning = false
-                } else {
-                    this.swap(i, j, tmp)
-                    i = i + 1
-                    j = j - 1
-                }
-            }
-            pointer mid = j + 1
-            if mid - l < h - mid {
-                this.sortRange(l, mid, d, tmp)
-                l = mid
-            } else {
-                this.sortRange(mid, h, d, tmp)
-                h = mid
-            }
-        }
-        this.insertionSort(l, h, tmp)
-    }
-
-    // insertionSort — sort the elements [lo, hi): each one moves down past the
-    // greater ones before it, which move up by one in a single memmove.
-    private void insertionSort(const pointer lo, const pointer hi, const pointer tmp) {
-        if hi - lo < 2 {
-            return
-        }
-        pointer i = lo + 1
-        while i < hi {
-            T v
-            fly.llvm.slotReadT(this.items, i * this.stride, v)
-            pointer j = i
-            bool moving = true
-            while moving && j > lo {
-                int c = 0
-                fly.llvm.slotCmpT(this.items, (j - 1) * this.stride, v, c)
-                if c > 0 {
-                    j = j - 1
-                } else {
-                    moving = false
-                }
-            }
-            if j < i {
-                pointer at = this.items + j * this.stride
-                pointer from = this.items + i * this.stride
-                pointer up = at + this.stride
-                pointer nb = this.stride
-                pointer shift = (i - j) * this.stride
-                fly.llvm.memcpy(tmp, from, nb)
-                fly.llvm.memmove(up, at, shift)
-                fly.llvm.memcpy(at, tmp, nb)
-            }
-            i = i + 1
-        }
-    }
-
-    // heapSort — sort the elements [lo, hi) with a max-heap: O(n log n) whatever
-    // the input, the bound introsort falls back on.
-    private void heapSort(const pointer lo, const pointer hi, const pointer tmp) {
-        pointer n = hi - lo
-        pointer start = n / 2
-        while start > 0 {
-            start = start - 1
-            this.siftDown(lo, start, n, tmp)
-        }
-        pointer end = n
-        while end > 1 {
-            end = end - 1
-            this.swap(lo, lo + end, tmp)
-            this.siftDown(lo, 0, end, tmp)
-        }
-    }
-
-    // siftDown — move the heap element `root` (relative to `base`) down to its
-    // place in the heap of the `n` elements from `base`.
-    private void siftDown(const pointer base, const pointer root, const pointer n, const pointer tmp) {
-        pointer r = root
-        bool going = true
-        while going {
-            pointer child = 2 * r + 1
-            if child >= n {
-                going = false
-            } else {
-                if child + 1 < n {
-                    T right
-                    fly.llvm.slotReadT(this.items, (base + child + 1) * this.stride, right)
-                    int cr = 0
-                    fly.llvm.slotCmpT(this.items, (base + child) * this.stride, right, cr)
-                    if cr < 0 {
-                        child = child + 1
-                    }
-                }
-                T big
-                fly.llvm.slotReadT(this.items, (base + child) * this.stride, big)
-                int c = 0
-                fly.llvm.slotCmpT(this.items, (base + r) * this.stride, big, c)
-                if c < 0 {
-                    this.swap(base + r, base + child, tmp)
-                    r = child
-                } else {
-                    going = false
-                }
-            }
-        }
-    }
-
-    // order — the elements at `a` and `b` (a < b) end in order: swapped when the
-    // first is greater.
-    private void order(const pointer a, const pointer b, const pointer tmp) {
-        T vb
-        fly.llvm.slotReadT(this.items, b * this.stride, vb)
-        int c = 0
-        fly.llvm.slotCmpT(this.items, a * this.stride, vb, c)
-        if c > 0 {
-            this.swap(a, b, tmp)
-        }
-    }
-
-    // sortRangeBy — sort the elements [lo, hi); `depth` quicksort levels are left
-    // before heapsort takes over. Recurses into the smaller part, loops on the
-    // larger: at most log2(n) frames.
-    private void sortRangeBy(const pointer lo, const pointer hi, const int depth, const pointer tmp,
-            const (int)(const T, const T) cmp) {
-        pointer l = lo
-        pointer h = hi
-        int d = depth
-        while h - l > 16 {
-            if d == 0 {
-                this.heapSortBy(l, h, tmp, cmp)
-                return
-            }
-            d = d - 1
-            // the median of the first, middle and last element ends in the middle
-            // (the lower one): the scans below stop at it, or at what was swapped
-            pointer m = l + (h - l - 1) / 2
-            this.orderBy(l, m, tmp, cmp)
-            this.orderBy(m, h - 1, tmp, cmp)
-            this.orderBy(l, m, tmp, cmp)
-            T pivot
-            fly.llvm.slotReadT(this.items, m * this.stride, pivot)
-            // Hoare partition: [l, j] <= pivot <= [j + 1, h), both parts non-empty
-            pointer i = l
-            pointer j = h - 1
-            bool scanning = true
-            while scanning {
-                int ci = 0
-                ci = this.cmpAt(i, pivot, cmp)
-                while ci < 0 {
-                    i = i + 1
-                    ci = this.cmpAt(i, pivot, cmp)
-                }
-                int cj = 0
-                cj = this.cmpAt(j, pivot, cmp)
-                while cj > 0 {
-                    j = j - 1
-                    cj = this.cmpAt(j, pivot, cmp)
-                }
-                if i >= j {
-                    scanning = false
-                } else {
-                    this.swap(i, j, tmp)
-                    i = i + 1
-                    j = j - 1
-                }
-            }
-            pointer mid = j + 1
-            if mid - l < h - mid {
-                this.sortRangeBy(l, mid, d, tmp, cmp)
-                l = mid
-            } else {
-                this.sortRangeBy(mid, h, d, tmp, cmp)
-                h = mid
-            }
-        }
-        this.insertionSortBy(l, h, tmp, cmp)
-    }
-
-    // insertionSortBy — sort the elements [lo, hi): each one moves down past the
-    // greater ones before it, which move up by one in a single memmove.
-    private void insertionSortBy(const pointer lo, const pointer hi, const pointer tmp,
-            const (int)(const T, const T) cmp) {
-        if hi - lo < 2 {
-            return
-        }
-        pointer i = lo + 1
-        while i < hi {
-            T v
-            fly.llvm.slotReadT(this.items, i * this.stride, v)
-            pointer j = i
-            bool moving = true
-            while moving && j > lo {
-                int c = 0
-                c = this.cmpAt(j - 1, v, cmp)
-                if c > 0 {
-                    j = j - 1
-                } else {
-                    moving = false
-                }
-            }
-            if j < i {
-                pointer at = this.items + j * this.stride
-                pointer from = this.items + i * this.stride
-                pointer up = at + this.stride
-                pointer nb = this.stride
-                pointer shift = (i - j) * this.stride
-                fly.llvm.memcpy(tmp, from, nb)
-                fly.llvm.memmove(up, at, shift)
-                fly.llvm.memcpy(at, tmp, nb)
-            }
-            i = i + 1
-        }
-    }
-
-    // heapSortBy — sort the elements [lo, hi) with a max-heap: O(n log n) whatever
-    // the input, the bound introsort falls back on.
-    private void heapSortBy(const pointer lo, const pointer hi, const pointer tmp, const (int)(const T, const T) cmp) {
-        pointer n = hi - lo
-        pointer start = n / 2
-        while start > 0 {
-            start = start - 1
-            this.siftDownBy(lo, start, n, tmp, cmp)
-        }
-        pointer end = n
-        while end > 1 {
-            end = end - 1
-            this.swap(lo, lo + end, tmp)
-            this.siftDownBy(lo, 0, end, tmp, cmp)
-        }
-    }
-
-    // siftDownBy — move the heap element `root` (relative to `base`) down to its
-    // place in the heap of the `n` elements from `base`.
-    private void siftDownBy(const pointer base, const pointer root, const pointer n, const pointer tmp,
-            const (int)(const T, const T) cmp) {
-        pointer r = root
-        bool going = true
-        while going {
-            pointer child = 2 * r + 1
-            if child >= n {
-                going = false
-            } else {
-                if child + 1 < n {
-                    T right
-                    fly.llvm.slotReadT(this.items, (base + child + 1) * this.stride, right)
-                    int cr = 0
-                    cr = this.cmpAt(base + child, right, cmp)
-                    if cr < 0 {
-                        child = child + 1
-                    }
-                }
-                T big
-                fly.llvm.slotReadT(this.items, (base + child) * this.stride, big)
-                int c = 0
-                c = this.cmpAt(base + r, big, cmp)
-                if c < 0 {
-                    this.swap(base + r, base + child, tmp)
-                    r = child
-                } else {
-                    going = false
-                }
-            }
-        }
-    }
-
-    // orderBy — the elements at `a` and `b` (a < b) end in order: swapped when the
-    // first is greater.
-    private void orderBy(const pointer a, const pointer b, const pointer tmp, const (int)(const T, const T) cmp) {
-        T vb
-        fly.llvm.slotReadT(this.items, b * this.stride, vb)
-        int c = 0
-        c = this.cmpAt(a, vb, cmp)
-        if c > 0 {
-            this.swap(a, b, tmp)
-        }
-    }
-
-    // cmpAt — the element at `i` against `v` by `cmp`: < 0 when it comes first,
-    // 0 when they are equal, > 0 when it comes after.
-    private int cmpAt(const pointer i, const T v, const (int)(const T, const T) cmp) {
-        T e
-        fly.llvm.slotReadT(this.items, i * this.stride, e)
-        return cmp(e, v)
-    }
-
-    // swap — exchange the raw bytes of the elements `a` and `b` (a != b).
-    private void swap(const pointer a, const pointer b, const pointer tmp) {
-        pointer pa = this.items + a * this.stride
-        pointer pb = this.items + b * this.stride
-        pointer nb = this.stride
-        fly.llvm.memcpy(tmp, pa, nb)
-        fly.llvm.memcpy(pa, pb, nb)
-        fly.llvm.memcpy(pb, tmp, nb)
-    }
-
-    // spareSlot — the elements from the start of the buffer, front first, with
-    // room for one more after the last: the slot the sort moves elements
-    // through. A new buffer when the elements wrap or start further on, or when
-    // the room is missing (twice as large: the capacity stays a power of two).
-    private void spareSlot() {
-        if this.head == 0 && this.len < this.cap {
-            return
-        }
-        pointer newcap = this.cap
-        if this.len >= newcap {
-            newcap = newcap * 2
-        }
-        pointer ni = 0
-        fly.runtime.mem_alloc(newcap * this.stride, ni)
-        pointer gi = 0
-        while gi < this.len {
-            pointer idx = (this.head + gi) & (this.cap - 1)
-            pointer src = this.items + idx * this.stride
-            pointer dst = ni + gi * this.stride
-            pointer nb = this.stride
-            fly.llvm.memcpy(dst, src, nb)
-            gi = gi + 1
-        }
-        fly.runtime.mem_free(this.items, this.cap * this.stride)
-        this.items = ni
-        this.head = 0
-        this.tail = this.len & (newcap - 1)
-        this.cap = newcap
+        delete this.ring
     }
 }
 
@@ -652,19 +120,15 @@ public class DequeIterator<T> : Iterator<T> {
 
     public bool hasNext() {
         this.check()
-        return this.at < this.deque.len
+        return this.at < this.deque.ring.len
     }
 
     public T next() {
         this.check()
-        T res
-        if this.at >= this.deque.len {
-            T def
-            return def
+        T res = this.deque.ring.get(this.at)
+        if this.at < this.deque.ring.len {
+            this.at = this.at + 1
         }
-        pointer idx = (this.deque.head + this.at) & (this.deque.cap - 1)
-        fly.llvm.slotReadT(this.deque.items, idx * this.deque.stride, res)
-        this.at = this.at + 1
         return res
     }
 
