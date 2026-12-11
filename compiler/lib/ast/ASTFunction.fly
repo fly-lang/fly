@@ -37,6 +37,10 @@ public class ASTFunction : ASTNode {
     // and its header says `nofail` (set after codegen, read by HeaderGen).
     bool nofailFlag
     bool inferredNofail
+    // `wipe` written after the parameters (fly-lang/fly#429): every object the
+    // call creates is freed when it returns or fails. A property of the body:
+    // not part of the function's type, not written into a header.
+    bool wipeFlag
 
     public ASTFunction(const SourceLocation loc, const List<ASTModifier> modifiers, const string name,
             const List<ASTParam> params, const ASTFunctionKind functionKind) {
@@ -51,6 +55,7 @@ public class ASTFunction : ASTNode {
         this.localNames = new List<string>()
         this.nofailFlag = false
         this.inferredNofail = false
+        this.wipeFlag = false
     }
 
     public bool isNofail() {
@@ -58,6 +63,18 @@ public class ASTFunction : ASTNode {
     }
     public void setNofail(const bool v) {
         this.nofailFlag = v
+    }
+    public bool isWipe() {
+        return this.wipeFlag
+    }
+    public void setWipe(const bool v) {
+        this.wipeFlag = v
+    }
+    // setSigMods — the modifiers after the parameters, as Parser.parseSigMods
+    // reads them: 1 `nofail`, 2 `wipe`, 3 both.
+    public void setSigMods(const int mods) {
+        this.nofailFlag = mods == 1 || mods == 3
+        this.wipeFlag = mods >= 2
     }
     public bool isInferredNofail() {
         return this.inferredNofail

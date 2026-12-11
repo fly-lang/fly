@@ -50,6 +50,12 @@ public class CodeGenOptions {
     // endbr64 at every indirect target (IBT) and the shadow stack marking (SHSTK)
     // in the GNU property note. Ignored on the other targets.
     bool cet
+    // wipeCheck (on unless --no-wipe-check) — stop the program when an object
+    // created by a `wipe` call would outlive it (fly-lang/fly#431)
+    bool wipeCheck
+    // library (--lib, --lib-dyn) — the code is a library, compiled before the
+    // program that will use it: it cannot know whether that has a `wipe` call
+    bool library
 
     // ── scalars / strings ──
     int optLevel              // OptimizationLevel (-O)
@@ -131,6 +137,8 @@ public class CodeGenOptions {
         this.enableTls = false
         this.cfGuard = true
         this.cet = true
+        this.wipeCheck = true
+        this.library = false
         this.optLevel = 0
         this.jobs = 0
         this.bbSections = ""
@@ -271,6 +279,18 @@ public class CodeGenOptions {
     }
     public void setCet(const bool b) {
         this.cet = b
+    }
+    public bool getWipeCheck() {
+        return this.wipeCheck
+    }
+    public void setWipeCheck(const bool b) {
+        this.wipeCheck = b
+    }
+    public bool getLibrary() {
+        return this.library
+    }
+    public void setLibrary(const bool b) {
+        this.library = b
     }
 
     // ── scalar / string accessors ──

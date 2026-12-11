@@ -1,0 +1,7 @@
+// fly-lang/fly#429: an interface method has no body, so it cannot be `wipe`.
+interface Handler {
+    void serve(const int id) wipe
+}
+
+void main() {
+}

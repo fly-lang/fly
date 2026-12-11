@@ -116,7 +116,6 @@ public enum TokenKind {
     kw_long,
     kw_namespace,
     kw_new,
-    kw_nofail,
     kw_null,
     kw_private,
     kw_protected,
@@ -249,9 +248,6 @@ public TokenKind getKeywordKind(const string w) {
     }
     if w == "new" {
         return TokenKind.kw_new
-    }
-    if w == "nofail" {
-        return TokenKind.kw_nofail
     }
     if w == "null" {
         return TokenKind.kw_null

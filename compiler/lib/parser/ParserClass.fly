@@ -97,14 +97,14 @@ public class ParserClass {
         if p.curIsNamePart() && str.equals(p.curText(), className) && p.nxtIsPunct("(") {
             p.bump()  // class name
             List<ASTParam> params = p.parseParams()
-            bool cnf = p.parseNofail()
+            int csm = p.parseSigMods()
             ASTBlockStmt cbody = null
             p.beginBody()
             if p.curIsPunct("\x7B") {
                 cbody = p.parseBlock()
             }
             ASTMethod ctor = ASTBuilder.CreateClassMethod(loc, c, className, mmods, params, cbody)
-            ctor.setNofail(cnf)
+            ctor.setSigMods(csm)
             p.endBody(ctor)
             return
         }
@@ -162,14 +162,14 @@ public class ParserClass {
         }
         if opens {
             List<ASTParam> params = p.parseParams()
-            bool mnf = p.parseNofail()
+            int msm = p.parseSigMods()
             ASTBlockStmt mbody = null
             p.beginBody()
             if p.curIsPunct("\x7B") {
                 mbody = p.parseBlock()
             }
             ASTMethod meth = ASTBuilder.CreateClassMethod(loc, c, nm, mmods, params, mbody)
-            meth.setNofail(mnf)
+            meth.setSigMods(msm)
             p.endBody(meth)
             // where it ends: a generic method is shipped whole in a header
             // (HeaderGen.sliceDecl, fly-lang/fly#385)
@@ -212,14 +212,14 @@ public class ParserClass {
         string nm = str.concat("-", className)
         p.bump()  // delete
         List<ASTParam> params = p.parseParams()
-        bool dnf = p.parseNofail()
+        int dsm = p.parseSigMods()
         ASTBlockStmt dbody = null
         p.beginBody()
         if p.curIsPunct("\x7B") {
             dbody = p.parseBlock()
         }
         ASTMethod d = ASTBuilder.CreateClassMethod(loc, c, nm, mmods, params, dbody)
-        d.setNofail(dnf)
+        d.setSigMods(dsm)
         p.endBody(d)
         d.setNameLoc(nloc)
         if ty != null {

@@ -54,6 +54,10 @@ public class CodeGenModule {
     pointer dropFnTyV      // their common type: void (ptr err, ptr slot)
     pointer destroyFnTyV   // the vtable release entry's type: void (ptr err, ptr obj, i32 mode)
     CodeGenOptions codeGenOpts    // linker flags sink (CLang bridge); null in unit tests
+    // fly-lang/fly#431: stores of object references are checked against the
+    // wipe calls (on unless --no-wipe-check, in a program with a `wipe` and in
+    // every library)
+    bool wipeChecks
     CodeGenDebug dbg              // DWARF line tables (--debug-symbols); null otherwise
     bool machO                    // the target emits Mach-O (set by configureTarget)
     bool windowsTarget            // the target is Windows (set by configureTarget)
@@ -167,6 +171,7 @@ public class CodeGenModule {
         this.dropFnTyV = 0
         this.destroyFnTyV = 0
         this.codeGenOpts = null
+        this.wipeChecks = false
         this.cg = new CodeGenLLVM()
         LLVM llvm = this.cg.getLLVM()
         pointer c
@@ -841,6 +846,25 @@ public class CodeGenModule {
     // non-METHOD entries of getBodies() (methods are in bodies too).
     public void generate(const Registry reg) {
         List<SemaFunctionBase> bodies = reg.getBodies()
+        // the stores the wipe calls check (fly-lang/fly#431): a library cannot
+        // know its program, a program checks when it has a `wipe` of its own;
+        // known before the first routine that stores (the static initializers)
+        this.wipeChecks = false
+        if this.codeGenOpts != null {
+            if this.codeGenOpts.getWipeCheck() {
+                bool anyWipe = this.codeGenOpts.getLibrary()
+                int wj = 0
+                while wj < bodies.size() && anyWipe == false {
+                    SemaFunctionBase wf = bodies.get(wj)
+                    if wf.isWipe() && wf.isFromHeader() == false {
+                        anyWipe = true
+                    }
+                    wj = wj + 1
+                }
+                this.wipeChecks = anyWipe
+            }
+        }
+
         List<SemaClassType> classes = this.concreteClasses(reg)
         this.genClasses = classes
         // the shapes of function value a header names (fly-lang/fly#389)
@@ -2983,6 +3007,16 @@ public class CodeGenModule {
     public void genBody(const SemaFunctionBase fn) {
         LLVM llvm = this.cg.getLLVM()
         pointer f = fn.getLlvmFn()
+        // a `wipe` function (fly-lang/fly#430): the body goes into an internal
+        // function of the same type, and the function itself becomes the
+        // wrapper that frees what a call to the body created (emitWipeWrapper)
+        pointer wipeOuter = 0
+        if fn.isWipe() && fn.getBody() != null {
+            wipeOuter = f
+            string bodyName = str.concat(this.mangle(fn), ".wipe")
+            llvm.addFunction(this.module, bodyName, fn.getLlvmFnType(), f)
+            llvm.setLinkage(f, 8)
+        }
 
         // A generic-function specialization (e.g. fly.llvm.slotSizeT<int>) can be emitted
         // by MULTIPLE self-host objects (a user program AND fly_std_lib.a). Weak linkage
@@ -3098,6 +3132,567 @@ public class CodeGenModule {
             this.dbg.endFunction()
         }
         delete cge
+        if wipeOuter != 0 {
+            int nargs = (int)params.size() + 1
+            if sfn != null {
+                if sfn.hasCaptures() {
+                    nargs = nargs + 1
+                }
+            }
+            this.emitWipeWrapper(fn, wipeOuter, f, nargs, 1)
+        }
+    }
+
+    // emitWipeWrapper — the function `fn`, marked `wipe` (fly-lang/fly#430), as
+    // `outer`: a frame on its stack becomes the thread's innermost wipe call
+    // (obj_wipe_enter), the body `inner` runs with the same arguments, then
+    // @__fly_wipe_run releases every object the call created, its destructors
+    // failing into a slot of their own that joins the call's error (errMerge):
+    // the call's failure when it returned, attached to the one in flight when
+    // it failed. A destructor may fail, so the function may too, unless it is
+    // `nofail`: then such a failure stops the program at its edge. `nargs`: the
+    // arguments of the LLVM function, the error first; `firstParam`: the
+    // argument of the first Fly parameter (2 for a method, after `this`).
+    // Before the release, what the call returns and the object of its failure
+    // must not be objects it created (fly-lang/fly#431).
+    public void emitWipeWrapper(const SemaFunctionBase fn, const pointer outer, const pointer inner,
+            const int nargs, const int firstParam) {
+        LLVM llvm = this.cg.getLLVM()
+        pointer savedLoc = this.helperEnter()
+        pointer callerBB = this.helperCaller()
+        pointer b = this.builder
+        pointer ptrTy = this.types.ptrType()
+        pointer entryBB
+        llvm.appendBasicBlockInContext(this.ctx, outer, "entry", entryBB)
+        llvm.positionBuilderAtEnd(b, entryBB)
+        pointer i8Ty
+        llvm.int8TypeInContext(this.ctx, i8Ty)
+        pointer frameTy
+        llvm.arrayType(i8Ty, 96, frameTy)
+        pointer frame
+        llvm.buildAlloca(b, frameTy, "wipe.frame", frame)
+        llvm.setAlignment(frame, 16)
+        List<pointer> fTys = new List<pointer>()
+        fTys.add(ptrTy)
+        List<pointer> fArgs = new List<pointer>()
+        fArgs.add(frame)
+        this.callVoidRt("obj_wipe_enter", fTys, fArgs)
+        List<pointer> args = new List<pointer>()
+        int i = 0
+        while i < nargs {
+            pointer a
+            llvm.getParam(outer, i, a)
+            args.add(a)
+            i = i + 1
+        }
+        pointer cv
+        this.cg.buildCallN(b, fn.getLlvmFnType(), inner, args, "", cv)
+        pointer errParam
+        llvm.getParam(outer, 0, errParam)
+        if this.wipeChecks {
+            CodeGenExpr rcg = new CodeGenExpr(this)
+            rcg.setFunction(fn)
+            rcg.setErrPtr(errParam)
+            string fname = fn.getName()
+            // a result only when the call returned (a failing call may leave
+            // its slots unwritten), the failure's object only when it failed
+            pointer i32w
+            llvm.int32TypeInContext(this.ctx, i32w)
+            pointer wcode
+            llvm.buildLoad2(b, i32w, this.errField(errParam, 0, "wrc"), "wipe.code", wcode)
+            pointer wzero
+            llvm.constInt(i32w, 0, true, wzero)
+            pointer wfailed
+            llvm.buildICmp(b, 33, wcode, wzero, "wipe.failed", wfailed)
+            pointer retBB
+            llvm.appendBasicBlockInContext(this.ctx, outer, "wipe.ret", retBB)
+            pointer failObjBB
+            llvm.appendBasicBlockInContext(this.ctx, outer, "wipe.failobj", failObjBB)
+            pointer contBB
+            llvm.appendBasicBlockInContext(this.ctx, outer, "wipe.release", contBB)
+            pointer wbr
+            llvm.buildCondBr(b, wfailed, failObjBB, retBB, wbr)
+            llvm.positionBuilderAtEnd(b, retBB)
+            List<SemaParam> wps = fn.getParams()
+            int pi = 0
+            while pi < wps.size() {
+                SemaParam wp = wps.get(pi)
+                if wp.isSynthetic() {
+                    pointer outArg
+                    llvm.getParam(outer, firstParam + pi, outArg)
+                    pointer held
+                    llvm.buildLoad2(b, ptrTy, outArg, "wipe.ret", held)
+                    SemaType wt = wp.getType()
+                    SemaClassType wsc = CodeGenOwn.structOf(wt)
+                    string rwhere = str.concat(str.concat("returned by '", fname), "', which frees it")
+                    if wsc != null {
+                        this.emitWipeReturnedStruct(rcg, frame, held, wsc, rwhere)
+                    } elsif CodeGenModule.isObjectRef(wt) {
+                        this.emitWipeReturned(rcg, frame, held, CodeGenModule.wipeWhatReturned(wt, rwhere))
+                    }
+                }
+                pi = pi + 1
+            }
+            pointer wbr1
+            llvm.buildBr(b, contBB, wbr1)
+            llvm.positionBuilderAtEnd(b, failObjBB)
+            pointer eobj
+            llvm.buildLoad2(b, ptrTy, this.errField(errParam, 2, "wfo"), "wipe.failobj", eobj)
+            this.emitWipeReturned(rcg, frame, eobj, str.concat(str.concat(
+                "the object of a failure of '", fname), "' was created by the call, which frees it"))
+            pointer wbr2
+            llvm.buildBr(b, contBB, wbr2)
+            llvm.positionBuilderAtEnd(b, contBB)
+            delete rcg
+        }
+        pointer wipeErr = this.freshErrSlot("wipe.err")
+        List<pointer> rArgs = new List<pointer>()
+        rArgs.add(wipeErr)
+        rArgs.add(frame)
+        pointer rv0
+        this.cg.buildCallN(b, this.wipeRunFnTy(), this.wipeRunFn(), rArgs, "", rv0)
+        this.errMerge(errParam, wipeErr)
+        if fn.isNofail() {
+            pointer i32
+            llvm.int32TypeInContext(this.ctx, i32)
+            pointer code
+            llvm.buildLoad2(b, i32, this.errField(errParam, 0, "wpc"), "wpcode", code)
+            pointer zero
+            llvm.constInt(i32, 0, true, zero)
+            pointer failed
+            llvm.buildICmp(b, 33, code, zero, "wpfailed", failed)
+            pointer fatalBB
+            llvm.appendBasicBlockInContext(this.ctx, outer, "wipe.fatal", fatalBB)
+            pointer okBB
+            llvm.appendBasicBlockInContext(this.ctx, outer, "wipe.ok", okBB)
+            pointer cbr
+            llvm.buildCondBr(b, failed, fatalBB, okBB, cbr)
+            llvm.positionBuilderAtEnd(b, fatalBB)
+            CodeGenExpr fcg = new CodeGenExpr(this)
+            fcg.setFunction(fn)
+            fcg.setErrPtr(errParam)
+            CodeGenError.nofailFatal(fcg, fn)
+            delete fcg
+            llvm.positionBuilderAtEnd(b, okBB)
+        } else {
+            fn.setFailsHere(true)
+        }
+        pointer rv
+        llvm.buildRetVoid(b, rv)
+        this.helperLeave(callerBB, savedLoc)
+        delete rArgs
+        delete args
+        delete fArgs
+        delete fTys
+    }
+
+    public bool wipeChecksOn() {
+        return this.wipeChecks
+    }
+
+    // isObjectRef — `t` holds a reference to an object (a class or an interface,
+    // not a struct, which is a value).
+    public static bool isObjectRef(const SemaType t) {
+        if t == null {
+            return false
+        }
+        SemaClassType c = t.asClass()
+        if c == null {
+            return false
+        }
+        return c.getClassKind() != SemaClassKind.STRUCT
+    }
+
+    // wipeWhat — the message of a stop for an object of type `t` that would
+    // outlive the wipe call that created it (fly-lang/fly#431).
+    public static string wipeWhat(const SemaType t, const string where) {
+        string name = "object"
+        SemaClassType c = null
+        if t != null {
+            c = t.asClass()
+        }
+        if c != null {
+            name = c.getName()
+        }
+        return str.concat(str.concat(str.concat("a '", name), "' created by a wipe call is stored "), where)
+    }
+
+    // wipeHeldFn — `i32 @__fly_wipe_held(ptr holder, ptr obj)`, internal: 0 when
+    // `obj` may be stored at `holder` (CodeGenModule.emitWipeCheck). It reads the
+    // runtime's gate first (obj_wipe_gate, fetched once into a global of the
+    // module): with no wipe call running anywhere it answers 0 at once, and the
+    // optimizer inlines that much into each store.
+    public pointer wipeHeldFn() {
+        LLVM llvm = this.cg.getLLVM()
+        pointer fn
+        llvm.getNamedFunction(this.module, "__fly_wipe_held", fn)
+        if fn != 0 {
+            return fn
+        }
+        pointer ptrTy = this.types.ptrType()
+        pointer i32Ty
+        llvm.int32TypeInContext(this.ctx, i32Ty)
+        List<pointer> ps = new List<pointer>()
+        ps.add(ptrTy)
+        ps.add(ptrTy)
+        pointer fty
+        this.cg.functionTypeN(i32Ty, ps, false, fty)
+        llvm.addFunction(this.module, "__fly_wipe_held", fty, fn)
+        llvm.setLinkage(fn, 8)
+        pointer gate
+        llvm.addGlobal(this.module, ptrTy, "__fly_wipe_gate", gate)
+        pointer nullP
+        llvm.constPointerNull(ptrTy, nullP)
+        llvm.setInitializer(gate, nullP)
+        llvm.setLinkage(gate, 8)
+        pointer savedLoc = this.helperEnter()
+        pointer callerBB = this.helperCaller()
+        pointer b = this.builder
+        pointer entryBB
+        llvm.appendBasicBlockInContext(this.ctx, fn, "entry", entryBB)
+        pointer fetchBB
+        llvm.appendBasicBlockInContext(this.ctx, fn, "fetch", fetchBB)
+        pointer readBB
+        llvm.appendBasicBlockInContext(this.ctx, fn, "read", readBB)
+        pointer askBB
+        llvm.appendBasicBlockInContext(this.ctx, fn, "ask", askBB)
+        pointer noneBB
+        llvm.appendBasicBlockInContext(this.ctx, fn, "none", noneBB)
+        llvm.positionBuilderAtEnd(b, entryBB)
+        pointer g0
+        llvm.buildLoad2(b, ptrTy, gate, "gate", g0)
+        pointer isNull
+        llvm.buildICmp(b, 32, g0, nullP, "nogate", isNull)
+        pointer br0
+        llvm.buildCondBr(b, isNull, fetchBB, readBB, br0)
+        llvm.positionBuilderAtEnd(b, fetchBB)
+        List<pointer> noTys = new List<pointer>()
+        List<pointer> noArgs = new List<pointer>()
+        pointer g1 = this.callRt("obj_wipe_gate", ptrTy, noTys, noArgs)
+        llvm.buildStore(b, g1, gate)
+        pointer br1
+        llvm.buildBr(b, readBB, br1)
+        llvm.positionBuilderAtEnd(b, readBB)
+        pointer g2
+        llvm.buildLoad2(b, ptrTy, gate, "gate2", g2)
+        pointer n
+        llvm.buildLoad2(b, i32Ty, g2, "wipes", n)
+        pointer zero
+        llvm.constInt(i32Ty, 0, false, zero)
+        pointer none
+        llvm.buildICmp(b, 32, n, zero, "nowipe", none)
+        pointer br2
+        llvm.buildCondBr(b, none, noneBB, askBB, br2)
+        llvm.positionBuilderAtEnd(b, noneBB)
+        pointer r0
+        llvm.buildRet(b, zero, r0)
+        llvm.positionBuilderAtEnd(b, askBB)
+        pointer holder
+        llvm.getParam(fn, 0, holder)
+        pointer obj
+        llvm.getParam(fn, 1, obj)
+        List<pointer> hTys = new List<pointer>()
+        hTys.add(ptrTy)
+        hTys.add(ptrTy)
+        List<pointer> hArgs = new List<pointer>()
+        hArgs.add(holder)
+        hArgs.add(obj)
+        pointer r = this.callRt("obj_wipe_held", i32Ty, hTys, hArgs)
+        pointer r1
+        llvm.buildRet(b, r, r1)
+        this.helperLeave(callerBB, savedLoc)
+        delete hArgs
+        delete hTys
+        delete noArgs
+        delete noTys
+        delete ps
+        return fn
+    }
+
+    // emitWipeCheck — before `obj` (an object reference) is stored at `holder`
+    // (a field's address; 0: a static field or an array, which outlive every
+    // call): stop with "error 134: <what>" when it was created by a wipe call
+    // the holder outlives (fly-lang/fly#431). Nothing when the checks are off.
+    public void emitWipeCheck(const CodeGenExpr cge, const pointer holder, const pointer obj, const string what) {
+        if this.wipeChecks == false || obj == 0 {
+            return
+        }
+        LLVM llvm = this.cg.getLLVM()
+        pointer ptrTy = this.types.ptrType()
+        pointer h = holder
+        if h == 0 {
+            llvm.constPointerNull(ptrTy, h)
+        }
+        pointer i32Ty
+        llvm.int32TypeInContext(this.ctx, i32Ty)
+        List<pointer> args = new List<pointer>()
+        args.add(h)
+        args.add(obj)
+        pointer fn = this.wipeHeldFn()
+        List<pointer> ps = new List<pointer>()
+        ps.add(ptrTy)
+        ps.add(ptrTy)
+        pointer fty
+        this.cg.functionTypeN(i32Ty, ps, false, fty)
+        pointer r
+        this.cg.buildCallN(this.builder, fty, fn, args, "wipeheld", r)
+        pointer zero
+        llvm.constInt(i32Ty, 0, false, zero)
+        pointer bad
+        llvm.buildICmp(this.builder, 33, r, zero, "wipeout", bad)
+        cge.trapIf(bad, what, "wipe")
+        delete ps
+        delete args
+    }
+
+    // wipeWhatReturned — the message of a stop for an object of type `t` the
+    // wipe call created and hands out (`where`).
+    public static string wipeWhatReturned(const SemaType t, const string where) {
+        string name = "object"
+        SemaClassType c = null
+        if t != null {
+            c = t.asClass()
+        }
+        if c != null {
+            name = c.getName()
+        }
+        return str.concat(str.concat(str.concat("a '", name), "' created by a wipe call is "), where)
+    }
+
+    // emitWipeReturned — `obj` leaves the wipe call of `frame` (its result, the
+    // object of its failure): stop with "error 134: <what>" when the call
+    // created it (runtime obj_wipe_returned, fly-lang/fly#431).
+    public void emitWipeReturned(const CodeGenExpr cge, const pointer frame, const pointer obj, const string what) {
+        LLVM llvm = this.cg.getLLVM()
+        pointer ptrTy = this.types.ptrType()
+        pointer i32Ty
+        llvm.int32TypeInContext(this.ctx, i32Ty)
+        List<pointer> tys = new List<pointer>()
+        tys.add(ptrTy)
+        tys.add(ptrTy)
+        List<pointer> args = new List<pointer>()
+        args.add(frame)
+        args.add(obj)
+        pointer r = this.callRt("obj_wipe_returned", i32Ty, tys, args)
+        pointer zero
+        llvm.constInt(i32Ty, 0, false, zero)
+        pointer bad
+        llvm.buildICmp(this.builder, 33, r, zero, "wipeleaves", bad)
+        cge.trapIf(bad, what, "wiperet")
+        delete args
+        delete tys
+    }
+
+    // emitWipeReturnedStruct — emitWipeReturned for every object reference a
+    // returned struct of class `sc` at `addr` holds.
+    public void emitWipeReturnedStruct(const CodeGenExpr cge, const pointer frame, const pointer addr,
+            const SemaClassType sc, const string where) {
+        if sc.getLlvmStructType() == 0 {
+            CodeGenClass.declareStruct(this, sc)
+        }
+        pointer sty = sc.getLlvmStructType()
+        if sty == 0 || addr == 0 {
+            return
+        }
+        LLVM llvm = this.cg.getLLVM()
+        List<SemaClassAttribute> attrs = CodeGenClass.allAttributes(sc)
+        int i = 0
+        while i < attrs.size() {
+            SemaClassAttribute a = attrs.get(i)
+            SemaType ft = a.getType()
+            if a.isStatic() == false {
+                SemaClassType fc = null
+                if ft != null {
+                    fc = ft.asClass()
+                }
+                if fc != null {
+                    int idx = CodeGenClass.fieldIndex(sc, a.getName())
+                    pointer fp
+                    llvm.buildStructGEP2(this.builder, sty, addr, idx, "wipe.rf", fp)
+                    if fc.getClassKind() == SemaClassKind.STRUCT {
+                        this.emitWipeReturnedStruct(cge, frame, fp, fc, where)
+                    } else {
+                        pointer v
+                        llvm.buildLoad2(this.builder, this.types.ptrType(), fp, "wipe.rv", v)
+                        this.emitWipeReturned(cge, frame, v, CodeGenModule.wipeWhatReturned(ft, where))
+                    }
+                }
+            }
+            i = i + 1
+        }
+        delete attrs
+    }
+
+    // emitWipeCheckStruct — the object references a struct of class `sc` at
+    // `addr` holds, its nested structs included, are about to be stored at
+    // `holder` (emitWipeCheck for each).
+    public void emitWipeCheckStruct(const CodeGenExpr cge, const pointer holder, const pointer addr,
+            const SemaClassType sc, const string where) {
+        if this.wipeChecks == false || addr == 0 {
+            return
+        }
+        if sc.getLlvmStructType() == 0 {
+            CodeGenClass.declareStruct(this, sc)
+        }
+        pointer sty = sc.getLlvmStructType()
+        if sty == 0 {
+            return
+        }
+        LLVM llvm = this.cg.getLLVM()
+        List<SemaClassAttribute> attrs = CodeGenClass.allAttributes(sc)
+        int i = 0
+        while i < attrs.size() {
+            SemaClassAttribute a = attrs.get(i)
+            SemaType ft = a.getType()
+            if a.isStatic() == false {
+                SemaClassType fc = null
+                if ft != null {
+                    fc = ft.asClass()
+                }
+                if fc != null {
+                    int idx = CodeGenClass.fieldIndex(sc, a.getName())
+                    pointer fp
+                    llvm.buildStructGEP2(this.builder, sty, addr, idx, "wipe.f", fp)
+                    if fc.getClassKind() == SemaClassKind.STRUCT {
+                        this.emitWipeCheckStruct(cge, holder, fp, fc, where)
+                    } else {
+                        pointer v
+                        llvm.buildLoad2(this.builder, this.types.ptrType(), fp, "wipe.v", v)
+                        this.emitWipeCheck(cge, holder, v, CodeGenModule.wipeWhat(ft, where))
+                    }
+                }
+            }
+            i = i + 1
+        }
+        delete attrs
+    }
+
+    public pointer wipeRunFnTy() {
+        LLVM llvm = this.cg.getLLVM()
+        pointer voidTy
+        llvm.voidTypeInContext(this.ctx, voidTy)
+        List<pointer> ps = new List<pointer>()
+        ps.add(this.types.ptrType())
+        ps.add(this.types.ptrType())
+        pointer fty
+        this.cg.functionTypeN(voidTy, ps, false, fty)
+        delete ps
+        return fty
+    }
+
+    // wipeRunFn — `@__fly_wipe_run(ptr err, ptr frame)`, internal: the release
+    // passes of the end of `main` (teardownRunFn) over the objects of one wipe
+    // call (fly-lang/fly#430), then its spans back to their classes. Each
+    // release entry runs with `err` as its error.
+    public pointer wipeRunFn() {
+        LLVM llvm = this.cg.getLLVM()
+        pointer fn
+        llvm.getNamedFunction(this.module, "__fly_wipe_run", fn)
+        if fn != 0 {
+            return fn
+        }
+        llvm.addFunction(this.module, "__fly_wipe_run", this.wipeRunFnTy(), fn)
+        llvm.setLinkage(fn, 8)
+        pointer savedLoc = this.helperEnter()
+        pointer callerBB = this.helperCaller()
+        pointer b = this.builder
+        pointer ptrTy = this.types.ptrType()
+        pointer i32Ty
+        llvm.int32TypeInContext(this.ctx, i32Ty)
+        pointer i64Ty
+        llvm.int64TypeInContext(this.ctx, i64Ty)
+        pointer entryBB
+        llvm.appendBasicBlockInContext(this.ctx, fn, "entry", entryBB)
+        pointer endBB
+        llvm.appendBasicBlockInContext(this.ctx, fn, "end", endBB)
+        llvm.positionBuilderAtEnd(b, entryBB)
+        pointer errSlot
+        llvm.getParam(fn, 0, errSlot)
+        pointer frame
+        llvm.getParam(fn, 1, frame)
+        List<pointer> fTys = new List<pointer>()
+        fTys.add(ptrTy)
+        List<pointer> fArgs = new List<pointer>()
+        fArgs.add(frame)
+        pointer n = this.callRt("obj_wipe_begin", i64Ty, fTys, fArgs)
+        pointer zero64
+        llvm.constInt(i64Ty, 0, false, zero64)
+        pointer any
+        llvm.buildICmp(b, 33, n, zero64, "wipeany", any)
+        pointer passBB
+        llvm.appendBasicBlockInContext(this.ctx, fn, "pass1", passBB)
+        pointer cbr
+        llvm.buildCondBr(b, any, passBB, endBB, cbr)
+        llvm.positionBuilderAtEnd(b, passBB)
+        int phase = 1
+        while phase <= 3 {
+            pointer phaseV
+            llvm.constInt(i32Ty, phase, false, phaseV)
+            List<pointer> itTys = new List<pointer>()
+            itTys.add(ptrTy)
+            itTys.add(i32Ty)
+            List<pointer> itArgs = new List<pointer>()
+            itArgs.add(frame)
+            itArgs.add(phaseV)
+            this.callVoidRt("obj_wipe_iter", itTys, itArgs)
+            pointer loopBB
+            llvm.appendBasicBlockInContext(this.ctx, fn, "next", loopBB)
+            pointer bodyBB
+            llvm.appendBasicBlockInContext(this.ctx, fn, "release", bodyBB)
+            pointer doneBB
+            llvm.appendBasicBlockInContext(this.ctx, fn, "passdone", doneBB)
+            pointer br0
+            llvm.buildBr(b, loopBB, br0)
+            llvm.positionBuilderAtEnd(b, loopBB)
+            pointer o = this.callRt("obj_wipe_next", ptrTy, fTys, fArgs)
+            pointer nul
+            llvm.constPointerNull(ptrTy, nul)
+            pointer has
+            llvm.buildICmp(b, 33, o, nul, "hasobj", has)
+            pointer br1
+            llvm.buildCondBr(b, has, bodyBB, doneBB, br1)
+            llvm.positionBuilderAtEnd(b, bodyBB)
+            pointer vt
+            llvm.buildLoad2(b, ptrTy, o, "vt", vt)
+            pointer minus1
+            llvm.constInt(i64Ty, 0 - 1, true, minus1)
+            List<pointer> idx = new List<pointer>()
+            idx.add(minus1)
+            pointer entryP
+            this.cg.buildGEP2N(b, ptrTy, vt, idx, "destroyp", entryP)
+            pointer entry
+            llvm.buildLoad2(b, ptrTy, entryP, "destroy", entry)
+            int mode = 1
+            if phase == 1 {
+                mode = 2
+            }
+            pointer modeV
+            llvm.constInt(i32Ty, mode, false, modeV)
+            List<pointer> dArgs = new List<pointer>()
+            dArgs.add(errSlot)
+            dArgs.add(o)
+            dArgs.add(modeV)
+            pointer cv
+            this.cg.buildCallN(b, this.destroyFnTy(), entry, dArgs, "", cv)
+            pointer br2
+            llvm.buildBr(b, loopBB, br2)
+            llvm.positionBuilderAtEnd(b, doneBB)
+            phase = phase + 1
+            delete dArgs
+            delete idx
+            delete itArgs
+            delete itTys
+        }
+        pointer br3
+        llvm.buildBr(b, endBB, br3)
+        llvm.positionBuilderAtEnd(b, endBB)
+        this.callVoidRt("obj_wipe_exit", fTys, fArgs)
+        pointer rv
+        llvm.buildRetVoid(b, rv)
+        this.helperLeave(callerBB, savedLoc)
+        delete fArgs
+        delete fTys
+        return fn
     }
 
     // isRuntimeCABIDef — a `fly.runtime` function with a REAL body (not an empty-body

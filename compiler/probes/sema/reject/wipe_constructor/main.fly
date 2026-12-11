@@ -1,0 +1,14 @@
+// fly-lang/fly#429: a constructor builds an object that outlives it, so it
+// cannot be `wipe`.
+class Doc {
+    int lines
+
+    public Doc() wipe {
+        this.lines = 0
+    }
+}
+
+void main() {
+    Doc d = new Doc()
+    delete d
+}

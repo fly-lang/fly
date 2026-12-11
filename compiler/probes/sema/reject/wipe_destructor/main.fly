@@ -1,0 +1,18 @@
+// fly-lang/fly#429: a destructor already releases what its object owns, so
+// it cannot be `wipe`.
+class Doc {
+    int lines
+
+    public Doc() {
+        this.lines = 0
+    }
+
+    delete() wipe {
+        this.lines = 0
+    }
+}
+
+void main() {
+    Doc d = new Doc()
+    delete d
+}

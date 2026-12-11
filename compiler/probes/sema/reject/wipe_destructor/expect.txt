@@ -1,0 +1,1 @@
+'delete()' cannot be 'wipe': a destructor already releases what its object owns

@@ -236,9 +236,19 @@ public class CodeGenIntrinsics {
             pointer bp = CodeGenIntrinsics.slotAddr(cge, args.get(0), args.get(1))
             SemaExpr ve = args.get(2)
             pointer vv = cge.gen(ve)
+            // the container lives as long as the object whose method writes
+            // its slot: an object created by a wipe call it outlives stops
+            // there (fly-lang/fly#431)
+            pointer holder = CodeGenIntrinsics.slotHolder(cge)
+            SemaClassType psc = CodeGenOwn.structOf(ve.getType())
+            if psc != null {
+                cge.getCgm().emitWipeCheckStruct(cge, holder, vv, psc, "in a container that outlives the call")
+            } elsif CodeGenModule.isObjectRef(ve.getType()) {
+                cge.getCgm().emitWipeCheck(cge, holder, vv,
+                    CodeGenModule.wipeWhat(ve.getType(), "in a container that outlives the call"))
+            }
             // a struct is copied member by member into the slot, which then owns
             // its strings and arrays (fly-lang/fly#330)
-            SemaClassType psc = CodeGenOwn.structOf(ve.getType())
             if psc != null {
                 CodeGenOwn.copyStruct(cge, psc, bp, vv, false)
                 return
@@ -753,6 +763,35 @@ public class CodeGenIntrinsics {
             llvm.buildSExt(b, val, i64t, "soffs", r)
         }
         return r
+    }
+
+    // slotHolder — what a container slot written by the current function
+    // belongs to, for the wipe check (fly-lang/fly#431): the object of the
+    // method (`this`, a List or a Map); 0 outside a method, which counts as
+    // living until the end of the program.
+    public static pointer slotHolder(const CodeGenExpr cge) {
+        if cge.getCgm().wipeChecksOn() == false {
+            return 0
+        }
+        SemaFunctionBase fn = cge.getFunction()
+        if fn == null {
+            return 0
+        }
+        SemaClassMethod m = fn.asClassMethod()
+        if m == null {
+            return 0
+        }
+        SemaClassInstance ti = m.getThis()
+        if ti == null {
+            return 0
+        }
+        pointer slot = ti.getLlvmAlloca()
+        if slot == 0 {
+            return 0
+        }
+        pointer v
+        cge.getLLVM().buildLoad2(cge.getBuilder(), cge.ptrType(), slot, "slot.holder", v)
+        return v
     }
 
     // slotAddr — `intToPtr(buf) + byteOff` as an i8 GEP: the element address

@@ -50,6 +50,10 @@ public void VirtualFree(const pointer addr, const ulong size, const int type, in
 public void CreateThread(const pointer attrs, const ulong stack, const pointer start, const pointer param,
         const int flags, const pointer threadId, pointer out) {}
 public void CloseHandle(const pointer h, int out) {}
+// thread-local slot of the wipe calls (tls_key_new, ObjHeapState.fly)
+public void TlsAlloc(int out) {}
+public void TlsGetValue(const int index, pointer out) {}
+public void TlsSetValue(const int index, const pointer value, int out) {}
 public void GetModuleHandleA(const pointer name, pointer out) {}
 public void GetProcAddress(const pointer module, const pointer name, pointer out) {}
 public void CreateProcessW(const pointer app, const pointer cmd, const pointer pa, const pointer ta, const int inherit,
@@ -177,6 +181,29 @@ public void hypot(const double x, const double y, double out) {}
 public void asinh(const double x, double out) {}
 public void acosh(const double x, double out) {}
 public void atanh(const double x, double out) {}
+
+// ── Object heap: one thread-local word (wipe calls, fly-lang/fly#430) ──────────────
+
+// tls_key_new — a new thread-local word, 0 in every thread; -1 when the system
+// has none left.
+public void tls_key_new(long out) {
+    int idx = 0
+    fly.runtime.TlsAlloc(idx)
+    out = (long)idx
+    if idx == 0 - 1 {
+        out = 0 - 1
+    }
+}
+
+// tls_get / tls_set — the calling thread's value of the word `key`.
+public void tls_get(const long key, pointer out) {
+    fly.runtime.TlsGetValue((int)key, out)
+}
+
+public void tls_set(const long key, const pointer value) {
+    int ok = 0
+    fly.runtime.TlsSetValue((int)key, value, ok)
+}
 
 // ── Object heap: virtual memory (ObjHeapState.fly) ─────────────────────────────────
 

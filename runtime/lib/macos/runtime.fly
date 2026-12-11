@@ -81,6 +81,10 @@ public void waitpid(const int pid, const pointer status, const int options, int 
 public void dup2(const int oldfd, const int newfd, int out) {}
 public void pthread_create(const pointer thread, const pointer attr, const pointer start, const pointer arg, int out) {}
 public void pthread_attr_init(const pointer attr, int out) {}
+// thread-local word of the wipe calls (tls_key_new); pthread_key_t is unsigned long here
+public void pthread_key_create(const pointer key, const pointer dtor, int out) {}
+public void pthread_getspecific(const ulong key, pointer out) {}
+public void pthread_setspecific(const ulong key, const pointer value, int out) {}
 public void pthread_attr_setstacksize(const pointer attr, const ulong size, int out) {}
 public void pthread_attr_destroy(const pointer attr, int out) {}
 public void dlopen(const pointer path, const int mode, pointer out) {}
@@ -138,6 +142,36 @@ public void hypot(const double x, const double y, double out) {}
 public void asinh(const double x, double out) {}
 public void acosh(const double x, double out) {}
 public void atanh(const double x, double out) {}
+
+// ── Object heap: one thread-local word (wipe calls, fly-lang/fly#430) ──────────────
+
+// tls_key_new — a new thread-local word, 0 in every thread; -1 when the system
+// has none left.
+public void tls_key_new(long out) {
+    out = 0 - 1
+    pointer k = 0
+    fly.runtime.malloc(8, k)
+    if k == 0 {
+        fly.runtime.mem_oom()
+    }
+    llvm.memset(k, 0, 8)
+    int rc = 0
+    fly.runtime.pthread_key_create(k, 0, rc)
+    if rc == 0 {
+        llvm.ptrReadLong(k, 0, out)
+    }
+    fly.runtime.free(k)
+}
+
+// tls_get / tls_set — the calling thread's value of the word `key`.
+public void tls_get(const long key, pointer out) {
+    fly.runtime.pthread_getspecific((ulong)key, out)
+}
+
+public void tls_set(const long key, const pointer value) {
+    int rc = 0
+    fly.runtime.pthread_setspecific((ulong)key, value, rc)
+}
 
 // ── Object heap: virtual memory (ObjHeapState.fly) ─────────────────────────────────
 // Reserve = an inaccessible anonymous mapping; commit = make it read-write;

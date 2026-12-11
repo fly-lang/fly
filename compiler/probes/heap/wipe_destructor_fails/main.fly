@@ -1,0 +1,38 @@
+// A destructor that fails when a wipe call releases its objects
+// (fly-lang/fly#430): the call's failure when it returned, attached to the
+// failure in flight when it failed.
+import fly.os.io
+
+public class Flaky {
+
+    int code
+
+    public Flaky(const int code) {
+        this.code = code
+    }
+
+    delete() {
+        if this.code != 0 {
+            fail this.code, "free"
+        }
+    }
+}
+
+void quiet() wipe {
+    Flaky f = new Flaky(9)
+}
+
+void loud() wipe {
+    Flaky f = new Flaky(9)
+    fail 7, "bad request"
+}
+
+void main() {
+    handle {
+        quiet()
+    }
+    if error {
+        io.printLn("quiet failed")
+    }
+    loud()
+}

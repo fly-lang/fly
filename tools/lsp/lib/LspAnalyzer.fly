@@ -395,6 +395,7 @@ public List<string> declarationKeywords() {
     k.add("abstract")
     k.add("final")
     k.add("nofail")
+    k.add("wipe")
     return k
 }
 

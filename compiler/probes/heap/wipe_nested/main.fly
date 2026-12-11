@@ -1,0 +1,41 @@
+// Every wipe call is its own cleanup (fly-lang/fly#430): an inner call frees
+// what it created when it returns, before the outer one goes on; a recursive
+// one frees each level as that level returns.
+import fly.os.io
+
+public class Tag {
+
+    string name
+
+    public Tag(const string name) {
+        this.name = name
+    }
+
+    delete() {
+        io.printLn(this.name)
+    }
+}
+
+void inner() wipe {
+    Tag t = new Tag("inner")
+}
+
+void outer() wipe {
+    Tag t = new Tag("outer")
+    inner()
+    inner()
+    io.printLn("outer body done")
+}
+
+void down(const int n) wipe {
+    Tag t = new Tag("level")
+    if n > 0 {
+        down(n - 1)
+    }
+}
+
+void main() {
+    outer()
+    down(2)
+    io.printLn("end")
+}

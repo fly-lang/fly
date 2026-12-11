@@ -1261,6 +1261,24 @@ public class ResolverClass {
                 meth.setAbstract(true)
             }
         }
+        // `wipe` frees, at its end, what a body creates (fly-lang/fly#429): not
+        // on a constructor, whose objects outlive it, nor on a destructor, nor
+        // without a body
+        if node.isWipe() {
+            string wipeWhy = ""
+            string wipeName = node.getName()
+            if meth.isDestructor() {
+                wipeName = "delete()"
+                wipeWhy = "a destructor already releases what its object owns"
+            } elsif meth.isConstructor() {
+                wipeWhy = "a constructor builds an object that outlives it"
+            } elsif body == null {
+                wipeWhy = "a method without a body has nothing to free"
+            }
+            if str.isEmpty(wipeWhy) == false {
+                r.diagStr2(node.getNameLoc(), DiagID.err_sema_wipe_placement, wipeName, wipeWhy)
+            }
+        }
         // a destructor's shape (fly-lang/fly#322), before addMethod records it
         if meth.isDestructor() {
             ResolverClass.checkDestructor(r, cls, node)

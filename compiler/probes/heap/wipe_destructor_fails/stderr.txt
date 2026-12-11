@@ -1,0 +1,2 @@
+error 7: bad request
+  also: error 9: free

@@ -1,0 +1,3 @@
+// fly-lang/fly#429: the end of `main` already frees every object.
+void main() wipe {
+}

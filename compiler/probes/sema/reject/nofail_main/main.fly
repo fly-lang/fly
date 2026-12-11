@@ -1,0 +1,4 @@
+// fly-lang/fly#429: a failure that reaches `main` ends the program with its
+// code, so `main` cannot be `nofail`.
+void main() nofail {
+}

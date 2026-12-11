@@ -157,6 +157,20 @@ public class ResolverDecl {
         // (fly-lang/fly#337). Diagnose, and resolve none of them, so that a
         // caller that keeps going after an error (cgIR in the test suites) sees
         // the signature the wrapper expects.
+        // `wipe` frees what a body creates, and `main` frees it all already
+        // (fly-lang/fly#429); `nofail` on `main` would hide its exit code
+        if node.isWipe() {
+            if str.equals(node.getName(), "main") {
+                r.diagStr2(node.getNameLoc(), DiagID.err_sema_wipe_placement, "main",
+                    "the end of main already frees every object")
+            } elsif node.getBody() == null {
+                r.diagStr2(node.getNameLoc(), DiagID.err_sema_wipe_placement, node.getName(),
+                    "a function without a body has nothing to free")
+            }
+        }
+        if node.isNofail() && str.equals(node.getName(), "main") {
+            r.diag(node.getNameLoc(), DiagID.err_sema_main_nofail)
+        }
         if str.equals(node.getName(), "main") && params.size() > 0 {
             ASTParam p0 = params.get(0)
             r.diag(p0.getLoc(), DiagID.err_sema_main_params)

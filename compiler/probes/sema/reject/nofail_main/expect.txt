@@ -1,0 +1,1 @@
+'main' cannot be 'nofail': a failure that reaches main ends the program with its code

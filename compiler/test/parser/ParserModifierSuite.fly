@@ -26,4 +26,54 @@ suite ParserModifierSuite {
             delete p
         }
     }
+
+    // fly-lang/fly#429: `nofail` and `wipe` after the parameters, in either
+    // order; neither is a reserved word.
+    void signatureModifierTest() {
+        case "nofail and wipe after the parameters, in either order": {
+            Parser p = new Parser("int f() nofail wipe \x7B return 1 \x7D  int g() wipe \x7B return 2 \x7D  int h() wipe nofail \x7B return 3 \x7D")
+            ASTModule m = p.parseModule("t")
+            assert.assertTrue(p.isSuccess(), 10)
+            List<ASTNode> nodes = m.getNodes()
+            ASTFunction f = nodes.get(0).asFunction()
+            ASTFunction g = nodes.get(1).asFunction()
+            ASTFunction h = nodes.get(2).asFunction()
+            assert.assertTrue(f.isNofail() && f.isWipe(), 11)
+            assert.assertTrue(g.isNofail() == false && g.isWipe(), 12)
+            assert.assertTrue(h.isNofail() && h.isWipe(), 13)
+            delete p
+        }
+        case "a bodiless declaration, then one whose return type is named wipe": {
+            Parser p = new Parser("void f()  wipe g()")
+            ASTModule m = p.parseModule("t")
+            assert.assertTrue(p.isSuccess(), 14)
+            List<ASTNode> nodes = m.getNodes()
+            assert.assertEqI((int)nodes.size(), 2, 15)
+            ASTFunction f = nodes.get(0).asFunction()
+            ASTFunction g = nodes.get(1).asFunction()
+            assert.assertFalse(f.isWipe(), 16)
+            assert.assertStr(g.getName(), "g", 17)
+            delete p
+        }
+        case "a bodiless nofail declaration, then another declaration": {
+            Parser p = new Parser("void f() nofail  int g()  void nofail()")
+            ASTModule m = p.parseModule("t")
+            assert.assertTrue(p.isSuccess(), 18)
+            List<ASTNode> nodes = m.getNodes()
+            assert.assertEqI((int)nodes.size(), 3, 19)
+            assert.assertTrue(nodes.get(0).asFunction().isNofail(), 20)
+            assert.assertFalse(nodes.get(1).asFunction().isNofail(), 21)
+            assert.assertStr(nodes.get(2).asFunction().getName(), "nofail", 22)
+            delete p
+        }
+        case "nofail and wipe are names everywhere else": {
+            Parser p = new Parser("int nofail(const int wipe) \x7B int nofail = wipe  return nofail \x7D")
+            ASTModule m = p.parseModule("t")
+            assert.assertTrue(p.isSuccess(), 23)
+            ASTFunction f = m.getNodes().get(0).asFunction()
+            assert.assertStr(f.getName(), "nofail", 24)
+            assert.assertFalse(f.isNofail() || f.isWipe(), 25)
+            delete p
+        }
+    }
 }

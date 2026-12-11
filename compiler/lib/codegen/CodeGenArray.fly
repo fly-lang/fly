@@ -108,11 +108,16 @@ public class CodeGenArray {
         LLVM llvm = cge.getLLVM()
         pointer b = cge.getBuilder()
         pointer sty = 0
+        // an array outlives every wipe call as far as the check can tell: an
+        // object one created stops there (fly-lang/fly#431)
         if elemT != null {
             SemaClassType ec = elemT.asClass()
             if ec != null {
                 if ec.getClassKind() == SemaClassKind.STRUCT {
                     sty = ec.getLlvmStructType()
+                    cge.getCgm().emitWipeCheckStruct(cge, 0, val, ec, "in an array")
+                } else {
+                    cge.getCgm().emitWipeCheck(cge, 0, val, CodeGenModule.wipeWhat(elemT, "in an array"))
                 }
             }
         }
@@ -557,6 +562,8 @@ public class CodeGenArray {
         } else {
             pointer obj = CodeGenClass.emitDefaultInstance(cge, cls)
             if obj != 0 {
+                cgm.emitWipeCheck(cge, 0, obj, str.concat(str.concat("a '", cls.getName()),
+                    "' created by a wipe call is stored in an array"))
                 llvm.buildStore(b, obj, slot)
             }
         }

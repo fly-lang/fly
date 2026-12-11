@@ -14,6 +14,7 @@ import fly.compiler.codegen.CodeGenError
 import fly.compiler.codegen.CodeGenArray
 import fly.compiler.codegen.CodeGenCall
 import fly.compiler.codegen.CodeGenEscape
+import fly.compiler.codegen.CodeGenStmt
 import llvm.api.*
 import fly.data.List
 import fly.str
@@ -1534,7 +1535,11 @@ public class CodeGenClass {
 
     // typeInfo — `@typeinfo.<ns>.<Class> = constant { ptr, i64 } { "<ns>.<Class>", size }`,
     // entry -2 of the class's vtable: the qualified name (just `<Class>` in the
-    // default namespace) and the object size.
+    // default namespace) and the object size. Bit 62 of the size says that the
+    // release of an object of the class does nothing (no destructor in its
+    // chain, no field that owns a value): a wipe call frees such objects by
+    // their spans without calling anything (fly-lang/fly#430). A class built
+    // by an earlier compiler has the bit clear: its objects are released.
     public static pointer typeInfo(const CodeGenModule cgm, const SemaClassType cls) {
         CodeGenLLVM cg = cgm.getCg()
         LLVM llvm = cg.getLLVM()
@@ -1549,6 +1554,13 @@ public class CodeGenClass {
         cg.structTypeN(cgm.getCtx(), elems, tiTy)
         pointer szVal
         llvm.sizeOf(cls.getLlvmStructType(), szVal)
+        if CodeGenStmt.hasDestructor(cls) == false && CodeGenOwn.fieldsOwn(cls) == false {
+            pointer flag
+            llvm.constInt(i64Ty, 4611686018427387904, false, flag)
+            pointer flagged
+            llvm.constAdd(szVal, flag, flagged)
+            szVal = flagged
+        }
         List<pointer> vals = new List<pointer>()
         vals.add(cgm.cstr(qual))
         vals.add(szVal)
@@ -1657,6 +1669,15 @@ public class CodeGenClass {
             llvm.setLinkage(f, 6)
             cgm.setWeakComdat(f, methodMangle(cgm, cls, m))
         }
+        // a `wipe` method (fly-lang/fly#430): the body in an internal function,
+        // the method the wrapper around it (CodeGenModule.emitWipeWrapper)
+        pointer wipeOuter = 0
+        if m.isWipe() && m.getBody() != null {
+            wipeOuter = f
+            string bodyName = str.concat(methodMangle(cgm, cls, m), ".wipe")
+            llvm.addFunction(cgm.getModule(), bodyName, m.getLlvmFnType(), f)
+            llvm.setLinkage(f, 8)
+        }
 
         pointer entry
         llvm.appendBasicBlockInContext(cgm.getCtx(), f, "entry", entry)
@@ -1760,6 +1781,9 @@ public class CodeGenClass {
             dbg.endFunction()
         }
         delete cge
+        if wipeOuter != 0 {
+            cgm.emitWipeWrapper(m, wipeOuter, f, (int)params.size() + 2, 2)
+        }
     }
 
     // emitDefaultInstance — one `new C()` with NO arguments, returning the object

@@ -140,6 +140,16 @@ public class CodeGenExprOps {
                 if CodeGenOwn.ownedSlot(left) {
                     CodeGenOwn.releaseAt(cge, addr, lt)
                 }
+            } elsif CodeGenModule.isObjectRef(lt) {
+                // an object created by a wipe call stored where it would
+                // outlive the call stops the program (fly-lang/fly#431)
+                SemaKind lk = left.getKind()
+                if left.isStaticStorage() {
+                    cge.getCgm().emitWipeCheck(cge, 0, rhs, CodeGenModule.wipeWhat(lt, "in a static field"))
+                } elsif lk == SemaKind.MEMBER || lk == SemaKind.ATTRIBUTE {
+                    cge.getCgm().emitWipeCheck(cge, addr, rhs,
+                        CodeGenModule.wipeWhat(lt, "in an object that outlives the call"))
+                }
             }
         }
         llvm.buildStore(cge.getBuilder(), rhs, addr)
@@ -198,8 +208,31 @@ public class CodeGenExprOps {
                 CodeGenOwn.releaseFields(cge, sc, dst)
             }
         }
+        // the objects the struct holds go into a field or a static
+        // (fly-lang/fly#431)
+        CodeGenExprOps.wipeCheckStructAt(cge, left, dst, src, sc)
         CodeGenOwn.copyStruct(cge, sc, dst, src, true)
         return true
+    }
+
+    // wipeCheckStructAt — a struct `src` of class `sc` is about to be copied into
+    // `left` at `dst`: when that is a field or a static, check the object
+    // references it holds (fly-lang/fly#431). A local or a parameter is not
+    // checked: a copy of it into a field is.
+    public static void wipeCheckStructAt(const CodeGenExpr cge, const SemaExpr left, const pointer dst,
+            const pointer src, const SemaClassType sc) {
+        if left == null {
+            return
+        }
+        CodeGenModule cgm = cge.getCgm()
+        if left.isStaticStorage() {
+            cgm.emitWipeCheckStruct(cge, 0, src, sc, "in a static field")
+            return
+        }
+        SemaKind k = left.getKind()
+        if k == SemaKind.MEMBER || k == SemaKind.ATTRIBUTE {
+            cgm.emitWipeCheckStruct(cge, dst, src, sc, "in an object that outlives the call")
+        }
     }
 
     // recvTemp — the slot passed for argument `idx` of the call `node` (`count`
@@ -471,6 +504,7 @@ public class CodeGenExprOps {
             return false
         }
 
+        CodeGenExprOps.wipeCheckStructAt(cge, left, slot, rhs, lc)
         LLVM llvm = cge.getLLVM()
         pointer b = cge.getBuilder()
         pointer szV

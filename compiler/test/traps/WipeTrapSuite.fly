@@ -1,0 +1,181 @@
+namespace fly.compiler.test.traps
+
+import fly.data.List
+
+// ─────────────────────────────────────────────────────────────────────────────
+// WipeTrapSuite — an object created by a `wipe` call may be stored only into
+// something that dies with it or before it (fly-lang/fly#431): a field of an
+// object of the same call or of a call nested in it, a container such an
+// object holds, a local. Anywhere else (a static field, an object or a
+// container the call outlives, an array, the call's result or the object of
+// its failure) the program stops with error 134 where it happens, before the
+// call frees the object and leaves a reference to freed memory.
+// ─────────────────────────────────────────────────────────────────────────────
+
+private class WNode {
+
+    int v
+
+    public WNode(const int v) {
+        this.v = v
+    }
+}
+
+private class WBox {
+
+    WNode n
+
+    public WBox() {
+    }
+}
+
+private struct WPair {
+    WNode a
+    int k
+}
+
+private class WPairBox {
+
+    WPair p
+
+    public WPairBox() {
+    }
+}
+
+private class WCache {
+
+    static WNode last = null
+
+    public WCache() {
+    }
+}
+
+private class WLazy {
+
+    static WNode first = new WNode(1)
+
+    public WLazy() {
+    }
+}
+
+private void wStatic() wipe {
+    WCache.last = new WNode(1)
+}
+
+private void wContainer(List<WNode> keep) wipe {
+    keep.add(new WNode(2))
+}
+
+private void wField(WBox b) wipe {
+    b.n = new WNode(3)
+}
+
+private WNode wReturn() wipe {
+    return new WNode(4)
+}
+
+private void wFail() wipe {
+    fail 400, "bad request", new WNode(5)
+}
+
+private void wInner(WBox outerBox) wipe {
+    outerBox.n = new WNode(6)
+}
+
+private void wOuter() wipe {
+    WBox b = new WBox()
+    wInner(b)
+}
+
+private void wArray() wipe {
+    WNode[] xs = {new WNode(7)}
+    int n = xs[0].v
+    n = n + 1
+}
+
+private void wStruct(WPairBox pb) wipe {
+    WPair q
+    q.a = new WNode(8)
+    pb.p = q
+}
+
+private int wLazy() wipe {
+    return WLazy.first.v
+}
+
+// wAllowed — what may be done: objects of the call among themselves, one of
+// the call holding an outer one, a container the call created holding its
+// objects, values out, an outer container of values growing.
+private int wAllowed(List<int> stats, WBox outer) wipe {
+    WNode a = new WNode(1)
+    WBox local = new WBox()
+    local.n = a
+    WBox ref = new WBox()
+    ref.n = outer.n
+    List<WNode> mine = new List<WNode>()
+    mine.add(a)
+    stats.add(a.v + (int)mine.size())
+    return a.v
+}
+
+// wPass — the call hands back an object it did not create
+private WNode wPass(const WNode outer) wipe {
+    return outer
+}
+
+suite WipeTrapSuite {
+
+    void escapeTest() {
+        case "an object of a wipe call stored in a static field": {
+            wStatic()
+        } expect fail 134, "a 'WNode' created by a wipe call is stored in a static field at compiler/test/traps/WipeTrapSuite.fly:62:5"
+        case "an object of a wipe call added to a container the call outlives": {
+            List<WNode> keep = new List<WNode>()
+            wContainer(keep)
+        } expect fail 134, "a 'WNode' created by a wipe call is stored in a container that outlives the call"
+        case "an object of a wipe call stored in a field of the caller's object": {
+            WBox b = new WBox()
+            wField(b)
+        } expect fail 134, "a 'WNode' created by a wipe call is stored in an object that outlives the call at compiler/test/traps/WipeTrapSuite.fly:70:5"
+        case "an object of a wipe call returned by it": {
+            WNode n = wReturn()
+            n.v = 0
+        } expect fail 134, "a 'WNode' created by a wipe call is returned by 'wReturn', which frees it"
+        case "an object of a wipe call carried by its failure": {
+            wFail()
+        } expect fail 134, "the object of a failure of 'wFail' was created by the call, which frees it"
+        case "an object of an inner wipe call stored in an object of the outer one": {
+            wOuter()
+        } expect fail 134, "a 'WNode' created by a wipe call is stored in an object that outlives the call at compiler/test/traps/WipeTrapSuite.fly:82:5"
+        case "an object of a wipe call stored in an array": {
+            wArray()
+        } expect fail 134, "a 'WNode' created by a wipe call is stored in an array at compiler/test/traps/WipeTrapSuite.fly:91:5"
+        case "an object of a wipe call in a struct copied into a field": {
+            WPairBox pb = new WPairBox()
+            wStruct(pb)
+        } expect fail 134, "a 'WNode' created by a wipe call is stored in an object that outlives the call at compiler/test/traps/WipeTrapSuite.fly:99:5"
+        case "a static initialized for the first time inside a wipe call": {
+            int v = wLazy()
+            v = v + 1
+        } expect fail 134, "a 'WNode' created by a wipe call is stored in a static field"
+    }
+
+    void allowedTest() {
+        case "what a wipe call may do": {
+            List<int> stats = new List<int>()
+            WBox outer = new WBox()
+            outer.n = new WNode(9)
+            int r = wAllowed(stats, outer)
+            if r != 1 || stats.get(0) != 2 {
+                fail 1, "wipe: allowed stores"
+            }
+            WNode p = wPass(outer.n)
+            if p.v != 9 {
+                fail 2, "wipe: an outer object handed back"
+            }
+            delete outer.n
+            delete outer
+            delete stats
+        }
+    }
+}

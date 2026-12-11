@@ -1595,6 +1595,16 @@ public class LLVM {
 
     // sizeOf — LLVMSizeOf(Ty): an i64 constant (ConstantExpr) of Ty's ABI size,
     // usable as the Len operand of buildMemSet.
+    // constAdd — LLVMConstAdd(L, R): the constant expression `L + R`.
+    public void constAdd(const pointer l, const pointer r, pointer v) {
+        Ptr2Args a = new Ptr2Args()
+        a.a = l
+        a.b = r
+        CLang lib = new CLang("libLLVM-22.so")
+        lib.call("LLVMConstAdd", a, v)
+        delete lib
+    }
+
     public void sizeOf(const pointer ty, pointer v) {
         Ptr1Args a = new Ptr1Args()
         a.a = ty

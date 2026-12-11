@@ -1,0 +1,46 @@
+// Methods and nofail functions marked wipe (fly-lang/fly#430): the object of
+// the method lives on, what the call created goes.
+import fly.os.io
+import fly.str
+
+public class Tag {
+
+    string name
+
+    public Tag(const string name) {
+        this.name = name
+    }
+
+    delete() {
+        io.printLn(this.name)
+    }
+}
+
+public class Server {
+
+    int served
+
+    public Server() {
+        this.served = 0
+    }
+
+    public int serve(const int id) wipe {
+        Tag t = new Tag("request")
+        this.served = this.served + 1
+        return id * 2
+    }
+}
+
+int twice(const int n) nofail wipe {
+    Tag t = new Tag("twice")
+    return n * 2
+}
+
+void main() {
+    Server s = new Server()
+    int r = s.serve(4)
+    io.printLn(str.convert(r))
+    io.printLn(str.convert(twice(3)))
+    io.printLn(str.convert(s.served))
+    delete s
+}

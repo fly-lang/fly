@@ -1,0 +1,89 @@
+// fly-lang/fly#429: `wipe` after the parameters, alone or with `nofail` in
+// either order, on functions and methods with a body. Not inherited: an
+// override may drop it or add it. Not part of the type: a `wipe` function is a
+// value of the plain function type.
+class Node {
+    int v
+
+    public Node(const int v) {
+        this.v = v
+    }
+}
+
+int count(const int n) wipe {
+    int i = 0
+    while i < n {
+        Node t = new Node(i)
+        delete t
+        i = i + 1
+    }
+    return n
+}
+
+int twice(const int n) nofail wipe {
+    return n * 2
+}
+
+int thrice(const int n) wipe nofail {
+    return n * 3
+}
+
+class Handler {
+
+    public Handler() {
+    }
+
+    public int serve(const int id) wipe {
+        return id
+    }
+
+    public static int size() wipe {
+        return 1
+    }
+}
+
+class PlainHandler : Handler {
+
+    public PlainHandler() {
+        super()
+    }
+
+    public int serve(const int id) {
+        return id + 1
+    }
+}
+
+class Base {
+
+    public Base() {
+    }
+
+    public int run() {
+        return 0
+    }
+}
+
+class Wiped : Base {
+
+    public Wiped() {
+        super()
+    }
+
+    public int run() wipe {
+        return 5
+    }
+}
+
+void main() {
+    (int)(const int) f = count
+    if f(3) != 3 || twice(2) != 4 || thrice(2) != 6 {
+        fail 1, "wipe functions"
+    }
+    Handler h = new PlainHandler()
+    Base b = new Wiped()
+    if h.serve(1) != 2 || Handler.size() != 1 || b.run() != 5 {
+        fail 2, "wipe methods"
+    }
+    delete h
+    delete b
+}

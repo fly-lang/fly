@@ -1,0 +1,1 @@
+'main' cannot be 'wipe': the end of main already frees every object
