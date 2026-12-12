@@ -155,6 +155,7 @@ public class Parser {
     int prevLine             // line of the last CONSUMED token (0 before the first bump):
                              // lets postfix ++/-- require same-line adjacency (B014)
     string lastBinOp         // top operator of the last parseBin result ("" = none)
+    ASTFormat interpFormat   // the format interpExpr found after its expression (null: none)
     List<SourceLocation> mixLocs // ambiguous operator mixes found (see ParserExpr.checkMix),
     List<string> mixArgs         // reported when the module ends: "id;a;b" per entry
     Pool pool                // the pool of this file, until parseModule hands it to the module
@@ -182,6 +183,7 @@ public class Parser {
         this.lx.setSourceManager(this.sm)   // before the first next(): every token is tagged
         this.sink = new StoringDiagnosticConsumer()
         this.lastBinOp = ""
+        this.interpFormat = null
         this.mixLocs = new List<SourceLocation>()
         this.mixArgs = new List<string>()
         this.dopts = new DiagnosticOptions()
@@ -850,7 +852,8 @@ public class Parser {
     // stringLiteral — the current string literal as an expression
     // (fly-lang/fly#390): a raw literal, or an ordinary one without `{expr}`, is a
     // string value; an ordinary one with an interpolation is cut into its text,
-    // escapes decoded, and its expressions, each parsed where it is written. A
+    // escapes decoded, its expressions, each parsed where it is written, and
+    // their formats. A
     // `}` that closes nothing, a `{` not closed on its line and an empty `{}` are
     // errors (the literal is then an empty string value).
     public ASTExpr stringLiteral(const SourceLocation loc) {
@@ -863,6 +866,7 @@ public class Parser {
         fly.llvm.strGetPtr(this.lx.getSource(), p)
         List<string> texts = new List<string>()
         List<ASTExpr> exprs = new List<ASTExpr>()
+        List<ASTFormat> formats = new List<ASTFormat>()
         bool bad = false
         int seg = s0
         int i = s0
@@ -885,6 +889,8 @@ public class Parser {
                         bad = true
                     } else {
                         exprs.add(x)
+                        formats.add(this.interpFormat)
+                        this.interpFormat = null
                     }
                     i = e + 1
                     seg = i
@@ -896,21 +902,29 @@ public class Parser {
         if bad {
             delete texts
             delete exprs
+            for f in formats {
+                delete f
+            }
+            delete formats
             return ASTBuilder.CreateStringValue(loc, "")
         }
         if exprs.size() == 0 {
             delete texts
             delete exprs
+            delete formats
             return ASTBuilder.CreateStringValue(loc, this.curStringValue())
         }
         texts.add(this.decodeEscapes(this.lx.spanText(seg, s1)))
-        return ASTBuilder.CreateInterp(loc, texts, exprs)
+        return ASTBuilder.CreateInterp(loc, texts, exprs, formats)
     }
 
     // interpExpr — the expression of the interpolation whose braces are at
     // `open` and `close`: the lexer is pointed at the bytes between them, the
     // expression parsed, and the lexer and the token cursor put back as they
-    // were. Null after an error.
+    // were. A colon after the expression begins its format, the rest of the bytes
+    // between the braces, which goes in `interpFormat` (null: none written,
+    // fly-lang/fly#454); the colon of `c ? a : b` is the expression's. Null after
+    // an error.
     public ASTExpr interpExpr(const int open, const int close) {
         int k = open + 1
         while k < close && charinfo.isWhitespace(this.lx.byteAt(k)) {
@@ -932,16 +946,27 @@ public class Parser {
         this.cur = this.lx.next()
         this.nxt = this.lx.next()
         ASTExpr x = null
+        ASTFormat format = null
         if this.enterNest() {
             x = this.parseExpr()
             this.leaveNest()
             if x != null && this.hadErr() == false && this.cur.isEof() == false {
-                this.reportErr(DiagID.err_parser_interp_trailing)
+                if this.tokIs(this.cur, ":") {
+                    string text = this.lx.spanText(this.cur.end, close)
+                    format = ASTFormat.parse(text)
+                    if format == null {
+                        this.reportErrAt(this.curLoc(), DiagID.err_parser_interp_format, text)
+                    }
+                } else {
+                    this.reportErr(DiagID.err_parser_interp_trailing)
+                }
             }
         }
         if this.hadErr() {
             x = null
+            delete format
         }
+        this.interpFormat = format
         delete this.pending
         this.pending = savedPending
         this.lx.setRange(savedPos, savedLen)

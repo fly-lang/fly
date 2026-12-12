@@ -22,6 +22,7 @@ import fly.llvm
 public void malloc(const ulong size, pointer out) {}
 public void free(const pointer ptr) {}
 public void realloc(const pointer ptr, const ulong size, pointer out) {}
+public void malloc_size(const pointer ptr, ulong out) {}
 public void write(const int fd, const pointer buf, const ulong count, long out) {}
 public void read(const int fd, const pointer buf, const ulong count, long out) {}
 // open and fcntl are VARIADIC in C, and on Apple arm64 a variadic argument is
@@ -246,6 +247,11 @@ public void mem_realloc(const pointer ptr, const ulong newSize, pointer out) {
     if out == 0 {
         fly.runtime.mem_oom()
     }
+}
+// mem_usable — how many bytes the block at `ptr` (not null) can hold: what was
+// asked for, or a little more (str_grow keeps its spare room there).
+public void mem_usable(const pointer ptr, ulong out) {
+    fly.runtime.malloc_size(ptr, out)
 }
 
 // ── I/O ─────────────────────────────────────────────────────────────────────

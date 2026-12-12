@@ -1,0 +1,6 @@
+// fly-lang/fly#454: only a float or a double has decimals.
+void main() {
+    int n = 1
+    string s = "{n:.2}"
+    s = s + "c"
+}

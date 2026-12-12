@@ -1106,9 +1106,10 @@ public class CodeGenExprOps {
     // appendTo — `left += right` on strings, `left` evaluated once (`node` is the
     // whole expression, whose value is the new string). The slot's value is read,
     // then `right` is evaluated. A slot that owns its value (a local, a field, an
-    // element) hands its reference to str_append, which grows the buffer in place
-    // when nobody else holds it and otherwise copies and gives the reference back
-    // (fly-lang/fly#369); `s += s` reads its own bytes from the grown buffer. A
+    // element) hands its reference to str_grow, which grows the buffer in place,
+    // with room for the appends that follow (fly-lang/fly#455), when nobody else
+    // holds it and otherwise copies and gives the reference back (fly-lang/fly#369);
+    // `s += s` reads its own bytes from the grown buffer. A
     // slot that does not own its value (a parameter, a static field) keeps it and
     // gets a copy, as before.
     public static void appendTo(const CodeGenExpr cge, const SemaExpr node, const SemaExpr left,
@@ -1121,7 +1122,7 @@ public class CodeGenExprOps {
         pointer v2 = cge.gen(right)
         pointer sval = 0
         if CodeGenOwn.ownedSlot(left) {
-            sval = CodeGenExprOps.appendValues(cge, cur, v2, right)
+            sval = CodeGenExprOps.appendValues(cge, cur, v2, right, "str_grow")
         } else {
             // the left operand is the slot's own value: never freed as a temporary
             sval = CodeGenExprOps.concatValues(cge, cur, v2, null, right)
@@ -1140,7 +1141,7 @@ public class CodeGenExprOps {
             const SemaExpr re) {
         if le != null {
             if le.isOwnedStrTemp() {
-                return CodeGenExprOps.appendValues(cge, v1, v2, re)
+                return CodeGenExprOps.appendValues(cge, v1, v2, re, "str_append")
             }
         }
         pointer sval = CodeGenExprOps.joinValues(cge, v1, v2, "str_concat")
@@ -1151,12 +1152,13 @@ public class CodeGenExprOps {
     }
 
     // appendValues — `v1 + v2`, taking over the reference `v1` holds: the
-    // runtime's str_append grows its buffer in place when that reference is the
-    // only one, else copies and gives it back. The right operand's owned
+    // runtime's `fn` grows its buffer in place when that reference is the only
+    // one, else copies and gives it back: str_append to the exact size (a
+    // temporary), str_grow with room to spare (a slot). The right operand's owned
     // temporary (`re`) is given back after.
     public static pointer appendValues(const CodeGenExpr cge, const pointer v1, const pointer v2,
-            const SemaExpr re) {
-        pointer sval = CodeGenExprOps.joinValues(cge, v1, v2, "str_append")
+            const SemaExpr re, const string fn) {
+        pointer sval = CodeGenExprOps.joinValues(cge, v1, v2, fn)
         pointer p2
         cge.getLLVM().buildExtractValue(cge.getBuilder(), v2, 0, "s2p", p2)
         CodeGenExprOps.freeOwnedConcatTemp(cge.getCgm(), re, p2)
@@ -1164,7 +1166,7 @@ public class CodeGenExprOps {
     }
 
     // joinValues — the %string `{fn(p1, n1, p2, n2), n1 + n2}`: the runtime's
-    // str_concat or str_append on the two operands.
+    // str_concat, str_append or str_grow on the two operands.
     public static pointer joinValues(const CodeGenExpr cge, const pointer v1, const pointer v2, const string fn) {
         LLVM llvm = cge.getLLVM()
         pointer b = cge.getBuilder()

@@ -180,8 +180,8 @@ public class ASTBuilder {
         return new ASTStringValue(loc, val)
     }
     public static ASTInterp CreateInterp(const SourceLocation loc, const List<string> texts,
-            const List<ASTExpr> exprs) {
-        return new ASTInterp(loc, texts, exprs)
+            const List<ASTExpr> exprs, const List<ASTFormat> formats) {
+        return new ASTInterp(loc, texts, exprs, formats)
     }
     public static ASTArrayValue CreateArrayValue(const SourceLocation loc, const List<ASTExpr> values) {
         ASTArrayValue arr = new ASTArrayValue(loc)

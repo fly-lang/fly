@@ -1,0 +1,6 @@
+// fly-lang/fly#454: what follows the colon is a format, read by the compiler.
+void main() {
+    int n = 1
+    string s = "{n:8q}"
+    s = s + "c"
+}

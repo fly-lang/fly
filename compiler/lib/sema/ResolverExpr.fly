@@ -447,6 +447,15 @@ public class ResolverExpr {
                     r.diagStr(x.getLoc(), DiagID.err_sema_interp_type, t.getName())
                 }
                 ok = false
+            } else {
+                ASTFormat f = node.getFormats().get(i)
+                if f != null {
+                    string why = formatMisfit(f, e.getType())
+                    if str.isEmpty(why) == false {
+                        r.diagStr3(x.getLoc(), DiagID.err_sema_interp_format, f.getText(), e.getType().getName(), why)
+                        ok = false
+                    }
+                }
             }
             exprs.add(e)
             i = i + 1
@@ -457,6 +466,21 @@ public class ResolverExpr {
             return
         }
         r.setCurrentExpr(new SemaInterp(node, node.getTexts(), exprs, SemaBuiltin.getStringType()))
+    }
+
+    // formatMisfit — why the format `f` cannot write a value of type `t`
+    // (fly-lang/fly#454); "" when it can.
+    public static string formatMisfit(const ASTFormat f, const SemaType t) {
+        if f.getBase() != 10 && t.isInteger() == false {
+            return "only an integer is written in base 16 or 2"
+        }
+        if f.getDecimals() >= 0 && t.isFloat() == false {
+            return "only a float or a double has decimals"
+        }
+        if f.isZero() && t.isNumber() == false {
+            return "only a number is filled with zeros"
+        }
+        return ""
     }
 
     // interpType — a value of type `t` can be written in a string literal.

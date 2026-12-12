@@ -27,6 +27,7 @@ import fly.llvm
 public void malloc(const ulong size, pointer out) {}
 public void free(const pointer ptr) {}
 public void realloc(const pointer ptr, const ulong size, pointer out) {}
+public void _msize(const pointer ptr, ulong out) {}
 // UCRT low-level file I/O (the path is UTF-16: see winWidePath)
 public void _wopen(const pointer path, const int oflag, const int pmode, int out) {}
 public void _close(const int fd, int out) {}
@@ -269,6 +270,11 @@ public void mem_realloc(const pointer ptr, const ulong newSize, pointer out) {
     if out == 0 {
         fly.runtime.mem_oom()
     }
+}
+// mem_usable — how many bytes the block at `ptr` (not null) can hold: what was
+// asked for, or a little more (str_grow keeps its spare room there).
+public void mem_usable(const pointer ptr, ulong out) {
+    fly.runtime._msize(ptr, out)
 }
 
 // ── I/O — GetStdHandle + WriteFile (fd 1=stdout, 2=stderr) ────────────────────

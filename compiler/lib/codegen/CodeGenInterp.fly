@@ -1,6 +1,7 @@
 namespace fly.compiler.codegen
 
 import fly.compiler.sema.*
+import fly.compiler.ast.ASTFormat
 import fly.compiler.codegen.CodeGenExpr
 import fly.compiler.codegen.CodeGenModule
 import fly.compiler.codegen.CodeGenLLVM
@@ -22,6 +23,10 @@ import fly.str
 //   3. the text and the strings are copied in, each number written in place by
 //      the runtime (str_put_long, str_put_ulong, str_put_double), which says how
 //      many bytes it wrote. The string is the buffer, with the length written.
+// A value with a format (`{n:08x}`, fly-lang/fly#454) is written the same way:
+// the runtime writes it in its base or with its decimals (str_put_base,
+// str_put_fixed), then pads it in place to its width (str_pad), for which the
+// buffer has room.
 // No temporary string is made; a string expression the literal owns (a call's
 // result) is given back once copied. The buffer has count 1, so a `+=` that
 // follows grows it in place (fly-lang/fly#369).
@@ -44,6 +49,12 @@ public class CodeGenInterp {
     public static int doublePart() {
         return 3
     }
+    public static int basePart() {
+        return 4
+    }
+    public static int fixedPart() {
+        return 5
+    }
 
     public static void interp(const CodeGenExpr cge, const SemaInterp node) {
         LLVM llvm = cge.getLLVM()
@@ -53,6 +64,7 @@ public class CodeGenInterp {
         llvm.int64TypeInContext(cgm.getCtx(), i64t)
         List<string> texts = node.getTexts()
         List<SemaExpr> exprs = node.getExprs()
+        List<ASTFormat> formats = node.getAST().getFormats()
 
         // 1. the values, and the size of the buffer
         List<pointer> vals = new List<pointer>()
@@ -69,9 +81,11 @@ public class CodeGenInterp {
         while i < exprs.size() {
             SemaExpr e = exprs.get(i)
             SemaType t = e.getType()
+            ASTFormat f = formats.get(i)
             pointer v = cge.gen(e)
             int kind = CodeGenInterp.bytesPart()
             long width = 0
+            pointer room = 0                // the room of a value only known when it runs
             if t.isString() {
                 kind = CodeGenInterp.bytesPart()
             } elsif t.isBool() {
@@ -84,6 +98,26 @@ public class CodeGenInterp {
                 kind = CodeGenInterp.doublePart()
                 v = cge.coerce(v, t, SemaBuiltin.getDoubleType())
                 width = 32
+                if f != null && f.getDecimals() >= 0 {
+                    kind = CodeGenInterp.fixedPart()
+                    width = 0
+                    room = CodeGenInterp.fixedSize(cge, v, f.getDecimals())
+                }
+            } elsif f != null && f.getBase() != 10 {
+                // the bits of the value's own type: zeros above them, whatever
+                // the sign
+                kind = CodeGenInterp.basePart()
+                width = CodeGenInterp.intBits(t)
+                if width < 64 {
+                    pointer bits = 0
+                    llvm.buildZExt(b, v, i64t, "interp.bits", bits)
+                    v = bits
+                } else {
+                    v = cge.coerce(v, t, SemaBuiltin.getULongType())
+                }
+                if f.getBase() == 16 {
+                    width = width / 4
+                }
             } elsif cge.isUnsignedInt(t) {
                 kind = CodeGenInterp.unsignedPart()
                 v = cge.coerce(v, t, SemaBuiltin.getULongType())
@@ -94,14 +128,21 @@ public class CodeGenInterp {
                 width = CodeGenInterp.intWidth(t)
             }
             if kind == CodeGenInterp.bytesPart() {
-                pointer n32 = 0
-                llvm.buildExtractValue(b, v, 1, "interp.len", n32)
+                llvm.buildExtractValue(b, v, 1, "interp.len", room)
+            }
+            if f != null && f.getWidth() > width {
+                // the text and the fill share the room, unless how long the text
+                // is, or how many bytes its characters take, is not known here
+                width = f.getWidth()
+            }
+            if room != 0 {
                 pointer n = 0
-                llvm.buildZExt(b, n32, i64t, "interp.lenx", n)
+                llvm.buildZExt(b, room, i64t, "interp.lenx", n)
                 pointer grown = 0
                 llvm.buildAdd(b, size, n, "interp.size", grown)
                 size = grown
-            } else {
+            }
+            if width > 0 {
                 pointer w = 0
                 llvm.constInt(i64t, width, false, w)
                 pointer grown = 0
@@ -132,6 +173,8 @@ public class CodeGenInterp {
                 SemaExpr e = exprs.get(i)
                 pointer v = vals.get(i)
                 int kind = kinds.get(i)
+                ASTFormat f = formats.get(i)
+                pointer from = at
                 if kind == CodeGenInterp.bytesPart() {
                     pointer p = 0
                     llvm.buildExtractValue(b, v, 0, "interp.p", p)
@@ -143,7 +186,10 @@ public class CodeGenInterp {
                     // a string the literal owns (a call's result) is given back
                     CodeGenExprOps.freeOwnedConcatTemp(cgm, e, p)
                 } else {
-                    at = CodeGenInterp.putAt(cge, data, at, v, kind)
+                    at = CodeGenInterp.putAt(cge, data, at, v, kind, f)
+                }
+                if f != null && f.getWidth() > 0 {
+                    at = CodeGenInterp.padAt(cge, data, from, at, f, e.getType())
                 }
             }
             i = i + 1
@@ -181,6 +227,21 @@ public class CodeGenInterp {
         return 20                       // -9223372036854775808, 18446744073709551615
     }
 
+    // intBits — the bits of an integer of type `t`.
+    public static long intBits(const SemaType t) {
+        int rank = t.getRank()
+        if rank <= 8 {
+            return 8
+        }
+        if rank <= 16 {
+            return 16
+        }
+        if rank <= 32 {
+            return 32
+        }
+        return 64
+    }
+
     // dest — the address `at` bytes into `data`.
     public static pointer dest(const CodeGenExpr cge, const pointer data, const pointer at) {
         LLVM llvm = cge.getLLVM()
@@ -209,9 +270,10 @@ public class CodeGenInterp {
         return next
     }
 
-    // putAt — the number `v` written by the runtime at `data + at`; the new `at`.
+    // putAt — the number `v` written by the runtime at `data + at`, in the base or
+    // with the decimals of its format `f` (null: none); the new `at`.
     public static pointer putAt(const CodeGenExpr cge, const pointer data, const pointer at, const pointer v,
-            const int kind) {
+            const int kind, const ASTFormat f) {
         LLVM llvm = cge.getLLVM()
         pointer b = cge.getBuilder()
         CodeGenModule cgm = cge.getCgm()
@@ -228,6 +290,11 @@ public class CodeGenInterp {
         } elsif kind == CodeGenInterp.doublePart() {
             fn = "str_put_double"
             llvm.doubleTypeInContext(ctx, vt)
+        } elsif kind == CodeGenInterp.fixedPart() {
+            fn = "str_put_fixed"
+            llvm.doubleTypeInContext(ctx, vt)
+        } elsif kind == CodeGenInterp.basePart() {
+            fn = "str_put_base"
         }
         List<pointer> tys = new List<pointer>()
         tys.add(cge.ptrType())
@@ -235,6 +302,20 @@ public class CodeGenInterp {
         List<pointer> args = new List<pointer>()
         args.add(d)
         args.add(v)
+        if kind == CodeGenInterp.fixedPart() {
+            CodeGenInterp.addInt(cge, tys, args, f.getDecimals())
+        } elsif kind == CodeGenInterp.basePart() {
+            int shift = 4
+            if f.getBase() == 2 {
+                shift = 1
+            }
+            CodeGenInterp.addInt(cge, tys, args, shift)
+            int upper = 0
+            if f.isUpper() {
+                upper = 1
+            }
+            CodeGenInterp.addInt(cge, tys, args, upper)
+        }
         pointer w = cgm.callRt(fn, i32t, tys, args)
         delete args
         delete tys
@@ -242,6 +323,81 @@ public class CodeGenInterp {
         llvm.buildZExt(b, w, i64t, "interp.wx", wx)
         pointer next = 0
         llvm.buildAdd(b, at, wx, "interp.next", next)
+        return next
+    }
+
+    // addInt — one more argument of a runtime call: the constant int `v`.
+    public static void addInt(const CodeGenExpr cge, const List<pointer> tys, const List<pointer> args,
+            const int v) {
+        pointer i32t
+        cge.getLLVM().int32TypeInContext(cge.getCgm().getCtx(), i32t)
+        pointer c = 0
+        cge.getLLVM().constInt(i32t, v, false, c)
+        tys.add(i32t)
+        args.add(c)
+    }
+
+    // fixedSize — the bytes (an i32) the double `v` may take with `decimals`
+    // digits after the point: its whole part has up to 309.
+    public static pointer fixedSize(const CodeGenExpr cge, const pointer v, const int decimals) {
+        CodeGenModule cgm = cge.getCgm()
+        pointer i32t
+        cge.getLLVM().int32TypeInContext(cgm.getCtx(), i32t)
+        pointer dt
+        cge.getLLVM().doubleTypeInContext(cgm.getCtx(), dt)
+        List<pointer> tys = new List<pointer>()
+        tys.add(dt)
+        List<pointer> args = new List<pointer>()
+        args.add(v)
+        CodeGenInterp.addInt(cge, tys, args, decimals)
+        pointer n = cgm.callRt("str_fixed_size", i32t, tys, args)
+        delete args
+        delete tys
+        return n
+    }
+
+    // padAt — the text of a value of type `t` written at `data + from`, up to
+    // `at`, brought to the width of its format; the new `at`. Without `<` or `>`
+    // a number goes to the right and anything else to the left.
+    public static pointer padAt(const CodeGenExpr cge, const pointer data, const pointer from, const pointer at,
+            const ASTFormat f, const SemaType t) {
+        LLVM llvm = cge.getLLVM()
+        pointer b = cge.getBuilder()
+        CodeGenModule cgm = cge.getCgm()
+        pointer i32t
+        llvm.int32TypeInContext(cgm.getCtx(), i32t)
+        pointer i64t
+        llvm.int64TypeInContext(cgm.getCtx(), i64t)
+        int mode = 0
+        if f.isZero() {
+            mode = 2
+        } elsif f.getAlign() == 1 || (f.getAlign() == 0 && t.isNumber() == false) {
+            mode = 1
+        }
+        int text = 0
+        if t.isString() || t.isEnum() {
+            text = 1
+        }
+        pointer n64 = 0
+        llvm.buildSub(b, at, from, "interp.n64", n64)
+        pointer n = 0
+        llvm.buildTrunc(b, n64, i32t, "interp.n", n)
+        List<pointer> tys = new List<pointer>()
+        tys.add(cge.ptrType())
+        tys.add(i32t)
+        List<pointer> args = new List<pointer>()
+        args.add(CodeGenInterp.dest(cge, data, from))
+        args.add(n)
+        CodeGenInterp.addInt(cge, tys, args, f.getWidth())
+        CodeGenInterp.addInt(cge, tys, args, mode)
+        CodeGenInterp.addInt(cge, tys, args, text)
+        pointer w = cgm.callRt("str_pad", i32t, tys, args)
+        delete args
+        delete tys
+        pointer wx = 0
+        llvm.buildZExt(b, w, i64t, "interp.wx", wx)
+        pointer next = 0
+        llvm.buildAdd(b, from, wx, "interp.next", next)
         return next
     }
 

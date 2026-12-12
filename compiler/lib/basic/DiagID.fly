@@ -212,6 +212,9 @@ public enum DiagID {
     err_parser_interp_empty,
     err_parser_interp_trailing,
     err_sema_interp_type,
+    // fly-lang/fly#454: the format of an interpolated value
+    err_parser_interp_format,
+    err_sema_interp_format,
     // fly-lang/fly#391: `_` discards a return value, a call with several is no value
     err_parser_discard_name,
     err_sema_discard_read,
@@ -854,6 +857,12 @@ public string getDescription(const DiagID id) {
     }
     if id == DiagID.err_sema_interp_type {
         return "a value of type '%0' cannot be interpolated: only a string, an integer, a float or double, a bool or an enum value can; write a call that returns a string, as '\{p.describe()\}'"
+    }
+    if id == DiagID.err_parser_interp_format {
+        return "':%0' is not a format: it is a width, '.' and the decimals, then 'x', 'X' or 'b' for base 16 or 2, with '<', '>' or '0' before the width, as in '\{n:08\}', '\{d:.2\}', '\{n:04x\}', '\{s:>10\}'"
+    }
+    if id == DiagID.err_sema_interp_format {
+        return "the format ':%0' does not fit a value of type '%1': %2"
     }
     if id == DiagID.err_sema_capture_assign {
         return "'%0' is captured: it cannot be assigned"

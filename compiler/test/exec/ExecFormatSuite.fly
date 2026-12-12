@@ -1,0 +1,345 @@
+import fly.assert
+import fly.str
+
+// ─────────────────────────────────────────────────────────────────────────────
+// ExecFormatSuite — the format of an interpolated value, EXECUTED
+// (fly-lang/fly#454): `"{n:08}"`, `"{d:.2}"`, `"{n:04x}"`, `"{s:>10}"`. The width
+// counts characters and never cuts; numbers go to the right and text to the left
+// unless `<` or `>` says otherwise; a negative number in base 16 or 2 shows the
+// bits of its type; the decimals are those of the exact value, half way to the
+// even digit, as the C library writes them.
+//
+// What the compiler refuses is in compiler/probes/sema/reject/interp_format*.
+//
+// Assert codes: 1xx integers, 2xx base 16 and 2, 3xx text, 4xx float and double,
+// 5xx decimals against the digits of C (generated), 6xx in a literal.
+// ─────────────────────────────────────────────────────────────────────────────
+
+enum FormatColor {
+    RED,
+    GREEN
+}
+
+string formatOf<T : FormatNamed>(const T v) {
+    return "<{v.name():>6}>"
+}
+
+interface FormatNamed {
+    string name()
+}
+
+class FormatThing : FormatNamed {
+
+    public FormatThing() { }
+
+    public string name() {
+        return "box"
+    }
+}
+
+suite ExecFormatSuite {
+
+    void integersTest() {
+        case "a width, with spaces or zeros": {
+            int n = 42
+            assert.assertStr("{n:8}", "      42", 101)
+            assert.assertStr("{n:08}", "00000042", 102)
+            assert.assertStr("{n:<8}|", "42      |", 103)
+            assert.assertStr("{n:>8}", "      42", 104)
+            assert.assertStr("{n:1}", "42", 105)
+            assert.assertStr("{n:2}{n:3}", "42 42", 106)
+        }
+        case "zeros go after the sign": {
+            int n = -42
+            assert.assertStr("{n:8}", "     -42", 111)
+            assert.assertStr("{n:08}", "-0000042", 112)
+            assert.assertStr("{n:03}", "-42", 113)
+            assert.assertStr("{n:<5}|", "-42  |", 114)
+        }
+        case "every integer type at its limits": {
+            byte b = 255
+            short s = -32767
+            ushort us = 65535
+            int i = -2147483647 - 1
+            uint u = 4294967295
+            long l = -9223372036854775807 - 1
+            ulong ul = 18446744073709551615
+            assert.assertStr("{b:05} {s:8} {us:08}", "00255   -32767 00065535", 121)
+            assert.assertStr("{i:012}", "-02147483648", 122)
+            assert.assertStr("{u:12}", "  4294967295", 123)
+            assert.assertStr("{l:022}", "-009223372036854775808", 124)
+            assert.assertStr("{ul:22}", "  18446744073709551615", 125)
+        }
+        case "the largest width": {
+            int n = 7
+            string s = "{n:01000}"
+            assert.assertEqI(str.len(s), 1000, 131)
+            assert.assertTrue(str.endsWith(s, "007"), 132)
+            assert.assertEqI(str.count(s, "0"), 999, 133)
+        }
+    }
+
+    void basesTest() {
+        case "base 16, lower and upper case": {
+            int n = 42
+            assert.assertStr("{n:x} {n:X} {n:04x} {n:04X}", "2a 2A 002a 002A", 201)
+            int zero = 0
+            assert.assertStr("{zero:x} {zero:02x} {zero:b}", "0 00 0", 202)
+            int d = 3735928
+            assert.assertStr("{d:8x}|{d:<8x}|", "  390178|390178  |", 203)
+        }
+        case "a negative number shows the bits of its type": {
+            int i = -1
+            short s = -1
+            long l = -1
+            assert.assertStr("{i:x}", "ffffffff", 211)
+            assert.assertStr("{s:x}", "ffff", 212)
+            assert.assertStr("{l:x}", "ffffffffffffffff", 213)
+            assert.assertStr("{l:b}", str.repeat("1", 64), 214)
+            s = -2
+            assert.assertStr("{s:b}", "1111111111111110", 215)
+        }
+        case "the unsigned ones and a pointer": {
+            byte b = 200
+            uint u = 4294967295
+            ulong ul = 18446744073709551615
+            pointer p = 4096
+            assert.assertStr("{b:x} {b:b} {b:010b}", "c8 11001000 0011001000", 221)
+            assert.assertStr("{u:X} {ul:X}", "FFFFFFFF FFFFFFFFFFFFFFFF", 222)
+            assert.assertStr("{p:x} {p:6}", "1000   4096", 223)
+        }
+    }
+
+    void textTest() {
+        case "a string to the left, or where it is told": {
+            string name = "Ada"
+            assert.assertStr("[{name:10}]", "[Ada       ]", 301)
+            assert.assertStr("[{name:<10}]", "[Ada       ]", 302)
+            assert.assertStr("[{name:>10}]", "[       Ada]", 303)
+            assert.assertStr("[{name:2}]", "[Ada]", 304)
+            string none = ""
+            assert.assertStr("[{none:3}]", "[   ]", 305)
+        }
+        case "the width counts characters": {
+            string s = "perch\u{E9}"
+            assert.assertStr("[{s:8}]", "[perch\u{E9}  ]", 311)
+            assert.assertStr("[{s:>8}]", "[  perch\u{E9}]", 312)
+            string e = "\u{1F600}\u{20AC}"
+            assert.assertStr("[{e:>3}]", "[ \u{1F600}\u{20AC}]", 313)
+        }
+        case "a bool and an enum value": {
+            bool t = true
+            FormatColor c = FormatColor.GREEN
+            assert.assertStr("[{t:6}][{t:>6}]", "[true  ][  true]", 321)
+            assert.assertStr("[{c:7}][{c:>7}]", "[GREEN  ][  GREEN]", 322)
+        }
+    }
+
+    void doublesTest() {
+        case "decimals, with a width": {
+            double price = 12.5
+            assert.assertStr("{price:.2}", "12.50", 401)
+            assert.assertStr("{price:8.2}", "   12.50", 402)
+            assert.assertStr("{price:08.2}", "00012.50", 403)
+            assert.assertStr("{price:<8.2}|", "12.50   |", 404)
+            double loss = -12.5
+            assert.assertStr("{loss:08.2} {loss:.0}", "-0012.50 -12", 405)
+            float f = 0.1
+            assert.assertStr("{f:.3}", "0.100", 406)
+        }
+        case "a width alone keeps the shortest text": {
+            double d = 0.1
+            double big = 1e300
+            assert.assertStr("{d:6}|{d:06}|{d:<6}|", "   0.1|0000.1|0.1   |", 411)
+            assert.assertStr("{big:8}", "  1e+300", 412)
+        }
+        case "inf and nan are words": {
+            double zero = 0.0
+            double inf = 1.0 / zero
+            double ninf = -1.0 / zero
+            double nan = zero / zero
+            assert.assertStr("{inf:.2} {ninf:.2} {nan:.2}", "inf -inf nan", 421)
+            assert.assertStr("{inf:06}|{ninf:06.1}|{nan:<5}|", "   inf|  -inf|nan  |", 422)
+        }
+        case "minus zero and a number that rounds to it": {
+            double z = -0.0
+            double t = -0.001
+            assert.assertStr("{z:.1} {t:.2}", "-0.0 -0.00", 431)
+        }
+        case "the largest double and many decimals": {
+            double m = 1.7976931348623157e308
+            string s = "{m:.1}"
+            assert.assertEqI(str.len(s), 311, 441)
+            assert.assertTrue(str.startsWith(s, "17976931348623157081452742373170435679807056752584"), 442)
+            assert.assertTrue(str.endsWith(s, "24858368.0"), 443)
+            double tiny = 5e-324
+            s = "{tiny:.100}"
+            assert.assertEqI(str.count(s, "0"), 101, 444)
+            double tenth = 0.1
+            assert.assertStr("{tenth:.55}", "0.1000000000000000055511151231257827021181583404541015625", 445)
+        }
+    }
+
+    void digitsTest() {
+        case "the digits the C library writes": {
+            double v0 = 12.5
+            assert.assertStr("{v0:.0}", "12", 501)
+            assert.assertStr("{v0:.2}", "12.50", 502)
+            assert.assertStr("{v0:.10}", "12.5000000000", 503)
+            double v1 = 0.125
+            assert.assertStr("{v1:.0}", "0", 504)
+            assert.assertStr("{v1:.2}", "0.12", 505)
+            assert.assertStr("{v1:.10}", "0.1250000000", 506)
+            double v2 = 0.375
+            assert.assertStr("{v2:.0}", "0", 507)
+            assert.assertStr("{v2:.2}", "0.38", 508)
+            assert.assertStr("{v2:.10}", "0.3750000000", 509)
+            double v3 = 2.5
+            assert.assertStr("{v3:.0}", "2", 510)
+            assert.assertStr("{v3:.2}", "2.50", 511)
+            assert.assertStr("{v3:.10}", "2.5000000000", 512)
+            double v4 = 3.5
+            assert.assertStr("{v4:.0}", "4", 513)
+            assert.assertStr("{v4:.2}", "3.50", 514)
+            assert.assertStr("{v4:.10}", "3.5000000000", 515)
+            double v5 = 0.5
+            assert.assertStr("{v5:.0}", "0", 516)
+            assert.assertStr("{v5:.2}", "0.50", 517)
+            assert.assertStr("{v5:.10}", "0.5000000000", 518)
+            double v6 = 1.5
+            assert.assertStr("{v6:.0}", "2", 519)
+            assert.assertStr("{v6:.2}", "1.50", 520)
+            assert.assertStr("{v6:.10}", "1.5000000000", 521)
+            double v7 = 2.675
+            assert.assertStr("{v7:.0}", "3", 522)
+            assert.assertStr("{v7:.2}", "2.67", 523)
+            assert.assertStr("{v7:.10}", "2.6750000000", 524)
+            double v8 = 1.005
+            assert.assertStr("{v8:.0}", "1", 525)
+            assert.assertStr("{v8:.2}", "1.00", 526)
+            assert.assertStr("{v8:.10}", "1.0050000000", 527)
+            double v9 = 9.995
+            assert.assertStr("{v9:.0}", "10", 528)
+            assert.assertStr("{v9:.2}", "9.99", 529)
+            assert.assertStr("{v9:.10}", "9.9950000000", 530)
+            double v10 = 9.999
+            assert.assertStr("{v10:.0}", "10", 531)
+            assert.assertStr("{v10:.2}", "10.00", 532)
+            assert.assertStr("{v10:.10}", "9.9990000000", 533)
+            double v11 = 99.999
+            assert.assertStr("{v11:.0}", "100", 534)
+            assert.assertStr("{v11:.2}", "100.00", 535)
+            assert.assertStr("{v11:.10}", "99.9990000000", 536)
+            double v12 = 0.001
+            assert.assertStr("{v12:.0}", "0", 537)
+            assert.assertStr("{v12:.2}", "0.00", 538)
+            assert.assertStr("{v12:.10}", "0.0010000000", 539)
+            double v13 = -0.001
+            assert.assertStr("{v13:.0}", "-0", 540)
+            assert.assertStr("{v13:.2}", "-0.00", 541)
+            assert.assertStr("{v13:.10}", "-0.0010000000", 542)
+            double v14 = -2.5
+            assert.assertStr("{v14:.0}", "-2", 543)
+            assert.assertStr("{v14:.2}", "-2.50", 544)
+            assert.assertStr("{v14:.10}", "-2.5000000000", 545)
+            double v15 = -9.96
+            assert.assertStr("{v15:.0}", "-10", 546)
+            assert.assertStr("{v15:.2}", "-9.96", 547)
+            assert.assertStr("{v15:.10}", "-9.9600000000", 548)
+            double v16 = 0.1
+            assert.assertStr("{v16:.0}", "0", 549)
+            assert.assertStr("{v16:.2}", "0.10", 550)
+            assert.assertStr("{v16:.10}", "0.1000000000", 551)
+            double v17 = 123456789.125
+            assert.assertStr("{v17:.0}", "123456789", 552)
+            assert.assertStr("{v17:.2}", "123456789.12", 553)
+            assert.assertStr("{v17:.10}", "123456789.1250000000", 554)
+            double v18 = 1e15
+            assert.assertStr("{v18:.0}", "1000000000000000", 555)
+            assert.assertStr("{v18:.2}", "1000000000000000.00", 556)
+            assert.assertStr("{v18:.10}", "1000000000000000.0000000000", 557)
+            double v19 = 1e16
+            assert.assertStr("{v19:.0}", "10000000000000000", 558)
+            assert.assertStr("{v19:.2}", "10000000000000000.00", 559)
+            assert.assertStr("{v19:.10}", "10000000000000000.0000000000", 560)
+            double v20 = 1e22
+            assert.assertStr("{v20:.0}", "10000000000000000000000", 561)
+            assert.assertStr("{v20:.2}", "10000000000000000000000.00", 562)
+            assert.assertStr("{v20:.10}", "10000000000000000000000.0000000000", 563)
+            double v21 = 1e23
+            assert.assertStr("{v21:.0}", "99999999999999991611392", 564)
+            assert.assertStr("{v21:.2}", "99999999999999991611392.00", 565)
+            assert.assertStr("{v21:.10}", "99999999999999991611392.0000000000", 566)
+            double v22 = 1.7976931348623157e308
+            double v23 = 5e-324
+            assert.assertStr("{v23:.0}", "0", 567)
+            assert.assertStr("{v23:.2}", "0.00", 568)
+            assert.assertStr("{v23:.10}", "0.0000000000", 569)
+            double v24 = 2.2250738585072014e-308
+            assert.assertStr("{v24:.0}", "0", 570)
+            assert.assertStr("{v24:.2}", "0.00", 571)
+            assert.assertStr("{v24:.10}", "0.0000000000", 572)
+            double v25 = 1e-10
+            assert.assertStr("{v25:.0}", "0", 573)
+            assert.assertStr("{v25:.2}", "0.00", 574)
+            assert.assertStr("{v25:.10}", "0.0000000001", 575)
+            double v26 = 4.9e-5
+            assert.assertStr("{v26:.0}", "0", 576)
+            assert.assertStr("{v26:.2}", "0.00", 577)
+            assert.assertStr("{v26:.10}", "0.0000490000", 578)
+            double v27 = 0.00390625
+            assert.assertStr("{v27:.0}", "0", 579)
+            assert.assertStr("{v27:.2}", "0.00", 580)
+            assert.assertStr("{v27:.10}", "0.0039062500", 581)
+            double v28 = 0.001953125
+            assert.assertStr("{v28:.0}", "0", 582)
+            assert.assertStr("{v28:.2}", "0.00", 583)
+            assert.assertStr("{v28:.10}", "0.0019531250", 584)
+            double v29 = 9007199254740993.0
+            assert.assertStr("{v29:.0}", "9007199254740992", 585)
+            assert.assertStr("{v29:.2}", "9007199254740992.00", 586)
+            assert.assertStr("{v29:.10}", "9007199254740992.0000000000", 587)
+            double v30 = 18014398509481984.0
+            assert.assertStr("{v30:.0}", "18014398509481984", 588)
+            assert.assertStr("{v30:.2}", "18014398509481984.00", 589)
+            assert.assertStr("{v30:.10}", "18014398509481984.0000000000", 590)
+            double v31 = 6.02214076e23
+            assert.assertStr("{v31:.0}", "602214075999999987023872", 591)
+            assert.assertStr("{v31:.2}", "602214075999999987023872.00", 592)
+            assert.assertStr("{v31:.10}", "602214075999999987023872.0000000000", 593)
+            double v32 = -1e100
+        }
+    }
+
+    void literalTest() {
+        case "several values, each with its format": {
+            string name = "Ada"
+            int n = 7
+            double avg = 2.0 / 3.0
+            assert.assertStr("{name:<5}|{n:03}|{avg:6.3}|{n}", "Ada  |007| 0.667|7", 601)
+        }
+        case "the colon of a ternary is the expression's": {
+            int n = 1
+            assert.assertStr("{n == 1 ? 10 : 20}", "10", 611)
+            assert.assertStr("{n == 2 ? 10 : 20:04}", "0020", 612)
+            assert.assertStr("{(n == 1 ? 10 : 20):x}", "a", 613)
+        }
+        case "a call's result and a literal inside": {
+            string a = "ab"
+            assert.assertStr("[{str.toUpper(a):>4}]", "[  AB]", 621)
+            assert.assertStr("[{"{a:3}|":>6}]", "[  ab |]", 622)
+        }
+        case "in a generic function": {
+            FormatThing t = new FormatThing()
+            assert.assertStr(formatOf(t), "<   box>", 631)
+            delete t
+        }
+        case "appended": {
+            string all = ""
+            for i in 1..3 {
+                all += "{i:02},"
+            }
+            assert.assertStr(all, "01,02,03,", 641)
+        }
+    }
+}
