@@ -36,14 +36,16 @@ are written in Fly.
 
 | Directory | Contents |
 |---|---|
-| `compiler/` | the compiler's front end, a library (`lib/`), the `fly` driver (`driver/`) and their suites (`test/`) |
+| `compiler/` | the compiler, a library (`lib/`), its suites (`test/`) and its probes (`probes/`) |
+| `driver/` | the `fly` command, linked against the compiler library, and its suites |
 | `runtime/` | the per-platform runtime layer (`fly.runtime`) |
 | `std/` | the standard library (`fly.*`) and its suites |
 | `tools/` | `fly-lsp` (language server) and `fly-registry` (package registry): packages of their own, each with its `Manifest.fly` |
-| `ci/` | the staged bootstrap and every test script, for Linux and Windows |
+| `ci/` | the staged bootstrap and every test script, for Linux, macOS and Windows |
 
 There is no garbage collector: structs live on the stack, strings are released
-automatically, class instances are released explicitly.
+automatically, class instances are released explicitly or, all at once, when a call of a
+`wipe` function returns.
 
 ### Built with
 - [LLVM](https://llvm.org/) 22.1.8, upstream and unmodified, built by
@@ -159,7 +161,7 @@ Every script takes the compiler of the stage named by `STAGE` (default: the one 
 STAGE=2 ./ci/linux/test_runtime.sh     # the runtime layer
 STAGE=2 ./ci/linux/test_std.sh         # the standard library
 STAGE=2 ./ci/linux/test_compiler.sh    # the compiler and the driver
-./ci/linux/test_sema.sh                # programs the compiler must reject
+./ci/linux/test_tools.sh               # fly-lsp and fly-registry
 ./ci/linux/test_abi.sh                 # seed / self-host calling convention
 ./ci/linux/test_leaks.sh               # ownership and scope clean-up
 ```
