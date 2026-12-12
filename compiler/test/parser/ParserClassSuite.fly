@@ -9,7 +9,7 @@ import fly.str
 suite ParserClassSuite {
     void classTest() {
         case "class Box": {
-            Parser p = new Parser("class Box \x7B int v  public int get() \x7B return v \x7D \x7D")
+            Parser p = new Parser("class Box \{ int v  public int get() \{ return v \} \}")
             ASTModule m = p.parseModule("t")
             assert.assertTrue(p.isSuccess(), 1)
             List<ASTNode> nodes = m.getNodes()
@@ -17,13 +17,13 @@ suite ParserClassSuite {
             delete p
         }
         case "class with base + ctor": {
-            Parser p = new Parser("public class Box : Base \x7B int n  public Box(const int v) \x7B this.n = v \x7D  public int get() \x7B return this.n \x7D \x7D")
+            Parser p = new Parser("public class Box : Base \{ int n  public Box(const int v) \{ this.n = v \}  public int get() \{ return this.n \} \}")
             ASTModule m = p.parseModule("t")
             assert.assertTrue(p.isSuccess(), 3)
             delete p
         }
         case "multiple bases": {
-            Parser p = new Parser("class C : A, B \x7B int x \x7D")
+            Parser p = new Parser("class C : A, B \{ int x \}")
             ASTModule m = p.parseModule("t")
             assert.assertTrue(p.isSuccess(), 4)
             delete p
@@ -33,7 +33,7 @@ suite ParserClassSuite {
     // A method with several return types, like a function (fly-lang/fly#349).
     void multiReturnTest() {
         case "method with two return types": {
-            Parser p = new Parser("class C \x7B public int, string pair(const int v) \x7B return v, \"x\" \x7D \x7D")
+            Parser p = new Parser("class C \{ public int, string pair(const int v) \{ return v, \"x\" \} \}")
             ASTModule m = p.parseModule("t")
             assert.assertTrue(p.isSuccess(), 5)
             ASTClass c = m.getNodes().get(0).asClass()
@@ -43,13 +43,13 @@ suite ParserClassSuite {
             delete p
         }
         case "interface method with two return types": {
-            Parser p = new Parser("interface P \x7B int, int split(const int v) \x7D")
+            Parser p = new Parser("interface P \{ int, int split(const int v) \}")
             ASTModule m = p.parseModule("t")
             assert.assertTrue(p.isSuccess(), 8)
             delete p
         }
         case "attribute with two types is an error": {
-            Parser p = new Parser("class C \x7B int, int x \x7D")
+            Parser p = new Parser("class C \{ int, int x \}")
             ASTModule m = p.parseModule("t")
             assert.assertFalse(p.isSuccess(), 9)
             delete p
@@ -60,7 +60,7 @@ suite ParserClassSuite {
     // member: `int n` above it is a field, not a method (fly-lang/fly#402).
     void fnTypeFieldTest() {
         case "a function-typed field after a field": {
-            Parser p = new Parser("class H \x7B\n    int n\n    (int)() f\n    public H() \x7B\n    \x7D\n\x7D")
+            Parser p = new Parser("class H \{\n    int n\n    (int)() f\n    public H() \{\n    \}\n\}")
             ASTModule m = p.parseModule("t")
             assert.assertTrue(p.isSuccess(), 10)
             ASTClass c = m.getNodes().get(0).asClass()
@@ -73,7 +73,7 @@ suite ParserClassSuite {
             delete p
         }
         case "a nofail function-typed field after a field with an initializer": {
-            Parser p = new Parser("class H \x7B\n    int n = 3\n    (int)(const int) nofail g\n    (bool)(const int)[2] h\n\x7D")
+            Parser p = new Parser("class H \{\n    int n = 3\n    (int)(const int) nofail g\n    (bool)(const int)[2] h\n\}")
             ASTModule m = p.parseModule("t")
             assert.assertTrue(p.isSuccess(), 16)
             ASTClass c = m.getNodes().get(0).asClass()
@@ -81,7 +81,7 @@ suite ParserClassSuite {
             delete p
         }
         case "a parameter list on the next line still opens a method": {
-            Parser p = new Parser("class H \x7B\n    int get\n    (const int x) \x7B\n        return x\n    \x7D\n\x7D")
+            Parser p = new Parser("class H \{\n    int get\n    (const int x) \{\n        return x\n    \}\n\}")
             ASTModule m = p.parseModule("t")
             assert.assertTrue(p.isSuccess(), 18)
             ASTClass c = m.getNodes().get(0).asClass()

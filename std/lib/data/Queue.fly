@@ -1,0 +1,97 @@
+namespace fly.data
+
+// Queue<T> — FIFO over a RawRing (fly-lang/fly#387): enqueue at the back, dequeue
+// and peek at the front. Ownership: enqueue clones owned values (string);
+// dequeue hands the value to the caller and releases the slot; clear and delete
+// release the live elements. Sizes are `pointer` (the Fly usize).
+public class Queue<T> : Iterable<T> {
+    RawRing<T> ring
+    pointer mods            // structural changes so far: what an iterator checks (fly-lang/fly#395)
+
+    public Queue() {
+        this.ring = new RawRing<T>()
+        this.mods = 0
+    }
+
+    public void enqueue(const T val) {
+        this.ring.addLast(val)
+        this.mods = this.mods + 1
+    }
+
+    // dequeue — the front element, taken out; the zero value of T when the queue
+    // is empty.
+    public T dequeue() {
+        if this.ring.len == 0 {
+            T def
+            return def
+        }
+        this.mods = this.mods + 1
+        return this.ring.removeFirst()
+    }
+
+    // peek — the front element, left in; the zero value of T when the queue is
+    // empty.
+    public T peek() {
+        return this.ring.get(0)
+    }
+
+    public bool isEmpty() {
+        return this.ring.len == 0
+    }
+
+    // iterator — a new iterator over the elements, the front first: the order
+    // dequeue() gives them (fly-lang/fly#395). The caller deletes it.
+    public Iterator<T> iterator() {
+        return new QueueIterator<T>(this)
+    }
+
+    public pointer size() {
+        return this.ring.len
+    }
+
+    // clear — release every element and the storage: the container is empty, as a
+    // new one, and may be filled again.
+    public void clear() {
+        this.mods = this.mods + 1
+        this.ring.release()
+    }
+
+    // delete() — the elements and the storage go with the container.
+    delete() {
+        delete this.ring
+    }
+}
+
+// QueueIterator — the iterator of a Queue: from the front to the back.
+public class QueueIterator<T> : Iterator<T> {
+    Queue<T> queue
+    pointer at
+    pointer seen
+
+    public QueueIterator(const Queue<T> queue) {
+        this.queue = queue
+        this.at = 0
+        this.seen = queue.mods
+    }
+
+    public bool hasNext() {
+        this.check()
+        return this.at < this.queue.ring.len
+    }
+
+    public T next() {
+        this.check()
+        T res = this.queue.ring.get(this.at)
+        if this.at < this.queue.ring.len {
+            this.at = this.at + 1
+        }
+        return res
+    }
+
+    // check — fails when the queue changed since this iterator was made.
+    private void check() {
+        if this.seen != this.queue.mods {
+            fail 2988, "container changed during iteration"
+        }
+    }
+}

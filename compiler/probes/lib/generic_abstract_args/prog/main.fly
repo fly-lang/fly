@@ -1,0 +1,41 @@
+namespace probe.absprog
+
+// The program side: the library's generic functions specialized here from the
+// header's text, each calling another generic function on its T.
+import fly.data.List
+import fly.str
+import probe.abs
+
+int cmpInt(const int a, const int b) {
+    return a - b
+}
+
+int cmpStr(const string a, const string b) {
+    if str.equals(a, b) {
+        return 0
+    }
+    return 1
+}
+
+void main() {
+    if abs.order<int>(cmpInt) != 0 || abs.orderInferred(cmpInt) != 0 {
+        fail 1, "order through a function value"
+    }
+    if abs.order<string>(cmpStr) != 0 {
+        fail 2, "order on strings"
+    }
+    List<int> xs = new List<int>()
+    xs.add(5)
+    xs.add(2)
+    xs.add(7)
+    if abs.least(xs, cmpInt) != 1 {
+        fail 3, "least"
+    }
+    delete xs
+    if abs.one<long>() != 1 {
+        fail 4, "T only in the type arguments"
+    }
+    if abs.viaLambda<int>(cmpInt) != 2 {
+        fail 5, "a lambda in a specialization"
+    }
+}

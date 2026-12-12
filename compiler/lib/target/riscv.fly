@@ -1,0 +1,12 @@
+namespace fly.compiler.target.riscv
+import fly.compiler.target.*
+
+// RISCV — riscv32 (ILP32) and riscv64 (LP64). Layouts of the LLVM 22 target machines.
+
+public void populate32(const TargetInfo ti) {
+    ti.applyData("e-m:e-p:32:32-i64:64-n32-S128", 32, false, 32, 32)
+}
+
+public void populate64(const TargetInfo ti) {
+    ti.applyData("e-m:e-p:64:64-i64:64-i128:128-n32:64-S128", 64, false, 32, 64)
+}

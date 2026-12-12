@@ -16,28 +16,27 @@ import fly.test.util.*
 // constructor, `new` (malloc + vtable store + ctor call), member access (GEP),
 // method calls via vtable dispatch, and a method call on a call result.
 //
-// Not covered here: static attributes and static methods, abstract classes,
-// final classes.
+// Not covered here: static attributes and static methods, abstract classes.
 // ─────────────────────────────────────────────────────────────────────────────
 
 suite CodeGenClassSuite {
 
     void layoutTest() {
-        case "struct = \x7B vtable ptr, fields \x7D + per-class vtable global": {
+        case "struct = \{ vtable ptr, fields \} + per-class vtable global": {
             string ir = cgIR("
-                public class Point \x7B int x
+                public class Point \{ int x
                     int y
-                    public Point(int a, int b) \x7B this.x = a
+                    public Point(int a, int b) \{ this.x = a
                         this.y = b
-                    \x7D
-                    public int sum() \x7B return this.x + this.y \x7D
-                \x7D
-                void main() \x7B Point p = new Point(40, 2)
+                    \}
+                    public int sum() \{ return this.x + this.y \}
+                \}
+                void main() \{ Point p = new Point(40, 2)
                     int s = p.sum()
                     fail s
-                \x7D
+                \}
             ")
-            assert.assertTrue(str.contains(ir, "%..f_t.Point = type \x7B ptr, i32, i32 \x7D"), 11)
+            assert.assertTrue(str.contains(ir, "%..f_t.Point = type \{ ptr, i32, i32 \}"), 11)
             assert.assertTrue(str.contains(ir, "@vtable...f_t.Point"), 12)
         }
         // fly-lang/fly#294: the method table holds the methods a subclass can
@@ -45,21 +44,21 @@ suite CodeGenClassSuite {
         // library header lists. A private method is called directly.
         case "no slot for a constructor or a private method": {
             string ir = cgIR("
-                public class Point \x7B int x
-                    public Point(int a) \x7B
+                public class Point \{ int x
+                    public Point(int a) \{
                         this.x = a
-                    \x7D
-                    private int twice() \x7B
+                    \}
+                    private int twice() \{
                         return this.x * 2
-                    \x7D
-                    public int sum() \x7B
+                    \}
+                    public int sum() \{
                         return this.twice() + 1
-                    \x7D
-                \x7D
-                void main() \x7B Point p = new Point(40)
+                    \}
+                \}
+                void main() \{ Point p = new Point(40)
                     int s = p.sum()
                     fail s
-                \x7D
+                \}
             ")
             // magic word, type info, release entry, itable directory, sum
             assert.assertTrue(str.contains(ir, "@vtable...f_t.Point = constant [5 x ptr]"), 13)
@@ -71,17 +70,17 @@ suite CodeGenClassSuite {
     void newTest() {
         case "new → malloc + vtable store + ctor call": {
             string ir = cgIR("
-                public class Point \x7B int x
+                public class Point \{ int x
                     int y
-                    public Point(int a, int b) \x7B this.x = a
+                    public Point(int a, int b) \{ this.x = a
                         this.y = b
-                    \x7D
-                    public int sum() \x7B return this.x + this.y \x7D
-                \x7D
-                void main() \x7B Point p = new Point(40, 2)
+                    \}
+                    public int sum() \{ return this.x + this.y \}
+                \}
+                void main() \{ Point p = new Point(40, 2)
                     int s = p.sum()
                     fail s
-                \x7D
+                \}
             ")
             // the object comes from the runtime's object heap (fly-lang/fly#235)
             assert.assertTrue(str.contains(ir, "@obj_alloc"), 21)
@@ -95,17 +94,17 @@ suite CodeGenClassSuite {
     void memberTest() {
         case "this.field access → struct GEP; method via vtable load": {
             string ir = cgIR("
-                public class Point \x7B int x
+                public class Point \{ int x
                     int y
-                    public Point(int a, int b) \x7B this.x = a
+                    public Point(int a, int b) \{ this.x = a
                         this.y = b
-                    \x7D
-                    public int sum() \x7B return this.x + this.y \x7D
-                \x7D
-                void main() \x7B Point p = new Point(40, 2)
+                    \}
+                    public int sum() \{ return this.x + this.y \}
+                \}
+                void main() \{ Point p = new Point(40, 2)
                     int s = p.sum()
                     fail s
-                \x7D
+                \}
             ")
             assert.assertTrue(str.contains(ir, "getelementptr inbounds nuw %..f_t.Point"), 31)
             assert.assertTrue(str.contains(ir, "getelementptr ptr"), 32)  // vtable slot
@@ -120,17 +119,88 @@ suite CodeGenClassSuite {
     void chainTest() {
         case "method call on a call-result resolves + dispatches (f(x).g())": {
             string ir = cgIR("
-                public class Box \x7B int v
-                    public Box(int n) \x7B this.v = n \x7D
-                    public int get() \x7B return this.v \x7D
-                \x7D
-                public Box makeBox(int n) \x7B return new Box(n) \x7D
-                void main() \x7B int r = makeBox(7).get()
+                public class Box \{ int v
+                    public Box(int n) \{ this.v = n \}
+                    public int get() \{ return this.v \}
+                \}
+                public Box makeBox(int n) \{ return new Box(n) \}
+                void main() \{ int r = makeBox(7).get()
                     fail r
-                \x7D
+                \}
             ")
             assert.assertTrue(str.contains(ir, "makeBox"), 41)            // receiver call emitted
             assert.assertTrue(str.contains(ir, "getelementptr ptr"), 42)  // get() via vtable on the result
+        }
+    }
+
+    // fly-lang/fly#424: a method no override can stand for - any method of a
+    // final class, a final method - is called directly, with no load of the
+    // method table; the call through an interface still reads the slot.
+    void finalTest() {
+        case "a method of a final class is called directly": {
+            string ir = cgIR("
+                final class Box \{
+                    int v
+                    public Box() \{
+                        this.v = 3
+                    \}
+                    public int get() \{
+                        return this.v
+                    \}
+                \}
+                void main() \{
+                    Box b = new Box()
+                    int x = b.get()
+                    fail x
+                \}
+            ")
+            assert.assertTrue(str.contains(ir, "call void @Box_F5..f_t3get"), 61)
+            assert.assertFalse(str.contains(ir, "%vfn"), 62)
+        }
+        case "a final method is called directly, the others through the table": {
+            string ir = cgIR("
+                class Base \{
+                    public Base() \{
+                    \}
+                    public final int stay() \{
+                        return 1
+                    \}
+                    public int open() \{
+                        return 2
+                    \}
+                \}
+                void main() \{
+                    Base b = new Base()
+                    int x = b.stay()
+                    int y = b.open()
+                    fail x + y
+                \}
+            ")
+            assert.assertTrue(str.contains(ir, "call void @Base_F5..f_t4stay"), 63)
+            assert.assertTrue(str.contains(ir, "%vfn"), 64)
+        }
+        case "a final class through an interface still reads the slot": {
+            string ir = cgIR("
+                interface Getter \{
+                    int get()
+                \}
+                final class Box : Getter \{
+                    public Box() \{
+                    \}
+                    public int get() \{
+                        return 3
+                    \}
+                \}
+                int use(const Getter g) \{
+                    return g.get()
+                \}
+                void main() \{
+                    Box b = new Box()
+                    int x = use(b)
+                    fail x
+                \}
+            ")
+            assert.assertTrue(str.contains(ir, "%vfn"), 65)
         }
     }
 

@@ -1,0 +1,169 @@
+namespace fly.driver.shell
+
+import fly.str
+import fly.hash
+import fly.os.proc
+import fly.os.fs
+import fly.os.env
+import fly.os.path
+
+// ─────────────────────────────────────────────────────────────────────────────
+// subprocess helpers — NO SHELL.
+//
+// Programs are invoked DIRECTLY through fly.os.proc, never through
+// `sh -c "…"`: Windows has no /bin/sh, so a command routed through a shell
+// cannot run there (`fly build`/`fly test`/every git operation would fail).
+//
+// The distinction that matters: invoking a named tool (git) is fine — the user
+// opted into git by writing a git dependency, exactly as they opted into ld.lld
+// by compiling at all. Requiring a POSIX SHELL to do it is not.
+//
+// curl and tar are both GONE: HTTP and HTTPS are served natively by
+// fly.net.http, and gzip/ustar by fly.targz. git is the last external program
+// the driver invokes, and it stays by design.
+//
+// Output capture goes through fly.os.proc.execCapture, which redirects the
+// child's stdout to a file with no shell. Note that stderr is now INHERITED
+// rather than sent to /dev/null: a failing command's diagnostics reach the user.
+// ─────────────────────────────────────────────────────────────────────────────
+
+// tmpRoot — the platform temp dir: TMPDIR, else TEMP, else /tmp (the current
+// directory on Windows, which has no /tmp).
+public string tmpRoot() {
+    string tmpdir = env.get("TMPDIR")
+    if str.isEmpty(tmpdir) {
+        tmpdir = env.get("TEMP")
+    }
+    if str.isEmpty(tmpdir) {
+        if str.equals(env.osname(), "windows") {
+            tmpdir = "."
+        } else {
+            tmpdir = "/tmp"
+        }
+    }
+    return tmpdir
+}
+
+// tmpDir — a fresh, empty directory under tmpRoot(), named <tag><unique>; the
+// caller removes it (fs.dirDeleteAll) on every way out.
+public string tmpDir(const string tag) {
+    return fs.tempDir(tmpRoot(), tag)
+}
+
+// tmpPath — a fresh temporary file path, `<a new tmpDir>/out`; dropTmpPath
+// removes the file and its directory.
+public string tmpPath(const string tag) {
+    return str.concat(tmpDir(tag), "/out")
+}
+
+// dropTmpPath — remove what tmpPath made: the file, if written, and its
+// directory (fly-lang/fly#419: the directories were left behind).
+public void dropTmpPath(const string p) {
+    fs.dirDeleteAll(str.substring(p, 0, str.len(p) - 4))
+}
+
+// captureArgs — run `prog` with the ArgList `h` and return its stdout. The exit
+// code goes to `rcOut`; the output is returned even on a non-zero exit, which is
+// what the callers want (git prints a usable answer and still fails sometimes).
+public string captureArgs(const string prog, const pointer h, int rcOut) {
+    string tmp = tmpPath("flycap")
+    int rc = proc.execCapture(programPath(prog), h, tmp)
+    rcOut = rc
+    string data = ""
+    if fs.exists(tmp) {
+        data = fs.readStr(tmp)
+    }
+    dropTmpPath(tmp)
+    return data
+}
+
+// runArgs — run `prog` with the ArgList `h`, output inherited; returns the exit
+// code, or -1 if the program could not be spawned.
+public int runArgs(const string prog, const pointer h) {
+    return proc.exec(programPath(prog), h)
+}
+
+// programPath — the program `prog` names, found in $PATH when it is a bare
+// name: proc_exec is execv on Linux and macOS, which does not search $PATH, so
+// a bare `git` never started there and every git dependency failed
+// (fly-lang/fly#419). On Windows each directory is probed for `prog` and
+// `prog.exe`. A name with a directory, or one not found, is returned as it is
+// (its run then fails with the usual "could not be spawned").
+public string programPath(const string prog) {
+    if str.contains(prog, "/") || str.contains(prog, "\\") || path.isAbsolute(prog) {
+        return prog
+    }
+    bool win = str.equals(env.osname(), "windows")
+    string sep = ":"
+    if win {
+        sep = ";"
+    }
+    string pathEnv = env.get("PATH")
+    if str.isEmpty(pathEnv) && win == false {
+        pathEnv = "/usr/bin:/bin"
+    }
+    int len = str.len(pathEnv)
+    int from = 0
+    while from < len {
+        int rel = str.indexOf(str.substring(pathEnv, from, len), sep)
+        int end = len
+        if rel >= 0 {
+            end = from + rel
+        }
+        string dir = str.substring(pathEnv, from, end)
+        if str.isEmpty(dir) == false {
+            string cand = path.join(dir, prog)
+            if fs.exists(cand) && fs.isDir(cand) == false {
+                return cand
+            }
+            if win {
+                string candExe = str.concat(cand, ".exe")
+                if fs.exists(candExe) && fs.isDir(candExe) == false {
+                    return candExe
+                }
+            }
+        }
+        from = end + 1
+    }
+    return prog
+}
+
+// trimTrailingNewline — drop a single trailing '\n'/'\r\n' (command output tidy).
+public string trimTrailingNewline(const string s) {
+    int n = str.len(s)
+    if n == 0 {
+        return s
+    }
+    byte last = str.byteAt(s, n - 1)
+    if last == 10 {
+        n = n - 1
+        if n > 0 {
+            byte prev = str.byteAt(s, n - 1)
+            if prev == 13 {
+                n = n - 1
+            }
+        }
+    }
+    return str.substring(s, 0, n)
+}
+
+// ── checksum — forwarders to fly.hash ─────────────────────────────────────────
+// The SHA-256 implementation MOVED to std/lib/hash.fly. It only ever lived here
+// because of same-namespace source discovery, and that placement put it ABOVE
+// std, so std itself could not use it. These three forwarders keep every existing
+// caller (registryfetcher, gitfetcher, lockfile, ChecksumSuite) unchanged.
+
+// sha256String — "sha256:<hex>" of a string's bytes.
+public string sha256String(const string data) {
+    return hash.sha256String(data)
+}
+
+// sha256File — "sha256:<hex>" of a file's contents ("" if the file is missing).
+public string sha256File(const string path) {
+    return hash.sha256File(path)
+}
+
+// verifyChecksum — true if the file hashes to `expected` ("sha256:<hex>").
+public bool verifyChecksum(const string path, const string expected) {
+    return hash.sha256Verify(path, expected)
+}

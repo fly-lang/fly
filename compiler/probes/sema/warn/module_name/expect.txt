@@ -1,0 +1,7 @@
+X86.fly:1:1: warning: file name 'X86' is not the namespace, a type or a function of this file [module-name]
+shelf.fly:1:1: warning: file name 'shelf' is not the namespace, a type or a function of this file [module-name]
+!main.fly:1:1: warning
+!util.fly:1:1: warning
+!Thing.fly:1:1: warning
+!helper.fly:
+!notes.fly:

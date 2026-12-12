@@ -213,11 +213,9 @@ private pointer huftNew(const pointer lengths, const int n) {
     // Where each length's run of symbols starts.
     pointer offs = mem.alloc(16 * 4)
     mem.zero(offs, 16 * 4)
-    int len = 1
-    while len < 15 {
+    for len in 1..14 {
         int nxt = mem.readInt(offs, len * 4) + mem.readInt(cnt, len * 4)
         mem.writeInt(offs, (len + 1) * 4, nxt)
-        len = len + 1
     }
     int symBytes = n * 4
     if symBytes < 4 {
@@ -447,8 +445,7 @@ private void codes(const pointer st, const pointer lenH, const pointer distH) {
 // fixedBlock — the built-in code lengths of RFC 1951 §3.2.6.
 private void fixedBlock(const pointer st) {
     pointer ll = mem.alloc(288 * 4)
-    int i = 0
-    while i < 288 {
+    for i in 0..287 {
         int v = 8
         if i >= 144 {
             v = 9
@@ -460,13 +457,10 @@ private void fixedBlock(const pointer st) {
             v = 8
         }
         mem.writeInt(ll, i * 4, v)
-        i = i + 1
     }
     pointer dl = mem.alloc(30 * 4)
-    int j = 0
-    while j < 30 {
+    for j in 0..29 {
         mem.writeInt(dl, j * 4, 5)
-        j = j + 1
     }
     pointer lenH = huftNew(ll, 288)
     pointer distH = huftNew(dl, 30)
@@ -926,17 +920,12 @@ private long octalAt(const pointer buf, const int off, const int n) {
 
 // blockIsZero — the all-zero block that marks end of archive.
 private bool blockIsZero(const pointer buf, const int off) {
-    int i = 0
-    bool zero = true
-    while i < 512 {
+    for i in 0..511 {
         if byteOfBuf(buf, off + i) != 0 {
-            zero = false
-            i = 512
-        } else {
-            i = i + 1
+            return false
         }
     }
-    return zero
+    return true
 }
 
 // hdrChecksumOk — the header checksum is the sum of its 512 bytes with the
@@ -945,8 +934,7 @@ private bool blockIsZero(const pointer buf, const int off) {
 private bool hdrChecksumOk(const pointer buf, const int off) {
     long want = octalAt(buf, off + 148, 8)
     long sum = 0
-    int i = 0
-    while i < 512 {
+    for i in 0..511 {
         int c = 0
         bool inField = i >= 148 && i < 156
         if inField {
@@ -955,7 +943,6 @@ private bool hdrChecksumOk(const pointer buf, const int off) {
             c = byteOfBuf(buf, off + i)
         }
         sum = sum + (long)c
-        i = i + 1
     }
     return sum == want
 }

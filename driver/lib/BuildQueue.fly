@@ -1,0 +1,338 @@
+namespace fly.driver
+
+import fly.compiler.manifest.*
+import fly.str
+import fly.os.env
+import fly.os.path
+import fly.os.fs
+import fly.os.io
+import fly.os.proc
+import fly.data.List
+import fly.mem
+
+// ─────────────────────────────────────────────────────────────────────────────
+// BuildQueue — the targets of a `fly build`, of one package or of every package
+// of a workspace, built with as many compiler runs at once as `--jobs` allows
+// (fly-lang/fly#72). Each compiler run is a process of its own, started without
+// waiting (proc.start); no thread is involved.
+//
+// The order is the one the manifests imply, read from the output directories:
+// a target waits for every target listed before it that writes a directory it
+// reads (an `@out` -L directory, flag or copy source), and for every target
+// listed before it that reads a directory it writes. A target whose input
+// failed is skipped (`skipped <key> (needs <other>)`); the others go on.
+//
+// What a target prints (its progress lines, then the output of each compiler
+// run, kept in a log file) is printed as a whole, in the order the targets are
+// listed, once it and every target before it ended: the same output whatever
+// ran at the same time.
+// ─────────────────────────────────────────────────────────────────────────────
+
+public class BuildQueue {
+    static const int WAITING = 0
+    static const int RUNNING = 1
+    static const int DONE = 2
+    static const int FAILED = 3
+    static const int SKIPPED = 4
+    static const int MAX_JOBS = 64        // the processes Windows waits for at once
+
+    List<BuildJob> jobs
+    int maxRuns                           // compiler runs at the same time
+    bool ok
+    pointer handles                       // the running processes, 8 bytes each
+    List<int> slotJob                     // the job of each running process
+    List<Builder> owned                   // the builders the queue deletes
+
+    // BuildQueue — `runs` compiler runs at the same time, 0 for the processors
+    // this process may use; at most 64.
+    public BuildQueue(const int runs) {
+        this.jobs = new List<BuildJob>()
+        int n = runs
+        if n <= 0 {
+            n = proc.cpuCount()
+        }
+        if n > MAX_JOBS {
+            n = MAX_JOBS
+        }
+        this.maxRuns = n
+        this.ok = true
+        this.handles = 0
+        this.slotJob = new List<int>()
+        this.owned = new List<Builder>()
+    }
+
+    // own — a builder the queue deletes with itself (after its jobs).
+    public void own(const Builder b) {
+        this.owned.add(b)
+    }
+
+    delete() {
+        int i = 0
+        while i < this.jobs.size() {
+            BuildJob j = this.jobs.get(i)
+            delete j
+            i = i + 1
+        }
+        delete this.jobs
+        delete this.slotJob
+        i = 0
+        while i < this.owned.size() {
+            Builder b = this.owned.get(i)
+            delete b
+            i = i + 1
+        }
+        delete this.owned
+    }
+
+    // addLine — a line printed in its place among the targets: the header of a
+    // package of a workspace.
+    public void addLine(const string s) {
+        BuildJob j = new BuildJob(null, null, "")
+        j.outLine(s)
+        j.state = DONE
+        this.jobs.add(j)
+    }
+
+    // addPackage — every target of the package in `dir` that `b` builds, in the
+    // manifest's order.
+    public void addPackage(const Builder b, const string dir) {
+        string back = env.cwdGet()
+        env.cwdSet(dir)
+        int i = 0
+        while i < b.manifest.targetCount() {
+            Target t = b.manifest.targetAt(i)
+            BuildJob j = new BuildJob(b, t, dir)
+            if b.skipsHost(t) == false {
+                List<string> r = b.targetReads(t)
+                int k = 0
+                while k < r.size() {
+                    j.reads.add(r.get(k))
+                    k = k + 1
+                }
+                delete r
+                j.writes = b.targetWrites(t)
+            }
+            this.jobs.add(j)
+            i = i + 1
+        }
+        env.cwdSet(back)
+    }
+
+    // run — build every target; false when one failed or was skipped for one.
+    public bool run() {
+        ulong room = (ulong)(MAX_JOBS * 8)
+        this.handles = mem.alloc(room)
+        int printed = 0
+        bool going = true
+        while going {
+            this.startReady()
+            printed = this.flush(printed)
+            if this.slotJob.size() == 0 {
+                going = false
+            } else {
+                this.waitOne()
+            }
+        }
+        printed = this.flush(printed)
+        mem.free(this.handles, room)
+        this.handles = 0
+        return this.ok
+    }
+
+    // startReady — begin every waiting target whose inputs are built, while
+    // there is room for its compiler runs; skip those whose inputs failed.
+    void startReady() {
+        bool again = true
+        while again {
+            again = false
+            int i = 0
+            while i < this.jobs.size() {
+                BuildJob j = this.jobs.get(i)
+                if j.state == WAITING && this.slotJob.size() < this.maxRuns {
+                    int blocker = 0
+                    bool lost = false
+                    blocker, lost = this.blockerOf(i)
+                    if blocker < 0 {
+                        this.begin(i)
+                        again = true
+                    } elsif lost {
+                        BuildJob f = this.jobs.get(blocker)
+                        j.outLine("  skipped {j.key} (needs {f.key})")
+                        j.state = SKIPPED
+                        this.ok = false
+                        again = true
+                    }
+                }
+                i = i + 1
+            }
+        }
+    }
+
+    // blockerOf — what keeps job `i` from starting: -1 when nothing does, else
+    // the index of a target before it that is not over (false), or of a target
+    // it reads from that failed or was skipped (true).
+    int, bool blockerOf(const int i) {
+        BuildJob j = this.jobs.get(i)
+        int k = 0
+        while k < i {
+            BuildJob o = this.jobs.get(k)
+            if o.builder != null {
+                bool raw = j.readsFrom(o)
+                bool war = o.readsFrom(j)
+                if raw || war {
+                    if o.state == WAITING || o.state == RUNNING {
+                        return k, false
+                    }
+                    if raw && (o.state == FAILED || o.state == SKIPPED) {
+                        return k, true
+                    }
+                }
+            }
+            k = k + 1
+        }
+        return 0 - 1, false
+    }
+
+    // begin — prepare job `i` in its package's directory: done at once (up to
+    // date, copies alone, another system, an error), or its first compiler run
+    // started.
+    void begin(const int i) {
+        BuildJob j = this.jobs.get(i)
+        string back = env.cwdGet()
+        env.cwdSet(j.pkgDir)
+        j.builder.setJob(j)
+        int st = j.builder.beginTarget(j.target)
+        j.builder.setJob(null)
+        env.cwdSet(back)
+        if st == 0 {
+            j.state = DONE
+        } elsif st == 1 {
+            j.state = FAILED
+            this.ok = false
+        } elsif j.hasRun() {
+            j.state = RUNNING
+            this.startRun(i)
+        } else {
+            this.finish(i)
+        }
+    }
+
+    // startRun — start the next compiler run of job `i`, its output into a log
+    // file under the output directory's .state/.
+    void startRun(const int i) {
+        BuildJob j = this.jobs.get(i)
+        string bin = j.runBins.get(j.nextRun)
+        pointer args = j.runArgs.get(j.nextRun)
+        string label = j.runLabels.get(j.nextRun)
+        string back = env.cwdGet()
+        env.cwdSet(j.pkgDir)
+        string dir = path.join(j.builder.outDir(), ".state")
+        fs.dirCreateAll(dir, 493)
+        string log = path.join(dir, "{j.key}.{j.nextRun}.log")
+        j.outLine(str.concat("  fly ", label))
+        pointer h = proc.start(bin, args, log)
+        env.cwdSet(back)
+        proc.argsFree(args)
+        j.nextRun = j.nextRun + 1
+        if h == 0 {
+            j.errLine(str.concat("error: cannot start ", bin))
+            j.dropRuns()
+            j.state = FAILED
+            this.ok = false
+            return
+        }
+        j.logFile(log)
+        int n = (int)this.slotJob.size()
+        mem.writePtr(this.handles, n * 8, h)
+        this.slotJob.add(i)
+    }
+
+    // waitOne — wait for a compiler run to end, then start the next run of its
+    // target or finish it.
+    void waitOne() {
+        int n = (int)this.slotJob.size()
+        pointer codep = mem.alloc(4)
+        mem.writeInt(codep, 0, 0)
+        int idx = proc.waitAny(this.handles, n, codep)
+        int code = mem.readInt(codep, 0)
+        mem.free(codep, 4)
+        if idx < 0 {
+            // the wait itself failed: what still runs is lost
+            int s = 0
+            while s < n {
+                BuildJob lost = this.jobs.get(this.slotJob.get(s))
+                lost.errLine(str.concat("error: lost the compiler run of ", lost.key))
+                lost.dropRuns()
+                lost.state = FAILED
+                s = s + 1
+            }
+            this.slotJob.clear()
+            this.ok = false
+            return
+        }
+        int i = this.slotJob.get(idx)
+        int last = n - 1
+        mem.writePtr(this.handles, idx * 8, mem.readPtr(this.handles, last * 8))
+        this.slotJob.set(idx, this.slotJob.get(last))
+        this.slotJob.remove(last)
+        BuildJob j = this.jobs.get(i)
+        if code != 0 {
+            j.dropRuns()
+            j.state = FAILED
+            this.ok = false
+        } elsif j.hasRun() {
+            this.startRun(i)
+        } else {
+            this.finish(i)
+        }
+    }
+
+    // finish — the compiler runs of job `i` succeeded: its fingerprint and copies.
+    void finish(const int i) {
+        BuildJob j = this.jobs.get(i)
+        string back = env.cwdGet()
+        env.cwdSet(j.pkgDir)
+        j.builder.setJob(j)
+        bool done = j.builder.finishTarget(j.target, j.base, j.fpFile)
+        j.builder.setJob(null)
+        env.cwdSet(back)
+        if done {
+            j.state = DONE
+        } else {
+            j.state = FAILED
+            this.ok = false
+        }
+    }
+
+    // flush — print the jobs from `from` on that are over, stopping at the first
+    // that is not; the index of that one.
+    int flush(const int from) {
+        int i = from
+        while i < this.jobs.size() {
+            BuildJob j = this.jobs.get(i)
+            if j.state == WAITING || j.state == RUNNING {
+                return i
+            }
+            int k = 0
+            while k < j.out.size() {
+                string e = j.out.get(k)
+                string body = str.substring(e, 1, str.len(e))
+                if str.startsWith(e, "o") {
+                    io.printLn(body)
+                } elsif str.startsWith(e, "e") {
+                    io.printErrLn(body)
+                } else {
+                    string text = fs.readStr(body)
+                    if str.isEmpty(text) == false {
+                        io.printErr(text)
+                    }
+                    fs.del(body)
+                }
+                k = k + 1
+            }
+            j.out.clear()
+            i = i + 1
+        }
+        return i
+    }
+}

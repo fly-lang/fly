@@ -87,8 +87,17 @@ ROOT="$(cd "$SCRIPT_DIR/../.." && pwd)"
 # found through the RUNPATH $ORIGIN/../lib. Chain from scratch: 0.13.19 →
 # release/0.14.X → 0.14.9 → release/0.15.X → 0.15.2 → release/0.16.X → 0.16.0 →
 # release/0.17.X → 0.17.0 → this branch.
-# What the tree may use is bounded by what 0.17.0 can compile.
-FLY_VERSION="${FLY_VERSION:-0.17.0}"
+# What the tree could use was bounded by what 0.17.0 could compile.
+#
+# From release/0.19.X the seed is the 0.18.0 self-host release (fly-lang/fly#413):
+# it knows the 0.18 language (complete generics, function values, lambdas and
+# closures, for-in over Iterable and ranges, interpolation, `_`, fly.bridge.c)
+# and runs on LLVM 22.1.8, the tree's LLVM. Its layout is the one of 0.17.0.
+# Chain from scratch: 0.13.19 → release/0.14.X → 0.14.9 → release/0.15.X →
+# 0.15.2 → release/0.16.X → 0.16.0 → release/0.17.X → 0.17.0 → release/0.18.X →
+# 0.18.0 → this branch.
+# What the tree may use is bounded by what 0.18.0 can compile.
+FLY_VERSION="${FLY_VERSION:-0.18.0}"
 
 BUILD_DIR="$ROOT/.fly/bootstrap"
 STAGE0_DIR="$BUILD_DIR/stage0"
@@ -105,9 +114,9 @@ else
 fi
 
 # --- LLVM 22 (released by fly-lang/llvm — NO package manager) ---------------
-# From release/0.18.X: LLVM 22.1.8 (fly-lang/fly#372). The 0.17.0 seed needs no
-# LLVM from here: its archive carries its own libLLVM (20) and compiler-rt
-# builtins, which stage1.sh puts where the seed looks for them.
+# From release/0.18.X: LLVM 22.1.8 (fly-lang/fly#372). The seed needs no LLVM
+# from here: its archive carries its own libLLVM and compiler-rt builtins (LLVM 22
+# from the 0.18.0 seed), which stage1.sh puts where the seed looks for them.
 # Everything comes from the project's OWN LLVM build (LLVM_BUILD_LLVM_DYLIB=ON +
 # LLVM_ENABLE_LIBXML2=OFF + compiler-rt): a libLLVM.so with no external deps, the
 # lld linker, and libclang_rt.builtins.a — which the fly ToolChain links into every
@@ -200,7 +209,7 @@ if [ ! -f "$FORK_LLVM/lib/libLLVM.$DYLIB_EXT" ] || [ ! -f "$RT_BUILTINS" ] || [ 
     rm -f "$tarball"
     printf '%s' "$LLVM_VERSION" > "$FORK_LLVM/fly-llvm-version"
 fi
-# The codegen bridge emits `-lLLVM-22` (see compiler/lib/codegen/LLVMApi.fly); the fork
+# The codegen bridge emits `-lLLVM-22` (see compiler/lib/codegen/api.fly); the fork
 # ships the shared lib as `libLLVM.so` / `libLLVM.dylib`, so alias it to that link name.
 [ -e "$FORK_LLVM/lib/libLLVM-$LLVM_MAJOR.$DYLIB_EXT" ] \
     || ln -sf "libLLVM.$DYLIB_EXT" "$FORK_LLVM/lib/libLLVM-$LLVM_MAJOR.$DYLIB_EXT"
@@ -270,6 +279,8 @@ seed_sha256() {
         0.16.0/macos-arm64)   echo "6357968ec35385efad4ec7acd92e5b3f17858470ac6c84df250c15bff8ab3882" ;;
         0.17.0/linux-x86_64)  echo "96b495d71f655fb286a611a5c62e9e925ccd8ccb331b71639fb2ff7068d94220" ;;
         0.17.0/macos-arm64)   echo "52544fe20e446e821214589e701a53293a1b6e28956884b8cf55befc6f7271c7" ;;
+        0.18.0/linux-x86_64)  echo "45350992dd619475f68573d0493a7bec74e40c621ab73867d144736bfbabd091" ;;
+        0.18.0/macos-arm64)   echo "7e90a8613983b7ab90c36727f481a8e9b3c4bd6465443918a3452057008d39ca" ;;
         *)                    echo "" ;;
     esac
 }

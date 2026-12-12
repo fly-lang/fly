@@ -462,7 +462,7 @@ public class SemaConstFold : SemaVisitor {
             this.result = this.intValue(this.wrapTo(v.getInt(), to))
         } elsif to.isFloat() {
             SemaConstValue f = new SemaConstValue(SemaConstKind.CONST_FLOAT)
-            f.setText(str.concat(str.convertL(v.getInt()), ".0"))
+            f.setText("{v.getInt()}.0")
             this.result = f
         }
     }

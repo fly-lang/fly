@@ -6,6 +6,7 @@ import fly.compiler.parser.*
 import fly.compiler.sema.*
 import fly.compiler.codegen.*
 import fly.compiler.target.*
+import fly.compiler.target.host
 import fly.data.*
 import fly.assert
 
@@ -21,13 +22,13 @@ suite TargetHostEmitSuite {
 
     void hostEmitTest() {
         case "emit an object for the host architecture": {
-            Arch ha = hostArch()
+            Arch ha = host.arch()
             if ha == Arch.UNKNOWN {
                 assert.assertTrue(true, 1)
                 return
             }
 
-            string tri = hostTripleStr()
+            string tri = host.tripleStr()
             TargetOptions tiOpts = new TargetOptions(tri)
             TargetInfo ti = targetInfoCreate(tiOpts)
             if ti.isValid() == false {
@@ -39,7 +40,7 @@ suite TargetHostEmitSuite {
             // `void main()`: a main that declares a return type is rejected now
             // (the exit code comes from the error protocol, never from `out`), and
             // this suite only needs SOME module to emit an object for.
-            Parser p = new Parser("void main() \x7B \x7D")
+            Parser p = new Parser("void main() \{ \}")
             ASTModule m = p.parseModule("hostemit")
             assert.assertTrue(p.isSuccess(), 3)
             List<ASTModule> mods = new List<ASTModule>()

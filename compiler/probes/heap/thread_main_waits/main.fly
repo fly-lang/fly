@@ -1,0 +1,29 @@
+// fly-lang/fly#433: the end of main waits for every thread still running,
+// before the objects are released. The thread prints only after main's last
+// statement has run (the gate), so the order of the two lines does not depend
+// on how fast either thread goes.
+import fly.sync
+import fly.os.io
+import fly.os.time
+
+class Gate {
+    public static int open = 0
+}
+
+void pause(const long millis) {
+    time.Duration d = new time.Duration()
+    d.nsec = millis * 1000000
+    time.sleep(d)
+}
+
+void main() {
+    sync.Thread t = sync.spawn(() {
+        while Gate.open == 0 {
+            pause(1)
+        }
+        io.printLn("thread done")
+    })
+    delete t
+    io.printLn("main done")
+    Gate.open = 1
+}

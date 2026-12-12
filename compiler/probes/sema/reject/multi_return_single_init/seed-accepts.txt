@@ -1,1 +1,0 @@
-the 0.17.0 seed binds the first value and drops the rest (fly-lang/fly#391)

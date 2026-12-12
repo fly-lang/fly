@@ -1,1 +1,0 @@
-the 0.17.0 seed walks a class with size() and get(pointer) (fly-lang/fly#394)

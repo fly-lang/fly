@@ -1,0 +1,30 @@
+// fly-lang/fly#429: `wipe` and `nofail` are not reserved words: they are
+// modifiers only after a signature's parameters, and names everywhere else.
+class SecretKey {
+    int nofail
+    int bits
+
+    public SecretKey(const int bits) {
+        this.bits = bits
+        this.nofail = 0
+    }
+
+    public void wipe() {
+        this.bits = 0
+    }
+}
+
+int nofail(const int wipe) {
+    return wipe + 1
+}
+
+void main() {
+    int wipe = 2
+    int n = nofail(wipe)
+    SecretKey k = new SecretKey(128)
+    k.wipe()
+    if n != 3 || k.bits != 0 || k.nofail != 0 {
+        fail 1, "wipe and nofail as names"
+    }
+    delete k
+}

@@ -11,7 +11,7 @@ import fly.assert
 
 // ─────────────────────────────────────────────────────────────────────────────
 // RuntimeWindowsSuite — exhaustive coverage of the Windows runtime (fly.runtime,
-// backed by RuntimeWindows.fly: Win32 + UCRT). Suite/case form, compiled with
+// backed by windows/runtime.fly: Win32 + UCRT). Suite/case form, compiled with
 // --test. Each category *Test method groups related primitives; each case does a
 // round-trip (write → read back → assert) and cleans up its temp state. The
 // portable primitives (mem/atomic/str_slot/time/fs/env/io) are shared across all
@@ -427,7 +427,7 @@ suite RuntimeWindowsSuite {
             string script = "rt_win_args.ps1"
             fs.writeStr(script, str.concat(str.concat(
                 "$o = New-Object IO.StreamWriter($args[0], $false, (New-Object Text.UTF8Encoding($false)))\n",
-                "for ($i = 1; $i -lt $args.Count; $i++) \x7B $o.Write('[' + $args[$i] + ']') \x7D\n"),
+                "for ($i = 1; $i -lt $args.Count; $i++) \{ $o.Write('[' + $args[$i] + ']') \}\n"),
                 "$o.Close()\n"), 420)
             string outp = "rt_win_args \u{e0}\u{e9}.txt"
             pointer h = proc.argsNew()

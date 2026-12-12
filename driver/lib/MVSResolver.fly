@@ -1,0 +1,675 @@
+namespace fly.driver
+
+import fly.compiler.basic.Pooled
+import fly.compiler.manifest.*
+import fly.data.List
+import fly.str
+
+// ─────────────────────────────────────────────────────────────────────────────
+// MVSResolver — Minimal Version Selection over the dependency graph.
+//
+// The manifest of a package is asked of a ManifestFetcher: a class whose
+// fetch(name, dep) → Manifest (null = not found) is overridden by the caller;
+// test mocks subclass it. Per-name tables are ordered Lists with linear
+// lookup (small graphs). SemVer/semverParse come from SemVer.fly (same namespace).
+//
+// NB: everything is a METHOD, never a free function returning a class with an
+// out-param — that pattern crashes the reference when toml.fly is pulled in too.
+// ─────────────────────────────────────────────────────────────────────────────
+
+// A single dependency constraint seen by the resolver.
+public class Constraint : Pooled {
+    string name
+    string requirer
+    string reqVer        // the version of the package that asks
+    fly.driver.GitDep dep
+    SemVer semver
+
+    public Constraint(const string n, const string req, const fly.driver.GitDep d, const SemVer sv) {
+        super()
+        this.name = n
+        this.requirer = req
+        this.reqVer = ""
+        this.dep = d
+        this.semver = sv
+    }
+    public string getReqVer() {
+        return this.reqVer
+    }
+    public void setReqVer(const string v) {
+        this.reqVer = v
+    }
+    public string getName() {
+        return this.name
+    }
+    public string getRequirer() {
+        return this.requirer
+    }
+    public fly.driver.GitDep getDep() {
+        return this.dep
+    }
+    public SemVer getSemver() {
+        return this.semver
+    }
+}
+
+// A resolved package (final selection).
+public class ResolvedPackage : Pooled {
+    string name
+    string version
+    string gitUrl
+    int refKind
+    string refValue
+
+    public ResolvedPackage(const string n, const string v, const string url, const int rk, const string rv) {
+        super()
+        this.name = n
+        this.version = v
+        this.gitUrl = url
+        this.refKind = rk
+        this.refValue = rv
+    }
+    public string getName() {
+        return this.name
+    }
+    public string getVersion() {
+        return this.version
+    }
+    public string getGitUrl() {
+        return this.gitUrl
+    }
+    public int getRefKind() {
+        return this.refKind
+    }
+    public string getRefValue() {
+        return this.refValue
+    }
+}
+
+// A resolution error. isConflict = E001 (conflicting URLs / refs).
+public class ResolveError : Pooled {
+    bool isConflict
+    string package
+    string message      // "" or the whole message, its lines joined by '\n' (fly-lang/fly#417)
+
+    public ResolveError(const bool conflict, const string pkg) {
+        super()
+        this.isConflict = conflict
+        this.package = pkg
+        this.message = ""
+    }
+    public string getMessage() {
+        return this.message
+    }
+    public void setMessage(const string m) {
+        this.message = m
+    }
+    public bool getIsConflict() {
+        return this.isConflict
+    }
+    public string getPackage() {
+        return this.package
+    }
+}
+
+// One constraint group: all constraints recorded for a package name.
+public class ConstraintGroup : Pooled {
+    string name
+    List<Constraint> constraints
+    public ConstraintGroup(const string n) {
+        super()
+        this.name = n
+        this.constraints = new List<Constraint>()
+    }
+    public string getName() {
+        return this.name
+    }
+    public void add(const Constraint c) {
+        this.constraints.add(c)
+    }
+    public int count() {
+        return (int)this.constraints.size()
+    }
+    public Constraint at(const int i) {
+        return this.constraints.get(i)
+    }
+
+    // delete() — the objects this one owns go with it.
+    delete() {
+        delete this.constraints
+    }
+}
+
+// A BFS queue entry.
+public class QueueEntry : Pooled {
+    string name
+    fly.driver.GitDep dep
+    string requirer
+    string reqVer
+    public QueueEntry(const string n, const fly.driver.GitDep d, const string req, const string rv) {
+        super()
+        this.name = n
+        this.dep = d
+        this.requirer = req
+        this.reqVer = rv
+    }
+    public string getName() {
+        return this.name
+    }
+    public fly.driver.GitDep getDep() {
+        return this.dep
+    }
+    public string getRequirer() {
+        return this.requirer
+    }
+    public string getReqVer() {
+        return this.reqVer
+    }
+}
+
+// isExactVersion — v?DIGITS(.DIGITS)*: one canonical version, no operator.
+public bool isExactVersion(const string s) {
+    int n = str.len(s)
+    if n == 0 {
+        return false
+    }
+    int i = 0
+    byte b0 = str.byteAt(s, 0)
+    if b0 == 118 || b0 == 86 {     // leading v/V
+        i = 1
+    }
+    bool digit = false
+    while i < n {
+        int c = str.byteAt(s, i)
+        if c >= 48 && c <= 57 {
+            digit = true
+        } elsif c == 46 && digit {
+            digit = false
+        } else {
+            return false
+        }
+        i = i + 1
+    }
+    return digit
+}
+
+// ── ManifestFetcher — the fetch callback as a virtual interface ───────────────
+// Subclass and override fetch to return a package's manifest (null = not found).
+public class ManifestFetcher {
+    public ManifestFetcher() { }
+    public fly.driver.Manifest fetch(const string name, const fly.driver.GitDep dep) {
+        return null
+    }
+    // fetchAt — the manifest of `version` of the package `dep` names: a registry
+    // version, or a git tag (fly-lang/fly#417). By default the one `dep` names.
+    public fly.driver.Manifest fetchAt(const string name, const fly.driver.GitDep dep, const string version) {
+        return this.fetch(name, dep)
+    }
+    // versions — the versions a registry has of the package `dep` names; the
+    // caller owns the list. None by default.
+    public List<string> versions(const string name, const fly.driver.GitDep dep) {
+        return new List<string>()
+    }
+}
+
+// ── MVSResolver ───────────────────────────────────────────────────────────────
+public class MVSResolver {
+    bool includeDev
+    List<ResolveError> errors
+    List<ConstraintGroup> groups     // per-package constraint lists (ordered)
+    List<string> visited
+    List<QueueEntry> queue
+    string rootName                  // the project, named in a conflict without a version
+    List<string> choiceNames         // the version chosen for each package (fly-lang/fly#417)
+    List<string> choiceVers          // "" = none to choose (a path, a branch, a revision)
+
+    public MVSResolver(const bool dev) {
+        this.includeDev = dev
+        this.errors = new List<ResolveError>()
+        this.groups = new List<ConstraintGroup>()
+        this.visited = new List<string>()
+        this.queue = new List<QueueEntry>()
+        this.rootName = "root"
+        this.choiceNames = new List<string>()
+        this.choiceVers = new List<string>()
+    }
+
+    public int errorCount() {
+        return (int)this.errors.size()
+    }
+    public bool errorsEmpty() {
+        return this.errors.size() == 0
+    }
+    public ResolveError errorAt(const int i) {
+        return this.errors.get(i)
+    }
+
+    // groupFor — find or create the constraint group for a package name.
+    public ConstraintGroup groupFor(const string name) {
+        int i = 0
+        while i < this.groups.size() {
+            ConstraintGroup g = this.groups.get(i)
+            if str.equals(g.getName(), name) {
+                return g
+            }
+            i = i + 1
+        }
+        ConstraintGroup ng = new ConstraintGroup(name)
+        this.groups.add(ng)
+        return ng
+    }
+
+    public bool isVisited(const string name) {
+        int i = 0
+        while i < this.visited.size() {
+            if str.equals(this.visited.get(i), name) {
+                return true
+            }
+            i = i + 1
+        }
+        return false
+    }
+
+    // enqueue — record a constraint + edge; queue the package if new.
+    public void enqueue(const string pkgName, const fly.driver.GitDep dep, const string requirer, const string reqVer) {
+        SemVer sv = new SemVer(0, 0, 0)
+        if dep.getRefKind() == 0 {                         // Tag → parse semver
+            sv = semverParse(dep.getRefValue())
+        }
+        Constraint c = new Constraint(pkgName, requirer, dep, sv)
+        c.setReqVer(reqVer)
+        ConstraintGroup g = this.groupFor(pkgName)
+        g.add(c)
+        if this.isVisited(pkgName) == false {
+            this.visited.add(pkgName)
+            this.queue.add(new QueueEntry(pkgName, dep, requirer, reqVer))
+        }
+    }
+
+    // select — pick the constraint to resolve for a package (max version among
+    // canonical tags; branch/rev must agree; differing URLs → E001). A free tag
+    // (`nightly`, `v1.0.0-rc1`) has no order: it agrees with the same tag and
+    // conflicts with any other (fly-lang/fly#300). null on conflict.
+    public Constraint select(const string name, const ConstraintGroup grp) {
+        int n = grp.count()
+        if n == 0 {
+            return null
+        }
+
+        string url = grp.at(0).getDep().getGitUrl()
+        int i = 0
+        while i < n {
+            if str.equals(grp.at(i).getDep().getGitUrl(), url) == false {
+                this.errors.add(new ResolveError(true, name))
+                return null
+            }
+            i = i + 1
+        }
+
+        Constraint best = null
+        int j = 0
+        while j < n {
+            Constraint c = grp.at(j)
+            if c.getDep().getRefKind() == 0 {              // Tag
+                bool freeTags = false
+                if best != null {
+                    bool anyFree = c.getSemver().isFree() || best.getSemver().isFree()
+                    freeTags = anyFree && best.getDep().getRefKind() == 0
+                }
+                if best == null {
+                    best = c
+                } elsif freeTags {
+                    if c.getSemver().eq(best.getSemver()) == false {
+                        this.errors.add(new ResolveError(true, name))
+                        return null
+                    }
+                } elsif c.getSemver().gt(best.getSemver()) {
+                    best = c
+                }
+            } else {
+                // branch/rev: must agree with an existing non-tag best
+                if best != null {
+                    bool bestIsTag = best.getDep().getRefKind() == 0
+                    bool sameVal = str.equals(best.getDep().getRefValue(), c.getDep().getRefValue())
+                    if bestIsTag == false && sameVal == false {
+                        this.errors.add(new ResolveError(true, name))
+                        return null
+                    }
+                }
+                if best == null {
+                    best = c
+                }
+            }
+            j = j + 1
+        }
+        return best
+    }
+
+    // choiceFor — the version chosen for `name` in the last round, "" if none.
+    public string choiceFor(const string name) {
+        int i = 0
+        while i < this.choiceNames.size() {
+            if str.equals(this.choiceNames.get(i), name) {
+                return this.choiceVers.get(i)
+            }
+            i = i + 1
+        }
+        return ""
+    }
+
+    // setChoice — record the version chosen for `name`; true when it changed.
+    public bool setChoice(const string name, const string ver) {
+        int i = 0
+        while i < this.choiceNames.size() {
+            if str.equals(this.choiceNames.get(i), name) {
+                if str.equals(this.choiceVers.get(i), ver) {
+                    return false
+                }
+                this.choiceVers.set(i, ver)
+                return true
+            }
+            i = i + 1
+        }
+        this.choiceNames.add(name)
+        this.choiceVers.add(ver)
+        return str.isEmpty(ver) == false
+    }
+
+    // walk — one round: the requirements of the graph, from the root, reading
+    // each package at the version chosen in the round before (the one its
+    // first requirement names in the first round).
+    public void walk(const fly.driver.Manifest root, const ManifestFetcher fetcher) {
+        this.groups.clear()
+        this.visited.clear()
+        this.queue.clear()
+        int di = 0
+        while di < root.depCount() {
+            fly.driver.DepEntry e = root.depAt(di)
+            this.enqueue(e.getName(), e.getDep(), this.rootName, root.getVersion())
+            di = di + 1
+        }
+        if this.includeDev {
+            int dj = 0
+            while dj < root.devDepCount() {
+                fly.driver.DepEntry e = root.devDepAt(dj)
+                this.enqueue(e.getName(), e.getDep(), this.rootName, root.getVersion())
+                dj = dj + 1
+            }
+        }
+        int head = 0
+        while head < this.queue.size() {
+            QueueEntry entry = this.queue.get(head)
+            head = head + 1
+            string ver = this.choiceFor(entry.getName())
+            fly.driver.Manifest child = null
+            if str.isEmpty(ver) {
+                child = fetcher.fetch(entry.getName(), entry.getDep())
+            } else {
+                child = fetcher.fetchAt(entry.getName(), entry.getDep(), ver)
+            }
+            if child != null {
+                int ci = 0
+                while ci < child.depCount() {
+                    fly.driver.DepEntry ce = child.depAt(ci)
+                    this.enqueue(ce.getName(), ce.getDep(), entry.getName(), child.getVersion())
+                    ci = ci + 1
+                }
+            }
+        }
+    }
+
+    // resolve — one version of each package, satisfying every requirement on
+    // it (fly-lang/fly#417): rounds of walk + choose until no choice changes,
+    // since the version chosen for a package decides what it requires. Returns
+    // the resolved packages, empty when a conflict was recorded.
+    public List<ResolvedPackage> resolve(const fly.driver.Manifest root, const ManifestFetcher fetcher) {
+        if str.isEmpty(root.getName()) == false {
+            this.rootName = root.getName()
+        }
+        List<ResolvedPackage> resolved = new List<ResolvedPackage>()   // the caller's
+        bool settled = false
+        int round = 0
+        while settled == false && round < 16 {
+            this.walk(root, fetcher)
+            settled = true
+            int gi = 0
+            while gi < this.groups.size() {
+                ConstraintGroup g = this.groups.get(gi)
+                string ver = this.choose(g, fetcher)
+                if this.errors.size() != 0 {
+                    return resolved
+                }
+                if this.setChoice(g.getName(), ver) {
+                    settled = false
+                }
+                gi = gi + 1
+            }
+            round = round + 1
+        }
+        if settled == false {
+            ResolveError re = new ResolveError(true, this.rootName)
+            re.setMessage("the versions of the dependencies do not settle: each choice changes another")
+            this.errors.add(re)
+            return resolved
+        }
+
+        int gi = 0
+        while gi < this.groups.size() {
+            ConstraintGroup g = this.groups.get(gi)
+            Constraint sel = this.select(g.getName(), g)
+            if sel != null {
+                fly.driver.GitDep d = sel.getDep()
+                string ver = this.choiceFor(g.getName())
+                string shown = sel.getSemver().str()
+                string refValue = d.getRefValue()
+                if str.isEmpty(ver) == false {
+                    if d.isRegistryDep() {
+                        shown = ver
+                    } else {
+                        shown = semverParse(ver).str()
+                        refValue = ver
+                    }
+                }
+                resolved.add(new ResolvedPackage(g.getName(), shown, d.getGitUrl(), d.getRefKind(), refValue))
+            }
+            gi = gi + 1
+        }
+        if this.errors.size() != 0 {
+            List<ResolvedPackage> empty = new List<ResolvedPackage>()
+            delete resolved
+            return empty
+        }
+        return resolved
+    }
+
+    // choose — the version of the package of group `g` that satisfies every
+    // requirement on it (fly-lang/fly#417): for a registry, the highest it has
+    // within every range; for git tags, the highest tag asked for, which every
+    // other one must reach within its major (`v1.2.0` takes `v1.3.0`, not
+    // `v2.0.0`). A free version (`nightly`, `1.0.0-RC1`) agrees only with
+    // itself. "" when there is nothing to choose (a path, a branch, a
+    // revision); a conflict is recorded, naming each requirement.
+    public string choose(const ConstraintGroup g, const ManifestFetcher fetcher) {
+        int n = g.count()
+        if n == 0 {
+            return ""
+        }
+        bool allRegistry = true
+        bool allTags = true
+        string url = g.at(0).getDep().getGitUrl()
+        int i = 0
+        while i < n {
+            fly.driver.GitDep d = g.at(i).getDep()
+            if d.isRegistryDep() == false {
+                allRegistry = false
+            }
+            if d.isGitDep() == false || d.getRefKind() != 0 || str.equals(d.getGitUrl(), url) == false {
+                allTags = false
+            }
+            i = i + 1
+        }
+        if allRegistry {
+            return this.chooseRegistry(g, fetcher)
+        }
+        if allTags {
+            return this.chooseTag(g)
+        }
+        return ""
+    }
+
+    // chooseRegistry — see choose.
+    public string chooseRegistry(const ConstraintGroup g, const ManifestFetcher fetcher) {
+        int n = g.count()
+        // a free requirement is that very version, for everyone
+        string free = ""
+        int i = 0
+        while i < n {
+            string req = g.at(i).getDep().getVersionReq()
+            if requirementIsFree(req) {
+                free = str.trim(req)
+            }
+            i = i + 1
+        }
+        if str.isEmpty(free) == false {
+            i = 0
+            while i < n {
+                if rangeMatchesStr(g.at(i).getDep().getVersionReq(), free) == false {
+                    this.conflict(g, false)
+                    return ""
+                }
+                i = i + 1
+            }
+            return free
+        }
+        // what the registry has, and the exact versions asked for
+        List<string> cands = fetcher.versions(g.getName(), g.at(0).getDep())
+        i = 0
+        while i < n {
+            string req = str.trim(g.at(i).getDep().getVersionReq())
+            if str.isEmpty(req) == false && rangeParse(req).isAny() == false && isExactVersion(req) {
+                cands.add(req)
+            }
+            i = i + 1
+        }
+        string best = ""
+        SemVer bestV = null
+        int c = 0
+        while c < cands.size() {
+            SemVer v = semverParse(cands.get(c))
+            bool all = v.isFree() == false
+            i = 0
+            while all && i < n {
+                if rangeParse(g.at(i).getDep().getVersionReq()).matches(v) == false {
+                    all = false
+                }
+                i = i + 1
+            }
+            if all && (bestV == null || v.gt(bestV)) {
+                best = cands.get(c)
+                bestV = v
+            }
+            c = c + 1
+        }
+        delete cands
+        if str.isEmpty(best) {
+            this.conflict(g, false)
+        }
+        return best
+    }
+
+    // chooseTag — see choose.
+    public string chooseTag(const ConstraintGroup g) {
+        int n = g.count()
+        Constraint high = null
+        int i = 0
+        while i < n {
+            Constraint c = g.at(i)
+            if c.getSemver().isFree() {
+                if str.equals(c.getDep().getRefValue(), g.at(0).getDep().getRefValue()) == false {
+                    this.conflict(g, true)
+                    return ""
+                }
+            } elsif high == null || c.getSemver().gt(high.getSemver()) {
+                high = c
+            }
+            i = i + 1
+        }
+        if high == null {
+            return g.at(0).getDep().getRefValue()      // one free tag, the same for all
+        }
+        i = 0
+        while i < n {
+            Constraint c = g.at(i)
+            string caret = str.concat("^", c.getSemver().str())
+            if c.getSemver().isFree() || rangeMatchesStr(caret, high.getSemver().str()) == false {
+                this.conflict(g, true)
+                return ""
+            }
+            i = i + 1
+        }
+        return high.getDep().getRefValue()
+    }
+
+    // conflict — record that no version of the package of `g` satisfies every
+    // requirement, each one on a line with who asks for it:
+    //   error: no version of 'json' satisfies every requirement:
+    //     app  requires ^2.0
+    //     yaml requires ^1.0  (yaml 1.3.0)
+    public void conflict(const ConstraintGroup g, const bool tags) {
+        int n = g.count()
+        int width = 0
+        int i = 0
+        while i < n {
+            int w = str.len(g.at(i).getRequirer())
+            if w > width {
+                width = w
+            }
+            i = i + 1
+        }
+        string msg = "no version of '{g.getName()}' satisfies every requirement:"
+        i = 0
+        while i < n {
+            Constraint c = g.at(i)
+            string who = c.getRequirer()
+            while str.len(who) < width {
+                who = str.concat(who, " ")
+            }
+            string req = c.getDep().getVersionReq()
+            if tags {
+                req = str.concat("tag ", c.getDep().getRefValue())
+            }
+            string line = "\n  {who} requires {req}"
+            if str.equals(c.getRequirer(), this.rootName) == false && str.isEmpty(c.getReqVer()) == false {
+                line += "  ({c.getRequirer()} {c.getReqVer()})"
+            }
+            msg = str.concat(msg, line)
+            i = i + 1
+        }
+        ResolveError re = new ResolveError(true, g.getName())
+        re.setMessage(msg)
+        this.errors.add(re)
+    }
+
+    // find a resolved package by name in a result list (test convenience).
+    public ResolvedPackage findResolved(const List<ResolvedPackage> res, const string name) {
+        int i = 0
+        while i < res.size() {
+            ResolvedPackage r = res.get(i)
+            if str.equals(r.getName(), name) {
+                return r
+            }
+            i = i + 1
+        }
+        return null
+    }
+
+    // delete() — the objects this one owns go with it.
+    delete() {
+        delete this.errors
+        delete this.groups
+        delete this.visited
+        delete this.queue
+        delete this.choiceNames
+        delete this.choiceVers
+    }
+}

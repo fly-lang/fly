@@ -6,7 +6,7 @@ import fly.driver.*
 import fly.assert
 import fly.str
 
-// CacheSuite — parseUrl (cache.fly): splitting a git URL (https, ssh, git protocol, with or
+// CacheSuite — parseUrl (Cache.fly): splitting a git URL (https, ssh, git protocol, with or
 // without `.git`, with a port) into host, owner and repo.
 
 suite CacheSuite {

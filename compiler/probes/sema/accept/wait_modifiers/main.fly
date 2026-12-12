@@ -1,0 +1,99 @@
+// fly-lang/fly#433: `wait` after the parameters, alone or with `nofail` and
+// `wipe` in any order, on functions and methods with a body. Not inherited:
+// an override may drop it or add it. Not part of the type: a `wait` function
+// is a value of the plain function type. Not a reserved word: `wait` is a
+// name everywhere else.
+class Node {
+    int v
+
+    public Node(const int v) {
+        this.v = v
+    }
+}
+
+int count(const int n) wait {
+    return n
+}
+
+int twice(const int n) wait wipe {
+    Node t = new Node(n)
+    return t.v * 2
+}
+
+int thrice(const int n) wipe wait {
+    Node t = new Node(n)
+    return t.v * 3
+}
+
+int same(const int n) nofail wait wipe {
+    return n
+}
+
+int wait(const int wait) {
+    int nofail = wait
+    return nofail
+}
+
+class Handler {
+
+    public Handler() {
+    }
+
+    public int serve(const int id) wait {
+        return id
+    }
+
+    public static int size() wait {
+        return 1
+    }
+
+    public int wait() {
+        return 7
+    }
+}
+
+class PlainHandler : Handler {
+
+    public PlainHandler() {
+        super()
+    }
+
+    public int serve(const int id) {
+        return id + 1
+    }
+}
+
+class Base {
+
+    public Base() {
+    }
+
+    public int run() {
+        return 0
+    }
+}
+
+class Waited : Base {
+
+    public Waited() {
+        super()
+    }
+
+    public int run() wait {
+        return 5
+    }
+}
+
+void main() {
+    (int)(const int) f = count
+    if f(3) != 3 || twice(2) != 4 || thrice(2) != 6 || same(4) != 4 || wait(9) != 9 {
+        fail 1, "wait functions"
+    }
+    Handler h = new PlainHandler()
+    Base b = new Waited()
+    if h.serve(1) != 2 || Handler.size() != 1 || b.run() != 5 || h.wait() != 7 {
+        fail 2, "wait methods"
+    }
+    delete h
+    delete b
+}

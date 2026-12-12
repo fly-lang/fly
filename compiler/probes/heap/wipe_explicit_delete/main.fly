@@ -1,0 +1,28 @@
+// An explicit delete inside a wipe call frees at once, and the call skips
+// the object at its end (fly-lang/fly#430): its destructor runs once.
+import fly.os.io
+
+public class Tag {
+
+    string name
+
+    public Tag(const string name) {
+        this.name = name
+    }
+
+    delete() {
+        io.printLn(this.name)
+    }
+}
+
+void use() wipe {
+    Tag t = new Tag("deleted once")
+    delete t
+    Tag k = new Tag("kept to the end")
+    io.printLn("body done")
+}
+
+void main() {
+    use()
+    io.printLn("end")
+}

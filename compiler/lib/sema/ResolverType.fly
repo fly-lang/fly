@@ -4,7 +4,6 @@ import fly.compiler.sema.*
 import fly.compiler.ast.*
 import fly.compiler.basic.*
 import fly.data.List
-import fly.str
 
 // ResolverType — type-node resolution companion (static methods threading the
 // Resolver). Sets r.currentType.
@@ -91,6 +90,11 @@ public class ResolverType {
                 }
             } else {
                 sym = reg.LookupNamedType(last.getName(), r.getCurrentScope())
+                // a static method is a function of its own: the type parameters
+                // of its class do not exist in it (fly-lang/fly#427)
+                if sym != null && ResolverType.classTypeParamInStatic(r, sym) {
+                    sym = null
+                }
             }
             // the file's own namespace, written out: its private types too
             SemaNameSpace qns = null
@@ -152,6 +156,43 @@ public class ResolverType {
         }
 
         r.setCurrentType(t)
+    }
+
+    // classTypeParamInStatic — `sym` is a type parameter of a generic class,
+    // named in one of its static methods (or a lambda inside one), where it
+    // does not exist: a static method is one function for the generic and all
+    // its instances (fly-lang/fly#427). Asked of the generic as written; its
+    // instances run the generic's static methods and check none of their own.
+    public static bool classTypeParamInStatic(const Resolver r, const Symbol sym) {
+        SemaFunctionBase fn = r.getCurrentFunction()
+        while fn != null && fn.asFunction() != null {
+            SemaFunction lf = fn.asFunction()
+            fn = lf.getLambdaOuter()
+        }
+        if fn == null {
+            return false
+        }
+        SemaClassMethod m = fn.asClassMethod()
+        if m == null || m.isStatic() == false {
+            return false
+        }
+        SemaClassType cls = m.getClass()
+        if cls == null || ResolverClass.isTemplateClass(cls) == false {
+            return false
+        }
+        SymbolTable cs = cls.getSymbols()
+        List<Symbol> own = cs.lookup(sym.getName())
+        if own == null {
+            return false
+        }
+        int i = 0
+        while i < own.size() {
+            if own.get(i) == sym {
+                return true
+            }
+            i = i + 1
+        }
+        return false
     }
 
     // instantiate — build (or fetch) the specialization of generic `t` for `targs`;
@@ -407,7 +448,7 @@ public class ResolverType {
                 List<ASTModifier> noMods = new List<ASTModifier>()
                 string on = "__ret"
                 if rts.size() > 1 {
-                    on = str.concat("__ret_", str.convert(j))
+                    on = "__ret_{j}"
                 }
                 ASTParam outAst = ASTBuilder.CreateParam(rt.getLoc(), rt, on, noMods, null)
                 SemaParam op = SemaBuilder.CreateParam(outAst, rtt)

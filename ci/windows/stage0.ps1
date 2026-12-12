@@ -28,9 +28,9 @@ $ErrorActionPreference = 'Stop'
 #
 # The literals below are the source of truth; CI may override via env so this
 # stays in sync with the cache key.
-# From release/0.18.X: LLVM 22.1.8 (fly-lang/fly#372). The 0.17.0 seed needs no
-# LLVM from here: its archive carries its own LLVM-C.dll (LLVM 20), which stage 1
-# hardlinks next to fly0.exe, so 20.1.8 is no longer downloaded.
+# From release/0.18.X: LLVM 22.1.8 (fly-lang/fly#372). The seed needs no LLVM
+# from here: its archive carries its own LLVM-C.dll, which stage 1 hardlinks next
+# to fly0.exe (LLVM 22 from the 0.18.0 seed, the same as the tree's).
 $LLVM_VERSION = if ($env:LLVM_VERSION) { $env:LLVM_VERSION } else { "22.1.8" }
 # 0.13.13 brought the array subscript `k[i]`, `C[N]` declarations and
 # reference-counted array buffers — the syntax the tree may use is bounded by
@@ -88,8 +88,17 @@ $LLVM_VERSION = if ($env:LLVM_VERSION) { $env:LLVM_VERSION } else { "22.1.8" }
 # no bin\ (fly-lang/fly#365): fly.exe and its DLLs at the top, lib\ beside them.
 # Chain from scratch: 0.13.19 -> release/0.14.X -> 0.14.9 -> release/0.15.X ->
 # 0.15.2 -> release/0.16.X -> 0.16.0 -> release/0.17.X -> 0.17.0 -> this branch.
-# What the tree may use is bounded by what 0.17.0 can compile.
-$FLY_VERSION  = if ($env:FLY_VERSION)  { $env:FLY_VERSION }  else { "0.17.0" }
+# What the tree could use was bounded by what 0.17.0 could compile.
+#
+# From release/0.19.X the seed is the 0.18.0 self-host release (fly-lang/fly#413):
+# it knows the 0.18 language (complete generics, function values, lambdas and
+# closures, for-in over Iterable and ranges, interpolation, `_`, fly.bridge.c)
+# and runs on LLVM 22.1.8, the tree's LLVM. Its layout is the one of 0.17.0.
+# Chain from scratch: 0.13.19 -> release/0.14.X -> 0.14.9 -> release/0.15.X ->
+# 0.15.2 -> release/0.16.X -> 0.16.0 -> release/0.17.X -> 0.17.0 ->
+# release/0.18.X -> 0.18.0 -> this branch.
+# What the tree may use is bounded by what 0.18.0 can compile.
+$FLY_VERSION  = if ($env:FLY_VERSION)  { $env:FLY_VERSION }  else { "0.18.0" }
 
 # Resolve everything against the PROJECT ROOT (this script lives in ci\windows\,
 # two levels down) so the downloads land next to the build regardless of the
@@ -202,7 +211,7 @@ if (-not (Test-Path "$llvmLib\LLVM-C.lib") -or -not (Test-Path "$llvmBin\LLVM-C.
 
 # --- Configure LLVM for the linker -------------------------------------------
 # The self-host compiler declares its backend as `libLLVM-22.so` (see
-# compiler/lib/codegen/LLVMApi.fly); on Windows the toolchain maps that to the link
+# compiler/lib/codegen/api.fly); on Windows the toolchain maps that to the link
 # name `LLVM-22.lib`. Alias LLVM-C.lib -> LLVM-22.lib: it is the import lib for
 # LLVM-C.dll, which (in the fly-lang build) exports every symbol the generated
 # code references. A copy avoids symlink privilege gotchas.
@@ -283,6 +292,9 @@ Assert-LdLld                                   # .fly\bootstrap\llvm\bin\ld.lld.
 #   0.17.0   fly-0.17.0-win-x64.zip, the self-host release of 2026-12-07 (tag
 #            v0.17.0, release/0.17.X e0b45a989): the seed of release/0.18.X, the
 #            first Windows seed without bin\ (SHA256SUMS of the release)
+#   0.18.0   fly-0.18.0-win-x64.zip, the self-host release of 2026-12-09 (tag
+#            v0.18.0, release/0.18.X 28da1d1ce, main f7360342b): the seed of
+#            release/0.19.X (SHA256SUMS of the release)
 $SEED_SHA256_TABLE = @{
     '0.13.18' = 'fa0f7507f60e34905e502a593ede54e56624b41d9c0ebf404112ad4e77e748ab'
     '0.13.19' = '60d8d6ed6b91fb02b215604c837fbfe031e4136eaa6ccf5850972545822fb091'
@@ -290,6 +302,7 @@ $SEED_SHA256_TABLE = @{
     '0.15.2'  = '95b09db9752371d0e22d7d03296832a581c55b7a088c4ac42e3221263328ec2e'
     '0.16.0'  = '7cf0c764c1c4cf16eede3b5cc0bf2599c4d3d9c73089f24aa3cd74f633c53204'
     '0.17.0'  = '1dc2706227493a659a97ca640460f0dc53584c19455433154753be283ea6c4eb'
+    '0.18.0'  = '0c84886ec062a28e4027b9ce5319f29bf8b6394e8a350880cb2a856724c40481'
 }
 # FLY_SEED_SHA256 overrides the table: the hash of a candidate seed under test,
 # or `none` to skip verification (testing only - never set it in CI).

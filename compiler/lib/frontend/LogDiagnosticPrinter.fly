@@ -63,14 +63,13 @@ public class LogDiagnosticPrinter : DiagnosticConsumer {
     // jstr — a JSON `"key":"val"` pair (val quoted), with real `"` bytes.
     public string jstr(const string key, const string val) {
         string q = "\""
-        return str.concat(q, str.concat(key, str.concat(q,
-              str.concat(":", str.concat(q, str.concat(val, q))))))
+        return "{q}{key}{q}:{q}{val}{q}"
     }
 
     // jnum — a JSON `"key":val` pair (val unquoted, e.g. a number).
     public string jnum(const string key, const string val) {
         string q = "\""
-        return str.concat(q, str.concat(key, str.concat(q, str.concat(":", val))))
+        return "{q}{key}{q}:{val}"
     }
 
     // toJson — `[{"level":..,"file":..,"line":N,"column":M,"message":".."}, …]`.
@@ -91,10 +90,8 @@ public class LogDiagnosticPrinter : DiagnosticConsumer {
             string p3 = this.jnum("line", this.lines.get(i))
             string p4 = this.jnum("column", this.cols.get(i))
             string p5 = this.jstr("message", this.jsonEscape(this.messages.get(i)))
-            string body = str.concat(p1, str.concat(",", str.concat(p2,
-                          str.concat(",", str.concat(p3, str.concat(",",
-                          str.concat(p4, str.concat(",", p5))))))))
-            string entry = str.concat("\x7B", str.concat(body, "\x7D"))
+            string body = "{p1},{p2},{p3},{p4},{p5}"
+            string entry = "\{{body}\}"
             string acc = str.concat(res, str.concat(sep, entry))
             res = acc
             i = i + 1
@@ -107,12 +104,12 @@ public class LogDiagnosticPrinter : DiagnosticConsumer {
     public string toTextReport(const string inputs, const string output) {
         string res = ""
         if str.isEmpty(inputs) == false {
-            string l1 = str.concat("inputs: ", str.concat(inputs, "\n"))
+            string l1 = "inputs: {inputs}\n"
             string a1 = str.concat(res, l1)
             res = a1
         }
         if str.isEmpty(output) == false {
-            string l2 = str.concat("output: ", str.concat(output, "\n"))
+            string l2 = "output: {output}\n"
             string a2 = str.concat(res, l2)
             res = a2
         }
@@ -128,10 +125,9 @@ public class LogDiagnosticPrinter : DiagnosticConsumer {
         string p1 = this.jstr("inputs", this.jsonEscape(inputs))
         string p2 = this.jstr("output", this.jsonEscape(output))
         string q = "\""
-        string dk = str.concat(q, str.concat("diagnostics", str.concat(q, ":")))
-        string body = str.concat(p1, str.concat(",", str.concat(p2,
-                      str.concat(",", str.concat(dk, this.toJson())))))
-        return str.concat("\x7B", str.concat(body, "\x7D"))
+        string dk = "{q}diagnostics{q}:"
+        string body = "{p1},{p2},{dk}{this.toJson()}"
+        return "\{{body}\}"
     }
 
     // toText — one `level: file:line:col: message` line per diagnostic.
@@ -140,12 +136,9 @@ public class LogDiagnosticPrinter : DiagnosticConsumer {
         int n = (int)this.levels.size()
         int i = 0
         while i < n {
-            string loc = str.concat(this.files.get(i),
-                         str.concat(":", str.concat(this.lines.get(i),
-                         str.concat(":", str.concat(this.cols.get(i), ": ")))))
-            string line = str.concat(this.levels.get(i),
-                          str.concat(": ", str.concat(loc, this.messages.get(i))))
-            string acc = str.concat(res, str.concat(line, "\n"))
+            string loc = "{this.files.get(i)}:{this.lines.get(i)}:{this.cols.get(i)}: "
+            string line = "{this.levels.get(i)}: {loc}{this.messages.get(i)}"
+            string acc = "{res}{line}\n"
             res = acc
             i = i + 1
         }

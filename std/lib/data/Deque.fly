@@ -1,0 +1,141 @@
+namespace fly.data
+
+// Deque<T> — double-ended queue over a RawRing (fly-lang/fly#387): push, pop and
+// peek at both ends. Ownership: pushes clone owned values (string); pops hand the
+// value to the caller; clear and delete release the live elements. Sizes are
+// `pointer` (the Fly usize).
+public class Deque<T> : Iterable<T> {
+    RawRing<T> ring
+    pointer mods            // structural changes so far: what an iterator checks (fly-lang/fly#395)
+
+    public Deque() {
+        this.ring = new RawRing<T>()
+        this.mods = 0
+    }
+
+    public void pushBack(const T val) {
+        this.ring.addLast(val)
+        this.mods = this.mods + 1
+    }
+
+    public void pushFront(const T val) {
+        this.ring.addFirst(val)
+        this.mods = this.mods + 1
+    }
+
+    // popFront — the front element, taken out; the zero value of T when the
+    // deque is empty.
+    public T popFront() {
+        if this.ring.len == 0 {
+            T def
+            return def
+        }
+        this.mods = this.mods + 1
+        return this.ring.removeFirst()
+    }
+
+    // popBack — the back element, taken out; the zero value of T when the deque
+    // is empty.
+    public T popBack() {
+        if this.ring.len == 0 {
+            T def
+            return def
+        }
+        this.mods = this.mods + 1
+        return this.ring.removeLast()
+    }
+
+    public T peekFront() {
+        return this.ring.get(0)
+    }
+
+    public T peekBack() {
+        T res
+        if this.ring.len > 0 {
+            res = this.ring.get(this.ring.len - 1)
+        }
+        return res
+    }
+
+    // has — an element equal to `val` is in the deque, by equals(), as List.has
+    // (fly-lang/fly#387). A walk from the front.
+    public bool has<T : Equatable<T>>(const T val) {
+        return this.ring.hasIn<T>(this.ring, val)
+    }
+
+    // sort — the elements in their natural order from the front, by compare(),
+    // as List.sort (fly-lang/fly#387): the same engine, in place and not stable.
+    public void sort<T : Comparable<T>>() {
+        this.mods = this.mods + 1
+        this.ring.sortIn<T>(this.ring)
+    }
+
+    // sort(cmp) — the elements in the order of `cmp`, from the front, as
+    // List.sort(cmp): < 0 when its first argument comes first, 0 when the two
+    // are equal, > 0 when it comes after. A `cmp` that fails fails the sort:
+    // every element is still in the deque, in some order.
+    public void sort(const (int)(const T, const T) cmp) {
+        this.mods = this.mods + 1
+        this.ring.sort(cmp)
+    }
+
+    public bool isEmpty() {
+        return this.ring.len == 0
+    }
+
+    // iterator — a new iterator over the elements, from the front to the back
+    // (fly-lang/fly#395). The caller deletes it.
+    public Iterator<T> iterator() {
+        return new DequeIterator<T>(this)
+    }
+
+    public pointer size() {
+        return this.ring.len
+    }
+
+    // clear — release every element and the storage: the container is empty, as a
+    // new one, and may be filled again.
+    public void clear() {
+        this.mods = this.mods + 1
+        this.ring.release()
+    }
+
+    // delete() — the elements and the storage go with the container.
+    delete() {
+        delete this.ring
+    }
+}
+
+// DequeIterator — the iterator of a Deque: from the front to the back.
+public class DequeIterator<T> : Iterator<T> {
+    Deque<T> deque
+    pointer at
+    pointer seen
+
+    public DequeIterator(const Deque<T> deque) {
+        this.deque = deque
+        this.at = 0
+        this.seen = deque.mods
+    }
+
+    public bool hasNext() {
+        this.check()
+        return this.at < this.deque.ring.len
+    }
+
+    public T next() {
+        this.check()
+        T res = this.deque.ring.get(this.at)
+        if this.at < this.deque.ring.len {
+            this.at = this.at + 1
+        }
+        return res
+    }
+
+    // check — fails when the deque changed since this iterator was made.
+    private void check() {
+        if this.seen != this.deque.mods {
+            fail 2988, "container changed during iteration"
+        }
+    }
+}

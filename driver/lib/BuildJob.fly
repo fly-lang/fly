@@ -1,0 +1,127 @@
+namespace fly.driver
+
+import fly.compiler.manifest.*
+import fly.str
+import fly.os.proc
+import fly.data.List
+
+// ─────────────────────────────────────────────────────────────────────────────
+// BuildJob — one target of a BuildQueue (fly-lang/fly#72), or one line of its
+// own (the header of a package of a workspace). It holds what the queue needs to
+// order the target (the output directories it reads and writes), the compiler
+// runs its Builder collected for it (beginTarget), and what it prints, kept until
+// the queue prints it in the manifest's order.
+// ─────────────────────────────────────────────────────────────────────────────
+
+public class BuildJob {
+    Builder builder         // null for a line of its own
+    Target target
+    string pkgDir           // the package's directory: the target is prepared, run and finished there
+    string key
+    List<string> reads      // the output directories it reads (Builder.targetReads)
+    string writes           // the output directory it writes, "" when none
+    List<string> out        // what it prints, in order: 'o' + a line (STDOUT), 'e' + a line (STDERR),
+                            // 'l' + the log file of a compiler run (STDERR, the file deleted)
+    List<string> runBins    // the compiler runs still to start: program, arguments, progress label
+    List<pointer> runArgs
+    List<string> runLabels
+    int nextRun
+    int state               // WAITING, RUNNING, DONE, FAILED or SKIPPED (BuildQueue)
+    string base             // the fingerprint finishTarget records
+    string fpFile
+
+    public BuildJob(const Builder b, const Target t, const string dir) {
+        this.builder = b
+        this.target = t
+        this.pkgDir = dir
+        this.key = ""
+        if t != null {
+            this.key = t.getKey()
+        }
+        this.reads = new List<string>()
+        this.writes = ""
+        this.out = new List<string>()
+        this.runBins = new List<string>()
+        this.runArgs = new List<pointer>()
+        this.runLabels = new List<string>()
+        this.nextRun = 0
+        this.state = 0
+        this.base = ""
+        this.fpFile = ""
+    }
+
+    delete() {
+        this.dropRuns()
+        delete this.reads
+        delete this.out
+        delete this.runBins
+        delete this.runArgs
+        delete this.runLabels
+    }
+
+    // outLine — a line for STDOUT.
+    public void outLine(const string s) {
+        this.out.add(str.concat("o", s))
+    }
+
+    // errLine — a line for STDERR.
+    public void errLine(const string s) {
+        this.out.add(str.concat("e", s))
+    }
+
+    // logFile — the output of a compiler run, in a file read when the job is
+    // printed.
+    public void logFile(const string f) {
+        this.out.add(str.concat("l", f))
+    }
+
+    // addRun — a compiler run of the target: the queue starts it after the ones
+    // before it succeeded, and frees the argument list `h`.
+    public void addRun(const string bin, const pointer h, const string label) {
+        this.runBins.add(bin)
+        this.runArgs.add(h)
+        this.runLabels.add(label)
+    }
+
+    // hasRun — a compiler run is still to start.
+    public bool hasRun() {
+        return this.nextRun < this.runBins.size()
+    }
+
+    // dropRuns — free the argument lists of the runs never started.
+    public void dropRuns() {
+        while this.nextRun < this.runArgs.size() {
+            proc.argsFree(this.runArgs.get(this.nextRun))
+            this.nextRun = this.nextRun + 1
+        }
+    }
+
+    // setRecord — the fingerprint finishTarget records once the runs succeed.
+    public void setRecord(const string b, const string f) {
+        this.base = b
+        this.fpFile = f
+    }
+
+    // readsFrom — `other` writes a directory this job reads: the directory itself
+    // (a subdirectory of it is another one), or anything at or below a `<dir>/*`.
+    public bool readsFrom(const BuildJob other) {
+        if str.isEmpty(other.writes) {
+            return false
+        }
+        int i = 0
+        while i < this.reads.size() {
+            string r = this.reads.get(i)
+            if str.equals(r, other.writes) {
+                return true
+            }
+            if str.endsWith(r, "/*") {
+                string tree = str.substring(r, 0, str.len(r) - 1)
+                if str.startsWith(str.concat(other.writes, "/"), tree) {
+                    return true
+                }
+            }
+            i = i + 1
+        }
+        return false
+    }
+}

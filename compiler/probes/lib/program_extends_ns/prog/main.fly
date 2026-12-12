@@ -1,0 +1,11 @@
+import probe.extend
+
+// one namespace over the library and the program's own file
+void main() {
+    if extend.one() != 1 {
+        fail 1, "extend.one"
+    }
+    if extend.two() != 2 {
+        fail 2, "extend.two"
+    }
+}

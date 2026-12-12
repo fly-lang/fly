@@ -1,0 +1,69 @@
+namespace probe.abs
+
+import fly.data.List
+
+// The library side of the probe (see compiler/test/probes/LibProbeSuite.fly):
+// generic functions whose T is not in their signature, or only inside a
+// function type or an instance, calling other generic functions on that T
+// (fly-lang/fly#420). A library has no instance of them: their bodies are
+// checked on the abstract T and never emitted; the program specializes them
+// from the header's text.
+public int order<T>(const (int)(const T, const T) cmp) {
+    T vb
+    return slotOrder<T>(vb, cmp)
+}
+
+public int orderInferred<T>(const (int)(const T, const T) cmp) {
+    T vb
+    return slotOrder(vb, cmp)
+}
+
+public int slotOrder<T>(const T v, const (int)(const T, const T) cmp) {
+    return cmp(v, v)
+}
+
+// the index of the least item, by `cmp`; -1 when there is none
+public int least<T>(const List<T> items, const (int)(const T, const T) cmp) {
+    if items.size() == 0 {
+        return -1
+    }
+    T best = items.get(0)
+    int at = 0
+    int i = 1
+    while i < items.size() {
+        T cur = items.get(i)
+        if before<T>(cur, best, cmp) {
+            best = cur
+            at = i
+        }
+        i = i + 1
+    }
+    return at
+}
+
+public bool before<T>(const T a, const T b, const (int)(const T, const T) cmp) {
+    return cmp(a, b) < 0
+}
+
+// T only in the explicit type arguments
+public int one<T>() {
+    T v
+    return count<T>(v)
+}
+
+public int count<T>(const T v) {
+    return 1
+}
+
+// a lambda in a specialization made on the abstract T
+public int viaLambda<T>(const (int)(const T, const T) cmp) {
+    T v
+    return applyLambda<T>(v)
+}
+
+public int applyLambda<T>(const T v) {
+    (int)(const T) f = (const T x) {
+        return 2
+    }
+    return f(v)
+}

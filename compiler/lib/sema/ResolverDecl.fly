@@ -33,7 +33,9 @@ public class ResolverDecl {
             ASTType gt = gtp.get(gi)
             ASTTypeParam gp = gt.asTypeParam()
             if gp != null {
-                fn.addTypeParam(new SemaTypeParam(gp.getName()))
+                SemaTypeParam gsp = new SemaTypeParam(gp.getName())
+                gsp.setId(gp.getKey())
+                fn.addTypeParam(gsp)
             }
             gi = gi + 1
         }
@@ -131,6 +133,7 @@ public class ResolverDecl {
                     }
                     if fsp == null {
                         fsp = new SemaTypeParam(ftp.getName())
+                        fsp.setId(ftp.getKey())
                     }
                     isTemplate = true
                     Symbol fpsym = new Symbol(ftp.getName(), SymbolKind.CLASS, fsp)
@@ -154,6 +157,31 @@ public class ResolverDecl {
         // (fly-lang/fly#337). Diagnose, and resolve none of them, so that a
         // caller that keeps going after an error (cgIR in the test suites) sees
         // the signature the wrapper expects.
+        // `wipe` frees what a body creates, and `main` frees it all already
+        // (fly-lang/fly#429); `nofail` on `main` would hide its exit code
+        if node.isWipe() {
+            if str.equals(node.getName(), "main") {
+                r.diagStr2(node.getNameLoc(), DiagID.err_sema_wipe_placement, "main",
+                    "the end of main already frees every object")
+            } elsif node.getBody() == null {
+                r.diagStr2(node.getNameLoc(), DiagID.err_sema_wipe_placement, node.getName(),
+                    "a function without a body has nothing to free")
+            }
+        }
+        // `wait` waits for the threads a body started, and the end of `main`
+        // waits for every thread already (fly-lang/fly#433)
+        if node.isWait() {
+            if str.equals(node.getName(), "main") {
+                r.diagStr2(node.getNameLoc(), DiagID.err_sema_wait_placement, "main",
+                    "the end of main already waits for every thread")
+            } elsif node.getBody() == null {
+                r.diagStr2(node.getNameLoc(), DiagID.err_sema_wait_placement, node.getName(),
+                    "a function without a body starts no thread")
+            }
+        }
+        if node.isNofail() && str.equals(node.getName(), "main") {
+            r.diag(node.getNameLoc(), DiagID.err_sema_main_nofail)
+        }
         if str.equals(node.getName(), "main") && params.size() > 0 {
             ASTParam p0 = params.get(0)
             r.diag(p0.getLoc(), DiagID.err_sema_main_params)
@@ -234,7 +262,7 @@ public class ResolverDecl {
                     ASTType rti = rts.get(ri)
                     rti.accept(r)
                     List<ASTModifier> noMods = new List<ASTModifier>()
-                    string on = str.concat("__ret_", str.convert(ri))
+                    string on = "__ret_{ri}"
                     ASTParam outAst = ASTBuilder.CreateParam(node.getLoc(), rti, on, noMods, null)
                     outAst.accept(r)
                     SemaParam retParam = r.getCurrentParam()

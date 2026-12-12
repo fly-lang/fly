@@ -1,7 +1,6 @@
 namespace fly.assert
 
 import fly.llvm
-import fly.str
 
 // Assertion helpers. On failure every assert does `fail code, <message>`: the
 // error is recorded in the caller's error struct and — when unhandled — reaches
@@ -19,13 +18,13 @@ public void errExit(const int code) {
 
 public void assertEqI(const int got, const int exp, const int code) {
     if got != exp {
-        fail code, "assertEqI: got " + str.convert(got) + ", expected " + str.convert(exp)
+        fail code, "assertEqI: got {got}, expected {exp}"
     }
 }
 
 public void assertEqL(const long got, const long exp, const int code) {
     if got != exp {
-        fail code, "assertEqL: got " + str.convertL(got) + ", expected " + str.convertL(exp)
+        fail code, "assertEqL: got {got}, expected {exp}"
     }
 }
 
@@ -50,7 +49,7 @@ public void assertStr(const string got, const string exp, const int code) {
         }
     }
     if eq == false {
-        fail code, "assertStr: got " + got + ", expected " + exp
+        fail code, "assertStr: got {got}, expected {exp}"
     }
 }
 
@@ -76,7 +75,7 @@ public void assertFalse(const bool b, const int code) {
 
 public void assertGtI(const int got, const int threshold, const int code) {
     if got <= threshold {
-        fail code, "assertGtI: got " + str.convert(got) + ", expected > " + str.convert(threshold)
+        fail code, "assertGtI: got {got}, expected > {threshold}"
     }
 }
 
@@ -88,13 +87,13 @@ public void assertGtI(const int got, const int threshold, const int code) {
 
 public void assertNeI(const int got, const int notExp, const int code) {
     if got == notExp {
-        fail code, "assertNeI: got " + str.convert(got) + ", expected != " + str.convert(notExp)
+        fail code, "assertNeI: got {got}, expected != {notExp}"
     }
 }
 
 public void assertNeL(const long got, const long notExp, const int code) {
     if got == notExp {
-        fail code, "assertNeL: got " + str.convertL(got) + ", expected != " + str.convertL(notExp)
+        fail code, "assertNeL: got {got}, expected != {notExp}"
     }
 }
 
@@ -146,7 +145,7 @@ public void assertStrNe(const string got, const string notExp, const int code) {
         }
     }
     if eq {
-        fail code, "assertStrNe: both strings are " + got
+        fail code, "assertStrNe: both strings are {got}"
     }
 }
 
@@ -154,7 +153,7 @@ public void assertEmpty(const string s, const int code) {
     int n = 0
     llvm.strSize(s, n)
     if n != 0 {
-        fail code, "assertEmpty: string is not empty: " + s
+        fail code, "assertEmpty: string is not empty: {s}"
     }
 }
 

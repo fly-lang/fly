@@ -1,0 +1,17 @@
+import fly.bridge.*
+
+// The C bridge was the namespace fly.bridge until 0.18; it is fly.bridge.c now
+// (fly-lang/fly#409): the old import is an error that names the new one.
+
+struct StrlenArgs : Args {
+    string s
+}
+
+void main() {
+    StrlenArgs a = new StrlenArgs()
+    a.s = "hi"
+    CLang libc = new CLang("libc.so.6")
+    long n = 0
+    libc.call("strlen", a, n)
+    delete libc
+}

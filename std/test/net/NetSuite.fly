@@ -1,6 +1,7 @@
 namespace fly.test.net
 
 import fly.net
+import fly.sync
 import fly.str
 import fly.mem
 import fly.os.env
@@ -47,8 +48,8 @@ string blob(const int n) {
 // the connection in the accept queue, so accept() then returns immediately. That
 // is the standard socketpair-emulation trick and it behaves the same on Linux,
 // macOS and Windows/AFD — no threads, no child process, no timing assumptions.
-// fly.sync.spawnThread is deliberately NOT used: it has no suite anywhere in the
-// repo, so it would put a second untested subsystem inside the riskiest test.
+// Threads (fly.sync.spawn, tested by SyncSuite) appear in one case only, the
+// name resolution from two threads at once.
 //
 // Two rules keep these cases from flaking:
 //   • bind port 0 and read the real port back with localPort() — a hard-coded
@@ -65,6 +66,17 @@ string blob(const int n) {
 // Assert codes: 1xx addressing, 2xx resolution, 3xx socket lifecycle,
 // 4xx loopback round-trip, 5xx error paths.
 // ─────────────────────────────────────────────────────────────────────────────
+
+// NetAnswers — what the two resolving threads found.
+class NetAnswers {
+    public int a
+    public int b
+
+    public NetAnswers() {
+        this.a = 0
+        this.b = 0
+    }
+}
 
 suite NetSuite {
 
@@ -132,6 +144,35 @@ suite NetSuite {
                 assert.assertEqI(net.resolve("fly-no-such-host-xyzabc.invalid"), 0, 205)
             }
             assert.assertEqI(net.resolve(""), 0, 206)
+        }
+        // owed since fly-lang/fly#328, possible with fly.sync.spawn
+        // (fly-lang/fly#414): the resolver is called by two threads at once
+        case "two threads resolve names at once": {
+            if skipSockets() {
+                assert.assertTrue(true, 207)
+            } else {
+                NetAnswers got = new NetAnswers()
+                sync.Group g = new sync.Group()
+                g.spawn(() {
+                    int i = 0
+                    while i < 50 {
+                        got.a = got.a + ((net.resolve("localhost") >> 24) & 255)
+                        i = i + 1
+                    }
+                })
+                g.spawn(() {
+                    int i = 0
+                    while i < 50 {
+                        got.b = got.b + ((net.resolve("127.0.0.1") >> 24) & 255)
+                        i = i + 1
+                    }
+                })
+                g.wait()
+                delete g
+                assert.assertEqI(got.a, 50 * 127, 207)
+                assert.assertEqI(got.b, 50 * 127, 208)
+                delete got
+            }
         }
     }
 

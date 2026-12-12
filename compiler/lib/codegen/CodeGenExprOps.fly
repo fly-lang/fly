@@ -59,7 +59,8 @@ public class CodeGenExprOps {
         // write is range-checked exactly like a read.
         if left.getKind() == SemaKind.ARRAY_ACCESS {
             pointer eaddr = cge.genAddr(left)
-            CodeGenExprOps.storeOwned(cge, eaddr, rhs, right, left.getType())
+            pointer adata = cge.getLastArrayData()
+            CodeGenExprOps.storeOwned(cge, eaddr, rhs, right, left.getType(), adata)
             node.setLlvmValue(rhs)
             return
         }
@@ -78,6 +79,13 @@ public class CodeGenExprOps {
         if alt != null {
             if alt.isArray() {
                 pointer aaddr = cge.genAddr(left)
+                // an array a wipe call made may not outlive the call
+                // (fly-lang/fly#437)
+                if left.isStaticStorage() {
+                    cge.getCgm().emitWipeCheckValue(cge, 0, 0, rhs, alt, "in a static field")
+                } elsif left.getKind() == SemaKind.MEMBER || left.getKind() == SemaKind.ATTRIBUTE {
+                    cge.getCgm().emitWipeCheckValue(cge, aaddr, 0, rhs, alt, "in an object that outlives the call")
+                }
                 if cge.isMoved(right) == false {
                     CodeGenArray.retainValueIfLValue(cge, rhs, right)
                 }
@@ -140,6 +148,16 @@ public class CodeGenExprOps {
                 if CodeGenOwn.ownedSlot(left) {
                     CodeGenOwn.releaseAt(cge, addr, lt)
                 }
+            } elsif CodeGenModule.isObjectRef(lt) {
+                // an object created by a wipe call stored where it would
+                // outlive the call stops the program (fly-lang/fly#431)
+                SemaKind lk = left.getKind()
+                if left.isStaticStorage() {
+                    cge.getCgm().emitWipeCheck(cge, 0, 0, rhs, 0, CodeGenModule.wipeWhat(lt, "in a static field"))
+                } elsif lk == SemaKind.MEMBER || lk == SemaKind.ATTRIBUTE {
+                    cge.getCgm().emitWipeCheck(cge, addr, 0, rhs, 0,
+                        CodeGenModule.wipeWhat(lt, "in an object that outlives the call"))
+                }
             }
         }
         llvm.buildStore(cge.getBuilder(), rhs, addr)
@@ -198,8 +216,36 @@ public class CodeGenExprOps {
                 CodeGenOwn.releaseFields(cge, sc, dst)
             }
         }
+        // the objects the struct holds go into a field or a static
+        // (fly-lang/fly#431)
+        CodeGenExprOps.wipeCheckStructAt(cge, left, dst, src, sc)
         CodeGenOwn.copyStruct(cge, sc, dst, src, true)
         return true
+    }
+
+    // wipeCheckStructAt — a struct `src` of class `sc` is about to be copied into
+    // `left` at `dst`: when that is a field, a static or an array element,
+    // check the object references and arrays it holds (fly-lang/fly#431,
+    // fly-lang/fly#437). A local or a parameter is not checked: a copy of it
+    // into a field is.
+    public static void wipeCheckStructAt(const CodeGenExpr cge, const SemaExpr left, const pointer dst,
+            const pointer src, const SemaClassType sc) {
+        if left == null {
+            return
+        }
+        CodeGenModule cgm = cge.getCgm()
+        if left.isStaticStorage() {
+            cgm.emitWipeCheckStruct(cge, 0, 0, src, sc, "in a static field")
+            return
+        }
+        SemaKind k = left.getKind()
+        if k == SemaKind.MEMBER || k == SemaKind.ATTRIBUTE {
+            cgm.emitWipeCheckStruct(cge, dst, 0, src, sc, "in an object that outlives the call")
+        } elsif k == SemaKind.ARRAY_ACCESS {
+            // an element: the array whose element address was just computed
+            // (fly-lang/fly#437)
+            cgm.emitWipeCheckStruct(cge, cge.getLastArrayData(), 1, src, sc, "in an array that outlives the call")
+        }
     }
 
     // recvTemp — the slot passed for argument `idx` of the call `node` (`count`
@@ -306,7 +352,8 @@ public class CodeGenExprOps {
     // nobody else holds, an array retained when it comes from a variable, then
     // what the slot held released, then the store (fly-lang/fly#324).
     public static void storeOwned(const CodeGenExpr cge, const pointer addr, const pointer val,
-            const SemaExpr right, const SemaType t) {
+            const SemaExpr right, const SemaType t,
+            const pointer arrData) {
         pointer v = val
         if t != null {
             if t.isString() || t.isFunction() {
@@ -319,7 +366,7 @@ public class CodeGenExprOps {
                 CodeGenOwn.releaseAt(cge, addr, t)
             }
         }
-        CodeGenArray.storeElement(cge, addr, v, t)
+        CodeGenArray.storeElement(cge, addr, v, t, arrData, false)
     }
 
     // assignStructOut — assigning a STRUCT to a PARAMETER copies the aggregate into
@@ -471,6 +518,7 @@ public class CodeGenExprOps {
             return false
         }
 
+        CodeGenExprOps.wipeCheckStructAt(cge, left, slot, rhs, lc)
         LLVM llvm = cge.getLLVM()
         pointer b = cge.getBuilder()
         pointer szV
@@ -566,7 +614,7 @@ public class CodeGenExprOps {
         if uns {
             sgn = "llvm.u"
         }
-        string head = str.concat(sgn, str.concat(op, ".with.overflow.i"))
+        string head = "{sgn}{op}.with.overflow.i"
         string iname = str.concat(head, str.convert(w))
         pointer i1t
         llvm.int1TypeInContext(cgm.getCtx(), i1t)
@@ -593,7 +641,7 @@ public class CodeGenExprOps {
         llvm.buildExtractValue(b, pair, 0, "val", v)
         pointer o
         llvm.buildExtractValue(b, pair, 1, "ovfbit", o)
-        string what = str.concat("integer overflow in '", str.concat(sym, "'"))
+        string what = "integer overflow in '{sym}'"
         cge.trapIf(o, what, "ovf")
         delete args
         delete ptys
@@ -678,7 +726,7 @@ public class CodeGenExprOps {
         if str.isEmpty(where) {
             return m
         }
-        return str.concat(m, str.concat(" at ", where))
+        return "{m} at {where}"
     }
 
     // failIf — fail with `code` and `what` when `cond` holds, as an index out
@@ -945,7 +993,7 @@ public class CodeGenExprOps {
             }
             pointer lost
             llvm.buildICmp(b, 33, back, v, "fitlost", lost)
-            string what = str.concat("integer overflow: the result does not fit in '", str.concat(lt.getName(), "'"))
+            string what = "integer overflow: the result does not fit in '{lt.getName()}'"
             cge.trapIf(lost, what, "fit")
         }
         v = cge.coerce(v, at, lt)
@@ -989,7 +1037,7 @@ public class CodeGenExprOps {
 
         // the right operand knows what the left proves (`x != null && x.ok()`);
         // after the operator, what the left left and the right did not write
-        // (CodeGenNull)
+        // (NullState.fly)
         NullFacts nn = cge.getNull()
         NullState afterLeft = nn.save(false)
         pointer rmark = nn.mark()
@@ -1602,7 +1650,7 @@ public class CodeGenExprOps {
         llvm.buildCondBr(b, cv, thenBB, elseBB, cbr)
         cge.setTerminated(true)
         // like an `if`: each side knows what the condition proves for it
-        // (CodeGenNull)
+        // (NullState.fly)
         NullFacts nn = cge.getNull()
         SemaExpr cond = node.getCond()
         NullState base = nn.save(false)

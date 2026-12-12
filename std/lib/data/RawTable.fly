@@ -1,0 +1,350 @@
+namespace fly.data
+
+// RawTable<K, V> — the hash table under Map and Set (fly-lang/fly#387): open
+// addressing with linear probing and tombstones, a power-of-two number of
+// buckets, grown when three quarters are taken. A building block for
+// containers: it has no iterator and no change count, which the container around
+// it keeps. A Set's table holds keys alone (RawTable(false)): no block of values.
+// Keys are hashed with hash() and told apart with equals(): the numbers, bool,
+// pointer, string, enums and plain structs have their own, a class key brings
+// its own (Hashable). The hash is mixed again with the random seed of the
+// process (fly-lang/fly#327), so where a key lands, and the order of the
+// buckets, changes from one run to the next, whatever hash() a class gives.
+// Ownership: keys and values each follow the rule of RawList — owned values
+// (string) are cloned on insert and freed on update, removal and clear; trivial
+// values are copied; handles are borrowed. flags: 0 empty, 1 taken, 2 tombstone.
+//
+// Sizes, capacities, strides and buckets are `pointer` (the Fly usize). The
+// class is final: a container calls its methods directly (fly-lang/fly#424).
+public final class RawTable<K : Hashable<K>, V> {
+    pointer keys
+    pointer vals
+    pointer flags
+    pointer count
+    pointer cap
+    pointer kstride
+    pointer vstride
+    bool values             // false: keys alone, no block of values
+
+    // RawTable — a table of keys and values, as a Map holds.
+    public RawTable() {
+        this.keys = 0
+        this.vals = 0
+        this.flags = 0
+        this.count = 0
+        this.cap = 0
+        this.kstride = 0
+        this.vstride = 0
+        this.values = true
+    }
+
+    // RawTable(values) — with `values` false, a table of keys alone, as a Set
+    // holds: put and get are not for it.
+    public RawTable(const bool values) {
+        this.keys = 0
+        this.vals = 0
+        this.flags = 0
+        this.count = 0
+        this.cap = 0
+        this.kstride = 0
+        this.vstride = 0
+        this.values = values
+    }
+
+    public pointer size() {
+        return this.count
+    }
+
+    // put — `key` holds `val`: a new key goes in, the value of a key already there
+    // is replaced. True when the key is new.
+    public bool put(const K key, const V val) {
+        if this.vstride == 0 {
+            int vs = 0
+            fly.llvm.slotSizeT(val, vs)
+            this.vstride = vs
+        }
+        pointer b = this.lookup(key)
+        if b < this.cap {
+            V vprobe
+            fly.llvm.slotFreeT(this.vals, b * this.vstride, vprobe)
+            fly.llvm.slotPokeT(this.vals, b * this.vstride, val)
+            return false
+        }
+        b = this.insert(key)
+        fly.llvm.slotPokeT(this.vals, b * this.vstride, val)
+        return true
+    }
+
+    // add — `key` goes in, when it is not there yet. True when it is new.
+    public bool add(const K key) {
+        pointer b = this.lookup(key)
+        if b < this.cap {
+            return false
+        }
+        this.insert(key)
+        return true
+    }
+
+    // get — the value of `key`; the zero value of V when the key is not there.
+    public V get(const K key) {
+        V res
+        pointer b = this.lookup(key)
+        if b < this.cap {
+            fly.llvm.slotReadT(this.vals, b * this.vstride, res)
+        }
+        return res
+    }
+
+    public bool has(const K key) {
+        return this.lookup(key) < this.cap
+    }
+
+    // find — has and get in one lookup: true and the value when the key is
+    // there, false and the zero value of V when it is not.
+    public bool, V find(const K key) {
+        V res
+        pointer b = this.lookup(key)
+        if b < this.cap {
+            fly.llvm.slotReadT(this.vals, b * this.vstride, res)
+            return true, res
+        }
+        return false, res
+    }
+
+    // remove — `key` and its value go. True when the key was there.
+    public bool remove(const K key) {
+        pointer b = this.lookup(key)
+        if b >= this.cap {
+            return false
+        }
+        K kprobe
+        fly.llvm.slotFreeT(this.keys, b * this.kstride, kprobe)
+        if this.values {
+            V vprobe
+            fly.llvm.slotFreeT(this.vals, b * this.vstride, vprobe)
+        }
+        fly.llvm.ptrPokeByte(this.flags, b, 2)
+        this.count = this.count - 1
+        return true
+    }
+
+    // keys — the keys, in a new List the caller deletes. Their order follows the
+    // buckets, unspecified, and matches values(): the i-th value belongs to the
+    // i-th key while the table does not change.
+    public List<K> keys() {
+        List<K> out = new List<K>()
+        K k
+        pointer i = 0
+        while i < this.cap {
+            byte fl = 0
+            fly.llvm.ptrByteAt(this.flags, i, fl)
+            if fl == 1 {
+                fly.llvm.slotReadT(this.keys, i * this.kstride, k)
+                out.add(k)
+            }
+            i = i + 1
+        }
+        return out
+    }
+
+    // values — the values, in a new List the caller deletes, in the order of
+    // keys().
+    public List<V> values() {
+        List<V> out = new List<V>()
+        V v
+        pointer i = 0
+        while i < this.cap {
+            byte fl = 0
+            fly.llvm.ptrByteAt(this.flags, i, fl)
+            if fl == 1 {
+                fly.llvm.slotReadT(this.vals, i * this.vstride, v)
+                out.add(v)
+            }
+            i = i + 1
+        }
+        return out
+    }
+
+    // clear — every key, value and the storage go: the table is empty, as a new
+    // one, and the next put allocates again.
+    public void clear() {
+        if this.keys != 0 {
+            K kprobe
+            V vprobe
+            pointer i = 0
+            while i < this.cap {
+                byte fl = 0
+                fly.llvm.ptrByteAt(this.flags, i, fl)
+                if fl == 1 {
+                    fly.llvm.slotFreeT(this.keys, i * this.kstride, kprobe)
+                    if this.values {
+                        fly.llvm.slotFreeT(this.vals, i * this.vstride, vprobe)
+                    }
+                }
+                i = i + 1
+            }
+            this.freeBlocks(this.keys, this.vals, this.flags, this.cap)
+        }
+        this.keys = 0
+        this.vals = 0
+        this.flags = 0
+        this.count = 0
+        this.cap = 0
+    }
+
+    // delete() — the keys, the values and the storage go with the table.
+    delete() {
+        this.clear()
+    }
+
+    // ── internals ────────────────────────────────────────────────────────────
+
+    // home — the bucket where the probe for `key` starts: its hash(), mixed with
+    // the seed of the process, masked by the number of buckets.
+    private pointer home(const K key) {
+        int h = key.hash()
+        int m = h.hash()
+        m = m & 2147483647
+        return m & (this.cap - 1)
+    }
+
+    // lookup — the bucket that holds `key`; `cap` when it is not there.
+    private pointer lookup(const K key) {
+        if this.keys == 0 {
+            return this.cap
+        }
+        pointer b = this.home(key)
+        pointer probed = 0
+        while probed < this.cap {
+            byte fl = 0
+            fly.llvm.ptrByteAt(this.flags, b, fl)
+            if fl == 0 {
+                return this.cap
+            }
+            if fl == 1 {
+                K e
+                fly.llvm.slotReadT(this.keys, b * this.kstride, e)
+                if e.equals(key) {
+                    return b
+                }
+            }
+            b = (b + 1) & (this.cap - 1)
+            probed = probed + 1
+        }
+        return this.cap
+    }
+
+    // insert — `key`, which is not there, goes in the first free bucket of its
+    // probe (empty or a tombstone): the bucket, for the value.
+    private pointer insert(const K key) {
+        if this.kstride == 0 {
+            int ks = 0
+            fly.llvm.slotSizeT(key, ks)
+            this.kstride = ks
+        }
+        if this.keys == 0 {
+            this.allocate(8)
+        } elsif this.count * 4 >= this.cap * 3 {
+            this.grow()
+        }
+        pointer b = this.freeBucket(key)
+        fly.llvm.slotPokeT(this.keys, b * this.kstride, key)
+        fly.llvm.ptrPokeByte(this.flags, b, 1)
+        this.count = this.count + 1
+        return b
+    }
+
+    // freeBucket — the first bucket of the probe for `key` that holds no key.
+    private pointer freeBucket(const K key) {
+        pointer b = this.home(key)
+        byte fl = 0
+        fly.llvm.ptrByteAt(this.flags, b, fl)
+        while fl == 1 {
+            b = (b + 1) & (this.cap - 1)
+            fly.llvm.ptrByteAt(this.flags, b, fl)
+        }
+        return b
+    }
+
+    // allocate — empty blocks of `n` buckets.
+    private void allocate(const pointer n) {
+        pointer nk = 0
+        fly.runtime.mem_alloc(n * this.kstride, nk)
+        pointer nv = 0
+        if this.values {
+            fly.runtime.mem_alloc(n * this.vstride, nv)
+        }
+        pointer nf = 0
+        fly.runtime.mem_alloc(n, nf)
+        fly.llvm.memset(nf, 0, n)
+        this.keys = nk
+        this.vals = nv
+        this.flags = nf
+        this.cap = n
+    }
+
+    // grow — twice the buckets: every key moves, as raw bytes with its value, to
+    // its bucket in the new blocks; the tombstones go.
+    private void grow() {
+        pointer okeys = this.keys
+        pointer ovals = this.vals
+        pointer oflags = this.flags
+        pointer ocap = this.cap
+        this.allocate(ocap * 2)
+        K k
+        pointer i = 0
+        while i < ocap {
+            byte fl = 0
+            fly.llvm.ptrByteAt(oflags, i, fl)
+            if fl == 1 {
+                fly.llvm.slotReadT(okeys, i * this.kstride, k)
+                pointer b = this.freeBucket(k)
+                pointer ksrc = okeys + i * this.kstride
+                pointer kdst = this.keys + b * this.kstride
+                pointer knb = this.kstride
+                fly.llvm.memcpy(kdst, ksrc, knb)
+                if this.values {
+                    pointer vsrc = ovals + i * this.vstride
+                    pointer vdst = this.vals + b * this.vstride
+                    pointer vnb = this.vstride
+                    fly.llvm.memcpy(vdst, vsrc, vnb)
+                }
+                fly.llvm.ptrPokeByte(this.flags, b, 1)
+            }
+            i = i + 1
+        }
+        this.freeBlocks(okeys, ovals, oflags, ocap)
+    }
+
+    // freeBlocks — the blocks of `n` buckets go, not what they hold.
+    private void freeBlocks(const pointer k, const pointer v, const pointer f, const pointer n) {
+        fly.runtime.mem_free(k, n * this.kstride)
+        if this.values {
+            fly.runtime.mem_free(v, n * this.vstride)
+        }
+        fly.runtime.mem_free(f, n)
+    }
+
+    // longestProbe — the longest distance, in buckets, from a key's home bucket
+    // to the bucket that holds it (0 when every key sits at home). For the
+    // suites (a suite may call a private method, fly-lang/fly#291): the seeded
+    // hash keeps it short for keys spaced by a power of two (fly-lang/fly#327).
+    private pointer longestProbe() {
+        pointer most = 0
+        K k
+        pointer i = 0
+        while i < this.cap {
+            byte fl = 0
+            fly.llvm.ptrByteAt(this.flags, i, fl)
+            if fl == 1 {
+                fly.llvm.slotReadT(this.keys, i * this.kstride, k)
+                pointer dist = (i + this.cap - this.home(k)) & (this.cap - 1)
+                if dist > most {
+                    most = dist
+                }
+            }
+            i = i + 1
+        }
+        return most
+    }
+}

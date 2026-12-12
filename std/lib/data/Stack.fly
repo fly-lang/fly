@@ -1,0 +1,103 @@
+namespace fly.data
+
+// Stack<T> — LIFO over a RawList (fly-lang/fly#387): push, pop and peek at the
+// top. Ownership: push clones owned values (string); pop hands the value to the
+// caller and releases the slot; clear and delete release the live elements.
+// Sizes are `pointer` (the Fly usize).
+public class Stack<T> : Iterable<T> {
+    RawList<T> slots
+    pointer mods            // structural changes so far: what an iterator checks (fly-lang/fly#395)
+
+    public Stack() {
+        this.slots = new RawList<T>()
+        this.mods = 0
+    }
+
+    public void push(const T val) {
+        this.slots.add(val)
+        this.mods = this.mods + 1
+    }
+
+    // pop — the top element, taken off; the zero value of T when the stack is
+    // empty.
+    public T pop() {
+        if this.slots.len == 0 {
+            T def
+            return def
+        }
+        this.mods = this.mods + 1
+        return this.slots.removeLast()
+    }
+
+    // peek — the top element, left on; the zero value of T when the stack is
+    // empty.
+    public T peek() {
+        T res
+        if this.slots.len > 0 {
+            res = this.slots.get(this.slots.len - 1)
+        }
+        return res
+    }
+
+    public bool isEmpty() {
+        return this.slots.len == 0
+    }
+
+    // iterator — a new iterator over the elements, the top first: the order pop()
+    // gives them (fly-lang/fly#395). The caller deletes it.
+    public Iterator<T> iterator() {
+        return new StackIterator<T>(this)
+    }
+
+    public pointer size() {
+        return this.slots.len
+    }
+
+    // clear — release every element and the storage: the container is empty, as a
+    // new one, and may be filled again.
+    public void clear() {
+        this.mods = this.mods + 1
+        this.slots.release()
+    }
+
+    // delete() — the elements and the storage go with the container.
+    delete() {
+        delete this.slots
+    }
+}
+
+// StackIterator — the iterator of a Stack: from the top down.
+public class StackIterator<T> : Iterator<T> {
+    Stack<T> stack
+    pointer left
+    pointer seen
+
+    public StackIterator(const Stack<T> stack) {
+        this.stack = stack
+        this.left = stack.slots.len
+        this.seen = stack.mods
+    }
+
+    public bool hasNext() {
+        this.check()
+        return this.left > 0
+    }
+
+    public T next() {
+        this.check()
+        T res
+        if this.left == 0 {
+            return res
+        }
+        this.left = this.left - 1
+        res = this.stack.slots.get(this.left)
+        return res
+    }
+
+    // check — fails when the stack changed since this iterator was made.
+    private void check() {
+        if this.seen != this.stack.mods {
+            fail 2988, "container changed during iteration"
+        }
+    }
+}

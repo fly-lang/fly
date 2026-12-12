@@ -1,0 +1,9 @@
+namespace fly.data
+
+// Hashable — values with a hash, equal for equal values: what a Map key and a
+// Set element need (fly-lang/fly#387). It inherits equals from Equatable: two
+// values equal by equals() must have the same hash().
+public interface Hashable<T> : Equatable<T> {
+    // hash is the hash of this value.
+    int hash()
+}

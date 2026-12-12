@@ -68,7 +68,7 @@ $STAGE = if ($env:STAGE) { $env:STAGE } else { '2' }
 $STAGE_PREV = "stage$STAGE"
 $STAGE_FLY  = ".fly/bootstrap/$STAGE_PREV/fly.exe"
 $FLY = if ($env:FLY) { $env:FLY } else { $STAGE_FLY }
-# The `fly.meta.package` module the compiler sources import (Version.fly), as
+# The `fly.meta.package` module the compiler sources import (driver/lib/flyVersion.fly), as
 # `fly build` wrote it for the stage's own compiler from Manifest.fly.
 $PKG = ".fly/bootstrap/$STAGE_PREV/.state/gen/fly-windows"
 if (-not (Test-Path "$PKG/package.fly" -PathType Leaf)) {

@@ -1,0 +1,7 @@
+import probe.extend
+
+void main() {
+    if extend.one() != 2 {
+        fail 1, "extend.one"
+    }
+}

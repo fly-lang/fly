@@ -1,0 +1,6 @@
+namespace probe.things
+
+// named after its class: not reported
+public class Thing {
+    public int size = 3
+}

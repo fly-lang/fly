@@ -1,0 +1,149 @@
+namespace fly.data
+
+// Map<K, V> — unordered hash map over a RawTable (fly-lang/fly#387). A key is
+// hashed with hash() and told apart with equals(): numbers, bool, pointer,
+// string, enums and plain structs have their own; a class key implements
+// Hashable (hash and equals). The hash is mixed with a random seed drawn once
+// per process (fly-lang/fly#327): where a key lands, and so the order of keys(),
+// changes from one run to the next.
+// Ownership: keys and values each follow the same rule independently — owned
+// values (string) are cloned on insert and freed on update, remove and clear;
+// trivial values are copied; handles are borrowed. Sizes are `pointer` (the Fly
+// usize).
+public class Map<K : Hashable<K>, V> : Iterable<Entry<K, V>> {
+    RawTable<K, V> table
+    pointer mods            // structural changes so far: what an iterator checks (fly-lang/fly#395)
+
+    public Map() {
+        this.table = new RawTable<K, V>()
+        this.mods = 0
+    }
+
+    // put — `key` holds `val`. Only a new key changes what an iterator walks
+    // (fly-lang/fly#395).
+    public void put(const K key, const V val) {
+        if this.table.put(key, val) {
+            this.mods = this.mods + 1
+        }
+    }
+
+    // get — the value of `key`; the zero value of V when the key is not there.
+    public V get(const K key) {
+        return this.table.get(key)
+    }
+
+    public bool has(const K key) {
+        return this.table.has(key)
+    }
+
+    // find — has and get in one lookup (fly-lang/fly#388): true and the value
+    // when the key is there, false and the zero value of V when it is not. A
+    // stored zero comes back with true, which get alone cannot tell from a
+    // missing key.
+    public bool, V find(const K key) {
+        bool found = false
+        V res
+        found, res = this.table.find(key)
+        return found, res
+    }
+
+    public void remove(const K key) {
+        if this.table.remove(key) {
+            this.mods = this.mods + 1
+        }
+    }
+
+    // iterator — a new iterator over the entries, each key with its value, in
+    // the order of keys() (unspecified), with no copy of the map
+    // (fly-lang/fly#395). The caller deletes it.
+    public Iterator<Entry<K, V>> iterator() {
+        return new MapIterator<K, V>(this)
+    }
+
+    public pointer size() {
+        return this.table.count
+    }
+
+    // keys — the keys, in a new List the caller deletes (fly-lang/fly#213). Their
+    // order is unspecified (it follows the buckets, see above) but matches
+    // values(): the i-th value belongs to the i-th key while the map does not
+    // change.
+    public List<K> keys() {
+        return this.table.keys()
+    }
+
+    // values — the values, in a new List the caller deletes, in the order of
+    // keys() (fly-lang/fly#213).
+    public List<V> values() {
+        return this.table.values()
+    }
+
+    // clear — release every element and the storage: the container is empty, as a
+    // new one, and may be filled again.
+    public void clear() {
+        this.mods = this.mods + 1
+        this.table.clear()
+    }
+
+    // delete() — the elements and the storage go with the container.
+    delete() {
+        delete this.table
+    }
+}
+
+// MapIterator — the iterator of a Map: bucket by bucket.
+public class MapIterator<K : Hashable<K>, V> : Iterator<Entry<K, V>> {
+    Map<K, V> map
+    pointer at              // the next occupied bucket, or cap at the end
+    pointer seen
+
+    public MapIterator(const Map<K, V> map) {
+        this.map = map
+        this.at = 0
+        this.seen = map.mods
+        this.seek()
+    }
+
+    public bool hasNext() {
+        this.check()
+        return this.at < this.map.table.cap
+    }
+
+    public Entry<K, V> next() {
+        this.check()
+        Entry<K, V> e
+        RawTable<K, V> t = this.map.table
+        if this.at >= t.cap {
+            return e
+        }
+        K k
+        V v
+        fly.llvm.slotReadT(t.keys, this.at * t.kstride, k)
+        fly.llvm.slotReadT(t.vals, this.at * t.vstride, v)
+        e.key = k
+        e.value = v
+        this.at = this.at + 1
+        this.seek()
+        return e
+    }
+
+    // seek — move `at` to the first occupied bucket from where it is.
+    private void seek() {
+        RawTable<K, V> t = this.map.table
+        while this.at < t.cap {
+            byte fl = 0
+            fly.llvm.ptrByteAt(t.flags, this.at, fl)
+            if fl == 1 {
+                return
+            }
+            this.at = this.at + 1
+        }
+    }
+
+    // check — fails when the map changed since this iterator was made.
+    private void check() {
+        if this.seen != this.map.mods {
+            fail 2988, "container changed during iteration"
+        }
+    }
+}

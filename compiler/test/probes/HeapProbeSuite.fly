@@ -20,6 +20,8 @@ import fly.data.List
 //   expect.txt   line 1: the exit code it must end with;
 //   stderr.txt   what stderr must be, exactly (absent: nothing at all);
 //   stdout.txt   what stdout must be, exactly (absent: nothing at all);
+//   flags.txt    optional: options for the compiler, one per line (a program
+//                probe only);
 //   suite.txt    optional: line 1 names a suite in the probe's sources (`*`:
 //                all of them, in one program); the probe is then built and run
 //                by `fly --suite=<name>` (`fly --suite`) instead of as a
@@ -75,6 +77,20 @@ string heapProbes() {
         } else {
             List<string> args = new List<string>()
             addTarget(args)
+            // flags.txt: options of the compiler, one per line
+            string flagsFile = path.join(src, "flags.txt")
+            if fs.exists(flagsFile) {
+                List<string> fl = fileLines(flagsFile)
+                int fk = 0
+                while fk < fl.size() {
+                    string flag = str.trim(fl.get(fk))
+                    if str.isEmpty(flag) == false {
+                        args.add(flag)
+                    }
+                    fk = fk + 1
+                }
+                delete fl
+            }
             args.add("--src-dir")
             args.add(src)
             args.add("-o")

@@ -14,6 +14,7 @@ import fly.compiler.codegen.CodeGenError
 import fly.compiler.codegen.CodeGenArray
 import fly.compiler.codegen.CodeGenCall
 import fly.compiler.codegen.CodeGenEscape
+import fly.compiler.codegen.CodeGenStmt
 import llvm.api.*
 import fly.data.List
 import fly.str
@@ -108,7 +109,7 @@ public class CodeGenClass {
             if sa.isStatic() && instance == false {
                 if sa.getLlvmAlloca() == 0 {
                     pointer gty = fieldLlvmType(cgm, sa.getType())
-                    string gname = str.concat(sname, str.concat(".static.", sa.getName()))
+                    string gname = "{sname}.static.{sa.getName()}"
                     pointer g
                     llvm.addGlobal(cgm.getModule(), gty, gname, g)
                     if external == false {
@@ -499,7 +500,7 @@ public class CodeGenClass {
         SemaConstKind k = cv.getKind()
         if k == SemaConstKind.CONST_INT {
             if ft.isFloat() {
-                llvm.constRealOfString(gty, str.concat(str.convertL(cv.getInt()), ".0"), v)
+                llvm.constRealOfString(gty, "{cv.getInt()}.0", v)
             } else {
                 // an odd integer rank is signed (SemaIntType.isUnsigned)
                 bool signed = true
@@ -598,7 +599,7 @@ public class CodeGenClass {
     public static pointer staticState(const CodeGenModule cgm, const SemaClassType cls, const string what,
             const pointer ty) {
         LLVM llvm = cgm.getCg().getLLVM()
-        string name = str.concat(structName(cls), str.concat(".staticinit.", what))
+        string name = "{structName(cls)}.staticinit.{what}"
         pointer g
         llvm.getNamedGlobal(cgm.getModule(), name, g)
         if g == 0 {
@@ -736,7 +737,7 @@ public class CodeGenClass {
 
         // the body: each initializer from `next` on, stored like the assignment
         // `f = init`; a failure returns with `next` on the one that failed
-        string qual = str.concat(SemaBuilder.classSymbolNs(cls), str.concat(".", className(cls)))
+        string qual = "{SemaBuilder.classSymbolNs(cls)}.{className(cls)}"
         List<pointer> bps = new List<pointer>()
         bps.add(ptrTy)
         pointer bodyTy
@@ -929,7 +930,7 @@ public class CodeGenClass {
     // ── what the static fields hold (fly-lang/fly#256) ────────────────────────
     //
     // An object a static field refers to lives to the end of the program: the
-    // object heap does not count it as "not deleted" (ObjHeap.fly, the static
+    // object heap does not count it as "not deleted" (ObjHeapState.fly, the static
     // fields). An object that stores into such a field registers the class once
     // (`staticroots.<ns>.<T>`, internal to the object): a node { next, mark
     // routine } whose routine hands the heap every static field of the class
@@ -986,7 +987,7 @@ public class CodeGenClass {
     public static pointer staticRootsFn(const CodeGenModule cgm, const SemaClassType cls) {
         CodeGenLLVM cg = cgm.getCg()
         LLVM llvm = cg.getLLVM()
-        string qual = str.concat(SemaBuilder.classSymbolNs(cls), str.concat(".", className(cls)))
+        string qual = "{SemaBuilder.classSymbolNs(cls)}.{className(cls)}"
         string name = str.concat("staticroots.", qual)
         pointer fn
         llvm.getNamedFunction(cgm.getModule(), name, fn)
@@ -1209,6 +1210,50 @@ public class CodeGenClass {
         }
     }
 
+    // declareGenericStaticMethods — declare the static methods of generic
+    // `tpl`, under its own name: one function for the generic and all its
+    // instances (fly-lang/fly#427). Defined where the generic is
+    // (emitGenericStaticMethods); a generic from a header has them in its
+    // library.
+    public static void declareGenericStaticMethods(const CodeGenModule cgm, const SemaClassType tpl) {
+        if ResolverClass.isTemplateClass(tpl) == false || tpl.getClassKind() == SemaClassKind.INTERFACE {
+            return
+        }
+        List<SemaClassMethod> ms = tpl.getMethodList()
+        int i = 0
+        while i < ms.size() {
+            SemaClassMethod m = ms.get(i)
+            if m.isStatic() {
+                declareMethod(cgm, tpl, m)
+            }
+            i = i + 1
+        }
+    }
+
+    // emitGenericStaticMethods — the bodies of the static methods of generic
+    // `tpl` compiled here (fly-lang/fly#427), even when nothing here calls
+    // them: a program that makes an instance from the library's header calls
+    // these. The instances of its static generic methods (`Box.pick<int>`) are
+    // made by every object that calls them, from a header too.
+    public static void emitGenericStaticMethods(const CodeGenModule cgm, const SemaClassType tpl) {
+        if ResolverClass.isTemplateClass(tpl) == false {
+            return
+        }
+        if tpl.getClassKind() == SemaClassKind.INTERFACE {
+            return
+        }
+        List<SemaClassMethod> ms = tpl.getMethodList()
+        int i = 0
+        while i < ms.size() {
+            SemaClassMethod m = ms.get(i)
+            bool here = tpl.isFromHeader() == false || m.isGenericInstance()
+            if here && m.isStatic() && m.isAbstract() == false && m.getBody() != null {
+                genMethodBody(cgm, tpl, m)
+            }
+            i = i + 1
+        }
+    }
+
     // buildVTable — emit `@vtable.<ns>.<Class> = constant [N x ptr] [null, m0, …]`.
     // emitInitCtor — define `ptr <ns>.<Class>.init_ctor(ptr obj)`: zero the instance then store
     // the vtable at slot 0, returning obj. A program
@@ -1318,7 +1363,7 @@ public class CodeGenClass {
                 cg.constArrayN(ptrTy, its, itInit)
                 pointer itTy
                 llvm.arrayType(ptrTy, (int)its.size(), itTy)
-                string itName = str.concat(vtableName(cls), str.concat(".itable.", ifc.getName()))
+                string itName = "{vtableName(cls)}.itable.{ifc.getName()}"
                 pointer itG
                 llvm.addGlobal(cgm.getModule(), itTy, itName, itG)
                 llvm.setInitializer(itG, itInit)
@@ -1445,7 +1490,7 @@ public class CodeGenClass {
                         i = i + 1
                     }
                     if str.len(dotted) > 0 {
-                        qual = str.concat(dotted, str.concat(".", qual))
+                        qual = "{dotted}.{qual}"
                     }
                 }
             }
@@ -1468,7 +1513,7 @@ public class CodeGenClass {
                     }
                     j = j + 1
                 }
-                qual = str.concat(qual, str.concat("<", str.concat(list, ">")))
+                qual += "<{list}>"
             }
         }
         return qual
@@ -1476,7 +1521,7 @@ public class CodeGenClass {
 
     // vtableMagic — entry -3 of every class vtable: the 64-bit word "FlyVTbl1"
     // (little-endian bytes), as a pointer constant. The runtime's teardown
-    // (runtime/lib/ObjHeap.fly) compares it before reading -2 and -1.
+    // (runtime/lib/ObjHeapState.fly) compares it before reading -2 and -1.
     public static pointer vtableMagic(const CodeGenModule cgm) {
         LLVM llvm = cgm.getCg().getLLVM()
         pointer i64Ty
@@ -1490,7 +1535,11 @@ public class CodeGenClass {
 
     // typeInfo — `@typeinfo.<ns>.<Class> = constant { ptr, i64 } { "<ns>.<Class>", size }`,
     // entry -2 of the class's vtable: the qualified name (just `<Class>` in the
-    // default namespace) and the object size.
+    // default namespace) and the object size. Bit 62 of the size says that the
+    // release of an object of the class does nothing (no destructor in its
+    // chain, no field that owns a value): a wipe call frees such objects by
+    // their spans without calling anything (fly-lang/fly#430). A class built
+    // by an earlier compiler has the bit clear: its objects are released.
     public static pointer typeInfo(const CodeGenModule cgm, const SemaClassType cls) {
         CodeGenLLVM cg = cgm.getCg()
         LLVM llvm = cg.getLLVM()
@@ -1505,6 +1554,13 @@ public class CodeGenClass {
         cg.structTypeN(cgm.getCtx(), elems, tiTy)
         pointer szVal
         llvm.sizeOf(cls.getLlvmStructType(), szVal)
+        if CodeGenStmt.hasDestructor(cls) == false && CodeGenOwn.fieldsOwn(cls) == false {
+            pointer flag
+            llvm.constInt(i64Ty, 4611686018427387904, false, flag)
+            pointer flagged
+            llvm.constAdd(szVal, flag, flagged)
+            szVal = flagged
+        }
         List<pointer> vals = new List<pointer>()
         vals.add(cgm.cstr(qual))
         vals.add(szVal)
@@ -1529,7 +1585,7 @@ public class CodeGenClass {
     // of a global, so it is the same in every object and every DLL without any
     // linker cooperation. Never 0: (0, null) terminates a directory.
     public static long ifaceId(const SemaClassType iface) {
-        string key = str.concat(SemaBuilder.classSymbolNs(iface), str.concat(".", iface.getName()))
+        string key = "{SemaBuilder.classSymbolNs(iface)}.{iface.getName()}"
         long h = 1469598103934665603
         int n = str.len(key)
         int i = 0
@@ -1555,8 +1611,7 @@ public class CodeGenClass {
         int idx = indexOfMethodSig(ims, fn)
         delete ims
         if idx < 0 {
-            fail 1, str.concat(str.concat(str.concat("internal: method '", fn.getName()),
-                    str.concat("' has no entry in the itable of '", iface.getName())), "'")
+            fail 1, "internal: method '{fn.getName()}' has no entry in the itable of '{iface.getName()}'"
         }
         return idx
     }
@@ -1612,6 +1667,15 @@ public class CodeGenClass {
         if cls.getGenericTemplate() != null || m.isGenericInstance() {
             llvm.setLinkage(f, 6)
             cgm.setWeakComdat(f, methodMangle(cgm, cls, m))
+        }
+        // a `wipe` method (fly-lang/fly#430): the body in an internal function,
+        // the method the wrapper around it (CodeGenModule.emitWipeWrapper)
+        pointer wipeOuter = 0
+        if (m.isWipe() || m.isWait()) && m.getBody() != null {
+            wipeOuter = f
+            string bodyName = str.concat(methodMangle(cgm, cls, m), ".wipe")
+            llvm.addFunction(cgm.getModule(), bodyName, m.getLlvmFnType(), f)
+            llvm.setLinkage(f, 8)
         }
 
         pointer entry
@@ -1716,6 +1780,9 @@ public class CodeGenClass {
             dbg.endFunction()
         }
         delete cge
+        if wipeOuter != 0 {
+            cgm.emitWipeWrapper(m, wipeOuter, f, (int)params.size() + 2, 2)
+        }
     }
 
     // emitDefaultInstance — one `new C()` with NO arguments, returning the object
@@ -1840,8 +1907,7 @@ public class CodeGenClass {
         // LLVMBuildMalloc segfaults inside libLLVM. Sema rejects these upstream —
         // if one still slips through, report and yield a null pointer instead.
         if structTy == 0 {
-            io.printErrLn(str.concat(str.concat("error: cannot instantiate class '", cls.getName()),
-                    "': no materialized LLVM struct type"))
+            io.printErrLn("error: cannot instantiate class '{cls.getName()}': no materialized LLVM struct type")
             pointer nullObj
             llvm.constPointerNull(cge.ptrType(), nullObj)
             node.setLlvmValue(nullObj)
@@ -2087,8 +2153,8 @@ public class CodeGenClass {
         SemaClassType cls = pt.asClass()
         pointer structTy = cls.getLlvmStructType()
         if needsNullCheck(parent, cls) {
-            string onWhat = str.concat("' on a null '", str.concat(cls.getName(), "'"))
-            cge.nullCheck(parent, objPtr, str.concat(str.concat("calling '", fn.getName()), onWhat))
+            string onWhat = "' on a null '{cls.getName()}'"
+            cge.nullCheck(parent, objPtr, "calling '{fn.getName()}{onWhat}")
         }
 
         // super calls dispatch DIRECT to the resolved base function — loading the
@@ -2107,10 +2173,11 @@ public class CodeGenClass {
         if cls.getClassKind() == SemaClassKind.STRUCT {
             direct = true
         }
-        // a `private` method has no slot (takesSlot): it is called directly
+        // a method without a slot (takesSlot), or one no override can stand for
+        // (callsDirect), is called directly
         SemaClassMethod asMeth = fn.asClassMethod()
         if asMeth != null {
-            if takesSlot(asMeth) == false {
+            if callsDirect(cls, asMeth) {
                 direct = true
             }
         }
@@ -2318,8 +2385,8 @@ public class CodeGenClass {
         ASTMember mast = node.getAST()
         string fname = mast.getName()
         if needsNullCheck(parent, cls) {
-            string ofWhat = str.concat("' of a null '", str.concat(cls.getName(), "'"))
-            cge.nullCheck(parent, objPtr, str.concat(str.concat("accessing field '", fname), ofWhat))
+            string ofWhat = "' of a null '{cls.getName()}'"
+            cge.nullCheck(parent, objPtr, "accessing field '{fname}{ofWhat}")
         }
         int idx = fieldIndex(cls, fname)
         pointer fldPtr
@@ -2488,16 +2555,14 @@ public class CodeGenClass {
                 SemaClassType ifc = ifs.get(fi)
                 List<SemaClassMethod> ims = vmethods(ifc)
                 List<pointer> its = new List<pointer>()
-                int im = 0
-                while im <= ims.size() {
+                for im in 0..ims.size() {
                     its.add(trap)
-                    im = im + 1
                 }
                 pointer itInit
                 cg.constArrayN(ptrTy, its, itInit)
                 pointer itTy
                 llvm.arrayType(ptrTy, (int)its.size(), itTy)
-                string itName = str.concat(name, str.concat(".itable.", ifc.getName()))
+                string itName = "{name}.itable.{ifc.getName()}"
                 pointer itG
                 llvm.addGlobal(cgm.getModule(), itTy, itName, itG)
                 llvm.setInitializer(itG, itInit)
@@ -2587,7 +2652,7 @@ public class CodeGenClass {
         pointer entryBB
         llvm.appendBasicBlockInContext(cgm.getCtx(), fn2, "entry", entryBB)
         llvm.positionBuilderAtEnd(cgm.getBuilder(), entryBB)
-        cgm.emitNullTrap(str.concat(str.concat("use of a deleted '", displayName(cls)), "'"))
+        cgm.emitNullTrap("use of a deleted '{displayName(cls)}'")
         cgm.helperLeave(callerBB, savedLoc)
         return fn2
     }
@@ -2603,7 +2668,7 @@ public class CodeGenClass {
         pointer b = cge.getBuilder()
         pointer ptrTy = cgm.getTypes().ptrType()
         pointer fnPtr = 0
-        if cls.getClassKind() == SemaClassKind.STRUCT || takesSlot(m) == false {
+        if callsDirect(cls, m) {
             fnPtr = m.getLlvmFn()
         } else {
             pointer vtSlot
@@ -2680,8 +2745,7 @@ public class CodeGenClass {
         int slot = indexOfMethodSig(ms, fn)
         delete ms
         if slot < 0 {
-            fail 1, str.concat(str.concat(str.concat("internal: method '", fn.getName()),
-                    str.concat("' has no slot in the vtable of '", cls.getName())), "'")
+            fail 1, "internal: method '{fn.getName()}' has no slot in the vtable of '{cls.getName()}'"
         }
         return slot + 1
     }
@@ -2708,6 +2772,22 @@ public class CodeGenClass {
             j = j + 1
         }
         return r
+    }
+
+    // callsDirect — can a call to `m` on a receiver whose type is `cls` skip the
+    // method table? Yes for a struct and for a method without a slot (takesSlot),
+    // and for a method no override can stand for: a `final` method, or any method
+    // of a `final` class (fly-lang/fly#424). The method keeps its slot, so a call
+    // through an interface or a base class still reads it. A destructor keeps
+    // going through the table.
+    public static bool callsDirect(const SemaClassType cls, const SemaClassMethod m) {
+        if cls.getClassKind() == SemaClassKind.STRUCT || takesSlot(m) == false {
+            return true
+        }
+        if cls.getClassKind() != SemaClassKind.CLASS || m.isDestructor() {
+            return false
+        }
+        return CodeGenModule.overridable(m) == false || cls.isFinal()
     }
 
     // takesSlot — does this method have a slot of the method table? A constructor

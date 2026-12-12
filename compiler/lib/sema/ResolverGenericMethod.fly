@@ -158,8 +158,11 @@ public class ResolverGenericMethod {
         r.setExpectedType(savedExp)
         r.setPendingRefArg(savedArg)
 
-        // code: for a class that has code, on concrete types only
-        if abstractArgs == false && ResolverClass.isTemplateClass(cls) == false && inst.isRefused() == false {
+        // code: for a class that has code, on concrete types only. A static
+        // one is a function of its own: called through a generic class as
+        // written (`Box.pick<int>(…)`), it has code there too (fly-lang/fly#427)
+        bool hasCode = ResolverClass.isTemplateClass(cls) == false || inst.isStatic()
+        if abstractArgs == false && hasCode && inst.isRefused() == false {
             cls.addMethod(inst)
             Registry reg = r.getReg()
             if cls.waitsForUse() {

@@ -1,0 +1,162 @@
+namespace fly.data
+
+// List<T> — a growable contiguous sequence, indexed from 0, over a RawList
+// (fly-lang/fly#387). Ownership: the list owns what it stores. Owned values
+// (string) are cloned on insert and freed on removal, clear and delete; trivial
+// values are copied; class and array handles are stored as they are (the object
+// stays the caller's).
+//
+// Sizes and indices are `pointer` (the Fly usize: pointer-width unsigned, i64 on
+// x86-64) so a container can address every representable element. Negative
+// indices cannot exist; out of range is the single unsigned `idx < len` check.
+public class List<T> : Iterable<T> {
+    RawList<T> slots
+    pointer mods            // structural changes so far: what an iterator checks (fly-lang/fly#395)
+
+    public List() {
+        this.slots = new RawList<T>()
+        this.mods = 0
+    }
+
+    public void add(const T val) {
+        this.slots.add(val)
+        this.mods = this.mods + 1
+    }
+
+    // get — the element at `idx`; past the end, the zero value of T (0, empty
+    // string, null).
+    public T get(const pointer idx) {
+        return this.slots.get(idx)
+    }
+
+    public void set(const pointer idx, const T val) {
+        this.slots.set(idx, val)
+    }
+
+    // iterator — a new iterator over the elements, from index 0 (fly-lang/fly#394):
+    // what `for x in list` walks. The caller deletes it.
+    public Iterator<T> iterator() {
+        return new ListIterator<T>(this)
+    }
+
+    public pointer size() {
+        return this.slots.len
+    }
+
+    // has — an element equal to `val` is in the list, by equals(): numbers,
+    // strings, enums and structs by value, a class by its own equals
+    // (fly-lang/fly#387). A walk from the first element.
+    public bool has<T : Equatable<T>>(const T val) {
+        return this.slots.hasIn<T>(this.slots, val)
+    }
+
+    // insert — `val` becomes the element at `idx`, the ones from `idx` on move up
+    // by one (fly-lang/fly#213). insert(size(), val) appends; an index past
+    // size() fails with code 2989, like an array index.
+    public void insert(const pointer idx, const T val) {
+        this.slots.insert(idx, val)
+        this.mods = this.mods + 1
+    }
+
+    // sort — the elements in their natural order, by compare() (fly-lang/fly#387):
+    // integers by value (unsigned ones as unsigned), float and double by value
+    // with NaN last, bool false first, strings byte by byte, enums by position,
+    // structs member by member, a class by its own compare. In place and not
+    // stable (equal elements may change places): introsort, see RawList.sort.
+    public void sort<T : Comparable<T>>() {
+        this.mods = this.mods + 1
+        this.slots.sortIn<T>(this.slots)
+    }
+
+    // sort(cmp) — the elements in the order of `cmp` (fly-lang/fly#380): < 0 when
+    // its first argument comes first, 0 when the two are equal, > 0 when it comes
+    // after. In place and not stable, like sort(). A `cmp` that fails fails the
+    // sort: every element is still in the list, in some order.
+    public void sort(const (int)(const T, const T) cmp) {
+        this.mods = this.mods + 1
+        this.slots.sort(cmp)
+    }
+
+    // map — a new List, the caller's, of `f` applied to each element in order
+    // (fly-lang/fly#387). A `f` that fails fails map with its own failure; the
+    // list built so far is not deleted until a handled failure can be failed
+    // again (fly-lang/fly#428).
+    public List<R> map<R>(const (R)(const T) f) {
+        List<R> out = new List<R>()
+        pointer i = 0
+        while i < this.slots.len {
+            T e = this.slots.get(i)
+            R r = f(e)
+            out.add(r)
+            i = i + 1
+        }
+        return out
+    }
+
+    // filter — a new List, the caller's, of the elements `keep` is true for, in
+    // order (fly-lang/fly#387). A `keep` that fails fails filter with its own
+    // failure; the list built so far is not deleted until fly-lang/fly#428.
+    public List<T> filter(const (bool)(const T) keep) {
+        List<T> out = new List<T>()
+        pointer i = 0
+        while i < this.slots.len {
+            T e = this.slots.get(i)
+            if keep(e) {
+                out.add(e)
+            }
+            i = i + 1
+        }
+        return out
+    }
+
+    public void remove(const pointer idx) {
+        if idx >= this.slots.len {
+            return
+        }
+        this.slots.removeAt(idx)
+        this.mods = this.mods + 1
+    }
+
+    // clear — release every element; the storage stays for the next add().
+    public void clear() {
+        this.mods = this.mods + 1
+        this.slots.clear()
+    }
+
+    // delete() — the elements and the storage go with the list.
+    delete() {
+        delete this.slots
+    }
+}
+
+// ListIterator — the iterator of a List: walks it by index, from 0.
+public class ListIterator<T> : Iterator<T> {
+    List<T> list
+    pointer at
+    pointer seen
+
+    public ListIterator(const List<T> list) {
+        this.list = list
+        this.at = 0
+        this.seen = list.mods
+    }
+
+    public bool hasNext() {
+        this.check()
+        return this.at < this.list.slots.len
+    }
+
+    public T next() {
+        this.check()
+        T x = this.list.slots.get(this.at)
+        this.at = this.at + 1
+        return x
+    }
+
+    // check — fails when the list changed since this iterator was made.
+    private void check() {
+        if this.seen != this.list.mods {
+            fail 2988, "container changed during iteration"
+        }
+    }
+}

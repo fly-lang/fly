@@ -1,0 +1,79 @@
+// Counts under threads (fly-lang/fly#432): two threads copy and give back the
+// same string, the same array and the same closure, 2 x 10^6 times in all.
+// From the first spawn on the counts are atomic: with plain counts an update
+// is lost, and the value is then never freed (every round leaks its 64 KiB
+// string: tens of MB over the run) or is freed twice, which
+// stops the program.
+import fly.sync
+import fly.str
+
+class Sum {
+    public long n
+
+    public Sum() {
+        this.n = 0
+    }
+}
+
+int touch(const string s, const int[] a, const (int)() f) {
+    string t = s
+    int[] b = a
+    (int)() g = f
+    return (int)str.len(t) + b[0] + g()
+}
+
+void churn(const string s, const int[] a, const (int)() f, const Sum sum, const int times) {
+    long n = 0
+    int i = 0
+    while i < times {
+        n = n + touch(s, a, f)
+        i = i + 1
+    }
+    sum.n = n
+}
+
+string big(const int round) {
+    string s = "{round}:"
+    while str.len(s) < 65536 {
+        s = s + s
+    }
+    return s
+}
+
+void main() {
+    int rounds = 40
+    int times = 25000
+    long total = 0
+    int r = 0
+    while r < rounds {
+        string s = big(r)
+        int[] a = {r, 1, 2, 3, 4, 5, 6, 7}
+        string tag = "{r}"
+        (int)() f = () {
+            return (int)str.len(tag)
+        }
+        Sum s1 = new Sum()
+        Sum s2 = new Sum()
+        sync.Thread t1 = sync.spawn(() {
+            churn(s, a, f, s1, times)
+        })
+        sync.Thread t2 = sync.spawn(() {
+            churn(s, a, f, s2, times)
+        })
+        t1.join()
+        t2.join()
+        long each = (long)times * ((long)str.len(s) + r + (long)str.len(tag))
+        if s1.n != each || s2.n != each {
+            fail 1, "a thread read a wrong value"
+        }
+        total = total + s1.n + s2.n
+        delete t1
+        delete t2
+        delete s1
+        delete s2
+        r = r + 1
+    }
+    if total == 0 {
+        fail 2, "nothing ran"
+    }
+}

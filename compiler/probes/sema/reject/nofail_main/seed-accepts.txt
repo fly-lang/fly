@@ -1,0 +1,2 @@
+The 0.18.0 seed accepts a 'nofail' main: the rule that main cannot be 'nofail' is
+fly-lang/fly#429.

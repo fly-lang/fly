@@ -42,6 +42,24 @@ public class Circle : Shape {
     }
 }
 
+// A final class across the boundary: the program calls its methods directly
+// (fly-lang/fly#424), by the symbol the library exports.
+public final class Square : Shape {
+    public int side = 0
+
+    public Square(const int side) {
+        this.side = side
+    }
+
+    public int area() {
+        return this.side * this.side
+    }
+
+    public int sides() {
+        return 4
+    }
+}
+
 // make — a Circle, handed out as a Shape.
 public Shape make(const int r) {
     return new Circle(r)

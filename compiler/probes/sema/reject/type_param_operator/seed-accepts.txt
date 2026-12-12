@@ -1,1 +1,0 @@
-the 0.17.0 seed lets a template's body use a T as any type: its instances are checked (fly-lang/fly#383)

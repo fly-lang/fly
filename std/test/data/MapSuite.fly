@@ -2,9 +2,10 @@ import fly.assert
 import fly.str
 import fly.data.List
 import fly.data.Map
+import fly.data.Hashable
 
 // ─────────────────────────────────────────────────────────────────────────────
-// MapSuite — exhaustive coverage of fly.data.Map<K,V> (std/lib/data/map.fly), an
+// MapSuite — exhaustive coverage of fly.data.Map<K,V> (std/lib/data/Map.fly), an
 // open-addressing hash map with tombstones (unordered).
 // flags: 0 = empty, 1 = occupied, 2 = tombstone.
 // Every branch is reached:
@@ -30,7 +31,8 @@ import fly.data.Map
 // Assert codes: 1xx empty, 2xx basics, 3xx collisions, 4xx tombstones,
 // 5xx rehash, 6xx string keys, 7xx string values, 8xx mixed kinds, 9xx clear,
 // 10xx keys()/values() (fly-lang/fly#213), 11xx float, double and struct keys by
-// value (fly-lang/fly#373),
+// value (fly-lang/fly#373), 13xx class keys by their hash and equals
+// (fly-lang/fly#387),
 // 95x seeded hash (spread of keys spaced by a power of two, churn).
 // ─────────────────────────────────────────────────────────────────────────────
 
@@ -45,6 +47,26 @@ private struct MapKeyTag {
     string name
     double w
     MapKeyPt at
+}
+
+// A class key (fly-lang/fly#387): two objects with the same fields are one key,
+// by the class's own hash and equals.
+class MapKeyBox : Hashable<MapKeyBox> {
+    int x
+    int y
+
+    public MapKeyBox(const int x, const int y) {
+        this.x = x
+        this.y = y
+    }
+
+    public int hash() {
+        return this.x * 31 + this.y
+    }
+
+    public bool equals(const MapKeyBox o) {
+        return this.x == o.x && this.y == o.y
+    }
 }
 
 suite MapSuite {
@@ -622,7 +644,7 @@ suite MapSuite {
                 i = i + 1
             }
             assert.assertEqI((int)m.size(), 1000, 950)
-            assert.assertTrue(m.longestProbe() < 64, 951)
+            assert.assertTrue(m.table.longestProbe() < 64, 951)
             assert.assertEqL(m.get(1000 * 4294967296), 1000, 952)
             assert.assertTrue(m.has(4294967296), 953)
             delete m
@@ -636,7 +658,7 @@ suite MapSuite {
                 m.put(i * 1024, i)
                 i = i + 1
             }
-            assert.assertTrue(m.longestProbe() < 64, 954)
+            assert.assertTrue(m.table.longestProbe() < 64, 954)
             assert.assertEqI(m.get(999 * 1024), 999, 955)
             delete m
         }
@@ -647,7 +669,7 @@ suite MapSuite {
                 m.put(str.concat("a-rather-long-shared-prefix-", str.convert(i)), i)
                 i = i + 1
             }
-            assert.assertTrue(m.longestProbe() < 64, 956)
+            assert.assertTrue(m.table.longestProbe() < 64, 956)
             assert.assertEqI(m.get("a-rather-long-shared-prefix-777"), 777, 957)
             assert.assertFalse(m.has("a-rather-long-shared-prefix-1000"), 958)
             delete m
@@ -1063,6 +1085,56 @@ suite MapSuite {
             assert.assertFalse(found, 1234)
             assert.assertEqI(got.x, 0, 1235)
             assert.assertEqI(got.y, 0, 1236)
+            delete m
+        }
+    }
+
+    // ── class keys (fly-lang/fly#387) ─────────────────────────────────────────
+    void classKeyTest() {
+        case "a class key by its hash and equals, not by the address": {
+            Map<MapKeyBox, int> m = new Map<MapKeyBox, int>()
+            MapKeyBox a = new MapKeyBox(1, 2)
+            MapKeyBox same = new MapKeyBox(1, 2)
+            MapKeyBox other = new MapKeyBox(2, 1)
+            m.put(a, 10)
+            assert.assertTrue(m.has(same), 1301)
+            assert.assertEqI(m.get(same), 10, 1302)
+            assert.assertFalse(m.has(other), 1303)
+            m.put(same, 11)
+            assert.assertEqI((int)m.size(), 1, 1304)
+            assert.assertEqI(m.get(a), 11, 1305)
+            m.remove(same)
+            assert.assertFalse(m.has(a), 1306)
+            delete m
+            delete a
+            delete same
+            delete other
+        }
+        case "many class keys through the growth": {
+            Map<MapKeyBox, int> m = new Map<MapKeyBox, int>()
+            List<MapKeyBox> keys = new List<MapKeyBox>()
+            int i = 0
+            while i < 500 {
+                MapKeyBox k = new MapKeyBox(i, i * 3)
+                keys.add(k)
+                m.put(k, i)
+                i = i + 1
+            }
+            assert.assertEqI((int)m.size(), 500, 1307)
+            int j = 0
+            while j < 500 {
+                MapKeyBox probe = new MapKeyBox(j, j * 3)
+                assert.assertEqI(m.get(probe), j, 1308)
+                delete probe
+                j = j + 1
+            }
+            pointer d = 0
+            while d < keys.size() {
+                MapKeyBox k = keys.get(d)
+                delete k
+                d = d + 1
+            }
+            delete keys
             delete m
         }
     }

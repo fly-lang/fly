@@ -1,0 +1,17 @@
+// fly-lang/fly#433: a destructor cannot be `wait`.
+class Doc {
+    int lines
+
+    public Doc() {
+        this.lines = 0
+    }
+
+    delete() wait {
+        this.lines = 0
+    }
+}
+
+void main() {
+    Doc d = new Doc()
+    delete d
+}

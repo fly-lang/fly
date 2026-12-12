@@ -126,8 +126,7 @@ void sha256FillK(const pointer K) {
 string sha256HexU(const uint v) {
     pointer buf = 0
     runtime.str_alloc(8, buf)
-    int i = 0
-    while i < 8 {
+    for i in 0..7 {
         uint shift = (uint)((7 - i) * 4)
         uint nib = (v >> shift) & 15
         byte c = 0
@@ -137,7 +136,6 @@ string sha256HexU(const uint v) {
             c = (byte)(87 + nib)
         }
         llvm.strPoke(buf, i, c)
-        i = i + 1
     }
     string s = ""
     llvm.strMake(buf, 8, s)
@@ -207,8 +205,7 @@ string sha256Raw(const string data) {
     int blk = 0
     while blk < nblk {
         int base = blk * 64
-        int t = 0
-        while t < 16 {
+        for t in 0..15 {
             int o = base + t * 4
             byte b0 = 0
             byte b1 = 0
@@ -220,10 +217,8 @@ string sha256Raw(const string data) {
             llvm.ptrReadByte(m, o + 3, b3)
             uint w = (((uint)b0 & 255) << 24) | (((uint)b1 & 255) << 16) | (((uint)b2 & 255) << 8) | ((uint)b3 & 255)
             sha256StoreU(W, t * 4, w)
-            t = t + 1
         }
-        t = 16
-        while t < 64 {
+        for t in 16..63 {
             uint w15 = sha256LoadU(W, (t - 15) * 4)
             uint w2 = sha256LoadU(W, (t - 2) * 4)
             uint w16 = sha256LoadU(W, (t - 16) * 4)
@@ -232,7 +227,6 @@ string sha256Raw(const string data) {
             uint s1 = sha256Rotr(w2, 17) ^ sha256Rotr(w2, 19) ^ (w2 >> 10)
             uint wt = math.wrapAddU(math.wrapAddU(w16, s0), math.wrapAddU(w7, s1))
             sha256StoreU(W, t * 4, wt)
-            t = t + 1
         }
 
         uint a = h0
@@ -244,8 +238,7 @@ string sha256Raw(const string data) {
         uint g = h6
         uint hh = h7
 
-        t = 0
-        while t < 64 {
+        for t in 0..63 {
             uint bigS1 = sha256Rotr(e, 6) ^ sha256Rotr(e, 11) ^ sha256Rotr(e, 25)
             uint ch = (e & f) ^ ((e ^ (uint)4294967295) & g)
             uint kt = sha256LoadU(K, t * 4)
@@ -262,7 +255,6 @@ string sha256Raw(const string data) {
             c = b
             b = a
             a = math.wrapAddU(temp1, temp2)
-            t = t + 1
         }
 
         h0 = math.wrapAddU(h0, a)
@@ -317,11 +309,9 @@ void sha512StoreUL(const pointer p, const int off, const ulong v) {
 
 // sha512PutUL — v as 8 big-endian bytes at out[off].
 void sha512PutUL(const pointer out, const int off, const ulong v) {
-    int i = 0
-    while i < 8 {
+    for i in 0..7 {
         ulong sh = (ulong)((7 - i) * 8)
         llvm.ptrPokeByte(out, off + i, (byte)((v >> sh) & 255))
-        i = i + 1
     }
 }
 
@@ -456,22 +446,17 @@ string sha512Raw(const string data) {
     int blk = 0
     while blk < nblk {
         int base = blk * 128
-        int t = 0
-        while t < 16 {
+        for t in 0..15 {
             ulong w = 0
-            int k = 0
-            while k < 8 {
+            for k in 0..7 {
                 byte bk = 0
                 llvm.ptrReadByte(m, base + t * 8 + k, bk)
                 int bi = bk
                 w = (w << 8) | (ulong)(bi & 255)
-                k = k + 1
             }
             sha512StoreUL(W, t * 8, w)
-            t = t + 1
         }
-        t = 16
-        while t < 80 {
+        for t in 16..79 {
             ulong w15 = sha512LoadUL(W, (t - 15) * 8)
             ulong w2 = sha512LoadUL(W, (t - 2) * 8)
             ulong w16 = sha512LoadUL(W, (t - 16) * 8)
@@ -480,7 +465,6 @@ string sha512Raw(const string data) {
             ulong s1 = sha512Rotr(w2, 19) ^ sha512Rotr(w2, 61) ^ (w2 >> 6)
             ulong wt = math.wrapAddUL(math.wrapAddUL(w16, s0), math.wrapAddUL(w7, s1))
             sha512StoreUL(W, t * 8, wt)
-            t = t + 1
         }
 
         ulong a = h0
@@ -492,8 +476,7 @@ string sha512Raw(const string data) {
         ulong g = h6
         ulong hh = h7
 
-        t = 0
-        while t < 80 {
+        for t in 0..79 {
             ulong bigS1 = sha512Rotr(e, 14) ^ sha512Rotr(e, 18) ^ sha512Rotr(e, 41)
             ulong ch = (e & f) ^ ((e ^ ones) & g)
             ulong kt = sha512LoadUL(K, t * 8)
@@ -510,7 +493,6 @@ string sha512Raw(const string data) {
             c = b
             b = a
             a = math.wrapAddUL(temp1, temp2)
-            t = t + 1
         }
 
         h0 = math.wrapAddUL(h0, a)
@@ -691,8 +673,7 @@ public uint crc32(const string data) {
         int bi = b
         uint bu = (uint)(bi & 255)          // mask: byte widening differs per platform
         c = c ^ bu
-        int k = 0
-        while k < 8 {
+        for k in 0..7 {
             uint lsb = c & 1
             uint shifted = c >> 1
             if lsb != 0 {
@@ -700,7 +681,6 @@ public uint crc32(const string data) {
             } else {
                 c = shifted
             }
-            k = k + 1
         }
         i = i + 1
     }

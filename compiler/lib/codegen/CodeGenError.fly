@@ -387,7 +387,7 @@ public class CodeGenError {
         cgm.callVoidRt("err_print", tys, args)
         delete args
         delete tys
-        string what = str.concat("a failure cannot leave the nofail function '", str.concat(fn.getName(), "'"))
+        string what = "a failure cannot leave the nofail function '{fn.getName()}'"
         cgm.emitNullTrap(what)
     }
 

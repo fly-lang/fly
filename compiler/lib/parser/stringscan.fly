@@ -1,0 +1,146 @@
+namespace fly.compiler.parser.stringscan
+
+// ─────────────────────────────────────────────────────────────────────────────
+// fly.compiler.parser.stringscan — where an ordinary string literal ends, and where each `{expr}`
+// interpolation in it ends (fly-lang/fly#390). The lexer uses it to find the
+// closing quote, the parser to cut the literal into its text and its
+// expressions, declscan to skip literals. The buffer is `n` bytes at `p`.
+//
+// Inside an interpolation the expression's own strings and characters are
+// skipped whole and its braces counted: `"{m.get("k")}"` is one literal. An
+// interpolation ends on its line: a `{` whose `}` is not there is left as one
+// byte of text (the parser reports it), so a forgotten brace never swallows
+// the rest of the file.
+// ─────────────────────────────────────────────────────────────────────────────
+
+// scanByte — byte `i` of the buffer, 0..255; 256 outside it.
+public int scanByte(const pointer p, const int n, const int i) {
+    if i < 0 || i >= n {
+        return 256
+    }
+    byte b = 0
+    fly.llvm.ptrByteAt(p, i, b)
+    return b & 255
+}
+
+// scanString — from just past the opening quote of an ordinary string literal,
+// the index of its closing quote; `n` when the buffer ends first.
+public int scanString(const pointer p, const int n, const int from) {
+    int i = from
+    while i < n {
+        int c = scanByte(p, n, i)
+        if c == 34 {
+            return i
+        }
+        if c == 92 {
+            i = scanEscapeEnd(p, n, i)
+        } elsif c == 123 {
+            int e = scanInterp(p, n, i + 1)
+            if e < 0 {
+                i = i + 1
+            } else {
+                i = e + 1
+            }
+        } else {
+            i = i + 1
+        }
+    }
+    return n
+}
+
+// scanEscapeEnd — from a backslash at `i`, the index just past its escape
+// sequence: `\u{…}` up to its `}` (a bad one stops after `\u{`), any other
+// escape two bytes. Whether the escape is valid is the parser's concern.
+public int scanEscapeEnd(const pointer p, const int n, const int i) {
+    if scanByte(p, n, i + 1) == 117 && scanByte(p, n, i + 2) == 123 {
+        int j = i + 3
+        while j < n && j < i + 11 {
+            int c = scanByte(p, n, j)
+            if c == 125 {
+                return j + 1
+            }
+            if c == 34 || c == 10 {
+                return i + 3
+            }
+            j = j + 1
+        }
+        return i + 3
+    }
+    return i + 2
+}
+
+// scanInterp — from just past the `{` of an interpolation, the index of its
+// matching `}`; -1 when the line or the buffer ends first.
+public int scanInterp(const pointer p, const int n, const int from) {
+    int depth = 1
+    int i = from
+    while i < n {
+        int c = scanByte(p, n, i)
+        if c == 10 {
+            return -1
+        }
+        if c == 34 {
+            int e = scanNestedString(p, n, i)
+            if e < 0 {
+                return -1
+            }
+            i = e
+        } elsif c == 39 {
+            int j = i + 1
+            while j < n && scanByte(p, n, j) != 39 && scanByte(p, n, j) != 10 {
+                if scanByte(p, n, j) == 92 {
+                    j = j + 1
+                }
+                j = j + 1
+            }
+            if scanByte(p, n, j) != 39 {
+                return -1
+            }
+            i = j + 1
+        } elsif c == 123 {
+            depth = depth + 1
+            i = i + 1
+        } elsif c == 125 {
+            depth = depth - 1
+            if depth == 0 {
+                return i
+            }
+            i = i + 1
+        } else {
+            i = i + 1
+        }
+    }
+    return -1
+}
+
+// scanNestedString — a string literal inside an interpolation, its opening
+// quote at `i`: the index just past it, or -1 when it does not end on its line.
+// A raw literal `"""…"""` is taken whole.
+public int scanNestedString(const pointer p, const int n, const int i) {
+    if scanByte(p, n, i + 1) == 34 && scanByte(p, n, i + 2) == 34 {
+        int j = i + 3
+        while j < n {
+            int c = scanByte(p, n, j)
+            if c == 10 {
+                return -1
+            }
+            if c == 34 && scanByte(p, n, j + 1) == 34 && scanByte(p, n, j + 2) == 34 {
+                return j + 3
+            }
+            j = j + 1
+        }
+        return -1
+    }
+    int e = scanString(p, n, i + 1)
+    if e >= n {
+        return -1
+    }
+    int k = i + 1
+    while k < e {
+        if scanByte(p, n, k) == 10 {
+            return -1
+        }
+        k = k + 1
+    }
+    return e + 1
+}

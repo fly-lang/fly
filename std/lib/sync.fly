@@ -2,6 +2,10 @@ namespace fly.sync
 
 import fly.runtime
 import fly.llvm
+import fly.data.List
+import fly.data.Queue
+import fly.data.Iterable
+import fly.data.Iterator
 
 // ── internal helpers ──────────────────────────────────────────────────────────
 
@@ -36,305 +40,795 @@ private pointer newI32() {
     return p
 }
 
-// ── Thread ────────────────────────────────────────────────────────────────────
-
-public struct Thread {
-    int id
+// runHeld — run `body` with a failure slot of its own, so that a failure of
+// the body does not leave the caller before it gives back what it holds (a
+// lock, a permit). Returns the slot: the caller releases, then calls endHeld.
+private pointer runHeld(const (void)() body) {
+    ulong size = 40
+    pointer slot = 0
+    runtime.mem_alloc(size, slot)
+    llvm.memset(slot, 0, size)
+    llvm.slotPokeT(slot, 24, body)
+    bool ran = false
+    runtime.fn_run(slot + 24, slot, ran)
+    llvm.slotFreeT(slot, 24, body)
+    if ran == false {
+        // a std built by the 0.18.0 seed: a body that fails leaves at once
+        body()
+    }
+    return slot
 }
 
-// spawnThread starts fn(arg) in a new thread whose stack reserves `stack` bytes,
-// rounded up to a multiple of 64 KiB; 0 reserves 8 MiB, the main thread's stack
-// on every platform. The stack is reserved, not committed: memory is taken as the
-// thread uses it.
-public Thread spawnThread(const pointer fn, const pointer arg, const ulong stack) {
-    Thread res = new Thread()
+// heldFailed — did the body runHeld ran fail.
+private bool heldFailed(const pointer slot) {
+    int code = 0
+    llvm.ptrReadInt(slot, 0, code)
+    return code != 0
+}
+
+// endHeld — the slot of runHeld is freed; a failure of the body becomes the
+// failure of this call, and so of its caller.
+private void endHeld(const pointer slot) {
+    int code = 0
+    llvm.ptrReadInt(slot, 0, code)
+    ulong size = 40
+    if code == 0 {
+        runtime.mem_free(slot, size)
+        return
+    }
+    bool raised = false
+    runtime.err_raise(slot, raised)
+    runtime.mem_free(slot, size)
+    if raised == false {
+        fail code, "a body failed"
+    }
+}
+
+// ── Thread ────────────────────────────────────────────────────────────────────
+// A thread's state is a 64-byte block the thread and its Thread share (the
+// layout is in the runtime, ObjHeapState.fly): the body, the failure slot the
+// body runs with, and a state word. Whoever comes last frees the block: the
+// thread, its Thread, or the `wait` call that started it.
+
+public class Thread {
+    pointer state
+    bool joined
+
+    public Thread(const pointer state) {
+        this.state = state
+        this.joined = false
+    }
+
+    // join — wait until the thread's body has returned. A failure of the body
+    // becomes the failure of join: its code, its message and what was attached
+    // to it. A second join returns at once.
+    public void join() {
+        if this.joined {
+            return
+        }
+        this.finish()
+        int mine = 0
+        runtime.thread_claim(this.state, mine)
+        if mine != 0 {
+            bool raised = false
+            runtime.err_raise(this.state + 16, raised)
+            if raised == false {
+                fail 1, "a thread failed"
+            }
+        }
+    }
+
+    // finish — wait until the body has returned; its failure stays in the
+    // state block.
+    void finish() {
+        if this.joined {
+            return
+        }
+        pointer word = this.state + 40
+        int s = 0
+        runtime.atomic_load_i32(word, s)
+        while (s & 1) == 0 {
+            runtime.futex_wait(word, s)
+            runtime.atomic_load_i32(word, s)
+        }
+        this.joined = true
+    }
+
+    // take — the state block of a thread that has ended, which now belongs to
+    // the caller (Group.wait): this Thread no longer frees it.
+    pointer take() {
+        pointer st = this.state
+        this.state = 0
+        return st
+    }
+
+    // A Thread deleted without join leaves its thread running. A failure of
+    // that thread's body then stops the program, as a failure nobody handles
+    // stops main.
+    delete() {
+        if this.state == 0 {
+            return
+        }
+        runtime.thread_drop(this.state)
+    }
+}
+
+// spawn starts `body` in a new thread and returns at once. The thread's stack
+// reserves 8 MiB, the main thread's stack on every platform; the memory is
+// taken as the thread uses it.
+public Thread spawn(const (void)() body) {
+    return fly.sync.spawn(body, 0)
+}
+
+// spawn with a stack of `stack` bytes, rounded up to a multiple of 64 KiB;
+// 0 reserves 8 MiB.
+public Thread spawn(const (void)() body, const ulong stack) {
+    pointer entry = 0
+    runtime.thread_entry(entry)
+    if entry == 0 {
+        fail 1, "threads need a program built by Fly 0.19.0 or later"
+    }
     ulong sz = stack
     if sz == 0 {
         sz = 8388608
     }
     ulong unit = 65536
     sz = (sz + unit - 1) / unit * unit
+    ulong size = 64
+    pointer st = 0
+    runtime.mem_alloc(size, st)
+    llvm.memset(st, 0, size)
+    llvm.slotPokeT(st, 0, body)
+    runtime.thread_adopt(st)
     int t = 0
-    runtime.thread_spawn(fn, arg, sz, t)
-    res.id = t
-    return res
+    runtime.thread_spawn(entry, st, sz, t)
+    if t == 0 - 1 {
+        runtime.thread_disown(st)
+        llvm.slotFreeT(st, 0, body)
+        runtime.mem_free(st, size)
+        fail 1, "the system could not start a thread"
+    }
+    return new Thread(st)
 }
 
 // ── Mutex ─────────────────────────────────────────────────────────────────────
-// Heap i32 state: 0=unlocked  1=locked
+// A lock: one thread holds it at a time. It protects nothing by itself: the
+// program takes it around the data several threads use.
+// State word: 0 = unlocked, 1 = locked.
 
-public struct Mutex {
-    pointer ptr
-}
+public class Mutex {
+    pointer word
+    pointer slot        // 40 bytes for `with`: the body's failure, then at 24 the body
 
-public Mutex newMutex() {
-    Mutex res = new Mutex()
-    res.ptr = fly.sync.newI32()
-    return res
-}
+    public Mutex() {
+        this.word = fly.sync.newI32()
+        ulong size = 40
+        pointer p = 0
+        runtime.mem_alloc(size, p)
+        llvm.memset(p, 0, size)
+        this.slot = p
+    }
 
-public void mutexLock(const Mutex m) {
-    bool done = false
-    while done == false {
-        int old = fly.sync.atomicCas(m.ptr, 0, 1)
-        if old == 0 {
-            done = true
-        } else {
-            runtime.futex_wait(m.ptr, old)
+    // lock — take the mutex, waiting while another thread holds it.
+    public void lock() {
+        bool done = false
+        while done == false {
+            int old = 0
+            runtime.atomic_cas_i32(this.word, 0, 1, old)
+            if old == 0 {
+                done = true
+            } else {
+                runtime.futex_wait(this.word, old)
+            }
         }
+    }
+
+    // unlock — give the mutex back and wake one thread waiting for it.
+    public void unlock() {
+        runtime.atomic_store_i32(this.word, 0)
+        int woken = 0
+        runtime.futex_wake(this.word, 1, woken)
+    }
+
+    // tryLock — take the mutex if it is free; false when another thread holds it.
+    public bool tryLock() {
+        int old = 0
+        runtime.atomic_cas_i32(this.word, 0, 1, old)
+        return old == 0
+    }
+
+    // with — run `body` holding the mutex. The mutex is given back when the
+    // body returns and when it fails; a failure of the body then goes on as
+    // the failure of with.
+    public void with(const (void)() body) {
+        this.lock()
+        llvm.slotPokeT(this.slot, 24, body)
+        bool ran = false
+        runtime.fn_run(this.slot + 24, this.slot, ran)
+        llvm.slotFreeT(this.slot, 24, body)
+        if ran == false {
+            // a std built by the 0.18.0 seed: a body that fails keeps the lock
+            body()
+        }
+        int code = 0
+        llvm.ptrReadInt(this.slot, 0, code)
+        if code == 0 {
+            this.unlock()
+            return
+        }
+        // the failure leaves the slot while the mutex is still held; from here
+        // on only the runtime is called, since this function is failing
+        bool raised = false
+        runtime.err_raise(this.slot, raised)
+        runtime.atomic_store_i32(this.word, 0)
+        int woken = 0
+        runtime.futex_wake(this.word, 1, woken)
+    }
+
+    delete() {
+        ulong four = 4
+        runtime.mem_free(this.word, four)
+        ulong size = 40
+        runtime.mem_free(this.slot, size)
     }
 }
 
-public void mutexUnlock(const Mutex m) {
-    fly.sync.atomicStore(m.ptr, 0)
-    int one = 1
-    int ignored = 0
-    runtime.futex_wake(m.ptr, one, ignored)
+// ── Channel ───────────────────────────────────────────────────────────────────
+// A queue between threads. `capacity` values wait in it: send waits while it
+// is full, receive waits while it is empty. Capacity 0 is a rendezvous: send
+// returns when a receiver has taken the value. There is no channel without a
+// limit: the capacity is always given.
+
+public class Channel<T> : Iterable<T> {
+    Queue<T> queue
+    Mutex m
+    long cap
+    bool closed
+    long sent           // values put in so far
+    long taken          // values taken out so far
+    pointer readers     // futex word, bumped when a value arrives or the channel closes
+    pointer writers     // futex word, bumped when a value leaves or the channel closes
+
+    public Channel(const long capacity) {
+        if capacity < 0 {
+            fail 1, "the capacity of a channel cannot be negative"
+        }
+        this.queue = new Queue<T>()
+        this.m = new Mutex()
+        this.cap = capacity
+        this.closed = false
+        this.sent = 0
+        this.taken = 0
+        ulong four = 4
+        pointer r = 0
+        runtime.mem_alloc(four, r)
+        llvm.memset(r, 0, four)
+        this.readers = r
+        pointer w = 0
+        runtime.mem_alloc(four, w)
+        llvm.memset(w, 0, four)
+        this.writers = w
+    }
+
+    // send — put `v` in the channel, waiting while it is full. It fails on a
+    // closed channel.
+    public void send(const T v) {
+        this.m.lock()
+        long room = this.cap
+        if room == 0 {
+            room = 1
+        }
+        while this.closed == false && (long)this.queue.size() >= room {
+            this.waitOn(this.writers)
+        }
+        if this.closed {
+            this.m.unlock()
+            fail 1, "send on a closed channel"
+        }
+        this.queue.enqueue(v)
+        this.sent = this.sent + 1
+        long mine = this.sent
+        this.bump(this.readers)
+        if this.cap == 0 {
+            // a rendezvous: until a receiver has taken this value
+            while this.taken < mine && this.closed == false {
+                this.waitOn(this.writers)
+            }
+        }
+        this.m.unlock()
+    }
+
+    // receive — take the oldest value, waiting while the channel is empty:
+    // true and the value, or false and the zero value of T once the channel
+    // is closed and empty.
+    public bool, T receive() {
+        this.m.lock()
+        while this.queue.isEmpty() && this.closed == false {
+            this.waitOn(this.readers)
+        }
+        if this.queue.isEmpty() {
+            this.m.unlock()
+            T none
+            return false, none
+        }
+        T v = this.queue.dequeue()
+        this.taken = this.taken + 1
+        this.bump(this.writers)
+        this.m.unlock()
+        return true, v
+    }
+
+    // close — no value can be sent any more; the values still in the channel
+    // are received, then receive gives false. Every waiting thread wakes.
+    public void close() {
+        this.m.lock()
+        this.closed = true
+        this.bump(this.readers)
+        this.bump(this.writers)
+        this.m.unlock()
+    }
+
+    // iterator — `for v in ch` receives until the channel is closed and empty.
+    // The caller deletes it.
+    public Iterator<T> iterator() {
+        return new ChannelIterator<T>(this)
+    }
+
+    // waitOn — give the mutex back, sleep until `word` is bumped, take it again.
+    void waitOn(const pointer word) {
+        int seq = 0
+        runtime.atomic_load_i32(word, seq)
+        this.m.unlock()
+        runtime.futex_wait(word, seq)
+        this.m.lock()
+    }
+
+    // bump — wake every thread sleeping on `word`.
+    void bump(const pointer word) {
+        int old = 0
+        runtime.atomic_fetch_add_i32(word, 1, old)
+        int woken = 0
+        runtime.futex_wake(word, 2147483647, woken)
+    }
+
+    delete() {
+        delete this.queue
+        delete this.m
+        ulong four = 4
+        runtime.mem_free(this.readers, four)
+        runtime.mem_free(this.writers, four)
+    }
 }
 
-public bool mutexTryLock(const Mutex m) {
-    int old = fly.sync.atomicCas(m.ptr, 0, 1)
-    return old == 0
+// ChannelIterator — the iterator of a Channel: hasNext waits for a value.
+public class ChannelIterator<T> : Iterator<T> {
+    Channel<T> ch
+    bool have
+    T value
+
+    public ChannelIterator(const Channel<T> ch) {
+        this.ch = ch
+        this.have = false
+    }
+
+    public bool hasNext() {
+        if this.have == false {
+            bool ok = false
+            T v
+            ok, v = this.ch.receive()
+            if ok {
+                this.value = v
+                this.have = true
+            }
+        }
+        return this.have
+    }
+
+    public T next() {
+        if this.hasNext() == false {
+            T none
+            return none
+        }
+        this.have = false
+        return this.value
+    }
 }
 
 // ── RWMutex ───────────────────────────────────────────────────────────────────
-// state: 0=idle  >0=N readers  -1=writer
-// waiters: queued writer count
+// A lock with two ways in: any number of readers together, or one writer
+// alone. For data read often and written seldom; a Mutex is enough otherwise.
+// state: 0 = idle, > 0 = that many readers, -1 = a writer.
 
-public struct RWMutex {
-    pointer state_ptr
-    pointer waiters_ptr
-}
+public class RWMutex {
+    pointer state
+    pointer waiters     // writers waiting
 
-public RWMutex newRWMutex() {
-    RWMutex res = new RWMutex()
-    res.state_ptr   = fly.sync.newI32()
-    res.waiters_ptr = fly.sync.newI32()
-    return res
-}
+    public RWMutex() {
+        this.state = fly.sync.newI32()
+        this.waiters = fly.sync.newI32()
+    }
 
-public void rwmutexRlock(const RWMutex rw) {
-    bool done = false
-    while done == false {
-        int s = fly.sync.atomicLoad(rw.state_ptr)
-        if s >= 0 {
-            int ns = s + 1
-            int old = fly.sync.atomicCas(rw.state_ptr, s, ns)
-            if old == s {
-                done = true
+    // readLock — enter as a reader, waiting while a writer holds the lock.
+    public void readLock() {
+        bool done = false
+        while done == false {
+            int s = fly.sync.atomicLoad(this.state)
+            if s >= 0 {
+                int old = fly.sync.atomicCas(this.state, s, s + 1)
+                if old == s {
+                    done = true
+                }
+            } else {
+                runtime.futex_wait(this.state, s)
             }
-        } else {
-            runtime.futex_wait(rw.state_ptr, s)
         }
+    }
+
+    // readUnlock — leave as a reader; the last one wakes the waiting writers.
+    public void readUnlock() {
+        int old = fly.sync.atomicAdd(this.state, 0 - 1)
+        if old == 1 {
+            int w = fly.sync.atomicLoad(this.waiters)
+            if w > 0 {
+                int woken = 0
+                runtime.futex_wake(this.state, 2147483647, woken)
+            }
+        }
+    }
+
+    // writeLock — enter as the writer, waiting while anyone holds the lock.
+    public void writeLock() {
+        int was = fly.sync.atomicAdd(this.waiters, 1)
+        bool done = false
+        while done == false {
+            int old = fly.sync.atomicCas(this.state, 0, 0 - 1)
+            if old == 0 {
+                was = fly.sync.atomicAdd(this.waiters, 0 - 1)
+                done = true
+            } else {
+                runtime.futex_wait(this.state, old)
+            }
+        }
+    }
+
+    // writeUnlock — leave as the writer and wake everyone waiting.
+    public void writeUnlock() {
+        fly.sync.atomicStore(this.state, 0)
+        int woken = 0
+        runtime.futex_wake(this.state, 2147483647, woken)
+    }
+
+    // withRead — run `body` as a reader. The lock is given back when the body
+    // returns and when it fails; its failure then goes on as withRead's.
+    public void withRead(const (void)() body) {
+        this.readLock()
+        pointer slot = fly.sync.runHeld(body)
+        this.readUnlock()
+        fly.sync.endHeld(slot)
+    }
+
+    // withWrite — run `body` as the writer; as withRead.
+    public void withWrite(const (void)() body) {
+        this.writeLock()
+        pointer slot = fly.sync.runHeld(body)
+        this.writeUnlock()
+        fly.sync.endHeld(slot)
+    }
+
+    delete() {
+        ulong four = 4
+        runtime.mem_free(this.state, four)
+        runtime.mem_free(this.waiters, four)
     }
 }
 
-public void rwmutexRunlock(const RWMutex rw) {
-    int old = fly.sync.atomicAdd(rw.state_ptr, 0 - 1)
-    if old == 1 {
-        int w = fly.sync.atomicLoad(rw.waiters_ptr)
-        if w > 0 {
-            int all = 2147483647
-            int ignored = 0
-            runtime.futex_wake(rw.state_ptr, all, ignored)
-        }
+// ── Group ─────────────────────────────────────────────────────────────────────
+// Threads started together and waited for together.
+
+public class Group {
+    List<Thread> threads
+
+    public Group() {
+        this.threads = new List<Thread>()
     }
-}
 
-public void rwmutexWlock(const RWMutex rw) {
-    int ignored = fly.sync.atomicAdd(rw.waiters_ptr, 1)
-    bool done = false
-    while done == false {
-        int neg1 = 0 - 1
-        int old = fly.sync.atomicCas(rw.state_ptr, 0, neg1)
-        if old == 0 {
-            ignored = fly.sync.atomicAdd(rw.waiters_ptr, 0 - 1)
-            done = true
-        } else {
-            runtime.futex_wait(rw.state_ptr, old)
-        }
+    // spawn — start `body` in a new thread of the group.
+    public void spawn(const (void)() body) {
+        Thread t = fly.sync.spawn(body, 0)
+        this.threads.add(t)
     }
-}
 
-public void rwmutexWunlock(const RWMutex rw) {
-    fly.sync.atomicStore(rw.state_ptr, 0)
-    int all = 2147483647
-    int ignored = 0
-    runtime.futex_wake(rw.state_ptr, all, ignored)
-}
-
-// ── WaitGroup ─────────────────────────────────────────────────────────────────
-
-public struct WaitGroup {
-    pointer ptr
-}
-
-public WaitGroup newWaitGroup() {
-    WaitGroup res = new WaitGroup()
-    res.ptr = fly.sync.newI32()
-    return res
-}
-
-public void wgAdd(const WaitGroup wg, const int n) {
-    int _ignored = fly.sync.atomicAdd(wg.ptr, n)
-}
-
-public void wgDone(const WaitGroup wg) {
-    // fetch_add returns old value; old==1 means counter just reached 0
-    int old = fly.sync.atomicAdd(wg.ptr, 0 - 1)
-    if old == 1 {
-        int all = 2147483647
-        int ignored = 0
-        runtime.futex_wake(wg.ptr, all, ignored)
+    // spawn with a stack of `stack` bytes (see fly.sync.spawn).
+    public void spawn(const (void)() body, const ulong stack) {
+        Thread t = fly.sync.spawn(body, stack)
+        this.threads.add(t)
     }
-}
 
-public void wgWait(const WaitGroup wg) {
-    bool done = false
-    while done == false {
-        int v = fly.sync.atomicLoad(wg.ptr)
-        if v == 0 {
-            done = true
-        } else {
-            runtime.futex_wait(wg.ptr, v)
+    // wait — wait until every thread of the group has ended. When bodies
+    // failed, wait fails with the first failure, in the order the threads were
+    // started; the others are attached to it. The group is then empty and can
+    // start threads again.
+    public void wait() {
+        pointer n = this.threads.size()
+        if n == 0 {
+            return
         }
+        // every state block leaves its Thread, so that the failures can be
+        // raised with no call but the runtime's
+        ulong bytes = (ulong)n * 8
+        pointer blocks = 0
+        runtime.mem_alloc(bytes, blocks)
+        pointer i = 0
+        while i < n {
+            Thread t = this.threads.get(i)
+            t.finish()
+            llvm.ptrPokeLong(blocks, i * 8, (long)t.take())
+            delete t
+            i = i + 1
+        }
+        this.threads.clear()
+        i = 0
+        while i < n {
+            long b = 0
+            llvm.ptrReadLong(blocks, i * 8, b)
+            pointer st = (pointer)b
+            int mine = 0
+            runtime.thread_claim(st, mine)
+            if mine != 0 {
+                bool raised = false
+                runtime.err_raise(st + 16, raised)
+                if raised == false {
+                    fail 1, "a thread of the group failed"
+                }
+            }
+            runtime.thread_drop(st)
+            i = i + 1
+        }
+        runtime.mem_free(blocks, bytes)
+    }
+
+    // A group deleted with threads nobody waited for leaves them running; a
+    // body that fails then stops the program (see Thread).
+    delete() {
+        pointer n = this.threads.size()
+        pointer i = 0
+        while i < n {
+            Thread t = this.threads.get(i)
+            delete t
+            i = i + 1
+        }
+        delete this.threads
     }
 }
 
 // ── Once ──────────────────────────────────────────────────────────────────────
-// State: 0=pending  1=in-progress  2=done
-//
-// Usage: if fly.sync.onceAcquire(o) { doInit(); fly.sync.onceRelease(o) }
+// A body that runs one time, whoever asks first. state: 0 = not run,
+// 1 = running, 2 = done.
 
-public struct Once {
-    pointer ptr
-}
+public class Once {
+    pointer state
 
-public Once newOnce() {
-    Once res = new Once()
-    res.ptr = fly.sync.newI32()
-    return res
-}
-
-// onceAcquire returns true to exactly the first caller.
-// All other callers block until onceRelease() is called.
-public bool onceAcquire(const Once o) {
-    bool res
-    bool done = false
-    while done == false {
-        int s = fly.sync.atomicLoad(o.ptr)
-        if s == 2 {
-            res = false
-            done = true
-        } elsif s == 0 {
-            int old = fly.sync.atomicCas(o.ptr, 0, 1)
-            if old == 0 {
-                res = true
-                done = true
-            } else {
-                runtime.futex_wait(o.ptr, 1)
-            }
-        } else {
-            runtime.futex_wait(o.ptr, 1)
-        }
+    public Once() {
+        this.state = fly.sync.newI32()
     }
-    return res
-}
 
-// onceRelease marks initialisation done and unblocks all waiters.
-public void onceRelease(const Once o) {
-    fly.sync.atomicStore(o.ptr, 2)
-    int all = 2147483647
-    int ignored = 0
-    runtime.futex_wake(o.ptr, all, ignored)
+    // run — run `body` if no call has run it to its end yet; a thread that
+    // arrives while it runs waits for it. A body that fails is the failure of
+    // this call, and is not done: the next call runs it again.
+    public void run(const (void)() body) {
+        bool mine = false
+        while mine == false {
+            int s = fly.sync.atomicLoad(this.state)
+            if s == 2 {
+                return
+            }
+            if s == 0 {
+                int old = fly.sync.atomicCas(this.state, 0, 1)
+                if old == 0 {
+                    mine = true
+                }
+            } else {
+                runtime.futex_wait(this.state, 1)
+            }
+        }
+        pointer slot = fly.sync.runHeld(body)
+        int next = 2
+        if fly.sync.heldFailed(slot) {
+            next = 0
+        }
+        fly.sync.atomicStore(this.state, next)
+        int woken = 0
+        runtime.futex_wake(this.state, 2147483647, woken)
+        fly.sync.endHeld(slot)
+    }
+
+    delete() {
+        ulong four = 4
+        runtime.mem_free(this.state, four)
+    }
 }
 
 // ── Semaphore ─────────────────────────────────────────────────────────────────
+// A count of permits: acquire takes one, waiting while there is none; release
+// gives one back.
 
-public struct Semaphore {
-    pointer ptr
-}
+public class Semaphore {
+    pointer permits
 
-public Semaphore newSemaphore(const int initial) {
-    Semaphore res = new Semaphore()
-    pointer p = fly.sync.newI32()
-    fly.sync.atomicStore(p, initial)
-    res.ptr = p
-    return res
-}
+    public Semaphore(const int permits) {
+        if permits < 0 {
+            fail 1, "a semaphore cannot start with a negative count"
+        }
+        this.permits = fly.sync.newI32()
+        fly.sync.atomicStore(this.permits, permits)
+    }
 
-public void semaphoreAcquire(const Semaphore s) {
-    bool done = false
-    while done == false {
-        int v = fly.sync.atomicLoad(s.ptr)
-        if v > 0 {
-            int old = fly.sync.atomicCas(s.ptr, v, v - 1)
-            if old == v {
-                done = true
+    // acquire — take a permit, waiting while there is none.
+    public void acquire() {
+        bool done = false
+        while done == false {
+            int v = fly.sync.atomicLoad(this.permits)
+            if v > 0 {
+                int old = fly.sync.atomicCas(this.permits, v, v - 1)
+                if old == v {
+                    done = true
+                }
+            } else {
+                runtime.futex_wait(this.permits, 0)
             }
-        } else {
-            runtime.futex_wait(s.ptr, 0)
         }
     }
-}
 
-public void semaphoreRelease(const Semaphore s) {
-    int ignored = fly.sync.atomicAdd(s.ptr, 1)
-    int one = 1
-    runtime.futex_wake(s.ptr, one, ignored)
-}
+    // release — give a permit back and wake one thread waiting for it.
+    public void release() {
+        fly.sync.atomicAdd(this.permits, 1)
+        int woken = 0
+        runtime.futex_wake(this.permits, 1, woken)
+    }
 
-public bool semaphoreTryAcquire(const Semaphore s) {
-    int v = fly.sync.atomicLoad(s.ptr)
-    if v > 0 {
-        int old = fly.sync.atomicCas(s.ptr, v, v - 1)
-        return old == v
-    } else {
+    // tryAcquire — take a permit if there is one; false when there is none.
+    public bool tryAcquire() {
+        int v = fly.sync.atomicLoad(this.permits)
+        if v > 0 {
+            int old = fly.sync.atomicCas(this.permits, v, v - 1)
+            return old == v
+        }
         return false
     }
+
+    // with — run `body` holding a permit, given back when the body returns
+    // and when it fails; its failure then goes on as with's.
+    public void with(const (void)() body) {
+        this.acquire()
+        pointer slot = fly.sync.runHeld(body)
+        this.release()
+        fly.sync.endHeld(slot)
+    }
+
+    delete() {
+        ulong four = 4
+        runtime.mem_free(this.permits, four)
+    }
 }
 
-// ── Release ───────────────────────────────────────────────────────────────────
-// Every primitive above keeps its state in a small heap slot. These give it
-// back: call one only when no thread can touch the primitive any more (a mutex
-// unlocked, a wait group drained). Each clears the handle, so freeing twice is a
-// no-op rather than a double free.
+// ── Condition ─────────────────────────────────────────────────────────────────
+// A place to sleep until another thread says the data changed. It belongs to
+// a Mutex, the one that protects that data: wait is called holding it, and
+// always in a loop that tests the data again, since a thread may wake with
+// nothing changed.
 
-public void mutexFree(const Mutex m) {
-    if m.ptr != 0 {
-        runtime.mem_free(m.ptr, 4)
+public class Condition {
+    Mutex m
+    pointer seq         // futex word, one more at every signal and broadcast
+
+    public Condition(const Mutex m) {
+        this.m = m
+        this.seq = fly.sync.newI32()
     }
-    m.ptr = 0
+
+    // wait — give the mutex back, sleep until a signal or a broadcast, take
+    // the mutex again.
+    public void wait() {
+        int seen = fly.sync.atomicLoad(this.seq)
+        this.m.unlock()
+        runtime.futex_wait(this.seq, seen)
+        this.m.lock()
+    }
+
+    // signal — wake one waiting thread.
+    public void signal() {
+        fly.sync.atomicAdd(this.seq, 1)
+        int woken = 0
+        runtime.futex_wake(this.seq, 1, woken)
+    }
+
+    // broadcast — wake every waiting thread.
+    public void broadcast() {
+        fly.sync.atomicAdd(this.seq, 1)
+        int woken = 0
+        runtime.futex_wake(this.seq, 2147483647, woken)
+    }
+
+    // The mutex is not this object's: it stays.
+    delete() {
+        ulong four = 4
+        runtime.mem_free(this.seq, four)
+    }
 }
 
-public void rwMutexFree(const RWMutex rw) {
-    if rw.state_ptr != 0 {
-        runtime.mem_free(rw.state_ptr, 4)
+// ── Atomics ───────────────────────────────────────────────────────────────────
+// A number several threads read and change with no lock: every operation
+// happens whole.
+
+public class AtomicInt {
+    pointer cell
+
+    public AtomicInt(const int value) {
+        this.cell = fly.sync.newI32()
+        fly.sync.atomicStore(this.cell, value)
     }
-    if rw.waiters_ptr != 0 {
-        runtime.mem_free(rw.waiters_ptr, 4)
+
+    public int get() {
+        return fly.sync.atomicLoad(this.cell)
     }
-    rw.state_ptr = 0
-    rw.waiters_ptr = 0
+
+    public void set(const int value) {
+        fly.sync.atomicStore(this.cell, value)
+    }
+
+    // add — add `delta` and return the new value.
+    public int add(const int delta) {
+        return fly.sync.atomicAdd(this.cell, delta) + delta
+    }
+
+    // compareAndSet — put `desired` if the value is `expected`; true when it was.
+    public bool compareAndSet(const int expected, const int desired) {
+        return fly.sync.atomicCas(this.cell, expected, desired) == expected
+    }
+
+    delete() {
+        ulong four = 4
+        runtime.mem_free(this.cell, four)
+    }
 }
 
-public void waitGroupFree(const WaitGroup wg) {
-    if wg.ptr != 0 {
-        runtime.mem_free(wg.ptr, 4)
-    }
-    wg.ptr = 0
-}
+public class AtomicLong {
+    pointer cell
 
-public void onceFree(const Once o) {
-    if o.ptr != 0 {
-        runtime.mem_free(o.ptr, 4)
+    public AtomicLong(const long value) {
+        ulong eight = 8
+        pointer p = 0
+        runtime.mem_alloc(eight, p)
+        llvm.ptrPokeLong(p, 0, value)
+        this.cell = p
     }
-    o.ptr = 0
-}
 
-public void semaphoreFree(const Semaphore s) {
-    if s.ptr != 0 {
-        runtime.mem_free(s.ptr, 4)
+    public long get() {
+        long v = 0
+        runtime.atomic_load_i64(this.cell, v)
+        return v
     }
-    s.ptr = 0
+
+    public void set(const long value) {
+        runtime.atomic_store_i64(this.cell, value)
+    }
+
+    // add — add `delta` and return the new value.
+    public long add(const long delta) {
+        long before = 0
+        runtime.atomic_fetch_add_i64(this.cell, delta, before)
+        return before + delta
+    }
+
+    // compareAndSet — put `desired` if the value is `expected`; true when it was.
+    public bool compareAndSet(const long expected, const long desired) {
+        long found = 0
+        runtime.atomic_cas_i64(this.cell, expected, desired, found)
+        return found == expected
+    }
+
+    delete() {
+        ulong eight = 8
+        runtime.mem_free(this.cell, eight)
+    }
 }

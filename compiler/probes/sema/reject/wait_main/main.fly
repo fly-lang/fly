@@ -1,0 +1,3 @@
+// fly-lang/fly#433: the end of `main` already waits for every thread.
+void main() wait {
+}

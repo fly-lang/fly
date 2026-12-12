@@ -12,7 +12,6 @@ import fly.compiler.codegen.CodeGenError
 import fly.compiler.codegen.CodeGenEscape
 import llvm.api.*
 import fly.os.io
-import fly.str
 import fly.data.List
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -87,8 +86,7 @@ public class CodeGenStmt {
                 // Sema decided NRVO and dropped the assignment at `return name`,
                 // so a body emitted without its slot bound would hand back
                 // nothing. Say so instead of miscompiling in silence.
-                io.printErrLn(str.concat("error: internal: return slot not bound for NRVO local '",
-                        str.concat(v.getName(), "'")))
+                io.printErrLn("error: internal: return slot not bound for NRVO local '{v.getName()}'")
             }
         }
         if useNrvo {
@@ -264,7 +262,7 @@ public class CodeGenStmt {
             llvm.constInt(i32Ty, 2, false, two)
             pointer twice
             llvm.buildICmp(cge.getBuilder(), 32, rc, two, "ddtwice", twice)
-            cge.trapIf(twice, str.concat("double delete of a '", str.concat(cls.getName(), "'")), "ddel")
+            cge.trapIf(twice, "double delete of a '{cls.getName()}'", "ddel")
         }
         CodeGenStmt.emitDeleteSlot(cge, cls, slot)
         // a failure comes back only from a destructor: when every class the
@@ -573,7 +571,7 @@ public class CodeGenStmt {
         llvm.buildCondBr(b, cv, thenBB, nextBB, cbr)
         cge.setTerminated(true)
         // each branch knows what the condition proves for it; after the `if`,
-        // what every branch that reaches its end knows (CodeGenNull)
+        // what every branch that reaches its end knows (NullState.fly)
         NullFacts nn = cge.getNull()
         NullState base = nn.save(false)
 
@@ -639,7 +637,7 @@ public class CodeGenStmt {
             cge.br(condBB)
         }
         // what was known before the loop holds in it only if the loop does not
-        // write it (CodeGenNull)
+        // write it (NullState.fly)
         NullFacts nn = cge.getNull()
         nn.loopBegin()
         NullState atHead = nn.save(false)
@@ -724,7 +722,7 @@ public class CodeGenStmt {
 
         pointer sel = cge.gen(node.getExpr())
         // every case starts from what the selector left; after the switch,
-        // what held before and no case wrote (CodeGenNull)
+        // what held before and no case wrote (NullState.fly)
         NullFacts nn = cge.getNull()
         NullState atSel = nn.save(false)
         pointer swMark = nn.mark()

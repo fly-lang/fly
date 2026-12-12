@@ -1,0 +1,12 @@
+// fly-lang/fly#429: `wipe` frees what a body creates; an abstract method has
+// no body.
+abstract class Handler {
+
+    public Handler() {
+    }
+
+    abstract void serve(const int id) wipe
+}
+
+void main() {
+}

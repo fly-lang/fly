@@ -11,7 +11,7 @@ import fly.assert
 
 // ─────────────────────────────────────────────────────────────────────────────
 // RuntimeLinuxSuite — exhaustive coverage of the Linux runtime (fly.runtime,
-// backed by RuntimeLinux.fly: Win32 + UCRT). Suite/case form, compiled with
+// backed by linux/runtime.fly: Win32 + UCRT). Suite/case form, compiled with
 // --test. Each category *Test method groups related primitives; each case does a
 // round-trip (write → read back → assert) and cleans up its temp state. The
 // portable primitives (mem/atomic/str_slot/time/fs/env/io) are shared across all

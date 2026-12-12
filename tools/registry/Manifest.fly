@@ -41,13 +41,13 @@ class Manifest : fly.meta.Manifest {
         // the top directory next to fly.exe, on Linux and macOS in bin/
         // (fly-lang/fly#365).
         { name = "fly-registry-windows", os = "windows", artifact = "fly-registry", srcDirs = { "lib" },
-          entry = "lib/FlyRegistry.fly", libDirs = { "@out/lib" },
+          entry = "lib/main.fly", libDirs = { "@out/lib" },
           flags = { "--runtime-lib-dir", "@out/lib" } },
         { name = "fly-registry-linux", os = "linux", artifact = "fly-registry", dir = "bin", srcDirs = { "lib" },
-          entry = "lib/FlyRegistry.fly", libDirs = { "@out/lib" }, rpaths = { "$ORIGIN/../lib" },
+          entry = "lib/main.fly", libDirs = { "@out/lib" }, rpaths = { "$ORIGIN/../lib" },
           flags = { "--runtime-lib-dir", "@out/lib" } },
         { name = "fly-registry-macos", os = "macos", artifact = "fly-registry", dir = "bin", srcDirs = { "lib" },
-          entry = "lib/FlyRegistry.fly", libDirs = { "@out/lib" }, rpaths = { "$ORIGIN/../lib" },
+          entry = "lib/main.fly", libDirs = { "@out/lib" }, rpaths = { "$ORIGIN/../lib" },
           flags = { "--runtime-lib-dir", "@out/lib" } }
     }
 }

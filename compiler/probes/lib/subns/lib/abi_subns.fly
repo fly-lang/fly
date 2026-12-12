@@ -1,0 +1,6 @@
+namespace abi_subns
+
+// The library's namespace has the library's name: its header is abi_subns.fly.h.
+public int version() {
+    return 7
+}

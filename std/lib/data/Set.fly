@@ -1,0 +1,114 @@
+namespace fly.data
+
+// Set<T> — unordered hash set over a RawTable of keys alone (fly-lang/fly#387);
+// an element is stored at most once. Elements are hashed with hash() and told
+// apart with equals(), as Map keys: a class element implements Hashable. The
+// hash is mixed with a random seed drawn once per process (fly-lang/fly#327):
+// the order of values() changes between runs. Ownership: add clones owned
+// elements (string); remove, clear and delete release them. Sizes are `pointer`
+// (the Fly usize).
+public class Set<T : Hashable<T>> : Iterable<T> {
+    RawTable<T, bool> table
+    pointer mods            // structural changes so far: what an iterator checks (fly-lang/fly#395)
+
+    public Set() {
+        this.table = new RawTable<T, bool>(false)
+        this.mods = 0
+    }
+
+    public void add(const T key) {
+        if this.table.add(key) {
+            this.mods = this.mods + 1
+        }
+    }
+
+    public bool has(const T key) {
+        return this.table.has(key)
+    }
+
+    public void remove(const T key) {
+        if this.table.remove(key) {
+            this.mods = this.mods + 1
+        }
+    }
+
+    // iterator — a new iterator over the elements, in the order of values()
+    // (unspecified), with no copy (fly-lang/fly#395). The caller deletes it.
+    public Iterator<T> iterator() {
+        return new SetIterator<T>(this)
+    }
+
+    public pointer size() {
+        return this.table.count
+    }
+
+    // values — the elements, in a new List the caller deletes (fly-lang/fly#213),
+    // in an unspecified order (it follows the buckets, see above).
+    public List<T> values() {
+        return this.table.keys()
+    }
+
+    // clear — release every element and the storage: the container is empty, as a
+    // new one, and may be filled again.
+    public void clear() {
+        this.mods = this.mods + 1
+        this.table.clear()
+    }
+
+    // delete() — the elements and the storage go with the container.
+    delete() {
+        delete this.table
+    }
+}
+
+// SetIterator — the iterator of a Set: bucket by bucket.
+public class SetIterator<T : Hashable<T>> : Iterator<T> {
+    Set<T> set
+    pointer at              // the next occupied bucket, or cap at the end
+    pointer seen
+
+    public SetIterator(const Set<T> set) {
+        this.set = set
+        this.at = 0
+        this.seen = set.mods
+        this.seek()
+    }
+
+    public bool hasNext() {
+        this.check()
+        return this.at < this.set.table.cap
+    }
+
+    public T next() {
+        this.check()
+        T res
+        RawTable<T, bool> t = this.set.table
+        if this.at >= t.cap {
+            return res
+        }
+        fly.llvm.slotReadT(t.keys, this.at * t.kstride, res)
+        this.at = this.at + 1
+        this.seek()
+        return res
+    }
+
+    // seek — move `at` to the first occupied bucket from where it is.
+    private void seek() {
+        RawTable<T, bool> t = this.set.table
+        while this.at < t.cap {
+            byte fl = 0
+            fly.llvm.ptrByteAt(t.flags, this.at, fl)
+            if fl == 1 {
+                return
+            }
+            this.at = this.at + 1
+        }
+    }
+
+    // check — fails when the set changed since this iterator was made.
+    private void check() {
+        if this.seen != this.set.mods {
+            fail 2988, "container changed during iteration"
+        }
+    }
+}

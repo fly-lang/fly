@@ -24,6 +24,9 @@
 #   8. fly init, the target paths of fly build, --entry, fly test and fly fmt
 #      do what they say (fly-lang/fly#347), and a workspace (Workspace.fly)
 #      builds, tests and cleans its packages with its own (fly-lang/fly#297).
+#   9. fly build runs independent targets at the same time, -j 1 one by one;
+#      a failed target skips the ones that read its output, and the lines come
+#      in the manifest's order (fly-lang/fly#72).
 # Run from stage2.ps1 (STAGE=2 by default). Exit 0 = all checks passed.
 # -----------------------------------------------------------------------------
 $ErrorActionPreference = 'Stop'
@@ -55,7 +58,7 @@ $R = ".fly/bootstrap/stage$STAGE"
 $want = @('fly.exe', 'fly-lsp.exe', 'fly-registry.exe', 'fly_compiler.dll', 'fly_runtime.dll',
           'LLVM-C.dll', 'ld.lld.exe', 'lldb.exe', 'liblldb.dll',
           'lldb-dap.exe', 'mingw/lib/crt2.o', 'lib/fly_std_lib.lib', 'lib/fly_runtime_lib.lib',
-          'lib/fly_tls_stub.lib', 'lib/fly_tls_lib.lib', 'lib/llvm.fly.h', 'lib/str.fly.h')
+          'lib/fly_tls_stub.lib', 'lib/fly_tls_lib.lib', 'lib/llvm.fly.h', 'lib/fly/str.fly.h')
 foreach ($a in $want) {
     if (-not (Test-Path "$R/$a")) { Write-Host "  FAIL  $R/$a missing"; exit 1 }
 }
@@ -281,6 +284,83 @@ if ($nrc -eq 0 -or -not (Get-Content "$P/build4.log" -Raw).Contains("error: depe
     Write-Host "  FAIL  a dependency with no library target (exit $nrc):"; Get-Content "$P/build4.log"; exit 1
 }
 Write-Host '  ok    a dependency with no library target stops the build, and says so'
+# A namespace belongs to one package, `fly.*` to the toolchain (fly-lang/fly#415):
+# a second dependency declaring `namespace greet` stops the build before anything
+# is compiled, naming both packages (it used to be a duplicate symbol at link, or
+# nothing); one declaring `fly.str` is refused; with a namespace of its own it builds.
+$greetManifest | Set-Content "$P/greet/Manifest.fly" -Encoding UTF8
+New-Item -ItemType Directory -Force "$P/hello/src" | Out-Null
+$greetManifest.Replace('"greet"', '"hello"') | Set-Content "$P/hello/Manifest.fly" -Encoding UTF8
+$helloSource = @'
+namespace greet
+
+public string other() {
+    return "other"
+}
+'@
+$helloSource | Set-Content "$P/hello/src/hello.fly" -Encoding UTF8
+$twoDeps = 'new Dependency("greet", "", "", "", "", "", "", "../greet"), new Dependency("hello", "", "", "", "", "", "", "../hello")'
+$appManifest = Get-Content "$P/app/Manifest.fly" -Raw
+$appManifest.Replace('new Dependency("greet", "", "", "", "", "", "", "../greet")', $twoDeps) | Set-Content "$P/app/Manifest.fly" -Encoding UTF8
+$nrc = Invoke-AppBuild "$P/build5.log"
+$nlog = Get-Content "$P/build5.log" -Raw
+if ($nrc -eq 0 -or -not $nlog.Contains("error: namespace 'greet' is declared by package 'greet' and by package 'hello'") -or $nlog.Contains('  fly greet')) {
+    Write-Host "  FAIL  two packages declaring one namespace (exit $nrc):"; Get-Content "$P/build5.log"; exit 1
+}
+Write-Host '  ok    two packages declaring one namespace stop the build before it compiles, naming both'
+$helloSource.Replace('namespace greet', 'namespace fly.str') | Set-Content "$P/hello/src/hello.fly" -Encoding UTF8
+$nrc = Invoke-AppBuild "$P/build6.log"
+if ($nrc -eq 0 -or -not (Get-Content "$P/build6.log" -Raw).Contains("error: package 'hello' declares namespace 'fly.str': 'fly.*' belongs to the Fly toolchain")) {
+    Write-Host "  FAIL  a dependency declaring fly.str (exit $nrc):"; Get-Content "$P/build6.log"; exit 1
+}
+Write-Host '  ok    a dependency declaring a namespace of fly.* stops the build'
+$helloSource.Replace('namespace greet', 'namespace hello') | Set-Content "$P/hello/src/hello.fly" -Encoding UTF8
+if ((Invoke-AppBuild "$P/build7.log") -ne 0) { Write-Host '  FAIL  two dependencies with namespaces of their own'; Get-Content "$P/build7.log" | Select-Object -Last 10; exit 1 }
+Write-Host '  ok    two dependencies with namespaces of their own build'
+# A package imports the namespaces of the packages its Manifest.fly lists, not
+# of the ones it reaches through them (fly-lang/fly#416): `greet` depends on
+# `hello`, `app` on `greet` alone. `greet` imports `hello`; `app` importing it
+# too is an error that names both packages; with `hello` in its manifest it builds.
+@'
+class Manifest : fly.meta.Manifest {
+    string name = "greet"
+    string version = "1.0.0"
+    Dependency[] dependencies = { new Dependency("hello", "", "", "", "", "", "", "../hello") }
+    Target[] targets = { { name = "greet", lib = "static", srcDirs = { "src" } } }
+}
+'@ | Set-Content "$P/greet/Manifest.fly" -Encoding UTF8
+@'
+namespace greet
+
+import hello
+
+public string word() {
+    return hello.other()
+}
+'@ | Set-Content "$P/greet/src/greet.fly" -Encoding UTF8
+$appManifest | Set-Content "$P/app/Manifest.fly" -Encoding UTF8
+@'
+import fly.os.io
+import greet
+import hello
+
+void main() {
+    io.printLn(greet.word())
+    io.printLn(hello.other())
+}
+'@ | Set-Content "$P/app/src/main.fly" -Encoding UTF8
+$nrc = Invoke-AppBuild "$P/build8.log"
+$want = "namespace 'hello' belongs to package 'hello', which is not a dependency of 'app'"
+$log8 = Get-Content "$P/build8.log" -Raw
+if ($nrc -eq 0 -or -not $log8.Contains($want) -or $log8.Contains('greet.fly.h')) {
+    Write-Host "  FAIL  importing the namespace of a dependency of a dependency (exit $nrc):"; Get-Content "$P/build8.log"; exit 1
+}
+Write-Host '  ok    a namespace reached only through a dependency is not importable, and the error names both packages'
+$appManifest.Replace('new Dependency("greet", "", "", "", "", "", "", "../greet")', $twoDeps) | Set-Content "$P/app/Manifest.fly" -Encoding UTF8
+if ((Invoke-AppBuild "$P/build9.log") -ne 0) { Write-Host '  FAIL  the program with the dependency declared'; Get-Content "$P/build9.log" | Select-Object -Last 10; exit 1 }
+$dr = (& "$P/app/.fly/debug/app.exe" 2>&1 | Out-String).Trim() -replace "`r", ''
+if ($dr -ne "other`nother") { Write-Host "  FAIL  with the dependency declared: the program printed '$dr'"; exit 1 }
+Write-Host '  ok    once the manifest lists it, the program imports it and builds'
 
 
 # A target is linked again when a library it reads has changed (fly-lang/fly#310):
@@ -610,6 +690,9 @@ $cliErrors = @(
     @(@('build', '--profile', 'a', '--profile', 'b'), "option '--profile' given twice"),
     @(@('build', '--target', 'nope'), "no target named 'nope' in the manifest"),
     @(@('build', 'extra'), "unexpected argument 'extra'"),
+    @(@('build', '-j', '0'), "option '-j' needs a number of 1 or more, not '0'"),
+    @(@('build', '--jobs', 'x'), "option '--jobs' needs a number of 1 or more, not 'x'"),
+    @(@('build', '-j', '2', '--jobs', '2'), 'cannot specify both -j and --jobs'),
     @(@('test', '--bogus'), "unknown option '--bogus' for fly test"),
     @(@('clean', '--bogus'), "unknown option '--bogus' for fly clean"),
     @(@('run', 'a', 'b'), "unexpected argument 'a'"),
@@ -957,6 +1040,95 @@ if ($wo -match 'rc=0' -or -not $wo.Contains("error: package 'none' of Workspace.
     Write-Host '  FAIL  a package with no manifest:'; Write-Host $wo; exit 1
 }
 Write-Host '  ok    a workspace names directories below it, each with its Manifest.fly'
+
+# -- 9. independent targets at the same time (fly-lang/fly#72) ------------------------
+# A stand-in compiler (FLYLANG_BIN names the directory of the fly that compiles)
+# leaves a file in FAKE_MARKS and waits, up to 10 s, for a second one: two targets
+# that read nothing of each other both succeed only when fly build runs them at the
+# same time; with -j 1 the first one waits in vain and fails.
+$P = Join-Path (Resolve-Path $OUT).Path 'parallel'
+Remove-Item $P -Recurse -Force -ErrorAction SilentlyContinue
+foreach ($d in 'fake', 'marks', 'proj/a', 'proj/b', 'proj/app') { New-Item -ItemType Directory -Force "$P/$d" | Out-Null }
+@'
+import fly.os.env
+import fly.os.fs
+import fly.os.time
+
+void main() {
+    string marks = env.get("FAKE_MARKS")
+    string mine = ""
+    fs.File f = new fs.File()
+    mine, f = fs.tempFile(marks, "run")
+    fs.close(f)
+    time.Duration tick = new time.Duration()
+    tick.nsec = 100000000
+    int waited = 0
+    while waited < 100 {
+        fs.DirEntries d = fs.dirRead(marks)
+        ulong n = d.len
+        fs.dirEntriesFree(d)
+        if n >= 2 {
+            env.exit(0)
+        }
+        time.sleep(tick)
+        waited = waited + 1
+    }
+    env.exit(1)
+}
+'@ | Set-Content "$P/fake/main.fly" -Encoding UTF8
+Push-Location "$P/fake"
+try { $fo = & $FLY -o fly.exe 2>&1 | Out-String; $frc = $LASTEXITCODE } finally { Pop-Location }
+if ($frc -ne 0) { Write-Host '  FAIL  the stand-in compiler does not build:'; Write-Host $fo; exit 1 }
+@'
+import fly.meta.*
+
+class Manifest : fly.meta.Manifest {
+    string name = "par"
+    string version = "1.0.0"
+    Target[] targets = {
+        { name = "a", lib = "static", artifact = "a", dir = "lib", srcDirs = { "a" } },
+        { name = "b", lib = "static", artifact = "b", dir = "lib", srcDirs = { "b" } },
+        { name = "app", dir = "bin", srcDirs = { "app" }, libDirs = { "@out/lib" } }
+    }
+}
+'@ | Set-Content "$P/proj/Manifest.fly" -Encoding UTF8
+"namespace pa`n`npublic int one() {`n    return 1`n}" | Set-Content "$P/proj/a/pa.fly" -Encoding UTF8
+"namespace pb`n`npublic int two() {`n    return 2`n}" | Set-Content "$P/proj/b/pb.fly" -Encoding UTF8
+"import fly.os.io`nimport pa`nimport pb`n`nvoid main() {`n    io.printLn(`"sum`")`n    int s = pa.one() + pb.two()`n}" |
+    Set-Content "$P/proj/app/main.fly" -Encoding UTF8
+# Invoke-Fake ARGS... - fly build ARGS in the project, the stand-in compiling;
+# its output, `rc=<exit>` last.
+function Invoke-Fake {
+    Remove-Item "$P/marks/*" -Force -ErrorAction SilentlyContinue
+    $env:FLYLANG_BIN = "$P/fake"; $env:FAKE_MARKS = "$P/marks"
+    try { return Invoke-In "$P/proj" build --force @args } finally {
+        Remove-Item Env:FLYLANG_BIN, Env:FAKE_MARKS -ErrorAction SilentlyContinue
+    }
+}
+$po = Invoke-Fake -j 2
+if ($po -notmatch 'rc=0' -or $po -notmatch '(?s)  fly a\s+  fly b\s+  fly app') {
+    Write-Host '  FAIL  fly build -j 2 did not run a and b at the same time:'; Write-Host $po; exit 1
+}
+$po = Invoke-Fake -j 1
+if ($po -notmatch 'rc=1' -or $po -notmatch '(?m)^  skipped app \(needs a\)\s*$') {
+    Write-Host '  FAIL  fly build -j 1 ran a and b at the same time:'; Write-Host $po; exit 1
+}
+Write-Host '  ok    fly build runs two targets that read nothing of each other at the same time, -j 1 one by one'
+# With the real compiler: `a` fails, `b` beside it is built, `app` (reading the
+# lib/ that `a` writes) is skipped; the error of `a` comes right after its line.
+"namespace pa`n`npublic int one() {`n    retrn 1`n}" | Set-Content "$P/proj/a/pa.fly" -Encoding UTF8
+$po = Invoke-In "$P/proj" build
+$want = '(?s)^  fly a\s+[^\n]*pa\.fly:4:5: error: [^\n]*\n.*  fly b\s+  skipped app \(needs a\)\s+rc=1\s*$'
+if ($po -notmatch $want -or -not (Test-Path "$P/proj/.fly/debug/lib/b.lib") -or (Test-Path "$P/proj/.fly/debug/bin/app.exe")) {
+    Write-Host '  FAIL  a failed target, the one beside it and the one reading its output:'; Write-Host $po; exit 1
+}
+"namespace pa`n`npublic int one() {`n    return 1`n}" | Set-Content "$P/proj/a/pa.fly" -Encoding UTF8
+$po = Invoke-In "$P/proj" build
+if ($po -notmatch 'rc=0' -or $po -notmatch '(?s)  fly a\s+  up-to-date b\s+  fly app' -or
+        -not (Test-Path "$P/proj/.fly/debug/bin/app.exe")) {
+    Write-Host '  FAIL  the build after the fix:'; Write-Host $po; exit 1
+}
+Write-Host '  ok    a failed target skips the one that reads its output, builds the one beside it; lines in the manifest order'
 
 Write-Host 'test_fly_build: all checks passed'
 exit 0

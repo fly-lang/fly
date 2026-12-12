@@ -1,0 +1,6 @@
+namespace probe.extend
+
+// the library's part of the namespace, shipped to programs in extend.fly.h
+public int one() {
+    return 1
+}

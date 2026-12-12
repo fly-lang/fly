@@ -12,7 +12,6 @@ import fly.os.time.Time
 import fly.os.time.Duration
 import fly.compiler.basic.*
 import fly.compiler.target.*
-import fly.compiler.target
 import fly.compiler.ast.*
 import fly.compiler.parser.Parser
 import fly.compiler.sema.*
@@ -22,11 +21,12 @@ import fly.compiler.frontend.CompilerInstance
 import fly.compiler.frontend.ASTModuleCache
 import fly.compiler.frontend.installLibDir
 import fly.compiler.manifest.*
+import fly.compiler.target.host
 
 // ─────────────────────────────────────────────────────────────────────────────
 // LspAnalyzer — compiler integration: compile() plus the navigation features.
 // Its shape follows from one property of the compiler's resolved tree (see
-// LspNav.fly's header): identifier uses are re-resolved by NAME through the
+// LspNavVisitor.fly's header): identifier uses are re-resolved by NAME through the
 // SymbolTable scopes Sema built, because the resolved tree keeps no per-use
 // nodes.
 //
@@ -185,7 +185,7 @@ public class LspRun {
         this.diags = new DiagnosticsEngine(this.opts, this.consumer, this.sm)
         this.fo = new FrontendOptions("")
         this.cgo = new CodeGenOptions()
-        this.topts = new TargetOptions(target.hostTripleStr())
+        this.topts = new TargetOptions(host.tripleStr())
         this.ci = new CompilerInstance(this.diags, this.fo, this.cgo, this.topts)
     }
 
@@ -395,6 +395,8 @@ public List<string> declarationKeywords() {
     k.add("abstract")
     k.add("final")
     k.add("nofail")
+    k.add("wipe")
+    k.add("wait")
     return k
 }
 
@@ -580,7 +582,7 @@ public class LspAnalyzer {
     // names it in comments AND emits it inside a string literal, since its job
     // is to write manifests. Only a DECLARATION line counts: one starting with
     // `class`/`public class` that names fly.meta.Manifest as its base, which is
-    // exactly what the driver's reader requires (flymanifest.fly, error 211).
+    // exactly what the driver's reader requires (FlyManifestReader.fly, error 211).
     bool isProjectManifest(const string p) {
         if fs.exists(p) == false {
             return false
@@ -957,8 +959,7 @@ public class LspAnalyzer {
         // epochs and prints days.
         Duration d = time.diff(start, time.monotonic())
         long ms = d.nsec / 1000000
-        io.printErrLn(str.concat("[lsp-timing] ", str.concat(name,
-                      str.concat(" ", str.concat(str.convertL(ms), " ms")))))
+        io.printErrLn("[lsp-timing] {name} {ms} ms")
     }
 
     // compileFile — parse + sema `file`, returning every diagnostic. An empty
@@ -1126,9 +1127,7 @@ public class LspAnalyzer {
         bool depsOk = fe.resolveSourceDeps(fo, mods)
         if tm {
             this.phase("3-discover+parse-deps", t2)
-            io.printErrLn(str.concat("[lsp-timing]   modules=",
-                          str.concat(str.convert((int)mods.size()),
-                          str.concat(" dirs=", str.convert(fe.getStatDirsScanned())))))
+            io.printErrLn("[lsp-timing]   modules={(int)mods.size()} dirs={fe.getStatDirsScanned()}")
         }
         // Navigation state is refreshed even when sema reported errors: the
         // parts that DID resolve are exactly what an editor wants to keep
@@ -1949,11 +1948,10 @@ public class LspAnalyzer {
             } elsif ck == SemaClassKind.INTERFACE {
                 kw = "interface"
             }
-            return str.concat(open, str.concat(kw,
-                  str.concat(" ", str.concat(t.name, close))))
+            return "{open}{kw} {t.name}{close}"
         }
         if t.kind == 5 {
-            return str.concat(open, str.concat("enum ", str.concat(t.name, close)))
+            return "{open}enum {t.name}{close}"
         }
         if t.kind == 2 {
             string ty = t.varTypeName
@@ -1969,8 +1967,7 @@ public class LspAnalyzer {
                     tag = str.concat("(param) ", modifierWords(ap.getModifiers()))
                 }
             }
-            return str.concat(open, str.concat(tag,
-                  str.concat(ty, str.concat(" ", str.concat(t.name, close)))))
+            return "{open}{tag}{ty} {t.name}{close}"
         }
         return str.concat(open, str.concat(t.name, close))
     }
@@ -2001,7 +1998,7 @@ public class LspAnalyzer {
         if rt != null {
             ret = rt.getName()
         }
-        string label = str.concat(ret, str.concat(" ", str.concat(fb.getName(), "(")))
+        string label = "{ret} {fb.getName()}("
         List<SemaParam> params = fb.getParams()
         int shown = 0
         int i = 0
@@ -2034,7 +2031,7 @@ public class LspAnalyzer {
         if str.isEmpty(ty) {
             return str.concat(c, p.getName())
         }
-        return str.concat(c, str.concat(ty, str.concat(" ", p.getName())))
+        return "{c}{ty} {p.getName()}"
     }
 
     // ── document symbols and folding (pure AST walks of the open file) ───────
@@ -2148,7 +2145,7 @@ public class LspAnalyzer {
             if i == 0 {
                 r = ns.get(i).getName()
             } else {
-                r = str.concat(r, str.concat(".", ns.get(i).getName()))
+                r += ".{ns.get(i).getName()}"
             }
             i = i + 1
         }

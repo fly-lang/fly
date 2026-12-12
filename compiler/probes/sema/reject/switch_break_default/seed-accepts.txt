@@ -1,1 +1,0 @@
-Up to 0.17.0 a break inside a case that then returned was not seen by the every-path rule: the switch counted as returning (fixed with fly-lang/fly#205).

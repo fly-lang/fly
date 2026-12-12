@@ -1,1 +1,0 @@
-the 0.17.0 seed does not fold a const local: the program stops on the overflow when it runs (fly-lang/fly#392)

@@ -1,1 +1,1 @@
-'P' is private to 'other.fly'
+'P' is private to 'P.fly'

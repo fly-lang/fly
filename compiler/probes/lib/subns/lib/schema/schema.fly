@@ -1,0 +1,7 @@
+namespace abi_subns.schema
+
+// A namespace under the library's own: its header is abi_subns/schema.fly.h, so
+// the output directory holds a directory abi_subns/ next to the archive.
+public int check() {
+    return 8
+}

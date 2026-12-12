@@ -10,7 +10,7 @@ import fly.assert
 
 // ─────────────────────────────────────────────────────────────────────────────
 // FingerprintSuite — pure tests for the incremental-build fingerprint
-// (fingerprint.fly): bytewise compare, deterministic compute, content change
+// (Fingerprint.fly): bytewise compare, deterministic compute, content change
 // detection, creation-order independence, relpath normalization. Scratch trees
 // live in the OS temp dir and are removed BEFORE the asserts (a failing assert
 // aborts the case; nothing must survive a failed run). Free helper functions,

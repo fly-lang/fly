@@ -1,5 +1,27 @@
 namespace fly.compiler.target
 import fly.compiler.target.*
+import fly.compiler.target.aarch64
+import fly.compiler.target.amdgpu
+import fly.compiler.target.arc
+import fly.compiler.target.arm
+import fly.compiler.target.avr
+import fly.compiler.target.bpf
+import fly.compiler.target.hexagon
+import fly.compiler.target.lanai
+import fly.compiler.target.le64
+import fly.compiler.target.mips
+import fly.compiler.target.msp430
+import fly.compiler.target.nvptx
+import fly.compiler.target.ppc
+import fly.compiler.target.riscv
+import fly.compiler.target.sparc
+import fly.compiler.target.spir
+import fly.compiler.target.systemz
+import fly.compiler.target.tce
+import fly.compiler.target.ve
+import fly.compiler.target.wasm
+import fly.compiler.target.x86
+import fly.compiler.target.xcore
 import fly.str
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -139,81 +161,81 @@ public TargetInfo targetInfoCreate(const TargetOptions opts) {
     Arch a = t.getArch()
 
     if a == Arch.X86 {
-        x86Populate(ti)
+        x86.populate(ti)
     } elsif a == Arch.X86_64 {
-        x86_64Populate(ti)
+        x86.populate64(ti)
     } elsif a == Arch.AARCH64 {
-        aarch64Populate(ti)
+        aarch64.populate(ti)
     } elsif a == Arch.AARCH64_BE {
-        aarch64BePopulate(ti)
+        aarch64.populateBe(ti)
     } elsif a == Arch.ARM {
-        armPopulate(ti)
+        arm.populate(ti)
     } elsif a == Arch.ARMEB {
-        armebPopulate(ti)
+        arm.populateEb(ti)
     } elsif a == Arch.MIPS {
-        mipsPopulate(ti)
+        mips.populate(ti)
     } elsif a == Arch.MIPSEL {
-        mipselPopulate(ti)
+        mips.populateEl(ti)
     } elsif a == Arch.MIPS64 {
-        mips64Populate(ti)
+        mips.populate64(ti)
     } elsif a == Arch.MIPS64EL {
-        mips64elPopulate(ti)
+        mips.populate64El(ti)
     } elsif a == Arch.PPC {
-        ppcPopulate(ti)
+        ppc.populate(ti)
     } elsif a == Arch.PPC64 {
-        ppc64Populate(ti)
+        ppc.populate64(ti)
     } elsif a == Arch.PPC64LE {
-        ppc64lePopulate(ti)
+        ppc.populate64Le(ti)
     } elsif a == Arch.RISCV32 {
-        riscv32Populate(ti)
+        riscv.populate32(ti)
     } elsif a == Arch.RISCV64 {
-        riscv64Populate(ti)
+        riscv.populate64(ti)
     } elsif a == Arch.SPARC {
-        sparcPopulate(ti)
+        sparc.populate(ti)
     } elsif a == Arch.SPARCV9 {
-        sparcv9Populate(ti)
+        sparc.populateV9(ti)
     } elsif a == Arch.SYSTEMZ {
-        systemzPopulate(ti)
+        systemz.populate(ti)
     } elsif a == Arch.WASM32 {
-        wasm32Populate(ti)
+        wasm.populate32(ti)
     } elsif a == Arch.WASM64 {
-        wasm64Populate(ti)
+        wasm.populate64(ti)
     } elsif a == Arch.BPFEL {
-        bpfelPopulate(ti)
+        bpf.populateEl(ti)
     } elsif a == Arch.BPFEB {
-        bpfebPopulate(ti)
+        bpf.populateEb(ti)
     } elsif a == Arch.NVPTX {
-        nvptxPopulate(ti)
+        nvptx.populate(ti)
     } elsif a == Arch.NVPTX64 {
-        nvptx64Populate(ti)
+        nvptx.populate64(ti)
     } elsif a == Arch.AMDGCN {
-        amdgcnPopulate(ti)
+        amdgpu.populateAmdgcn(ti)
     } elsif a == Arch.R600 {
-        r600Populate(ti)
+        amdgpu.populateR600(ti)
     } elsif a == Arch.AVR {
-        avrPopulate(ti)
+        avr.populate(ti)
     } elsif a == Arch.MSP430 {
-        msp430Populate(ti)
+        msp430.populate(ti)
     } elsif a == Arch.HEXAGON {
-        hexagonPopulate(ti)
+        hexagon.populate(ti)
     } elsif a == Arch.LANAI {
-        lanaiPopulate(ti)
+        lanai.populate(ti)
     } elsif a == Arch.LE64 {
-        le64Populate(ti)
+        le64.populate(ti)
     } elsif a == Arch.ARC {
-        arcPopulate(ti)
+        arc.populate(ti)
     } elsif a == Arch.XCORE {
-        xcorePopulate(ti)
+        xcore.populate(ti)
     } elsif a == Arch.SPIR {
-        spirPopulate(ti)
+        spir.populate(ti)
     } elsif a == Arch.SPIR64 {
-        spir64Populate(ti)
+        spir.populate64(ti)
     } elsif a == Arch.TCE {
-        tcePopulate(ti)
+        tce.populate(ti)
     } elsif a == Arch.TCELE {
-        tcelePopulate(ti)
+        tce.populateLe(ti)
     } elsif a == Arch.VE {
-        vePopulate(ti)
+        ve.populate(ti)
     }
 
     return ti
@@ -252,8 +274,7 @@ public int codeModelValue(const string name) {
 public string codeModelError(const string name, const string triple) {
     int cm = codeModelValue(name)
     if cm < 0 {
-        return str.concat(str.concat("invalid --mcmodel '", name),
-                "' (expected tiny, small, kernel, medium, large or default)")
+        return "invalid --mcmodel '{name}' (expected tiny, small, kernel, medium, large or default)"
     }
     if cm == 0 {
         return ""
@@ -270,5 +291,5 @@ public string codeModelError(const string name, const string triple) {
     if ok {
         return ""
     }
-    return str.concat(str.concat(str.concat("--mcmodel ", name), " is not supported for target "), triple)
+    return "--mcmodel {name} is not supported for target {triple}"
 }

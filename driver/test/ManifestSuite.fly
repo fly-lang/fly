@@ -4,6 +4,9 @@ import fly.compiler.manifest.*
 import fly.driver.*
 import fly.driver
 import fly.compiler.basic.*
+import fly.driver.commands
+import fly.driver.shell
+import fly.driver.workspace
 import fly.str
 import fly.os.fs
 import fly.os.env
@@ -46,7 +49,7 @@ string qarg(const string s, const string v) {
 string manHead() {
     string s = nlc("namespace app")
     s = str.concat(s, nlc("import fly.meta.*"))
-    return str.concat(s, nlc("class AppManifest : fly.meta.Manifest \x7B"))
+    return str.concat(s, nlc("class AppManifest : fly.meta.Manifest \{"))
 }
 
 // fld — a `  <decl> = <rhs>` member line.
@@ -102,18 +105,18 @@ string depKindsSrc() {
     d = str.concat(d, ", ")
     d = str.concat(d, dep8("pwin", "", "", "https://g/w.git", "", "", "", "vendor/x"))
     string s = manHead()
-    s = str.concat(s, fld("Registry[] registries", "\x7B \x7B name = \"myreg\", url = \"https://reg.example\" \x7D \x7D"))
+    s = str.concat(s, fld("Registry[] registries", "\{ \{ name = \"myreg\", url = \"https://reg.example\" \} \}"))
     s = str.concat(s, fld("string registry", qq("myreg")))
-    s = str.concat(s, fld("Dependency[] dependencies", str.concat("\x7B ", str.concat(d, " \x7D"))))
-    return str.concat(s, "\x7D")
+    s = str.concat(s, fld("Dependency[] dependencies", str.concat("\{ ", str.concat(d, " \}"))))
+    return str.concat(s, "\}")
 }
 
 // firstIssue — read a manifest whose class body is `body` (its first line is
 // line 4) and tell what the reader said: `<error> <issues>`, then the first
 // issue as ` <line>:<col> <what>`.
 string firstIssue(const string body) {
-    string src = "namespace app\nimport fly.meta.*\nclass M : fly.meta.Manifest \x7B\n"
-    src = str.concat(src, str.concat(body, "\n\x7D\n"))
+    string src = "namespace app\nimport fly.meta.*\nclass M : fly.meta.Manifest \{\n"
+    src = str.concat(src, str.concat(body, "\n\}\n"))
     int e = 0
     FlyManifestReader mr = new FlyManifestReader()
     Manifest m = mr.read(src, e)
@@ -131,16 +134,16 @@ string firstIssue(const string body) {
 // reqIssue — firstIssue of a manifest with a default registry and one dependency,
 // `json`, whose version requirement is `req` (the dependency is on line 6).
 string reqIssue(const string req) {
-    string body = "    Registry[] registries = \x7B \x7B name = \"c\", url = \"u\" \x7D \x7D\n    string registry = \"c\"\n"
-    body = str.concat(body, "    Dependency[] dependencies = \x7B new Dependency(\"json\", \"")
-    return firstIssue(str.concat(body, str.concat(req, "\") \x7D")))
+    string body = "    Registry[] registries = \{ \{ name = \"c\", url = \"u\" \} \}\n    string registry = \"c\"\n"
+    body = str.concat(body, "    Dependency[] dependencies = \{ new Dependency(\"json\", \"")
+    return firstIssue(str.concat(body, str.concat(req, "\") \}")))
 }
 
 // fullManifestSrc — a Manifest.fly exercising every declarable field.
 string fullManifestSrc() {
     string s = nlc("namespace app")
     s = str.concat(s, nlc("import fly.meta.*"))
-    s = str.concat(s, nlc("class AppManifest : fly.meta.Manifest \x7B"))
+    s = str.concat(s, nlc("class AppManifest : fly.meta.Manifest \{"))
     s = str.concat(s, nlc(str.concat("  string name = ", qq("myapp"))))
     s = str.concat(s, nlc(str.concat("  string version = ", qq("1.2.3"))))
     s = str.concat(s, nlc(str.concat("  string description = ", qq("a test app"))))
@@ -149,13 +152,13 @@ string fullManifestSrc() {
     s = str.concat(s, nlc(str.concat("  string homepage = ", qq("https://example.com"))))
     s = str.concat(s, nlc(str.concat("  string repository = ", qq("https://git.example.com/myapp"))))
     s = str.concat(s, nlc(str.concat("  string registry = ", qq("central"))))
-    s = str.concat(s, nlc("  Registry[] registries = \x7B \x7B name = \"central\", url = \"https://reg.example\" \x7D \x7D"))
+    s = str.concat(s, nlc("  Registry[] registries = \{ \{ name = \"central\", url = \"https://reg.example\" \} \}"))
     // string[] authors = {"alice", "bob"}
-    string au = str.concat("  string[] authors = \x7B ", str.concat(qq("alice"), str.concat(", ", qq("bob"))))
-    s = str.concat(s, nlc(str.concat(au, " \x7D")))
+    string au = str.concat("  string[] authors = \{ ", str.concat(qq("alice"), str.concat(", ", qq("bob"))))
+    s = str.concat(s, nlc(str.concat(au, " \}")))
     // string[] linkLibs = {"m", "pthread"}
-    string ll = str.concat("  string[] linkLibs = \x7B ", str.concat(qq("m"), str.concat(", ", qq("pthread"))))
-    s = str.concat(s, nlc(str.concat(ll, " \x7D")))
+    string ll = str.concat("  string[] linkLibs = \{ ", str.concat(qq("m"), str.concat(", ", qq("pthread"))))
+    s = str.concat(s, nlc(str.concat(ll, " \}")))
     // Target[] targets = { new Target("app","src/main.fly",""), new Target("mylib","src/lib.fly","static") }
     string t1 = str.concat("new Target(",
             str.concat(qq("app"), str.concat(", ", str.concat(qq("src/main.fly"), str.concat(", ", qq(""))))))
@@ -163,14 +166,14 @@ string fullManifestSrc() {
     string t2 = str.concat("new Target(",
             str.concat(qq("mylib"), str.concat(", ", str.concat(qq("src/lib.fly"), str.concat(", ", qq("static"))))))
     t2 = str.concat(t2, ")")
-    string tg = str.concat("  Target[] targets = \x7B ", str.concat(t1, str.concat(", ", str.concat(t2, " \x7D"))))
+    string tg = str.concat("  Target[] targets = \{ ", str.concat(t1, str.concat(", ", str.concat(t2, " \}"))))
     s = str.concat(s, nlc(tg))
     // Dependency[] dependencies = { new Dependency("bar", "^1.2") }
     string d1 = str.concat("new Dependency(", str.concat(qq("bar"), str.concat(", ", qq("^1.2"))))
     d1 = str.concat(d1, ")")
-    string dp = str.concat("  Dependency[] dependencies = \x7B ", str.concat(d1, " \x7D"))
+    string dp = str.concat("  Dependency[] dependencies = \{ ", str.concat(d1, " \}"))
     s = str.concat(s, nlc(dp))
-    s = str.concat(s, "\x7D")
+    s = str.concat(s, "\}")
     return s
 }
 
@@ -257,9 +260,9 @@ suite ManifestSuite {
     void errorTest() {
         case "no class extending Manifest → 211": {
             string src = nlc("namespace x")
-            src = str.concat(src, nlc("class NotAManifest \x7B"))
+            src = str.concat(src, nlc("class NotAManifest \{"))
             src = str.concat(src, nlc(str.concat("  string name = ", qq("z"))))
-            src = str.concat(src, "\x7D")
+            src = str.concat(src, "\}")
             int e = 0
             FlyManifestReader mr = new FlyManifestReader()
             Manifest m = mr.read(src, e)
@@ -270,7 +273,7 @@ suite ManifestSuite {
         case "parse error → 210": {
             int e = 0
             FlyManifestReader mr = new FlyManifestReader()
-            Manifest m = mr.read("namespace x  class C : Manifest \x7B @@@ \x7D", e)
+            Manifest m = mr.read("namespace x  class C : Manifest \{ @@@ \}", e)
             assert.assertEqI(e, 210, 42)
             // where it does not parse is an issue, with its line and column
             assert.assertTrue(mr.issueCount() > 0, 43)
@@ -287,7 +290,7 @@ suite ManifestSuite {
             casePool.activate()
             string s = nlc("namespace pkg.lock")
             s = str.concat(s, nlc("import fly.meta.*"))
-            s = str.concat(s, nlc("class Lockfile : fly.meta.Lockfile \x7B"))
+            s = str.concat(s, nlc("class Lockfile : fly.meta.Lockfile \{"))
             s = str.concat(s, nlc(str.concat("  string flyVersion = ", qq("0.14.0"))))
             s = str.concat(s, nlc(str.concat("  string checksum = ", qq("abc123"))))
             string p1 = str.concat("new LockedPackage(", qq("bar"))
@@ -297,8 +300,8 @@ suite ManifestSuite {
             p1 = str.concat(p1, str.concat(", ", qq("")))
             p1 = str.concat(p1, str.concat(", ", qq("deadbeef")))
             p1 = str.concat(p1, ")")
-            s = str.concat(s, nlc(str.concat("  LockedPackage[] packages = \x7B ", str.concat(p1, " \x7D"))))
-            s = str.concat(s, "\x7D")
+            s = str.concat(s, nlc(str.concat("  LockedPackage[] packages = \{ ", str.concat(p1, " \}"))))
+            s = str.concat(s, "\}")
 
             int e = 0
             FlyLockReader lr = new FlyLockReader()
@@ -332,9 +335,9 @@ suite ManifestSuite {
             fs.dirCreateAll(proj, 493)
             env.cwdSet(proj)
 
-            int rc = driver.cmdInit("initapp", "0.1.0")
+            int rc = commands.cmdInit("initapp", "0.1.0")
             int e = 0
-            Manifest m = driver.loadManifest(e)
+            Manifest m = commands.loadManifest(e)
             string stamped = m.getFlyVersion()
 
             // restore + clean up BEFORE asserting (a failing assert aborts the case)
@@ -420,13 +423,13 @@ suite ManifestSuite {
     void devDepsTest() {
         case "devDependencies land in devDeps, not deps": {
             string s = manHead()
-            s = str.concat(s, fld("Registry[] registries", "\x7B \x7B name = \"r\", url = \"https://reg.example\" \x7D \x7D"))
+            s = str.concat(s, fld("Registry[] registries", "\{ \{ name = \"r\", url = \"https://reg.example\" \} \}"))
             s = str.concat(s, fld("string registry", qq("r")))
             string d1 = dep8("mainx", "^1", "", "", "", "", "", "")
-            s = str.concat(s, fld("Dependency[] dependencies", str.concat("\x7B ", str.concat(d1, " \x7D"))))
+            s = str.concat(s, fld("Dependency[] dependencies", str.concat("\{ ", str.concat(d1, " \}"))))
             string d2 = dep8("devx", "^2", "", "", "", "", "", "")
-            s = str.concat(s, fld("Dependency[] devDependencies", str.concat("\x7B ", str.concat(d2, " \x7D"))))
-            s = str.concat(s, "\x7D")
+            s = str.concat(s, fld("Dependency[] devDependencies", str.concat("\{ ", str.concat(d2, " \}"))))
+            s = str.concat(s, "\}")
             int e = 0
             FlyManifestReader mr = new FlyManifestReader()
             Manifest m = mr.read(s, e)
@@ -446,9 +449,9 @@ suite ManifestSuite {
     void readerEdgeTest() {
         case "plain `Manifest` base name matches": {
             string s = nlc("namespace x")
-            s = str.concat(s, nlc("class M : Manifest \x7B"))
+            s = str.concat(s, nlc("class M : Manifest \{"))
             s = str.concat(s, nlc(str.concat("  string name = ", qq("plain"))))
-            s = str.concat(s, "\x7D")
+            s = str.concat(s, "\}")
             int e = 0
             FlyManifestReader mr = new FlyManifestReader()
             Manifest m = mr.read(s, e)
@@ -459,10 +462,10 @@ suite ManifestSuite {
         }
         case "manifest class found after a non-manifest class": {
             string s = nlc("namespace x")
-            s = str.concat(s, nlc("class Helper \x7B int z \x7D"))
-            s = str.concat(s, nlc("class M : fly.meta.Manifest \x7B"))
+            s = str.concat(s, nlc("class Helper \{ int z \}"))
+            s = str.concat(s, nlc("class M : fly.meta.Manifest \{"))
             s = str.concat(s, nlc(str.concat("  string name = ", qq("second"))))
-            s = str.concat(s, "\x7D")
+            s = str.concat(s, "\}")
             int e = 0
             FlyManifestReader mr = new FlyManifestReader()
             Manifest m = mr.read(s, e)
@@ -475,7 +478,7 @@ suite ManifestSuite {
             string s = manHead()
             s = str.concat(s, nlc("  string name"))
             s = str.concat(s, fld("string version", qq("3.2.1")))
-            s = str.concat(s, "\x7D")
+            s = str.concat(s, "\}")
             int e = 0
             FlyManifestReader mr = new FlyManifestReader()
             Manifest m = mr.read(s, e)
@@ -491,10 +494,10 @@ suite ManifestSuite {
             t = qarg(t, "src/m.fly")
             t = qarg(t, "")
             t = str.concat(t, ")")
-            string arr = str.concat("\x7B ", str.concat(qq("junk"), str.concat(", ", str.concat(t, " \x7D"))))
+            string arr = str.concat("\{ ", str.concat(qq("junk"), str.concat(", ", str.concat(t, " \}"))))
             s = str.concat(s, fld("Target[] targets", arr))
-            s = str.concat(s, fld("Dependency[] dependencies", str.concat("\x7B ", str.concat(qq("junk2"), " \x7D"))))
-            s = str.concat(s, "\x7D")
+            s = str.concat(s, fld("Dependency[] dependencies", str.concat("\{ ", str.concat(qq("junk2"), " \}"))))
+            s = str.concat(s, "\}")
             int e = 0
             FlyManifestReader mr = new FlyManifestReader()
             Manifest m = mr.read(s, e)
@@ -514,17 +517,17 @@ suite ManifestSuite {
         case "an unknown field of the manifest": {
             assert.assertStr(firstIssue("    string nme = \"x\""),
                     "212 1 4:12 unknown field 'nme' in the manifest", 1101)
-            assert.assertStr(firstIssue("    string[] hooks = \x7B \"a\" \x7D"),
+            assert.assertStr(firstIssue("    string[] hooks = \{ \"a\" \}"),
                     "212 1 4:14 unknown field 'hooks' in the manifest", 1102)
         }
         case "an unknown field of a target": {
-            assert.assertStr(firstIssue(str.concat("    Target[] targets = \x7B\n",
-                    "        \x7B name = \"a\", srcDir = \x7B \"src\" \x7D \x7D\n    \x7D")),
+            assert.assertStr(firstIssue(str.concat("    Target[] targets = \{\n",
+                    "        \{ name = \"a\", srcDir = \{ \"src\" \} \}\n    \}")),
                     "212 1 5:23 unknown field 'srcDir' in a target", 1103)
         }
         case "an unknown field of a profile": {
-            assert.assertStr(firstIssue(str.concat("    Profile[] profiles = \x7B\n",
-                    "        \x7B name = \"release\", optLvl = 2 \x7D\n    \x7D")),
+            assert.assertStr(firstIssue(str.concat("    Profile[] profiles = \{\n",
+                    "        \{ name = \"release\", optLvl = 2 \}\n    \}")),
                     "212 1 5:29 unknown field 'optLvl' in a profile", 1104)
         }
         case "a value of the wrong shape": {
@@ -532,23 +535,23 @@ suite ManifestSuite {
                     "212 1 4:19 field 'name' of the manifest takes a string", 1105)
             assert.assertStr(firstIssue("    string[] authors = \"solo\""),
                     "212 1 4:24 field 'authors' of the manifest takes a list of strings", 1106)
-            assert.assertStr(firstIssue("    Target[] targets = \x7B \x7B name = \"a\", srcDirs = \"src\" \x7D \x7D"),
+            assert.assertStr(firstIssue("    Target[] targets = \{ \{ name = \"a\", srcDirs = \"src\" \} \}"),
                     "212 1 4:50 field 'srcDirs' of a target takes a list of strings", 1107)
-            assert.assertStr(firstIssue("    Target[] targets = \x7B \x7B name = \"a\", flags = \x7B 1 \x7D \x7D \x7D"),
+            assert.assertStr(firstIssue("    Target[] targets = \{ \{ name = \"a\", flags = \{ 1 \} \} \}"),
                     "212 1 4:48 field 'flags' of a target takes a list of strings", 1108)
-            assert.assertStr(firstIssue("    Profile[] profiles = \x7B \x7B name = \"p\", lto = 1 \x7D \x7D"),
+            assert.assertStr(firstIssue("    Profile[] profiles = \{ \{ name = \"p\", lto = 1 \} \}"),
                     "212 1 4:48 field 'lto' of a profile takes true or false", 1109)
-            assert.assertStr(firstIssue("    Profile[] profiles = \x7B \x7B name = 3 \x7D \x7D"),
+            assert.assertStr(firstIssue("    Profile[] profiles = \{ \{ name = 3 \} \}"),
                     "212 1 4:37 field 'name' of a profile takes a string", 1110)
             assert.assertStr(firstIssue("    Target[] targets = \"app\""),
-                    "212 1 4:24 targets are a list, '\x7B \x7B name = ..., ... \x7D, ... \x7D'", 1111)
+                    "212 1 4:24 targets are a list, '\{ \{ name = ..., ... \}, ... \}'", 1111)
         }
         case "the optimisation level is 0 to 3": {
-            assert.assertStr(firstIssue("    Profile[] profiles = \x7B \x7B name = \"p\", optLevel = 7 \x7D \x7D"),
+            assert.assertStr(firstIssue("    Profile[] profiles = \{ \{ name = \"p\", optLevel = 7 \} \}"),
                     "212 1 4:53 field 'optLevel' of a profile takes 0, 1, 2 or 3", 1112)
-            assert.assertStr(firstIssue("    Profile[] profiles = \x7B \x7B name = \"p\", optLevel = true \x7D \x7D"),
+            assert.assertStr(firstIssue("    Profile[] profiles = \{ \{ name = \"p\", optLevel = true \} \}"),
                     "212 1 4:53 field 'optLevel' of a profile takes 0, 1, 2 or 3", 1113)
-            assert.assertStr(firstIssue("    Profile[] profiles = \x7B \x7B name = \"p\", optLevel = 3 \x7D \x7D"), "0 0", 1114)
+            assert.assertStr(firstIssue("    Profile[] profiles = \{ \{ name = \"p\", optLevel = 3 \} \}"), "0 0", 1114)
         }
         case "the name of the package": {
             assert.assertStr(firstIssue("    string name = \"My App\""),
@@ -564,49 +567,49 @@ suite ManifestSuite {
                     "212 1 4:22 '1.0 beta' is not a version (letters, digits, '.', '-' and '_')", 1120)
         }
         case "lib and os take their own values": {
-            assert.assertStr(firstIssue("    Target[] targets = \x7B \x7B name = \"a\", lib = \"shared\" \x7D \x7D"),
+            assert.assertStr(firstIssue("    Target[] targets = \{ \{ name = \"a\", lib = \"shared\" \} \}"),
                     "212 1 4:46 'shared' is not a kind of library (static, dynamic or both)", 1121)
-            assert.assertStr(firstIssue("    Target[] targets = \x7B new Target(\"a\", \"a.fly\", \"shared\") \x7D"),
+            assert.assertStr(firstIssue("    Target[] targets = \{ new Target(\"a\", \"a.fly\", \"shared\") \}"),
                     "212 1 4:26 'shared' is not a kind of library (static, dynamic or both)", 1122)
-            assert.assertStr(firstIssue("    Target[] targets = \x7B \x7B name = \"a\", os = \"window\" \x7D \x7D"),
+            assert.assertStr(firstIssue("    Target[] targets = \{ \{ name = \"a\", os = \"window\" \} \}"),
                     "212 1 4:45 'window' is not an operating system (linux, windows or macos)", 1123)
-            assert.assertStr(firstIssue("    Target[] targets = \x7B \x7B name = \"a\", os = \"macos\", lib = \"both\" \x7D \x7D"),
+            assert.assertStr(firstIssue("    Target[] targets = \{ \{ name = \"a\", os = \"macos\", lib = \"both\" \} \}"),
                     "0 0", 1124)
         }
         case "a name is written once": {
             assert.assertStr(firstIssue("    string name = \"a\"\n    string name = \"b\""),
                     "212 1 5:12 field 'name' is written twice", 1125)
-            assert.assertStr(firstIssue("    Target[] targets = \x7B \x7B name = \"a\", dir = \"x\", dir = \"y\" \x7D \x7D"),
+            assert.assertStr(firstIssue("    Target[] targets = \{ \{ name = \"a\", dir = \"x\", dir = \"y\" \} \}"),
                     "212 1 4:51 field 'dir' is written twice", 1126)
-            assert.assertStr(firstIssue(str.concat("    Target[] targets = \x7B\n        \x7B name = \"a\" \x7D,\n",
-                    "        \x7B name = \"a\" \x7D\n    \x7D")),
+            assert.assertStr(firstIssue(str.concat("    Target[] targets = \{\n        \{ name = \"a\" \},\n",
+                    "        \{ name = \"a\" \}\n    \}")),
                     "212 1 6:9 target 'a' is declared twice", 1127)
-            assert.assertStr(firstIssue(str.concat("    Profile[] profiles = \x7B\n        \x7B name = \"p\" \x7D,\n",
-                    "        \x7B name = \"p\" \x7D\n    \x7D")),
+            assert.assertStr(firstIssue(str.concat("    Profile[] profiles = \{\n        \{ name = \"p\" \},\n",
+                    "        \{ name = \"p\" \}\n    \}")),
                     "212 1 6:9 profile 'p' is declared twice", 1128)
-            assert.assertStr(firstIssue(str.concat("    Dependency[] dependencies = \x7B\n",
-                    "        new Dependency(\"d\", \"1\"),\n        new Dependency(\"d\", \"2\")\n    \x7D")),
+            assert.assertStr(firstIssue(str.concat("    Dependency[] dependencies = \{\n",
+                    "        new Dependency(\"d\", \"1\"),\n        new Dependency(\"d\", \"2\")\n    \}")),
                     "212 2 6:9 dependency 'd' is declared twice", 1129)
         }
         case "a target, a profile and a dependency need a name": {
-            assert.assertStr(firstIssue("    Target[] targets = \x7B \x7B path = \"a.fly\" \x7D \x7D"),
+            assert.assertStr(firstIssue("    Target[] targets = \{ \{ path = \"a.fly\" \} \}"),
                     "212 1 4:26 a target needs a name", 1130)
-            assert.assertStr(firstIssue("    Profile[] profiles = \x7B \x7B optLevel = 1 \x7D \x7D"),
+            assert.assertStr(firstIssue("    Profile[] profiles = \{ \{ optLevel = 1 \} \}"),
                     "212 1 4:28 a profile needs a name", 1131)
-            assert.assertStr(firstIssue("    Dependency[] dependencies = \x7B new Dependency(\"\", \"1\") \x7D"),
+            assert.assertStr(firstIssue("    Dependency[] dependencies = \{ new Dependency(\"\", \"1\") \}"),
                     "212 1 4:35 a dependency needs a name", 1132)
         }
         case "the positional forms take strings": {
-            assert.assertStr(firstIssue("    Target[] targets = \x7B new Target(\"a\", \"b\", \"\", \"x\") \x7D"),
-                    "212 1 4:26 a target is written '\x7B name = ..., ... \x7D' or 'new Target(name, path, lib)'", 1133)
-            assert.assertStr(firstIssue("    Dependency[] dependencies = \x7B new Dependency(\"d\", 1) \x7D"),
+            assert.assertStr(firstIssue("    Target[] targets = \{ new Target(\"a\", \"b\", \"\", \"x\") \}"),
+                    "212 1 4:26 a target is written '\{ name = ..., ... \}' or 'new Target(name, path, lib)'", 1133)
+            assert.assertStr(firstIssue("    Dependency[] dependencies = \{ new Dependency(\"d\", 1) \}"),
                     "212 1 4:35 a dependency is written 'new Dependency(name, version, ...)', from 1 to 8 strings",
                     1134)
         }
         case "every issue is reported, in the order written": {
-            string src = "namespace app\nclass M : fly.meta.Manifest \x7B\n    string nme = \"x\"\n"
+            string src = "namespace app\nclass M : fly.meta.Manifest \{\n    string nme = \"x\"\n"
             src = str.concat(src, "    string version = \"1 2\"\n")
-            src = str.concat(src, "    Target[] targets = \x7B \x7B name = \"a\", srcDir = \x7B \"s\" \x7D, os = \"bsd\" \x7D \x7D\n\x7D\n")
+            src = str.concat(src, "    Target[] targets = \{ \{ name = \"a\", srcDir = \{ \"s\" \}, os = \"bsd\" \} \}\n\}\n")
             int e = 0
             FlyManifestReader mr = new FlyManifestReader()
             Manifest m = mr.read(src, e)
@@ -624,7 +627,7 @@ suite ManifestSuite {
         case "a reader forgets the issues of the manifest before": {
             int e = 0
             FlyManifestReader mr = new FlyManifestReader()
-            Manifest bad = mr.read("class M : fly.meta.Manifest \x7B\n    string nme = \"x\"\n\x7D\n", e)
+            Manifest bad = mr.read("class M : fly.meta.Manifest \{\n    string nme = \"x\"\n\}\n", e)
             assert.assertEqI(mr.issueCount(), 1, 1142)
             Manifest good = mr.read(fullManifestSrc(), e)
             assert.assertEqI(e, 0, 1143)
@@ -883,48 +886,48 @@ suite ManifestSuite {
     // fieldCheckTest: the fields start at line 4, the first issue is looked at.
     void registryCheckTest() {
         case "a dependency comes from the registry it names, or from the default": {
-            assert.assertStr(firstIssue(str.concat("    Registry[] registries = \x7B \x7B name = \"c\", url = \"u\" \x7D \x7D\n",
-                    "    string registry = \"c\"\n    Dependency[] dependencies = \x7B new Dependency(\"json\") \x7D")),
+            assert.assertStr(firstIssue(str.concat("    Registry[] registries = \{ \{ name = \"c\", url = \"u\" \} \}\n",
+                    "    string registry = \"c\"\n    Dependency[] dependencies = \{ new Dependency(\"json\") \}")),
                     "0 0", 1150)
-            assert.assertStr(firstIssue(str.concat("    Registry[] registries = \x7B \x7B name = \"c\", url = \"u\" \x7D \x7D\n",
-                    "    Dependency[] dependencies = \x7B new Dependency(\"json\", \"^1.2\", \"c\") \x7D")),
+            assert.assertStr(firstIssue(str.concat("    Registry[] registries = \{ \{ name = \"c\", url = \"u\" \} \}\n",
+                    "    Dependency[] dependencies = \{ new Dependency(\"json\", \"^1.2\", \"c\") \}")),
                     "0 0", 1151)
         }
         case "the fields are read in any order": {
-            assert.assertStr(firstIssue(str.concat("    Dependency[] dependencies = \x7B new Dependency(\"json\") \x7D\n",
-                    "    string registry = \"c\"\n    Registry[] registries = \x7B \x7B name = \"c\", url = \"u\" \x7D \x7D")),
+            assert.assertStr(firstIssue(str.concat("    Dependency[] dependencies = \{ new Dependency(\"json\") \}\n",
+                    "    string registry = \"c\"\n    Registry[] registries = \{ \{ name = \"c\", url = \"u\" \} \}")),
                     "0 0", 1152)
         }
         case "a dependency with no registry needs a default": {
-            assert.assertStr(firstIssue("    Dependency[] dependencies = \x7B new Dependency(\"json\", \"^1.2\") \x7D"),
+            assert.assertStr(firstIssue("    Dependency[] dependencies = \{ new Dependency(\"json\", \"^1.2\") \}"),
                     str.concat("212 1 4:35 dependency 'json' names no registry, git or path,",
                     " and the manifest has no default 'registry'"), 1153)
         }
         case "a registry that is named is one of the registries": {
-            assert.assertStr(firstIssue("    Dependency[] dependencies = \x7B new Dependency(\"j\", \"1\", \"corp\") \x7D"),
+            assert.assertStr(firstIssue("    Dependency[] dependencies = \{ new Dependency(\"j\", \"1\", \"corp\") \}"),
                     "212 1 4:35 registry 'corp' is not one of 'registries'", 1154)
             assert.assertStr(firstIssue("    string registry = \"central\""),
                     "212 1 4:23 registry 'central' is not one of 'registries'", 1155)
         }
         case "a git or a path dependency needs no registry": {
-            assert.assertStr(firstIssue(str.concat("    Dependency[] dependencies = \x7B\n",
-                    "        new Dependency(\"g\", \"\", \"\", \"https://g/x.git\", \"nightly\") \x7D")),
+            assert.assertStr(firstIssue(str.concat("    Dependency[] dependencies = \{\n",
+                    "        new Dependency(\"g\", \"\", \"\", \"https://g/x.git\", \"nightly\") \}")),
                     "0 0", 1156)
         }
         case "the fields of a registry": {
-            assert.assertStr(firstIssue("    Registry[] registries = \x7B \x7B name = \"c\", uri = \"x\" \x7D \x7D"),
+            assert.assertStr(firstIssue("    Registry[] registries = \{ \{ name = \"c\", uri = \"x\" \} \}"),
                     "212 1 4:45 unknown field 'uri' in a registry", 1157)
-            assert.assertStr(firstIssue("    Registry[] registries = \x7B \x7B name = \"c\" \x7D \x7D"),
+            assert.assertStr(firstIssue("    Registry[] registries = \{ \{ name = \"c\" \} \}"),
                     "212 1 4:31 registry 'c' needs a url", 1158)
-            assert.assertStr(firstIssue("    Registry[] registries = \x7B \x7B url = \"u\" \x7D \x7D"),
+            assert.assertStr(firstIssue("    Registry[] registries = \{ \{ url = \"u\" \} \}"),
                     "212 1 4:31 a registry needs a name", 1159)
-            assert.assertStr(firstIssue("    Registry[] registries = \x7B \x7B name = \"c\", url = 1 \x7D \x7D"),
+            assert.assertStr(firstIssue("    Registry[] registries = \{ \{ name = \"c\", url = 1 \} \}"),
                     "212 1 4:51 field 'url' of a registry takes a string", 1160)
-            string two = "    Registry[] registries = \x7B \x7B name = \"c\", url = \"u\" \x7D, \x7B name = \"c\", url = \"v\" \x7D \x7D"
+            string two = "    Registry[] registries = \{ \{ name = \"c\", url = \"u\" \}, \{ name = \"c\", url = \"v\" \} \}"
             assert.assertStr(firstIssue(two),
                     "212 1 4:58 registry 'c' is declared twice", 1161)
             assert.assertStr(firstIssue("    Registry[] registries = \"central\""),
-                    "212 1 4:29 registries are a list, '\x7B \x7B name = ..., url = ... \x7D, ... \x7D'", 1162)
+                    "212 1 4:29 registries are a list, '\{ \{ name = ..., url = ... \}, ... \}'", 1162)
         }
         case "a requirement: operators on numbers and dots, or one version by its text": {
             assert.assertStr(reqIssue("^1.2"), "0 0", 1163)
@@ -952,7 +955,7 @@ suite ManifestSuite {
             casePool.activate()
             string s = nlc("namespace pkg.lock")
             s = str.concat(s, nlc("import fly.meta.*"))
-            s = str.concat(s, nlc("class Lockfile : fly.meta.Lockfile \x7B"))
+            s = str.concat(s, nlc("class Lockfile : fly.meta.Lockfile \{"))
             s = str.concat(s, nlc(str.concat("  string flyVersion = ", qq("0.14.5"))))
             s = str.concat(s, nlc(str.concat("  string checksum = ", qq("sha256:aa"))))
             string p1 = str.concat("new LockedPackage(", qq("alpha"))
@@ -971,9 +974,9 @@ suite ManifestSuite {
             p2 = qarg(p2, "")
             p2 = qarg(p2, "sha256:cc")
             p2 = str.concat(p2, ")")
-            string arr = str.concat("\x7B ", str.concat(p1, str.concat(", ", str.concat(p2, " \x7D"))))
+            string arr = str.concat("\{ ", str.concat(p1, str.concat(", ", str.concat(p2, " \}"))))
             s = str.concat(s, nlc(str.concat("  LockedPackage[] packages = ", arr)))
-            s = str.concat(s, "\x7D")
+            s = str.concat(s, "\}")
             int e = 0
             FlyLockReader lr = new FlyLockReader()
             Lockfile lf = lr.read(s, e)
@@ -1055,7 +1058,7 @@ suite ManifestSuite {
         case "isStale tracks the manifest checksum": {
             string fp = path.join(tmpBase(), "man_suite_stale.txt")
             fs.writeStr(fp, "manifest body", 420)
-            string h = driver.sha256File(fp)
+            string h = shell.sha256File(fp)
             Lockfile lf = new Lockfile()
             bool s1 = lf.isStale(fp)
             lf.setTomlChecksum(h)
@@ -1116,16 +1119,16 @@ suite ManifestSuite {
             fs.dirCreateAll(proj, 493)
             env.cwdSet(proj)
 
-            string p0 = driver.manifestPath()
+            string p0 = commands.manifestPath()
             int e0 = 0
-            Manifest none = driver.loadManifest(e0)
+            Manifest none = commands.loadManifest(e0)
             Manifest w = new Manifest()
             w.setName("pathapp")
             w.setVersion("0.2.0")
             w.save()
-            string p1 = driver.manifestPath()
+            string p1 = commands.manifestPath()
             int e1 = 0
-            Manifest m1 = driver.loadManifest(e1)
+            Manifest m1 = commands.loadManifest(e1)
             string n1 = m1.getName()
             string v1 = m1.getVersion()
 
@@ -1155,11 +1158,11 @@ suite ManifestSuite {
             w.setVersion("0.3.0")
             string src = w.serialize()
             fs.writeStr("manifest.fly", src, 420)
-            string p2 = driver.manifestPath()
+            string p2 = commands.manifestPath()
             int e2 = 0
-            Manifest m2 = driver.loadManifest(e2)
+            Manifest m2 = commands.loadManifest(e2)
             int state = manifestState("")
-            bool refused = driver.misnamedManifest("")
+            bool refused = commands.misnamedManifest("")
             env.cwdSet(repo)
             fs.dirDeleteAll(proj)
             assert.assertStr(p2, "", 276)
@@ -1187,8 +1190,8 @@ suite ManifestSuite {
             int sLow = manifestState(low)
             int sNone = manifestState(path.join(proj, "none"))
             env.cwdSet(up)
-            string p3 = driver.manifestPath()
-            bool refused = driver.misnamedManifest("")
+            string p3 = commands.manifestPath()
+            bool refused = commands.misnamedManifest("")
             env.cwdSet(repo)
             fs.dirDeleteAll(proj)
             assert.assertEqI(sUp, 0, 1290)
@@ -1208,10 +1211,10 @@ suite ManifestSuite {
             fs.dirCreateAll(proj, 493)
             env.cwdSet(proj)
 
-            int rc = driver.cmdInit("scaffapp", "1.0.0")
+            int rc = commands.cmdInit("scaffapp", "1.0.0")
             bool hasMain = fs.exists("src/main.fly")
             int e = 0
-            Manifest m = driver.loadManifest(e)
+            Manifest m = commands.loadManifest(e)
             string nm = m.getName()
             string vr = m.getVersion()
             int tcnt = m.targetCount()
@@ -1224,7 +1227,7 @@ suite ManifestSuite {
                 tp = t0.getPath()
                 tb = t0.isBin()
             }
-            int rc2 = driver.cmdInit("other", "9.9.9")
+            int rc2 = commands.cmdInit("other", "9.9.9")
 
             env.cwdSet(repo)
             fs.dirDeleteAll(proj)
@@ -1246,25 +1249,25 @@ suite ManifestSuite {
     // ── named form (0.15.2): struct-literal targets and profiles ─────────────
     void namedFormTest() {
         case "reads a named-form target with every field": {
-            string t = str.concat("    \x7B name = ", qq("fly"))
+            string t = str.concat("    \{ name = ", qq("fly"))
             t = str.concat(t, str.concat(", lib = ", qq("static")))
             t = str.concat(t, str.concat(", os = ", qq("linux")))
             t = str.concat(t, str.concat(", artifact = ", qq("fly_std_lib")))
             t = str.concat(t, str.concat(", entry = ", qq("tools/x/Main.fly")))
-            t = str.concat(t, str.concat(", srcDirs = \x7B ", str.concat(qq("compiler"), str.concat(", ", str.concat(qq("gen"), " \x7D")))))
-            t = str.concat(t, str.concat(", files = \x7B ", str.concat(qq("runtime/lib/A.fly"), " \x7D")))
-            t = str.concat(t, str.concat(", libDirs = \x7B ", str.concat(qq("@out"), " \x7D")))
-            t = str.concat(t, str.concat(", linkLibs = \x7B ", str.concat(qq("ssl"), " \x7D")))
-            t = str.concat(t, str.concat(", flags = \x7B ", str.concat(qq("--tls"), str.concat(", ", str.concat(qq("-O1"), " \x7D")))))
-            t = str.concat(t, " \x7D")
+            t = str.concat(t, str.concat(", srcDirs = \{ ", str.concat(qq("compiler"), str.concat(", ", str.concat(qq("gen"), " \}")))))
+            t = str.concat(t, str.concat(", files = \{ ", str.concat(qq("runtime/lib/A.fly"), " \}")))
+            t = str.concat(t, str.concat(", libDirs = \{ ", str.concat(qq("@out"), " \}")))
+            t = str.concat(t, str.concat(", linkLibs = \{ ", str.concat(qq("ssl"), " \}")))
+            t = str.concat(t, str.concat(", flags = \{ ", str.concat(qq("--tls"), str.concat(", ", str.concat(qq("-O1"), " \}")))))
+            t = str.concat(t, " \}")
             string s = nlc("import fly.meta.*")
-            s = str.concat(s, nlc("class Manifest : fly.meta.Manifest \x7B"))
+            s = str.concat(s, nlc("class Manifest : fly.meta.Manifest \{"))
             s = str.concat(s, nlc(str.concat("    string name = ", qq("p"))))
-            s = str.concat(s, nlc("    Target[] targets = \x7B"))
+            s = str.concat(s, nlc("    Target[] targets = \{"))
             s = str.concat(s, nlc(str.concat(t, ",")))
             s = str.concat(s, nlc(str.concat("        new Target(", str.concat(qq("app"), str.concat(", ", str.concat(qq("src/main.fly"), str.concat(", ", str.concat(qq(""), ")"))))))))
-            s = str.concat(s, nlc("    \x7D"))
-            s = str.concat(s, "\x7D")
+            s = str.concat(s, nlc("    \}"))
+            s = str.concat(s, "\}")
             int e = 0
             FlyManifestReader mr = new FlyManifestReader()
             Manifest m = mr.read(s, e)
@@ -1290,12 +1293,12 @@ suite ManifestSuite {
         }
         case "reads named-form profiles; a field left out keeps the default": {
             string s = nlc("import fly.meta.*")
-            s = str.concat(s, nlc("class Manifest : fly.meta.Manifest \x7B"))
-            s = str.concat(s, nlc("    Profile[] profiles = \x7B"))
-            s = str.concat(s, nlc(str.concat("        \x7B name = ", str.concat(qq("dist"), ", optLevel = 2, warningsAsErrors = true \x7D,"))))
-            s = str.concat(s, nlc(str.concat("        \x7B name = ", str.concat(qq("release"), str.concat(", debugPrefixMap = ", str.concat(qq("@out=lib"), " \x7D"))))))
-            s = str.concat(s, nlc("    \x7D"))
-            s = str.concat(s, "\x7D")
+            s = str.concat(s, nlc("class Manifest : fly.meta.Manifest \{"))
+            s = str.concat(s, nlc("    Profile[] profiles = \{"))
+            s = str.concat(s, nlc(str.concat("        \{ name = ", str.concat(qq("dist"), ", optLevel = 2, warningsAsErrors = true \},"))))
+            s = str.concat(s, nlc(str.concat("        \{ name = ", str.concat(qq("release"), str.concat(", debugPrefixMap = ", str.concat(qq("@out=lib"), " \}"))))))
+            s = str.concat(s, nlc("    \}"))
+            s = str.concat(s, "\}")
             int e = 0
             FlyManifestReader mr = new FlyManifestReader()
             Manifest m = mr.read(s, e)
@@ -1361,23 +1364,23 @@ suite ManifestSuite {
             }
         }
         case "reads dir, copy and rpaths (0.16)": {
-            string t = str.concat("    \x7B name = ", qq("fly"))
+            string t = str.concat("    \{ name = ", qq("fly"))
             t = str.concat(t, str.concat(", dir = ", qq("bin")))
-            t = str.concat(t, str.concat(", rpaths = \x7B ", str.concat(qq("$ORIGIN/../lib"), " \x7D")))
-            t = str.concat(t, str.concat(", srcDirs = \x7B ", str.concat(qq("compiler"), " \x7D")))
-            t = str.concat(t, " \x7D")
-            string c = str.concat("    \x7B name = ", qq("llvm"))
+            t = str.concat(t, str.concat(", rpaths = \{ ", str.concat(qq("$ORIGIN/../lib"), " \}")))
+            t = str.concat(t, str.concat(", srcDirs = \{ ", str.concat(qq("compiler"), " \}")))
+            t = str.concat(t, " \}")
+            string c = str.concat("    \{ name = ", qq("llvm"))
             c = str.concat(c, str.concat(", dir = ", qq("lib")))
-            string cl = str.concat(qq("build/a.so"), str.concat(", ", str.concat(qq("build/mingw"), " \x7D")))
-            c = str.concat(c, str.concat(", copy = \x7B ", cl))
-            c = str.concat(c, " \x7D")
+            string cl = str.concat(qq("build/a.so"), str.concat(", ", str.concat(qq("build/mingw"), " \}")))
+            c = str.concat(c, str.concat(", copy = \{ ", cl))
+            c = str.concat(c, " \}")
             string s = nlc("import fly.meta.*")
-            s = str.concat(s, nlc("class Manifest : fly.meta.Manifest \x7B"))
-            s = str.concat(s, nlc("    Target[] targets = \x7B"))
+            s = str.concat(s, nlc("class Manifest : fly.meta.Manifest \{"))
+            s = str.concat(s, nlc("    Target[] targets = \{"))
             s = str.concat(s, nlc(str.concat(t, ",")))
             s = str.concat(s, nlc(c))
-            s = str.concat(s, nlc("    \x7D"))
-            s = str.concat(s, "\x7D")
+            s = str.concat(s, nlc("    \}"))
+            s = str.concat(s, "\}")
             int e = 0
             FlyManifestReader mr = new FlyManifestReader()
             Manifest m = mr.read(s, e)
@@ -1428,35 +1431,35 @@ suite ManifestSuite {
     // <packages>]`; the field is on line 4.
     void workspaceTest() {
         case "the packages, in the order written": {
-            assert.assertStr(wsRead("    string[] packages = \x7B \"tools/lsp\", \"compiler\" \x7D"),
+            assert.assertStr(wsRead("    string[] packages = \{ \"tools/lsp\", \"compiler\" \}"),
                     "0 0 tools/lsp,compiler", 1180)
             assert.assertStr(wsRead(""), "0 0 ", 1181)
         }
         case "what a workspace may not write": {
-            assert.assertStr(wsRead("    string[] members = \x7B \"a\" \x7D"),
+            assert.assertStr(wsRead("    string[] members = \{ \"a\" \}"),
                     "212 1 4:14 unknown field 'members' in the workspace", 1182)
             assert.assertStr(wsRead("    string[] packages = \"a\""),
                     "212 1 4:25 field 'packages' of the workspace takes a list of strings", 1183)
-            assert.assertStr(wsRead("    string[] packages = \x7B \"a\", \"a\" \x7D"),
+            assert.assertStr(wsRead("    string[] packages = \{ \"a\", \"a\" \}"),
                     "212 1 4:32 package 'a' is written twice", 1184)
-            assert.assertStr(wsRead("    string[] packages = \x7B \"../a\" \x7D"),
+            assert.assertStr(wsRead("    string[] packages = \{ \"../a\" \}"),
                     "212 1 4:27 package '../a' is not a directory below the workspace", 1185)
-            assert.assertStr(wsRead("    string[] packages = \x7B \"/a\" \x7D"),
+            assert.assertStr(wsRead("    string[] packages = \{ \"/a\" \}"),
                     "212 1 4:27 package '/a' is not a directory below the workspace", 1186)
-            assert.assertStr(wsRead("    string[] packages = \x7B \".\" \x7D"),
+            assert.assertStr(wsRead("    string[] packages = \{ \".\" \}"),
                     "212 1 4:27 package '.' is not a directory below the workspace", 1187)
-            assert.assertStr(wsRead("    string[] packages = \x7B \"a\\\\b\" \x7D"),
+            assert.assertStr(wsRead("    string[] packages = \{ \"a\\\\b\" \}"),
                     "212 1 4:27 package 'a\\b': write the directory with '/'", 1188)
-            assert.assertStr(wsRead("    string[] packages = \x7B \"\" \x7D"),
+            assert.assertStr(wsRead("    string[] packages = \{ \"\" \}"),
                     "212 1 4:27 a package is a directory, not ''", 1189)
         }
         case "no workspace class, or no parse": {
             int e = 0
             FlyManifestReader r = new FlyManifestReader()
-            List<string> none = r.readWorkspace("class W : fly.meta.Manifest \x7B\n\x7D\n", e)
+            List<string> none = r.readWorkspace("class W : fly.meta.Manifest \{\n\}\n", e)
             assert.assertEqI(e, 211, 1190)
             delete none
-            List<string> bad = r.readWorkspace("class W : fly.meta.Workspace \x7B\n", e)
+            List<string> bad = r.readWorkspace("class W : fly.meta.Workspace \{\n", e)
             assert.assertEqI(e, 210, 1191)
             delete bad
             delete r
@@ -1468,28 +1471,28 @@ suite ManifestSuite {
             fs.dirCreateAll(path.join(ws, "tools/one"), 493)
             fs.dirCreateAll(path.join(ws, "other"), 493)
             fs.writeStr(path.join(ws, "Workspace.fly"),
-                    "class W : fly.meta.Workspace \x7B\n    string[] packages = \x7B \"tools/one\" \x7D\n\x7D\n", 420)
-            string head = "class M : fly.meta.Manifest \x7B\n    string name = \""
-            string rootBody = "root\"\n    string version = \"4.5.6\"\n    string flyVersion = \"0.17.0\"\n\x7D\n"
+                    "class W : fly.meta.Workspace \{\n    string[] packages = \{ \"tools/one\" \}\n\}\n", 420)
+            string head = "class M : fly.meta.Manifest \{\n    string name = \""
+            string rootBody = "root\"\n    string version = \"4.5.6\"\n    string flyVersion = \"0.17.0\"\n\}\n"
             fs.writeStr(path.join(ws, "Manifest.fly"), str.concat(head, rootBody), 420)
-            fs.writeStr(path.join(ws, "tools/one/Manifest.fly"), str.concat(head, "one\"\n\x7D\n"), 420)
-            fs.writeStr(path.join(ws, "other/Manifest.fly"), str.concat(head, "other\"\n\x7D\n"), 420)
+            fs.writeStr(path.join(ws, "tools/one/Manifest.fly"), str.concat(head, "one\"\n\}\n"), 420)
+            fs.writeStr(path.join(ws, "other/Manifest.fly"), str.concat(head, "other\"\n\}\n"), 420)
 
             // the workspace as the system names it once entered: on macOS the
             // temporary directory is below a link (/var → /private/var)
             env.cwdSet(ws)
             string wsReal = path.absolute(env.cwdGet())
             env.cwdSet(path.join(ws, "tools/one"))
-            string encl = driver.enclosingWorkspace()
+            string encl = workspace.enclosing()
             int e1 = 0
-            Manifest one = driver.loadManifest(e1)
+            Manifest one = commands.loadManifest(e1)
             Builder b = new Builder(one, "debug", false)
             b.setWorkspace(encl)
             string out = b.outDir()
             env.cwdSet(path.join(ws, "other"))
-            string encl2 = driver.enclosingWorkspace()
+            string encl2 = workspace.enclosing()
             int e2 = 0
-            Manifest other = driver.loadManifest(e2)
+            Manifest other = commands.loadManifest(e2)
             env.cwdSet(repo)
 
             assert.assertStr(encl, wsReal, 1192)
@@ -1510,8 +1513,8 @@ suite ManifestSuite {
 
 // wsRead — read a Workspace.fly whose class body is `body` (from line 4).
 string wsRead(const string body) {
-    string src = "namespace app\nimport fly.meta.*\nclass W : fly.meta.Workspace \x7B\n"
-    src = str.concat(src, str.concat(body, "\n\x7D\n"))
+    string src = "namespace app\nimport fly.meta.*\nclass W : fly.meta.Workspace \{\n"
+    src = str.concat(src, str.concat(body, "\n\}\n"))
     int e = 0
     FlyManifestReader r = new FlyManifestReader()
     List<string> pkgs = r.readWorkspace(src, e)

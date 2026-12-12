@@ -1,0 +1,32 @@
+namespace probe.prog
+
+// The program side: the functions with several return types are found although
+// two headers declare them, each overload for its own arguments.
+import probe.twice
+
+void main() {
+    int n = 0
+    twice.Box b = null
+    n, b = twice.open(7)
+    if n != 8 || b.v != 7 {
+        fail 1, "open, a class among the returns"
+    }
+    delete b
+    int q = 0
+    int r = 0
+    q, r = twice.split(47)
+    if q != 4 || r != 7 {
+        fail 2, "split(int)"
+    }
+    q, r = twice.split("x", 1234)
+    if q != 12 || r != 34 {
+        fail 3, "split(string, int)"
+    }
+    _, r = twice.split(58)
+    if r != 8 {
+        fail 4, "one value discarded"
+    }
+    if twice.one(1) != 6 {
+        fail 5, "one return value"
+    }
+}

@@ -1,4 +1,5 @@
-warning: 6 objects not deleted (128 B)
+warning: 7 objects not deleted (144 B)
   probe.heap.Leaf x4, 64 B
-  fly.data.List<string> x1, 48 B
+  fly.data.List<string> x1, 24 B
+  fly.data.RawList<string> x1, 40 B
   probe.heap.Owner x1, 16 B

@@ -1,8 +1,0 @@
-namespace fly.compiler.target
-import fly.compiler.target.*
-
-// Lanai — 32-bit, big-endian. Layout of the LLVM 22 target machine.
-
-public void lanaiPopulate(const TargetInfo ti) {
-    ti.applyData("E-m:e-p:32:32-i64:64-a:0:32-n32-S64", 32, true, 32, 32)
-}

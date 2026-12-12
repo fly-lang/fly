@@ -12,9 +12,9 @@ suite InputFileSuite {
 
     void bufferTest() {
         case "MemoryBuffer holds name + text": {
-            MemoryBuffer mb = new MemoryBuffer("a.fly", "int main()\x7Breturn 0\x7D")
+            MemoryBuffer mb = new MemoryBuffer("a.fly", "int main()\{return 0\}")
             assert.assertStr(mb.getBufferName(), "a.fly", 1)
-            assert.assertStr(mb.getBuffer(), "int main()\x7Breturn 0\x7D", 2)
+            assert.assertStr(mb.getBuffer(), "int main()\{return 0\}", 2)
             assert.assertFalse(mb.isEmpty(), 3)
             delete mb
         }
@@ -29,11 +29,11 @@ suite InputFileSuite {
             InputFile inf = new InputFile(null, null, "prog.fly")
             assert.assertTrue(inf.getExt() == FileExt.FLY, 14)
             assert.assertStr(inf.getName(), "prog", 15)
-            bool ok = inf.loadBuffer("void main() \x7B\x7D")
+            bool ok = inf.loadBuffer("void main() \{\}")
             assert.assertTrue(ok, 16)
             assert.assertTrue(inf.isBuffer(), 17)
             MemoryBuffer b = inf.getBuffer()
-            assert.assertStr(b.getBuffer(), "void main() \x7B\x7D", 18)
+            assert.assertStr(b.getBuffer(), "void main() \{\}", 18)
             delete inf
         }
     }
@@ -45,7 +45,7 @@ suite InputFileSuite {
             TargetOptions to = new TargetOptions("x86_64-unknown-linux-gnu")
             CompilerInstance ci = new CompilerInstance(null, fo, cgo, to)
             ci.createFileManager()
-            ci.createSourceManager("m.fly", "void main() \x7B\x7D")
+            ci.createSourceManager("m.fly", "void main() \{\}")
             assert.assertTrue(ci.getFileManager() != null, 20)
             assert.assertTrue(ci.getSourceManager() != null, 21)
             FrontendOptions got = ci.getFrontendOptions()

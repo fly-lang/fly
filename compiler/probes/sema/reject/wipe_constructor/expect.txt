@@ -1,0 +1,1 @@
+'Doc' cannot be 'wipe': a constructor builds an object that outlives it

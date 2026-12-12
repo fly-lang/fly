@@ -6,6 +6,7 @@ import fly.os.path
 import fly.driver.*
 
 import fly.compiler.basic.*
+import fly.compiler.basic.strlist
 import fly.str
 import fly.assert
 
@@ -391,11 +392,11 @@ suite DriverCliSuite {
             Driver d = new Driver()
             // a package's dir: its dynamic libraries are linked
             assert.assertFalse(d.isToolchainLibDir(root), 195)
-            assert.assertEqI(segCount(d.scanLibDirDynLibs(root, ".so", ";", "")), 2, 196)
+            assert.assertEqI(strlist.segCount(d.scanLibDirDynLibs(root, ".so", ";", "")), 2, 196)
             // the dir that holds the standard library's archive: none
             fs.writeStr(path.join(root, "fly_std_lib.a"), "", 420)
             assert.assertTrue(d.isToolchainLibDir(root), 197)
-            assert.assertEqI(segCount(d.scanLibDirDynLibs(root, ".so", ";", "")), 0, 198)
+            assert.assertEqI(strlist.segCount(d.scanLibDirDynLibs(root, ".so", ";", "")), 0, 198)
             delete d
             fs.dirDeleteAll(root)
         }

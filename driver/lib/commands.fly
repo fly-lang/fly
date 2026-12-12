@@ -1,14 +1,19 @@
-namespace fly.driver
+namespace fly.driver.commands
+import fly.driver.*
 
 import fly.compiler.manifest.*
 import fly.data.List
 import fly.str
+import fly.os.env
 import fly.os.fs
 import fly.os.io
 import fly.os.path
 import fly.compiler.basic.*
 import fly.os.proc
-import fly.compiler.parser.scanTopLevelDecls
+import fly.compiler.basic.strlist
+import fly.compiler.parser.declscan
+import fly.driver.workspace
+import fly.driver.shell
 
 // ─────────────────────────────────────────────────────────────────────────────
 // commands — the implementations of the project subcommands: init, version,
@@ -40,8 +45,7 @@ public bool misnamedManifest(const string dir) {
     if str.isEmpty(dir) == false {
         file = path.join(dir, file)
     }
-    io.printErrLn(str.concat(str.concat("error: '", file),
-            "' is not a project manifest: a manifest is named 'Manifest.fly', rename it"))
+    io.printErrLn("error: '{file}' is not a project manifest: a manifest is named 'Manifest.fly', rename it")
     return true
 }
 
@@ -62,7 +66,7 @@ public Manifest loadManifest(int errOut) {
     }
     int e = 0
     Manifest m = readManifestFile(path, e)
-    if e == 0 && inheritFromWorkspace(m) == false {
+    if e == 0 && workspace.inherit(m) == false {
         e = 1
     }
     errOut = e
@@ -79,9 +83,9 @@ public Manifest readManifestFile(const string path, int errOut) {
     int i = 0
     while i < r.issueCount() {
         ManifestIssue mi = r.issueAt(i)
-        string at = str.concat(path, str.concat(":", str.convert(mi.getLine())))
-        at = str.concat(at, str.concat(":", str.convert(mi.getCol())))
-        io.printErrLn(str.concat(at, str.concat(": error: ", mi.getMessage())))
+        string at = "{path}:{mi.getLine()}"
+        at += ":{mi.getCol()}"
+        io.printErrLn("{at}: error: {mi.getMessage()}")
         i = i + 1
     }
     errOut = e
@@ -103,6 +107,13 @@ class ManifestHolder {
         return this.m
     }
 
+    // take — the manifest, which the holder no longer deletes.
+    public Manifest take() {
+        Manifest r = this.m
+        this.m = null
+        return r
+    }
+
     delete() {
         if this.m != null {
             delete this.m
@@ -120,7 +131,7 @@ public void manifestError(const int e) {
         return
     }
     string where = "no valid Manifest.fly in the current directory"
-    io.printErrLn(str.concat("error: ", str.concat(where, " (a class extending fly.meta.Manifest)")))
+    io.printErrLn("error: {where} (a class extending fly.meta.Manifest)")
 }
 
 // buildDeps — build the dependencies of the project and give their libraries
@@ -140,6 +151,9 @@ public bool buildDeps(const Manifest m, const Builder b, const string prof, cons
         return false
     }
     b.setDeps(db.getLibDirs(), db.getStamp())
+    List<string> rules = db.indirectFor(db.projectLabel(), m, withDev)
+    b.setImportRules(db.projectLabel(), rules)
+    delete rules
     delete db
     delete scope
     return true
@@ -164,14 +178,14 @@ public int cmdInit(const string nameArg, const string versionArg) {
     }
 
     if str.isEmpty(manifestPath()) == false {
-        io.printErrLn(str.concat("error: ", str.concat(manifestPath(), " already exists")))
+        io.printErrLn("error: {manifestPath()} already exists")
         return 3
     }
     // Nothing is written over: a project's own main.fly used to be replaced by
     // the template (fly-lang/fly#347).
     string mainFile = "src/main.fly"
     if fs.exists(mainFile) {
-        io.printErrLn(str.concat("error: ", str.concat(mainFile, " already exists")))
+        io.printErrLn("error: {mainFile} already exists")
         return 3
     }
 
@@ -182,12 +196,12 @@ public int cmdInit(const string nameArg, const string versionArg) {
     string manTpl = "namespace pkg.manifest
 import fly.meta.*
 
-class Manifest : fly.meta.Manifest \x7B
+class Manifest : fly.meta.Manifest \{
     string name = \"%N%\"
     string version = \"%V%\"
     string flyVersion = \"%F%\"
-    Target[] targets = \x7B new Target(\"%N%\", \"src/main.fly\", \"\") \x7D
-\x7D
+    Target[] targets = \{ new Target(\"%N%\", \"src/main.fly\", \"\") \}
+\}
 "
     string t1 = str.replace(manTpl, "%N%", name)
     string t2 = str.replace(t1, "%V%", ver)
@@ -203,7 +217,7 @@ class Manifest : fly.meta.Manifest \x7B
     fs.dirCreateAll("src", 493)
 
     // src/main.fly — a valid Fly hello-world (void main + fly.os.io).
-    string prog = "namespace app\n\nimport fly.os.io\n\nvoid main() \x7B\n    fly.os.io.printLn(\"Hello, world!\")\n\x7D\n"
+    string prog = "namespace app\n\nimport fly.os.io\n\nvoid main() \{\n    fly.os.io.printLn(\"Hello, world!\")\n\}\n"
     fs.writeStr(mainFile, prog, 420)
     fs.writeStr("Manifest.fly", man, 420)
 
@@ -225,7 +239,7 @@ public bool initManifestOk(const string man, const string name, const string ver
             i = i + 1
         }
         string what = str.concat("error: no project created for --name '", name)
-        io.printErrLn(str.concat(what, str.concat("' --version '", str.concat(ver, "'"))))
+        io.printErrLn("{what}' --version '{ver}'")
     }
     if m != null {
         delete m
@@ -238,42 +252,107 @@ public bool initManifestOk(const string man, const string name, const string ver
 // `force` bypasses the incremental fingerprint cache (see Builder); `outDir`
 // (--out-dir) replaces .fly/<profile> as the output directory; `keepObjects`
 // (--keep-objects) keeps the object of every executable and dynamic library
-// next to it.
+// next to it; `jobs` (--jobs) is how many compiler runs go at once, 0 for the
+// processors (fly-lang/fly#72).
 //
 // In a workspace (Workspace.fly next to the manifest, fly-lang/fly#297) the
 // directory's package is built, then each package of the workspace from its own
 // directory, in the order written, with the same options; `--target` names a
-// target of the directory's package alone.
+// target of the directory's package alone. Every target of them goes into one
+// BuildQueue: what does not depend on another target is built at the same time
+// as it, across packages too.
 public int cmdBuild(const string profile, const string targetKey, const bool force, const string outDir,
-        const bool keepObjects) {
-    if str.isEmpty(workspacePath(".")) || str.isEmpty(targetKey) == false {
-        return buildPackage(profile, targetKey, force, outDir, keepObjects)
+        const bool keepObjects, const int jobs) {
+    if str.isEmpty(workspace.fileIn(".")) || str.isEmpty(targetKey) == false {
+        return buildPackage(profile, targetKey, force, outDir, keepObjects, jobs)
     }
+    BuildQueue q = new BuildQueue(jobs)
+    int rc = queueWorkspace(q, profile, force, outDir, keepObjects)
+    if rc == 0 && q.run() == false {
+        rc = 1
+    }
+    delete q
+    return rc
+}
+
+// queueWorkspace — the targets of the workspace in the current directory into
+// `q`: its own package, then each package from its directory, in the order
+// written (a package that is a workspace too brings its packages). 0, or the
+// error (printed) that stops the build before anything is built.
+int queueWorkspace(const BuildQueue q, const string profile, const bool force, const string outDir,
+        const bool keepObjects) {
     int e = 0
-    List<string> pkgs = workspacePackages(e)
+    List<string> pkgs = workspace.packages(e)
     if e != 0 {
         delete pkgs
         return e
     }
     int rc = 0
     if str.isEmpty(manifestPath()) == false {
-        rc = buildPackage(profile, targetKey, force, outDir, keepObjects)
+        rc = queuePackage(q, profile, force, outDir, keepObjects)
     }
-    string out = absoluteOr(outDir)
+    string out = workspace.absoluteOr(outDir)
     int i = 0
     while rc == 0 && i < pkgs.size() {
-        string back = enterPackage(pkgs.get(i))
-        rc = cmdBuild(profile, "", force, out, keepObjects)
-        leavePackage(back)
+        string back = env.cwdGet()
+        q.addLine(str.concat("package ", pkgs.get(i)))
+        env.cwdSet(pkgs.get(i))
+        if str.isEmpty(workspace.fileIn(".")) {
+            rc = queuePackage(q, profile, force, out, keepObjects)
+        } else {
+            rc = queueWorkspace(q, profile, force, out, keepObjects)
+        }
+        env.cwdSet(back)
         i = i + 1
     }
     delete pkgs
     return rc
 }
 
-// buildPackage — `fly build` of the package in the current directory alone.
-public int buildPackage(const string profile, const string targetKey, const bool force, const string outDir,
+// queuePackage — the targets of the package in the current directory into `q`,
+// once its dependencies are built (buildDeps). 0, or the error (printed).
+int queuePackage(const BuildQueue q, const string profile, const bool force, const string outDir,
         const bool keepObjects) {
+    int e = 0
+    ManifestHolder mh = new ManifestHolder(loadManifest(e))
+    if e != 0 {
+        manifestError(e)
+        delete mh
+        return e
+    }
+    Manifest m = mh.take()
+    delete mh
+    string prof = profile
+    if str.isEmpty(prof) {
+        prof = "debug"
+    }
+    Builder b = new Builder(m, prof, false)
+    b.setOwnsManifest(true)
+    q.own(b)
+    b.setForce(force)
+    b.setWorkspace(workspace.enclosing())
+    b.setOutRoot(outDir)
+    b.setKeepObjects(keepObjects)
+    if buildDeps(m, b, prof, false, force) == false {
+        return 1
+    }
+    q.addPackage(b, env.cwdGet())
+    return 0
+}
+
+// buildPackage — `fly build` of the package in the current directory alone:
+// every target through a BuildQueue, or the target `targetKey` by itself.
+public int buildPackage(const string profile, const string targetKey, const bool force, const string outDir,
+        const bool keepObjects, const int jobs) {
+    if str.isEmpty(targetKey) {
+        BuildQueue q = new BuildQueue(jobs)
+        int qr = queuePackage(q, profile, force, outDir, keepObjects)
+        if qr == 0 && q.run() == false {
+            qr = 1
+        }
+        delete q
+        return qr
+    }
     int e = 0
     ManifestHolder mh = new ManifestHolder(loadManifest(e))
     Manifest m = mh.get()
@@ -288,7 +367,7 @@ public int buildPackage(const string profile, const string targetKey, const bool
     }
     Builder b = new Builder(m, prof, false)
     b.setForce(force)
-    b.setWorkspace(enclosingWorkspace())
+    b.setWorkspace(workspace.enclosing())
     b.setOutRoot(outDir)
     b.setKeepObjects(keepObjects)
     if buildDeps(m, b, prof, false, force) == false {
@@ -296,21 +375,13 @@ public int buildPackage(const string profile, const string targetKey, const bool
         delete mh
         return 1
     }
-    bool ok = false
-    if str.isEmpty(targetKey) {
-        ok = b.buildAll()
-    } else {
-        ok = b.buildTarget(targetKey)
-    }
+    bool ok = b.buildTarget(targetKey)
+    delete b
+    delete mh
     if ok {
-        delete b
-        delete mh
         return 0
-    } else {
-        delete b
-        delete mh
-        return 1
     }
+    return 1
 }
 
 // cmdRun — build a bin target then execute it (the build step honours the
@@ -334,7 +405,7 @@ public int cmdRun(const string profile, const string binKey, const bool force) {
     }
     Builder b = new Builder(m, prof, false)
     b.setForce(force)
-    b.setWorkspace(enclosingWorkspace())
+    b.setWorkspace(workspace.enclosing())
     if buildDeps(m, b, prof, false, force) == false {
         delete b
         delete mh
@@ -373,14 +444,14 @@ public int cmdRun(const string profile, const string binKey, const bool force) {
 // In a workspace the directory's suites run (those of its packages left out),
 // then each package's, from its own directory, in the order written.
 public int cmdTest(const string profile, const bool force, const string targetKey, const string outDir) {
-    if str.isEmpty(workspacePath(".")) || str.isEmpty(targetKey) == false {
+    if str.isEmpty(workspace.fileIn(".")) || str.isEmpty(targetKey) == false {
         List<string> none = new List<string>()
         int one = testPackage(profile, force, targetKey, outDir, none)
         delete none
         return one
     }
     int e = 0
-    List<string> pkgs = workspacePackages(e)
+    List<string> pkgs = workspace.packages(e)
     if e != 0 {
         delete pkgs
         return e
@@ -389,14 +460,14 @@ public int cmdTest(const string profile, const bool force, const string targetKe
     if str.isEmpty(manifestPath()) == false {
         failed = testPackage(profile, force, targetKey, outDir, pkgs)
     }
-    string out = absoluteOr(outDir)
+    string out = workspace.absoluteOr(outDir)
     int i = 0
     while i < pkgs.size() {
-        string back = enterPackage(pkgs.get(i))
+        string back = workspace.enterPackage(pkgs.get(i))
         if cmdTest(profile, force, "", out) != 0 {
             failed = 1
         }
-        leavePackage(back)
+        workspace.leavePackage(back)
         i = i + 1
     }
     delete pkgs
@@ -421,7 +492,7 @@ public int testPackage(const string profile, const bool force, const string targ
     }
     Builder b = new Builder(m, prof, true)
     b.setForce(force)
-    b.setWorkspace(enclosingWorkspace())
+    b.setWorkspace(workspace.enclosing())
     b.setOutRoot(outDir)
     if b.chooseSuiteTarget(targetKey) == false {
         delete b
@@ -456,10 +527,10 @@ public int testPackage(const string profile, const bool force, const string targ
     string nl = "\n"
     string list = ""
     int wi = 0
-    int wn = segCount(all)
+    int wn = strlist.segCount(all)
     while wi < wn {
-        string cand = segAt(all, wi)
-        if str.endsWith(cand, "Suite.fly") && insidePackages(cand, skip) == false {
+        string cand = strlist.segAt(all, wi)
+        if str.endsWith(cand, "Suite.fly") && workspace.insidePackages(cand, skip) == false {
             string acc = str.concat(list, str.concat(cand, nl))
             list = acc
         }
@@ -475,8 +546,7 @@ public int testPackage(const string profile, const bool force, const string targ
     int failures = 0
     int start = 0
     int n = str.len(list)
-    int i = 0
-    while i <= n {
+    for i in 0..n {
         bool atEnd = i == n
         bool atNl = false
         if atEnd == false {
@@ -491,12 +561,12 @@ public int testPackage(const string profile, const bool force, const string targ
             // with a line saying so. It used to be built as the program it is
             // and run, its exit code reported as the suite's (fly-lang/fly#347).
             if str.isEmpty(sf) == false && declaresNoSuite(sf) {
-                io.printLn(str.concat("  skip  ", str.concat(b.suiteKey(sf), " (no suite)")))
+                io.printLn("  skip  {b.suiteKey(sf)} (no suite)")
                 sf = ""
             }
             if str.isEmpty(sf) == false {
                 string stem = b.suiteKey(sf)
-                string outp = str.concat(b.outDir(), str.concat("/", stem))
+                string outp = "{b.outDir()}/{stem}"
                 // fingerprint gate: skip only the COMPILE of a fresh suite exe —
                 // the suite always RUNS. NOTE: suite case labels only parse in
                 // `*Test`-named suite methods; a bad suite is a COMPILE FAIL here.
@@ -537,7 +607,6 @@ public int testPackage(const string profile, const bool force, const string targ
             }
             start = i + 1
         }
-        i = i + 1
     }
     if failures == 0 {
         delete walker
@@ -560,8 +629,8 @@ public bool declaresNoSuite(const string file) {
     if str.isEmpty(src) && fs.size(file) != 0 {
         return false
     }
-    string decls = scanTopLevelDecls(src)
-    return segCount(decls) <= 1
+    string decls = declscan.scanTopLevelDecls(src)
+    return strlist.segCount(decls) <= 1
 }
 
 // cmdClean — remove what the builds of the project wrote: all of .fly/, or
@@ -576,16 +645,16 @@ public int cmdClean(const string profile) {
         fs.dirDeleteAll(path.join(".fly", profile))
     }
     io.printLn("cleaned build artifacts")
-    if str.isEmpty(workspacePath(".")) {
+    if str.isEmpty(workspace.fileIn(".")) {
         return 0
     }
     int e = 0
-    List<string> pkgs = workspacePackages(e)
+    List<string> pkgs = workspace.packages(e)
     int i = 0
     while e == 0 && i < pkgs.size() {
-        string back = enterPackage(pkgs.get(i))
+        string back = workspace.enterPackage(pkgs.get(i))
         e = cmdClean(profile)
-        leavePackage(back)
+        workspace.leavePackage(back)
         i = i + 1
     }
     delete pkgs
@@ -607,6 +676,7 @@ public class RealFetcher : ManifestFetcher {
     List<string> resSources          // "path+<dir>" | "registry+<url>" | "git+<url>", as Lock.fly holds it
     List<string> errors
     List<Manifest> fetched           // the manifests fetch handed out, deleted by the destructor
+    List<GitDep> made                // the dependencies fetchAt made, deleted by the destructor
 
     public RealFetcher(const Manifest r) {
         this.root = r
@@ -614,6 +684,7 @@ public class RealFetcher : ManifestFetcher {
         this.git = new GitFetcher(this.cache)
         this.reg = new RegistryFetcher(this.cache)
         this.fetched = new List<Manifest>()
+        this.made = new List<GitDep>()
         this.resNames = new List<string>()
         this.resList = new List<FetchResult>()
         this.resSources = new List<string>()
@@ -628,6 +699,13 @@ public class RealFetcher : ManifestFetcher {
             delete m
             i = i + 1
         }
+        int gi = 0
+        while gi < this.made.size() {
+            GitDep d = this.made.get(gi)
+            delete d
+            gi = gi + 1
+        }
+        delete this.made
         delete this.cache
         delete this.git
         delete this.reg
@@ -668,6 +746,43 @@ public class RealFetcher : ManifestFetcher {
         return ""
     }
 
+    // fetchAt — fetch(), at `version`: a registry version or a git tag
+    // (fly-lang/fly#417).
+    public Manifest fetchAt(const string name, const GitDep dep, const string version) {
+        GitDep at = new GitDep()
+        this.made.add(at)
+        at.setGitUrl(dep.getGitUrl())
+        at.setPath(dep.getPath())
+        at.setRegistry(dep.getRegistryName(), dep.getPkgName(), dep.getVersionReq())
+        at.setRef(dep.getRefKind(), dep.getRefValue())
+        if dep.isRegistryDep() {
+            at.setRegistry(dep.getRegistryName(), dep.getPkgName(), version)
+        } elsif dep.isGitDep() {
+            at.setRef(0, version)
+        }
+        return this.fetch(name, at)
+    }
+
+    // versions — what the registry of a registry dependency has of it.
+    public List<string> versions(const string name, const GitDep dep) {
+        if dep.isRegistryDep() == false {
+            return new List<string>()
+        }
+        string reg = dep.getRegistryName()
+        if str.isEmpty(reg) {
+            reg = this.root.getDefaultRegistry()
+        }
+        string url = this.root.getRepo(reg)
+        if str.isEmpty(url) {
+            return new List<string>()
+        }
+        string pkg = dep.getPkgName()
+        if str.isEmpty(pkg) {
+            pkg = name
+        }
+        return this.reg.listVersions(url, pkg)
+    }
+
     public Manifest fetch(const string name, const GitDep dep) {
         FetchResult fr = null
         string source = str.concat("git+", dep.getGitUrl())
@@ -676,13 +791,13 @@ public class RealFetcher : ManifestFetcher {
             // be cloned as a git repository with no address)
             string dir = dep.getPath()
             if manifestState(dir) != 0 {
-                string what = str.concat("dependency '", str.concat(name, "': no Manifest.fly in '"))
-                this.errors.add(str.concat(what, str.concat(dir, "'")))
+                string what = "dependency '{name}': no Manifest.fly in '"
+                this.errors.add("{what}{dir}'")
                 return null
             }
             fr = new FetchResult()
             fr.setLocalPath(dir)
-            fr.setChecksum(fly.driver.sha256File(path.join(dir, "Manifest.fly")))
+            fr.setChecksum(shell.sha256File(path.join(dir, "Manifest.fly")))
             fr.setOk(true)
             source = str.concat("path+", dir)
         } elsif dep.isRegistryDep() {
@@ -695,8 +810,8 @@ public class RealFetcher : ManifestFetcher {
             }
             string url = this.root.getRepo(reg)
             if str.isEmpty(url) {
-                string what = str.concat("dependency '", str.concat(name, "': registry '"))
-                this.errors.add(str.concat(what, str.concat(reg, "' is not one of the project's 'registries'")))
+                string what = "dependency '{name}': registry '"
+                this.errors.add("{what}{reg}' is not one of the project's 'registries'")
                 return null
             }
             fr = this.reg.fetch(name, dep, url)
@@ -708,20 +823,34 @@ public class RealFetcher : ManifestFetcher {
             this.errors.add(fr.getErrMsg())
             return null
         }
-        this.resNames.add(name)
-        this.resList.add(fr)
-        this.resSources.add(source)
+        // the last fetch of a package is the version the resolver settles on
+        // (fly-lang/fly#417)
+        int known = 0
+        bool replaced = false
+        while known < this.resNames.size() {
+            if str.equals(this.resNames.get(known), name) {
+                this.resList.set(known, fr)
+                this.resSources.set(known, source)
+                replaced = true
+            }
+            known = known + 1
+        }
+        if replaced == false {
+            this.resNames.add(name)
+            this.resList.add(fr)
+            this.resSources.add(source)
+        }
         int e = 0
         Manifest m = this.git.readManifest(name, fr.getLocalPath(), e)
         if e != 0 {
             if e == 212 {
-                string bad = str.concat("the Manifest.fly of fetched package '", str.concat(name, "' is not valid: "))
+                string bad = "the Manifest.fly of fetched package '{name}' is not valid: "
                 this.errors.add(str.concat(bad, this.git.getManifestIssue()))
             } elsif e == 1 {
-                this.errors.add(str.concat("no Manifest.fly in fetched package '", str.concat(name, "'")))
+                this.errors.add("no Manifest.fly in fetched package '{name}'")
             } else {
                 string what = "' does not parse, or holds no class extending fly.meta.Manifest"
-                this.errors.add(str.concat("the Manifest.fly of fetched package '", str.concat(name, what)))
+                this.errors.add("the Manifest.fly of fetched package '{name}{what}")
             }
             if m != null {
                 delete m
@@ -732,12 +861,24 @@ public class RealFetcher : ManifestFetcher {
         if dep.isPathDep() {
             fr.setVersion(m.getVersion())
         }
-        // a path dependency of this package is relative to this package
+        // a path dependency of this package is relative to this package; so is
+        // a git dependency on a relative local path, when this package is a
+        // directory of this machine (a path dependency) - in a fetched copy it
+        // would name a place inside the cache (fly-lang/fly#419)
         int pi = 0
         while pi < m.depCount() {
             GitDep pd = m.depAt(pi).getDep()
             if pd.isPathDep() && path.isAbsolute(pd.getPath()) == false {
                 pd.setPath(path.join(fr.getLocalPath(), pd.getPath()))
+            } elsif pd.isGitDep() && isRelativeGitPath(pd.getGitUrl()) {
+                if dep.isPathDep() == false {
+                    string what = "dependency '{m.depAt(pi).getName()}' of '"
+                    what += "{name}': the git address '"
+                    what += "{pd.getGitUrl()}' is a relative path in a fetched package"
+                    this.errors.add(what)
+                    return null
+                }
+                pd.setGitUrl(path.join(fr.getLocalPath(), pd.getGitUrl()))
             }
             pi = pi + 1
         }
@@ -760,7 +901,11 @@ public int doLock(const Manifest root, const string tomlPath) {
         int i = 0
         while i < resolver.errorCount() {
             ResolveError re = resolver.errorAt(i)
-            io.printErrLn(str.concat("error: version conflict for ", re.getPackage()))
+            if str.isEmpty(re.getMessage()) {
+                io.printErrLn(str.concat("error: version conflict for ", re.getPackage()))
+            } else {
+                io.printErrLn(str.concat("error: ", re.getMessage()))
+            }
             i = i + 1
         }
         int j = 0
@@ -777,7 +922,7 @@ public int doLock(const Manifest root, const string tomlPath) {
 
     Lockfile lf = new Lockfile()      // in the scope's pool
     lf.setFlyVersion(flyVersion())
-    lf.setTomlChecksum(fly.driver.sha256File(tomlPath))
+    lf.setTomlChecksum(shell.sha256File(tomlPath))
     int k = 0
     while k < resolved.size() {
         ResolvedPackage rp = resolved.get(k)
@@ -876,7 +1021,7 @@ public int cmdAdd(const string name, const string gitUrl, const string tag, cons
         m.addDep(name, d)
     }
     m.save()
-    io.printLn(str.concat("added ", str.concat(name, " to Manifest.fly")))
+    io.printLn("added {name} to Manifest.fly")
     int result = doLock(m, manifestPath())
     delete mh
     return result
@@ -893,12 +1038,12 @@ public int cmdRemove(const string name) {
         return e
     }
     if m.removeDep(name) == false {
-        io.printErrLn(str.concat("error: '", str.concat(name, "' is not a dependency")))
+        io.printErrLn("error: '{name}' is not a dependency")
         delete mh
         return 1
     }
     m.save()
-    io.printLn(str.concat("removed ", str.concat(name, " from Manifest.fly")))
+    io.printLn("removed {name} from Manifest.fly")
     int result = doLock(m, manifestPath())
     delete mh
     return result
@@ -926,8 +1071,7 @@ public int cmdWhy(const string name) {
         delete scope
         return 1
     }
-    io.printLn(str.concat(name,
-            str.concat(" ", str.concat(p.getVersion(), str.concat(" (", str.concat(p.getSource(), ")"))))))
+    io.printLn("{name} {p.getVersion()} ({p.getSource()})")
     delete _mh
     delete scope
     return 0

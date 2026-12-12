@@ -1,0 +1,6 @@
+namespace probe.json
+
+// what the library exports: a named namespace
+public int fromLib() {
+    return 41
+}

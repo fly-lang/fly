@@ -10,7 +10,7 @@ import fly.str
 // Representation conventions:
 //   • a list of strings → a single ";a;b;" string (fly.data.List stores
 //     `long`, so List<string> is avoided); addX appends, getX returns the raw
-//     string, callers iterate with segCount/segAt (basic/StrList.fly).
+//     string, callers iterate with strlist.segCount/segAt (basic/strlist.fly).
 //   • relocation model and denormal mode → the canonical string
 //     ("static"/"pic"/… ; "ieee").
 //   • the sanitizer sets (sanitizeRecover/sanitizeTrap) → ";"-delimited
@@ -50,6 +50,12 @@ public class CodeGenOptions {
     // endbr64 at every indirect target (IBT) and the shadow stack marking (SHSTK)
     // in the GNU property note. Ignored on the other targets.
     bool cet
+    // wipeCheck (on unless --no-wipe-check) — stop the program when an object
+    // created by a `wipe` call would outlive it (fly-lang/fly#431)
+    bool wipeCheck
+    // library (--lib, --lib-dyn) — the code is a library, compiled before the
+    // program that will use it: it cannot know whether that has a `wipe` call
+    bool library
 
     // ── scalars / strings ──
     int optLevel              // OptimizationLevel (-O)
@@ -131,6 +137,8 @@ public class CodeGenOptions {
         this.enableTls = false
         this.cfGuard = true
         this.cet = true
+        this.wipeCheck = true
+        this.library = false
         this.optLevel = 0
         this.jobs = 0
         this.bbSections = ""
@@ -272,6 +280,18 @@ public class CodeGenOptions {
     public void setCet(const bool b) {
         this.cet = b
     }
+    public bool getWipeCheck() {
+        return this.wipeCheck
+    }
+    public void setWipeCheck(const bool b) {
+        this.wipeCheck = b
+    }
+    public bool getLibrary() {
+        return this.library
+    }
+    public void setLibrary(const bool b) {
+        this.library = b
+    }
 
     // ── scalar / string accessors ──
     public int getOptLevel() {
@@ -306,7 +326,7 @@ public class CodeGenOptions {
     }
     // -L may be given more than once: every directory is a linker search dir.
     public void addToolchainLibDir(const string d) {
-        this.toolchainLibDirs = str.concat(this.toolchainLibDirs, str.concat(d, ";"))
+        this.toolchainLibDirs += "{d};"
     }
     public string getToolchainLibDirs() {
         return this.toolchainLibDirs
@@ -384,7 +404,7 @@ public class CodeGenOptions {
         this.debugPrefixMap = pairs
     }
     public void addDebugPrefixMap(const string pair) {
-        this.debugPrefixMap = str.concat(this.debugPrefixMap, str.concat(pair, ";"))
+        this.debugPrefixMap += "{pair};"
     }
     public string getFloatABI() {
         return this.floatABI
@@ -557,7 +577,7 @@ public class CodeGenOptions {
 
     // ── linker options (consumed by driver/ToolChain.fly) ──
     public void addLinkerOption(const string flag) {
-        this.linkerOptions = str.concat(this.linkerOptions, str.concat(flag, ";"))
+        this.linkerOptions += "{flag};"
     }
     public string getLinkerOptions() {
         return this.linkerOptions
@@ -565,7 +585,7 @@ public class CodeGenOptions {
 
     // ── run-time search paths (--rpath; ELF and Mach-O only) ──
     public void addRpath(const string dir) {
-        this.rpaths = str.concat(this.rpaths, str.concat(dir, ";"))
+        this.rpaths += "{dir};"
     }
     public string getRpaths() {
         return this.rpaths
@@ -573,7 +593,7 @@ public class CodeGenOptions {
 
     // ── dynamic libraries of the -L dirs (fly-lang/fly#289) ──
     public void addDynLib(const string file) {
-        this.dynLibs = str.concat(this.dynLibs, str.concat(file, ";"))
+        this.dynLibs += "{file};"
     }
     public string getDynLibs() {
         return this.dynLibs
@@ -581,7 +601,7 @@ public class CodeGenOptions {
 
     // ── -fno-builtin-<name> functions ──
     public void addNoBuiltinFunc(const string name) {
-        this.noBuiltinFuncs = str.concat(this.noBuiltinFuncs, str.concat(name, ";"))
+        this.noBuiltinFuncs += "{name};"
     }
     public string getNoBuiltinFuncs() {
         return this.noBuiltinFuncs
@@ -589,68 +609,68 @@ public class CodeGenOptions {
     // isNoBuiltinFunc — is this a libc/libm function no longer treated as a
     // builtin because a -fno-builtin-* option named it?
     public bool isNoBuiltinFunc(const string name) {
-        string needle = str.concat(";", str.concat(name, ";"))
+        string needle = ";{name};"
         return str.contains(this.noBuiltinFuncs, needle)
     }
 
     // ── other ";"-delimited list fields (add appends, get returns the raw list;
     // callers iterate with the driver's segCount/segAt) ──
     public void addDependentLibrary(const string s) {
-        this.dependentLibraries = str.concat(this.dependentLibraries, str.concat(s, ";"))
+        this.dependentLibraries += "{s};"
     }
     public string getDependentLibraries() {
         return this.dependentLibraries
     }
     public void addLinkBitcodeFile(const string s) {
-        this.linkBitcodeFiles = str.concat(this.linkBitcodeFiles, str.concat(s, ";"))
+        this.linkBitcodeFiles += "{s};"
     }
     public string getLinkBitcodeFiles() {
         return this.linkBitcodeFiles
     }
     public void addRewriteMapFile(const string s) {
-        this.rewriteMapFiles = str.concat(this.rewriteMapFiles, str.concat(s, ";"))
+        this.rewriteMapFiles += "{s};"
     }
     public string getRewriteMapFiles() {
         return this.rewriteMapFiles
     }
     public void addReciprocal(const string s) {
-        this.reciprocals = str.concat(this.reciprocals, str.concat(s, ";"))
+        this.reciprocals += "{s};"
     }
     public string getReciprocals() {
         return this.reciprocals
     }
     public void addDefaultFunctionAttr(const string s) {
-        this.defaultFunctionAttrs = str.concat(this.defaultFunctionAttrs, str.concat(s, ";"))
+        this.defaultFunctionAttrs += "{s};"
     }
     public string getDefaultFunctionAttrs() {
         return this.defaultFunctionAttrs
     }
     public void addPassPlugin(const string s) {
-        this.passPlugins = str.concat(this.passPlugins, str.concat(s, ";"))
+        this.passPlugins += "{s};"
     }
     public string getPassPlugins() {
         return this.passPlugins
     }
     public void addSanitizeCoverageAllowlistFile(const string s) {
-        this.sanitizeCoverageAllowlistFiles = str.concat(this.sanitizeCoverageAllowlistFiles, str.concat(s, ";"))
+        this.sanitizeCoverageAllowlistFiles += "{s};"
     }
     public string getSanitizeCoverageAllowlistFiles() {
         return this.sanitizeCoverageAllowlistFiles
     }
     public void addSanitizeCoverageBlocklistFile(const string s) {
-        this.sanitizeCoverageBlocklistFiles = str.concat(this.sanitizeCoverageBlocklistFiles, str.concat(s, ";"))
+        this.sanitizeCoverageBlocklistFiles += "{s};"
     }
     public string getSanitizeCoverageBlocklistFiles() {
         return this.sanitizeCoverageBlocklistFiles
     }
     public void addSanitizeRecover(const string s) {
-        this.sanitizeRecover = str.concat(this.sanitizeRecover, str.concat(s, ";"))
+        this.sanitizeRecover += "{s};"
     }
     public string getSanitizeRecover() {
         return this.sanitizeRecover
     }
     public void addSanitizeTrap(const string s) {
-        this.sanitizeTrap = str.concat(this.sanitizeTrap, str.concat(s, ";"))
+        this.sanitizeTrap += "{s};"
     }
     public string getSanitizeTrap() {
         return this.sanitizeTrap

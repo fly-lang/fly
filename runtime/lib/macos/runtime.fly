@@ -1,0 +1,2452 @@
+namespace fly.runtime
+
+import fly.llvm
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Fly runtime — macOS (arm64/x86-64) backend, over libSystem (Rust-style FFI).
+// Every OS interaction is an extern-C call to a libSystem symbol (macOS offers no
+// stable raw syscalls).
+//
+// NOTE: written and compile-checked on Linux; NOT runtime-tested on macOS (no SDK
+// available here). Differences from the Linux backend it mirrors:
+//   • struct stat layout: st_mode @ 4 (u16), st_size @ 96 (i64)
+//   • no getdents: directories are listed with opendir/readdir (dir_*)
+//   • CLOCK_MONOTONIC = 6 (Linux: 1)
+//   • futex → __ulock_wait / __ulock_wake
+//   • argv/env via _NSGetArgc / _NSGetArgv / _NSGetEnviron (no globals, no /proc)
+//   • uname fields are 256 bytes each; exe path via _NSGetExecutablePath
+// Linked against libSystem (see ToolChain macOS link path).
+// ─────────────────────────────────────────────────────────────────────────────
+
+// ── libSystem externs (empty body → pure `call @name`) ────────────────────────
+public void malloc(const ulong size, pointer out) {}
+public void free(const pointer ptr) {}
+public void realloc(const pointer ptr, const ulong size, pointer out) {}
+public void write(const int fd, const pointer buf, const ulong count, long out) {}
+public void read(const int fd, const pointer buf, const ulong count, long out) {}
+// open and fcntl are VARIADIC in C, and on Apple arm64 a variadic argument is
+// read from the stack, never from a register. Fly cannot declare a variadic
+// extern, so the variadic value is passed TWICE: as the 3rd argument (where a
+// register convention -- x86-64 -- reads it) and, after five fillers, as the 9th:
+// x0-x7 hold the first eight, so the 9th is the first stack slot, [sp], where
+// va_arg looks. It is a `long` so the whole 8-byte slot is written. Without it a
+// file created by open(O_CREAT) got whatever mode was on the stack, and
+// F_SETFL set garbage flags.
+public void open(const pointer path, const int flags, const int mode, const long f3, const long f4, const long f5,
+        const long f6, const long f7, const long modeVa, int out) {}
+public void close(const int fd, int out) {}
+public void lseek(const int fd, const long offset, const int whence, long out) {}
+public void mkdir(const pointer path, const int mode, int out) {}
+public void rmdir(const pointer path, int out) {}
+public void unlink(const pointer path, int out) {}
+public void rename(const pointer src, const pointer dst, int out) {}
+public void fsync(const int fd, int out) {}
+public void truncate(const pointer path, const long size, int out) {}
+public void chmod(const pointer path, const int mode, int out) {}
+public void symlink(const pointer target, const pointer link, int out) {}
+public void readlink(const pointer path, const pointer buf, const ulong size, long out) {}
+public void stat(const pointer path, const pointer buf, int out) {}
+public void lstat(const pointer path, const pointer buf, int out) {}
+public void opendir(const pointer path, pointer out) {}
+public void readdir(const pointer dir, pointer out) {}
+public void closedir(const pointer dir, int out) {}
+public void clock_gettime(const int clk, const pointer ts, int out) {}
+public void getentropy(const pointer buf, const ulong len, int out) {}
+public void nanosleep(const pointer req, const pointer rem, int out) {}
+public void getcwd(const pointer buf, const ulong size, pointer out) {}
+public void chdir(const pointer path, int out) {}
+public void getenv(const pointer name, pointer out) {}
+public void setenv(const pointer name, const pointer val, const int overwrite, int out) {}
+public void unsetenv(const pointer name, int out) {}
+public void gethostname(const pointer buf, const ulong size, int out) {}
+public void uname(const pointer buf, int out) {}
+public void _exit(const int code) {}
+public void exit(const int code) {}             // proc_exit: runs the atexit handlers (the object heap teardown)
+// crash report (crash_init)
+public void sigaction(const int sig, const pointer act, const pointer old, int out) {}
+public void sigaltstack(const pointer ss, const pointer old, int out) {}
+public void mmap(const pointer addr, const ulong len, const int prot, const int flags, const int fd, const long off,
+        pointer out) {}
+public void mprotect(const pointer addr, const ulong len, const int prot, int out) {}
+public void munmap(const pointer addr, const ulong len, int out) {}
+public void strlen(const pointer s, ulong out) {}
+public void _NSGetExecutablePath(const pointer buf, const pointer bufsize, int out) {}
+public void _NSGetArgc(pointer out) {}
+public void _NSGetArgv(pointer out) {}
+public void _NSGetEnviron(pointer out) {}
+// process / threads
+public void fork(int out) {}
+public void execv(const pointer path, const pointer argv, int out) {}
+public void waitpid(const int pid, const pointer status, const int options, int out) {}
+public void dup2(const int oldfd, const int newfd, int out) {}
+public void sysconf(const int name, long out) {}
+public void pthread_create(const pointer thread, const pointer attr, const pointer start, const pointer arg, int out) {}
+public void pthread_attr_init(const pointer attr, int out) {}
+// thread-local word of the wipe calls (tls_key_new); pthread_key_t is unsigned long here
+public void pthread_key_create(const pointer key, const pointer dtor, int out) {}
+public void pthread_getspecific(const ulong key, pointer out) {}
+public void pthread_setspecific(const ulong key, const pointer value, int out) {}
+public void pthread_attr_setstacksize(const pointer attr, const ulong size, int out) {}
+public void pthread_attr_destroy(const pointer attr, int out) {}
+public void pthread_attr_setdetachstate(const pointer attr, const int state, int out) {}
+public void dlopen(const pointer path, const int mode, pointer out) {}
+public void dlsym(const pointer lib, const pointer name, pointer out) {}
+public void __ulock_wait(const int op, const pointer addr, const long value, const int timeout, int out) {}
+public void __ulock_wake(const int op, const pointer addr, const long wake, int out) {}
+// sockets — all in libSystem, so no extra -l. socket()/accept() return a 32-bit
+// int, so these are `int out`, NOT `long out`.
+public void socket(const int af, const int type, const int proto, int out) {}
+public void bind(const int s, const pointer addr, const int len, int out) {}
+public void listen(const int s, const int backlog, int out) {}
+public void accept(const int s, const pointer addr, const pointer len, int out) {}
+public void connect(const int s, const pointer addr, const int len, int out) {}
+public void send(const int s, const pointer buf, const ulong n, const int flags, long out) {}
+public void recv(const int s, const pointer buf, const ulong n, const int flags, long out) {}
+public void sendto(const int s, const pointer buf, const ulong n, const int flags, const pointer addr, const int alen,
+        long out) {}
+public void recvfrom(const int s, const pointer buf, const ulong n, const int flags, const pointer addr,
+        const pointer alen, long out) {}
+public void shutdown(const int s, const int how, int out) {}
+public void setsockopt(const int s, const int level, const int opt, const pointer val, const int len, int out) {}
+public void getsockopt(const int s, const int level, const int opt, const pointer val, const pointer len, int out) {}
+public void getsockname(const int s, const pointer addr, const pointer len, int out) {}
+public void getpeername(const int s, const pointer addr, const pointer len, int out) {}
+public void getaddrinfo(const pointer node, const pointer service, const pointer hints, const pointer res,
+        int out) {}
+public void freeaddrinfo(const pointer res) {}
+public void getnameinfo(const pointer sa, const int salen, const pointer host, const int hostlen,
+        const pointer serv, const int servlen, const int flags, int out) {}
+public void fcntl(const int fd, const int cmd, const int arg, const long f3, const long f4, const long f5,
+        const long f6, const long f7, const long argVa, int out) {}
+public void poll(const pointer fds, const int nfds, const int timeout, int out) {}
+// atomics (libSystem/compiler-rt)
+public void __atomic_load_4(const pointer ptr, const int memorder, int out) {}
+public void __atomic_store_4(const pointer ptr, const int val, const int memorder) {}
+public void __atomic_compare_exchange_4(const pointer ptr, const pointer expected, const int desired, const int wk,
+        const int success, const int failure, bool out) {}
+public void __atomic_fetch_add_4(const pointer ptr, const int val, const int memorder, int out) {}
+// math (libSystem libm) — declaration-only externs (call @erf …)
+// text <-> double (libc): strtod parses, gcvt formats with N significant digits.
+// Declaration-only; fly.str goes through the num_* primitives below.
+public void strtod(const pointer s, const pointer endp, double out) {}
+public void gcvt(const double v, const int digits, const pointer buf, pointer out) {}
+public void erf(const double x, double out) {}
+public void erfc(const double x, double out) {}
+public void tgamma(const double x, double out) {}
+public void asin(const double x, double out) {}
+public void acos(const double x, double out) {}
+public void atan(const double x, double out) {}
+public void atan2(const double y, const double x, double out) {}
+public void sinh(const double x, double out) {}
+public void cosh(const double x, double out) {}
+public void tanh(const double x, double out) {}
+public void hypot(const double x, const double y, double out) {}
+public void asinh(const double x, double out) {}
+public void acosh(const double x, double out) {}
+public void atanh(const double x, double out) {}
+
+// ── Object heap: one thread-local word (wipe calls, fly-lang/fly#430) ──────────────
+
+// tls_key_new — a new thread-local word, 0 in every thread; -1 when the system
+// has none left.
+public void tls_key_new(long out) {
+    out = 0 - 1
+    pointer k = 0
+    fly.runtime.malloc(8, k)
+    if k == 0 {
+        fly.runtime.mem_oom()
+    }
+    llvm.memset(k, 0, 8)
+    int rc = 0
+    fly.runtime.pthread_key_create(k, 0, rc)
+    if rc == 0 {
+        llvm.ptrReadLong(k, 0, out)
+    }
+    fly.runtime.free(k)
+}
+
+// tls_get / tls_set — the calling thread's value of the word `key`.
+public void tls_get(const long key, pointer out) {
+    fly.runtime.pthread_getspecific((ulong)key, out)
+}
+
+public void tls_set(const long key, const pointer value) {
+    int rc = 0
+    fly.runtime.pthread_setspecific((ulong)key, value, rc)
+}
+
+// ── Object heap: virtual memory (ObjHeapState.fly) ─────────────────────────────────
+// Reserve = an inaccessible anonymous mapping; commit = make it read-write;
+// decommit = map fresh inaccessible pages over it (the old ones go back).
+
+public void vm_reserve(const ulong size, pointer out) {
+    pointer p = 0
+    fly.runtime.mmap(0, size, 0, 2 | 4096 | 64, 0 - 1, 0, p)       // PROT_NONE, PRIVATE|ANON|NORESERVE
+    long pl = (long)p
+    if pl == 0 - 1 {
+        out = 0
+        return
+    }
+    out = p
+}
+
+public void vm_commit(const pointer p, const ulong size, int out) {
+    int rc = 0
+    fly.runtime.mprotect(p, size, 3, rc)                     // PROT_READ|PROT_WRITE
+    if rc == 0 {
+        out = 1
+    } else {
+        out = 0
+    }
+}
+
+public void vm_decommit(const pointer p, const ulong size) {
+    pointer q = 0
+    fly.runtime.mmap(p, size, 0, 2 | 4096 | 64 | 16, 0 - 1, 0, q)  // + MAP_FIXED
+}
+
+public void vm_release(const pointer p, const ulong size) {
+    int rc = 0
+    fly.runtime.munmap(p, size, rc)
+}
+
+// ── Memory ────────────────────────────────────────────────────────────────────
+// mem_oom — the system has no memory left to give (fly-lang/fly#359): print
+// "fatal error: out of memory" to stderr and stop with 134, like a run-time
+// check, without the atexit teardown. Every allocation of the runtime, the std
+// (mem_alloc, mem_realloc) and the generated code ends here on a null block.
+// Nothing on this path allocates.
+public void mem_oom() {
+    crWrite("fatal error: out of memory
+")
+    fly.runtime.proc_abort(134)
+}
+
+// mem_alloc — `size` bytes, never null: a block the system cannot give stops the
+// program (mem_oom). mem_realloc likewise.
+public void mem_alloc(const ulong size, pointer out) {
+    ulong s = size
+    if s == 0 {
+        s = 1
+    }
+    fly.runtime.malloc(s, out)
+    if out == 0 {
+        fly.runtime.mem_oom()
+    }
+}
+public void mem_free(const pointer ptr, const ulong size) {
+    fly.runtime.free(ptr)
+}
+public void mem_realloc(const pointer ptr, const ulong newSize, pointer out) {
+    ulong s = newSize
+    if s == 0 {
+        s = 1
+    }
+    fly.runtime.realloc(ptr, s, out)
+    if out == 0 {
+        fly.runtime.mem_oom()
+    }
+}
+
+// ── I/O ─────────────────────────────────────────────────────────────────────
+public void io_write(const int fd, const pointer buf, const ulong count, long out) {
+    fly.runtime.write(fd, buf, count, out)
+}
+
+// ── Process ───────────────────────────────────────────────────────────────────
+public void proc_exit(const int code) {
+    fly.runtime.exit(code)
+}
+
+// proc_abort — end the process now, WITHOUT the atexit handlers: a run-time trap
+// (null reference, overflow, double delete…) stops a program whose state is
+// broken, so the object heap's end-of-main teardown must not run its releases.
+public void proc_abort(const int code) {
+    fly.runtime._exit(code)
+}
+
+// ── Filesystem — thin libSystem wrappers ─────────────────────────────────────
+// macOpenFlags — std/lib/os/fs.fly passes the LINUX open(2) flag values (as it
+// does to the Windows backend); the BSD bits differ, so translate them. Without
+// it O_APPEND (Linux 1024) reached open() as O_TRUNC (BSD 1024): appendStr
+// overwrote the file. The access mode (low two bits) is the same on both.
+//   Linux:  O_CREAT 64   O_EXCL 128   O_TRUNC 512   O_APPEND 1024
+//   macOS:  O_CREAT 512  O_EXCL 2048  O_TRUNC 1024  O_APPEND 8
+// Named temps for the tests: `flags & 64 != 0` would parse as `flags & (64 != 0)`.
+public void macOpenFlags(const int flags, int out) {
+    int mf = flags & 3
+    int cCreat = flags & 64
+    if cCreat != 0 {
+        mf = mf | 512
+    }
+    int cExcl = flags & 128
+    if cExcl != 0 {
+        mf = mf | 2048
+    }
+    int cTrunc = flags & 512
+    if cTrunc != 0 {
+        mf = mf | 1024
+    }
+    int cApp = flags & 1024
+    if cApp != 0 {
+        mf = mf | 8
+    }
+    out = mf
+}
+public void fs_open(const pointer path, const int flags, const int mode, int out) {
+    int mf = 0
+    macOpenFlags(flags, mf)
+    long m = mode
+    fly.runtime.open(path, mf, mode, 0, 0, 0, 0, 0, m, out)
+}
+public void fs_close(const int fd) {
+    int r = 0
+    fly.runtime.close(fd, r)
+}
+public void fs_read(const int fd, const pointer buf, const ulong count, long out) {
+    fly.runtime.read(fd, buf, count, out)
+}
+public void fs_write(const int fd, const pointer buf, const ulong count, long out) {
+    fly.runtime.write(fd, buf, count, out)
+}
+public void fs_seek(const int fd, const long offset, const int whence, long out) {
+    fly.runtime.lseek(fd, offset, whence, out)
+}
+// io_set_binary — a NO-OP on POSIX, reporting success. See windows/runtime.fly,
+// where it takes the fd out of the UCRT's TEXT mode.
+public void io_set_binary(const int fd, int out) {
+    out = 0
+}
+public void fs_mkdir(const pointer path, const int mode, int out) {
+    fly.runtime.mkdir(path, mode, out)
+}
+public void fs_rmdir(const pointer path, int out) {
+    fly.runtime.rmdir(path, out)
+}
+public void fs_unlink(const pointer path, int out) {
+    fly.runtime.unlink(path, out)
+}
+public void fs_rename(const pointer src, const pointer dst, int out) {
+    fly.runtime.rename(src, dst, out)
+}
+public void fs_fsync(const int fd, int out) {
+    fly.runtime.fsync(fd, out)
+}
+public void fs_truncate(const pointer path, const long size, int out) {
+    fly.runtime.truncate(path, size, out)
+}
+public void fs_chmod(const pointer path, const int mode, int out) {
+    fly.runtime.chmod(path, mode, out)
+}
+public void fs_symlink(const pointer target, const pointer link, int out) {
+    fly.runtime.symlink(target, link, out)
+}
+public void fs_readlink(const pointer path, const pointer buf, const ulong size, int out) {
+    long r = 0
+    fly.runtime.readlink(path, buf, size, r)
+    llvm.longToInt(r, out)
+}
+// Unsupported, as on Windows: libSystem does not export getdirentries64, and its
+// records are not linux_dirent64 anyway. Directories are listed through
+// dir_open/dir_read/dir_close below (opendir/readdir).
+public void fs_getdents(const int fd, const pointer buf, const ulong size, int out) {
+    out = 0 - 1
+}
+
+// ── Directory enumeration (dir_open/dir_read/dir_close) ────────────────────────
+// std/lib/os/fs.fly reads linux_dirent64 records — d_reclen u16 @16, d_type @18,
+// d_name @19 NUL-terminated, records 8-aligned — so dir_read hands back exactly
+// that shape here too. macOS enumerates through opendir/readdir (its public API;
+// getdirentries64 is not one) and its struct dirent differs: d_ino @0, d_reclen
+// @16, d_namlen u16 @18, d_type @20, d_name @21. Each entry is re-encoded.
+//
+// Context (16 bytes): the DIR* @0, and @8 an entry readdir returned that did not
+// fit the caller's buffer — still valid, since it is only overwritten by the next
+// readdir on the same DIR — handed out first on the following call.
+public void dir_open(const pointer path, pointer out) {
+    pointer d = 0
+    fly.runtime.opendir(path, d)
+    if d == 0 {
+        out = 0
+        return
+    }
+    pointer ctx = 0
+    fly.runtime.mem_alloc(16, ctx)
+    llvm.ptrPokeLong(ctx, 0, (long)d)
+    llvm.ptrPokeLong(ctx, 8, 0)
+    out = ctx
+}
+
+public void dir_read(const pointer ctx, const pointer buf, const ulong size, int out) {
+    long dl = 0
+    llvm.ptrReadLong(ctx, 0, dl)
+    pointer d = 0
+    d = dl
+    long pl = 0
+    llvm.ptrReadLong(ctx, 8, pl)
+    pointer ent = 0
+    ent = pl
+    int cap = 0
+    llvm.longToInt((long)size, cap)
+    int pos = 0
+    bool more = true
+    while more {
+        if ent == 0 {
+            fly.runtime.readdir(d, ent)
+        }
+        if ent == 0 {
+            more = false
+        } else {
+            byte lo = 0
+            byte hi = 0
+            llvm.ptrByteAt(ent, 18, lo)
+            llvm.ptrByteAt(ent, 19, hi)
+            int namlen = (lo & 255) + (hi & 255) * 256
+            int reclen = ((19 + namlen + 1 + 7) / 8) * 8
+            if pos + reclen > cap {
+                // keep it for the next call
+                more = false
+            } else {
+                long ino = 0
+                llvm.ptrReadLong(ent, 0, ino)
+                llvm.ptrPokeLong(buf, pos, ino)
+                llvm.ptrPokeLong(buf, pos + 8, 0)
+                // d_reclen as the low 16 bits of an int at @16; @18 and @19 are
+                // written right after, so its upper bytes do not survive
+                llvm.ptrPokeInt(buf, pos + 16, reclen)
+                byte dtype = 0
+                llvm.ptrByteAt(ent, 20, dtype)
+                llvm.strPoke(buf, pos + 18, dtype)
+                int i = 0
+                while i < namlen {
+                    byte nb = 0
+                    llvm.ptrByteAt(ent, 21 + i, nb)
+                    llvm.strPoke(buf, pos + 19 + i, nb)
+                    i = i + 1
+                }
+                llvm.strPoke(buf, pos + 19 + namlen, 0)
+                pos = pos + reclen
+                ent = 0
+            }
+        }
+    }
+    llvm.ptrPokeLong(ctx, 8, (long)ent)
+    out = pos
+}
+
+public void dir_close(const pointer ctx) {
+    long dl = 0
+    llvm.ptrReadLong(ctx, 0, dl)
+    pointer d = 0
+    d = dl
+    int rc = 0
+    fly.runtime.closedir(d, rc)
+    fly.runtime.mem_free(ctx, 16)
+}
+
+// stat helpers — macOS struct stat: st_mode @ 4 (u16), st_size @ 96 (i64). Buffer 160 B.
+// st_mode is the low 16 bits of the i32 at offset 4 (st_mode | st_nlink<<16).
+public void fs_size(const pointer path, long out) {
+    pointer st = 0
+    fly.runtime.malloc(160, st)
+    if st == 0 {
+        fly.runtime.mem_oom()
+    }
+    int rc = 0
+    fly.runtime.stat(path, st, rc)
+    if rc < 0 {
+        out = 0 - 1
+    } else {
+        llvm.ptrReadLong(st, 96, out)
+    }
+    fly.runtime.free(st)
+}
+public void fs_mode(const pointer path, int out) {
+    pointer st = 0
+    fly.runtime.malloc(160, st)
+    if st == 0 {
+        fly.runtime.mem_oom()
+    }
+    int rc = 0
+    fly.runtime.stat(path, st, rc)
+    if rc < 0 {
+        out = 0 - 1
+    } else {
+        int packed = 0
+        llvm.ptrReadInt(st, 4, packed)
+        out = packed & 65535
+    }
+    fly.runtime.free(st)
+}
+public void fs_lsize(const pointer path, long out) {
+    pointer st = 0
+    fly.runtime.malloc(160, st)
+    if st == 0 {
+        fly.runtime.mem_oom()
+    }
+    int rc = 0
+    fly.runtime.lstat(path, st, rc)
+    if rc < 0 {
+        out = 0 - 1
+    } else {
+        llvm.ptrReadLong(st, 96, out)
+    }
+    fly.runtime.free(st)
+}
+public void fs_lmode(const pointer path, int out) {
+    pointer st = 0
+    fly.runtime.malloc(160, st)
+    if st == 0 {
+        fly.runtime.mem_oom()
+    }
+    int rc = 0
+    fly.runtime.lstat(path, st, rc)
+    if rc < 0 {
+        out = 0 - 1
+    } else {
+        int packed = 0
+        llvm.ptrReadInt(st, 4, packed)
+        out = packed & 65535
+    }
+    fly.runtime.free(st)
+}
+// mtime helpers — last-modification time as TOTAL NANOSECONDS since the Unix
+// epoch in one i64 (sec = out/1e9, nsec = out%1e9; splitting is the caller's
+// job so the primitive keeps a single out). st_mtimespec: tv_sec @ 48,
+// tv_nsec @ 56. -1 on a failed stat.
+// num_strtod — the double the NUL-terminated text at `s` spells (libc strtod: an
+// overflow gives +-inf, an underflow 0). fly.str.toDouble validates the syntax
+// first, so the text is always a well-formed decimal number.
+public void num_strtod(const pointer s, double out) {
+    fly.runtime.strtod(s, 0, out)
+}
+// num_gcvt — `v` written with `digits` significant digits (1-17) into `buf`
+// (at least 32 bytes), NUL-terminated, in the C library's own %g-like layout;
+// fly.str.convertD reads digits and exponent back out and lays them out itself.
+public void num_gcvt(const double v, const int digits, const pointer buf) {
+    pointer p = 0
+    fly.runtime.gcvt(v, digits, buf, p)
+}
+public void fs_mtime(const pointer path, long out) {
+    pointer st = 0
+    fly.runtime.malloc(160, st)
+    if st == 0 {
+        fly.runtime.mem_oom()
+    }
+    int rc = 0
+    fly.runtime.stat(path, st, rc)
+    if rc < 0 {
+        out = 0 - 1
+    } else {
+        long sec = 0
+        long nsec = 0
+        llvm.ptrReadLong(st, 48, sec)
+        llvm.ptrReadLong(st, 56, nsec)
+        out = sec * 1000000000 + nsec
+    }
+    fly.runtime.free(st)
+}
+public void fs_lmtime(const pointer path, long out) {
+    pointer st = 0
+    fly.runtime.malloc(160, st)
+    if st == 0 {
+        fly.runtime.mem_oom()
+    }
+    int rc = 0
+    fly.runtime.lstat(path, st, rc)
+    if rc < 0 {
+        out = 0 - 1
+    } else {
+        long sec = 0
+        long nsec = 0
+        llvm.ptrReadLong(st, 48, sec)
+        llvm.ptrReadLong(st, 56, nsec)
+        out = sec * 1000000000 + nsec
+    }
+    fly.runtime.free(st)
+}
+
+// rand_fill — `len` (at most 256) bytes from the kernel's random source into buf
+// (getentropy): out 1 when they are all there, 0 otherwise.
+public void rand_fill(const pointer buf, const ulong len, int out) {
+    int rc = 0
+    fly.runtime.getentropy(buf, len, rc)
+    out = 0
+    if rc == 0 {
+        out = 1
+    }
+}
+
+// ── Time — clock_gettime (REALTIME=0, MONOTONIC=6) / nanosleep ───────────────
+// macos_timespec { i64 tv_sec @0, long tv_nsec @8 } (both 8 bytes on 64-bit).
+public void time_now_ns(long out) {
+    pointer ts = 0
+    fly.runtime.malloc(16, ts)
+    if ts == 0 {
+        fly.runtime.mem_oom()
+    }
+    int rc = 0
+    fly.runtime.clock_gettime(0, ts, rc)
+    long sec = 0
+    long nsec = 0
+    llvm.ptrReadLong(ts, 0, sec)
+    llvm.ptrReadLong(ts, 8, nsec)
+    out = sec * 1000000000 + nsec
+    fly.runtime.free(ts)
+}
+public void time_mono_ns(long out) {
+    pointer ts = 0
+    fly.runtime.malloc(16, ts)
+    if ts == 0 {
+        fly.runtime.mem_oom()
+    }
+    int rc = 0
+    fly.runtime.clock_gettime(6, ts, rc)
+    long sec = 0
+    long nsec = 0
+    llvm.ptrReadLong(ts, 0, sec)
+    llvm.ptrReadLong(ts, 8, nsec)
+    out = sec * 1000000000 + nsec
+    fly.runtime.free(ts)
+}
+public void time_sleep(const long sec, const long nsec) {
+    pointer ts = 0
+    fly.runtime.malloc(16, ts)
+    if ts == 0 {
+        fly.runtime.mem_oom()
+    }
+    llvm.ptrPokeLong(ts, 0, sec)
+    llvm.ptrPokeLong(ts, 8, nsec)
+    int rc = 0
+    fly.runtime.nanosleep(ts, 0, rc)
+    fly.runtime.free(ts)
+}
+
+// ── Environment ──────────────────────────────────────────────────────────────
+// toCStr — Fly string → NUL-terminated C buffer.
+private void toCStr(const string s, pointer out) {
+    int n = 0
+    llvm.strSize(s, n)
+    pointer src = 0
+    llvm.strGetPtr(s, src)
+    pointer buf = 0
+    fly.runtime.malloc((ulong)(n + 1), buf)
+    if buf == 0 {
+        fly.runtime.mem_oom()
+    }
+    int i = 0
+    while i < n {
+        byte b = 0
+        llvm.ptrByteAt(src, i, b)
+        llvm.ptrPokeByte(buf, i, b)
+        i = i + 1
+    }
+    byte z = 0
+    llvm.ptrPokeByte(buf, n, z)
+    out = buf
+}
+
+// copyCStr — copy the NUL-terminated C string at src into dst[0..cap); returns length.
+private void copyCStr(const pointer src, const pointer dst, const ulong cap, int out) {
+    long capL = 0
+    llvm.ulongToLong(cap, capL)
+    int limit = 0
+    long capm1 = capL - 1
+    llvm.longToInt(capm1, limit)
+    int i = 0
+    bool go = true
+    while go {
+        if i >= limit {
+            go = false
+        } else {
+            byte b = 0
+            llvm.ptrByteAt(src, i, b)
+            if b == 0 {
+                go = false
+            } else {
+                llvm.ptrPokeByte(dst, i, b)
+                i = i + 1
+            }
+        }
+    }
+    llvm.ptrPokeByte(dst, i, 0)
+    out = i
+}
+
+public void env_chdir(const pointer path, int out) {
+    fly.runtime.chdir(path, out)
+}
+public void env_set(const pointer key, const pointer val, int out) {
+    fly.runtime.setenv(key, val, 1, out)
+}
+public void env_delete(const pointer key, int out) {
+    fly.runtime.unsetenv(key, out)
+}
+public void env_get(const pointer key, const pointer buf, const ulong size, int out) {
+    pointer val = 0
+    fly.runtime.getenv(key, val)
+    if val == 0 {
+        llvm.ptrPokeByte(buf, 0, 0)
+        out = 0 - 1
+        return
+    }
+    copyCStr(val, buf, size, out)
+}
+public void env_getcwd(const pointer buf, const ulong cap, int out) {
+    pointer r = 0
+    fly.runtime.getcwd(buf, cap, r)
+    if r == 0 {
+        out = 0 - 1
+        return
+    }
+    ulong len = 0
+    fly.runtime.strlen(buf, len)
+    long lenL = 0
+    llvm.ulongToLong(len, lenL)
+    llvm.longToInt(lenL, out)
+}
+public void env_hostname(const pointer buf, const ulong size, int out) {
+    int rc = 0
+    fly.runtime.gethostname(buf, size, rc)
+    if rc != 0 {
+        llvm.ptrPokeByte(buf, 0, 0)
+        out = 0 - 1
+        return
+    }
+    ulong len = 0
+    fly.runtime.strlen(buf, len)
+    long lenL = 0
+    llvm.ulongToLong(len, lenL)
+    llvm.longToInt(lenL, out)
+}
+
+// macOS struct utsname = 5 × 256-byte NUL-terminated fields:
+// sysname@0 nodename@256 release@512 version@768 machine@1024.
+private void unameField(const int offset, const pointer buf, const ulong size, int out) {
+    pointer u = 0
+    fly.runtime.malloc(1280, u)
+    if u == 0 {
+        fly.runtime.mem_oom()
+    }
+    int rc = 0
+    fly.runtime.uname(u, rc)
+    if rc != 0 {
+        llvm.ptrPokeByte(buf, 0, 0)
+        out = 0 - 1
+        fly.runtime.free(u)
+        return
+    }
+    pointer field = u + offset
+    copyCStr(field, buf, size, out)
+    fly.runtime.free(u)
+}
+public void env_arch(const pointer buf, const ulong size, int out) {
+    unameField(1024, buf, size, out)
+}
+public void env_kernel(const pointer buf, const ulong size, int out) {
+    unameField(512, buf, size, out)
+}
+public void env_kernelversion(const pointer buf, const ulong size, int out) {
+    unameField(768, buf, size, out)
+}
+public void env_osname(const pointer buf, const ulong size, int out) {
+    pointer src = 0
+    toCStr("macos", src)
+    copyCStr(src, buf, size, out)
+    fly.runtime.free(src)
+}
+// env_exe_path — _NSGetExecutablePath(buf, &bufsize); returns 0 on success.
+public void env_exe_path(const pointer buf, const ulong size, int out) {
+    if size == 0 {
+        out = 0 - 1
+        return
+    }
+    pointer bufsize = 0
+    fly.runtime.malloc(4, bufsize)
+    if bufsize == 0 {
+        fly.runtime.mem_oom()
+    }
+    int szi = 0
+    llvm.longToInt((long)size, szi)
+    llvm.ptrPokeInt(bufsize, 0, szi)
+    int rc = 0
+    fly.runtime._NSGetExecutablePath(buf, bufsize, rc)
+    fly.runtime.free(bufsize)
+    if rc != 0 {
+        llvm.ptrPokeByte(buf, 0, 0)
+        out = 0 - 1
+        return
+    }
+    ulong len = 0
+    fly.runtime.strlen(buf, len)
+    long lenL = 0
+    llvm.ulongToLong(len, lenL)
+    llvm.longToInt(lenL, out)
+}
+
+// argv / env via the _NSGet* accessors (return pointers; no globals/env_init).
+private void nsArgv(pointer out) {
+    pointer pv = 0
+    fly.runtime._NSGetArgv(pv)     // pv = char*** (pointer to char**)
+    long v = 0
+    llvm.ptrReadLong(pv, 0, v)
+    out = v
+}
+private void nsEnviron(pointer out) {
+    pointer pe = 0
+    fly.runtime._NSGetEnviron(pe)  // pe = char*** (pointer to char**)
+    long v = 0
+    llvm.ptrReadLong(pe, 0, v)
+    out = v
+}
+public void env_args_count(int out) {
+    pointer pc = 0
+    fly.runtime._NSGetArgc(pc)     // pc = int*
+    llvm.ptrReadInt(pc, 0, out)
+}
+public void env_args_fill(const pointer arr_base, const int count) {
+    pointer argv = 0
+    nsArgv(argv)
+    int i = 0
+    while i < count {
+        long entry = 0
+        llvm.ptrReadLong(argv, i * 8, entry)
+        if entry == 0 {
+            i = count
+        } else {
+            fillSlotFromCStr(arr_base, i, entry)
+            i = i + 1
+        }
+    }
+}
+public void env_all_count(int out) {
+    pointer env = 0
+    nsEnviron(env)
+    int n = 0
+    bool go = true
+    while go {
+        long e = 0
+        llvm.ptrReadLong(env, n * 8, e)
+        if e == 0 {
+            go = false
+        } else {
+            n = n + 1
+        }
+    }
+    out = n
+}
+public void env_all_fill(const pointer arr_base, const int count) {
+    pointer env = 0
+    nsEnviron(env)
+    int i = 0
+    while i < count {
+        long entry = 0
+        llvm.ptrReadLong(env, i * 8, entry)
+        if entry == 0 {
+            i = count
+        } else {
+            fillSlotFromCStr(arr_base, i, entry)
+            i = i + 1
+        }
+    }
+}
+// env_init — accessors need no stored state; kept as a defined no-op.
+public void env_init(const int argc, const pointer argv) {
+    int _unused = argc
+    fly.runtime.hash_init()
+}
+
+// fillSlotFromCStr — copy the NUL-terminated C string `cstr` into a fresh malloc'd
+// buffer and write it as slot `idx` of arr_base.
+private void fillSlotFromCStr(const pointer arr_base, const int idx, const pointer cstr) {
+    ulong len = 0
+    fly.runtime.strlen(cstr, len)
+    long lenL = 0
+    llvm.ulongToLong(len, lenL)
+    int ilen = 0
+    llvm.longToInt(lenL, ilen)
+    pointer dst = 0
+    fly.runtime.malloc(len + 1, dst)
+    if dst == 0 {
+        fly.runtime.mem_oom()
+    }
+    int j = 0
+    while j < ilen {
+        byte b = 0
+        llvm.ptrByteAt(cstr, j, b)
+        llvm.ptrPokeByte(dst, j, b)
+        j = j + 1
+    }
+    llvm.ptrPokeByte(dst, ilen, 0)
+    fly.runtime.str_slot_set(arr_base, idx, dst, ilen)
+}
+
+// ── Process / concurrency ─────────────────────────────────────────────────────
+// proc_exec_redirect — proc_exec with the child's STDOUT redirected to outPath
+// (created/truncated), so a caller can capture a command's output with NO SHELL
+// involved. Returns the child exit code, 128+signo if signalled, -1 on failure.
+//
+// STDERR IS INHERITED, deliberately: a failing command's diagnostics should reach
+// the user rather than vanish into /dev/null as the old shell form sent them.
+//
+// The open flags are the BSD ones and DIFFER from Linux:
+// O_WRONLY|O_CREAT|O_TRUNC is 1|512|1024 = 1537 here, 1|64|512 = 577 there.
+public void proc_exec_redirect(const pointer path, const pointer argv, const pointer outPath, int out) {
+    posixExecRedirect(path, argv, outPath, 0, 0, out)
+}
+
+// proc_exec_redirect2 — proc_exec_redirect with the child's STDERR redirected
+// too, to errPath (created/truncated), so a caller can tell the two streams
+// apart (fly-lang/fly#305: the compiler's diagnostics and a program's run-time
+// errors go to stderr). Same results as proc_exec_redirect.
+public void proc_exec_redirect2(const pointer path, const pointer argv, const pointer outPath, const pointer errPath,
+        int out) {
+    posixExecRedirect(path, argv, outPath, errPath, 0, out)
+}
+
+// proc_exec_capture — proc_exec_redirect2 that tells a crash apart
+// (fly-lang/fly#309): the int at `crashed` becomes 1 when a signal ended the
+// child (the result is then 128 + the signal's number), 0 when it exited (the
+// result is its exit status). A pointer, not a second out: a call into
+// fly.runtime returns one value.
+public void proc_exec_capture(const pointer path, const pointer argv, const pointer outPath, const pointer errPath,
+        const pointer crashed, int out) {
+    posixExecRedirect(path, argv, outPath, errPath, crashed, out)
+}
+
+// proc_exit_status — what a parent sees of `exit(code)`: its low 8 bits.
+public void proc_exit_status(const int code, int out) {
+    out = code & 255
+}
+
+// posixExecRedirect — both: STDOUT to outPath, STDERR to errPath, or inherited
+// when errPath is 0. When `crashed` is not 0, the int there becomes 1 when a
+// signal ended the child, 0 otherwise (a pointer: a call between fly.runtime
+// functions returns only its first out).
+private void posixExecRedirect(const pointer path, const pointer argv, const pointer outPath, const pointer errPath,
+        const pointer crashed, int out) {
+    if crashed != 0 {
+        llvm.ptrPokeInt(crashed, 0, 0)
+    }
+    int pid = 0
+    fly.runtime.fork(pid)
+    if pid < 0 {
+        out = 0 - 1
+        return
+    }
+    if pid == 0 {
+        int fd = 0
+        fly.runtime.open(outPath, 1537, 420, 0, 0, 0, 0, 0, 420, fd)
+        if fd < 0 {
+            fly.runtime._exit(127)
+        }
+        int d = 0
+        fly.runtime.dup2(fd, 1, d)
+        int cr = 0
+        fly.runtime.close(fd, cr)
+        if errPath != 0 {
+            int fe = 0
+            fly.runtime.open(errPath, 1537, 420, 0, 0, 0, 0, 0, 420, fe)
+            if fe < 0 {
+                fly.runtime._exit(127)
+            }
+            int d2 = 0
+            fly.runtime.dup2(fe, 2, d2)
+            int cr2 = 0
+            fly.runtime.close(fe, cr2)
+        }
+        int rc = 0
+        fly.runtime.execv(path, argv, rc)
+        fly.runtime._exit(127)
+    }
+    pointer status = 0
+    fly.runtime.malloc(4, status)
+    if status == 0 {
+        fly.runtime.mem_oom()
+    }
+    int r = 0
+    fly.runtime.waitpid(pid, status, 0, r)
+    if r < 0 {
+        fly.runtime.free(status)
+        out = 0 - 1
+        return
+    }
+    int st = 0
+    llvm.ptrReadInt(status, 0, st)
+    fly.runtime.free(status)
+    int low = st & 127
+    if low == 0 {
+        int ex = st >> 8
+        out = ex & 255
+    } else {
+        out = 128 + low
+        if crashed != 0 {
+            llvm.ptrPokeInt(crashed, 0, 1)
+        }
+    }
+}
+public void proc_exec(const pointer path, const pointer argv, int out) {
+    int pid = 0
+    fly.runtime.fork(pid)
+    if pid < 0 {
+        out = 0 - 1
+        return
+    }
+    if pid == 0 {
+        int rc = 0
+        fly.runtime.execv(path, argv, rc)
+        fly.runtime._exit(127)
+    }
+    pointer status = 0
+    fly.runtime.malloc(4, status)
+    if status == 0 {
+        fly.runtime.mem_oom()
+    }
+    int r = 0
+    fly.runtime.waitpid(pid, status, 0, r)
+    if r < 0 {
+        fly.runtime.free(status)
+        out = 0 - 1
+        return
+    }
+    int st = 0
+    llvm.ptrReadInt(status, 0, st)
+    fly.runtime.free(status)
+    int low = st & 127
+    if low == 0 {
+        int ex = st >> 8
+        out = ex & 255
+    } else {
+        out = 128 + low
+    }
+}
+// proc_start_log — start `path` with the arguments of argv and do NOT wait: its
+// STDOUT and STDERR both go to logPath (created/truncated), in the order the
+// child writes them. The result is the child's handle (its pid) for
+// proc_wait_any, -1 when it cannot be started (127 is the exit code of a child
+// whose execv or log file fails). fly build starts its independent targets so
+// (fly-lang/fly#72).
+public void proc_start_log(const pointer path, const pointer argv, const pointer logPath, pointer out) {
+    int pid = 0
+    fly.runtime.fork(pid)
+    if pid < 0 {
+        out = 0 - 1
+        return
+    }
+    if pid == 0 {
+        int fd = 0
+        fly.runtime.open(logPath, 1537, 420, 0, 0, 0, 0, 0, 420, fd)
+        if fd < 0 {
+            fly.runtime._exit(127)
+        }
+        int d = 0
+        fly.runtime.dup2(fd, 1, d)
+        int d2 = 0
+        fly.runtime.dup2(fd, 2, d2)
+        int cr = 0
+        fly.runtime.close(fd, cr)
+        int rc = 0
+        fly.runtime.execv(path, argv, rc)
+        fly.runtime._exit(127)
+    }
+    out = pid
+}
+
+// proc_wait_any — wait for the first of the n processes whose handles (8 bytes
+// each, from proc_start_log) are at `handles` to end; the result is its index,
+// and the int at `code` its exit code (128+signo when a signal ended it). -1 when
+// there is nothing to wait for. A child that is not in the list is reaped and
+// passed over.
+public void proc_wait_any(const pointer handles, const int n, const pointer code, int out) {
+    out = 0 - 1
+    if n <= 0 {
+        return
+    }
+    pointer status = 0
+    fly.runtime.malloc(4, status)
+    if status == 0 {
+        fly.runtime.mem_oom()
+    }
+    bool found = false
+    while found == false {
+        int r = 0
+        fly.runtime.waitpid(0 - 1, status, 0, r)
+        if r < 0 {
+            fly.runtime.free(status)
+            return
+        }
+        int i = 0
+        while i < n && found == false {
+            long h = 0
+            llvm.ptrReadLong(handles, i * 8, h)
+            if h == (long)r {
+                found = true
+                out = i
+            }
+            i = i + 1
+        }
+    }
+    int st = 0
+    llvm.ptrReadInt(status, 0, st)
+    fly.runtime.free(status)
+    int low = st & 127
+    int c = 0
+    if low == 0 {
+        int ex = st >> 8
+        c = ex & 255
+    } else {
+        c = 128 + low
+    }
+    llvm.ptrPokeInt(code, 0, c)
+}
+
+// cpu_count — the processors online (sysconf(_SC_NPROCESSORS_ONLN = 58)), at
+// least 1.
+public void cpu_count(int out) {
+    long n = 0
+    fly.runtime.sysconf(58, n)
+    out = 1
+    if n > 0 && n < 65536 {
+        out = (int)n
+    }
+}
+
+// proc_symbol — the address of a libSystem function, 0 when there is none: dlsym
+// on the program's own handle (dlopen(NULL, RTLD_NOW)), which searches its
+// libraries too. For tests that need a function address (Fly has no function
+// values yet).
+public void proc_symbol(const pointer name, pointer out) {
+    pointer self = 0
+    fly.runtime.dlopen(0, 2, self)
+    fly.runtime.dlsym(self, name, out)
+}
+// thread_spawn → pthread_create with a stack of stackSize bytes reserved (a
+// multiple of the page size: fly.sync rounds it; without it a macOS thread gets
+// 512 KiB); returns the pthread_t handle (truncated to int), -1 on failure.
+public void thread_spawn(const pointer fn, const pointer arg, const ulong stackSize, int out) {
+    objHeapThreaded()                    // alloc and free lock from now on
+    pointer th = 0
+    fly.runtime.malloc(8, th)
+    if th == 0 {
+        fly.runtime.mem_oom()
+    }
+    // pthread_attr_t: 56 bytes on x86_64 Linux, 64 on arm64 Linux and on macOS.
+    pointer attr = 0
+    fly.runtime.malloc(64, attr)
+    if attr == 0 {
+        fly.runtime.mem_oom()
+    }
+    int rc = 0
+    fly.runtime.pthread_attr_init(attr, rc)
+    if rc == 0 {
+        fly.runtime.pthread_attr_setstacksize(attr, stackSize, rc)
+    }
+    if rc == 0 {
+        // detached (PTHREAD_CREATE_DETACHED = 2): nothing is kept for a
+        // pthread_join; fly.sync waits on the thread's own state word
+        fly.runtime.pthread_attr_setdetachstate(attr, 2, rc)
+    }
+    if rc == 0 {
+        fly.runtime.pthread_create(th, attr, fn, arg, rc)
+    }
+    int drc = 0
+    fly.runtime.pthread_attr_destroy(attr, drc)
+    fly.runtime.free(attr)
+    if rc == 0 {
+        long t = 0
+        llvm.ptrReadLong(th, 0, t)
+        llvm.longToInt(t, out)
+    } else {
+        out = 0 - 1
+    }
+    fly.runtime.free(th)
+}
+// futex via __ulock (UL_COMPARE_AND_WAIT=1, ULF_WAKE_ALL=0x100).
+public void futex_wait(const pointer addr, const int expected) {
+    long e = expected
+    int r = 0
+    fly.runtime.__ulock_wait(1, addr, e, 0, r)
+}
+public void futex_wake(const pointer addr, const int count, int out) {
+    int r = 0
+    if count == 1 {
+        fly.runtime.__ulock_wake(1, addr, 0, r)
+        out = 1
+    } else {
+        fly.runtime.__ulock_wake(257, addr, 0, r)
+        out = count
+    }
+}
+public void atomic_load_i32(const pointer addr, int out) {
+    fly.runtime.__atomic_load_4(addr, 2, out)
+}
+public void atomic_store_i32(const pointer addr, const int val) {
+    fly.runtime.__atomic_store_4(addr, val, 3)
+}
+public void atomic_cas_i32(const pointer addr, const int expected, const int desired, int out) {
+    pointer exp = 0
+    fly.runtime.malloc(4, exp)
+    if exp == 0 {
+        fly.runtime.mem_oom()
+    }
+    llvm.ptrPokeInt(exp, 0, expected)
+    bool ok = false
+    fly.runtime.__atomic_compare_exchange_4(addr, exp, desired, 0, 4, 2, ok)
+    llvm.ptrReadInt(exp, 0, out)
+    fly.runtime.free(exp)
+}
+public void atomic_fetch_add_i32(const pointer addr, const int delta, int out) {
+    fly.runtime.__atomic_fetch_add_4(addr, delta, 4, out)
+}
+
+// ── Networking — IPv4 TCP over the BSD sockets API ────────────────────────────
+//
+// Mirrors the Linux backend; see linux/runtime.fly for the full contract (socket
+// handles are `long` with a negative sentinel; addresses are packed host-order
+// ints; the sockaddr_in is poked byte-wise, so no htons/inet_addr).
+//
+// TWO macOS differences, and they are the two things most likely to be wrong
+// here since this file is compile-checked but not runtime-tested:
+//   • sockaddr_in carries sin_len at byte 0 — [0]=16, [1]=2 (sin_family is a u8)
+//     where Linux/Windows write [0]=2, [1]=0.
+//   • SOL_SOCKET=65535 and SO_REUSEADDR=4 (Linux: 1 and 2).
+// There is no MSG_NOSIGNAL either; SIGPIPE is suppressed per-socket with
+// SO_NOSIGPIPE (65535/4130) inside net_socket instead.
+
+public void net_init(int out) {
+    out = 0
+}
+
+// net_socket — a blocking IPv4 TCP socket with SIGPIPE suppressed; <0 on failure.
+public void net_socket(long out) {
+    int fd = 0
+    fly.runtime.socket(2, 1, 6, fd)                 // AF_INET, SOCK_STREAM, IPPROTO_TCP
+    if fd < 0 {
+        out = 0 - 1
+        return
+    }
+    pointer one = 0
+    fly.runtime.malloc(4, one)
+    if one == 0 {
+        fly.runtime.mem_oom()
+    }
+    llvm.ptrPokeInt(one, 0, 1)
+    int rc = 0
+    fly.runtime.setsockopt(fd, 65535, 4130, one, 4, rc)   // SOL_SOCKET, SO_NOSIGPIPE
+    fly.runtime.free(one)
+    out = fd
+}
+
+public void net_close(const long s) {
+    if s < 0 {
+        return
+    }
+    int fd = 0
+    llvm.longToInt(s, fd)
+    int rc = 0
+    fly.runtime.close(fd, rc)
+}
+
+public void net_shutdown(const long s, const int how, int out) {
+    if s < 0 {
+        out = 0 - 1
+        return
+    }
+    int fd = 0
+    llvm.longToInt(s, fd)
+    int rc = 0
+    fly.runtime.shutdown(fd, how, rc)
+    if rc < 0 {
+        out = 0 - 1
+    } else {
+        out = 0
+    }
+}
+
+public void net_reuseaddr(const long s, int out) {
+    if s < 0 {
+        out = 0 - 1
+        return
+    }
+    int fd = 0
+    llvm.longToInt(s, fd)
+    pointer one = 0
+    fly.runtime.malloc(4, one)
+    if one == 0 {
+        fly.runtime.mem_oom()
+    }
+    llvm.ptrPokeInt(one, 0, 1)
+    int rc = 0
+    fly.runtime.setsockopt(fd, 65535, 4, one, 4, rc)      // SOL_SOCKET, SO_REUSEADDR
+    fly.runtime.free(one)
+    if rc < 0 {
+        out = 0 - 1
+    } else {
+        out = 0
+    }
+}
+
+// ── Socket options ────────────────────────────────────────────────────────────
+//
+// BSD numbering, which macOS and Windows share and Linux does NOT:
+//   SOL_SOCKET=65535  SO_REUSEADDR=4  SO_KEEPALIVE=8  SO_BROADCAST=32
+//   SO_LINGER=128     SO_SNDBUF=4097  SO_RCVBUF=4098
+//   SO_SNDTIMEO=4101  SO_RCVTIMEO=4102  SO_ERROR=4103
+// Only IPPROTO_TCP=6 / TCP_NODELAY=1 agree with Linux.
+// O_NONBLOCK is 4 here, 2048 on Linux.
+//
+// See linux/runtime.fly for why setIntOpt is a helper and not six copies.
+
+private void setIntOpt(const long s, const int level, const int opt, const int val, int out) {
+    if s < 0 {
+        out = 0 - 1
+        return
+    }
+    int fd = 0
+    llvm.longToInt(s, fd)
+    pointer p = 0
+    fly.runtime.malloc(4, p)
+    if p == 0 {
+        fly.runtime.mem_oom()
+    }
+    llvm.ptrPokeInt(p, 0, val)
+    int rc = 0
+    fly.runtime.setsockopt(fd, level, opt, p, 4, rc)
+    fly.runtime.free(p)
+    if rc < 0 {
+        out = 0 - 1
+    } else {
+        out = 0
+    }
+}
+
+public void net_set_nodelay(const long s, const int on, int out) {
+    setIntOpt(s, 6, 1, on, out)
+}
+public void net_set_keepalive(const long s, const int on, int out) {
+    setIntOpt(s, 65535, 8, on, out)
+}
+public void net_set_broadcast(const long s, const int on, int out) {
+    setIntOpt(s, 65535, 32, on, out)
+}
+public void net_set_recvbuf(const long s, const int bytes, int out) {
+    setIntOpt(s, 65535, 4098, bytes, out)
+}
+public void net_set_sendbuf(const long s, const int bytes, int out) {
+    setIntOpt(s, 65535, 4097, bytes, out)
+}
+
+// setTimeout — macOS `struct timeval` is tv_sec i64@0 + tv_usec **i32**@8
+// (suseconds_t is 32-bit here, unlike Linux where it is 64-bit), so byte 12..15
+// is padding and must be zeroed rather than written as part of tv_usec.
+private void setTimeout(const long s, const int ms, const int opt, int out) {
+    if s < 0 {
+        out = 0 - 1
+        return
+    }
+    int fd = 0
+    llvm.longToInt(s, fd)
+    int msec = ms
+    if msec < 0 {
+        msec = 0
+    }
+    long secs = msec / 1000
+    int usecs = (msec % 1000) * 1000
+    pointer tv = 0
+    fly.runtime.malloc(16, tv)
+    if tv == 0 {
+        fly.runtime.mem_oom()
+    }
+    llvm.ptrPokeLong(tv, 0, secs)
+    llvm.ptrPokeInt(tv, 8, usecs)
+    llvm.ptrPokeInt(tv, 12, 0)
+    int rc = 0
+    fly.runtime.setsockopt(fd, 65535, opt, tv, 16, rc)
+    fly.runtime.free(tv)
+    if rc < 0 {
+        out = 0 - 1
+    } else {
+        out = 0
+    }
+}
+
+public void net_set_recv_timeout(const long s, const int ms, int out) {
+    setTimeout(s, ms, 4102, out)                    // SO_RCVTIMEO
+}
+public void net_set_send_timeout(const long s, const int ms, int out) {
+    setTimeout(s, ms, 4101, out)                    // SO_SNDTIMEO
+}
+
+// net_set_linger — BSD struct linger is two ints (8 bytes), like Linux; only
+// Windows narrows them to u_short.
+public void net_set_linger(const long s, const int on, const int sec, int out) {
+    if s < 0 {
+        out = 0 - 1
+        return
+    }
+    int fd = 0
+    llvm.longToInt(s, fd)
+    pointer lg = 0
+    fly.runtime.malloc(8, lg)
+    if lg == 0 {
+        fly.runtime.mem_oom()
+    }
+    llvm.ptrPokeInt(lg, 0, on)
+    llvm.ptrPokeInt(lg, 4, sec)
+    int rc = 0
+    fly.runtime.setsockopt(fd, 65535, 128, lg, 8, rc)   // SOL_SOCKET, SO_LINGER
+    fly.runtime.free(lg)
+    if rc < 0 {
+        out = 0 - 1
+    } else {
+        out = 0
+    }
+}
+
+public void net_set_nonblocking(const long s, const int on, int out) {
+    if s < 0 {
+        out = 0 - 1
+        return
+    }
+    int fd = 0
+    llvm.longToInt(s, fd)
+    int flags = 0
+    fly.runtime.fcntl(fd, 3, 0, 0, 0, 0, 0, 0, 0, flags)            // F_GETFL
+    if flags < 0 {
+        out = 0 - 1
+        return
+    }
+    // Subtraction, and a named temp for the test — see linux/runtime.fly.
+    int want = flags
+    int masked = flags & 4
+    if on != 0 {
+        want = flags | 4                            // O_NONBLOCK (BSD)
+    } elsif masked != 0 {
+        want = flags - 4
+    }
+    int rc = 0
+    long wantVa = want
+    fly.runtime.fcntl(fd, 4, want, 0, 0, 0, 0, 0, wantVa, rc)       // F_SETFL
+    if rc < 0 {
+        out = 0 - 1
+    } else {
+        out = 0
+    }
+}
+
+public void net_sock_error(const long s, int out) {
+    if s < 0 {
+        out = 0 - 1
+        return
+    }
+    int fd = 0
+    llvm.longToInt(s, fd)
+    pointer v = 0
+    fly.runtime.malloc(4, v)
+    if v == 0 {
+        fly.runtime.mem_oom()
+    }
+    pointer vlen = 0
+    fly.runtime.malloc(4, vlen)
+    if vlen == 0 {
+        fly.runtime.mem_oom()
+    }
+    llvm.ptrPokeInt(vlen, 0, 4)
+    llvm.ptrPokeInt(v, 0, 0)
+    int rc = 0
+    fly.runtime.getsockopt(fd, 65535, 4103, v, vlen, rc)   // SOL_SOCKET, SO_ERROR
+    int val = 0
+    llvm.ptrReadInt(v, 0, val)
+    fly.runtime.free(v)
+    fly.runtime.free(vlen)
+    if rc < 0 {
+        out = 0 - 1
+    } else {
+        out = val
+    }
+}
+
+public void net_bind(const long s, const int addr, const int port, int out) {
+    if s < 0 {
+        out = 0 - 1
+        return
+    }
+    int fd = 0
+    llvm.longToInt(s, fd)
+    pointer sa = 0
+    fly.runtime.malloc(16, sa)
+    if sa == 0 {
+        fly.runtime.mem_oom()
+    }
+    for z in 0..15 {
+        llvm.ptrPokeByte(sa, z, 0)
+    }
+    llvm.ptrPokeByte(sa, 0, 16)                 // sin_len
+    llvm.ptrPokeByte(sa, 1, 2)                  // sin_family = AF_INET (u8)
+    llvm.ptrPokeByte(sa, 2, (byte)((port >> 8) & 255))
+    llvm.ptrPokeByte(sa, 3, (byte)(port & 255))
+    llvm.ptrPokeByte(sa, 4, (byte)((addr >> 24) & 255))
+    llvm.ptrPokeByte(sa, 5, (byte)((addr >> 16) & 255))
+    llvm.ptrPokeByte(sa, 6, (byte)((addr >> 8) & 255))
+    llvm.ptrPokeByte(sa, 7, (byte)(addr & 255))
+    int rc = 0
+    fly.runtime.bind(fd, sa, 16, rc)
+    fly.runtime.free(sa)
+    if rc < 0 {
+        out = 0 - 1
+    } else {
+        out = 0
+    }
+}
+
+public void net_listen(const long s, const int backlog, int out) {
+    if s < 0 {
+        out = 0 - 1
+        return
+    }
+    int fd = 0
+    llvm.longToInt(s, fd)
+    int rc = 0
+    fly.runtime.listen(fd, backlog, rc)
+    if rc < 0 {
+        out = 0 - 1
+    } else {
+        out = 0
+    }
+}
+
+public void net_accept(const long s, long out) {
+    if s < 0 {
+        out = 0 - 1
+        return
+    }
+    int fd = 0
+    llvm.longToInt(s, fd)
+    int cfd = 0
+    fly.runtime.accept(fd, 0, 0, cfd)
+    if cfd < 0 {
+        out = 0 - 1
+        return
+    }
+    out = cfd
+}
+
+public void net_connect(const long s, const int addr, const int port, int out) {
+    if s < 0 {
+        out = 0 - 1
+        return
+    }
+    int fd = 0
+    llvm.longToInt(s, fd)
+    pointer sa = 0
+    fly.runtime.malloc(16, sa)
+    if sa == 0 {
+        fly.runtime.mem_oom()
+    }
+    for z in 0..15 {
+        llvm.ptrPokeByte(sa, z, 0)
+    }
+    llvm.ptrPokeByte(sa, 0, 16)                 // sin_len
+    llvm.ptrPokeByte(sa, 1, 2)                  // sin_family = AF_INET (u8)
+    llvm.ptrPokeByte(sa, 2, (byte)((port >> 8) & 255))
+    llvm.ptrPokeByte(sa, 3, (byte)(port & 255))
+    llvm.ptrPokeByte(sa, 4, (byte)((addr >> 24) & 255))
+    llvm.ptrPokeByte(sa, 5, (byte)((addr >> 16) & 255))
+    llvm.ptrPokeByte(sa, 6, (byte)((addr >> 8) & 255))
+    llvm.ptrPokeByte(sa, 7, (byte)(addr & 255))
+    int rc = 0
+    fly.runtime.connect(fd, sa, 16, rc)
+    fly.runtime.free(sa)
+    if rc < 0 {
+        out = 0 - 1
+    } else {
+        out = 0
+    }
+}
+
+public void net_send(const long s, const pointer buf, const int n, long out) {
+    // a negative length would reach the OS as an enormous size_t
+    if s < 0 || n < 0 {
+        out = 0 - 1
+        return
+    }
+    int fd = 0
+    llvm.longToInt(s, fd)
+    long sent = 0
+    fly.runtime.send(fd, buf, (ulong)n, 0, sent)           // SIGPIPE handled by SO_NOSIGPIPE
+    out = sent
+}
+
+public void net_recv(const long s, const pointer buf, const int n, long out) {
+    // a negative length would reach the OS as an enormous size_t
+    if s < 0 || n < 0 {
+        out = 0 - 1
+        return
+    }
+    int fd = 0
+    llvm.longToInt(s, fd)
+    long got = 0
+    fly.runtime.recv(fd, buf, (ulong)n, 0, got)
+    out = got
+}
+
+public void net_local_port(const long s, int out) {
+    if s < 0 {
+        out = 0 - 1
+        return
+    }
+    int fd = 0
+    llvm.longToInt(s, fd)
+    pointer sa = 0
+    fly.runtime.malloc(16, sa)
+    if sa == 0 {
+        fly.runtime.mem_oom()
+    }
+    pointer alen = 0
+    fly.runtime.malloc(4, alen)
+    if alen == 0 {
+        fly.runtime.mem_oom()
+    }
+    llvm.ptrPokeInt(alen, 0, 16)
+    int rc = 0
+    fly.runtime.getsockname(fd, sa, alen, rc)
+    if rc < 0 {
+        fly.runtime.free(sa)
+        fly.runtime.free(alen)
+        out = 0 - 1
+        return
+    }
+    byte hi = 0
+    byte lo = 0
+    llvm.ptrByteAt(sa, 2, hi)
+    llvm.ptrByteAt(sa, 3, lo)
+    int h = hi & 255
+    int l = lo & 255
+    fly.runtime.free(sa)
+    fly.runtime.free(alen)
+    out = (h << 8) | l
+}
+
+// ── UDP datagrams ─────────────────────────────────────────────────────────────
+//
+// SOCK_DGRAM=2 and IPPROTO_UDP=17 on every platform. The only real difference
+// from the TCP path is that the destination travels WITH each datagram, so
+// net_send_to builds a sockaddr per call and net_recv_from reads one back.
+//
+// The sender is reported through a caller-provided 8-byte scratch, OUR layout:
+//   [0..3] int packed host-order address   [4..7] int port
+// One out-pointer instead of two out-params, matching the std rule that a
+// primitive has exactly one `out`.
+
+// net_socket_udp — a blocking IPv4 UDP socket; <0 on failure.
+public void net_socket_udp(long out) {
+    int fd = 0
+    fly.runtime.socket(2, 2, 17, fd)                // AF_INET, SOCK_DGRAM, IPPROTO_UDP
+    if fd < 0 {
+        out = 0 - 1
+        return
+    }
+    pointer one = 0
+    fly.runtime.malloc(4, one)
+    if one == 0 {
+        fly.runtime.mem_oom()
+    }
+    llvm.ptrPokeInt(one, 0, 1)
+    int rc = 0
+    fly.runtime.setsockopt(fd, 65535, 4130, one, 4, rc)   // SOL_SOCKET, SO_NOSIGPIPE
+    fly.runtime.free(one)
+    out = fd
+}
+
+// net_send_to — one datagram to addr:port. Returns the bytes accepted, <0 on
+// error. A datagram is sent whole or not at all: there is no short write to loop
+// over, unlike the TCP path.
+public void net_send_to(const long s, const pointer buf, const int n, const int addr, const int port, long out) {
+    // a negative length would reach the OS as an enormous size_t
+    if s < 0 || n < 0 {
+        out = 0 - 1
+        return
+    }
+    int fd = 0
+    llvm.longToInt(s, fd)
+    pointer sa = 0
+    fly.runtime.malloc(16, sa)
+    if sa == 0 {
+        fly.runtime.mem_oom()
+    }
+    for z in 0..15 {
+        llvm.ptrPokeByte(sa, z, 0)
+    }
+    llvm.ptrPokeByte(sa, 0, 16)                 // sin_len
+    llvm.ptrPokeByte(sa, 1, 2)                  // sin_family = AF_INET (u8)
+    llvm.ptrPokeByte(sa, 2, (byte)((port >> 8) & 255))
+    llvm.ptrPokeByte(sa, 3, (byte)(port & 255))
+    llvm.ptrPokeByte(sa, 4, (byte)((addr >> 24) & 255))
+    llvm.ptrPokeByte(sa, 5, (byte)((addr >> 16) & 255))
+    llvm.ptrPokeByte(sa, 6, (byte)((addr >> 8) & 255))
+    llvm.ptrPokeByte(sa, 7, (byte)(addr & 255))
+    long sent = 0
+    fly.runtime.sendto(fd, buf, (ulong)n, 0, sa, 16, sent)         // SIGPIPE via SO_NOSIGPIPE
+    fly.runtime.free(sa)
+    out = sent
+}
+
+// net_recv_from — one datagram of up to n bytes, with the sender written into the
+// 8-byte `from` scratch. Returns the byte count, 0 for an empty datagram (which
+// is legal in UDP and is NOT end-of-stream), <0 on error or timeout.
+//
+// A datagram longer than n is TRUNCATED and the remainder discarded — that is
+// UDP semantics, not a bug to work around.
+public void net_recv_from(const long s, const pointer buf, const int n, const pointer from, long out) {
+    // a negative length would reach the OS as an enormous size_t
+    if s < 0 || n < 0 {
+        out = 0 - 1
+        return
+    }
+    int fd = 0
+    llvm.longToInt(s, fd)
+    pointer sa = 0
+    fly.runtime.malloc(16, sa)
+    if sa == 0 {
+        fly.runtime.mem_oom()
+    }
+    pointer alen = 0
+    fly.runtime.malloc(4, alen)
+    if alen == 0 {
+        fly.runtime.mem_oom()
+    }
+    llvm.ptrPokeInt(alen, 0, 16)
+    long got = 0
+    fly.runtime.recvfrom(fd, buf, (ulong)n, 0, sa, alen, got)
+    if got < 0 {
+        fly.runtime.free(sa)
+        fly.runtime.free(alen)
+        out = got
+        return
+    }
+    byte b0 = 0
+    byte b1 = 0
+    byte b2 = 0
+    byte b3 = 0
+    byte ph = 0
+    byte pl = 0
+    llvm.ptrByteAt(sa, 4, b0)
+    llvm.ptrByteAt(sa, 5, b1)
+    llvm.ptrByteAt(sa, 6, b2)
+    llvm.ptrByteAt(sa, 7, b3)
+    llvm.ptrByteAt(sa, 2, ph)
+    llvm.ptrByteAt(sa, 3, pl)
+    int i0 = b0 & 255
+    int i1 = b1 & 255
+    int i2 = b2 & 255
+    int i3 = b3 & 255
+    int hp = ph & 255
+    int lp = pl & 255
+    llvm.ptrPokeInt(from, 0, (i0 << 24) | (i1 << 16) | (i2 << 8) | i3)
+    llvm.ptrPokeInt(from, 4, (hp << 8) | lp)
+    fly.runtime.free(sa)
+    fly.runtime.free(alen)
+    out = got
+}
+
+// ── HTTPS: not served here ────────────────────────────────────────────────────
+//
+// Only Windows routes https through a whole-client API (WinHTTP), because it has
+// no generic TLS socket backend. See linux/runtime.fly for why the stubs exist.
+// Note that macOS has NO TLS at all today: Secure Transport needs C callbacks
+// Fly cannot produce, so both this and fly.net.tls report unavailable.
+public void net_https_available(int out) {
+    out = 0
+}
+
+public void net_https_request(const pointer verb, const pointer host, const int port,
+                             const pointer path, const pointer headers,
+                             const pointer bodyIn, const int bodyInLen,
+                             const pointer outPath, int out) {
+    out = 0 - 1
+}
+
+// ── Multiplexing, peer address and full DNS ──────────────────────────────────
+//
+// net_poll takes OUR OWN entry array — 16 bytes per entry, identical on every
+// platform — and translates it into the native one here:
+//
+//   Fly entry (16 B):  [0..7] long socket   [8..11] int events   [12..15] int revents
+//   POSIX pollfd (8 B): int fd@0, short events@4, short revents@6
+//   WSAPOLLFD  (16 B):  SOCKET fd@0 (8 bytes!), short events@8, short revents@10
+//
+// The event BITS differ too, so the Fly-level mask (1=read 2=write 4=err 8=hup)
+// is mapped in and out per backend. Keeping both the layout and the bits inside
+// the runtime is what lets std/lib/net/net.fly stay one portable source.
+//   macOS/BSD: POLLIN=1 POLLOUT=4 POLLERR=8 POLLHUP=16 POLLNVAL=32 — the same
+public void net_poll(const pointer entries, const int count, const int timeoutMs, int out) {
+    if count <= 0 {
+        out = 0
+        return
+    }
+    pointer fds = 0
+    fly.runtime.malloc((ulong)(count * 8), fds)
+    if fds == 0 {
+        fly.runtime.mem_oom()
+    }
+    int i = 0
+    while i < count {
+        long sv = 0
+        llvm.ptrReadLong(entries, i * 16, sv)
+        int fd = 0
+        llvm.longToInt(sv, fd)
+        int ev = 0
+        llvm.ptrReadInt(entries, i * 16 + 8, ev)
+        int nev = 0
+        int rd = ev & 1
+        int wr = ev & 2
+        if rd != 0 { // POLLIN
+            nev = nev | 1
+        }
+        if wr != 0 { // POLLOUT
+            nev = nev | 4
+        }
+        llvm.ptrPokeInt(fds, i * 8, fd)
+        llvm.ptrPokeShort(fds, i * 8 + 4, (short)nev)
+        llvm.ptrPokeShort(fds, i * 8 + 6, 0)
+        i = i + 1
+    }
+    int rc = 0
+    fly.runtime.poll(fds, count, timeoutMs, rc)
+    int j = 0
+    while j < count {
+        short rv = 0
+        llvm.ptrReadShort(fds, j * 8 + 6, rv)
+        int rvi = rv
+        int nrv = rvi & 65535
+        int frv = 0
+        int m1 = nrv & 1
+        int m2 = nrv & 4
+        int m3 = nrv & 8
+        int m4 = nrv & 16
+        int m5 = nrv & 32
+        if m1 != 0 {
+            frv = frv | 1
+        }
+        if m2 != 0 {
+            frv = frv | 2
+        }
+        if m3 != 0 {
+            frv = frv | 4
+        }
+        if m4 != 0 {
+            frv = frv | 8
+        }
+        if m5 != 0 { // POLLNVAL folded into "error"
+            frv = frv | 4
+        }
+        llvm.ptrPokeInt(entries, j * 16 + 12, frv)
+        j = j + 1
+    }
+    fly.runtime.free(fds)
+    out = rc
+}
+
+// net_peer_addr / net_peer_port — who is on the other end of a connected
+// socket, via getpeername. 0 / -1 when the socket is not connected. Without
+// these a server can accept a connection but never learn who made it.
+public void net_peer_addr(const long s, int out) {
+    if s < 0 {
+        out = 0
+        return
+    }
+    int fd = 0
+    llvm.longToInt(s, fd)
+    pointer sa = 0
+    fly.runtime.malloc(16, sa)
+    if sa == 0 {
+        fly.runtime.mem_oom()
+    }
+    pointer alen = 0
+    fly.runtime.malloc(4, alen)
+    if alen == 0 {
+        fly.runtime.mem_oom()
+    }
+    llvm.ptrPokeInt(alen, 0, 16)
+    int rc = 0
+    fly.runtime.getpeername(fd, sa, alen, rc)
+    if rc < 0 {
+        fly.runtime.free(sa)
+        fly.runtime.free(alen)
+        out = 0
+        return
+    }
+    byte b0 = 0
+    byte b1 = 0
+    byte b2 = 0
+    byte b3 = 0
+    llvm.ptrByteAt(sa, 4, b0)
+    llvm.ptrByteAt(sa, 5, b1)
+    llvm.ptrByteAt(sa, 6, b2)
+    llvm.ptrByteAt(sa, 7, b3)
+    int i0 = b0 & 255
+    int i1 = b1 & 255
+    int i2 = b2 & 255
+    int i3 = b3 & 255
+    fly.runtime.free(sa)
+    fly.runtime.free(alen)
+    out = (i0 << 24) | (i1 << 16) | (i2 << 8) | i3
+}
+
+public void net_peer_port(const long s, int out) {
+    if s < 0 {
+        out = 0 - 1
+        return
+    }
+    int fd = 0
+    llvm.longToInt(s, fd)
+    pointer sa = 0
+    fly.runtime.malloc(16, sa)
+    if sa == 0 {
+        fly.runtime.mem_oom()
+    }
+    pointer alen = 0
+    fly.runtime.malloc(4, alen)
+    if alen == 0 {
+        fly.runtime.mem_oom()
+    }
+    llvm.ptrPokeInt(alen, 0, 16)
+    int rc = 0
+    fly.runtime.getpeername(fd, sa, alen, rc)
+    if rc < 0 {
+        fly.runtime.free(sa)
+        fly.runtime.free(alen)
+        out = 0 - 1
+        return
+    }
+    byte hi = 0
+    byte lo = 0
+    llvm.ptrByteAt(sa, 2, hi)
+    llvm.ptrByteAt(sa, 3, lo)
+    int h = hi & 255
+    int l = lo & 255
+    fly.runtime.free(sa)
+    fly.runtime.free(alen)
+    out = (h << 8) | l
+}
+
+// net_resolve_all — every IPv4 address of `host`, written as packed host-order
+// ints into a caller-provided buffer of `maxCount` slots. Returns the number
+// written, or -1 when the name does not resolve.
+//
+// getaddrinfo, asked for AF_INET + SOCK_STREAM so each address comes back once.
+// Every call gets a list of its own, released here with freeaddrinfo: no static
+// buffer, so two threads resolving at once each read their own answer. The
+// libSystem addrinfo:
+//   int ai_flags@0, int ai_family@4, int ai_socktype@8, int ai_protocol@12,
+//   socklen_t ai_addrlen@16, char *ai_canonname@24,
+//   struct sockaddr *ai_addr@32, struct addrinfo *ai_next@40 (48 bytes).
+// glibc swaps ai_addr and ai_canonname (ai_addr@24).
+// A sockaddr_in holds the address at byte 4, in network order, on every system.
+public void net_resolve_all(const pointer host, const pointer buf, const int maxCount, int out) {
+    pointer hints = 0
+    fly.runtime.malloc(48, hints)
+    if hints == 0 {
+        fly.runtime.mem_oom()
+    }
+    llvm.ptrPokeLong(hints, 0, 0)
+    llvm.ptrPokeLong(hints, 8, 0)
+    llvm.ptrPokeLong(hints, 16, 0)
+    llvm.ptrPokeLong(hints, 24, 0)
+    llvm.ptrPokeLong(hints, 32, 0)
+    llvm.ptrPokeLong(hints, 40, 0)
+    llvm.ptrPokeInt(hints, 4, 2)                 // ai_family = AF_INET
+    llvm.ptrPokeInt(hints, 8, 1)                 // ai_socktype = SOCK_STREAM
+    pointer slot = 0
+    fly.runtime.malloc(8, slot)
+    if slot == 0 {
+        fly.runtime.mem_oom()
+    }
+    llvm.ptrPokeLong(slot, 0, 0)
+    int rc = 0
+    fly.runtime.getaddrinfo(host, 0, hints, slot, rc)
+    long headl = 0
+    llvm.ptrReadLong(slot, 0, headl)
+    fly.runtime.free(hints)
+    fly.runtime.free(slot)
+    pointer head = 0
+    head = headl
+    if rc != 0 {
+        out = 0 - 1
+        return
+    }
+    int n = 0
+    pointer cur = head
+    bool go = true
+    while go {
+        if cur == 0 {
+            go = false
+        } elsif n >= maxCount {
+            go = false
+        } else {
+            long al = 0
+            llvm.ptrReadLong(cur, 32, al)               // ai_addr
+            pointer a = 0
+            a = al
+            if a != 0 {
+                byte b0 = 0
+                byte b1 = 0
+                byte b2 = 0
+                byte b3 = 0
+                llvm.ptrByteAt(a, 4, b0)                // sockaddr_in.sin_addr
+                llvm.ptrByteAt(a, 5, b1)
+                llvm.ptrByteAt(a, 6, b2)
+                llvm.ptrByteAt(a, 7, b3)
+                int i0 = b0 & 255
+                int i1 = b1 & 255
+                int i2 = b2 & 255
+                int i3 = b3 & 255
+                int packed = (i0 << 24) | (i1 << 16) | (i2 << 8) | i3
+                llvm.ptrPokeInt(buf, n * 4, packed)
+                n = n + 1
+            }
+            long nl = 0
+            llvm.ptrReadLong(cur, 40, nl)               // ai_next
+            cur = nl
+        }
+    }
+    if head != 0 {
+        fly.runtime.freeaddrinfo(head)
+    }
+    if n == 0 {
+        out = 0 - 1
+        return
+    }
+    out = n
+}
+
+// net_reverse_dns — the host name for a packed IPv4, written NUL-free into buf.
+// Returns the byte length, or -1 when the address has no PTR record.
+//
+// getnameinfo with NI_NAMEREQD (4 on libSystem), so an address with no name fails
+// instead of coming back in numeric form. The sockaddr_in and the name buffer
+// (NI_MAXHOST = 1025 bytes) belong to the call: no static result is shared between
+// callers.
+//
+// The libSystem sockaddr_in (16 bytes): sin_len@0 (8 bits, 16), sin_family@1
+// (8 bits, AF_INET = 2), sin_port@2, sin_addr@4 in network order, zero@8.
+public void net_reverse_dns(const int addr, const pointer buf, const int cap, int out) {
+    pointer sa = 0
+    fly.runtime.malloc(16, sa)
+    if sa == 0 {
+        fly.runtime.mem_oom()
+    }
+    llvm.ptrPokeLong(sa, 0, 0)
+    llvm.ptrPokeLong(sa, 8, 0)
+    llvm.ptrPokeByte(sa, 0, 16)                 // sin_len
+    llvm.ptrPokeByte(sa, 1, 2)                  // sin_family = AF_INET (u8)
+    llvm.ptrPokeByte(sa, 4, (byte)((addr >> 24) & 255))
+    llvm.ptrPokeByte(sa, 5, (byte)((addr >> 16) & 255))
+    llvm.ptrPokeByte(sa, 6, (byte)((addr >> 8) & 255))
+    llvm.ptrPokeByte(sa, 7, (byte)(addr & 255))
+    pointer nm = 0
+    fly.runtime.malloc(1025, nm)
+    if nm == 0 {
+        fly.runtime.mem_oom()
+    }
+    int rc = 0
+    fly.runtime.getnameinfo(sa, 16, nm, 1025, 0, 0, 4, rc)
+    fly.runtime.free(sa)
+    if rc != 0 {
+        fly.runtime.free(nm)
+        out = 0 - 1
+        return
+    }
+    ulong len = 0
+    fly.runtime.strlen(nm, len)
+    int n = 0
+    llvm.longToInt((long)len, n)
+    if n >= cap {
+        n = cap - 1
+    }
+    if n < 0 {
+        n = 0
+    }
+    int i = 0
+    while i < n {
+        byte b = 0
+        llvm.ptrByteAt(nm, i, b)
+        llvm.ptrPokeByte(buf, i, b)
+        i = i + 1
+    }
+    fly.runtime.free(nm)
+    out = n
+}
+
+// net_resolve4 — host name → packed host-order IPv4 (the first address
+// getaddrinfo returns); 0 on failure. Same lookup and libSystem layout as
+// net_resolve_all.
+public void net_resolve4(const pointer host, int out) {
+    pointer hints = 0
+    fly.runtime.malloc(48, hints)
+    if hints == 0 {
+        fly.runtime.mem_oom()
+    }
+    llvm.ptrPokeLong(hints, 0, 0)
+    llvm.ptrPokeLong(hints, 8, 0)
+    llvm.ptrPokeLong(hints, 16, 0)
+    llvm.ptrPokeLong(hints, 24, 0)
+    llvm.ptrPokeLong(hints, 32, 0)
+    llvm.ptrPokeLong(hints, 40, 0)
+    llvm.ptrPokeInt(hints, 4, 2)                 // ai_family = AF_INET
+    llvm.ptrPokeInt(hints, 8, 1)                 // ai_socktype = SOCK_STREAM
+    pointer slot = 0
+    fly.runtime.malloc(8, slot)
+    if slot == 0 {
+        fly.runtime.mem_oom()
+    }
+    llvm.ptrPokeLong(slot, 0, 0)
+    int rc = 0
+    fly.runtime.getaddrinfo(host, 0, hints, slot, rc)
+    long headl = 0
+    llvm.ptrReadLong(slot, 0, headl)
+    fly.runtime.free(hints)
+    fly.runtime.free(slot)
+    pointer head = 0
+    head = headl
+    if rc != 0 {
+        out = 0
+        return
+    }
+    if head == 0 {
+        out = 0
+        return
+    }
+    long al = 0
+    llvm.ptrReadLong(head, 32, al)               // ai_addr
+    pointer a = 0
+    a = al
+    if a == 0 {
+        fly.runtime.freeaddrinfo(head)
+        out = 0
+        return
+    }
+    byte b0 = 0
+    byte b1 = 0
+    byte b2 = 0
+    byte b3 = 0
+    llvm.ptrByteAt(a, 4, b0)                // sockaddr_in.sin_addr
+    llvm.ptrByteAt(a, 5, b1)
+    llvm.ptrByteAt(a, 6, b2)
+    llvm.ptrByteAt(a, 7, b3)
+    int i0 = b0 & 255
+    int i1 = b1 & 255
+    int i2 = b2 & 255
+    int i3 = b3 & 255
+    fly.runtime.freeaddrinfo(head)
+    out = (i0 << 24) | (i1 << 16) | (i2 << 8) | i3
+}
+
+// ── Fly string-array slot helpers ────────────────────────────────────────────
+public void str_slot_set(const pointer arr_base, const int idx, const pointer ptr, const int size) {
+    int off = idx * 16
+    llvm.ptrPokeLong(arr_base, off, (long)ptr)
+    llvm.ptrPokeInt(arr_base, off + 8, size)
+    llvm.ptrPokeInt(arr_base, off + 12, 0)
+}
+public void str_slot_ptr(const pointer arr_base, const int idx, pointer out) {
+    int off = idx * 16
+    long v = 0
+    llvm.ptrReadLong(arr_base, off, v)
+    out = v
+}
+public void str_slot_size(const pointer arr_base, const int idx, int out) {
+    int off = idx * 16
+    llvm.ptrReadInt(arr_base, off + 8, out)
+}
+
+// ── Error / suite-runner reporting ───────────────────────────────────────────
+// Called ONLY by compiler-generated code: err_print by main's epilogue for an unhandled
+// error, suite_* by the implicit main() of a `suite` binary.
+
+// Write the NUL-terminated C string at s to fd (no-op for null/empty).
+private void wrCStr(const int fd, const pointer s) {
+    if s == 0 {
+        return
+    }
+    int n = 0
+    bool go = true
+    while go {
+        byte b = 0
+        llvm.ptrByteAt(s, n, b)
+        if b == 0 {
+            go = false
+        } else {
+            n = n + 1
+        }
+    }
+    if n == 0 {
+        return
+    }
+    long w = 0
+    fly.runtime.io_write(fd, s, (ulong)n, w)
+}
+
+// Write a string literal to fd.
+private void wrLit(const int fd, const string s) {
+    pointer p = 0
+    toCStr(s, p)
+    wrCStr(fd, p)
+    fly.runtime.free(p)
+}
+
+// Write a single newline to fd.
+private void wrNl(const int fd) {
+    pointer p = 0
+    fly.runtime.malloc(1, p)
+    if p == 0 {
+        fly.runtime.mem_oom()
+    }
+    llvm.ptrPokeByte(p, 0, 10)
+    long w = 0
+    fly.runtime.io_write(fd, p, 1, w)
+    fly.runtime.free(p)
+}
+
+// Write v in decimal to fd.
+private void wrDec(const int fd, const int v) {
+    pointer buf = 0
+    fly.runtime.malloc(12, buf)
+    if buf == 0 {
+        fly.runtime.mem_oom()
+    }
+    int mag = v
+    bool neg = v < 0
+    if neg {
+        mag = 0 - mag
+    }
+    int len = 0
+    int t = mag
+    if t == 0 {
+        len = 1
+    } else {
+        while t > 0 {
+            len = len + 1
+            t = t / 10
+        }
+    }
+    int pos = len
+    if neg {
+        pos = pos + 1
+    }
+    int i = pos - 1
+    t = mag
+    if t == 0 {
+        llvm.ptrPokeByte(buf, i, 48)
+    } else {
+        while t > 0 {
+            int d = t - (t / 10) * 10
+            llvm.ptrPokeByte(buf, i, (byte)(48 + d))
+            i = i - 1
+            t = t / 10
+        }
+    }
+    if neg {
+        llvm.ptrPokeByte(buf, 0, 45)
+    }
+    long w = 0
+    fly.runtime.io_write(fd, buf, (ulong)pos, w)
+    fly.runtime.free(buf)
+}
+
+// " FAIL(<code>)[: <msg>]" + newline — shared tail of a failed case/step line.
+private void wrFail(const int code, const pointer msg) {
+    wrLit(1, " FAIL(")
+    wrDec(1, code)
+    wrLit(1, ")")
+    if msg != 0 {
+        byte b0 = 0
+        llvm.ptrByteAt(msg, 0, b0)
+        if b0 != 0 {
+            wrLit(1, ": ")
+            wrCStr(1, msg)
+        }
+    }
+    wrNl(1)
+}
+
+// Print "error <code>[: <msg>]" to stderr — unhandled error reaching main().
+// ── Crash report (0.16) ─────────────────────────────────────────────────────
+// A fault the language does not check — an access through a raw pointer that
+// points nowhere, a stack overflow — used to end the program with only the
+// operating system's code. The compiler-generated main now calls crash_init
+// with a handler it generates (Fly has no function values yet) and two pieces
+// of its own static storage: `scratch`, a 256-byte buffer, and the address of
+// main's frame. On a fault the handler calls crash_report, which prints one line
+// to stderr and returns: the system then goes on as before (the same exit code,
+// a core file or a crash dump, a debugger stopping first). Nothing on this path
+// allocates: the fault may well have happened inside the allocator.
+
+// crWrite — a string literal to stderr, with no allocation.
+private void crWrite(const string s) {
+    pointer p = 0
+    llvm.strGetPtr(s, p)
+    int n = 0
+    llvm.strSize(s, n)
+    long w = 0
+    fly.runtime.io_write(2, p, (ulong)n, w)
+}
+
+// crHexLine — "0x" + the 16 hex digits of v + a newline, built in buf (at
+// least 19 bytes), to stderr.
+private void crHexLine(const long v, const pointer buf) {
+    string digits = "0123456789abcdef"
+    pointer dp = 0
+    llvm.strGetPtr(digits, dp)
+    llvm.ptrPokeByte(buf, 0, 48)
+    llvm.ptrPokeByte(buf, 1, 120)
+    for i in 0..15 {
+        long shift = (long)(60 - i * 4)
+        long nib = (v >> shift) & 15
+        int ni = 0
+        llvm.longToInt(nib, ni)
+        byte c = 0
+        llvm.ptrByteAt(dp, ni, c)
+        llvm.ptrPokeByte(buf, 2 + i, c)
+    }
+    llvm.ptrPokeByte(buf, 18, 10)
+    long w = 0
+    fly.runtime.io_write(2, buf, 19, w)
+}
+
+// crNl — a newline to stderr, from buf.
+private void crNl(const pointer buf) {
+    llvm.ptrPokeByte(buf, 0, 10)
+    long w = 0
+    fly.runtime.io_write(2, buf, 1, w)
+}
+
+// crash_init — install `handler` (void(int, siginfo_t*, void*)) for SIGSEGV and
+// SIGBUS, on an alternate stack so a stack overflow can still be reported.
+// Darwin struct sigaction (16 bytes): __sigaction_u at 0, sa_mask at 8, sa_flags
+// at 12. stack_t (at scratch+160): ss_sp at 0, ss_size at 8, ss_flags at 16.
+// SA_SIGINFO (0x40) | SA_ONSTACK (1) | SA_RESETHAND (4): the default action is back
+// in place when the handler returns, so the fault then ends the process as it
+// always did.
+public void crash_init(const pointer handler, const pointer scratch) {
+    pointer alt = 0
+    fly.runtime.malloc(65536, alt)
+    if alt == 0 {
+        fly.runtime.mem_oom()
+    }
+    pointer ss = scratch + 160
+    llvm.ptrPokeLong(ss, 0, (long)alt)
+    llvm.ptrPokeLong(ss, 8, 65536)
+    llvm.ptrPokeInt(ss, 16, 0)
+    int r = 0
+    fly.runtime.sigaltstack(ss, 0, r)
+    llvm.ptrPokeLong(scratch, 0, (long)handler)
+    llvm.ptrPokeInt(scratch, 8, 0)
+    llvm.ptrPokeInt(scratch, 12, 69)                // SA_SIGINFO | SA_ONSTACK | SA_RESETHAND
+    fly.runtime.sigaction(11, scratch, 0, r)            // SIGSEGV
+    fly.runtime.sigaction(10, scratch, 0, r)            // SIGBUS
+}
+
+// crash_report — the generated handler's body (`sig` is the signal, `info`
+// its siginfo_t, `stackRef` an address in main's frame).
+public void crash_report(const int sig, const pointer info, const pointer stackRef, const pointer scratch) {
+    long addr = 0
+    llvm.ptrReadLong(info, 24, addr)
+    long top = (long)stackRef
+    bool onStack = false
+    if addr <= top {
+        onStack = top - addr < 67108864
+    }
+    if onStack {
+        crWrite("fatal error: stack overflow")
+        crNl(scratch)
+        return
+    }
+    crWrite("fatal error: invalid memory access at address ")
+    crHexLine(addr, scratch)
+}
+
+public void err_print(const int code, const pointer msg) {
+    wrLit(2, "error ")
+    wrDec(2, code)
+    if msg != 0 {
+        byte b0 = 0
+        llvm.ptrByteAt(msg, 0, b0)
+        if b0 != 0 {
+            wrLit(2, ": ")
+            wrCStr(2, msg)
+        }
+    }
+    wrNl(2)
+}
+
+// err_print_at — "error <code>: <what> at <file>:<line>:<col>": the report of a
+// trap that knows its position (`@__fly_trap_at`, fly-lang/fly#318). The pieces
+// arrive apart so that the program keeps one copy of each text and file name.
+public void err_print_at(const int code, const pointer what, const pointer file, const int line, const int col) {
+    wrLit(2, "error ")
+    wrDec(2, code)
+    wrLit(2, ": ")
+    wrCStr(2, what)
+    wrLit(2, " at ")
+    wrCStr(2, file)
+    wrLit(2, ":")
+    wrDec(2, line)
+    wrLit(2, ":")
+    wrDec(2, col)
+    wrNl(2)
+}
+
+// err_print_also — a failure attached to the one just reported (fly-lang/fly#260).
+public void err_print_also(const int code, const pointer msg) {
+    wrLit(2, "  also: ")
+    err_print(code, msg)
+}
+
+public void suite_begin(const pointer name) {
+    wrLit(1, "suite ")
+    wrCStr(1, name)
+    wrNl(1)
+}
+
+public void suite_method(const pointer name) {
+    wrLit(1, "  ")
+    wrCStr(1, name)
+    wrNl(1)
+}
+
+// No newline: the case result (or a crash) completes the line.
+public void suite_case_begin(const pointer label) {
+    wrLit(1, "    ")
+    wrCStr(1, label)
+    wrLit(1, " ...")
+}
+
+public void suite_case_result(const int code, const pointer msg) {
+    if code == 0 {
+        wrLit(1, " ok")
+        wrNl(1)
+        return
+    }
+    wrFail(code, msg)
+}
+
+public void suite_step_fail(const pointer label, const int code, const pointer msg) {
+    wrLit(1, "    ")
+    wrCStr(1, label)
+    wrLit(1, " ...")
+    wrFail(code, msg)
+}
+
+public void suite_end(const pointer name, const int total, const int failed) {
+    wrLit(1, "suite ")
+    wrCStr(1, name)
+    wrLit(1, ": ")
+    wrDec(1, total)
+    wrLit(1, " cases, ")
+    wrDec(1, total - failed)
+    wrLit(1, " passed, ")
+    wrDec(1, failed)
+    wrLit(1, " failed")
+    wrNl(1)
+}

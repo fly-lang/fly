@@ -219,6 +219,70 @@ public int execCaptureAll(const string path, const pointer h, const string outPa
     return code
 }
 
+// start — spawn 'path' with argv[0]=path followed by the ArgList args (h may be
+// 0 for none), inheriting the environment and STDIN, and do NOT wait for it: its
+// STDOUT and STDERR both go to logPath (created/truncated), in the order it
+// writes them. Returns the process handle for waitAny, 0 when it cannot be
+// started (on Linux and macOS a child whose program or log file cannot be opened
+// starts, and ends with code 127). Every handle started must be waited for.
+public pointer start(const string path, const pointer h, const string logPath) {
+    int count = 0
+    pointer items = 0
+    if h != 0 {
+        items = mem.readPtr(h, 0)
+        count = mem.readInt(h, 8)
+    }
+
+    // argv = [ path, args..., NULL ] → (count + 2) pointer slots.
+    int slots = count + 2
+    pointer argv = 0
+    runtime.mem_alloc((ulong)(slots * 8), argv)
+
+    pointer cpath = strToCstr(path)
+    mem.writePtr(argv, 0, cpath)
+
+    int i = 0
+    while i < count {
+        pointer cs = mem.readPtr(items, i * 8)
+        mem.writePtr(argv, (i + 1) * 8, cs)
+        i = i + 1
+    }
+    mem.writePtr(argv, (count + 1) * 8, 0)
+
+    pointer clog = strToCstr(logPath)
+    pointer ph = 0
+    runtime.proc_start_log(cpath, argv, clog, ph)
+
+    runtime.mem_free(cpath, 0)
+    runtime.mem_free(clog, 0)
+    runtime.mem_free(argv, (ulong)(slots * 8))
+
+    if ph == 0 - 1 {
+        return 0
+    }
+    return ph
+}
+
+// waitAny — wait for the first of the n processes whose handles (from start)
+// sit in the 8-byte slots at `handles` to end. Returns its index and writes its
+// exit code into the int at `code` (0..255, 128+signo if killed by a signal on
+// Linux and macOS, the exception code of a crash on Windows); the handle is
+// spent. -1 when there is nothing to wait for (`code` is then left alone). At most
+// 64 handles (the limit of Windows).
+public int waitAny(const pointer handles, const int n, const pointer code) {
+    int idx = 0
+    runtime.proc_wait_any(handles, n, code, idx)
+    return idx
+}
+
+// cpuCount — the processors this process may run on (Linux: its affinity mask;
+// macOS: those online; Windows: every processor group), at least 1.
+public int cpuCount() {
+    int n = 0
+    runtime.cpu_count(n)
+    return n
+}
+
 // argsFree — release an ArgList and every C-string it owns.
 public void argsFree(const pointer h) {
     if h == 0 {

@@ -32,10 +32,10 @@ public class ParserEnum {
         ASTEnum e = ASTBuilder.CreateEnum(p.getModule(), loc, nm, mods, bases)
         e.setNameLoc(nloc)
         List<ASTModifier> noMods = new List<ASTModifier>()   // an entry keeps no modifier
-        p.expectPunct("\x7B")
+        p.expectPunct("\{")
         // the constants written so far: each name once (fly-lang/fly#340)
         List<string> seen = new List<string>()
-        bool go = p.curIsPunct("\x7D") == false
+        bool go = p.curIsPunct("\}") == false
         while go {
             if p.curIsKw("delete") && p.nxtIsPunct("(") {
                 // a destructor (fly-lang/fly#322): an error, then read past it
@@ -43,10 +43,10 @@ public class ParserEnum {
                 p.bump()
                 List<ASTParam> dps = p.parseParams()
                 delete dps
-                if p.curIsPunct("\x7B") {
+                if p.curIsPunct("\{") {
                     ASTBlockStmt _db = p.parseBlock()
                 }
-                go = p.curIsPunct("\x7D") == false && p.hadErr() == false
+                go = p.curIsPunct("\}") == false && p.hadErr() == false
             } elsif p.curIsNamePart() {
                 p.checkDeclName()   // `enum E { new, class }` (fly-lang/fly#340)
                 SourceLocation eloc = p.curLoc()
@@ -73,7 +73,7 @@ public class ParserEnum {
             p.noteDecl(nloc, "e", nm)
         }
         delete seen
-        p.expectPunct("\x7D")
+        p.expectPunct("\}")
         delete noMods
         return e
     }

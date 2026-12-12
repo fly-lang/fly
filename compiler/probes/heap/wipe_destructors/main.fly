@@ -1,0 +1,38 @@
+// A wipe call runs the destructors of what it leaves (fly-lang/fly#430), as
+// the end of main does: the parent first, whose destructor deletes the child,
+// which the release then skips.
+import fly.os.io
+
+public class Child {
+
+    public Child() {
+    }
+
+    delete() {
+        io.printLn("child")
+    }
+}
+
+public class Parent {
+
+    Child child
+
+    public Parent() {
+        this.child = new Child()
+    }
+
+    delete() {
+        io.printLn("parent")
+        delete this.child
+    }
+}
+
+void build() wipe {
+    Parent p = new Parent()
+    io.printLn("built")
+}
+
+void main() {
+    build()
+    io.printLn("after")
+}

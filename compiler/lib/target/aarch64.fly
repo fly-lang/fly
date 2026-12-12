@@ -1,0 +1,12 @@
+namespace fly.compiler.target.aarch64
+import fly.compiler.target.*
+
+// AArch64 — 64-bit ARM (LP64). Datalayouts: those of the LLVM 22 target machine.
+
+public void populate(const TargetInfo ti) {
+    ti.applyData("e-m:e-p270:32:32-p271:32:32-p272:64:64-i8:8:32-i16:16:32-i64:64-i128:128-n32:64-S128-Fn32", 64, false, 32, 64)
+}
+
+public void populateBe(const TargetInfo ti) {
+    ti.applyData("E-m:e-p270:32:32-p271:32:32-p272:64:64-i8:8:32-i16:16:32-i64:64-i128:128-n32:64-S128-Fn32", 64, true, 32, 64)
+}

@@ -36,20 +36,22 @@ are written in Fly.
 
 | Directory | Contents |
 |---|---|
-| `compiler/` | the compiler's front end, a library (`lib/`), the `fly` driver (`driver/`) and their suites (`test/`) |
+| `compiler/` | the compiler, a library (`lib/`), its suites (`test/`) and its probes (`probes/`) |
+| `driver/` | the `fly` command, linked against the compiler library, and its suites |
 | `runtime/` | the per-platform runtime layer (`fly.runtime`) |
 | `std/` | the standard library (`fly.*`) and its suites |
 | `tools/` | `fly-lsp` (language server) and `fly-registry` (package registry): packages of their own, each with its `Manifest.fly` |
-| `ci/` | the staged bootstrap and every test script, for Linux and Windows |
+| `ci/` | the staged bootstrap and every test script, for Linux, macOS and Windows |
 
 There is no garbage collector: structs live on the stack, strings are released
-automatically, class instances are released explicitly.
+automatically, class instances are released explicitly or, all at once, when a call of a
+`wipe` function returns.
 
 ### Built with
 - [LLVM](https://llvm.org/) 22.1.8, upstream and unmodified, built by
   [fly-lang/llvm](https://github.com/fly-lang/llvm) and downloaded by the bootstrap —
   no system LLVM, no package manager.
-- A **seed compiler**: the previous Fly release, **0.17.0** — itself written in Fly. It is
+- A **seed compiler**: the previous Fly release, **0.18.0** — itself written in Fly. It is
   downloaded as a pinned, SHA-256-verified binary and used once, to compile this tree for
   the first time. The chain goes back to the C++ implementation of Fly
   (`release/0.13.X`, frozen at 0.13.19), which built 0.14.x: to rebuild everything from
@@ -89,7 +91,7 @@ Fly builds itself in three stages:
 
 | Stage | What happens |
 |---|---|
-| 0 | downloads the pinned seed (Fly 0.17.0) and LLVM into `.fly/bootstrap/` |
+| 0 | downloads the pinned seed (Fly 0.18.0) and LLVM into `.fly/bootstrap/` |
 | 1 | the seed runs `fly build` on this tree's workspace (`Manifest.fly`, then the packages of `Workspace.fly`): runtime, std, the compiler library, the first `fly` linked against it, the tools; the suites then run under it |
 | 2 | that `fly` runs `fly build --profile dist --out-dir .fly/bootstrap/stage2`: runtime, std, compiler, tools and the LLVM pieces, then every guard; `.fly/bootstrap/stage2` is what a release ships |
 
@@ -100,7 +102,7 @@ The seed version is pinned in `ci/linux/stage0.sh` and `ci/windows/stage0.ps1`.
 Requires `gcc` and `libc6-dev` (for the C start-up objects), `ar` and `objcopy`.
 
 ```bash
-git clone --branch release/0.18.X https://github.com/fly-lang/fly.git
+git clone --branch release/0.19.X https://github.com/fly-lang/fly.git
 cd fly
 . ./ci/linux/stage0.sh        # sourced: it exports PATH and the library paths
 ./ci/linux/stage1.sh
@@ -119,7 +121,7 @@ that programs link against. The same POSIX scripts as Linux are used; Homebrew i
 not needed.
 
 ```bash
-git clone --branch release/0.18.X https://github.com/fly-lang/fly.git
+git clone --branch release/0.19.X https://github.com/fly-lang/fly.git
 cd fly
 . ./ci/linux/stage0.sh
 ./ci/linux/stage1.sh
@@ -133,7 +135,7 @@ No Visual Studio is needed, to build Fly or to use it: programs link against a b
 llvm-mingw / UCRT sysroot.
 
 ```powershell
-git clone --branch release/0.18.X --config core.autocrlf=false https://github.com/fly-lang/fly.git
+git clone --branch release/0.19.X --config core.autocrlf=false https://github.com/fly-lang/fly.git
 cd fly
 . .\ci\windows\stage0.ps1
 .\ci\windows\stage1.ps1
@@ -159,7 +161,7 @@ Every script takes the compiler of the stage named by `STAGE` (default: the one 
 STAGE=2 ./ci/linux/test_runtime.sh     # the runtime layer
 STAGE=2 ./ci/linux/test_std.sh         # the standard library
 STAGE=2 ./ci/linux/test_compiler.sh    # the compiler and the driver
-./ci/linux/test_sema.sh                # programs the compiler must reject
+./ci/linux/test_tools.sh               # fly-lsp and fly-registry
 ./ci/linux/test_abi.sh                 # seed / self-host calling convention
 ./ci/linux/test_leaks.sh               # ownership and scope clean-up
 ```

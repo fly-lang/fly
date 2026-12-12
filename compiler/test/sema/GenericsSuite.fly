@@ -17,10 +17,10 @@ suite GenericsSuite {
     void monomorphizeTest() {
         case "generic class instantiates with T bound to a concrete type": {
             Parser p = new Parser("
-                public class Wrapper<T> \x7B T value
-                    public T get() \x7B return this.value \x7D
-                \x7D
-                int useW(const Wrapper<int> w) \x7B return w.get() \x7D
+                public class Wrapper<T> \{ T value
+                    public T get() \{ return this.value \}
+                \}
+                int useW(const Wrapper<int> w) \{ return w.get() \}
             ")
             ASTModule m = p.parseModule("t")
             assert.assertTrue(p.isSuccess(), 1)

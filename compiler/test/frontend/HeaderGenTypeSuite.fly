@@ -154,21 +154,21 @@ suite HeaderGenTypeSuite {
     // caught `abstract` being dropped.
     void shippedShapeTest() {
         case "a plain module emits declarations with NO bodies": {
-            string src = "namespace hg.plain\n\npublic class Box \x7B\n    int v\n    public int get() \x7B return this.v \x7D\n\x7D\n"
+            string src = "namespace hg.plain\n\npublic class Box \{\n    int v\n    public int get() \{ return this.v \}\n\}\n"
             string h = genHeader("hg_fx_plain", src)
             assert.assertTrue(str.contains(h, "public int get()"), 201)
             // The empty stub is gone: no `{}` anywhere in a declaration file.
-            assert.assertFalse(str.contains(h, "\x7B\x7D"), 202)
+            assert.assertFalse(str.contains(h, "\{\}"), 202)
         }
         case "an abstract method keeps its modifier": {
-            string src = "namespace hg.abs\n\npublic class Shape \x7B\n    public abstract int area()\n\x7D\n"
+            string src = "namespace hg.abs\n\npublic class Shape \{\n    public abstract int area()\n\}\n"
             string h = genHeader("hg_fx_abs", src)
             assert.assertTrue(str.contains(h, "abstract"), 203)
             assert.assertTrue(str.contains(h, "area()"), 204)
         }
         // fly-lang/fly#317: `nofail` travels after the parameters
         case "nofail is written after the parameters": {
-            string src = "namespace hg.nf\n\npublic int one() nofail \x7B\n    return 1\n\x7D\n\npublic interface Sized \x7B\n    int size() nofail\n\x7D\n\npublic class Box \x7B\n    public int get() nofail \x7B\n        return 2\n    \x7D\n    public int put() \x7B\n        return 3\n    \x7D\n\x7D\n"
+            string src = "namespace hg.nf\n\npublic int one() nofail \{\n    return 1\n\}\n\npublic interface Sized \{\n    int size() nofail\n\}\n\npublic class Box \{\n    public int get() nofail \{\n        return 2\n    \}\n    public int put() \{\n        return 3\n    \}\n\}\n"
             string h = genHeader("hg_fx_nf", src)
             assert.assertTrue(str.contains(h, "public int one() nofail"), 501)
             assert.assertTrue(str.contains(h, "int size() nofail"), 502)
@@ -179,10 +179,10 @@ suite HeaderGenTypeSuite {
             // The template bodies must travel for monomorphization, but they
             // travel INSIDE the header: `.fly.h` is the only textual file a lib
             // directory holds.
-            string src = "namespace hg.gen\n\npublic class Box<T> \x7B\n    T v\n    public Box() \x7B \x7D\n\x7D\n"
+            string src = "namespace hg.gen\n\npublic class Box<T> \{\n    T v\n    public Box() \{ \}\n\}\n"
             string outp = genPath("hg_fx_gen", src)
             assert.assertTrue(str.endsWith(outp, ".fly.h"), 205)
-            assert.assertTrue(str.contains(fs.readStr(outp), "public Box() \x7B \x7D"), 207)
+            assert.assertTrue(str.contains(fs.readStr(outp), "public Box() \{ \}"), 207)
         }
         // fly-lang/fly#243: an initializer stays in the archive (it may reach
         // private names); `= 0` marks the field, so code creating the type calls
@@ -190,8 +190,8 @@ suite HeaderGenTypeSuite {
         // marked; one whose initializer is not a constant is, once the resolver
         // has said so (fly-lang/fly#256, compiler/probes/lib/static_init).
         case "a field initializer is marked, not copied": {
-            string src = "namespace hg.init\n\nint hidden() \x7B\n    return 4\n\x7D\n\npublic class Box \x7B\n"
-            src = str.concat(src, "    int v = hidden()\n    int w\n    static int n = 3\n\x7D\n")
+            string src = "namespace hg.init\n\nint hidden() \{\n    return 4\n\}\n\npublic class Box \{\n"
+            src = str.concat(src, "    int v = hidden()\n    int w\n    static int n = 3\n\}\n")
             string h = genHeader("hg_fx_init", src)
             assert.assertTrue(str.contains(h, "int v = 0  // set by the archive's field initializer"), 208)
             assert.assertFalse(str.contains(h, "hidden()"), 209)
@@ -202,11 +202,11 @@ suite HeaderGenTypeSuite {
         // applies to a library the rules it applies to its source. A private
         // field stays (the layout needs it); a private method does not.
         case "a member keeps its modifiers": {
-            string src = "namespace hg.mods\n\npublic class Box \x7B\n    private int secret\n    protected int mid\n"
+            string src = "namespace hg.mods\n\npublic class Box \{\n    private int secret\n    protected int mid\n"
             src = str.concat(src, "    int plain\n    private static int made\n    public const int seal\n")
-            src = str.concat(src, "    protected int half() \x7B return 1 \x7D\n    private int hidden() \x7B return 2 \x7D\n")
-            src = str.concat(src, "    public static int count() \x7B return 3 \x7D\n")
-            src = str.concat(src, "    public final int sealed() \x7B return 4 \x7D\n\x7D\n")
+            src = str.concat(src, "    protected int half() \{ return 1 \}\n    private int hidden() \{ return 2 \}\n")
+            src = str.concat(src, "    public static int count() \{ return 3 \}\n")
+            src = str.concat(src, "    public final int sealed() \{ return 4 \}\n\}\n")
             string h = genHeader("hg_fx_mods", src)
             assert.assertTrue(str.contains(h, "    private int secret\n"), 212)
             assert.assertTrue(str.contains(h, "    protected int mid\n"), 213)
@@ -219,22 +219,22 @@ suite HeaderGenTypeSuite {
             assert.assertTrue(str.contains(h, "    public final int sealed()\n"), 220)
         }
         case "a class keeps abstract and final": {
-            string src = "namespace hg.cmods\n\npublic abstract class Shape \x7B\n    public abstract int sides()\n\x7D\n\n"
-            src = str.concat(src, "public final class Leaf \x7B\n    public int n\n\x7D\n")
+            string src = "namespace hg.cmods\n\npublic abstract class Shape \{\n    public abstract int sides()\n\}\n\n"
+            src = str.concat(src, "public final class Leaf \{\n    public int n\n\}\n")
             string h = genHeader("hg_fx_cmods", src)
-            assert.assertTrue(str.contains(h, "public abstract class Shape \x7B"), 221)
-            assert.assertTrue(str.contains(h, "public final class Leaf \x7B"), 222)
+            assert.assertTrue(str.contains(h, "public abstract class Shape \{"), 221)
+            assert.assertTrue(str.contains(h, "public final class Leaf \{"), 222)
         }
         // fly-lang/fly#294: the header lists every method and constructor that
         // is not private, in declaration order - the ones with a slot of the
         // method table - so one without a modifier is there too.
         case "every method that is not private is listed, in order": {
-            string src = "namespace hg.slots\n\npublic class V \x7B\n    private V(int a, int b) \x7B \x7D\n"
-            src = str.concat(src, "    V() \x7B \x7D\n    private int hidden() \x7B return 1 \x7D\n")
-            src = str.concat(src, "    int bare() \x7B return 2 \x7D\n    protected int half() \x7B return 3 \x7D\n")
-            src = str.concat(src, "    public int get() \x7B return 4 \x7D\n\x7D\n")
+            string src = "namespace hg.slots\n\npublic class V \{\n    private V(int a, int b) \{ \}\n"
+            src = str.concat(src, "    V() \{ \}\n    private int hidden() \{ return 1 \}\n")
+            src = str.concat(src, "    int bare() \{ return 2 \}\n    protected int half() \{ return 3 \}\n")
+            src = str.concat(src, "    public int get() \{ return 4 \}\n\}\n")
             string h = genHeader("hg_fx_slots", src)
-            string want = "    V()\n    int bare()\n    protected int half()\n    public int get()\n\x7D"
+            string want = "    V()\n    int bare()\n    protected int half()\n    public int get()\n\}"
             assert.assertTrue(str.contains(h, want), 223)
             assert.assertFalse(str.contains(h, "hidden"), 224)
             assert.assertFalse(str.contains(h, "private"), 225)
@@ -242,11 +242,11 @@ suite HeaderGenTypeSuite {
         // Constructors all private: one line says so, without their parameters,
         // or the reader would give the class the default constructor.
         case "constructors all private leave one private line": {
-            string src = "namespace hg.only\n\npublic class Only \x7B\n    public int n\n"
-            src = str.concat(src, "    private Only(int v) \x7B this.n = v \x7D\n")
-            src = str.concat(src, "    public static Only make() \x7B return new Only(5) \x7D\n\x7D\n")
+            string src = "namespace hg.only\n\npublic class Only \{\n    public int n\n"
+            src = str.concat(src, "    private Only(int v) \{ this.n = v \}\n")
+            src = str.concat(src, "    public static Only make() \{ return new Only(5) \}\n\}\n")
             string h = genHeader("hg_fx_only", src)
-            assert.assertTrue(str.contains(h, "    public static Only make()\n    private Only()\n\x7D"), 226)
+            assert.assertTrue(str.contains(h, "    public static Only make()\n    private Only()\n\}"), 226)
             assert.assertFalse(str.contains(h, "int v"), 227)
         }
         // fly-lang/fly#295: a type that is not public, named by a field, a
@@ -254,36 +254,36 @@ suite HeaderGenTypeSuite {
         // with its own modifier - or the header names a type nobody declares.
         // A struct brings the types of its own fields; one nothing names stays out.
         case "a non-public type the header names is declared": {
-            string src = "namespace hg.np\n\nclass Helper \x7B\n    public int k\n    int hid() \x7B return 1 \x7D\n\x7D\n\n"
-            src = str.concat(src, "private struct Deep \x7B\n    Inner i\n    Mode m\n\x7D\n\n")
-            src = str.concat(src, "struct Inner \x7B\n    int x\n\x7D\n\n")
-            src = str.concat(src, "private enum Mode \x7B\n    ON,\n    OFF\n\x7D\n\nenum Color \x7B\n    RED\n\x7D\n\n")
-            src = str.concat(src, "interface Named \x7B\n    int id()\n\x7D\n\nclass Base \x7B\n    public int b\n\x7D\n\n")
-            src = str.concat(src, "private class Unseen \x7B\n    public int u\n\x7D\n\nclass Arg \x7B\n    public int a\n\x7D\n\n")
-            src = str.concat(src, "public class S : Base, Named \x7B\n    Helper h\n    Deep d\n")
-            src = str.concat(src, "    public int id() \x7B return 1 \x7D\n")
-            src = str.concat(src, "    public Color color(const Arg a) \x7B return Color.RED \x7D\n")
-            src = str.concat(src, "    private Unseen mine() \x7B return null \x7D\n\x7D\n")
+            string src = "namespace hg.np\n\nclass Helper \{\n    public int k\n    int hid() \{ return 1 \}\n\}\n\n"
+            src = str.concat(src, "private struct Deep \{\n    Inner i\n    Mode m\n\}\n\n")
+            src = str.concat(src, "struct Inner \{\n    int x\n\}\n\n")
+            src = str.concat(src, "private enum Mode \{\n    ON,\n    OFF\n\}\n\nenum Color \{\n    RED\n\}\n\n")
+            src = str.concat(src, "interface Named \{\n    int id()\n\}\n\nclass Base \{\n    public int b\n\}\n\n")
+            src = str.concat(src, "private class Unseen \{\n    public int u\n\}\n\nclass Arg \{\n    public int a\n\}\n\n")
+            src = str.concat(src, "public class S : Base, Named \{\n    Helper h\n    Deep d\n")
+            src = str.concat(src, "    public int id() \{ return 1 \}\n")
+            src = str.concat(src, "    public Color color(const Arg a) \{ return Color.RED \}\n")
+            src = str.concat(src, "    private Unseen mine() \{ return null \}\n\}\n")
             string h = genHeader("hg_fx_np", src)
-            assert.assertTrue(str.contains(h, "\nclass Helper \x7B\n    public int k\n    int hid()\n\x7D\n"), 228)
-            assert.assertTrue(str.contains(h, "\nprivate struct Deep \x7B\n    Inner i\n    Mode m\n\x7D\n"), 229)
-            assert.assertTrue(str.contains(h, "\nstruct Inner \x7B\n    int x\n\x7D\n"), 230)
-            assert.assertTrue(str.contains(h, "\nprivate enum Mode \x7B\n    ON,\n    OFF\n\x7D\n"), 231)
-            assert.assertTrue(str.contains(h, "\nenum Color \x7B\n    RED\n\x7D\n"), 232)
-            assert.assertTrue(str.contains(h, "\ninterface Named \x7B\n    int id()\n\x7D\n"), 233)
-            assert.assertTrue(str.contains(h, "\nclass Base \x7B\n    public int b\n\x7D\n"), 234)
-            assert.assertTrue(str.contains(h, "\nclass Arg \x7B\n    public int a\n\x7D\n"), 235)
+            assert.assertTrue(str.contains(h, "\nclass Helper \{\n    public int k\n    int hid()\n\}\n"), 228)
+            assert.assertTrue(str.contains(h, "\nprivate struct Deep \{\n    Inner i\n    Mode m\n\}\n"), 229)
+            assert.assertTrue(str.contains(h, "\nstruct Inner \{\n    int x\n\}\n"), 230)
+            assert.assertTrue(str.contains(h, "\nprivate enum Mode \{\n    ON,\n    OFF\n\}\n"), 231)
+            assert.assertTrue(str.contains(h, "\nenum Color \{\n    RED\n\}\n"), 232)
+            assert.assertTrue(str.contains(h, "\ninterface Named \{\n    int id()\n\}\n"), 233)
+            assert.assertTrue(str.contains(h, "\nclass Base \{\n    public int b\n\}\n"), 234)
+            assert.assertTrue(str.contains(h, "\nclass Arg \{\n    public int a\n\}\n"), 235)
             // named by a private method only, which the header does not list
             assert.assertFalse(str.contains(h, "Unseen"), 236)
         }
         case "a public function's signature brings its types": {
-            string src = "namespace hg.npf\n\nprivate class Out \x7B\n    public int o\n\x7D\n\nenum In \x7B\n    A\n\x7D\n\n"
-            src = str.concat(src, "class Stay \x7B\n    public int s\n\x7D\n\n")
-            src = str.concat(src, "public Out make(const In[] all) \x7B return null \x7D\n\n")
-            src = str.concat(src, "Stay inner() \x7B return null \x7D\n")
+            string src = "namespace hg.npf\n\nprivate class Out \{\n    public int o\n\}\n\nenum In \{\n    A\n\}\n\n"
+            src = str.concat(src, "class Stay \{\n    public int s\n\}\n\n")
+            src = str.concat(src, "public Out make(const In[] all) \{ return null \}\n\n")
+            src = str.concat(src, "Stay inner() \{ return null \}\n")
             string h = genHeader("hg_fx_npf", src)
-            assert.assertTrue(str.contains(h, "\nprivate class Out \x7B\n    public int o\n\x7D\n"), 237)
-            assert.assertTrue(str.contains(h, "\nenum In \x7B\n    A\n\x7D\n"), 238)
+            assert.assertTrue(str.contains(h, "\nprivate class Out \{\n    public int o\n\}\n"), 237)
+            assert.assertTrue(str.contains(h, "\nenum In \{\n    A\n\}\n"), 238)
             // a function without a modifier is not in the header: neither is its type
             assert.assertFalse(str.contains(h, "Stay"), 239)
         }
@@ -296,7 +296,7 @@ suite HeaderGenTypeSuite {
     // template keeps its body, and a non-generic implementation never travels —
     // and that no name is emitted twice, which nothing in the compiler reports.
     void splitTest() {
-        string mixed = "namespace hg.mix\n\npublic class Box<T> \x7B\n    T v\n    public void set(T x) \x7B this.v = x \x7D\n\x7D\n\npublic class Secret \x7B\n    int key\n    public int reveal() \x7B return this.key * 7 \x7D\n\x7D\n"
+        string mixed = "namespace hg.mix\n\npublic class Box<T> \{\n    T v\n    public void set(T x) \{ this.v = x \}\n\}\n\npublic class Secret \{\n    int key\n    public int reveal() \{ return this.key * 7 \}\n\}\n"
 
         case "the template keeps its body": {
             string odir = genInto("hg_fx_split", mixed)
@@ -318,7 +318,7 @@ suite HeaderGenTypeSuite {
             assert.assertFalse(fs.exists(str.concat(odir, "/m.fly")), 307)
         }
         case "a module that is only templates still gets its header": {
-            string src = "namespace hg.only\n\npublic class Box<T> \x7B\n    T v\n    public Box() \x7B \x7D\n\x7D\n"
+            string src = "namespace hg.only\n\npublic class Box<T> \{\n    T v\n    public Box() \{ \}\n\}\n"
             string odir = genInto("hg_fx_only", src)
             assert.assertTrue(fs.exists(str.concat(odir, "/m.fly.h")), 308)
             assert.assertFalse(fs.exists(str.concat(odir, "/m.fly")), 309)
@@ -327,12 +327,12 @@ suite HeaderGenTypeSuite {
             // It used to be missed: only classes were checked, so a module like
             // this shipped as a bodiless declaration and every specialization of
             // it came out as an empty function.
-            string src = "namespace hg.fn\n\npublic T pick<T>(const T a) \x7B return a \x7D\n"
+            string src = "namespace hg.fn\n\npublic T pick<T>(const T a) \{ return a \}\n"
             string odir = genInto("hg_fx_fn", src)
             assert.assertTrue(str.contains(fs.readStr(str.concat(odir, "/m.fly.h")), "return a"), 310)
         }
         case "a private helper the template calls travels with it": {
-            string src = "namespace hg.priv\n\nint scramble(const int x) \x7B return x * 3 \x7D\n\nint unused(const int x) \x7B return x \x7D\n\npublic class Cache<T> \x7B\n    int tag\n    public Cache() \x7B this.tag = scramble(7) \x7D\n\x7D\n"
+            string src = "namespace hg.priv\n\nint scramble(const int x) \{ return x * 3 \}\n\nint unused(const int x) \{ return x \}\n\npublic class Cache<T> \{\n    int tag\n    public Cache() \{ this.tag = scramble(7) \}\n\}\n"
             string odir = genInto("hg_fx_priv", src)
             string hdr = fs.readStr(str.concat(odir, "/m.fly.h"))
             assert.assertTrue(str.contains(hdr, "scramble"), 312)
@@ -342,16 +342,70 @@ suite HeaderGenTypeSuite {
         // fly-lang/fly#295: a non-public TYPE a template names is declared in
         // the declaration half, once, without its bodies - not sliced.
         case "a non-public type the template names is declared, not sliced": {
-            string src = "namespace hg.tnp\n\nprivate class Tag \x7B\n    public int t\n"
-            src = str.concat(src, "    public Tag() \x7B this.t = 3 \x7D\n\x7D\n\n")
-            src = str.concat(src, "class Spare \x7B\n    public int s\n\x7D\n\n")
-            src = str.concat(src, "public class Box<T> \x7B\n    T v\n    Tag tag\n")
-            src = str.concat(src, "    public Box() \x7B this.tag = new Tag() \x7D\n\x7D\n")
+            string src = "namespace hg.tnp\n\nprivate class Tag \{\n    public int t\n"
+            src = str.concat(src, "    public Tag() \{ this.t = 3 \}\n\}\n\n")
+            src = str.concat(src, "class Spare \{\n    public int s\n\}\n\n")
+            src = str.concat(src, "public class Box<T> \{\n    T v\n    Tag tag\n")
+            src = str.concat(src, "    public Box() \{ this.tag = new Tag() \}\n\}\n")
             string odir = genInto("hg_fx_tnp", src)
             string hdr = fs.readStr(str.concat(odir, "/m.fly.h"))
-            assert.assertTrue(str.contains(hdr, "\nprivate class Tag \x7B\n    public int t\n    public Tag()\n\x7D\n"), 314)
+            assert.assertTrue(str.contains(hdr, "\nprivate class Tag \{\n    public int t\n    public Tag()\n\}\n"), 314)
             assert.assertFalse(str.contains(hdr, "this.t = 3"), 315)
             assert.assertFalse(str.contains(hdr, "Spare"), 316)
+        }
+    }
+    // fly-lang/fly#411: one header per namespace, shared by the libraries of one
+    // output directory (the runtime and the TLS libraries, all fly.runtime):
+    // each library writes its own parts and keeps the others'.
+    void libPartsTest() {
+        case "two libraries share the header of their namespace": {
+            string dir = str.concat(tmpBase(), "/hg_lib_parts")
+            fs.dirCreateAll(dir, 493)
+            string hp = str.concat(dir, "/rt.fly.h")
+            if fs.exists(hp) {
+                fs.del(hp)
+            }
+            List<string> one = new List<string>()
+            one.add("// fly-abi 2
+namespace rt
+
+public void tls()
+")
+            HeaderGen.writeLibParts(hp, one, "tls")
+            List<string> two = new List<string>()
+            two.add("// fly-abi 2
+namespace rt
+
+public void alloc()
+")
+            HeaderGen.writeLibParts(hp, two, "core")
+            string hdr = fs.readStr(hp)
+            assert.assertTrue(str.contains(hdr, "// fly-lib tls
+namespace rt
+"), 320)
+            assert.assertTrue(str.contains(hdr, "// fly-lib core
+namespace rt
+"), 321)
+            // grouped by library name: core before tls, whichever wrote first
+            assert.assertTrue(str.indexOf(hdr, "alloc") < str.indexOf(hdr, "tls()"), 322)
+            // a rebuild of tls replaces its part alone
+            List<string> three = new List<string>()
+            three.add("// fly-abi 2
+namespace rt
+
+public void tls2()
+")
+            HeaderGen.writeLibParts(hp, three, "tls")
+            hdr = fs.readStr(hp)
+            assert.assertTrue(str.contains(hdr, "tls2()"), 323)
+            assert.assertFalse(str.contains(hdr, "tls()"), 324)
+            assert.assertTrue(str.contains(hdr, "alloc()"), 325)
+            List<string> parts = HeaderGen.headerParts(hdr)
+            assert.assertEqI((int)parts.size(), 2, 326)
+            delete parts
+            delete three
+            delete two
+            delete one
         }
     }
 }

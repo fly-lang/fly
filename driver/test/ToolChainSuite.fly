@@ -4,6 +4,7 @@ import fly.driver.*
 
 import fly.compiler.basic.*
 import fly.compiler.target.*
+import fly.compiler.basic.strlist
 import fly.assert
 import fly.os.env
 import fly.os.fs
@@ -139,9 +140,9 @@ suite ToolChainSuite {
     void segTest() {
         case "segCount / segAt iterate a ';'-delimited list": {
             string lst = ";crt1.o;libfly_runtime.a;"
-            assert.assertEqI(segCount(lst), 2, 30)
-            assert.assertStr(segAt(lst, 0), "crt1.o", 31)
-            assert.assertStr(segAt(lst, 1), "libfly_runtime.a", 32)
+            assert.assertEqI(strlist.segCount(lst), 2, 30)
+            assert.assertStr(strlist.segAt(lst, 0), "crt1.o", 31)
+            assert.assertStr(strlist.segAt(lst, 1), "libfly_runtime.a", 32)
         }
     }
 
@@ -239,19 +240,19 @@ suite ToolChainSuite {
             o.addRpath("$ORIGIN/../lib")
             o.addRpath("/opt/x")
             string rp = o.getRpaths()
-            assert.assertEqI(segCount(rp), 2, 93)
-            assert.assertStr(segAt(rp, 1), "/opt/x", 94)
+            assert.assertEqI(strlist.segCount(rp), 2, 93)
+            assert.assertStr(strlist.segAt(rp, 1), "/opt/x", 94)
             delete o
         }
         case "the options keep every -L, in order": {
             CodeGenOptions o = new CodeGenOptions()
-            assert.assertEqI(segCount(o.getToolchainLibDirs()), 0, 95)
+            assert.assertEqI(strlist.segCount(o.getToolchainLibDirs()), 0, 95)
             o.addToolchainLibDir("libx")
             o.addToolchainLibDir("liby")
             string ld = o.getToolchainLibDirs()
-            assert.assertEqI(segCount(ld), 2, 96)
-            assert.assertStr(segAt(ld, 0), "libx", 97)
-            assert.assertStr(segAt(ld, 1), "liby", 98)
+            assert.assertEqI(strlist.segCount(ld), 2, 96)
+            assert.assertStr(strlist.segAt(ld, 0), "libx", 97)
+            assert.assertStr(strlist.segAt(ld, 1), "liby", 98)
             delete o
         }
     }
@@ -271,11 +272,11 @@ suite ToolChainSuite {
         }
         case "the options keep every dynamic library, in order": {
             CodeGenOptions o = new CodeGenOptions()
-            assert.assertEqI(segCount(o.getDynLibs()), 0, 106)
+            assert.assertEqI(strlist.segCount(o.getDynLibs()), 0, 106)
             o.addDynLib("out/a.so")
             o.addDynLib("out/b.so")
-            assert.assertEqI(segCount(o.getDynLibs()), 2, 107)
-            assert.assertStr(segAt(o.getDynLibs(), 1), "out/b.so", 108)
+            assert.assertEqI(strlist.segCount(o.getDynLibs()), 2, 107)
+            assert.assertStr(strlist.segAt(o.getDynLibs(), 1), "out/b.so", 108)
             delete o
         }
         case "a linked dynamic library is searched next to the program": {
@@ -335,9 +336,9 @@ suite ToolChainSuite {
             // `new CLang(...)` stays out of the runtime every program loads
             TestChain c = new TestChain("x86_64-unknown-linux-gnu")
             c.o.addLinkerOption("-lLLVM-22")
-            assert.assertEqI(segCount(c.tc.linkerOptions()), 1, 121)
+            assert.assertEqI(strlist.segCount(c.tc.linkerOptions()), 1, 121)
             c.tc.linkingRt = true
-            assert.assertEqI(segCount(c.tc.linkerOptions()), 0, 122)
+            assert.assertEqI(strlist.segCount(c.tc.linkerOptions()), 0, 122)
             delete c
         }
     }

@@ -1,0 +1,85 @@
+namespace fly.compiler.basic.charinfo
+
+// ─────────────────────────────────────────────────────────────────────────────
+// fly.compiler.basic.charinfo — ASCII character classification. The predicates are direct range
+// checks over a byte code (int 0..255); no lookup table is needed for ASCII.
+//
+// These replace the ad-hoc char predicates that used to live in
+// Parser/Token.fly (isSpaceCode/isDigitCode/isAlphaCode/isAlnumCode); the Lexer
+// now calls isWhitespace / isDigit / isIdentifierHead / isIdentifierBody.
+// ─────────────────────────────────────────────────────────────────────────────
+
+public bool isASCII(const int c) {
+    return c >= 0 && c <= 127
+}
+
+// ' ', '\t', '\v', '\f'
+public bool isHorizontalWhitespace(const int c) {
+    return c == 32 || c == 9 || c == 11 || c == 12
+}
+
+// '\n', '\r'
+public bool isVerticalWhitespace(const int c) {
+    return c == 10 || c == 13
+}
+
+public bool isWhitespace(const int c) {
+    return isHorizontalWhitespace(c) || isVerticalWhitespace(c)
+}
+
+public bool isDigit(const int c) {
+    return c >= 48 && c <= 57
+}
+
+public bool isLowercase(const int c) {
+    return c >= 97 && c <= 122
+}
+
+public bool isUppercase(const int c) {
+    return c >= 65 && c <= 90
+}
+
+public bool isLetter(const int c) {
+    return isLowercase(c) || isUppercase(c)
+}
+
+public bool isAlphanumeric(const int c) {
+    return isLetter(c) || isDigit(c)
+}
+
+// [0-9a-fA-F]
+public bool isHexDigit(const int c) {
+    return isDigit(c) || (c >= 97 && c <= 102) || (c >= 65 && c <= 70)
+}
+
+// First character of an identifier: [a-zA-Z_]
+public bool isIdentifierHead(const int c) {
+    return isLetter(c) || c == 95
+}
+
+// Body character of an identifier: [a-zA-Z0-9_]
+public bool isIdentifierBody(const int c) {
+    return isAlphanumeric(c) || c == 95
+}
+
+// Any printable ASCII punctuation (note '_' is both punctuation and identifier).
+public bool isPunctuation(const int c) {
+    return (c >= 33 && c <= 47) || (c >= 58 && c <= 64)
+       || (c >= 91 && c <= 96) || (c >= 123 && c <= 126)
+}
+
+// Uppercase letter -> lowercase; otherwise unchanged.
+public int toLowercase(const int c) {
+    if isUppercase(c) {
+        return c + 32
+    }
+    return c
+}
+
+// Lowercase letter -> uppercase; otherwise unchanged.
+public int toUppercase(const int c) {
+    if isLowercase(c) {
+        return c - 32
+    }
+    return c
+}

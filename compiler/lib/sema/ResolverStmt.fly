@@ -733,7 +733,7 @@ public class ResolverStmt {
             j = j + 1
         }
         if count > 4 {
-            missing = str.concat(missing, str.concat(" and ", str.concat(str.convert(count - 4), " more")))
+            missing += " and {count - 4} more"
         }
         if count > 0 {
             r.diagStr2(node.getLoc(), DiagID.err_sema_non_exhaustive_switch, et.getName(), missing)
@@ -1292,8 +1292,7 @@ public class ResolverStmt {
         bool code = false
         bool msg = false
         bool obj = false
-        int i = 0
-        while i < 3 {
+        for i in 0..2 {
             ASTExpr a = asts.get(i)
             SemaExpr e = ops.get(i)
             SemaType t = null
@@ -1323,7 +1322,6 @@ public class ResolverStmt {
                     r.diagStr(loc, DiagID.err_sema_fail_operand, t.getName())
                 }
             }
-            i = i + 1
         }
         delete ops
         delete asts
@@ -1529,7 +1527,7 @@ public class ResolverStmt {
             return "the target is not a class or interface reference"
         }
         if cls.getClassKind() == SemaClassKind.STRUCT {
-            return str.concat(str.concat("'", cls.getName()), "' is a struct, released at the end of its scope")
+            return "'{cls.getName()}' is a struct, released at the end of its scope"
         }
         if re.isCaptured() {
             return "the variable is captured by the lambda, which cannot set it to null"

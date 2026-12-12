@@ -1,0 +1,26 @@
+// fly-lang/fly#427: a static method of a generic class is a function of its
+// own, one for all the instances: the class's type parameter does not exist in
+// it, in its signature or in its body (a lambda inside it included).
+class Last<T> {
+    T v
+
+    static T first(const int n) {
+        return null
+    }
+
+    static int size(const int n) {
+        T local
+        return n
+    }
+
+    static int later(const int n) {
+        (int)() f = () {
+            T inner
+            return n
+        }
+        return f()
+    }
+}
+
+void main() {
+}

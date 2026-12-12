@@ -16,7 +16,7 @@ import fly.data.List
 // parsed request and returns the response.
 //
 // API (exactly what the driver's RegistryFetcher,
-// driver/lib/registryfetcher.fly, speaks):
+// driver/lib/RegistryFetcher.fly, speaks):
 //   GET  /v1/{name}                    → JSON array of available versions
 //   GET  /v1/{name}/{version}          → package metadata
 //   GET  /v1/{name}/{version}/download → source tarball (.tar.gz)
@@ -318,7 +318,7 @@ public class RegistryHandler {
 
     RegResponse publish(const string name, const string version, const string body) {
         if str.isEmpty(version) {
-            return new RegResponse(400, "text/plain", "version required: POST /v1/\x7Bname\x7D/\x7Bversion\x7D")
+            return new RegResponse(400, "text/plain", "version required: POST /v1/\{name\}/\{version\}")
         }
         if str.isEmpty(body) {
             return new RegResponse(400, "text/plain", "empty body")

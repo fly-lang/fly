@@ -25,7 +25,7 @@ public string cgIRTarget(const string src, const string triple) {
     assert.assertTrue(p.isSuccess(), 90)
     List<ASTModule> mods = new List<ASTModule>()
     mods.add(m)
-    // Twin of TestUtil.cgIR, and it needs the same guard: resolve with a REAL
+    // Twin of fly.test.util cgIR, and it needs the same guard: resolve with a REAL
     // engine (a null one swallows every semantic error, so a bad source reached
     // codegen as a half-built AST and segfaulted the suite binary). The old body
     // also assigned the out slot before failing, so a caller that read it after
@@ -63,7 +63,7 @@ suite PtrSizeWidthSuite {
 
     void widthTest() {
         case "pointer = i64 on x86_64, i32 on riscv32; long stays i64": {
-            string src = "pointer uid(const pointer a) \x7B return a \x7D  long lid(const long a) \x7B return a \x7D"
+            string src = "pointer uid(const pointer a) \{ return a \}  long lid(const long a) \{ return a \}"
             string ir64 = cgIRTarget(src, "x86_64-unknown-linux-gnu")
             string ir32 = cgIRTarget(src, "riscv32-unknown-linux-gnu")
 

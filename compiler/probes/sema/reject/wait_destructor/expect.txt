@@ -1,0 +1,1 @@
+'delete()' cannot be 'wait': a destructor starts no thread to wait for

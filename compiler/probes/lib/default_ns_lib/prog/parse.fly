@@ -1,0 +1,5 @@
+// the program's own parse(), in a file of the same name as the library's: the
+// two symbols do not meet at link
+int parse() {
+    return 2
+}

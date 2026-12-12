@@ -46,7 +46,7 @@ suite HashSeedSuite {
             m.put(i * step, i)
             i = i + 1
         }
-        pointer most = m.longestProbe()
+        pointer most = m.table.longestProbe()
         delete m
         runtime.hash_set_seed(old)
         return most
@@ -63,7 +63,7 @@ suite HashSeedSuite {
             m.put(str.convert(i), i)
             i = i + 1
         }
-        pointer most = m.longestProbe()
+        pointer most = m.table.longestProbe()
         delete m
         runtime.hash_set_seed(old)
         return most
@@ -80,7 +80,7 @@ suite HashSeedSuite {
             s.add(i * 1024)
             i = i + 1
         }
-        pointer most = s.longestProbe()
+        pointer most = s.table.longestProbe()
         delete s
         runtime.hash_set_seed(old)
         return most

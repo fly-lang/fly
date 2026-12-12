@@ -127,9 +127,9 @@ public long lcm(const long a, const long b) {
     return (av / g) * bv
 }
 
-public void divmod(const long a, const long b, long out_q, long out_r) {
-    out_q = a / b
-    out_r = a % b
+// divmod — the quotient and the remainder of a / b, in one call.
+public long, long divmod(const long a, const long b) {
+    return a / b, a % b
 }
 
 // ── Wrapping arithmetic ──────────────────────────────────────────────────────
@@ -603,10 +603,8 @@ public double saturate(const double x) {
 public long factorialI(const int n) {
     int k = n
     long r = 1
-    int i = 2
-    while i <= k {
+    for i in 2..k {
         r = r * i
-        i = i + 1
     }
     return r
 }
@@ -614,10 +612,8 @@ public long factorialI(const int n) {
 public double factorialF(const int n) {
     int k = n
     double r = 1.0
-    int i = 2
-    while i <= k {
+    for i in 2..k {
         r = r * i
-        i = i + 1
     }
     return r
 }

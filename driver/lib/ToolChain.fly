@@ -3,6 +3,8 @@ namespace fly.driver
 import fly.compiler.basic.*
 import fly.compiler.target.*
 import fly.compiler.frontend.FrontendOptions
+import fly.compiler.basic.strlist
+import fly.driver.shell
 import fly.os.proc
 import fly.os.fs
 import fly.os.path
@@ -36,8 +38,8 @@ import fly.str
 // with argsAdd and run with exec (the program name is exec's `path`, not arg 0).
 // ─────────────────────────────────────────────────────────────────────────────
 
-// segCount / segAt / segAppend (";"-delimited list helpers) now live in
-// fly.compiler.basic (compiler/lib/basic/StrList.fly), imported above.
+// strlist.segCount / segAt / segAppend (";"-delimited list helpers) now live in
+// fly.compiler.basic.strlist (compiler/lib/basic/strlist.fly), imported above.
 
 // llvmMajor — the LLVM major version the self-host targets (libLLVM-22).
 public string llvmMajor() {
@@ -106,6 +108,18 @@ public string dynLibArtifactPath(const string outFile, const string ext) {
     return str.concat(outFile, ext)
 }
 
+// archiveArtifactPath — the on-disk name --lib gives `-o outFile`: `.lib` on
+// Windows, `.a` elsewhere, appended unless -o already carries it (`-o mypkg`
+// gives mypkg.a, `-o libmypkg.a` stays), as dynLibArtifactPath does for --lib-dyn
+// (fly-lang/fly#411).
+public string archiveArtifactPath(const string outFile, const bool windows) {
+    string ext = ".a"
+    if windows {
+        ext = ".lib"
+    }
+    return dynLibArtifactPath(outFile, ext)
+}
+
 // archToCompilerRTSuffix — compiler-rt arch suffix; "" if unsupported.
 public string archToCompilerRTSuffix(const Arch a) {
     if a == Arch.X86_64 {
@@ -165,7 +179,7 @@ public string darwinSdkPath() {
         pointer h = proc.argsNew()
         proc.argsAdd(h, "--show-sdk-path")
         int rc = 0
-        string out = captureArgs(xcrun, h, rc)
+        string out = shell.captureArgs(xcrun, h, rc)
         proc.argsFree(h)
         string p = str.trim(out)
         if rc == 0 && str.isEmpty(p) == false && fs.exists(p) {
@@ -285,7 +299,7 @@ public class ToolChain {
             p = this.resolveProg(alt)
         }
         if str.isEmpty(p) {
-            io.printErrLn(str.concat(str.concat("error: linker not found: ", prog), str.concat(" / ", alt)))
+            io.printErrLn("error: linker not found: {prog} / {alt}")
             return false
         }
         int rc = proc.exec(p, h)
@@ -388,7 +402,7 @@ public class ToolChain {
     // the shared runtime next to the output, linked when it is missing or older
     // than an archive it is made of; it is then linked instead of the archives.
     public bool prepareSharedRuntime(const string outFile) {
-        bool wants = this.codeGenOpts.getShared() || segCount(this.codeGenOpts.getDynLibs()) > 0
+        bool wants = this.codeGenOpts.getShared() || strlist.segCount(this.codeGenOpts.getDynLibs()) > 0
         if wants == false {
             return true
         }
@@ -417,7 +431,7 @@ public class ToolChain {
             this.linkingRt = false
             this.codeGenOpts.setShared(wasShared)
             if ok == false {
-                io.printErrLn(str.concat("error: cannot link the shared runtime '", str.concat(rt, "'")))
+                io.printErrLn("error: cannot link the shared runtime '{rt}'")
                 return false
             }
         }
@@ -440,10 +454,10 @@ public class ToolChain {
             return own
         }
         string dl = this.codeGenOpts.getDynLibs()
-        int n = segCount(dl)
+        int n = strlist.segCount(dl)
         int i = 0
         while i < n {
-            string d = path.dirname(segAt(dl, i))
+            string d = path.dirname(strlist.segAt(dl, i))
             if fs.exists(this.sharedRuntimePath(d)) {
                 return d
             }
@@ -502,12 +516,12 @@ public class ToolChain {
     // with "unknown file type".
     public string dropHeaders(const string filesSemi) {
         string kept = ";"
-        int n = segCount(filesSemi)
+        int n = strlist.segCount(filesSemi)
         int i = 0
         while i < n {
-            string f = segAt(filesSemi, i)
+            string f = strlist.segAt(filesSemi, i)
             if str.endsWith(f, ".fly.h") == false {
-                kept = segAppend(kept, f)
+                kept = strlist.segAppend(kept, f)
             }
             i = i + 1
         }
@@ -657,10 +671,10 @@ public class ToolChain {
         }
 
         // Inputs (the emitted object files, ";"-delimited)
-        int ni = segCount(inFilesSemi)
+        int ni = strlist.segCount(inFilesSemi)
         int i = 0
         while i < ni {
-            proc.argsAdd(h, segAt(inFilesSemi, i))
+            proc.argsAdd(h, strlist.segAt(inFilesSemi, i))
             i = i + 1
         }
 
@@ -686,10 +700,10 @@ public class ToolChain {
         this.addDynLibs(h)
 
         // -L for every path in the list
-        int np = segCount(pathList)
+        int np = strlist.segCount(pathList)
         int k = 0
         while k < np {
-            proc.argsAdd(h, str.concat("-L", segAt(pathList, k)))
+            proc.argsAdd(h, str.concat("-L", strlist.segAt(pathList, k)))
             k = k + 1
         }
 
@@ -713,10 +727,10 @@ public class ToolChain {
 
         // CLang-bridge libs
         string lo = this.linkerOptions()
-        int nl = segCount(lo)
+        int nl = strlist.segCount(lo)
         int li = 0
         while li < nl {
-            proc.argsAdd(h, segAt(lo, li))
+            proc.argsAdd(h, strlist.segAt(lo, li))
             li = li + 1
         }
 
@@ -811,10 +825,10 @@ public class ToolChain {
             proc.argsAdd(h, str.concat("-L", llvmLibDir))
         }
 
-        int ni = segCount(inFilesSemi)
+        int ni = strlist.segCount(inFilesSemi)
         int i = 0
         while i < ni {
-            proc.argsAdd(h, segAt(inFilesSemi, i))
+            proc.argsAdd(h, strlist.segAt(inFilesSemi, i))
             i = i + 1
         }
 
@@ -825,10 +839,10 @@ public class ToolChain {
         this.addDynLibs(h)
 
         string lo = this.linkerOptions()
-        int nl = segCount(lo)
+        int nl = strlist.segCount(lo)
         int li = 0
         while li < nl {
-            proc.argsAdd(h, segAt(lo, li))
+            proc.argsAdd(h, strlist.segAt(lo, li))
             li = li + 1
         }
         proc.argsAdd(h, "-lSystem")
@@ -895,10 +909,10 @@ public class ToolChain {
             proc.argsAdd(h, sdk)
         }
 
-        int ni = segCount(inFilesSemi)
+        int ni = strlist.segCount(inFilesSemi)
         int i = 0
         while i < ni {
-            proc.argsAdd(h, segAt(inFilesSemi, i))
+            proc.argsAdd(h, strlist.segAt(inFilesSemi, i))
             i = i + 1
         }
 
@@ -912,10 +926,10 @@ public class ToolChain {
 
         // -lNAME → NAME.lib
         string lo = this.linkerOptions()
-        int nl = segCount(lo)
+        int nl = strlist.segCount(lo)
         int li = 0
         while li < nl {
-            string flag = segAt(lo, li)
+            string flag = strlist.segAt(lo, li)
             if str.len(flag) > 2 && str.startsWith(flag, "-l") {
                 string nm = str.substring(flag, 2, str.len(flag))
                 proc.argsAdd(h, str.concat(nm, ".lib"))
@@ -1029,10 +1043,10 @@ public class ToolChain {
         proc.argsAdd(h, path.join(slib, "crtbegin.o"))
 
         // User objects.
-        int ni = segCount(inFilesSemi)
+        int ni = strlist.segCount(inFilesSemi)
         int i = 0
         while i < ni {
-            proc.argsAdd(h, segAt(inFilesSemi, i))
+            proc.argsAdd(h, strlist.segAt(inFilesSemi, i))
             i = i + 1
         }
 
@@ -1049,10 +1063,10 @@ public class ToolChain {
         // their symbols (strlen, sin, …) come from -lmsvcrt/-lmingwex linked below.
         // A C-bridge program that names libc.so.6 (→ -lc) must still link on Windows.
         string lo = this.linkerOptions()
-        int nl = segCount(lo)
+        int nl = strlist.segCount(lo)
         int li = 0
         while li < nl {
-            string opt = segAt(lo, li)
+            string opt = strlist.segAt(lo, li)
             if str.equals(opt, "-lc") == false && str.equals(opt, "-lm") == false {
                 proc.argsAdd(h, opt)
             }
@@ -1130,7 +1144,7 @@ public class ToolChain {
         string s2 = path.join(path.join(parent, "llvm"), "lib")
         string build = path.dirname(parent)
         string s3 = path.join(path.join(build, "llvm"), "lib")
-        return str.concat(s1, str.concat(";", str.concat(s2, str.concat(";", s3))))
+        return "{s1};{s2};{s3}"
     }
 
     // builtinsCandidates — where libclang_rt.builtins.a may sit relative to the fly
@@ -1145,7 +1159,7 @@ public class ToolChain {
         string s1 = path.join(parent, relLib)
         string build = path.dirname(parent)
         string s2 = path.join(path.join(build, "llvm"), relLib)
-        return str.concat(s1, str.concat(";", s2))
+        return "{s1};{s2}"
     }
 
     // getLLVMLibDir — locate the dir holding the LLVM import lib (LLVM-22.lib, the
@@ -1270,10 +1284,10 @@ public class ToolChain {
 
     // GetFilePath — find Name within the ";"-delimited path list; "" if absent.
     public string GetFilePath(const string name, const string pathList) {
-        int n = segCount(pathList)
+        int n = strlist.segCount(pathList)
         int i = 0
         while i < n {
-            string dir = segAt(pathList, i)
+            string dir = strlist.segAt(pathList, i)
             if str.isEmpty(dir) == false {
                 string p = path.join(dir, name)
                 if fs.exists(p) {
@@ -1286,10 +1300,10 @@ public class ToolChain {
     }
 
     public string getCompilerRT(const string name, const string pathList) {
-        int n = segCount(pathList)
+        int n = strlist.segCount(pathList)
         int i = 0
         while i < n {
-            string p = path.join(segAt(pathList, i), name)
+            string p = path.join(strlist.segAt(pathList, i), name)
             if fs.exists(p) {
                 return p
             }
@@ -1427,32 +1441,32 @@ public class ToolChain {
 
         string osLib = str.concat("/", osLibDir)
         if fs.exists(osLib) {
-            list = segAppend(list, osLib)
+            list = strlist.segAppend(list, osLib)
         }
 
         if str.equals(osLib, "/lib") == false {
             if fs.exists("/lib") {
-                list = segAppend(list, "/lib")
+                list = strlist.segAppend(list, "/lib")
             }
         }
         if fs.exists("/usr/lib") {
-            list = segAppend(list, "/usr/lib")
+            list = strlist.segAppend(list, "/usr/lib")
         }
         if fs.exists("/usr/local/lib") {
-            list = segAppend(list, "/usr/local/lib")
+            list = strlist.segAppend(list, "/usr/local/lib")
         }
 
         string usrLocalArch = path.join("/usr/local/lib", multiarch)
         if fs.exists(usrLocalArch) {
-            list = segAppend(list, usrLocalArch)
+            list = strlist.segAppend(list, usrLocalArch)
         }
         string libArch = path.join("/lib", multiarch)
         if fs.exists(libArch) {
-            list = segAppend(list, libArch)
+            list = strlist.segAppend(list, libArch)
         }
         string usrLibArch = path.join("/usr/lib", multiarch)
         if fs.exists(usrLibArch) {
-            list = segAppend(list, usrLibArch)
+            list = strlist.segAppend(list, usrLibArch)
         }
 
         // GCC dir (libgcc_eh.a etc.): the base dir plus a fixed probe of the
@@ -1460,12 +1474,12 @@ public class ToolChain {
         // rather than a scan of the directory.
         string gccBase = path.join("/usr/lib/gcc", multiarch)
         if fs.exists(gccBase) {
-            list = segAppend(list, gccBase)
+            list = strlist.segAppend(list, gccBase)
             int gv = 15
             while gv >= 9 {
                 string vdir = path.join(gccBase, str.convert(gv))
                 if fs.exists(vdir) {
-                    list = segAppend(list, vdir)
+                    list = strlist.segAppend(list, vdir)
                 }
                 gv = gv - 1
             }
@@ -1481,13 +1495,11 @@ public class ToolChain {
         bool ok = true
         string base = this.codeGenOpts.getRuntimeLibDir()
         if str.isEmpty(this.GetStdLibPath()) {
-            io.printErrLn(str.concat(str.concat("error: fly_std_lib archive not found under '", base),
-                    "' (set --runtime-lib-dir)"))
+            io.printErrLn("error: fly_std_lib archive not found under '{base}' (set --runtime-lib-dir)")
             ok = false
         }
         if str.isEmpty(this.GetRuntimeLibPath()) {
-            io.printErrLn(str.concat(str.concat("error: fly_runtime_lib archive not found under '", base),
-                    "' (set --runtime-lib-dir)"))
+            io.printErrLn("error: fly_runtime_lib archive not found under '{base}' (set --runtime-lib-dir)")
             ok = false
         }
         return ok
@@ -1573,10 +1585,10 @@ public class ToolChain {
     // searches every package dir (fly-lang/fly#287 — only the last one was kept).
     public void addLibDirs(const pointer h, const string prefix) {
         string ld = this.codeGenOpts.getToolchainLibDirs()
-        int n = segCount(ld)
+        int n = strlist.segCount(ld)
         int i = 0
         while i < n {
-            proc.argsAdd(h, str.concat(prefix, segAt(ld, i)))
+            proc.argsAdd(h, str.concat(prefix, strlist.segAt(ld, i)))
             i = i + 1
         }
     }
@@ -1604,10 +1616,10 @@ public class ToolChain {
             return
         }
         string dl = this.codeGenOpts.getDynLibs()
-        int n = segCount(dl)
+        int n = strlist.segCount(dl)
         int i = 0
         while i < n {
-            proc.argsAdd(h, segAt(dl, i))
+            proc.argsAdd(h, strlist.segAt(dl, i))
             i = i + 1
         }
     }
@@ -1617,7 +1629,7 @@ public class ToolChain {
     // libraries next to itself on every system (PE does so by itself), and
     // --rpath adds other places. Pure, for ToolChainSuite.
     public string effectiveRpaths(const string rpaths, const string dynLibs) {
-        if segCount(dynLibs) == 0 {
+        if strlist.segCount(dynLibs) == 0 {
             return rpaths
         }
         if str.contains(rpaths, ";$ORIGIN;") {
@@ -1633,14 +1645,14 @@ public class ToolChain {
         // the shared runtime is a dynamic library too: found next to what loads it
         string dl = this.codeGenOpts.getDynLibs()
         if str.isEmpty(this.sharedRt) == false {
-            dl = segAppend(dl, this.sharedRt)
+            dl = strlist.segAppend(dl, this.sharedRt)
         }
         string rp = this.effectiveRpaths(this.codeGenOpts.getRpaths(), dl)
-        int n = segCount(rp)
+        int n = strlist.segCount(rp)
         int i = 0
         while i < n {
             proc.argsAdd(h, "-rpath")
-            proc.argsAdd(h, this.rpathFor(segAt(rp, i), macho))
+            proc.argsAdd(h, this.rpathFor(strlist.segAt(rp, i), macho))
             i = i + 1
         }
     }
@@ -1700,7 +1712,7 @@ public class ToolChain {
         string major = llvmMajor()
         string tripleDir = this.t.getTriple()
         string newLib = "libclang_rt.builtins.a"
-        string oldLib = str.concat(str.concat("libclang_rt.builtins-", suffix), ".a")
+        string oldLib = "libclang_rt.builtins-{suffix}.a"
         string sysBase = str.concat("/usr/lib/llvm-", major)
 
         // 0) next to the fly binary — the release bundle ships the archive as
@@ -1729,18 +1741,17 @@ public class ToolChain {
         }
 
         // 1) system new-style: /usr/lib/llvm-<major>/lib/clang/<major>/lib/<triple>/libclang_rt.builtins.a
-        string c1 = path.join(path.join(path.join(sysBase, str.concat("lib/clang/", str.concat(major, "/lib"))),
-                tripleDir), newLib)
+        string c1 = path.join(path.join(path.join(sysBase, "lib/clang/{major}/lib"), tripleDir), newLib)
         if fs.exists(c1) {
             return c1
         }
         // 2) system legacy: .../lib/clang/<major>/lib/linux/libclang_rt.builtins-<arch>.a
-        string c2 = path.join(path.join(sysBase, str.concat("lib/clang/", str.concat(major, "/lib/linux"))), oldLib)
+        string c2 = path.join(path.join(sysBase, "lib/clang/{major}/lib/linux"), oldLib)
         if fs.exists(c2) {
             return c2
         }
         // 3) /usr/lib/clang/<major>/lib/linux/libclang_rt.builtins-<arch>.a
-        string c3 = path.join(str.concat("/usr/lib/clang/", str.concat(major, "/lib/linux")), oldLib)
+        string c3 = path.join("/usr/lib/clang/{major}/lib/linux", oldLib)
         if fs.exists(c3) {
             return c3
         }

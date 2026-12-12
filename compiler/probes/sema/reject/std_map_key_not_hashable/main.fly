@@ -1,0 +1,13 @@
+// fly-lang/fly#387: a Map key is Hashable; a class key that is not is never
+// hashed by its address.
+import fly.data.Map
+
+class Sock {
+    public Sock() {
+    }
+}
+
+void main() {
+    Map<Sock, int> m = new Map<Sock, int>()
+    delete m
+}

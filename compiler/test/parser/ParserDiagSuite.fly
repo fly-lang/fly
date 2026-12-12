@@ -11,7 +11,7 @@ suite ParserDiagSuite {
 
     void successTest() {
         case "clean parse → no diagnostics": {
-            Parser p = new Parser("void m() \x7B \x7D")
+            Parser p = new Parser("void m() \{ \}")
             ASTModule mod = p.parseModule("t")
             assert.assertTrue(p.isSuccess(), 1)
             StoringDiagnosticConsumer sink = p.getSink()
@@ -24,7 +24,7 @@ suite ParserDiagSuite {
 
     void multipleNamespaceTest() {
         case "two namespaces → multiple_namespace error": {
-            Parser p = new Parser("namespace a.b  namespace c.d  void m() \x7B \x7D")
+            Parser p = new Parser("namespace a.b  namespace c.d  void m() \{ \}")
             ASTModule mod = p.parseModule("t")
             assert.assertFalse(p.isSuccess(), 10)
             StoringDiagnosticConsumer sink = p.getSink()
@@ -37,7 +37,7 @@ suite ParserDiagSuite {
 
     void missingNameTest() {
         case "class with no name → identifier expected": {
-            Parser p = new Parser("class \x7B int x \x7D")
+            Parser p = new Parser("class \{ int x \}")
             ASTModule mod = p.parseModule("t")
             assert.assertFalse(p.isSuccess(), 20)
             StoringDiagnosticConsumer sink = p.getSink()

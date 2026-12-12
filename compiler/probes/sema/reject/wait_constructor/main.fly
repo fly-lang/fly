@@ -1,0 +1,14 @@
+// fly-lang/fly#433: a constructor builds an object, and the threads it starts
+// outlive it with the object, so it cannot be `wait`.
+class Doc {
+    int lines
+
+    public Doc() wait {
+        this.lines = 0
+    }
+}
+
+void main() {
+    Doc d = new Doc()
+    delete d
+}

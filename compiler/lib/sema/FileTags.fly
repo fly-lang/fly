@@ -45,7 +45,7 @@ public class FileTags {
             if FileTags.isSource(m) {
                 m.setFileTag("")
                 string flat = SemaBuilder.moduleNsFlat(m)
-                string g = str.concat(flat, str.concat(" ", SemaBuilder.fileTag(m)))
+                string g = "{flat} {SemaBuilder.fileTag(m)}"
                 groups.add(g)
                 keys.add(FileTags.pathKey(m.getName()))
             } else {
@@ -75,6 +75,22 @@ public class FileTags {
         }
         delete keys
         delete groups
+    }
+
+    // tagLibrary — a library does not export the default namespace
+    // (fly-lang/fly#421): the symbols of its files with no `namespace` carry the
+    // library too (`..l_json..f_parse`), so they never meet those of a program's
+    // default namespace, or of another library's, at link. Runs after assign().
+    public static void tagLibrary(const List<ASTModule> mods, const string lib) {
+        string prefix = str.concat("..l_", FileTags.encode(lib))
+        int i = 0
+        while i < mods.size() {
+            ASTModule m = mods.get(i)
+            if FileTags.isSource(m) && m.getNameSpace() == null {
+                m.setFileTag(str.concat(prefix, SemaBuilder.fileTag(m)))
+            }
+            i = i + 1
+        }
     }
 
     // tagGroup — give the files `same` (indexes in mods) their path tags.
@@ -144,7 +160,7 @@ public class FileTags {
                 int hi = v / 16
                 int lo = v % 16
                 string h = str.concat(str.substring(hex, hi, hi + 1), str.substring(hex, lo, lo + 1))
-                string t = str.concat(r, str.concat("_", h))
+                string t = "{r}_{h}"
                 r = t
             }
             i = i + 1

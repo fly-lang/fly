@@ -1,0 +1,10 @@
+namespace fly.data
+
+// Iterator — walks the elements of something, once, in its order.
+public interface Iterator<T> {
+    // hasNext is true while next() has an element to give.
+    bool hasNext()
+
+    // next gives the next element and moves past it.
+    T next()
+}

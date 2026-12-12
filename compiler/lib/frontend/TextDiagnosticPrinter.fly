@@ -32,7 +32,7 @@ public class TextDiagnosticPrinter : DiagnosticConsumer {
     public void handleDiagnostic(const Diagnostic diag) {
         string text = this.td.render(diag)
         if str.isEmpty(this.prefix) == false {
-            text = str.concat(str.concat(this.prefix, ": "), text)
+            text = "{this.prefix}: {text}"
         }
         io.printErrLn(text)
         DiagLevel level = diag.getLevel()

@@ -305,9 +305,9 @@ suite HttpSuite {
             assert.assertStr(http.respBody(r), "nope", 603)
         }
         case "a response built here parses back": {
-            string r = http.response(201, "application/json", "\x7B\x7D")
+            string r = http.response(201, "application/json", "\{\}")
             assert.assertEqI(http.respStatus(r), 201, 604)
-            assert.assertStr(http.respBody(r), "\x7B\x7D", 605)
+            assert.assertStr(http.respBody(r), "\{\}", 605)
         }
         case "an unparseable status line is -1": {
             assert.assertEqI(http.respStatus(""), 0 - 1, 606)

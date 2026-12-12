@@ -1,0 +1,17 @@
+import probe.things.*
+import probe.target
+import probe.util
+
+// A file is named after its namespace's last segment, a type or a function it
+// declares (fly-lang/fly#408): X86.fly and shelf.fly are named after nothing
+// they hold and are reported; the others are not.
+void main() {
+    Thing t = new Thing()
+    Shelf s = new Shelf()
+    int n = target.x86Bits() + util.half(4) + helper() + t.size + s.size
+    delete t
+    delete s
+    if n != 32 + 2 + 1 + 3 + 4 {
+        fail 1, "calls"
+    }
+}

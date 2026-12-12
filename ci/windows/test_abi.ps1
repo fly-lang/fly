@@ -109,7 +109,7 @@ foreach ($probe in $probes) {
                 $libOk = $false; break
             }
             if (-not (Test-Path (Join-Path $dir "$libStem.dll") -PathType Leaf) -or
-                @(Get-ChildItem $dir -Filter '*.fly.h').Count -eq 0) {
+                @(Get-ChildItem $dir -Recurse -Filter '*.fly.h').Count -eq 0) {
                 Write-Host "  FAIL  $name (--lib-dyn $($libSrc.Name) produced no $libStem.dll/header)"
                 $libOk = $false; break
             }
@@ -128,7 +128,7 @@ foreach ($probe in $probes) {
         $bare = Join-Path $libDir $libStem
         if (Test-Path $bare -PathType Leaf) { Move-Item $bare "$bare.lib" -Force }
         $emitted = @(Get-ChildItem $libDir | Where-Object { $_.Extension -in '.a', '.lib' })
-        $header = @(Get-ChildItem $libDir -Filter '*.fly.h')
+        $header = @(Get-ChildItem $libDir -Recurse -Filter '*.fly.h')
         if ($emitted.Count -eq 0 -or $header.Count -eq 0) {
             Write-Host "  FAIL  $name (--lib $($libSrc.Name) produced no archive/header)"
             $libOk = $false; break

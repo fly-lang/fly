@@ -3,6 +3,7 @@ namespace fly.driver
 import fly.compiler.parser.Parser
 import fly.compiler.basic.*
 import fly.compiler.ast.*
+import fly.driver.format
 import fly.data.List
 import fly.str
 import fly.os.io
@@ -45,14 +46,13 @@ public class Formatter {
         // the layout works on LF text and a CRLF file gets its CRLFs back at the end.
         string crlfEol = "\r\n"
         string lfEol = "\n"
-        bool crlf = str.equals(lineEnding(src), crlfEol)
+        bool crlf = str.equals(format.lineEnding(src), crlfEol)
         string cur = str.replace(src, crlfEol, lfEol)
         cur = this.hoistPass(cur)
         if this.ok == false {
             return src
         }
-        int pass = 0
-        while pass < 16 {
+        for pass in 0..15 {
             string next = this.layoutPass(cur)
             if this.ok == false {
                 return src
@@ -61,11 +61,9 @@ public class Formatter {
                 break
             }
             cur = next
-            pass = pass + 1
         }
         // the seams the layout leaves where one-liners were expanded
-        int tpass = 0
-        while tpass < 8 {
+        for tpass in 0..7 {
             string next = this.tidyPass(cur)
             if this.ok == false {
                 return src
@@ -74,13 +72,12 @@ public class Formatter {
                 break
             }
             cur = next
-            tpass = tpass + 1
         }
         cur = this.wrapPass(cur)
         if this.ok == false {
             return src
         }
-        string tidy = tidyLines(cur)
+        string tidy = format.tidyLines(cur)
         if crlf {
             return str.replace(tidy, lfEol, crlfEol)
         }
@@ -121,16 +118,16 @@ public class Formatter {
         int ti = 0
         while ti < todo.size() {
             ASTBlockStmt b = todo.get(ti)
-            if isNestedIn(b, todo) == false {
+            if format.isNestedIn(b, todo) == false {
                 int lb = b.getLoc().getOffset()
-                string base = lineIndent(src, lb)
+                string base = format.lineIndent(src, lb)
                 string inner = str.concat(base, "    ")
                 int ci = 0
                 while ci < starts.size() {
                     if owners.get(ci) == b {
                         int so = starts.get(ci)
                         bool onLabel = this.staysOnLabel(src, b, so, starts, owners, cases)
-                        if isFirstOnLine(src, so) == false && onLabel == false {
+                        if format.isFirstOnLine(src, so) == false && onLabel == false {
                             offs.add(so)
                             indents.add(inner)
                         }
@@ -140,7 +137,7 @@ public class Formatter {
                 // a case body has no closing brace: it ends where the next
                 // label (or the switch's `}`) begins, which the switch places
                 int rb = b.getEndLoc().getOffset()
-                if this.listHasBlock(cases, b) == false && isFirstOnLine(src, rb) == false {
+                if this.listHasBlock(cases, b) == false && format.isFirstOnLine(src, rb) == false {
                     offs.add(rb)
                     indents.add(base)
                 }
@@ -154,7 +151,7 @@ public class Formatter {
             delete p
             return src
         }
-        string result = applyBreaks(src, offs, indents, lineEnding(src))
+        string result = format.applyBreaks(src, offs, indents, format.lineEnding(src))
         delete indents
         delete offs
         delete todo
@@ -168,11 +165,11 @@ public class Formatter {
         StoringDiagnosticConsumer sink = p.getSink()
         int di = 0
         while di < sink.count() {
-            string at = str.concat(sink.getLine(di), str.concat(":", sink.getCol(di)))
+            string at = "{sink.getLine(di)}:{sink.getCol(di)}"
             if str.isEmpty(this.file) == false {
-                at = str.concat(this.file, str.concat(":", at))
+                at = "{this.file}:{at}"
             }
-            io.printErrLn(str.concat(at, str.concat(": error: ", sink.getText(di))))
+            io.printErrLn("{at}: error: {sink.getText(di)}")
             di = di + 1
         }
     }
@@ -182,11 +179,11 @@ public class Formatter {
     public bool needsLayout(const string src, const ASTBlockStmt b, const List<int> starts,
             const List<ASTBlockStmt> owners, const List<ASTBlockStmt> cases) {
         if this.listHasBlock(cases, b) == false {
-            return blockNeedsLayout(src, b, starts, owners)
+            return format.blockNeedsLayout(src, b, starts, owners)
         }
         int i = 0
         while i < starts.size() {
-            if owners.get(i) == b && isFirstOnLine(src, starts.get(i)) == false {
+            if owners.get(i) == b && format.isFirstOnLine(src, starts.get(i)) == false {
                 if this.staysOnLabel(src, b, starts.get(i), starts, owners, cases) == false {
                     return true
                 }
@@ -205,7 +202,7 @@ public class Formatter {
             return false
         }
         int lb = b.getLoc().getOffset()
-        if lineStartOf(src, so) != lineStartOf(src, lb) {
+        if format.lineStartOf(src, so) != format.lineStartOf(src, lb) {
             return false
         }
         int i = 0
@@ -257,7 +254,7 @@ public class Formatter {
             ASTBlockStmt b = blocks.get(bi)
             int lb = b.getLoc().getOffset()
             int rb = b.getEndLoc().getOffset()
-            if this.byteIs(src, lb, 123) && this.byteIs(src, rb, 125) && lineEndOf(src, lb) > rb {
+            if this.byteIs(src, lb, 123) && this.byteIs(src, rb, 125) && format.lineEndOf(src, lb) > rb {
                 this.hoistComment(src, b, stmts, owners, starts, ends, texts)
             }
             bi = bi + 1
@@ -285,7 +282,7 @@ public class Formatter {
         int rb = b.getEndLoc().getOffset()
         int n = str.len(src)
         int a = rb + 1
-        while a < n && isBlankAt(src, a, false) {
+        while a < n && format.isBlankAt(src, a, false) {
             a = a + 1
         }
         bool isComment = this.byteIs(src, a, 47) && this.byteIs(src, a + 1, 47)
@@ -307,15 +304,15 @@ public class Formatter {
         if first < 0 {
             return
         }
-        int ce = lineEndOf(src, a)
+        int ce = format.lineEndOf(src, a)
         string comment = str.substring(src, a, ce)
-        string inner = str.concat(lineIndent(src, lb), "    ")
+        string inner = str.concat(format.lineIndent(src, lb), "    ")
         starts.add(rb + 1)
         ends.add(ce)
         texts.add("")
         starts.add(lb + 1)
         ends.add(first)
-        texts.add(str.concat(" ", str.concat(comment, str.concat("\n", inner))))
+        texts.add(" {comment}\n{inner}")
     }
 
     // tidyPass — fix, around every block, what expanding a one-liner leaves behind:
@@ -367,7 +364,7 @@ public class Formatter {
         int n = str.len(src)
         // spaces before `{`, on a line that has something before them
         int ws = lb
-        while ws > 0 && isBlankAt(src, ws - 1, false) {
+        while ws > 0 && format.isBlankAt(src, ws - 1, false) {
             ws = ws - 1
         }
         if lb - ws > 1 && ws > 0 {
@@ -377,17 +374,17 @@ public class Formatter {
                 texts.add(" ")
             }
         }
-        if isFirstOnLine(src, rb) == false {
+        if format.isFirstOnLine(src, rb) == false {
             return
         }
         int a = rb + 1
-        while a < n && isBlankAt(src, a, false) {
+        while a < n && format.isBlankAt(src, a, false) {
             a = a + 1
         }
         if this.byteIs(src, a, 10) {
             // `}` then a line that starts with `elsif` / `else`
             int w = a + 1
-            while w < n && isBlankAt(src, w, false) {
+            while w < n && format.isBlankAt(src, w, false) {
                 w = w + 1
             }
             if this.wordAt(src, w, "elsif") || this.wordAt(src, w, "else") {
@@ -424,7 +421,7 @@ public class Formatter {
             while j < n && groups.get(j) == g {
                 j = j + 1
             }
-            wrapParamList(src, starts, i, j, offs, indents)
+            format.wrapParamList(src, starts, i, j, offs, indents)
             i = j
         }
         if offs.size() == 0 {
@@ -433,7 +430,7 @@ public class Formatter {
             delete p
             return src
         }
-        string result = applyBreaks(src, offs, indents, "\n")
+        string result = format.applyBreaks(src, offs, indents, "\n")
         delete indents
         delete offs
         delete p

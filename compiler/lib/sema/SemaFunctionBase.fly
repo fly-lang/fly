@@ -67,6 +67,22 @@ public class SemaFunctionBase : SemaNode {
         }
         return this.funcAst.isNofail()
     }
+    // isWipe — `wipe` written after the parameters (fly-lang/fly#429): what a call
+    // creates is freed when it returns or fails (fly-lang/fly#430).
+    public bool isWipe() {
+        if this.funcAst == null {
+            return false
+        }
+        return this.funcAst.isWipe()
+    }
+    // isWait — `wait` written after the parameters (fly-lang/fly#433): the call
+    // ends, by a return or a failure, when the threads started during it have.
+    public bool isWait() {
+        if this.funcAst == null {
+            return false
+        }
+        return this.funcAst.isWait()
+    }
     public bool isBodyEmitted() {
         return this.bodyEmitted
     }

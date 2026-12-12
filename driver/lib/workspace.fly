@@ -1,6 +1,8 @@
-namespace fly.driver
+namespace fly.driver.workspace
+import fly.driver.*
 
 import fly.compiler.manifest.*
+import fly.driver.commands
 import fly.data.List
 import fly.str
 import fly.os.env
@@ -30,7 +32,7 @@ import fly.os.path
 // ─────────────────────────────────────────────────────────────────────────────
 
 // workspacePath — `Workspace.fly` in the directory `dir`, "" when it has none.
-public string workspacePath(const string dir) {
+public string fileIn(const string dir) {
     string p = path.join(dir, "Workspace.fly")
     if fs.exists(p) {
         return p
@@ -42,7 +44,7 @@ public string workspacePath(const string dir) {
 // errOut: 0 ok, else the reader's code (210 parse error, 211 no class extends
 // fly.meta.Workspace, 212 not the schema); each issue is printed as
 // `<file>:<line>:<col>: error: <what>`, then a line naming the file.
-public List<string> readWorkspaceFile(const string file, int errOut) {
+public List<string> readFile(const string file, int errOut) {
     string src = fs.readStr(file)
     int e = 0
     FlyManifestReader r = new FlyManifestReader()
@@ -50,16 +52,16 @@ public List<string> readWorkspaceFile(const string file, int errOut) {
     int i = 0
     while i < r.issueCount() {
         ManifestIssue mi = r.issueAt(i)
-        string at = str.concat(file, str.concat(":", str.convert(mi.getLine())))
-        at = str.concat(at, str.concat(":", str.convert(mi.getCol())))
-        io.printErrLn(str.concat(at, str.concat(": error: ", mi.getMessage())))
+        string at = "{file}:{mi.getLine()}"
+        at += ":{mi.getCol()}"
+        io.printErrLn("{at}: error: {mi.getMessage()}")
         i = i + 1
     }
     delete r
     if e == 211 {
-        io.printErrLn(str.concat("error: ", str.concat(file, " declares no class extending fly.meta.Workspace")))
+        io.printErrLn("error: {file} declares no class extending fly.meta.Workspace")
     } elsif e != 0 {
-        io.printErrLn(str.concat("error: ", str.concat(file, " is not valid")))
+        io.printErrLn("error: {file} is not valid")
     }
     errOut = e
     return pkgs
@@ -69,13 +71,13 @@ public List<string> readWorkspaceFile(const string file, int errOut) {
 // the current directory belongs to: the nearest directory above it whose
 // Workspace.fly lists it. "" when there is none. A Workspace.fly above that
 // does not read is passed over: building the package does not depend on it.
-public string enclosingWorkspace() {
+public string enclosing() {
     string here = path.absolute(".")
     string dir = here
     string up = path.dirname(dir)
     while str.equals(up, dir) == false {
         dir = up
-        string wf = workspacePath(dir)
+        string wf = fileIn(dir)
         if str.isEmpty(wf) == false && listsPackage(wf, dir, here) {
             return dir
         }
@@ -109,11 +111,11 @@ public bool listsPackage(const string wf, const string wsDir, const string pkg) 
 // `flyVersion` takes the workspace's: those of the Manifest.fly next to its
 // Workspace.fly. False, with the error printed, when that manifest is needed
 // and does not read.
-public bool inheritFromWorkspace(const Manifest m) {
+public bool inherit(const Manifest m) {
     if str.isEmpty(m.getVersion()) == false && str.isEmpty(m.getFlyVersion()) == false {
         return true
     }
-    string ws = enclosingWorkspace()
+    string ws = enclosing()
     if str.isEmpty(ws) {
         return true
     }
@@ -122,7 +124,7 @@ public bool inheritFromWorkspace(const Manifest m) {
         return true
     }
     int e = 0
-    Manifest root = readManifestFile(mf, e)
+    Manifest root = commands.readManifestFile(mf, e)
     bool ok = e == 0
     if ok {
         if str.isEmpty(m.getVersion()) {
@@ -132,7 +134,7 @@ public bool inheritFromWorkspace(const Manifest m) {
             m.setFlyVersion(root.getFlyVersion())
         }
     } else {
-        io.printErrLn(str.concat("error: the manifest of the workspace, ", str.concat(mf, ", is not valid")))
+        io.printErrLn("error: the manifest of the workspace, {mf}, is not valid")
     }
     delete root
     return ok
@@ -141,21 +143,21 @@ public bool inheritFromWorkspace(const Manifest m) {
 // workspacePackages — the packages of the Workspace.fly in the current
 // directory, checked: each is a directory with its Manifest.fly. errOut 0 =
 // ok, else the error is printed (the reader's code, or 1).
-public List<string> workspacePackages(int errOut) {
+public List<string> packages(int errOut) {
     int e = 0
-    List<string> pkgs = readWorkspaceFile("Workspace.fly", e)
+    List<string> pkgs = readFile("Workspace.fly", e)
     if e != 0 {
         errOut = e
         return pkgs
     }
     int i = 0
     while i < pkgs.size() {
-        if misnamedManifest(pkgs.get(i)) {
+        if commands.misnamedManifest(pkgs.get(i)) {
             errOut = 1
             return pkgs
         }
         if manifestState(pkgs.get(i)) != 0 {
-            string head = str.concat("error: package '", str.concat(pkgs.get(i), "' of Workspace.fly has no "))
+            string head = "error: package '{pkgs.get(i)}' of Workspace.fly has no "
             io.printErrLn(str.concat(head, "Manifest.fly"))
             errOut = 1
             return pkgs

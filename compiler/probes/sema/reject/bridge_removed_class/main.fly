@@ -1,0 +1,9 @@
+import fly.bridge.CLang
+
+// The C bridge was the namespace fly.bridge until 0.18; it is fly.bridge.c now
+// (fly-lang/fly#409): the old import of the class is an error that names the new one.
+
+void main() {
+    CLang libc = new CLang("libc.so.6")
+    delete libc
+}

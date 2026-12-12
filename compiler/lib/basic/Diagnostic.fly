@@ -19,7 +19,7 @@ public string formatMessage(const string desc, const List<string> args) {
     int n = (int)args.size()
     int i = 0
     while i < n {
-        string ph = str.concat("%", str.convert(i))
+        string ph = "%{i}"
         // NOTE: must use a distinct temp — `res = replace(res, …)` (reassigning a
         // string var from a result computed over itself) corrupts under this compiler.
         string next = str.replace(res, ph, args.get(i))
@@ -305,7 +305,7 @@ public class DiagnosticsEngine {
         }
         string msg = formatMessage(getDescription(b.getId()), b.getArgs())
         if str.isEmpty(wname) == false {
-            msg = str.concat(msg, str.concat(" [", str.concat(wname, "]")))
+            msg += " [{wname}]"
         }
         // Decode the location against ITS OWN buffer when it carries one: one
         // engine serves every module Sema resolves, and this.sm is only the
@@ -320,9 +320,8 @@ public class DiagnosticsEngine {
         }
         int line = esm.getLineNumber(loc)
         int col = esm.getColumnNumber(loc)
-        string prefix = str.concat(str.convert(line),
-                        str.concat(":", str.concat(str.convert(col), ": ")))
-        string full = str.concat(prefix, str.concat(levelName(level), str.concat(": ", msg)))
+        string prefix = "{line}:{col}: "
+        string full = "{prefix}{levelName(level)}: {msg}"
         PresumedLoc pl = esm.getPresumedLoc(loc)
         string fname = pl.getFilename()
         delete pl

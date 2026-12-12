@@ -186,8 +186,7 @@ public class ResolverBound {
                     string an = ResolverBound.display(arg)
                     string bn = ResolverBound.display(bcls)
                     // a signature resolved twice names its instance twice: one error
-                    string key = str.concat(str.concat(str.concat(str.convert(bc.loc.getRawEncoding()), ":"),
-                        an), bn)
+                    string key = "{bc.loc.getRawEncoding()}:{an}{bn}"
                     if r.firstBoundReport(key) {
                         if bcls.getClassKind() == SemaClassKind.INTERFACE {
                             r.diagStr2(bc.loc, DiagID.err_sema_bound_unsatisfied, an, bn)
@@ -218,8 +217,8 @@ public class ResolverBound {
         pending.clear()
     }
 
-    // mentionsTypeParam — is `t` a type parameter, or an instance or array
-    // built on one?
+    // mentionsTypeParam — is `t` a type parameter, or an instance, array or
+    // function type built on one?
     public static bool mentionsTypeParam(const SemaType t) {
         if t == null {
             return false
@@ -230,6 +229,29 @@ public class ResolverBound {
         SemaArrayType at = t.asArray()
         if at != null {
             return ResolverBound.mentionsTypeParam(at.getElementType())
+        }
+        // `(int)(const T, const T)` (fly-lang/fly#420)
+        SemaFunctionType ft = t.asFunctionType()
+        if ft != null {
+            int pi = 0
+            while pi < ft.paramCount() {
+                SemaParam fp = ft.param(pi)
+                if ResolverBound.mentionsTypeParam(fp.getType()) {
+                    return true
+                }
+                pi = pi + 1
+            }
+            int ri = 0
+            while ri < ft.returnCount() {
+                if ResolverBound.mentionsTypeParam(ft.returnType(ri)) {
+                    return true
+                }
+                ri = ri + 1
+            }
+            SemaFunctionBase fsig = ft.getSig()
+            if ResolverBound.mentionsTypeParam(fsig.getReturnType()) {
+                return true
+            }
         }
         SemaClassType c = t.asClass()
         if c != null {

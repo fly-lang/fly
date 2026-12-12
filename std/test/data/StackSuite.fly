@@ -3,7 +3,7 @@ import fly.str
 import fly.data.Stack
 
 // ─────────────────────────────────────────────────────────────────────────────
-// StackSuite — exhaustive coverage of fly.data.Stack<T> (std/lib/data/stack.fly),
+// StackSuite — exhaustive coverage of fly.data.Stack<T> (std/lib/data/Stack.fly),
 // a LIFO over a growable contiguous buffer. Branches:
 //
 //   push()    stride-init, first-alloc (items == 0 → mem_alloc), grow

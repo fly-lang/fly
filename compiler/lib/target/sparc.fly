@@ -1,0 +1,12 @@
+namespace fly.compiler.target.sparc
+import fly.compiler.target.*
+
+// Sparc — V8 (32-bit BE) and V9 (64-bit BE). Layouts of the LLVM 22 target machines.
+
+public void populate(const TargetInfo ti) {
+    ti.applyData("E-m:e-p:32:32-i64:64-i128:128-f128:64-n32-S64", 32, true, 32, 32)
+}
+
+public void populateV9(const TargetInfo ti) {
+    ti.applyData("E-m:e-i64:64-i128:128-n32:64-S128", 64, true, 32, 64)
+}

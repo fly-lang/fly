@@ -226,7 +226,7 @@ suite JsonSuite {
     void objectTest() {
         case "an object exposes its members by key and by position": {
             int e = 0
-            pointer v = json.parse(mkJson("\x7B|a|:1,|b|:|x|\x7D"), e)
+            pointer v = json.parse(mkJson("\{|a|:1,|b|:|x|\}"), e)
             assert.assertEqI(e, 0, 301)
             assert.assertTrue(json.isObject(v), 302)
             assert.assertEqI(json.keyCount(v), 2, 303)
@@ -239,7 +239,7 @@ suite JsonSuite {
         }
         case "an absent key": {
             int e = 0
-            pointer v = json.parse(mkJson("\x7B|a|:1\x7D"), e)
+            pointer v = json.parse(mkJson("\{|a|:1\}"), e)
             assert.assertFalse(json.has(v, "zz"), 309)
             assert.assertNull(json.get(v, "zz"), 310)
             assert.assertEmpty(json.keyAt(v, 5), 311)
@@ -247,7 +247,7 @@ suite JsonSuite {
         }
         case "an empty object": {
             int e = 0
-            pointer v = json.parse("\x7B\x7D", e)
+            pointer v = json.parse("\{\}", e)
             assert.assertEqI(e, 0, 312)
             assert.assertTrue(json.isObject(v), 313)
             assert.assertEqI(json.keyCount(v), 0, 314)
@@ -255,7 +255,7 @@ suite JsonSuite {
         }
         case "a duplicate key replaces the value and keeps its position": {
             int e = 0
-            pointer v = json.parse(mkJson("\x7B|a|:1,|b|:2,|a|:9\x7D"), e)
+            pointer v = json.parse(mkJson("\{|a|:1,|b|:2,|a|:9\}"), e)
             assert.assertEqI(e, 0, 315)
             assert.assertEqI(json.keyCount(v), 2, 316)
             assert.assertStr(json.keyAt(v, 0), "a", 317)
@@ -264,7 +264,7 @@ suite JsonSuite {
         }
         case "nested objects and arrays": {
             int e = 0
-            pointer v = json.parse(mkJson("\x7B|o|:\x7B|k|:true\x7D,|a|:[1,2]\x7D"), e)
+            pointer v = json.parse(mkJson("\{|o|:\{|k|:true\},|a|:[1,2]\}"), e)
             assert.assertEqI(e, 0, 319)
             pointer o = json.get(v, "o")
             assert.assertTrue(json.isObject(o), 320)
@@ -275,7 +275,7 @@ suite JsonSuite {
         }
         case "an object growing past its initial capacity of 4": {
             int e = 0
-            pointer v = json.parse(mkJson("\x7B|a|:1,|b|:2,|c|:3,|d|:4,|e|:5,|f|:6\x7D"), e)
+            pointer v = json.parse(mkJson("\{|a|:1,|b|:2,|c|:3,|d|:4,|e|:5,|f|:6\}"), e)
             assert.assertEqI(e, 0, 323)
             assert.assertEqI(json.keyCount(v), 6, 324)
             assert.assertStr(json.keyAt(v, 5), "f", 325)
@@ -318,19 +318,19 @@ suite JsonSuite {
         }
         case "a non-string object key is 306": {
             int e = 0
-            pointer v = json.parse("\x7B1:2\x7D", e)
+            pointer v = json.parse("\{1:2\}", e)
             assert.assertEqI(e, 306, 406)
             json.freeValue(v)
         }
         case "a missing colon is 307": {
             int e = 0
-            pointer v = json.parse(mkJson("\x7B|a| 1\x7D"), e)
+            pointer v = json.parse(mkJson("\{|a| 1\}"), e)
             assert.assertEqI(e, 307, 407)
             json.freeValue(v)
         }
         case "a missing comma between members is 308": {
             int e = 0
-            pointer v = json.parse(mkJson("\x7B|a|:1 |b|:2\x7D"), e)
+            pointer v = json.parse(mkJson("\{|a|:1 |b|:2\}"), e)
             assert.assertEqI(e, 308, 408)
             json.freeValue(v)
         }
@@ -360,13 +360,13 @@ suite JsonSuite {
         }
         case "a well-formed document reports no error": {
             int e = 0
-            pointer v = json.parse(mkJson("\x7B|a|:[1,null,true]\x7D"), e)
+            pointer v = json.parse(mkJson("\{|a|:[1,null,true]\}"), e)
             assert.assertEqI(e, 0, 413)
             json.freeValue(v)
         }
         case "content after the root value is 311": {
             // fly-lang/fly#344: these were read up to the value with errOut 0
-            string[] docs = {"[1] garbage", "1 2", "\x7B\x7D x", "truex", "nullnull", "[]]", "0 ,"}
+            string[] docs = {"[1] garbage", "1 2", "\{\} x", "truex", "nullnull", "[]]", "0 ,"}
             int k = 0
             for d in docs {
                 int e = 0
@@ -381,7 +381,7 @@ suite JsonSuite {
             json.freeValue(w)
         }
         case "a malformed number is 312": {
-            string[] docs = {"-", "--1", "01", "-01", "1.", "1.e5", "1e", "1e+", "1E-", "[01]", "\x7B|a|:1.\x7D"}
+            string[] docs = {"-", "--1", "01", "-01", "1.", "1.e5", "1e", "1e+", "1E-", "[01]", "\{|a|:1.\}"}
             int k = 0
             for d in docs {
                 int e = 0
@@ -404,7 +404,7 @@ suite JsonSuite {
             }
         }
         case "a raw control byte in a string is 313": {
-            string[] docs = {"|a\nb|", "|\t|", "|\x01|", "\x7B|k\r|:1\x7D"}
+            string[] docs = {"|a\nb|", "|\t|", "|\x01|", "\{|k\r|:1\}"}
             int k = 0
             for d in docs {
                 int e = 0
@@ -434,12 +434,12 @@ suite JsonSuite {
             assert.assertEqI(e3, 314, 492)
             json.freeValue(bomb)
             int e4 = 0
-            string objs = str.concat(str.repeat(mkJson("\x7B|a|:"), 600), str.concat("1", str.repeat("\x7D", 600)))
+            string objs = str.concat(str.repeat(mkJson("\{|a|:"), 600), str.concat("1", str.repeat("\}", 600)))
             pointer o = json.parse(objs, e4)
             assert.assertEqI(e4, 314, 493)
             json.freeValue(o)
             int e5 = 0
-            pointer mixed = json.parse(str.repeat(mkJson("[\x7B|a|:"), 300), e5)
+            pointer mixed = json.parse(str.repeat(mkJson("[\{|a|:"), 300), e5)
             assert.assertEqI(e5, 314, 494)
             json.freeValue(mixed)
         }
@@ -543,7 +543,7 @@ suite JsonSuite {
         }
         case "an escaped object key decodes too": {
             int e = 0
-            pointer v = json.parse(mkJson("\x7B|a~tb|:1\x7D"), e)
+            pointer v = json.parse(mkJson("\{|a~tb|:1\}"), e)
             assert.assertEqI(e, 0, 532)
             string k = json.keyAt(v, 0)
             assert.assertEqI(str.len(k), 3, 533)
@@ -654,14 +654,14 @@ suite JsonSuite {
             json.freeValue(a)
 
             pointer o = json.newObject()
-            assert.assertStr(json.write(o), "\x7B\x7D", 710)
+            assert.assertStr(json.write(o), "\{\}", 710)
             json.freeValue(o)
         }
         case "an object writes its members in insertion order": {
             pointer o = json.newObject()
             json.put(o, "a", json.newInt(1))
             json.put(o, "b", json.newString("x"))
-            assert.assertStr(json.write(o), mkJson("\x7B|a|:1,|b|:|x|\x7D"), 711)
+            assert.assertStr(json.write(o), mkJson("\{|a|:1,|b|:|x|\}"), 711)
             json.freeValue(o)
         }
         case "put replaces a value in place": {
@@ -670,7 +670,7 @@ suite JsonSuite {
             json.put(o, "b", json.newInt(2))
             json.put(o, "a", json.newInt(9))
             assert.assertEqI(json.keyCount(o), 2, 712)
-            assert.assertStr(json.write(o), mkJson("\x7B|a|:9,|b|:2\x7D"), 713)
+            assert.assertStr(json.write(o), mkJson("\{|a|:9,|b|:2\}"), 713)
             json.freeValue(o)
         }
         case "add and put on the wrong kind add nothing and release the child": {
@@ -685,7 +685,7 @@ suite JsonSuite {
             pointer arr = json.newArray()
             json.add(arr, json.newInt(1))
             json.put(root, "xs", arr)
-            assert.assertStr(json.write(root), mkJson("\x7B|xs|:[1]\x7D"), 715)
+            assert.assertStr(json.write(root), mkJson("\{|xs|:[1]\}"), 715)
             json.freeValue(root)
         }
         case "writePretty adds newlines and indentation": {
@@ -701,7 +701,7 @@ suite JsonSuite {
             json.freeValue(a)
         }
         case "parse then write round-trips a document": {
-            string doc = mkJson("\x7B|name|:|fly|,|vers|:[|0.1.0|,|0.2.0|],|ok|:true,|n|:null\x7D")
+            string doc = mkJson("\{|name|:|fly|,|vers|:[|0.1.0|,|0.2.0|],|ok|:true,|n|:null\}")
             int e = 0
             pointer v = json.parse(doc, e)
             assert.assertEqI(e, 0, 721)
@@ -709,7 +709,7 @@ suite JsonSuite {
             json.freeValue(v)
         }
         case "a control byte survives the parse and write round-trip": {
-            string doc = mkJson("\x7B|k|:|a~nb|\x7D")
+            string doc = mkJson("\{|k|:|a~nb|\}")
             int e = 0
             pointer v = json.parse(doc, e)
             assert.assertEqI(e, 0, 723)

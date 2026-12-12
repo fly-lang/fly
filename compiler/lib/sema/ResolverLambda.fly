@@ -4,7 +4,6 @@ import fly.compiler.sema.*
 import fly.compiler.ast.*
 import fly.compiler.basic.*
 import fly.data.List
-import fly.str
 
 // ─────────────────────────────────────────────────────────────────────────────
 // ResolverLambda — lambdas without captures (fly-lang/fly#377). Static methods
@@ -133,7 +132,7 @@ public class ResolverLambda {
             ASTVar srcAst = src.getAST()
             string on = "__ret"
             if outs > 1 {
-                on = str.concat("__ret_", str.convert(k))
+                on = "__ret_{k}"
             }
             List<ASTModifier> noMods = new List<ASTModifier>()
             ASTParam outAst = ASTBuilder.CreateParam(la.getLoc(), srcAst.getType(), on, noMods, null)
@@ -168,14 +167,15 @@ public class ResolverLambda {
 
     // inTemplate — the code being resolved belongs to a generic template (a
     // generic function, a method or a field of a generic class, a lambda inside
-    // one): its body is checked, but only its specializations are emitted, each
-    // with lambdas of its own.
+    // one, a specialization made on a template's abstract T): its body is
+    // checked, but only its specializations are emitted, each with lambdas of
+    // its own.
     public static bool inTemplate(const Resolver r) {
         SemaFunctionBase cur = r.getCurrentFunction()
         if cur != null {
             SemaFunction f = cur.asFunction()
             if f != null {
-                return f.isGeneric() || f.isLambdaInTemplate()
+                return f.isGeneric() || f.isLambdaInTemplate() || f.hasAbstractArgs()
             }
             SemaClassMethod m = cur.asClassMethod()
             if m != null {

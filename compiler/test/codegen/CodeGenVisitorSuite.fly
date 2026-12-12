@@ -81,7 +81,7 @@ suite CodeGenVisitorSuite {
 
     void dispatchTest() {
         case "accept(SemaVisitor) reaches decl + int value": {
-            Parser p = new Parser("int f() \x7B int x = 5  return x \x7D")
+            Parser p = new Parser("int f() \{ int x = 5  return x \}")
             ASTModule m = p.parseModule("t")
             List<ASTModule> mods = new List<ASTModule>()
             mods.add(m)

@@ -1,0 +1,29 @@
+// A wipe function that allocates and fails halfway, called in a loop
+// (fly-lang/fly#430): what each call created is freed when it returns or
+// fails, so the end of main has nothing to report.
+public class Node {
+
+    int v
+
+    public Node() {
+        this.v = 0
+    }
+}
+
+void serve(const int i) wipe {
+    Node a = new Node()
+    Node b = new Node()
+    if i % 2 == 1 {
+        fail 7, "bad request"
+    }
+    delete b
+    delete a
+}
+
+void main() {
+    for int i = 0; i < 100000; i++ {
+        handle {
+            serve(i)
+        }
+    }
+}

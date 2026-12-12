@@ -111,7 +111,7 @@ suite RegistryHandlerSuite {
             assert.assertStr(registry.urlDecode("a+b"), "a b", 203)
             assert.assertStr(registry.urlDecode("%2e%2e"), "..", 204)
             // Lowercase hex must decode too — clients emit both cases.
-            assert.assertStr(registry.urlDecode("%7bx%7d"), "\x7Bx\x7D", 205)
+            assert.assertStr(registry.urlDecode("%7bx%7d"), "\{x\}", 205)
         }
         case "an empty or escape-free string is returned unchanged": {
             assert.assertEmpty(registry.urlDecode(""), 206)

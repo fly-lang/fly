@@ -1,1 +1,0 @@
-the 0.17.0 seed has no string interpolation: the braces of a literal are text (fly-lang/fly#390)

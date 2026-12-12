@@ -953,7 +953,7 @@ public class ResolverExpr {
         }
         if ok == false {
             r.diagStr(node.getLoc(), DiagID.err_sema_not_supported,
-                      "struct literals without a struct-typed target (declare as 'T v = \x7B...\x7D')")
+                      "struct literals without a struct-typed target (declare as 'T v = \{...\}')")
             r.setCurrentExpr(null)
             return
         }
@@ -1173,7 +1173,7 @@ public string qualifiedName(const SemaType t) {
     int i = (int)parts.size() - 1
     while i >= 0 {
         ASTName part = parts.get(i)
-        label = str.concat(part.getName(), str.concat(".", label))
+        label = "{part.getName()}.{label}"
         i = i - 1
     }
     return label

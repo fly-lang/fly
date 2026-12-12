@@ -1,0 +1,8 @@
+import probe.twice
+
+// the library's function, read through its header
+void main() {
+    if twice.f() != 1 {
+        fail 1, "twice.f"
+    }
+}

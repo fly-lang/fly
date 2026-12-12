@@ -2,9 +2,8 @@ import fly.bridge.c.*
 import fly.assert
 
 // ─────────────────────────────────────────────────────────────────────────────
-// BridgeSuite — fly.bridge.c (std/lib/bridge/c.fly), the C FFI bridge. One case
-// still goes through the old fly.bridge (std/lib/bridge/clang.fly), which the
-// compiler keeps recognising while the tree uses it (fly-lang/fly#405).
+// BridgeSuite — fly.bridge.c (std/lib/bridge/c.fly), the C FFI bridge
+// (fly-lang/fly#405; the old namespace fly.bridge is gone, fly-lang/fly#409).
 //
 // `CLang.call` is declared as a family of empty-bodied overloads, one per return
 // kind; codegen special-cases the call site and emits a direct call to the named
@@ -17,8 +16,7 @@ import fly.assert
 // Only symbols present in every libc/UCRT are used, and the `lib` string is a
 // static-link hint, not a dlopen path.
 //
-// Assert codes: 1xx string arguments, 2xx numeric arguments, 3xx float arguments,
-// 4xx the old namespace.
+// Assert codes: 1xx string arguments, 2xx numeric arguments, 3xx float arguments.
 // ─────────────────────────────────────────────────────────────────────────────
 
 struct StrlenArgs : Args {
@@ -35,10 +33,6 @@ struct FabsfArgs : Args {
 
 struct FabsArgs : Args {
     double v
-}
-
-struct OldStrlenArgs : fly.bridge.Args {
-    string s
 }
 
 suite BridgeSuite {
@@ -122,19 +116,6 @@ suite BridgeSuite {
             libm.call("fabs", args, r)
             assert.assertTrue(r == 2.5, 302)
             delete libm
-        }
-    }
-
-    // ── the old namespace fly.bridge still reaches C ────────────────────────
-    void oldNamespaceTest() {
-        case "fly.bridge.CLang still works": {
-            OldStrlenArgs args = new OldStrlenArgs()
-            args.s = "hello"
-            fly.bridge.CLang libc = new fly.bridge.CLang("libc.so.6")
-            long len = 0
-            libc.call("strlen", args, len)
-            assert.assertEqL(len, 5, 401)
-            delete libc
         }
     }
 }

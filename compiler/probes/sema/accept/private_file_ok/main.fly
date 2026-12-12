@@ -43,12 +43,12 @@ void main() {
         fail 1, "main.fly did not use its own private h, P, twice"
     }
     if fromOther() != 231 {
-        fail 2, "other.fly did not use its own private h, P, twice"
+        fail 2, "P.fly did not use its own private h, P, twice"
     }
     if nameLenMain() != 1 {
         fail 3, "main.fly did not use its own private enum"
     }
     if lastOfOther() != 2 {
-        fail 4, "other.fly did not use its own private enum"
+        fail 4, "P.fly did not use its own private enum"
     }
 }
