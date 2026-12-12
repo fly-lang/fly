@@ -3,8 +3,8 @@
 # stage1.sh — stage 1 of the Rust-style staged bootstrap (Linux and macOS):
 #
 #   stage0  the downloaded seed + its precompiled lib (.fly/bootstrap/stage0, set up by
-#           stage0.sh — which also fetches LLVM). From 0.19 the seed is the
-#           0.18.0 self-host release.
+#           stage0.sh — which also fetches LLVM). From 0.20 the seed is the
+#           0.19.0 self-host release.
 #   stage1  THIS SCRIPT: the seed runs `fly build` on the workspace — the root
 #           Manifest.fly (runtime, TLS archives, std, the LLVM pieces), then the
 #           packages of Workspace.fly (compiler, driver, tools/lsp,
@@ -63,7 +63,7 @@ SEED_LIB="$(pwd)/.fly/bootstrap/stage0/lib"
 # finds at <exe>/../lib/clang/<its major>/ — from the hardlink that is this
 # stage's lib/. The seed's own copy goes there before the build: the copy targets
 # add the tree's lib/clang only later. (The 0.17.0 seed was on LLVM 20 while the
-# tree moved to 22, fly-lang/fly#372; the 0.18.0 seed is on 22, as the tree.)
+# tree moved to 22, fly-lang/fly#372; the seeds from 0.18.0 are on 22, as the tree.)
 if [ -d "$SEED_LIB/clang" ]; then
     cp -R "$SEED_LIB/clang" "$OUT/lib/"
 fi

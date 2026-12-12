@@ -1,2 +1,0 @@
-The v0.18.0 seed lets a static method of a generic class name the class's type parameter
-(fly-lang/fly#427).

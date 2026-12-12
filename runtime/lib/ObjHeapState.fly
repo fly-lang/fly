@@ -192,8 +192,7 @@ public void thread_flag(pointer out) {
 
 // thread_entry — the address of the C function a new thread starts in. The
 // compiler answers this call itself, with a function it emits in the calling
-// module; this body serves a program built by the 0.18.0 seed, which has no
-// such function: 0, and fly.sync.spawn fails.
+// module; this body only gives the call something to resolve to.
 public void thread_entry(pointer out) {
     out = 0
 }
@@ -201,7 +200,7 @@ public void thread_entry(pointer out) {
 // err_raise — the failure in the slot `src` becomes the failure of the calling
 // function (attached to it when it already has one), which then returns as
 // failed. The compiler answers this call itself (err_attach on the caller's
-// slot) and gives true; this body serves the 0.18.0 seed: false.
+// slot) and gives true; this body only gives the call something to resolve to.
 public void err_raise(const pointer src, bool out) {
     out = false
 }
@@ -212,7 +211,7 @@ public void err_raise(const pointer src, bool out) {
 // in place of the caller's: a failure of the body stays in the slot and the
 // caller goes on, to raise it later with err_raise (fly.sync.Mutex.with
 // unlocks in between). The compiler answers this call itself and gives true.
-// This body serves a std built by the 0.18.0 seed: false, nothing was called.
+// This body only gives the call something to resolve to.
 public void fn_run(const pointer at, const pointer slot, bool out) {
     out = false
 }
@@ -221,8 +220,7 @@ public void fn_run(const pointer at, const pointer slot, bool out) {
 // 8-byte atomics of fly.sync.AtomicLong (fly-lang/fly#217). The compiler
 // answers these calls itself, with LLVM atomic instructions, as it does for
 // the 4-byte ones (CodeGenIntrinsics.genAtomic64). These bodies, plain reads
-// and writes, serve a std built by the 0.18.0 seed, whose programs have one
-// thread (fly.sync.spawn fails there).
+// and writes, only give the calls something to resolve to.
 public void atomic_load_i64(const pointer addr, long out) {
     llvm.ptrReadLong(addr, 0, out)
 }
