@@ -1,0 +1,29 @@
+namespace probe.twice
+
+// The library of the probe (see compiler/test/probes/LibProbeSuite.fly), built
+// twice from the same source into two directories, lib_a/ and lib_b/: the
+// program finds its header in both, as a program that gives -L a copy of the
+// standard library's headers does (fly-lang/fly#439). lib_b/ keeps its headers
+// alone, so the functions are linked once.
+public class Box {
+    public int v = 0
+}
+
+public int, Box open(const int v) {
+    Box b = new Box()
+    b.v = v
+    return v + 1, b
+}
+
+// Overloads stay apart: the arguments choose between them.
+public int, int split(const int v) {
+    return v / 10, v % 10
+}
+
+public int, int split(const string s, const int v) {
+    return v / 100, v % 100
+}
+
+public int one(const int v) {
+    return v + 5
+}

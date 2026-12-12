@@ -352,11 +352,12 @@ public class Registry {
             if s.getKind() == SymbolKind.FUNCTION {
                 if outArgsSupplied(s, types) {
                     // one function may be listed twice: by its file and by its
-                    // namespace, which the file sees too
+                    // namespace, which the file sees too, or by its header in two
+                    // library directories (fly-lang/fly#439)
                     if full == null {
                         full = s
                         fullCount = 1
-                    } elsif s != full {
+                    } elsif s != full && sameParams(s, full) == false {
                         fullCount = fullCount + 1
                     }
                 }
@@ -783,6 +784,17 @@ public Symbol firstOf(const List<Symbol> syms) {
         }
     }
     return r
+}
+
+// sameParams — do two functions take the same explicit parameters? Overloads
+// differ in them, so two such symbols stand for one function.
+public bool sameParams(const Symbol a, const Symbol b) {
+    List<SemaType> pa = a.getParamTypes()
+    List<SemaType> pb = b.getParamTypes()
+    if pa == null || pb == null {
+        return false
+    }
+    return signaturesEqual(pa, pb)
 }
 
 // signaturesEqual — same arity and each type isEquals.

@@ -22,6 +22,8 @@ import fly.data.List
 //              (fly-lang/fly#287);
 //              lib/header-expect.txt, when present: fragments its .fly.h must hold
 //              (`!fragment`: must not), fly-lang/fly#317;
+//              lib/headers-only.txt, when present: the archive is dropped and
+//              the directory gives its headers alone (fly-lang/fly#439);
 //   dyn/       (or dyn_<x>/) compiled with --lib-dyn instead: a dynamic library
 //              and its .fly.h, written next to the program, where a program
 //              looks for its dynamic libraries on every system (fly-lang/fly#289);
@@ -208,6 +210,9 @@ string buildLibs(const string fly, const string src, const string dir, const str
                         why = str.concat(str.concat("--lib ", sub), " produced no archive or no header")
                     } else {
                         why = headerExpect(path.join(src, sub), libDir, sub)
+                        if fs.exists(path.join(path.join(src, sub), "headers-only.txt")) {
+                            fs.del(archive)
+                        }
                         libArgs.add("-L")
                         libArgs.add(libDir)
                     }
