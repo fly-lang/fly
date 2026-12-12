@@ -41,6 +41,17 @@ void syncFill(const SyncBox box, const int n) {
     box.n = n
 }
 
+// syncOutlast — keep the calling thread alive for up to a minute: for a case
+// whose process another thread must stop. It ends long before that when the
+// program works, and no slow machine makes the case end first.
+void syncOutlast() {
+    int i = 0
+    while i < 600 {
+        syncPause(100)
+        i = i + 1
+    }
+}
+
 void syncPause(const long millis) {
     time.Duration d = new time.Duration()
     d.nsec = millis * 1000000
@@ -97,16 +108,18 @@ void syncWaitJoined(const SyncBox box) wait {
     delete t
 }
 
-int syncWaitWipe(const int n) wait wipe {
+// `local` is an object of the call, which `wipe` frees: the thread reads it
+// after the body has ended, so it must still be there. Nothing is read from the
+// thread before the `}`: what the thread wrote is seen by the caller, after the
+// call. The pause only makes the thread outlast the body; the case passes
+// whichever ends first.
+void syncWaitWipe(const SyncBox seen, const int n) wait wipe {
     SyncBox local = new SyncBox()
-    SyncBox out = new SyncBox()
+    local.n = n
     sync.Thread t = sync.spawn(() {
         syncPause(50)
-        syncFill(local, n)
-        syncFill(out, local.n + 1)
+        syncFill(seen, local.n + 1)
     })
-    syncPause(100)
-    return out.n
 }
 
 int syncWipeWait(const SyncBox seen, const int n) wipe wait {
@@ -180,7 +193,10 @@ suite SyncSuite {
             delete box
         }
         case "wait wipe: the objects are released after the threads end": {
-            assert.assertEqI(syncWaitWipe(4), 5, 651)
+            SyncBox seen = new SyncBox()
+            syncWaitWipe(seen, 4)
+            assert.assertEqI(seen.n, 5, 651)
+            delete seen
         }
         case "wipe wait: the same, in the other order": {
             SyncBox seen = new SyncBox()
@@ -308,7 +324,7 @@ suite SyncSuite {
                 fail 42, "nobody joined"
             })
             delete t
-            syncPause(2000)
+            syncOutlast()
         } expect fail 42, "nobody joined"
         case "a thread that ended in a failure, deleted without join, stops the program": {
             sync.Thread t = sync.spawn(() {
@@ -316,6 +332,8 @@ suite SyncSuite {
             })
             syncPause(200)
             delete t
+            // a thread that had not ended yet stops the program when it does
+            syncOutlast()
         } expect fail 43, "ended before the delete"
     }
 
@@ -411,7 +429,7 @@ suite SyncSuite {
                 fail 54, "nobody waited"
             })
             delete g
-            syncPause(2000)
+            syncOutlast()
         } expect fail 54, "nobody waited"
     }
 
