@@ -638,8 +638,8 @@ public class CodeGenIntrinsics {
 
     // genAtomic64 — the runtime's four 8-byte atomics (fly-lang/fly#217) become
     // LLVM atomic instructions, sequentially consistent, in the caller; their
-    // bodies in the runtime serve a std built by the 0.18.0 seed. Returns false
-    // for any other function.
+    // bodies in the runtime only give the calls something to resolve to. Returns
+    // false for any other function.
     //   atomic_load_i64(addr, out)                     load atomic
     //   atomic_store_i64(addr, val)                    atomicrmw xchg
     //   atomic_cas_i64(addr, expected, desired, out)   cmpxchg; out = the value found
@@ -713,7 +713,8 @@ public class CodeGenIntrinsics {
 
     // genThreadBuiltin — three runtime functions only generated code can answer
     // (fly-lang/fly#414), which fly.sync calls; their bodies in the runtime
-    // serve a std built by the 0.18.0 seed. Returns false for any other function.
+    // only give the calls something to resolve to. Returns false for any other
+    // function.
     //   fn_run(at, slot, out) the function value stored at `at` called with the
     //                         failure slot `slot` in place of the current one,
     //                         and no check after it; out = true

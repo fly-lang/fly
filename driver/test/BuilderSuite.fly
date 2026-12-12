@@ -202,6 +202,17 @@ suite BuilderSuite {
             delete b
             delete m
         }
+        case "a profile with traceCalls builds with --trace-calls": {
+            // fly-lang/fly#236: the option was only on the direct command line
+            Manifest m = new Manifest()
+            BuildProfile p = new BuildProfile()
+            p.setTraceCalls(true)
+            m.addProfile("debug", p)
+            Builder b = new Builder(m, "debug", false)
+            assert.assertStr(b.profileFlags(), "-O0 --debug-symbols --trace-calls", 798)
+            delete b
+            delete m
+        }
         case "lib passes use --lib-dyn / --lib (never the removed --shared)": {
             // Regression: buildTarget once passed `--shared`, which the driver
             // dropped — under the unknown-option hard error every dynamic lib

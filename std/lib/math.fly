@@ -385,29 +385,44 @@ public double trunc(const double x) {
     return res
 }
 
+// roundTo — the double nearest to `x` rounded to `n` decimals; to tens, hundreds
+// and so on when n is negative. A number with nothing to round at that place (a
+// large one, inf, nan) comes back as it is: scaled, it could pass the largest
+// double and read as inf (fly-lang/fly#464).
 public double roundTo(const double x, const int n) {
-    double res
     double factor = 1.0
-    int k = n
-    if k >= 0 {
+    double r = 0.0
+    if n >= 0 {
+        // past 10^400 the factor is inf whatever n is
         int i = 0
-        while i < k {
+        while i < n && i < 400 {
             factor = factor * 10.0
             i = i + 1
         }
-        double r = 0.0
-        llvm.round(x * factor, r)
-        res = r / factor
-    } else {
-        while k < 0 {
-            factor = factor * 10.0
-            k = k + 1
+        double scaled = x * factor
+        // from 2^52 up a double has no digits after the point; false for inf
+        // and for nan (0.0 scaled by an inf factor) too
+        if (scaled > -4503599627370496.0 && scaled < 4503599627370496.0) == false {
+            return x
         }
-        double r = 0.0
-        llvm.round(x / factor, r)
-        return r * factor
+        llvm.round(scaled, r)
+        return r / factor
     }
-    return res
+    if x != x || x == x + x {
+        return x                            // nan, inf, 0
+    }
+    int k = n
+    int steps = 0
+    while k < 0 && steps < 400 {
+        factor = factor * 10.0
+        k = k + 1
+        steps = steps + 1
+    }
+    if factor == factor + factor {
+        return 0.0                          // any number is nearer to 0 than to 10^309
+    }
+    llvm.round(x / factor, r)
+    return r * factor
 }
 
 // ── Classification ────────────────────────────────────────────────────────────

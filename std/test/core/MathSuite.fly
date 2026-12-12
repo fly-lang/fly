@@ -315,6 +315,29 @@ suite MathSuite {
             assert.assertApprox(math.roundTo(1234.0, 0 - 2), 1200.0, 520)
             assert.assertApprox(math.roundTo(1250.0, 0 - 2), 1300.0, 521)
         }
+        // fly-lang/fly#464: scaling a large number gave inf
+        case "roundTo of a number with nothing to round at that place": {
+            assert.assertTrue(math.roundTo(1e300, 10) == 1e300, 522)
+            assert.assertTrue(math.roundTo(-1e300, 10) == -1e300, 523)
+            assert.assertTrue(math.roundTo(9007199254740993.0, 3) == 9007199254740993.0, 524)
+            assert.assertTrue(math.roundTo(1.5, 400) == 1.5, 525)
+            assert.assertTrue(math.roundTo(1e-5, 1000000000) == 1e-5, 526)
+            assert.assertTrue(math.roundTo(0.0, 400) == 0.0, 527)
+            assert.assertTrue(math.roundTo(5e-324, 2) == 0.0, 528)
+        }
+        case "roundTo to a power of ten no double reaches": {
+            assert.assertTrue(math.roundTo(1e300, 0 - 400) == 0.0, 529)
+            assert.assertTrue(math.roundTo(123.0, 0 - 1000000000) == 0.0, 530)
+            assert.assertTrue(math.roundTo(1e300, 0 - 10) == 1e300, 531)
+        }
+        case "roundTo of inf and nan": {
+            double zero = 0.0
+            double inf = 1.0 / zero
+            assert.assertTrue(math.isInf(math.roundTo(inf, 2)), 532)
+            assert.assertTrue(math.isInf(math.roundTo(inf, 0 - 2)), 533)
+            assert.assertTrue(math.isNaN(math.roundTo(zero / zero, 2)), 534)
+            assert.assertTrue(math.isNaN(math.roundTo(zero / zero, 0 - 2)), 535)
+        }
     }
 
     // ── isNaN / isInf / isFinite / approxEqual / copySign ────────────────────

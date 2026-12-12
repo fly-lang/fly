@@ -1,0 +1,18 @@
+// fly-lang/fly#442: the class's type parameter does not exist in the constraint
+// of a static method's own type parameter, whatever is declared before it.
+import fly.data.Comparable
+
+class Last<T> {
+    T v
+
+    int size() {
+        return 1
+    }
+
+    static int count<U : Comparable<T>>(const U u) {
+        return 1
+    }
+}
+
+void main() {
+}

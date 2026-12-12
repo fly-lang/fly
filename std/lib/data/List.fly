@@ -47,7 +47,7 @@ public class List<T> : Iterable<T> {
     // strings, enums and structs by value, a class by its own equals
     // (fly-lang/fly#387). A walk from the first element.
     public bool has<T : Equatable<T>>(const T val) {
-        return this.slots.hasIn<T>(this.slots, val)
+        return this.slots.has(val)
     }
 
     // insert — `val` becomes the element at `idx`, the ones from `idx` on move up
@@ -65,7 +65,7 @@ public class List<T> : Iterable<T> {
     // stable (equal elements may change places): introsort, see RawList.sort.
     public void sort<T : Comparable<T>>() {
         this.mods = this.mods + 1
-        this.slots.sortIn<T>(this.slots)
+        this.slots.sort()
     }
 
     // sort(cmp) — the elements in the order of `cmp` (fly-lang/fly#380): < 0 when

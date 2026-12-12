@@ -86,6 +86,12 @@ public class Resolver : ASTVisitor {
     // the lambdas named so far: `lambda.N` (fly-lang/fly#377)
     int lambdaCounter
     SemaError currentErrorHandler
+    // the handle whose failure `error.code`, `error.message`, `error.trace` and
+    // `fail error` read here: the last one, until the next `handle` or the end of
+    // the block that holds it; null when there is none (fly-lang/fly#444)
+    SemaHandleStmt handled
+    // the one an `if error` around this code found failed (fly-lang/fly#428)
+    SemaHandleStmt failedHandle
 
     // true while visiting a preloaded .fly.h module: its functions/classes are
     // tagged fromHeader so codegen declares (external) but does not define them.
@@ -131,6 +137,10 @@ public class Resolver : ASTVisitor {
     bool deferInits
     List<SemaClassAttribute> pendingInits
 
+    // The enums with a written value (fly-lang/fly#443): a value may name a
+    // `static const` field, so it waits for every class to have its members.
+    List<SemaEnumType> pendingEnums
+
     // The constraints of an instance named before the bodies (a field, a
     // signature, a base) are checked once every class has its members
     // (fly-lang/fly#382, ResolverBound).
@@ -153,6 +163,7 @@ public class Resolver : ASTVisitor {
         this.inBodies = false
         this.deferInits = false
         this.pendingInits = new List<SemaClassAttribute>()
+        this.pendingEnums = new List<SemaEnumType>()
         this.pendingBounds = new List<BoundCheck>()
         this.boundReports = new List<string>()
         this.unusedPending = new List<Symbol>()
@@ -165,6 +176,8 @@ public class Resolver : ASTVisitor {
         this.loopDepth = 0
         this.switchDepth = 0
         this.handleDepth = 0
+        this.handled = null
+        this.failedHandle = null
         this.outVarCounter = 0
         this.nrvoName = ""
         this.stmtExits = false
@@ -206,6 +219,7 @@ public class Resolver : ASTVisitor {
         delete this.seenSigs
         delete this.thisValues
         delete this.pendingInits
+        delete this.pendingEnums
         int bi = (int)this.pendingBounds.size() - 1
         while bi >= 0 {
             BoundCheck bc = this.pendingBounds.get(bi)
@@ -224,6 +238,10 @@ public class Resolver : ASTVisitor {
     }
     public void addPendingInit(const SemaClassAttribute attr) {
         this.pendingInits.add(attr)
+    }
+
+    public void addPendingEnum(const SemaEnumType en) {
+        this.pendingEnums.add(en)
     }
 
     public bool getThisWatch() {
@@ -311,6 +329,18 @@ public class Resolver : ASTVisitor {
     }
     public void exitHandle() {
         this.handleDepth = this.handleDepth - 1
+    }
+    public SemaHandleStmt getHandled() {
+        return this.handled
+    }
+    public void setHandled(const SemaHandleStmt h) {
+        this.handled = h
+    }
+    public SemaHandleStmt getFailedHandle() {
+        return this.failedHandle
+    }
+    public void setFailedHandle(const SemaHandleStmt h) {
+        this.failedHandle = h
     }
     public SemaError getCurrentErrorHandler() {
         return this.currentErrorHandler
@@ -1174,6 +1204,11 @@ public class Resolver : ASTVisitor {
         // can walk its fields (fly-lang/fly#341)
         if ResolverClass.checkStructCycles(this, classes) {
             return
+        }
+
+        // the enums' written values, before any constant is read
+        for en in this.pendingEnums {
+            ResolverClass.resolveEnumValues(this, en)
         }
 
         // the field initializers, now that every class has its members; one may

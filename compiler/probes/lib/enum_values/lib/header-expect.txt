@@ -1,0 +1,4 @@
+BAD = 1,
+WORSE,
+FAR = 42,
+BELOW = -5

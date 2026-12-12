@@ -5,7 +5,6 @@ import fly.hash
 import fly.os.proc
 import fly.os.fs
 import fly.os.env
-import fly.os.path
 
 // ─────────────────────────────────────────────────────────────────────────────
 // subprocess helpers — NO SHELL.
@@ -67,7 +66,7 @@ public void dropTmpPath(const string p) {
 // what the callers want (git prints a usable answer and still fails sometimes).
 public string captureArgs(const string prog, const pointer h, int rcOut) {
     string tmp = tmpPath("flycap")
-    int rc = proc.execCapture(programPath(prog), h, tmp)
+    int rc = proc.execCapture(prog, h, tmp)
     rcOut = rc
     string data = ""
     if fs.exists(tmp) {
@@ -80,52 +79,7 @@ public string captureArgs(const string prog, const pointer h, int rcOut) {
 // runArgs — run `prog` with the ArgList `h`, output inherited; returns the exit
 // code, or -1 if the program could not be spawned.
 public int runArgs(const string prog, const pointer h) {
-    return proc.exec(programPath(prog), h)
-}
-
-// programPath — the program `prog` names, found in $PATH when it is a bare
-// name: proc_exec is execv on Linux and macOS, which does not search $PATH, so
-// a bare `git` never started there and every git dependency failed
-// (fly-lang/fly#419). On Windows each directory is probed for `prog` and
-// `prog.exe`. A name with a directory, or one not found, is returned as it is
-// (its run then fails with the usual "could not be spawned").
-public string programPath(const string prog) {
-    if str.contains(prog, "/") || str.contains(prog, "\\") || path.isAbsolute(prog) {
-        return prog
-    }
-    bool win = str.equals(env.osname(), "windows")
-    string sep = ":"
-    if win {
-        sep = ";"
-    }
-    string pathEnv = env.get("PATH")
-    if str.isEmpty(pathEnv) && win == false {
-        pathEnv = "/usr/bin:/bin"
-    }
-    int len = str.len(pathEnv)
-    int from = 0
-    while from < len {
-        int rel = str.indexOf(str.substring(pathEnv, from, len), sep)
-        int end = len
-        if rel >= 0 {
-            end = from + rel
-        }
-        string dir = str.substring(pathEnv, from, end)
-        if str.isEmpty(dir) == false {
-            string cand = path.join(dir, prog)
-            if fs.exists(cand) && fs.isDir(cand) == false {
-                return cand
-            }
-            if win {
-                string candExe = str.concat(cand, ".exe")
-                if fs.exists(candExe) && fs.isDir(candExe) == false {
-                    return candExe
-                }
-            }
-        }
-        from = end + 1
-    }
-    return prog
+    return proc.exec(prog, h)
 }
 
 // trimTrailingNewline — drop a single trailing '\n'/'\r\n' (command output tidy).

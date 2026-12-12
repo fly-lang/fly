@@ -1,0 +1,19 @@
+// --no-error-trace: the enum stays, where the failure comes from goes, with the
+// names of the files and of the functions (fly-lang/fly#446).
+import fly.os.io
+
+public enum AppError {
+    BAD_PORT = 1
+}
+
+void zebraFunction() {
+    fail AppError.BAD_PORT, "empty port"
+}
+
+void main() {
+    handle {
+        zebraFunction()
+    }
+    io.printLn("[{error.trace}] {error.code == AppError.BAD_PORT} {error.message}")
+    zebraFunction()
+}

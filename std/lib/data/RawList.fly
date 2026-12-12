@@ -110,7 +110,16 @@ public final class RawList<T> {
 
     // has — an element equal to `val` is in the buffer: a walk from the first.
     public bool has<T : Equatable<T>>(const T val) {
-        return this.hasIn<T>(this, val)
+        pointer i = 0
+        while i < this.len {
+            T e
+            fly.llvm.slotReadT(this.items, i * this.stride, e)
+            if e.equals(val) {
+                return true
+            }
+            i = i + 1
+        }
+        return false
     }
 
     // sort — the elements in their natural order, by compare(): numbers by
@@ -131,34 +140,6 @@ public final class RawList<T> {
     // element still in the buffer.
     public void sort(const (int)(const T, const T) cmp) {
         this.sortBy(this.depthFor(this.len), cmp)
-    }
-
-    // hasIn — `list.has(val)`, for a class whose own type parameter stands for
-    // the element: a container calls `this.slots.hasIn<T>(this.slots, val)`.
-    // The buffer looked in is `list`, not this one. The v0.18.0 seed checks a
-    // restricted method called on another class's buffer against the wrong `T`
-    // (fly-lang/fly#426); a generic method with its own type parameter is
-    // checked against the caller's. Each of these methods names its parameter
-    // apart (H, S here, Q, R in RawRing) for the same seed: it takes two `E` of
-    // two templates for one.
-    public bool hasIn<H : Equatable<H>>(const RawList<H> list, const H val) {
-        pointer i = 0
-        while i < list.len {
-            H e
-            fly.llvm.slotReadT(list.items, i * list.stride, e)
-            if e.equals(val) {
-                return true
-            }
-            i = i + 1
-        }
-        return false
-    }
-
-    // sortIn — `list.sort()`, for a class whose own type parameter stands for
-    // the element: a container calls `this.slots.sortIn<T>(this.slots)` (see
-    // hasIn).
-    public void sortIn<S : Comparable<S>>(const RawList<S> list) {
-        list.sortWithin(list.depthFor(list.len))
     }
 
     // clear — every element goes; the storage stays for the next add().
@@ -216,9 +197,9 @@ public final class RawList<T> {
     }
 
     // depthFor — the quicksort levels before heapsort takes over: 2·log2(n). An
-    // instance method: the v0.18.0 seed, which compiles the std, crashes on a
-    // static one called as RawList.depthFor (fly-lang/fly#427); static once the
-    // seed has the fix.
+    // instance method: called as the static RawList.depthFor from sort, the
+    // v0.19.0 seed loses the T of the restricted methods after it ("unknown
+    // type 'T'" on sortWithin).
     private int depthFor(const pointer n) {
         int depth = 0
         pointer m = n

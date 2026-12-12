@@ -1,0 +1,166 @@
+namespace app
+
+import fly.data.List
+import fly.os.io
+import fly.str
+
+// What `--trace-calls` logs (fly-lang/fly#236): the values a call takes, what it
+// returns and the failure that leaves it, for each kind of type.
+
+public enum AppError {
+    NO_USER = 1,
+    LOCKED
+}
+
+public enum Mode {
+    FAST = 3,
+    SLOW = 9
+}
+
+public struct Point {
+    int x
+    int y
+}
+
+public struct Line {
+    Point a
+    Point b
+    string label
+    double w
+}
+
+public interface Shape {
+    int area()
+}
+
+public class Sq : Shape {
+
+    int side
+
+    public Sq(const int side) {
+        this.side = side
+    }
+
+    public int area() {
+        return this.side * this.side
+    }
+
+    public static int twice(const int n) {
+        return n * 2
+    }
+}
+
+int add(const int a, const int b) {
+    return a + b
+}
+
+int, int divmod(const int a, const int b) {
+    return a / b, a % b
+}
+
+Point mk(const int x, const int y) {
+    Point p = {x = x, y = y}
+    return p
+}
+
+Line span(const Point a, const Point b, const string label) {
+    Line l = {a = a, b = b, label = label, w = 1.5}
+    return l
+}
+
+int measure(const Shape s, const Sq q, const Mode m) {
+    if s == null || q == null || m == Mode.FAST {
+        return 0
+    }
+    return s.area()
+}
+
+string cut(const string s, const byte b, const ulong big, const float f, const bool on) {
+    if on && b > 0 && big > 0 && f > 0.0 {
+        return s
+    }
+    return ""
+}
+
+int apply(const (int)(const int) f, const int v) {
+    return f(v)
+}
+
+T same<T>(const T v) {
+    return v
+}
+
+int count(const string[] names, const List<int> xs, const int[][] grid) {
+    int n = (int)xs.size()
+    for name in names {
+        n = n + str.len(name)
+    }
+    for row in grid {
+        for cell in row {
+            n = n + cell
+        }
+    }
+    return n
+}
+
+void find(const string name) {
+    if name == "" {
+        fail AppError.NO_USER, "no user with an empty name"
+    }
+}
+
+void load(const string name) {
+    find(name)
+}
+
+void guarded() {
+    handle {
+        fail 5, "handled here"
+    }
+}
+
+void boom(const int n) {
+    if n > 2 {
+        fail 7, "too big: {n}"
+    }
+    fail 9
+}
+
+void main() {
+    int s = add(1, 2)
+    int q = 0
+    int r = 0
+    q, r = divmod(17, 5)
+    Point p = mk(1, 2)
+    Line l = span(p, p, "a \"quoted\"\tline\nwith\\stuff")
+    Sq sq = new Sq(4)
+    int a = measure(sq, sq, Mode.SLOW)
+    int z = measure(null, null, Mode.FAST)
+    string c = cut("0123456789012345678901234567890123456789012345678901234567890123456789", 255,
+            18446744073709551615, 2.5, true)
+    string u = cut("ààààààààààààààààààààààààààààààààààààààà", 0, 0, 0.0, false)
+    int f = apply((const int x) { return x + 1 }, 41)
+    int t = Sq.twice(same(21))
+    string w = same("w")
+    // exactly the 64 bytes a line shows, and a control character
+    string full = same("0123456789012345678901234567890123456789012345678901234567890123")
+    string ctl = same("bell\x07del\x7Fend")
+    List<int> xs = new List<int>()
+    xs.add(5)
+    string[] names = {"a", "b"}
+    int[][] grid = {{1, 2}, {3}}
+    int n = count(names, xs, grid)
+    delete xs
+    delete sq
+    guarded()
+    handle {
+        load("")
+    }
+    handle {
+        boom(2)
+    }
+    io.printLn("{s} {q} {r} {l.label} {a} {z} {c} {u} {f} {t} {w} {str.len(full)} {str.len(ctl)} {n}")
+    io.printLn("{error.code} '{error.message}'")
+    io.printLn(error.trace)
+    boom(3)
+}

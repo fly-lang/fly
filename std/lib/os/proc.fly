@@ -3,6 +3,9 @@ namespace fly.os.proc
 import fly.llvm
 import fly.runtime
 import fly.mem
+import fly.os.env
+import fly.os.path
+import fly.str
 
 // ── Process spawning ──────────────────────────────────────────────────────────
 //
@@ -12,6 +15,10 @@ import fly.mem
 // inheriting the current environment, blocks until it finishes, and returns the
 // child exit code. This unblocks invoking external tools (e.g. the LLVM linker)
 // from Fly.
+//
+// A program name with no directory part is searched in PATH, and only there, with
+// the same rule on every system (programFile, fly-lang/fly#425): "git" never
+// starts a file of the current directory, "./git" does.
 //
 // The argument vector is a non-generic heap "ArgList" handle rather than a
 // fly.data.List<string>: a monomorphized generic instance cannot currently be
@@ -50,6 +57,70 @@ private pointer strToCstr(const string src) {
     return buf
 }
 
+// programFile — the file that starts for the program `name` (fly-lang/fly#425). A
+// name with a directory part ('/'; on Windows also '\\' and a drive's ':') is
+// returned as it is. A bare name is searched in the directories of PATH, in
+// order; an empty entry is skipped, so the current directory is searched only when
+// PATH names it. An empty PATH is /usr/bin:/bin on Linux and macOS. "" when no
+// directory holds the program: an empty name starts nothing, so the caller gets
+// the result of a missing program.
+private string programFile(const string name) {
+    bool win = str.equals(env.osname(), "windows")
+    if str.contains(name, "/") || (win && (str.contains(name, "\\") || str.contains(name, ":"))) {
+        return name
+    }
+    if str.isEmpty(name) {
+        return ""
+    }
+
+    string dirs = env.get("PATH")
+    byte sep = 58                       // ':'
+    if win {
+        sep = 59                        // ';'
+    } elsif str.isEmpty(dirs) {
+        dirs = "/usr/bin:/bin"
+    }
+    // Windows starts a file with no extension as <file>.exe: such a name is only
+    // looked for with it. "python3.12" has a '.', and may still lack it.
+    bool asIs = win == false || str.contains(name, ".")
+    int len = str.len(dirs)
+    int from = 0
+    while from < len {
+        int end = from
+        while end < len && str.byteAt(dirs, end) != sep {
+            end = end + 1
+        }
+        if end > from {
+            string file = path.join(str.substring(dirs, from, end), name)
+            if asIs && isProgram(file, win) {
+                return file
+            }
+            if win {
+                string exe = str.concat(file, ".exe")
+                if isProgram(exe, win) {
+                    return exe
+                }
+            }
+        }
+        from = end + 1
+    }
+    return ""
+}
+
+// isProgram — `file` is a regular file (links followed) that can be executed: on
+// Linux and macOS one of its execute permissions is set, as execvp skips a file it
+// may not run and goes on with the next directory.
+private bool isProgram(const string file, const bool win) {
+    pointer cfile = strToCstr(file)
+    int mode = 0
+    runtime.fs_mode(cfile, mode)
+    runtime.mem_free(cfile, 0)
+    if mode < 0 || (mode / 4096) % 16 != 8 {       // S_IFREG
+        return false
+    }
+    return win || (mode & 73) != 0                 // 0111
+}
+
 // argsNew — allocate an empty ArgList; returns its handle.
 public pointer argsNew() {
     pointer h = 0
@@ -86,7 +157,9 @@ public void argsAdd(const pointer h, const string a) {
 
 // exec — spawn 'path' with argv[0]=path followed by the ArgList args (h may be
 // 0 for none), inheriting the environment, and wait for it. Returns the child
-// exit code (0..255), 128+signo if killed by a signal, or -1 on spawn failure.
+// exit code (0..255), 128+signo if killed by a signal, or -1 on spawn failure. A
+// bare name is searched in PATH (programFile), here and in every function below;
+// a program that is not found gives 127 on Linux and macOS, -1 on Windows.
 public int exec(const string path, const pointer h) {
     int count = 0
     pointer items = 0
@@ -100,8 +173,9 @@ public int exec(const string path, const pointer h) {
     pointer argv = 0
     runtime.mem_alloc((ulong)(slots * 8), argv)
 
-    pointer cpath = strToCstr(path)
-    mem.writePtr(argv, 0, cpath)
+    pointer cname = strToCstr(path)
+    pointer cpath = strToCstr(programFile(path))
+    mem.writePtr(argv, 0, cname)
 
     int i = 0
     while i < count {
@@ -114,8 +188,9 @@ public int exec(const string path, const pointer h) {
     int code = 0
     runtime.proc_exec(cpath, argv, code)
 
-    // Free the path C-string + the argv array. The ArgList's own C-strings stay
+    // Free the path C-strings + the argv array. The ArgList's own C-strings stay
     // owned by the ArgList (released by argsFree); we only borrowed their pointers.
+    runtime.mem_free(cname, 0)
     runtime.mem_free(cpath, 0)
     runtime.mem_free(argv, (ulong)(slots * 8))
 
@@ -154,8 +229,9 @@ public int execCapture(const string path, const pointer h, const string outPath)
     pointer argv = 0
     runtime.mem_alloc((ulong)(slots * 8), argv)
 
-    pointer cpath = strToCstr(path)
-    mem.writePtr(argv, 0, cpath)
+    pointer cname = strToCstr(path)
+    pointer cpath = strToCstr(programFile(path))
+    mem.writePtr(argv, 0, cname)
 
     int i = 0
     while i < count {
@@ -169,6 +245,7 @@ public int execCapture(const string path, const pointer h, const string outPath)
     int code = 0
     runtime.proc_exec_redirect(cpath, argv, cout, code)
 
+    runtime.mem_free(cname, 0)
     runtime.mem_free(cpath, 0)
     runtime.mem_free(cout, 0)
     runtime.mem_free(argv, (ulong)(slots * 8))
@@ -195,8 +272,9 @@ public int execCaptureAll(const string path, const pointer h, const string outPa
     pointer argv = 0
     runtime.mem_alloc((ulong)(slots * 8), argv)
 
-    pointer cpath = strToCstr(path)
-    mem.writePtr(argv, 0, cpath)
+    pointer cname = strToCstr(path)
+    pointer cpath = strToCstr(programFile(path))
+    mem.writePtr(argv, 0, cname)
 
     int i = 0
     while i < count {
@@ -211,6 +289,7 @@ public int execCaptureAll(const string path, const pointer h, const string outPa
     int code = 0
     runtime.proc_exec_redirect2(cpath, argv, cout, cerr, code)
 
+    runtime.mem_free(cname, 0)
     runtime.mem_free(cpath, 0)
     runtime.mem_free(cout, 0)
     runtime.mem_free(cerr, 0)
@@ -238,8 +317,9 @@ public pointer start(const string path, const pointer h, const string logPath) {
     pointer argv = 0
     runtime.mem_alloc((ulong)(slots * 8), argv)
 
-    pointer cpath = strToCstr(path)
-    mem.writePtr(argv, 0, cpath)
+    pointer cname = strToCstr(path)
+    pointer cpath = strToCstr(programFile(path))
+    mem.writePtr(argv, 0, cname)
 
     int i = 0
     while i < count {
@@ -253,6 +333,7 @@ public pointer start(const string path, const pointer h, const string logPath) {
     pointer ph = 0
     runtime.proc_start_log(cpath, argv, clog, ph)
 
+    runtime.mem_free(cname, 0)
     runtime.mem_free(cpath, 0)
     runtime.mem_free(clog, 0)
     runtime.mem_free(argv, (ulong)(slots * 8))

@@ -323,6 +323,30 @@ suite SharedStringsSuite {
             assert.assertEqL(countOf(t), 1, 804)
             assert.assertTrue(str.startsWith(t, "cdyy"), 805)
         }
+        // fly-lang/fly#455: a buffer that grew has room to spare: the next append
+        // writes there, unless somebody else holds the string
+        case "a grown buffer takes the next appends in place": {
+            string s = "a" + "b"
+            for i in 1..500 {
+                s += "0123456789"
+            }
+            s += "x"
+            s += "y"
+            assert.assertEqI(str.len(s), 5004, 859)
+            string keep = s
+            s += "z"
+            assert.assertEqI(str.len(keep), 5004, 860)
+            assert.assertTrue(str.endsWith(keep, "89xy"), 861)
+            assert.assertTrue(str.endsWith(s, "89xyz"), 862)
+            assert.assertEqL(countOf(keep), 1, 863)
+            assert.assertEqL(countOf(s), 1, 864)
+            keep += keep
+            keep += keep
+            assert.assertEqI(str.len(keep), 20016, 865)
+            assert.assertTrue(str.startsWith(keep, "ab0123"), 866)
+            assert.assertTrue(str.endsWith(keep, "89xy"), 867)
+            assert.assertEqI(str.count(keep, "xyab0"), 3, 868)
+        }
         case "an append never changes a sharer": {
             string a = "base" + "1"
             string b = a

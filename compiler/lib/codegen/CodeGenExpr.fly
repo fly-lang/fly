@@ -57,6 +57,12 @@ public class CodeGenExpr : SemaVisitor {
     pointer handleDepth    // frames.size() when handleSafe was set: the frames above it
                            // are the ones a failure leaves on its way to handleSafe
     string lastStrLit      // text of the last string LITERAL gen'd (bridge symbol capture)
+    pointer failFn         // the function constant of this body (CodeGenFailInfo), 0 until asked for
+    pointer failExit       // the exit its failures share (CodeGenError.returnFailing), 0 until one leaves
+    pointer failExitSlot   // the error slot that exit hands back
+    bool pathKept          // does anything read the path of a failure raised here? Not in a `handle`
+                           // whose failure no code reads
+    SourceLocation callLoc // the call being generated: where a failure of it is noted
     string traceName       // --trace-calls: this function's pretty name; "" = not traced
     string staticInitOf    // the class whose lazy static initializers are being emitted, or ""
     int staticInitAt       // the ordinal of the one being emitted
@@ -98,6 +104,11 @@ public class CodeGenExpr : SemaVisitor {
         this.relayReturns = false
         this.caseDepth = 0
         this.lastErrPtr = 0
+        this.failFn = 0
+        this.failExit = 0
+        this.failExitSlot = 0
+        this.pathKept = true
+        this.callLoc = null
         this.handleSafe = 0
         this.handleDepth = 0
         this.lastStrLit = ""
@@ -248,6 +259,28 @@ public class CodeGenExpr : SemaVisitor {
     // SemaStringValue downcast (none exists) or a new base virtual (vtable-shift).
     public string getLastStrLit() {
         return this.lastStrLit
+    }
+    public pointer getFailFn() {
+        return this.failFn
+    }
+    public void setFailFn(const pointer f) {
+        this.failFn = f
+    }
+    public pointer getFailExit() {
+        return this.failExit
+    }
+    public pointer getFailExitSlot() {
+        return this.failExitSlot
+    }
+    public void setFailExit(const pointer bb, const pointer slot) {
+        this.failExit = bb
+        this.failExitSlot = slot
+    }
+    public bool keepsPath() {
+        return this.pathKept
+    }
+    public void setKeepsPath(const bool k) {
+        this.pathKept = k
     }
     public pointer getErrPtr() {
         return this.errPtr
@@ -414,7 +447,7 @@ public class CodeGenExpr : SemaVisitor {
             this.nn.capturing = true
             this.nn.captured = false
         }
-        CodeGenError.failNullAt(this, str.concat("null reference: ", what))
+        CodeGenError.failAt(this, CodeGenError.nullCode(), str.concat("null reference: ", what))
         if pending {
             this.nn.capturing = false
             this.nn.pend(br, recv, this.nn.captured)
@@ -461,18 +494,48 @@ public class CodeGenExpr : SemaVisitor {
         this.position(okBB)
     }
 
-    // stmtWhere — "<file>:<line>:<col>" of the statement being generated, or ""
-    // when it has no usable location.
-    public string stmtWhere() {
+    // sourceFile — the file of the function being generated, as stmtPlace names it;
+    // "" when it was not written in one (a default constructor).
+    public string sourceFile() {
+        ASTFunction af = this.fn.getAST()
+        if af == null {
+            return ""
+        }
+        SourceLocation loc = af.getLoc()
+        if loc == null {
+            return ""
+        }
+        if loc.isInvalid() {
+            return ""
+        }
+        SourceManager sm = loc.getSourceManager()
+        if sm == null {
+            return ""
+        }
+        string path = sm.getFilename()
+        CodeGenOptions o = this.cgm.getCodeGenOpts()
+        if o != null {
+            path = remapPath(path, o.getDebugPrefixMap())
+        }
+        return path
+    }
+
+    // callPlace — line and column of the call being generated, else of the
+    // statement.
+    public int, int callPlace() {
+        if this.callLoc != null {
+            if this.callLoc.isInvalid() == false {
+                SourceManager sm = this.callLoc.getSourceManager()
+                if sm != null {
+                    return sm.getLineNumber(this.callLoc), sm.getColumnNumber(this.callLoc)
+                }
+            }
+        }
         string file = ""
         int line = 0
         int col = 0
         file, line, col = this.stmtPlace()
-        if str.isEmpty(file) {
-            return ""
-        }
-        string fl = "{file}:{line}:"
-        return str.concat(fl, str.convert(col))
+        return line, col
     }
 
     // stmtPlace — file, line and column of the statement being generated; the
@@ -695,12 +758,16 @@ public class CodeGenExpr : SemaVisitor {
             ev.setLlvmAlloca(0)
             k = k + 1
         }
+        for h in node.getKept() {
+            h.setKeptSlot(0)
+        }
         this.frames.add(node)
         int i = 0
         CodeGenDebug dbg = this.cgm.getDebug()
         while i < content.size() {
             SemaStmt s = content.get(i)
             this.curStmt = s
+            this.callLoc = null
             if dbg != null {
                 dbg.atStmt(s)
             }
@@ -814,6 +881,11 @@ public class CodeGenExpr : SemaVisitor {
             i = i - 1
             SemaBlockStmt f = this.frames.get(i)
             if f != null {
+                for h in f.getKept() {
+                    if h.getKeptSlot() != 0 {
+                        return true
+                    }
+                }
                 List<SemaLocalVar> allocs = f.getAllocs()
                 int j = 0
                 while j < allocs.size() {
@@ -859,6 +931,12 @@ public class CodeGenExpr : SemaVisitor {
     // skipped. Last declared first (fly-lang/fly#258).
     public void emitFrameCleanup(const SemaBlockStmt node) {
         if node != null {
+            // the failures kept for the code after their `handle` (fly-lang/fly#444)
+            for h in node.getKept() {
+                if h.getKeptSlot() != 0 {
+                    this.cgm.zeroErrSlot(h.getKeptSlot())
+                }
+            }
             List<SemaLocalVar> allocs = node.getAllocs()
             pointer j = allocs.size()
             while j > 0 {
@@ -959,7 +1037,7 @@ public class CodeGenExpr : SemaVisitor {
         this.setErrPtr(relErr)
         CodeGenStmt.emitDeleteSlot(this, cls, v.getLlvmAlloca())
         this.setErrPtr(errPtr)
-        this.cgm.errMerge(errPtr, relErr)
+        this.cgm.errMerge(errPtr, relErr, CodeGenFailInfo.functionInfo(this))
         if this.failCleanup == false {
             bool quiet = dtors >= 0
             if quiet {
@@ -1075,7 +1153,12 @@ public class CodeGenExpr : SemaVisitor {
     }
     // the implicit `error` variable: true when the LAST handle block recorded a
     // failure (lasterr != 0). handle blocks update the per-function lasterr slot.
+    // `error.code` and the texts read the failure the handle kept.
     public void visit(const SemaError node) {
+        if node.getPart() != 0 {
+            CodeGenFailInfo.read(this, node)
+            return
+        }
         pointer i32t
         this.llvm.int32TypeInContext(this.cgm.getCtx(), i32t)
         pointer lv
@@ -1187,6 +1270,15 @@ public class CodeGenExpr : SemaVisitor {
 
     // ── calls + member access ─────────────────────────────────────────────────
     public void visit(const SemaCall node) {
+        SourceLocation outer = this.callLoc
+        ASTCall ast = node.getAST()
+        if ast != null {
+            this.callLoc = ast.getLoc()
+        }
+        this.genCall(node)
+        this.callLoc = outer
+    }
+    void genCall(const SemaCall node) {
         if node.getCallee() != null {
             CodeGenCall.valueCall(this, node)
         } elsif node.isNew() {
@@ -1240,28 +1332,27 @@ public class CodeGenExpr : SemaVisitor {
         node.setLlvmValue(res)
     }
 
-    // ── enums (each entry is its integer index, lowered to i32) ───────────────
+    // ── enums (each entry is its value, lowered to i32) ───────────────
     public void visit(const SemaEnumEntry node) {
         pointer ty = this.lowerType(node.getType())
-        long idx = node.getIndex()
+        long idx = node.getValue()
         pointer c
         this.llvm.constInt(ty, idx, true, c)
         node.setLlvmValue(c)
     }
     // enum property access:
-    //   .value on a literal entry  → constant i32 index
+    //   .value on a literal entry  → constant i32 value
     //   .value on a variable/chain → the receiver's loaded i32 (the enum IS its value)
     //   .name  on a literal entry  → constant %string
-    //   .name  on a variable/chain → load from the enum's names table by value
+    //   .name  on a variable/chain → the enum's name for that value (CodeGenInterp.enumName)
     public void visit(const SemaEnumAccessor node) {
         SemaEnumEntry e = node.getEntry()
-        CodeGenLLVM cg = this.cgm.getCg()
 
         if node.isName() == false {
             if e != null {
                 pointer ty = this.lowerType(node.getType())
                 pointer c
-                this.llvm.constInt(ty, e.getIndex(), true, c)
+                this.llvm.constInt(ty, e.getValue(), true, c)
                 node.setLlvmValue(c)
             } else {
                 pointer rv = this.gen(node.getParent())
@@ -1270,33 +1361,14 @@ public class CodeGenExpr : SemaVisitor {
             return
         }
 
-        pointer strTy = this.cgm.getStringTy()
         if e != null {
             node.setLlvmValue(this.cgm.constStr(e.getName()))
             return
         }
 
-        // runtime name: GEP into the per-enum names table by the loaded value
-        pointer idx = this.gen(node.getParent())
-        SemaEnumType en = node.getEnumType()
-        pointer table = this.cgm.enumNamesTable(en)
-        List<SemaNode> ens = en.getNodes()
-        int n = (int)ens.size()
-        pointer arrTy
-        this.llvm.arrayType(strTy, n + 1, arrTy)
-        pointer i32t
-        this.llvm.int32TypeInContext(this.cgm.getCtx(), i32t)
-        pointer zero
-        this.llvm.constInt(i32t, 0, false, zero)
-        List<pointer> idxs = new List<pointer>()
-        idxs.add(zero)
-        idxs.add(idx)
-        pointer slot
-        cg.buildGEP2N(this.builder, arrTy, table, idxs, "enname", slot)
-        pointer loaded
-        this.llvm.buildLoad2(this.builder, strTy, slot, "ennm", loaded)
-        node.setLlvmValue(loaded)
-        delete idxs
+        // runtime name: by the loaded value
+        pointer v = this.gen(node.getParent())
+        node.setLlvmValue(CodeGenInterp.enumName(this, node.getEnumType(), v))
     }
 
     // ── error handling ────────────────────────────────────────────────────────
@@ -1345,13 +1417,11 @@ public class CodeGenExpr : SemaVisitor {
     // continue in a fresh block. Assumes this.caseEndBB != 0 and this.errPtr is the
     // case slot.
     public void emitCaseFailFast() {
-        pointer errTy = this.cgm.getErrorTy()
         pointer i32
         this.llvm.int32TypeInContext(this.cgm.getCtx(), i32)
         pointer zero
         this.llvm.constInt(i32, 0, true, zero)
-        pointer codeP
-        this.llvm.buildStructGEP2(this.builder, errTy, this.errPtr, 0, "ffc", codeP)
+        pointer codeP = this.cgm.errField(this.errPtr, 0, "ffc")
         pointer code
         this.llvm.buildLoad2(this.builder, i32, codeP, "ffcode", code)
         pointer hasErr
@@ -1422,7 +1492,6 @@ public class CodeGenExpr : SemaVisitor {
         this.cgm.callVoidRt("suite_case_begin", lblTy, beginArgs)
 
         // Per-case isolation: zero the METHOD's error slot on entry (fresh window).
-        pointer errTy = this.cgm.getErrorTy()
         pointer errSlot = this.errPtr
         this.cgm.zeroErrSlot(errSlot)
         this.cgm.incrSuiteCounter(this.cgm.suiteCounter("__fly_suite_total"))
@@ -1448,12 +1517,10 @@ public class CodeGenExpr : SemaVisitor {
         this.position(endBB)
 
         // Report the outcome: suite_case_result(code, msg).
-        pointer endCodeP
-        this.llvm.buildStructGEP2(this.builder, errTy, errSlot, 0, "endc", endCodeP)
+        pointer endCodeP = this.cgm.errField(errSlot, 0, "endc")
         pointer endCode
         this.llvm.buildLoad2(this.builder, i32, endCodeP, "endcode", endCode)
-        pointer endMsgP
-        this.llvm.buildStructGEP2(this.builder, errTy, errSlot, 1, "endm", endMsgP)
+        pointer endMsgP = this.cgm.errField(errSlot, 1, "endm")
         pointer endMsg
         this.llvm.buildLoad2(this.builder, pty, endMsgP, "endmsg", endMsg)
         List<pointer> resTy = new List<pointer>()
@@ -1558,7 +1625,6 @@ public class CodeGenExpr : SemaVisitor {
         this.llvm.buildCondBr(this.builder, isMe, runBB, doneBB, mbr)
         this.terminated = true
         this.position(runBB)
-        pointer errTy = this.cgm.getErrorTy()
         pointer errSlot = this.errPtr
         this.cgm.zeroErrSlot(errSlot)
         pointer endBB = this.newBlock(str.concat("case.end.", label))
@@ -1574,12 +1640,11 @@ public class CodeGenExpr : SemaVisitor {
         this.caseDepth = savedCaseDepth
         this.br(endBB)
         this.position(endBB)
-        pointer endCodeP
-        this.llvm.buildStructGEP2(this.builder, errTy, errSlot, 0, "endc", endCodeP)
+        CodeGenFailInfo.flushPlace(this, errSlot)
+        pointer endCodeP = this.cgm.errField(errSlot, 0, "endc")
         pointer endCode
         this.llvm.buildLoad2(this.builder, i32, endCodeP, "endcode", endCode)
-        pointer endMsgP
-        this.llvm.buildStructGEP2(this.builder, errTy, errSlot, 1, "endm", endMsgP)
+        pointer endMsgP = this.cgm.errField(errSlot, 1, "endm")
         pointer endMsg
         this.llvm.buildLoad2(this.builder, pty, endMsgP, "endmsg", endMsg)
         // a failure that left the case is reported as main reports one: the
@@ -1597,7 +1662,7 @@ public class CodeGenExpr : SemaVisitor {
         List<pointer> peTy = new List<pointer>()
         peTy.add(i32)
         List<pointer> peArgs = new List<pointer>()
-        peArgs.add(endCode)
+        peArgs.add(this.cgm.failStatus(endCode))
         this.cgm.callVoidRt("proc_exit", peTy, peArgs)
         this.br(doneBB)
         this.position(cleanBB)

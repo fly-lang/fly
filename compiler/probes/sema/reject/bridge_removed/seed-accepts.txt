@@ -1,2 +1,0 @@
-The 0.18.0 seed ships std/lib/bridge/clang.fly (namespace fly.bridge) in its own lib and
-loads it next to the -L headers: for it the old import still names the bridge (fly-lang/fly#409).

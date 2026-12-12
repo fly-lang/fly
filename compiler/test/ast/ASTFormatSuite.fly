@@ -1,0 +1,63 @@
+import fly.assert
+import fly.compiler.ast.ASTFormat
+
+// ─────────────────────────────────────────────────────────────────────────────
+// ASTFormatSuite — the text of a format, `[< | > | 0][width][.decimals][x|X|b]`,
+// read into its parts (fly-lang/fly#454), and what is no format.
+// ─────────────────────────────────────────────────────────────────────────────
+
+// FREE functions on purpose: a suite helper called through `this` AVs (B018).
+bool formatRefused(const string text) {
+    ASTFormat f = ASTFormat.parse(text)
+    bool refused = f == null
+    delete f
+    return refused
+}
+
+suite ASTFormatSuite {
+
+    void partsTest() {
+        case "a zero, a width and a base": {
+            ASTFormat f = ASTFormat.parse("08x")
+            assert.assertTrue(f.isZero(), 101)
+            assert.assertEqI(f.getWidth(), 8, 102)
+            assert.assertEqI(f.getBase(), 16, 103)
+            assert.assertFalse(f.isUpper(), 104)
+            assert.assertEqI(f.getDecimals(), -1, 105)
+            assert.assertEqI(f.getAlign(), 0, 106)
+            delete f
+        }
+        case "an alignment, a width and decimals": {
+            ASTFormat f = ASTFormat.parse("<12.3")
+            assert.assertEqI(f.getAlign(), 1, 111)
+            assert.assertEqI(f.getWidth(), 12, 112)
+            assert.assertEqI(f.getDecimals(), 3, 113)
+            assert.assertEqI(f.getBase(), 10, 114)
+            delete f
+        }
+        case "a base alone": {
+            ASTFormat f = ASTFormat.parse("X")
+            assert.assertTrue(f.isUpper(), 121)
+            assert.assertEqI(f.getWidth(), 0, 122)
+            delete f
+            f = ASTFormat.parse("b")
+            assert.assertEqI(f.getBase(), 2, 123)
+            delete f
+        }
+        case "the limits": {
+            assert.assertFalse(formatRefused("1000"), 131)
+            assert.assertFalse(formatRefused(".100"), 132)
+            assert.assertFalse(formatRefused(".0"), 133)
+        }
+    }
+
+    void refusedTest() {
+        case "what is no format": {
+            string[] bad = {"", " ", "0", "00", "008", "<", ">", "<08", "^8", "8 ", " 8", "q", "8q", "xx", "x8",
+                    ".", "8.", ".x", ".2x", ".2f", "-8", "+d", "d", "#x", "1001", ".101", "99999999999999999999"}
+            for text in bad {
+                assert.assertTrue(formatRefused(text), 201)
+            }
+        }
+    }
+}

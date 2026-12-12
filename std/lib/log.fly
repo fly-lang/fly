@@ -25,6 +25,10 @@ import fly.os.env
 // on an unhandled `fail`), so their MANGLED SYMBOLS ARE ABI: renaming them or
 // changing their signatures breaks codegen/CodeGenTrace.fly.
 //
+// With the values of a call (fly-lang/fly#236) the compiler calls the hooks at the
+// end of this file instead: tracing, enterWith, exitWith, exitFailWith, quoted
+// and ref, whose symbols are ABI in the same way.
+//
 // State lives in LogState static attributes (module globals, zero-initialized
 // — 0 therefore means "environment not read yet"). The depth counter is not
 // thread-safe; tracing assumes a single-threaded program.
@@ -352,4 +356,144 @@ public void exitFail(const string name) {
     string p = str.concat(ind, "<! ")
     string full = str.concat(p, name)
     emit(5, full)
+}
+
+// ── the hooks of --trace-calls with values (fly-lang/fly#236) ───────────────
+// What the compiler calls, by their mangled symbols, when it logs the values
+// of a call: not part of the public API. The compiler asks tracing() first and
+// puts the values in a string only when it says yes, so a program built with
+// --trace-calls that runs below TRACE formats nothing.
+
+// tracing — would a TRACE line print?
+bool tracing() {
+    ensureInit()
+    return LogState.level >= 5
+}
+
+// enterWith — `> name(args)` at TRACE, then one level deeper.
+void enterWith(const string name, const string args) {
+    ensureInit()
+    if LogState.level < 5 {
+        return
+    }
+    string ind = indent()
+    emit(5, "{ind}> {name}({args})")
+    LogState.depth = LogState.depth + 1
+}
+
+// exitWith — one level back up, then `< name = value` at TRACE.
+void exitWith(const string name, const string value) {
+    ensureInit()
+    if LogState.level < 5 {
+        return
+    }
+    if LogState.depth > 0 {
+        LogState.depth = LogState.depth - 1
+    }
+    string ind = indent()
+    emit(5, "{ind}< {name} = {value}")
+}
+
+// exitFailWith — one level back up, then `<! name fail what` at TRACE: `what` is
+// the failure that leaves the function, as the runtime names it
+// (`AppError.NO_USER (1): no such user`).
+void exitFailWith(const string name, const string what) {
+    ensureInit()
+    if LogState.level < 5 {
+        return
+    }
+    if LogState.depth > 0 {
+        LogState.depth = LogState.depth - 1
+    }
+    string ind = indent()
+    emit(5, "{ind}<! {name} fail {what}")
+}
+
+// quotedMax — the bytes of a string a trace line shows.
+int quotedMax() {
+    return 64
+}
+
+// quoted — a string value as a trace line shows it: between quotes, its first
+// quotedMax() bytes (never half a character) followed by `…` when there are
+// more, with `"`, `\` and the control characters written as escapes, so that
+// a line stays a line.
+string quoted(const string s) {
+    int n = str.len(s)
+    bool cut = false
+    if n > quotedMax() {
+        n = quotedMax()
+        cut = true
+        // back to the start of a character: 10xxxxxx continues one
+        bool inside = true
+        while inside && n > 0 {
+            byte c = 0
+            llvm.strByteAt(s, n, c)
+            if c >= 128 && c < 192 {
+                n = n - 1
+            } else {
+                inside = false
+            }
+        }
+    }
+    string r = "\""
+    int from = 0
+    int i = 0
+    while i < n {
+        byte b = 0
+        llvm.strByteAt(s, i, b)
+        string esc = ""
+        if b == 34 {
+            esc = "\\\""
+        } elsif b == 92 {
+            esc = "\\\\"
+        } elsif b == 10 {
+            esc = "\\n"
+        } elsif b == 13 {
+            esc = "\\r"
+        } elsif b == 9 {
+            esc = "\\t"
+        } elsif b < 32 || b == 127 {
+            int hi = (int)b / 16
+            int lo = (int)b % 16
+            esc = "\\x{hexDigit(hi)}{hexDigit(lo)}"
+        }
+        if str.isEmpty(esc) == false {
+            if i > from {
+                r += str.substring(s, from, i)
+            }
+            r += esc
+            from = i + 1
+        }
+        i = i + 1
+    }
+    if n > from {
+        r += str.substring(s, from, n)
+    }
+    if cut {
+        r += "…"
+    }
+    r += "\""
+    return r
+}
+
+// hexDigit — the digit of 0..15 in base 16.
+string hexDigit(const int v) {
+    return str.substring("0123456789abcdef", v, v + 1)
+}
+
+// ref — an object reference as a trace line shows it: `Type@0x1f3a40`, the
+// address in base 16, or `null`.
+string ref(const string typeName, const pointer p) {
+    if p == 0 {
+        return "null"
+    }
+    ulong v = (ulong)p
+    string digits = ""
+    while v != 0 {
+        int d = (int)(v % 16)
+        digits = str.concat(hexDigit(d), digits)
+        v = v / 16
+    }
+    return "{typeName}@0x{digits}"
 }

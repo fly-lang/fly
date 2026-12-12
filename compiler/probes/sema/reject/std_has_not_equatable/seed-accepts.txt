@@ -1,2 +1,0 @@
-The 0.18.0 seed compiles against its own fly.data, where List, Map, Set and Tree put no
-constraint on their element or key (fly-lang/fly#387).

@@ -1,0 +1,27 @@
+// The labels of `switch error.code` come from several enums; the same constant
+// twice is an error, as in any switch (fly-lang/fly#444).
+enum One {
+    A = 1
+}
+
+enum Two {
+    A = 1
+}
+
+void main() {
+    handle {
+        fail One.A
+    }
+    switch error.code {
+        case One.A:
+            fail 2
+        case Two.A:
+            fail 3
+        case 1:
+            fail 4
+        case One.A:
+            fail 5
+        default:
+            fail 6
+    }
+}

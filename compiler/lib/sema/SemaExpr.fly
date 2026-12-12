@@ -124,6 +124,10 @@ public class SemaExpr : SemaNode {
     public SemaUnary asUnary() {
         return null
     }
+    // asError — `error` or a part of it (fly-lang/fly#444)
+    public SemaError asError() {
+        return null
+    }
     // asFuncRef — a named function used as a value (fly-lang/fly#376)
     public SemaFuncRef asFuncRef() {
         return null

@@ -26,6 +26,7 @@ public class SemaEnumType : SemaType {
     bool constantFlag
     Map<string, SemaEnumEntry> entries
     SemaComment comment
+    bool valuesDone     // the written values are resolved
 
     public SemaEnumType(const ASTEnum enumAst, const SemaModule module, const SymbolTable symbols) {
         super(SemaKind.TYPE_ENUM, enumAst.getName())
@@ -36,6 +37,7 @@ public class SemaEnumType : SemaType {
         this.superEnums = new List<SemaEnumType>()
         this.visibility = SemaVisibilityKind.DEFAULT
         this.constantFlag = false
+        this.valuesDone = false
         this.entries = new Map<string, SemaEnumEntry>()
     }
 
@@ -72,6 +74,12 @@ public class SemaEnumType : SemaType {
     public void setConstant(const bool constantFlag) {
         this.constantFlag = constantFlag
     }
+    public bool isValuesDone() {
+        return this.valuesDone
+    }
+    public void setValuesDone() {
+        this.valuesDone = true
+    }
     public Map<string, SemaEnumEntry> getEntries() {
         return this.entries
     }
@@ -93,6 +101,35 @@ public class SemaEnumType : SemaType {
             r = this.entries.get(name)
         }
         return r
+    }
+
+    // entryOf — the constant whose value is `v`, or null.
+    public SemaEnumEntry entryOf(const long v) {
+        for n in this.nodes {
+            SemaEnumEntry e = n.asEnumEntry()
+            if e != null {
+                if e.getValue() == v {
+                    return e
+                }
+            }
+        }
+        return null
+    }
+
+    // isDense — are the constants' values their positions, 0, 1, 2…, as they
+    // are when none is written?
+    public bool isDense() {
+        long at = 0
+        for n in this.nodes {
+            SemaEnumEntry e = n.asEnumEntry()
+            if e != null {
+                if e.getValue() != at {
+                    return false
+                }
+                at = at + 1
+            }
+        }
+        return true
     }
 
     public bool isDerivedOrEquals(const SemaEnumType base) {

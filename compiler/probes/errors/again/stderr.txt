@@ -1,0 +1,7 @@
+error 22: odd
+  at half  (main.fly:27:9)
+  at build (main.fly:35:17)
+  at outer (main.fly:46:9)
+  at main  (main.fly:54:5)
+  also: error 42: part
+    at Part.delete (main.fly:12:9)

@@ -199,7 +199,7 @@ public class GitFetcher {
         proc.argsAdd(aa, bare)
         proc.argsAdd(aa, "archive")
         proc.argsAdd(aa, rev)
-        int arc = proc.execCapture(shell.programPath("git"), aa, tarTmp)
+        int arc = proc.execCapture("git", aa, tarTmp)
         proc.argsFree(aa)
         if arc == 0 {
             // `git archive` emits an UNCOMPRESSED tar, so this is extractTar and

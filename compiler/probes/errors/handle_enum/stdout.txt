@@ -1,0 +1,11 @@
+closed
+full
+one: plain one
+index
+one: no code
+none
+net closed, disk full
+true true false net closed
+false false true
+net closed
+plain one

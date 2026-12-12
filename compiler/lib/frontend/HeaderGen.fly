@@ -515,6 +515,11 @@ public class HeaderGen {
                             }
                             h = str.concat(h, "    ")
                             h = str.concat(h, ent.getName())
+                            // a written value is a plain number there: what it
+                            // names may not be in the header (fly-lang/fly#443)
+                            if ent.getValueExpr() != null {
+                                h = "{h} = {ent.getValue()}"
+                            }
                         }
                         en = en + 1
                     }
@@ -836,17 +841,22 @@ public class HeaderGen {
 
     // abiMark — the first line of every header (fly-lang/fly#319): the layout of
     // the values the library's declarations pass. Version 2: a string's buffer
-    // carries a reference count before its bytes.
+    // carries a reference count before its bytes. Version 3: a failure carries the
+    // descriptor of its `fail`, no object (fly-lang/fly#444, fly-lang/fly#445).
     public static string abiMark() {
-        return "// fly-abi 2"
+        return "// fly-abi 3"
     }
 
-    // olderAbi — is the header text `src` written before abiMark, and does it pass
-    // strings? Such a library hands out strings with no count in front: a program
-    // that shares them would write before the buffer and free a wrong block.
+    // olderAbi — is the header text `src` written before abiMark? One with an
+    // earlier mark is: a failure of that library holds an object where a program of
+    // today reads a descriptor. One with no mark (written by hand, or before
+    // version 2) is when it passes strings, which had no count in front then.
     public static bool olderAbi(const string src) {
         if str.startsWith(src, HeaderGen.abiMark()) {
             return false
+        }
+        if str.startsWith(src, "// fly-abi ") {
+            return true
         }
         if str.contains(src, "string ") || str.contains(src, "string[") || str.contains(src, "string>") {
             return true

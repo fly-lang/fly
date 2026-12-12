@@ -163,7 +163,7 @@ string hdrFixtureDir() {
 void writeHdrFixture() {
     fs.dirCreateAll("lsp_suite_fx_hdr/lib", 493)
     fs.dirCreateAll("lsp_suite_fx_hdr/app", 493)
-    string h = "// fly-abi 2\nnamespace fxhdr.greet\n\npublic string hello()\n"
+    string h = "// fly-abi 3\nnamespace fxhdr.greet\n\npublic string hello()\n"
     fs.writeStr("lsp_suite_fx_hdr/lib/greet.fly.h", h, 420)
     string m = "namespace fxhdr.app\n\nimport fxhdr.greet\n\nvoid main() \{\n    string s = greet.hello()\n\}\n"
     fs.writeStr("lsp_suite_fx_hdr/app/main.fly", m, 420)

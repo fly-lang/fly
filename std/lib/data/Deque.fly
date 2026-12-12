@@ -60,14 +60,14 @@ public class Deque<T> : Iterable<T> {
     // has — an element equal to `val` is in the deque, by equals(), as List.has
     // (fly-lang/fly#387). A walk from the front.
     public bool has<T : Equatable<T>>(const T val) {
-        return this.ring.hasIn<T>(this.ring, val)
+        return this.ring.has(val)
     }
 
     // sort — the elements in their natural order from the front, by compare(),
     // as List.sort (fly-lang/fly#387): the same engine, in place and not stable.
     public void sort<T : Comparable<T>>() {
         this.mods = this.mods + 1
-        this.ring.sortIn<T>(this.ring)
+        this.ring.sort()
     }
 
     // sort(cmp) — the elements in the order of `cmp`, from the front, as

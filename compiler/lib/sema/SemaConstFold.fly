@@ -232,7 +232,7 @@ public class SemaConstFold : SemaVisitor {
         this.result = new SemaConstValue(SemaConstKind.CONST_NULL)
     }
     public void visit(const SemaEnumEntry node) {
-        this.result = this.intValue(node.getIndex())
+        this.result = this.intValue(node.getValue())
     }
 
     // ── static const fields ───────────────────────────────────────────────────

@@ -30,6 +30,20 @@ public class SemaSwitchStmt : SemaStmt {
     public List<SemaRuleStmt> getCases() {
         return this.cases
     }
+    // hasEnumLabel — is a label a value of an enum? On `error.code` such a label
+    // asks for the enum too (fly-lang/fly#444).
+    public bool hasEnumLabel() {
+        for c in this.cases {
+            SemaExpr e = c.getExpr()
+            if e != null {
+                SemaType t = e.getType()
+                if t != null && t.isEnum() {
+                    return true
+                }
+            }
+        }
+        return false
+    }
     public SemaStmt getDefault() {
         return this.defaultStmt
     }

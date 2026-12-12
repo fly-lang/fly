@@ -1,15 +1,42 @@
 namespace fly.compiler.sema
 import fly.compiler.sema.SemaVisitor
 
+import fly.compiler.sema.SemaHandleStmt
 import fly.compiler.sema.SemaKind
 import fly.compiler.sema.SemaVar
 import fly.compiler.ast.ASTVar
 
-// SemaError — the implicit error variable in fail/handle blocks. It has no field
-// of its own: its type is the inherited SemaExpr.type, null at construction.
+// SemaError — the implicit error variable, as the code after a `handle` reads it:
+// `error`, a bool, or a part of the failure (fly-lang/fly#444): `error.code`,
+// `error.message`, `error.trace`. Its type is the inherited SemaExpr.type.
 public class SemaError : SemaVar {
+
+    int part                // 0 `error`, 1 code, 2 message, 3 trace
+    SemaHandleStmt from     // the handle whose failure it reads; null when none is in reach
+
     public SemaError(const ASTVar varAst) {
         super(varAst, SemaKind.ERROR_VAR, null)
+        this.part = 0
+        this.from = null
+    }
+
+    public SemaError asError() {
+        return this
+    }
+    public int getPart() {
+        return this.part
+    }
+    public void setPart(const int part) {
+        this.part = part
+    }
+    public bool isCode() {
+        return this.part == 1
+    }
+    public SemaHandleStmt getHandle() {
+        return this.from
+    }
+    public void setHandle(const SemaHandleStmt h) {
+        this.from = h
     }
     public void accept(const SemaVisitor v) {
         v.visit(this)

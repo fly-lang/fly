@@ -94,6 +94,8 @@ public class BuildProfile {
     bool lto
     bool strip
     bool warningsAsErrors    // a warning fails the build (--warnings-as-errors)
+    bool errorTrace          // a failure keeps its trace (off: --no-error-trace)
+    bool traceCalls          // every call is logged through fly.log (--trace-calls, fly-lang/fly#236)
     string debugPrefixMap    // "OLD=NEW" for --debug-prefix-map ("" = none; @out = the output dir)
 
     public BuildProfile() {
@@ -103,6 +105,8 @@ public class BuildProfile {
         this.lto = false
         this.strip = false
         this.warningsAsErrors = false
+        this.errorTrace = true
+        this.traceCalls = false
         this.debugPrefixMap = ""
     }
 
@@ -141,6 +145,18 @@ public class BuildProfile {
     }
     public void setWarningsAsErrors(const bool v) {
         this.warningsAsErrors = v
+    }
+    public bool getErrorTrace() {
+        return this.errorTrace
+    }
+    public void setErrorTrace(const bool v) {
+        this.errorTrace = v
+    }
+    public bool getTraceCalls() {
+        return this.traceCalls
+    }
+    public void setTraceCalls(const bool v) {
+        this.traceCalls = v
     }
     public string getDebugPrefixMap() {
         return this.debugPrefixMap
@@ -711,6 +727,8 @@ public class Manifest {
             l = str.concat(l, this.boolField("lto", p.getLto()))
             l = str.concat(l, this.boolField("strip", p.getStrip()))
             l = str.concat(l, this.boolField("warningsAsErrors", p.getWarningsAsErrors()))
+            l = str.concat(l, this.boolField("errorTrace", p.getErrorTrace()))
+            l = str.concat(l, this.boolField("traceCalls", p.getTraceCalls()))
             if str.isEmpty(p.getDebugPrefixMap()) == false {
                 l += ", debugPrefixMap = {q}{p.getDebugPrefixMap()}{q}"
             }

@@ -1,0 +1,96 @@
+// What the code after a `handle` reads (fly-lang/fly#444): every handle its own
+// failure, in a loop, after a nested one, at a return and on a failure's way out.
+import fly.os.io
+import fly.error.RuntimeError
+
+public enum NetError {
+    CLOSED = 1,
+    REFUSED = 2
+}
+
+public enum DiskError {
+    FULL = 1
+}
+
+void raise(const int k) {
+    if k == 0 {
+        fail NetError.CLOSED, "net closed"
+    } elsif k == 1 {
+        fail DiskError.FULL, "disk full"
+    } elsif k == 2 {
+        fail 1, "plain one"
+    } elsif k == 3 {
+        int[] xs = {1}
+        xs[k] = 1
+    } elsif k == 4 {
+        fail "no code"
+    }
+}
+
+string kind(const int k) {
+    handle {
+        raise(k)
+    }
+    switch error.code {
+        case NetError.CLOSED:
+            return "closed"
+        case DiskError.FULL:
+            return "full"
+        case RuntimeError.INDEX:
+            return "index"
+        case 1:
+            return "one: {error.message}"
+        case 0:
+            return "none"
+        default:
+            return "other"
+    }
+}
+
+string first() {
+    handle {
+        raise(0)
+    }
+    string outside = error.message
+    if error {
+        handle {
+            raise(1)
+        }
+        return "{outside}, {error.message}"
+    }
+    return "none"
+}
+
+void leaves() {
+    handle {
+        raise(1)
+    }
+    int before = error.code
+    raise(before - 1)
+}
+
+void main() {
+    for k in 0..5 {
+        io.printLn(kind(k))
+    }
+    io.printLn(first())
+    NetError wanted = NetError.CLOSED
+    handle {
+        leaves()
+    }
+    io.printLn("{error.code == wanted} {wanted == error.code} {error.code != wanted} {error.message}")
+    wanted = NetError.REFUSED
+    io.printLn("{error.code == wanted} {error.code == DiskError.FULL} {error.code == 1}")
+    for k in 0..2 {
+        handle {
+            raise(k)
+        }
+        if error {
+            string m = error.message
+            if k == 1 {
+                continue
+            }
+            io.printLn(m)
+        }
+    }
+}

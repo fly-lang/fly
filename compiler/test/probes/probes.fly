@@ -232,6 +232,16 @@ int exitCode(const int code) {
     return code % 256
 }
 
+// failStatus — exitCode of a program that ends with a failure of code `code`:
+// never 0 (fly-lang/fly#447).
+int failStatus(const int code) {
+    int status = exitCode(code)
+    if status == 0 {
+        return 1
+    }
+    return status
+}
+
 // ok / bad — one probe's verdict, on its own line of the suite's output.
 void ok(const string what) {
     io.printLn(str.concat("  ok    ", what))

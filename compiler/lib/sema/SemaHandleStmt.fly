@@ -12,9 +12,15 @@ public class SemaHandleStmt : SemaStmt {
 
     SemaError errorHandler
     SemaBlockStmt handleBlock   // 'handle' is a Fly keyword — name the field handleBlock
+    SemaBlockStmt owner         // the block that holds the handle
+    bool kept                   // the code after it reads the failure (fly-lang/fly#444)
+    pointer keptSlot            // codegen: where the failure is kept, 0 before the handle
 
     public SemaHandleStmt(const ASTStmt ast) {
         super(SemaKind.STMT_HANDLE, ast)
+        this.owner = null
+        this.kept = false
+        this.keptSlot = 0
     }
 
     public SemaError getErrorHandler() {
@@ -28,6 +34,27 @@ public class SemaHandleStmt : SemaStmt {
     }
     public void setHandle(const SemaBlockStmt handleBlock) {
         this.handleBlock = handleBlock
+    }
+    public void setOwner(const SemaBlockStmt b) {
+        this.owner = b
+    }
+    public bool isKept() {
+        return this.kept
+    }
+    // keep — the failure outlives the handle: `error.code`, `error.message`,
+    // `error.trace` or `fail error` reads it before its block ends.
+    public void keep() {
+        if this.kept || this.owner == null {
+            return
+        }
+        this.kept = true
+        this.owner.addKept(this)
+    }
+    public pointer getKeptSlot() {
+        return this.keptSlot
+    }
+    public void setKeptSlot(const pointer s) {
+        this.keptSlot = s
     }
     public void accept(const SemaVisitor v) {
         v.visit(this)

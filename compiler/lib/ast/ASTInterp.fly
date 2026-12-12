@@ -3,22 +3,27 @@ namespace fly.compiler.ast
 import fly.compiler.basic.SourceLocation
 import fly.compiler.ast.ASTExpr
 import fly.compiler.ast.ASTExprKind
+import fly.compiler.ast.ASTFormat
 import fly.compiler.ast.ASTVisitor
 import fly.data.List
 
 // ASTInterp — a string literal with interpolations, `"user {name} has {n}
 // items"` (fly-lang/fly#390): its text cut at each `{expr}`, escapes decoded
 // (`texts`, one more than the expressions: "user ", " has ", " items"), and the
-// expressions in order (`exprs`: name, n).
+// expressions in order (`exprs`: name, n). `formats` has the format of each
+// expression, null for one without (`{n:08}`, fly-lang/fly#454).
 public class ASTInterp : ASTExpr {
 
     List<string> texts
     List<ASTExpr> exprs
+    List<ASTFormat> formats
 
-    public ASTInterp(const SourceLocation loc, const List<string> texts, const List<ASTExpr> exprs) {
+    public ASTInterp(const SourceLocation loc, const List<string> texts, const List<ASTExpr> exprs,
+            const List<ASTFormat> formats) {
         super(loc, ASTExprKind.EXPR_INTERP)
         this.texts = texts
         this.exprs = exprs
+        this.formats = formats
     }
 
     public List<string> getTexts() {
@@ -26,6 +31,9 @@ public class ASTInterp : ASTExpr {
     }
     public List<ASTExpr> getExprs() {
         return this.exprs
+    }
+    public List<ASTFormat> getFormats() {
+        return this.formats
     }
 
     public void accept(const ASTVisitor v) {
@@ -36,5 +44,9 @@ public class ASTInterp : ASTExpr {
     delete() {
         delete this.texts
         delete this.exprs
+        for f in this.formats {
+            delete f
+        }
+        delete this.formats
     }
 }

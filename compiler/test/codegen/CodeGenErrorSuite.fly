@@ -14,10 +14,9 @@ import fly.test.util.*
 // ─────────────────────────────────────────────────────────────────────────────
 // CodeGenErrorSuite — error handling over the shared %error struct: `fail` writes
 // the struct then returns early (or, inside a handle's own frame, jumps to the
-// handle's `handle.safe` continuation); `handle` clears the code before its block,
-// captures the block's outcome into the per-function `lasterr` slot (what the
-// implicit `error` variable reads), and consumes the struct code so a handled
-// failure never propagates. `if error` lowers to `lasterr != 0`. The `main`
+// handle's `handle.safe` continuation); `handle` captures the block's outcome into
+// the per-function `lasterr` slot (what the implicit `error` variable reads), and
+// consumes the failure, when there is one, so that it never propagates. `if error` lowers to `lasterr != 0`. The `main`
 // wrapper returns error.code when a failure is left unhandled (exit code).
 // ─────────────────────────────────────────────────────────────────────────────
 
@@ -74,19 +73,16 @@ suite CodeGenErrorSuite {
             assert.assertTrue(str.contains(ir, "tdfail"), 44)             // a destructor failing there, fly-lang/fly#260
             assert.assertTrue(str.contains(ir, "mfail"), 43)              // code != 0 check
         }
-        case "fail with three operands writes code, str and obj slots": {
+        case "fail with two operands writes the code and the message": {
             string ir = cgIR("
-                class Ctx \{ public int id
-                    public Ctx() \{ this.id = 1 \}
-                \}
-                void boom() \{ Ctx c = new Ctx()
-                    fail 42, c
+                void boom() \{
+                    fail \"gone\", 42
                 \}
                 void main() \{ handle \{ boom() \}
                 \}
             ")
             assert.assertTrue(str.contains(ir, "store i32 42"), 51)       // code slot
-            assert.assertTrue(str.contains(ir, "efld"), 52)               // str/obj field stores
+            assert.assertTrue(str.contains(ir, "efld"), 52)               // str field store
         }
     }
 
@@ -156,6 +152,60 @@ suite CodeGenErrorSuite {
                 \}
             ")
             assert.assertTrue(str.contains(fir, "br i1 %pfailed") == false, 122)
+        }
+    }
+
+    // fly-lang/fly#445: consuming a failure cannot fail, so a function whose only
+    // failures are handled can let none out (fly-lang/fly#381).
+    void handleTest() {
+        case "no check after a handle: its function cannot fail": {
+            string ir = cgIR("
+                void boom() \{
+                    fail 3, \"gone\"
+                \}
+                void quiet() \{
+                    handle \{
+                        boom()
+                    \}
+                \}
+                void main() \{
+                    quiet()
+                \}
+            ")
+            assert.assertTrue(str.contains(ir, "br i1 %pfailed, label %handle.safe"), 115)    // boom()
+            assert.assertTrue(str.contains(ir, "br i1 false, label %call.fail"), 116)         // quiet()
+            assert.assertTrue(str.contains(ir, "br i1 %pfailed, label %call.fail") == false, 117)
+            assert.assertTrue(str.contains(ir, "call void @err_consume"), 118)
+            // nothing read after it: no slot keeps the failure
+            assert.assertTrue(str.contains(ir, "%handled = alloca") == false, 120)
+        }
+        case "a handle whose failure is read keeps it, with its path": {
+            string ir = cgIR("
+                void boom() \{
+                    fail 3
+                \}
+                int code() \{
+                    handle \{
+                        boom()
+                    \}
+                    return error.code
+                \}
+                void main() \{
+                    int c = code()
+                    c = c + 1
+                \}
+            ")
+            assert.assertTrue(str.contains(ir, "%handled = alloca"), 122)
+            assert.assertTrue(str.contains(ir, "call void @err_trace"), 123)
+            assert.assertTrue(str.contains(ir, "call void @err_attach"), 124)
+        }
+    }
+
+    // the runtime holds the names of fly.error.RuntimeError under this number
+    // (runtime/lib/ErrTraceState.fly, errRuntimeEnum)
+    void runtimeEnumTest() {
+        case "the hash of fly.error.RuntimeError is the one the runtime has": {
+            assert.assertTrue(CodeGenFailInfo.runtimeHash() == 0 - 4619213967075334578, 119)
         }
     }
 

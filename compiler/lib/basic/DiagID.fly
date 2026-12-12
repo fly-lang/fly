@@ -136,8 +136,16 @@ public enum DiagID {
     err_sema_struct_compare,
     err_sema_ternary_types,
     err_sema_fail_operand,
+    err_sema_fail_object,
     err_sema_fail_twice,
     err_sema_fail_code_range,
+    err_sema_fail_zero,
+    err_sema_fail_error_place,
+    err_sema_fail_error_alone,
+    err_sema_no_handled_error,
+    err_sema_enum_value_constant,
+    err_sema_enum_value_range,
+    err_sema_enum_value_twice,
     warn_sema_unused_import,
     warn_sema_lossy_conversion,
     err_sema_non_exhaustive_switch,
@@ -149,7 +157,6 @@ public enum DiagID {
     err_sema_symbol_protected,
     err_sema_protected_placement,
     err_sema_static_init_overflow,
-    err_sema_fail_this_in_ctor,
     err_sema_this_value_in_ctor,
     err_sema_private_other_file,
     err_sema_not_public_other_namespace,
@@ -205,6 +212,9 @@ public enum DiagID {
     err_parser_interp_empty,
     err_parser_interp_trailing,
     err_sema_interp_type,
+    // fly-lang/fly#454: the format of an interpolated value
+    err_parser_interp_format,
+    err_sema_interp_format,
     // fly-lang/fly#391: `_` discards a return value, a call with several is no value
     err_parser_discard_name,
     err_sema_discard_read,
@@ -390,13 +400,37 @@ public string getDescription(const DiagID id) {
         return "the two branches of '?:' have no common type: '%0' and '%1'"
     }
     if id == DiagID.err_sema_fail_operand {
-        return "a '%0' cannot be an operand of fail: it takes an integer code, a string message and an object"
+        return "a '%0' cannot be an operand of fail: it takes a code (an integer or an enum value) and a string message"
+    }
+    if id == DiagID.err_sema_fail_object {
+        return "a fail carries no object ('%0'): it takes a code (an integer or an enum value) and a string message"
     }
     if id == DiagID.err_sema_fail_twice {
         return "fail takes at most one %0"
     }
     if id == DiagID.err_sema_fail_code_range {
         return "the code of a fail is an 'int': a '%0' needs a cast"
+    }
+    if id == DiagID.err_sema_fail_zero {
+        return "the code of a fail cannot be 0, which means no failure ('%0')"
+    }
+    if id == DiagID.err_sema_fail_error_place {
+        return "'fail error' raises a handled failure again: it is allowed only inside 'if error', after the handle and in the block that holds it"
+    }
+    if id == DiagID.err_sema_fail_error_alone {
+        return "'fail error' takes nothing else: the failure keeps its code and its message"
+    }
+    if id == DiagID.err_sema_no_handled_error {
+        return "no handled failure to read here: 'error.%0' is read after a handle, before the next one and in the block that holds it"
+    }
+    if id == DiagID.err_sema_enum_value_constant {
+        return "the value of the enum constant '%0' must be a constant integer"
+    }
+    if id == DiagID.err_sema_enum_value_range {
+        return "the value of the enum constant '%0' does not fit an 'int'"
+    }
+    if id == DiagID.err_sema_enum_value_twice {
+        return "the enum constants '%1' and '%0' have the same value, %2"
     }
     if id == DiagID.err_sema_empty_case {
         return "a case with no statements: cases do not fall into the next one; list the values together (case 3, 4:), or write break for a case that does nothing"
@@ -638,9 +672,6 @@ public string getDescription(const DiagID id) {
     if id == DiagID.err_sema_protected_placement {
         return "'protected' cannot be written on %0: it applies only to the methods and attributes of a class"
     }
-    if id == DiagID.err_sema_fail_this_in_ctor {
-        return "'this' cannot be the object of a fail in a constructor: a constructor that fails releases the object it was building"
-    }
     if id == DiagID.err_sema_this_value_in_ctor {
         return "'this' can only be a receiver (this.x, this.m()) in a constructor or a field initializer: the object is not complete yet"
     }
@@ -826,6 +857,12 @@ public string getDescription(const DiagID id) {
     }
     if id == DiagID.err_sema_interp_type {
         return "a value of type '%0' cannot be interpolated: only a string, an integer, a float or double, a bool or an enum value can; write a call that returns a string, as '\{p.describe()\}'"
+    }
+    if id == DiagID.err_parser_interp_format {
+        return "':%0' is not a format: it is a width, '.' and the decimals, then 'x', 'X' or 'b' for base 16 or 2, with '<', '>' or '0' before the width, as in '\{n:08\}', '\{d:.2\}', '\{n:04x\}', '\{s:>10\}'"
+    }
+    if id == DiagID.err_sema_interp_format {
+        return "the format ':%0' does not fit a value of type '%1': %2"
     }
     if id == DiagID.err_sema_capture_assign {
         return "'%0' is captured: it cannot be assigned"

@@ -35,7 +35,7 @@ public class CodeGenModule {
     pointer ctx
     pointer module
     pointer builder
-    pointer errorTy        // the `%error = { i32 code, ptr str, ptr obj }` named struct
+    pointer errorTy        // the `%error = { i32 code, i32 at, ptr str, ptr info }` named struct
     pointer stringTy       // the `%string = { ptr, i32 size }` named struct (the string layout:
                            // archive strings carry an i32 length — reading i64 pulls garbage)
     pointer arrayTy        // the `%array = { ptr data, i64 len }` named struct (native arrays)
@@ -48,6 +48,7 @@ public class CodeGenModule {
     pointer nullTrapFnTy   // its function type
     pointer trapAtFn       // `@__fly_trap_at`, the trap with a position; null until first use
     pointer trapAtFnTy     // its function type
+    Map<string, pointer> failFiles // CodeGenFailInfo.fileInfo: one constant per file
     Map<string, pointer> trapStrs  // the texts and file names of the traps, one global each
     List<string> dropNames // `@__fly_drop.<class>` helpers built so far (delete bodies), by name
     List<pointer> dropFns
@@ -166,6 +167,7 @@ public class CodeGenModule {
         this.trapAtFn = 0
         this.trapAtFnTy = 0
         this.trapStrs = new Map<string, pointer>()
+        this.failFiles = new Map<string, pointer>()
         this.dropNames = new List<string>()
         this.dropFns = new List<pointer>()
         this.dropFnTyV = 0
@@ -185,8 +187,9 @@ public class CodeGenModule {
         this.builder = b
         this.types = new CodeGenType(this.cg, this.ctx)
 
-        // %error = { i32 code, ptr str, ptr obj } — the shared error struct that
-        // every function receives by pointer (param 0) and `fail` writes into.
+        // %error = { i32 code, i32 at, ptr str, ptr info } — the shared error struct
+        // that every function receives by pointer (param 0) and `fail` writes into:
+        // the layout of runtime/lib/ErrTraceState.fly (errField).
         pointer et
         llvm.structCreateNamed(c, "error", et)
         this.errorTy = et
@@ -195,6 +198,7 @@ public class CodeGenModule {
         pointer p1 = this.types.ptrType()
         pointer p2 = this.types.ptrType()
         List<pointer> efields = new List<pointer>()
+        efields.add(i32)
         efields.add(i32)
         efields.add(p1)
         efields.add(p2)
@@ -2041,55 +2045,48 @@ public class CodeGenModule {
         return this.cg.globalString(this.module, this.ctx, text)
     }
 
-    // errField — address of field `idx` of an %error slot (0=code, 1=str, 2=obj).
+    // errField — address of field `idx` of an %error slot: 0 code, 1 message,
+    // 2 descriptor, 3 the position of the call the failure is leaving.
     public pointer errField(const pointer errSlot, const int idx, const string name) {
         LLVM llvm = this.cg.getLLVM()
+        int at = idx
+        if idx == 3 {
+            at = 1
+        } elsif idx > 0 {
+            at = idx + 1
+        }
         pointer p
-        llvm.buildStructGEP2(this.builder, this.errorTy, errSlot, idx, name, p)
+        llvm.buildStructGEP2(this.builder, this.errorTy, errSlot, at, name, p)
         return p
     }
 
     // zeroErrSlot — consume a failure: free the message the slot owns (a heap copy
-    // every fail makes), delete the object of a `fail ..., obj` (the error owns
-    // it), the same for every failure attached to it (fly-lang/fly#260), and leave
-    // the slot { 0, null, null }. A destructor that fails while those objects go is a
-    // NEW failure, left in the slot (`handle` lets it go on after the block).
+    // every fail makes), the same for every failure attached to it
+    // (fly-lang/fly#260), and leave the slot empty. Nothing can fail there: a
+    // failure carries no object whose destructor would run (fly-lang/fly#445).
     public void zeroErrSlot(const pointer errSlot) {
         this.consumeErr(errSlot, 0)
     }
 
-    // consumeErr — `@__fly_err_consume(slot, mode)` (errConsumeFn): mode 0 consumes
-    // silently, once; 1 reports the failure (`error …`), 2 reports it as attached
+    // consumeErr — the runtime's `err_consume(slot, mode)`: mode 0 consumes
+    // silently; 1 reports the failure (`error …`), 2 reports it as attached
     // (`  also: error …`), 3 reports only what is attached to it (a suite printed
-    // the failure itself); 1–3 then report and consume whatever the release of
-    // the objects fails with too, until the slot is empty.
+    // the failure itself).
     public void consumeErr(const pointer errSlot, const int mode) {
         LLVM llvm = this.cg.getLLVM()
         pointer i32
         llvm.int32TypeInContext(this.ctx, i32)
         pointer mv
         llvm.constInt(i32, mode, false, mv)
+        List<pointer> tys = new List<pointer>()
+        tys.add(this.types.ptrType())
+        tys.add(i32)
         List<pointer> args = new List<pointer>()
         args.add(errSlot)
         args.add(mv)
-        pointer cv
-        this.cg.buildCallN(this.builder, this.errConsumeFnTy(), this.errConsumeFn(), args, "", cv)
+        this.callVoidRt("err_consume", tys, args)
         delete args
-    }
-
-    public pointer errConsumeFnTy() {
-        LLVM llvm = this.cg.getLLVM()
-        pointer voidTy
-        llvm.voidTypeInContext(this.ctx, voidTy)
-        pointer i32
-        llvm.int32TypeInContext(this.ctx, i32)
-        List<pointer> ps = new List<pointer>()
-        ps.add(this.types.ptrType())
-        ps.add(i32)
-        pointer fty
-        this.cg.functionTypeN(voidTy, ps, false, fty)
-        delete ps
-        return fty
+        delete tys
     }
 
     // freshErrSlot — an empty %error slot of the current function (its alloca sits
@@ -2108,8 +2105,9 @@ public class CodeGenModule {
     // the slot `dst` (runtime err_attach). It becomes dst's failure when dst has
     // none, else it is attached to the one in flight: the first failure wins and
     // nothing is dropped (fly-lang/fly#260). Leaves the builder at the
-    // continuation, in the current function.
-    public void errMerge(const pointer dst, const pointer src) {
+    // continuation, in the current function. `failFn` (CodeGenFailInfo.functionInfo, 0:
+    // none) is the function of the release, for the path of what it fails with.
+    public void errMerge(const pointer dst, const pointer src, const pointer failFn) {
         LLVM llvm = this.cg.getLLVM()
         pointer b = this.builder
         pointer i32
@@ -2131,6 +2129,32 @@ public class CodeGenModule {
         pointer cbr
         llvm.buildCondBr(b, failed, attBB, contBB, cbr)
         llvm.positionBuilderAtEnd(b, attBB)
+        CodeGenFailInfo.trace(this, src, failFn)
+        this.attachErr(dst, src)
+        pointer br
+        llvm.buildBr(b, contBB, br)
+        llvm.positionBuilderAtEnd(b, contBB)
+    }
+
+    // failStatus — the exit code of a process that ends with a failure of code
+    // `code` (the runtime's err_exit_status): never one a parent reads as 0
+    // (fly-lang/fly#447).
+    public pointer failStatus(const pointer code) {
+        pointer i32
+        this.cg.getLLVM().int32TypeInContext(this.ctx, i32)
+        List<pointer> tys = new List<pointer>()
+        tys.add(i32)
+        List<pointer> args = new List<pointer>()
+        args.add(code)
+        pointer r = this.callRt("err_exit_status", i32, tys, args)
+        delete args
+        delete tys
+        return r
+    }
+
+    // attachErr — the runtime's `err_attach(dst, src)`: the failure in `src` moves
+    // to `dst`, or is attached to the one there.
+    public void attachErr(const pointer dst, const pointer src) {
         List<pointer> tys = new List<pointer>()
         tys.add(this.types.ptrType())
         tys.add(this.types.ptrType())
@@ -2138,215 +2162,8 @@ public class CodeGenModule {
         args.add(dst)
         args.add(src)
         this.callVoidRt("err_attach", tys, args)
-        pointer br
-        llvm.buildBr(b, contBB, br)
-        llvm.positionBuilderAtEnd(b, contBB)
         delete args
         delete tys
-    }
-
-    // errConsumeFn — `@__fly_err_consume(ptr slot, i32 mode)`, see consumeErr. Per
-    // round: report the failure (by mode), move what is attached to it aside
-    // (err_rekey: the failures the releases below may raise start a list of their
-    // own), empty the slot, then for each attached one report it, free its message
-    // and delete its object; last the failure's own message and object. Objects
-    // are deleted with the slot as their error (errorObjDropFn): a destructor that
-    // fails there becomes the slot's failure, or is attached to it.
-    public pointer errConsumeFn() {
-        LLVM llvm = this.cg.getLLVM()
-        pointer fn
-        llvm.getNamedFunction(this.module, "__fly_err_consume", fn)
-        if fn != 0 {
-            return fn
-        }
-        fn = this.helperFn("__fly_err_consume", this.errConsumeFnTy())
-        pointer savedLoc = this.helperEnter()
-        pointer callerBB = this.helperCaller()
-        pointer b = this.builder
-        pointer ptrTy = this.types.ptrType()
-        pointer i32
-        llvm.int32TypeInContext(this.ctx, i32)
-        pointer zero
-        llvm.constInt(i32, 0, true, zero)
-        pointer one
-        llvm.constInt(i32, 1, true, one)
-        pointer two
-        llvm.constInt(i32, 2, true, two)
-        pointer entryBB
-        llvm.appendBasicBlockInContext(this.ctx, fn, "entry", entryBB)
-        pointer roundBB
-        llvm.appendBasicBlockInContext(this.ctx, fn, "round", roundBB)
-        pointer bodyBB
-        llvm.appendBasicBlockInContext(this.ctx, fn, "body", bodyBB)
-        pointer prErrBB
-        llvm.appendBasicBlockInContext(this.ctx, fn, "print.error", prErrBB)
-        pointer prChkBB
-        llvm.appendBasicBlockInContext(this.ctx, fn, "print.check", prChkBB)
-        pointer prAlsoBB
-        llvm.appendBasicBlockInContext(this.ctx, fn, "print.also", prAlsoBB)
-        pointer takeBB
-        llvm.appendBasicBlockInContext(this.ctx, fn, "take", takeBB)
-        pointer attBB
-        llvm.appendBasicBlockInContext(this.ctx, fn, "attached", attBB)
-        pointer attPrBB
-        llvm.appendBasicBlockInContext(this.ctx, fn, "attached.one", attPrBB)
-        pointer apBB
-        llvm.appendBasicBlockInContext(this.ctx, fn, "attached.also", apBB)
-        pointer attRelBB
-        llvm.appendBasicBlockInContext(this.ctx, fn, "attached.release", attRelBB)
-        pointer ownBB
-        llvm.appendBasicBlockInContext(this.ctx, fn, "own", ownBB)
-        pointer endBB
-        llvm.appendBasicBlockInContext(this.ctx, fn, "end", endBB)
-        llvm.positionBuilderAtEnd(b, entryBB)
-        pointer slot
-        llvm.getParam(fn, 0, slot)
-        pointer modeP
-        llvm.getParam(fn, 1, modeP)
-        // the mode of this round: after the first, everything is reported as attached
-        pointer modeV
-        llvm.buildAlloca(b, i32, "mode", modeV)
-        llvm.buildStore(b, modeP, modeV)
-        pointer aside = this.freshErrSlot("aside")
-        pointer ent = this.freshErrSlot("attached")
-        pointer br0
-        llvm.buildBr(b, roundBB, br0)
-
-        // round: nothing (left) to consume, done
-        llvm.positionBuilderAtEnd(b, roundBB)
-        pointer code
-        llvm.buildLoad2(b, i32, this.errField(slot, 0, "cc"), "code", code)
-        pointer has
-        llvm.buildICmp(b, 33, code, zero, "has", has)
-        pointer br1
-        llvm.buildCondBr(b, has, bodyBB, endBB, br1)
-
-        llvm.positionBuilderAtEnd(b, bodyBB)
-        pointer msg
-        llvm.buildLoad2(b, ptrTy, this.errField(slot, 1, "cm"), "msg", msg)
-        pointer obj
-        llvm.buildLoad2(b, ptrTy, this.errField(slot, 2, "co"), "obj", obj)
-        pointer mode
-        llvm.buildLoad2(b, i32, modeV, "m", mode)
-        pointer isErr
-        llvm.buildICmp(b, 32, mode, one, "iserr", isErr)
-        pointer br2
-        llvm.buildCondBr(b, isErr, prErrBB, prChkBB, br2)
-        llvm.positionBuilderAtEnd(b, prErrBB)
-        List<pointer> epTys = new List<pointer>()
-        epTys.add(i32)
-        epTys.add(ptrTy)
-        List<pointer> epArgs = new List<pointer>()
-        epArgs.add(code)
-        epArgs.add(msg)
-        this.callVoidRt("err_print", epTys, epArgs)
-        pointer br3
-        llvm.buildBr(b, takeBB, br3)
-        llvm.positionBuilderAtEnd(b, prChkBB)
-        pointer isAlso
-        llvm.buildICmp(b, 32, mode, two, "isalso", isAlso)
-        pointer br4
-        llvm.buildCondBr(b, isAlso, prAlsoBB, takeBB, br4)
-        llvm.positionBuilderAtEnd(b, prAlsoBB)
-        List<pointer> eaArgs = new List<pointer>()
-        eaArgs.add(code)
-        eaArgs.add(msg)
-        this.callVoidRt("err_print_also", epTys, eaArgs)
-        pointer br5
-        llvm.buildBr(b, takeBB, br5)
-
-        // take the failure out of the slot, and what is attached to it aside
-        llvm.positionBuilderAtEnd(b, takeBB)
-        pointer isQuiet
-        llvm.buildICmp(b, 32, mode, zero, "quiet", isQuiet)
-        pointer nextMode
-        llvm.buildSelect(b, isQuiet, zero, two, "nextmode", nextMode)
-        llvm.buildStore(b, nextMode, modeV)
-        List<pointer> rkTys = new List<pointer>()
-        rkTys.add(ptrTy)
-        rkTys.add(ptrTy)
-        List<pointer> rkArgs = new List<pointer>()
-        rkArgs.add(slot)
-        rkArgs.add(aside)
-        this.callVoidRt("err_rekey", rkTys, rkArgs)
-        pointer nullErr
-        llvm.constNull(this.errorTy, nullErr)
-        llvm.buildStore(b, nullErr, slot)
-        pointer br6
-        llvm.buildBr(b, attBB, br6)
-
-        // every attached failure: report it, free its message, delete its object
-        llvm.positionBuilderAtEnd(b, attBB)
-        List<pointer> tkArgs = new List<pointer>()
-        tkArgs.add(aside)
-        tkArgs.add(ent)
-        this.callVoidRt("err_take", rkTys, tkArgs)
-        pointer acode
-        llvm.buildLoad2(b, i32, this.errField(ent, 0, "ac"), "acode", acode)
-        pointer ahas
-        llvm.buildICmp(b, 33, acode, zero, "ahas", ahas)
-        pointer br7
-        llvm.buildCondBr(b, ahas, attPrBB, ownBB, br7)
-        llvm.positionBuilderAtEnd(b, attPrBB)
-        pointer amsg
-        llvm.buildLoad2(b, ptrTy, this.errField(ent, 1, "am"), "amsg", amsg)
-        pointer aobj
-        llvm.buildLoad2(b, ptrTy, this.errField(ent, 2, "ao"), "aobj", aobj)
-        pointer aprint
-        llvm.buildICmp(b, 33, nextMode, zero, "aprint", aprint)
-        pointer br8
-        llvm.buildCondBr(b, aprint, apBB, attRelBB, br8)
-        llvm.positionBuilderAtEnd(b, apBB)
-        List<pointer> apArgs = new List<pointer>()
-        apArgs.add(acode)
-        apArgs.add(amsg)
-        this.callVoidRt("err_print_also", epTys, apArgs)
-        pointer br9
-        llvm.buildBr(b, attRelBB, br9)
-        llvm.positionBuilderAtEnd(b, attRelBB)
-        this.freeHandle(amsg)
-        this.callErrorObjDrop(slot, aobj)
-        pointer br10
-        llvm.buildBr(b, attBB, br10)
-
-        // the failure's own message and object; quiet: one round only
-        llvm.positionBuilderAtEnd(b, ownBB)
-        this.freeHandle(msg)
-        this.callErrorObjDrop(slot, obj)
-        pointer br11
-        llvm.buildCondBr(b, isQuiet, endBB, roundBB, br11)
-
-        llvm.positionBuilderAtEnd(b, endBB)
-        pointer rv
-        llvm.buildRetVoid(b, rv)
-        this.helperLeave(callerBB, savedLoc)
-        delete apArgs
-        delete tkArgs
-        delete rkArgs
-        delete rkTys
-        delete eaArgs
-        delete epArgs
-        delete epTys
-        return fn
-    }
-
-    // callErrorObjDrop — `@__fly_error_obj_drop(err, obj)`.
-    public void callErrorObjDrop(const pointer errSlot, const pointer obj) {
-        LLVM llvm = this.cg.getLLVM()
-        pointer voidTy
-        llvm.voidTypeInContext(this.ctx, voidTy)
-        List<pointer> ps = new List<pointer>()
-        ps.add(this.types.ptrType())
-        ps.add(this.types.ptrType())
-        pointer dropTy
-        this.cg.functionTypeN(voidTy, ps, false, dropTy)
-        List<pointer> dargs = new List<pointer>()
-        dargs.add(errSlot)
-        dargs.add(obj)
-        pointer dcv
-        this.cg.buildCallN(this.builder, dropTy, this.errorObjDropFn(), dargs, "", dcv)
-        delete dargs
-        delete ps
     }
 
     // emitCheckEscaped — after a setup/teardown/method call, an error left in the
@@ -2450,23 +2267,13 @@ public class CodeGenModule {
 
         // %error suite_err = { 0, null, null } — shared by setup/teardown/tests
         // (each `case` swaps in its own fresh handler; see visit(SemaCaseStmt)).
-        pointer errSlot
-        llvm.buildAlloca(this.builder, this.errorTy, "suite_err", errSlot)
+        pointer errSlot = this.freshErrSlot("suite_err")
         this.emitCrashInit(errSlot)
         this.emitTeardownAtExit()
-        pointer codePtr
-        llvm.buildStructGEP2(this.builder, this.errorTy, errSlot, 0, "ecode", codePtr)
         pointer zero
         llvm.constInt(i32, 0, true, zero)
-        llvm.buildStore(this.builder, zero, codePtr)
         pointer nullP
         llvm.constPointerNull(pty, nullP)
-        pointer strPtr0
-        llvm.buildStructGEP2(this.builder, this.errorTy, errSlot, 1, "estr", strPtr0)
-        llvm.buildStore(this.builder, nullP, strPtr0)
-        pointer objPtr0
-        llvm.buildStructGEP2(this.builder, this.errorTy, errSlot, 2, "eobj", objPtr0)
-        llvm.buildStore(this.builder, nullP, objPtr0)
 
         // TLS gate: non-null sentinel while the tests run
         pointer tls = this.getTestCtxPtr()
@@ -2917,24 +2724,14 @@ public class CodeGenModule {
         pointer eiCall
         this.cg.buildCallN(this.builder, eiTy, eiFn, eiArgs, "", eiCall)
 
-        // %error err = { 0, null, null } — zero ALL three fields
-        pointer errSlot
-        llvm.buildAlloca(this.builder, this.errorTy, "err", errSlot)
+        // the program's error slot, empty
+        pointer errSlot = this.freshErrSlot("err")
         this.emitCrashInit(errSlot)
         this.emitTeardownAtExit()
-        pointer codePtr
-        llvm.buildStructGEP2(this.builder, this.errorTy, errSlot, 0, "ecode", codePtr)
         pointer zero
         llvm.constInt(i32, 0, true, zero)
-        llvm.buildStore(this.builder, zero, codePtr)
         pointer nullP
         llvm.constPointerNull(pty, nullP)
-        pointer strPtr0
-        llvm.buildStructGEP2(this.builder, this.errorTy, errSlot, 1, "estr", strPtr0)
-        llvm.buildStore(this.builder, nullP, strPtr0)
-        pointer objPtr0
-        llvm.buildStructGEP2(this.builder, this.errorTy, errSlot, 2, "eobj", objPtr0)
-        llvm.buildStore(this.builder, nullP, objPtr0)
 
         // --test with an EXPLICIT main: hold the TLS test gate open for the whole
         // run so the program's inline `test {}` blocks execute (doc 10.2; the
@@ -3009,8 +2806,10 @@ public class CodeGenModule {
         }
         // exit code = error.code when main leaves an UNHANDLED failure behind
         // (doc 9.7.6); otherwise the Fly return value (or 0 for void main).
-        pointer cp2
-        llvm.buildStructGEP2(this.builder, this.errorTy, errSlot, 0, "ecode", cp2)
+        pointer exitP
+        llvm.buildAlloca(this.builder, i32, "exit", exitP)
+        llvm.buildStore(this.builder, retVal, exitP)
+        pointer cp2 = this.errField(errSlot, 0, "ecode")
         pointer codeV
         llvm.buildLoad2(this.builder, i32, cp2, "mcode", codeV)
         pointer isFail
@@ -3022,10 +2821,11 @@ public class CodeGenModule {
         pointer cb
         llvm.buildCondBr(this.builder, isFail, errBB, tdBB, cb)
         llvm.positionBuilderAtEnd(this.builder, errBB)
+        llvm.buildStore(this.builder, this.failStatus(codeV), exitP)
         // Report the unhandled error on stderr before exiting (docs §5.5):
         // `error <code>`, plus `: <message>` when the error carries one, then each
-        // failure attached to it (`  also: error …`, fly-lang/fly#260). Its message
-        // and object go before the teardown (consumeErr mode 1).
+        // failure attached to it (`  also: error …`, fly-lang/fly#260); their
+        // messages go before the teardown (consumeErr mode 1).
         this.consumeErr(errSlot, 1)
         pointer r1
         llvm.buildBr(this.builder, tdBB, r1)
@@ -3045,8 +2845,7 @@ public class CodeGenModule {
         tdArgs.add(errSlot)
         pointer tdc
         this.cg.buildCallN(this.builder, this.teardownRunFnTy(), this.teardownRunFn(), tdArgs, "", tdc)
-        pointer cp3
-        llvm.buildStructGEP2(this.builder, this.errorTy, errSlot, 0, "tdcode", cp3)
+        pointer cp3 = this.errField(errSlot, 0, "tdcode")
         pointer tdCode
         llvm.buildLoad2(this.builder, i32, cp3, "tdcodev", tdCode)
         pointer tdFail
@@ -3069,16 +2868,15 @@ public class CodeGenModule {
         pointer r2
         llvm.buildBr(this.builder, endBB, r2)
         llvm.positionBuilderAtEnd(this.builder, tdFirstBB)
+        llvm.buildStore(this.builder, this.failStatus(tdCode), exitP)
         this.consumeErr(errSlot, 1)
         pointer r3
         llvm.buildBr(this.builder, endBB, r3)
 
         // exit code: main's failure, else the teardown's, else main's value
         llvm.positionBuilderAtEnd(this.builder, endBB)
-        pointer orTd
-        llvm.buildSelect(this.builder, tdFail, tdCode, retVal, "orteardown", orTd)
         pointer exitV
-        llvm.buildSelect(this.builder, isFail, codeV, orTd, "exitcode", exitV)
+        llvm.buildLoad2(this.builder, i32, exitP, "exitcode", exitV)
         pointer r4
         llvm.buildRet(this.builder, exitV, r4)
         delete tdArgs
@@ -3350,7 +3148,7 @@ public class CodeGenModule {
             lArgs.add(waitFrame)
             lArgs.add(waitErr)
             this.callVoidRt("thread_wait_leave", lTys, lArgs)
-            this.errMerge(errParam, waitErr)
+            this.errMerge(errParam, waitErr, 0)
             delete lArgs
             delete lTys
         }
@@ -3359,8 +3157,8 @@ public class CodeGenModule {
             rcg.setFunction(fn)
             rcg.setErrPtr(errParam)
             string fname = fn.getName()
-            // a result only when the call returned (a failing call may leave
-            // its slots unwritten), the failure's object only when it failed
+            // a result only when the call returned: a failing call may leave
+            // its slots unwritten
             pointer i32w
             llvm.int32TypeInContext(this.ctx, i32w)
             pointer wcode
@@ -3371,12 +3169,10 @@ public class CodeGenModule {
             llvm.buildICmp(b, 33, wcode, wzero, "wipe.failed", wfailed)
             pointer retBB
             llvm.appendBasicBlockInContext(this.ctx, outer, "wipe.ret", retBB)
-            pointer failObjBB
-            llvm.appendBasicBlockInContext(this.ctx, outer, "wipe.failobj", failObjBB)
             pointer contBB
             llvm.appendBasicBlockInContext(this.ctx, outer, "wipe.release", contBB)
             pointer wbr
-            llvm.buildCondBr(b, wfailed, failObjBB, retBB, wbr)
+            llvm.buildCondBr(b, wfailed, contBB, retBB, wbr)
             llvm.positionBuilderAtEnd(b, retBB)
             List<SemaParam> wps = fn.getParams()
             int pi = 0
@@ -3404,13 +3200,6 @@ public class CodeGenModule {
             }
             pointer wbr1
             llvm.buildBr(b, contBB, wbr1)
-            llvm.positionBuilderAtEnd(b, failObjBB)
-            pointer eobj
-            llvm.buildLoad2(b, ptrTy, this.errField(errParam, 2, "wfo"), "wipe.failobj", eobj)
-            this.emitWipeReturned(rcg, frame, eobj, 0, str.concat(str.concat(
-                "the object of a failure of '", fname), "' was created by the call, which frees it"))
-            pointer wbr2
-            llvm.buildBr(b, contBB, wbr2)
             llvm.positionBuilderAtEnd(b, contBB)
             delete rcg
         }
@@ -3421,7 +3210,7 @@ public class CodeGenModule {
             rArgs.add(frame)
             pointer rv0
             this.cg.buildCallN(b, this.wipeRunFnTy(), this.wipeRunFn(), rArgs, "", rv0)
-            this.errMerge(errParam, wipeErr)
+            this.errMerge(errParam, wipeErr, 0)
         }
         if fn.isNofail() {
             pointer i32
@@ -4161,25 +3950,8 @@ public class CodeGenModule {
         llvm.appendBasicBlockInContext(this.ctx, wfn, "entry", entry)
         llvm.positionBuilderAtEnd(this.builder, entry)
 
-        // %error err = { 0, null, null } — the impl takes a hidden error ptr.
-        pointer errSlot
-        llvm.buildAlloca(this.builder, this.errorTy, "err", errSlot)
-        pointer i32t
-        llvm.int32TypeInContext(this.ctx, i32t)
-        pointer ecode
-        llvm.buildStructGEP2(this.builder, this.errorTy, errSlot, 0, "ec", ecode)
-        pointer z32
-        llvm.constInt(i32t, 0, true, z32)
-        llvm.buildStore(this.builder, z32, ecode)
-        pointer pty0 = this.types.ptrType()
-        pointer enull
-        llvm.constPointerNull(pty0, enull)
-        pointer estr
-        llvm.buildStructGEP2(this.builder, this.errorTy, errSlot, 1, "es", estr)
-        llvm.buildStore(this.builder, enull, estr)
-        pointer eobj
-        llvm.buildStructGEP2(this.builder, this.errorTy, errSlot, 2, "eo", eobj)
-        llvm.buildStore(this.builder, enull, eobj)
+        // an empty %error: the impl takes a hidden error ptr.
+        pointer errSlot = this.freshErrSlot("err")
 
         // A slot per Fly param (the impl wants every param by reference). Const params
         // receive the incoming by-value arg; the out param's slot is written by the impl.
@@ -4458,6 +4230,13 @@ public class CodeGenModule {
         pointer u
         llvm.buildUnreachable(this.builder, u)
         delete args
+    }
+
+    public pointer failFile(const string file) {
+        return this.failFiles.get(file)
+    }
+    public void setFailFile(const string file, const pointer g) {
+        this.failFiles.put(file, g)
     }
 
     // trapStr — the module's one constant for `text`, made the first time a trap
@@ -5028,99 +4807,6 @@ public class CodeGenModule {
         pointer _rc = this.callRt("atexit", i32Ty, tys, args)
         delete args
         delete tys
-    }
-
-    // errorObjDropFn — `@__fly_error_obj_release(ptr err, ptr obj)`: the object of a
-    // consumed failure (`fail ..., obj` then `handle`, or the end of main) is
-    // deleted — the error owned it and nothing can reach it any more. Only a live
-    // object of the object heap with this compiler's vtable layout (obj_owned): a
-    // raw pointer, a shared object or an object already deleted is left alone.
-    // Its destructors run into a slot of its own; a failure there joins `err`
-    // (errMerge): a new failure, or one attached to the failure in `err`
-    // (fly-lang/fly#260). Named apart from the one-parameter helper of 0.15.
-    public pointer errorObjDropFn() {
-        LLVM llvm = this.cg.getLLVM()
-        pointer voidTy
-        llvm.voidTypeInContext(this.ctx, voidTy)
-        List<pointer> ps = new List<pointer>()
-        ps.add(this.types.ptrType())
-        ps.add(this.types.ptrType())
-        pointer fty
-        this.cg.functionTypeN(voidTy, ps, false, fty)
-        pointer fn
-        llvm.getNamedFunction(this.module, "__fly_error_obj_release", fn)
-        if fn != 0 {
-            delete ps
-            return fn
-        }
-        fn = this.helperFn("__fly_error_obj_release", fty)
-        pointer savedLoc = this.helperEnter()
-        pointer callerBB = this.helperCaller()
-        pointer b = this.builder
-        pointer ptrTy = this.types.ptrType()
-        pointer i32Ty
-        llvm.int32TypeInContext(this.ctx, i32Ty)
-        pointer i64Ty
-        llvm.int64TypeInContext(this.ctx, i64Ty)
-        pointer entryBB
-        llvm.appendBasicBlockInContext(this.ctx, fn, "entry", entryBB)
-        pointer dropBB
-        llvm.appendBasicBlockInContext(this.ctx, fn, "drop", dropBB)
-        pointer endBB
-        llvm.appendBasicBlockInContext(this.ctx, fn, "end", endBB)
-        llvm.positionBuilderAtEnd(b, entryBB)
-        pointer outErr
-        llvm.getParam(fn, 0, outErr)
-        pointer obj
-        llvm.getParam(fn, 1, obj)
-        List<pointer> tys = new List<pointer>()
-        tys.add(ptrTy)
-        List<pointer> args = new List<pointer>()
-        args.add(obj)
-        pointer owned = this.callRt("obj_owned", i32Ty, tys, args)
-        pointer zero
-        llvm.constInt(i32Ty, 0, false, zero)
-        pointer isOwned
-        llvm.buildICmp(b, 33, owned, zero, "owned", isOwned)
-        pointer cbr
-        llvm.buildCondBr(b, isOwned, dropBB, endBB, cbr)
-        llvm.positionBuilderAtEnd(b, dropBB)
-        pointer errSlot
-        llvm.buildAlloca(b, this.errorTy, "dderr", errSlot)
-        pointer nullErr
-        llvm.constNull(this.errorTy, nullErr)
-        llvm.buildStore(b, nullErr, errSlot)
-        this.objDying(obj)
-        pointer vt
-        llvm.buildLoad2(b, ptrTy, obj, "vt", vt)
-        pointer minus1
-        llvm.constInt(i64Ty, 0 - 1, true, minus1)
-        List<pointer> idx = new List<pointer>()
-        idx.add(minus1)
-        pointer entryP
-        this.cg.buildGEP2N(b, ptrTy, vt, idx, "destroyp", entryP)
-        pointer entry
-        llvm.buildLoad2(b, ptrTy, entryP, "destroy", entry)
-        List<pointer> dArgs = new List<pointer>()
-        dArgs.add(errSlot)
-        dArgs.add(obj)
-        dArgs.add(zero)
-        pointer cv
-        this.cg.buildCallN(b, this.destroyFnTy(), entry, dArgs, "", cv)
-        this.objFree(obj)
-        this.errMerge(outErr, errSlot)
-        pointer br
-        llvm.buildBr(b, endBB, br)
-        llvm.positionBuilderAtEnd(b, endBB)
-        pointer rv
-        llvm.buildRetVoid(b, rv)
-        this.helperLeave(callerBB, savedLoc)
-        delete dArgs
-        delete idx
-        delete args
-        delete tys
-        delete ps
-        return fn
     }
 
     // helperFn — declare (or find) a module helper: WeakODR + COMDAT, so the
@@ -5871,7 +5557,7 @@ public class CodeGenModule {
             SemaEnumEntry e = nd.asEnumEntry()
             if e != null {
                 pointer sv = this.constStr(e.getName())
-                int slot = (int)e.getIndex()
+                int slot = (int)e.getValue()
                 if slot >= 0 {
                     if slot < size {
                         vals.set(slot, sv)
@@ -5890,6 +5576,66 @@ public class CodeGenModule {
         llvm.setGlobalConstant(g2, true)
         delete vals
         return g2
+    }
+
+    public pointer enumNameFnTy() {
+        LLVM llvm = this.cg.getLLVM()
+        pointer i32
+        llvm.int32TypeInContext(this.ctx, i32)
+        List<pointer> ps = new List<pointer>()
+        ps.add(i32)
+        pointer fty
+        this.cg.functionTypeN(this.stringTy, ps, false, fty)
+        delete ps
+        return fty
+    }
+
+    // enumNameFn — `%string @enum.name.<ns>.<E>(i32 value)`, for an enum whose
+    // values are written (fly-lang/fly#443) and may be far apart: the name of
+    // the constant with that value, "" when none has it.
+    public pointer enumNameFn(const SemaEnumType en) {
+        LLVM llvm = this.cg.getLLVM()
+        string name = "enum.name.{SemaBuilder.enumSymbolNs(en)}.{en.getName()}"
+        pointer fn
+        llvm.getNamedFunction(this.module, name, fn)
+        if fn != 0 {
+            return fn
+        }
+        llvm.addFunction(this.module, name, this.enumNameFnTy(), fn)
+        llvm.setLinkage(fn, 8)          // internal
+        pointer savedLoc = this.helperEnter()
+        pointer callerBB = this.helperCaller()
+        pointer b = this.builder
+        pointer i32
+        llvm.int32TypeInContext(this.ctx, i32)
+        pointer entryBB
+        llvm.appendBasicBlockInContext(this.ctx, fn, "entry", entryBB)
+        pointer noneBB
+        llvm.appendBasicBlockInContext(this.ctx, fn, "none", noneBB)
+        llvm.positionBuilderAtEnd(b, entryBB)
+        pointer v
+        llvm.getParam(fn, 0, v)
+        List<SemaNode> nodes = en.getNodes()
+        pointer sw
+        llvm.buildSwitch(b, v, noneBB, (int)nodes.size(), sw)
+        for n in nodes {
+            SemaEnumEntry e = n.asEnumEntry()
+            if e != null {
+                pointer onBB
+                llvm.appendBasicBlockInContext(this.ctx, fn, e.getName(), onBB)
+                pointer onV
+                llvm.constInt(i32, e.getValue(), true, onV)
+                llvm.addCase(sw, onV, onBB)
+                llvm.positionBuilderAtEnd(b, onBB)
+                pointer r
+                llvm.buildRet(b, this.constStr(e.getName()), r)
+            }
+        }
+        llvm.positionBuilderAtEnd(b, noneBB)
+        pointer rn
+        llvm.buildRet(b, this.constStr(""), rn)
+        this.helperLeave(callerBB, savedLoc)
+        return fn
     }
 
     public void verify(bool ok) {
@@ -6129,6 +5875,7 @@ public class CodeGenModule {
     // delete() — the objects this one owns go with it.
     delete() {
         delete this.trapStrs
+        delete this.failFiles
         delete this.cg
         delete this.types
         delete this.dropNames

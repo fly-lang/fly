@@ -19,6 +19,7 @@ public class ResolverExpr {
         if str.equals(node.getName(), "error") {
             SemaError eref = new SemaError(null)
             eref.setType(SemaBuiltin.getBoolType())
+            eref.setHandle(r.getHandled())
             r.setCurrentExpr(eref)
             return
         }
@@ -446,6 +447,15 @@ public class ResolverExpr {
                     r.diagStr(x.getLoc(), DiagID.err_sema_interp_type, t.getName())
                 }
                 ok = false
+            } else {
+                ASTFormat f = node.getFormats().get(i)
+                if f != null {
+                    string why = formatMisfit(f, e.getType())
+                    if str.isEmpty(why) == false {
+                        r.diagStr3(x.getLoc(), DiagID.err_sema_interp_format, f.getText(), e.getType().getName(), why)
+                        ok = false
+                    }
+                }
             }
             exprs.add(e)
             i = i + 1
@@ -456,6 +466,21 @@ public class ResolverExpr {
             return
         }
         r.setCurrentExpr(new SemaInterp(node, node.getTexts(), exprs, SemaBuiltin.getStringType()))
+    }
+
+    // formatMisfit — why the format `f` cannot write a value of type `t`
+    // (fly-lang/fly#454); "" when it can.
+    public static string formatMisfit(const ASTFormat f, const SemaType t) {
+        if f.getBase() != 10 && t.isInteger() == false {
+            return "only an integer is written in base 16 or 2"
+        }
+        if f.getDecimals() >= 0 && t.isFloat() == false {
+            return "only a float or a double has decimals"
+        }
+        if f.isZero() && t.isNumber() == false {
+            return "only a number is filled with zeros"
+        }
+        return ""
     }
 
     // interpType — a value of type `t` can be written in a string literal.
@@ -565,6 +590,9 @@ public class ResolverExpr {
             }
         }
 
+        if ResolverExpr.errorPart(r, node) {
+            return
+        }
         // `ops.inc`: a function of a namespace, as a value (fly-lang/fly#376)
         if ResolverFunctionValue.qualifiedReference(r, node) {
             return
@@ -703,6 +731,48 @@ public class ResolverExpr {
         r.setCurrentExpr(mem)
     }
 
+    // errorPart — `error.code`, `error.message` and `error.trace` (fly-lang/fly#444):
+    // the failure the last `handle` consumed, until the next one or the end of the
+    // block that holds it. False when `node` is none of them.
+    static bool errorPart(const Resolver r, const ASTMember node) {
+        ASTExpr parent = node.getParent()
+        ASTIdentifier id = parent.asIdentifier()
+        if id == null || parent.getParent() != null {
+            return false
+        }
+        if str.equals(id.getName(), "error") == false {
+            return false
+        }
+        int part = 0
+        SemaType t = null
+        if str.equals(node.getName(), "code") {
+            part = 1
+            t = SemaBuiltin.getIntType()
+        } elsif str.equals(node.getName(), "message") {
+            part = 2
+            t = SemaBuiltin.getStringType()
+        } elsif str.equals(node.getName(), "trace") {
+            part = 3
+            t = SemaBuiltin.getStringType()
+        }
+        if part == 0 {
+            return false
+        }
+        SemaHandleStmt h = r.getHandled()
+        if h == null {
+            r.diagStr(node.getLoc(), DiagID.err_sema_no_handled_error, node.getName())
+            r.setCurrentExpr(null)
+            return true
+        }
+        h.keep()
+        SemaError e = new SemaError(null)
+        e.setPart(part)
+        e.setHandle(h)
+        e.setType(t)
+        r.setCurrentExpr(e)
+        return true
+    }
+
     // typeMember — `node` is a member read through the TYPE `tt`: an entry of an
     // enum, or a static attribute of a class. True when it was resolved or
     // diagnosed here (the current expression is set). A NON-static attribute
@@ -803,6 +873,10 @@ public class ResolverExpr {
     // verifier; `this = other` and `null = null` were accepted silently
     // (fly-lang/fly#337).
     public static string notAssignable(const SemaExpr target) {
+        SemaError failure = target.asError()
+        if failure != null && failure.getPart() != 0 {
+            return "a handled failure"
+        }
         SemaKind k = target.getKind()
         if k == SemaKind.LOCAL_VAR || k == SemaKind.PARAM_VAR || k == SemaKind.ATTRIBUTE {
             return ""

@@ -3,8 +3,10 @@ namespace fly.compiler.codegen
 import fly.compiler.sema.*
 import fly.compiler.basic.CodeGenOptions
 import fly.compiler.codegen.CodeGenModule
-import fly.compiler.codegen.CodeGenLLVM
 import fly.compiler.codegen.CodeGenExpr
+import fly.compiler.codegen.CodeGenInterp
+import fly.compiler.codegen.CodeGenClass
+import fly.compiler.codegen.TraceText
 import llvm.api.*
 import fly.data.List
 import fly.str
@@ -13,20 +15,36 @@ import fly.str
 // CodeGenTrace — `--trace-calls` instrumentation: inject `fly.log` enter/exit
 // hook calls at every user function/method entry and at every exit path.
 //
-// The hooks are ordinary fly.log std functions called by their MANGLED symbols
+// The hooks are fly.log std functions called by their MANGLED symbols
 // (fly_std_lib is linked into every program, so they always resolve — no import
 // needed in user code). The symbols are ABI, pinned by CodeGenTraceSuite:
-//   enter(const string)    → _F7fly.log5enter_Ss
-//   exit(const string)     → _F7fly.log4exit_Ss     (normal return)
-//   exitFail(const string) → _F7fly.log8exitFail_Ss (unhandled `fail` return)
+//   tracing() bool                             → _F7fly.log7tracing_b
+//   enterWith(const string, const string)      → _F7fly.log9enterWith_Ss_Ss
+//   exit(const string)                         → _F7fly.log4exit_Ss
+//   exitWith(const string, const string)       → _F7fly.log8exitWith_Ss_Ss
+//   exitFailWith(const string, const string)   → _F7fly.log12exitFailWith_Ss_Ss
+//   quoted(const string) string                → _F7fly.log6quoted_Ss_Ss
+//   ref(const string, const pointer) string    → _F7fly.log3ref_Ss_pz_Ss
 //
-// Exit coverage: the four `ret void` sites route through emitExit/emitExitFail
+// A line carries the values of the call (fly-lang/fly#236):
+//   > app.add(a=1, b=2)          the parameters, `this` first in a method
+//   < app.add = 3                the returned values (`< app.run` for none)
+//   <! app.find fail AppError.NO_USER (1): no such user
+// A string is quoted and cut (fly.log.quoted), a struct shows its fields, an
+// array its length (`int[3]`), an object its class and address (fly.log.ref).
+// The text is built only when fly.log.tracing() says a TRACE line would print:
+// one buffer, as an interpolated string is (CodeGenInterp), freed after the hook.
+//
+// Exit coverage: the `ret void` sites route through emitExit/emitExitFail
 // (genBody + genMethodBody fallthrough, CodeGenStmt.ret, CodeGenError's
-// emitFail/failWithCode no-handle branches). A `fail` under a `handle` branches
+// returnFailing/returnRaised). A `fail` under a `handle` branches
 // to the safe block — not a function exit — and correctly gets no hook.
 // The enter emission stows the function's pretty name on the CodeGenExpr
 // (traceName); exit sites are no-ops while it is empty, so synthetic bodies
-// (main wrapper, test main, C-ABI wrappers, ctors) stay untouched.
+// (main wrapper, test main, C-ABI wrappers) stay untouched.
+// A hook's error param is a FRESH ZEROED slot, never the enclosing function's:
+// on a failing exit the real %error carries the failure in flight, which the
+// hook must not clobber; the runtime only reads it (err_text).
 // ─────────────────────────────────────────────────────────────────────────────
 
 public class CodeGenTrace {
@@ -76,8 +94,9 @@ public class CodeGenTrace {
         return str.concat(base, fn.getName())
     }
 
-    // emitEnter — decide, then stow the name on cge and call the enter hook.
-    // Must run with the builder in the entry block, before the body.
+    // emitEnter — decide, then stow the name on cge and log the call with the
+    // values of its parameters. Must run with the builder in the entry block,
+    // after the parameters are bound and before the body.
     public static void emitEnter(const CodeGenModule cgm, const CodeGenExpr cge,
                                  const SemaClassType cls, const SemaFunctionBase fn) {
         if shouldTrace(cgm, fn) == false {
@@ -85,59 +104,484 @@ public class CodeGenTrace {
         }
         string name = prettyName(cls, fn)
         cge.setTraceName(name)
-        emitHook(cgm, "_F7fly.log5enter_Ss", name)
+        List<SemaParam> params = fn.getParams()
+        bool hasThis = false
+        if cls != null {
+            SemaClassMethod m = fn.asClassMethod()
+            if m != null {
+                hasThis = m.isStatic() == false
+            }
+        }
+        int shown = 0
+        int i = 0
+        while i < params.size() {
+            if params.get(i).isSynthetic() == false {
+                shown = shown + 1
+            }
+            i = i + 1
+        }
+        if hasThis == false && shown == 0 {
+            // nothing to format: the hook checks the level itself
+            callHook(cgm, "_F7fly.log9enterWith_Ss_Ss", name, cgm.constStr(""))
+            return
+        }
+        pointer cont = openTraced(cge)
+        TraceText tt = new TraceText()
+        bool first = true
+        if hasThis {
+            SemaClassInstance ti = cls.getThis()
+            pointer thisPtr
+            cge.getLLVM().buildLoad2(cge.getBuilder(), cge.ptrType(), ti.getLlvmAlloca(), "tr.this", thisPtr)
+            tt.text("this=")
+            addRef(cge, tt, cls, thisPtr)
+            first = false
+        }
+        i = 0
+        while i < params.size() {
+            SemaParam pm = params.get(i)
+            if pm.isSynthetic() == false {
+                if first == false {
+                    tt.text(", ")
+                }
+                first = false
+                tt.text(str.concat(pm.getName(), "="))
+                addValue(cge, tt, pm.getType(), slotValue(cge, pm.getType(), pm.getLlvmAlloca()))
+            }
+            i = i + 1
+        }
+        pointer text = build(cge, tt)
+        delete tt
+        callHook(cgm, "_F7fly.log9enterWith_Ss_Ss", name, text)
+        releaseText(cge, text)
+        closeTraced(cge, cont)
     }
 
-    // emitExit / emitExitFail — no-ops unless emitEnter armed this function.
+    // emitExit — a normal return: `< name = values`, or `< name` when the
+    // function returns none. A no-op unless emitEnter armed this function.
     public static void emitExit(const CodeGenExpr cge) {
         string name = cge.getTraceName()
         if str.isEmpty(name) {
             return
         }
-        emitHook(cge.getCgm(), "_F7fly.log4exit_Ss", name)
+        CodeGenModule cgm = cge.getCgm()
+        SemaFunctionBase fn = cge.getFunction()
+        List<SemaParam> params = fn.getParams()
+        int returned = 0
+        int i = 0
+        while i < params.size() {
+            if params.get(i).isSynthetic() {
+                returned = returned + 1
+            }
+            i = i + 1
+        }
+        if returned == 0 {
+            callExit(cgm, name)
+            return
+        }
+        pointer cont = openTraced(cge)
+        TraceText tt = new TraceText()
+        bool first = true
+        i = 0
+        while i < params.size() {
+            SemaParam pm = params.get(i)
+            if pm.isSynthetic() {
+                if first == false {
+                    tt.text(", ")
+                }
+                first = false
+                addValue(cge, tt, pm.getType(), slotValue(cge, pm.getType(), pm.getLlvmAlloca()))
+            }
+            i = i + 1
+        }
+        pointer text = build(cge, tt)
+        delete tt
+        callHook(cgm, "_F7fly.log8exitWith_Ss_Ss", name, text)
+        releaseText(cge, text)
+        closeTraced(cge, cont)
     }
 
+    // emitExitFail — a failure leaves the function: `<! name fail <the failure>`,
+    // the failure as the runtime names it (err_text 1: its enum constant and
+    // number, then its message). The slot is only read.
     public static void emitExitFail(const CodeGenExpr cge) {
         string name = cge.getTraceName()
         if str.isEmpty(name) {
             return
         }
-        emitHook(cge.getCgm(), "_F7fly.log8exitFail_Ss", name)
+        CodeGenModule cgm = cge.getCgm()
+        LLVM llvm = cge.getLLVM()
+        pointer b = cge.getBuilder()
+        pointer cont = openTraced(cge)
+        pointer i32
+        llvm.int32TypeInContext(cgm.getCtx(), i32)
+        pointer ptrTy = cge.ptrType()
+        pointer strTy = cgm.getStringTy()
+        pointer out
+        llvm.buildAlloca(b, strTy, "tr.fail", out)
+        pointer what
+        llvm.constInt(i32, 1, false, what)
+        List<pointer> tys = new List<pointer>()
+        tys.add(ptrTy)
+        tys.add(i32)
+        tys.add(ptrTy)
+        List<pointer> args = new List<pointer>()
+        args.add(cge.getErrPtr())
+        args.add(what)
+        args.add(out)
+        cgm.callVoidRt("err_text", tys, args)
+        delete args
+        delete tys
+        pointer text
+        llvm.buildLoad2(b, strTy, out, "tr.failtext", text)
+        callHook(cgm, "_F7fly.log12exitFailWith_Ss_Ss", name, text)
+        releaseText(cge, text)
+        closeTraced(cge, cont)
     }
 
-    // emitHook — `call void @sym(ptr err, ptr name)` with the Fly ABI: params by
-    // pointer. The name is a constant %string (same lowering as a string
-    // literal) stored in a temp alloca. The error param is a FRESH ZEROED slot,
-    // never the enclosing function's err ptr: on the emitFail exit path the real
-    // %error already carries the failure being propagated, and the hook must
-    // neither see nor clobber it.
-    static void emitHook(const CodeGenModule cgm, const string sym, const string name) {
-        CodeGenLLVM cg = cgm.getCg()
-        LLVM llvm = cg.getLLVM()
+    // openTraced — ask fly.log.tracing() and go on in a block that runs only when
+    // it says yes; the block to continue in after it (closeTraced).
+    static pointer openTraced(const CodeGenExpr cge) {
+        CodeGenModule cgm = cge.getCgm()
+        LLVM llvm = cge.getLLVM()
+        pointer b = cge.getBuilder()
+        pointer boolTy = cge.lowerType(SemaBuiltin.getBoolType())
+        pointer onSlot
+        llvm.buildAlloca(b, boolTy, "tr.on", onSlot)
+        pointer off
+        llvm.constNull(boolTy, off)
+        llvm.buildStore(b, off, onSlot)
+        pointer ptrTy = cge.ptrType()
+        List<pointer> tys = new List<pointer>()
+        tys.add(ptrTy)
+        tys.add(ptrTy)
+        List<pointer> args = new List<pointer>()
+        args.add(freshErr(cgm))
+        args.add(onSlot)
+        cgm.callVoidRt("_F7fly.log7tracing_b", tys, args)
+        delete args
+        delete tys
+        pointer on
+        llvm.buildLoad2(b, boolTy, onSlot, "tr.onv", on)
+        pointer tracedBB = cge.newBlock("trace.on")
+        pointer contBB = cge.newBlock("trace.cont")
+        pointer cbr
+        llvm.buildCondBr(b, on, tracedBB, contBB, cbr)
+        cge.setTerminated(true)
+        cge.position(tracedBB)
+        return contBB
+    }
+
+    static void closeTraced(const CodeGenExpr cge, const pointer contBB) {
+        cge.br(contBB)
+        cge.position(contBB)
+    }
+
+    // freshErr — a zeroed error slot for a hook.
+    static pointer freshErr(const CodeGenModule cgm) {
+        LLVM llvm = cgm.getCg().getLLVM()
         pointer b = cgm.getBuilder()
-
-        pointer strTy = cgm.getStringTy()
-        pointer sv = cgm.constStr(name)
-        pointer strSlot
-        llvm.buildAlloca(b, strTy, "trname", strSlot)
-        llvm.buildStore(b, sv, strSlot)
-
         pointer errTy = cgm.getErrorTy()
         pointer errSlot
         llvm.buildAlloca(b, errTy, "trerr", errSlot)
         pointer ez
         llvm.constNull(errTy, ez)
         llvm.buildStore(b, ez, errSlot)
+        return errSlot
+    }
 
+    // strSlot — the %string `v` in a slot, as a Fly function takes a parameter.
+    static pointer strSlot(const CodeGenModule cgm, const pointer v) {
+        LLVM llvm = cgm.getCg().getLLVM()
+        pointer b = cgm.getBuilder()
+        pointer slot
+        llvm.buildAlloca(b, cgm.getStringTy(), "trstr", slot)
+        llvm.buildStore(b, v, slot)
+        return slot
+    }
+
+    // callExit — `call void @fly.log.exit(ptr err, ptr name)`.
+    static void callExit(const CodeGenModule cgm, const string name) {
         pointer ptrTy = cgm.getTypes().ptrType()
         List<pointer> ptys = new List<pointer>()
         ptys.add(ptrTy)
         ptys.add(ptrTy)
         List<pointer> args = new List<pointer>()
-        args.add(errSlot)
-        args.add(strSlot)
+        args.add(freshErr(cgm))
+        args.add(strSlot(cgm, cgm.constStr(name)))
+        cgm.callVoidRt("_F7fly.log4exit_Ss", ptys, args)
+        delete args
+        delete ptys
+    }
+
+    // callHook — `call void @sym(ptr err, ptr name, ptr text)` with the Fly ABI:
+    // params by pointer. The name is a constant %string (same lowering as a
+    // string literal), `text` the %string of the values.
+    static void callHook(const CodeGenModule cgm, const string sym, const string name, const pointer text) {
+        pointer ptrTy = cgm.getTypes().ptrType()
+        List<pointer> ptys = new List<pointer>()
+        ptys.add(ptrTy)
+        ptys.add(ptrTy)
+        ptys.add(ptrTy)
+        List<pointer> args = new List<pointer>()
+        args.add(freshErr(cgm))
+        args.add(strSlot(cgm, cgm.constStr(name)))
+        args.add(strSlot(cgm, text))
         cgm.callVoidRt(sym, ptys, args)
         delete args
         delete ptys
+    }
+
+    // callText — a fly.log function that returns a string: `call void @sym(ptr
+    // err, <args>, ptr out)`; the %string it returned, which the caller owns.
+    static pointer callText(const CodeGenModule cgm, const string sym, const List<pointer> params) {
+        LLVM llvm = cgm.getCg().getLLVM()
+        pointer b = cgm.getBuilder()
+        pointer ptrTy = cgm.getTypes().ptrType()
+        pointer strTy = cgm.getStringTy()
+        pointer out
+        llvm.buildAlloca(b, strTy, "trout", out)
+        pointer empty
+        llvm.constNull(strTy, empty)
+        llvm.buildStore(b, empty, out)
+        List<pointer> ptys = new List<pointer>()
+        ptys.add(ptrTy)
+        List<pointer> args = new List<pointer>()
+        args.add(freshErr(cgm))
+        int i = 0
+        while i < params.size() {
+            ptys.add(ptrTy)
+            args.add(params.get(i))
+            i = i + 1
+        }
+        ptys.add(ptrTy)
+        args.add(out)
+        cgm.callVoidRt(sym, ptys, args)
+        delete args
+        delete ptys
+        pointer text
+        llvm.buildLoad2(b, strTy, out, "trtext", text)
+        return text
+    }
+
+    // releaseText — give back the string a line was built in.
+    static void releaseText(const CodeGenExpr cge, const pointer text) {
+        pointer p
+        cge.getLLVM().buildExtractValue(cge.getBuilder(), text, 0, "tr.textp", p)
+        cge.getCgm().emitStrRelease(p)
+    }
+
+    // slotValue — the value of type `t` the slot of a parameter or of a returned
+    // value holds, as an expression that names a parameter gives it
+    // (CodeGenExpr.genVarAccess).
+    static pointer slotValue(const CodeGenExpr cge, const SemaType t, const pointer slot) {
+        pointer v
+        cge.getLLVM().buildLoad2(cge.getBuilder(), cge.lowerType(t), slot, "tr.v", v)
+        return v
+    }
+
+    // typeName — a type as a line names it: an array as its element's name and
+    // `[]`.
+    static string typeName(const SemaType t) {
+        if t == null {
+            return "?"
+        }
+        SemaArrayType at = t.asArray()
+        if at != null {
+            return str.concat(typeName(at.getElementType()), "[]")
+        }
+        return t.getName()
+    }
+
+    // addRef — an object of class `cls`: `Class@0x1f3a40`, or `null`.
+    static void addRef(const CodeGenExpr cge, const TraceText tt, const SemaClassType cls, const pointer obj) {
+        CodeGenModule cgm = cge.getCgm()
+        LLVM llvm = cge.getLLVM()
+        pointer objSlot
+        llvm.buildAlloca(cge.getBuilder(), cge.ptrType(), "trobj", objSlot)
+        llvm.buildStore(cge.getBuilder(), obj, objSlot)
+        List<pointer> params = new List<pointer>()
+        params.add(strSlot(cgm, cgm.constStr(cls.getName())))
+        params.add(objSlot)
+        pointer text = callText(cgm, "_F7fly.log3ref_Ss_pz_Ss", params)
+        delete params
+        tt.value(text, CodeGenInterp.bytesPart(), 0, true)
+    }
+
+    // addValue — the value `v` of type `t` as a line shows it.
+    static void addValue(const CodeGenExpr cge, const TraceText tt, const SemaType t, const pointer v) {
+        CodeGenModule cgm = cge.getCgm()
+        LLVM llvm = cge.getLLVM()
+        pointer b = cge.getBuilder()
+        if t == null {
+            tt.text("?")
+            return
+        }
+        if t.isString() {
+            List<pointer> params = new List<pointer>()
+            params.add(strSlot(cgm, v))
+            pointer q = callText(cgm, "_F7fly.log6quoted_Ss_Ss", params)
+            delete params
+            tt.value(q, CodeGenInterp.bytesPart(), 0, true)
+            return
+        }
+        if t.isBool() {
+            pointer sel = 0
+            llvm.buildSelect(b, v, cgm.constStr("true"), cgm.constStr("false"), "tr.bool", sel)
+            tt.value(sel, CodeGenInterp.bytesPart(), 0, false)
+            return
+        }
+        if t.isEnum() {
+            tt.value(CodeGenInterp.enumName(cge, t.asEnum(), v), CodeGenInterp.bytesPart(), 0, false)
+            return
+        }
+        if t.isFloat() {
+            pointer d = cge.coerce(v, t, SemaBuiltin.getDoubleType())
+            tt.value(d, CodeGenInterp.doublePart(), 32, false)
+            return
+        }
+        if t.isInteger() {
+            int width = (int)CodeGenInterp.intWidth(t)
+            if cge.isUnsignedInt(t) {
+                pointer u = cge.coerce(v, t, SemaBuiltin.getULongType())
+                tt.value(u, CodeGenInterp.unsignedPart(), width, false)
+            } else {
+                pointer s = cge.coerce(v, t, SemaBuiltin.getLongType())
+                tt.value(s, CodeGenInterp.signedPart(), width, false)
+            }
+            return
+        }
+        if t.isFunction() {
+            tt.text("fn")
+            return
+        }
+        SemaArrayType at = t.asArray()
+        if at != null {
+            // its length: `int[3]`
+            tt.text(str.concat(typeName(at.getElementType()), "["))
+            pointer len = 0
+            llvm.buildExtractValue(b, v, 1, "tr.len", len)
+            tt.value(len, CodeGenInterp.unsignedPart(), 20, false)
+            tt.text("]")
+            return
+        }
+        SemaClassType cls = t.asClass()
+        if cls == null {
+            tt.text("?")
+            return
+        }
+        if cls.getClassKind() != SemaClassKind.STRUCT {
+            addRef(cge, tt, cls, v)
+            return
+        }
+        // a struct: its fields, `{x=4, y=5}`
+        CodeGenClass.declareStruct(cgm, cls)
+        pointer structTy = cls.getLlvmStructType()
+        List<SemaClassAttribute> attrs = CodeGenClass.allAttributes(cls)
+        tt.text("\{")
+        bool first = true
+        int i = 0
+        while i < attrs.size() {
+            SemaClassAttribute a = attrs.get(i)
+            if a.isStatic() == false {
+                if first == false {
+                    tt.text(", ")
+                }
+                first = false
+                tt.text(str.concat(a.getName(), "="))
+                pointer fp
+                llvm.buildStructGEP2(b, structTy, v, CodeGenClass.fieldIndex(cls, a.getName()), "tr.fld", fp)
+                SemaType ft = a.getType()
+                if CodeGenClass.inlineStructOf(ft) != null {
+                    // laid out in the struct: its address is its value
+                    addValue(cge, tt, ft, fp)
+                } else {
+                    pointer fv
+                    llvm.buildLoad2(b, cge.lowerType(ft), fp, "tr.fldv", fv)
+                    addValue(cge, tt, ft, fv)
+                }
+            }
+            i = i + 1
+        }
+        tt.text("\}")
+        delete attrs
+    }
+
+    // build — the %string of the line `tt` describes, in ONE buffer sized up
+    // front: the text, the bytes of each string and the room of each number
+    // (the way CodeGenInterp builds an interpolated string). A string made for
+    // the line is given back once copied.
+    static pointer build(const CodeGenExpr cge, const TraceText tt) {
+        CodeGenModule cgm = cge.getCgm()
+        LLVM llvm = cge.getLLVM()
+        pointer b = cge.getBuilder()
+        pointer i64t
+        llvm.int64TypeInContext(cgm.getCtx(), i64t)
+        long fixed = str.len(tt.getTail())
+        int n = tt.count()
+        int i = 0
+        while i < n {
+            fixed = fixed + str.len(tt.textAt(i)) + tt.widthAt(i)
+            i = i + 1
+        }
+        pointer size = 0
+        llvm.constInt(i64t, fixed, false, size)
+        i = 0
+        while i < n {
+            if tt.kindAt(i) == CodeGenInterp.bytesPart() {
+                pointer len32 = 0
+                llvm.buildExtractValue(b, tt.valueAt(i), 1, "tr.n", len32)
+                pointer len = 0
+                llvm.buildZExt(b, len32, i64t, "tr.nx", len)
+                pointer grown = 0
+                llvm.buildAdd(b, size, len, "tr.size", grown)
+                size = grown
+            }
+            i = i + 1
+        }
+        pointer data = cgm.emitStrAlloc(size)
+        pointer at = 0
+        llvm.constInt(i64t, 0, false, at)
+        i = 0
+        while i <= n {
+            string text = tt.getTail()
+            if i < n {
+                text = tt.textAt(i)
+            }
+            int tn = str.len(text)
+            if tn > 0 {
+                pointer tl = 0
+                llvm.constInt(i64t, tn, false, tl)
+                at = CodeGenInterp.copyAt(cge, data, at, cgm.cstr(text), tl)
+            }
+            if i < n {
+                pointer v = tt.valueAt(i)
+                if tt.kindAt(i) == CodeGenInterp.bytesPart() {
+                    pointer p = 0
+                    llvm.buildExtractValue(b, v, 0, "tr.p", p)
+                    pointer n32 = 0
+                    llvm.buildExtractValue(b, v, 1, "tr.pn", n32)
+                    pointer nx = 0
+                    llvm.buildZExt(b, n32, i64t, "tr.pnx", nx)
+                    at = CodeGenInterp.copyAt(cge, data, at, p, nx)
+                    if tt.ownsAt(i) {
+                        cgm.emitStrRelease(p)
+                    }
+                } else {
+                    at = CodeGenInterp.putAt(cge, data, at, v, tt.kindAt(i), null)
+                }
+            }
+            i = i + 1
+        }
+        pointer i32t
+        llvm.int32TypeInContext(cgm.getCtx(), i32t)
+        pointer len32 = 0
+        llvm.buildTrunc(b, at, i32t, "tr.len32", len32)
+        pointer empty
+        llvm.constNull(cgm.getStringTy(), empty)
+        pointer s0
+        llvm.buildInsertValue(b, empty, data, 0, "tr.s0", s0)
+        pointer sval
+        llvm.buildInsertValue(b, s0, len32, 1, "tr.s", sval)
+        return sval
     }
 }

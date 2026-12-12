@@ -1,0 +1,21 @@
+namespace lib.codes
+
+public class Base {
+    public static const int FIRST = 40
+}
+
+// values written, following and taken from a static const (fly-lang/fly#443)
+public enum CodeError {
+    BAD = 1,
+    WORSE,
+    FAR = Base.FIRST + 2,
+    BELOW = -5
+}
+
+public CodeError worst() {
+    return CodeError.FAR
+}
+
+public void stop(const CodeError e) {
+    fail e, "stopped"
+}

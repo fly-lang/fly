@@ -1,0 +1,162 @@
+namespace fly.compiler.ast
+
+import fly.str
+
+// ─────────────────────────────────────────────────────────────────────────────
+// ASTFormat — the format of an interpolated value, what follows the colon in
+// `"{n:08x}"` (fly-lang/fly#454):
+//
+//   [ '<' | '>' | '0' ] [ width ] [ '.' decimals ] [ 'x' | 'X' | 'b' ]
+//
+// `<` to the left, `>` to the right, `0` zeros after the sign; the width in
+// characters, 1 to 1000; the digits after the point, 0 to 100; base 16, lower or
+// upper case, or base 2. An alignment and a zero need a width, and decimals do
+// not go with a base. Whether it fits the value's type is the resolver's to say.
+// ─────────────────────────────────────────────────────────────────────────────
+
+public class ASTFormat {
+
+    string text
+    int align           // 0 none written, 1 `<`, 2 `>`
+    bool zero
+    int width           // 0 none
+    int decimals        // -1 none
+    int base            // 10, 16 or 2
+    bool upper
+
+    public ASTFormat(const string text) {
+        this.text = text
+        this.align = 0
+        this.zero = false
+        this.width = 0
+        this.decimals = -1
+        this.base = 10
+        this.upper = false
+    }
+
+    // maxWidth / maxDecimals — the largest width and number of decimals: they
+    // bound the room a literal reserves.
+    public static int maxWidth() {
+        return 1000
+    }
+    public static int maxDecimals() {
+        return 100
+    }
+
+    // parse — the format `text` spells, or null when it spells none.
+    public static ASTFormat parse(const string text) {
+        ASTFormat f = new ASTFormat(text)
+        if f.read() == false {
+            delete f
+        }
+        return f
+    }
+
+    // read — fill this format from its text; false when the text is no format.
+    private bool read() {
+        int n = str.len(this.text)
+        int i = 0
+        int c = this.byteOr(0)
+        if c == 60 {
+            this.align = 1
+            i = 1
+        } elsif c == 62 {
+            this.align = 2
+            i = 1
+        } elsif c == 48 {
+            this.zero = true
+            i = 1
+        }
+        int w = this.number(i)
+        if w >= 0 {
+            if w < 1 || w > ASTFormat.maxWidth() || this.byteOr(i) == 48 {
+                return false
+            }
+            this.width = w
+            i = this.digitsEnd(i)
+        } elsif i > 0 {
+            return false
+        }
+        if this.byteOr(i) == 46 {
+            int d = this.number(i + 1)
+            if d < 0 || d > ASTFormat.maxDecimals() {
+                return false
+            }
+            this.decimals = d
+            i = this.digitsEnd(i + 1)
+        }
+        c = this.byteOr(i)
+        if this.decimals < 0 {
+            if c == 120 {
+                this.base = 16
+                i = i + 1
+            } elsif c == 88 {
+                this.base = 16
+                this.upper = true
+                i = i + 1
+            } elsif c == 98 {
+                this.base = 2
+                i = i + 1
+            }
+        }
+        return i == n && n > 0
+    }
+
+    // byteOr — byte `i` of the text; -1 past its end.
+    private int byteOr(const int i) {
+        if i >= str.len(this.text) {
+            return -1
+        }
+        return str.byteAt(this.text, i) & 255
+    }
+
+    // digitsEnd — the index just past the run of digits at `from`.
+    private int digitsEnd(const int from) {
+        int i = from
+        while this.byteOr(i) >= 48 && this.byteOr(i) <= 57 {
+            i = i + 1
+        }
+        return i
+    }
+
+    // number — the value of the run of digits at `from`, held at 10000; -1 when
+    // there is none.
+    private int number(const int from) {
+        int end = this.digitsEnd(from)
+        if end == from {
+            return -1
+        }
+        int v = 0
+        int i = from
+        while i < end {
+            v = v * 10 + (this.byteOr(i) - 48)
+            if v > 10000 {
+                v = 10000
+            }
+            i = i + 1
+        }
+        return v
+    }
+
+    public string getText() {
+        return this.text
+    }
+    public int getAlign() {
+        return this.align
+    }
+    public bool isZero() {
+        return this.zero
+    }
+    public int getWidth() {
+        return this.width
+    }
+    public int getDecimals() {
+        return this.decimals
+    }
+    public int getBase() {
+        return this.base
+    }
+    public bool isUpper() {
+        return this.upper
+    }
+}

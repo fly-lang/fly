@@ -1,0 +1,1 @@
+the enum constants 'FIRST' and 'THIRD' have the same value, 1

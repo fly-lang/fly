@@ -3,8 +3,8 @@
 # ci/linux/stage1.sh):
 #
 #   stage0  the downloaded seed + its precompiled lib (.fly\bootstrap\stage0, set up by
-#           stage0.ps1 - which also fetches LLVM). From 0.19 the seed is the
-#           0.18.0 self-host release.
+#           stage0.ps1 - which also fetches LLVM). From 0.20 the seed is the
+#           0.19.0 self-host release.
 #   stage1  THIS SCRIPT: the seed runs `fly build` on the workspace - the root
 #           Manifest.fly (runtime, TLS archives, std, the LLVM pieces), then the
 #           packages of Workspace.fly (compiler, driver, tools\lsp,

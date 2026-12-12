@@ -1,0 +1,6 @@
+// fly-lang/fly#454: only an integer has a base.
+void main() {
+    string name = "Ada"
+    string s = "{name:x}"
+    s = s + "c"
+}

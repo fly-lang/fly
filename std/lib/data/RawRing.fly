@@ -90,14 +90,29 @@ public final class RawRing<T> {
 
     // has — an element equal to `val` is in the buffer: a walk from the front.
     public bool has<T : Equatable<T>>(const T val) {
-        return this.hasIn<T>(this, val)
+        pointer i = 0
+        while i < this.len {
+            T e
+            fly.llvm.slotReadT(this.items, this.slot(i) * this.stride, e)
+            if e.equals(val) {
+                return true
+            }
+            i = i + 1
+        }
+        return false
     }
 
     // sort — the elements in their natural order from the front, as
     // RawList.sort. The elements are laid out from slot 0 first, and the block
     // goes through the one sort engine of RawList.
     public void sort<T : Comparable<T>>() {
-        this.sortIn<T>(this)
+        if this.len < 2 {
+            return
+        }
+        this.layOut()
+        RawList<T> l = this.lend()
+        l.sort()
+        this.takeBack()
     }
 
     // sort(cmp) — the elements in the order of `cmp` from the front, as
@@ -110,35 +125,6 @@ public final class RawRing<T> {
         RawList<T> l = this.lend()
         l.sort(cmp)
         this.takeBack()
-    }
-
-    // hasIn — `ring.has(val)`, for a class whose own type parameter stands for
-    // the element: a container calls `this.ring.hasIn<T>(this.ring, val)` (see
-    // RawList.hasIn, fly-lang/fly#426).
-    public bool hasIn<Q : Equatable<Q>>(const RawRing<Q> ring, const Q val) {
-        pointer i = 0
-        while i < ring.len {
-            Q e
-            fly.llvm.slotReadT(ring.items, ring.slot(i) * ring.stride, e)
-            if e.equals(val) {
-                return true
-            }
-            i = i + 1
-        }
-        return false
-    }
-
-    // sortIn — `ring.sort()`, for a class whose own type parameter stands for
-    // the element: a container calls `this.ring.sortIn<T>(this.ring)` (see
-    // RawList.hasIn, fly-lang/fly#426).
-    public void sortIn<R : Comparable<R>>(const RawRing<R> ring) {
-        if ring.len < 2 {
-            return
-        }
-        ring.layOut()
-        RawList<R> l = ring.lend()
-        l.sortIn<R>(l)
-        ring.takeBack()
     }
 
     // clear — every element goes; the storage stays for the next add.

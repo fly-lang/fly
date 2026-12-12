@@ -1,6 +1,7 @@
 import fly.os.proc
 import fly.os.env
 import fly.os.fs
+import fly.os.path
 import fly.mem
 import fly.str
 import fly.assert
@@ -22,8 +23,39 @@ import fly.assert
 // own shell/echo so no fixture binary is needed.
 //
 // Assert codes: 1xx ArgList lifecycle, 2xx growth, 3xx spawn failure,
-// 4xx successful spawn, 5xx capture, 6xx start / waitAny / cpuCount.
+// 4xx successful spawn, 5xx capture, 6xx start / waitAny / cpuCount, 7xx PATH search.
 // ─────────────────────────────────────────────────────────────────────────────
+
+// makeProgram — a program `name` in `dir` that ends with code 7 when run with
+// exitArgs(); returns its path, which has a directory part. A script, or a copy of
+// the shell on Windows, which runs only executables.
+private string makeProgram(const string dir, const string name) {
+    string file = "{dir}/{name}"
+    if str.equals(env.osname(), "windows") {
+        file = str.concat(file, ".exe")
+        fs.copy(str.concat(env.get("SystemRoot"), "/System32/cmd.exe"), file)
+    } else {
+        fs.writeStr(file, "#!/bin/sh\nexit 7\n", 493)
+        fs.chmod(file, 493)
+    }
+    return file
+}
+
+// exitArgs — the arguments that make makeProgram's program end with code 7.
+private pointer exitArgs() {
+    pointer h = proc.argsNew()
+    proc.argsAdd(h, "/c")
+    proc.argsAdd(h, "exit 7")
+    return h
+}
+
+// missingCode — what a program that is not found gives.
+private int missingCode() {
+    if str.equals(env.osname(), "windows") {
+        return -1
+    }
+    return 127
+}
 
 suite OsProcSuite {
 
@@ -345,6 +377,103 @@ suite OsProcSuite {
             pointer h2 = proc.argsNew()
             assert.assertEqI(mem.readInt(h2, 8), 0, 208)
             proc.argsFree(h2)
+        }
+    }
+
+    // ── bare names: the search in PATH ───────────────────────────────────────
+    //
+    // fly-lang/fly#425: a name with no directory part is searched in PATH on every
+    // system, and never in the current directory. The program is the platform's
+    // shell; the one that PATH does not hold is made by makeProgram, which ends
+    // with code 7.
+    void pathSearchTest() {
+        case "a bare name starts the program PATH holds, in every function": {
+            bool win = str.equals(env.osname(), "windows")
+            string prog = "sh"
+            string opt = "-c"
+            if win {
+                prog = "cmd"
+                opt = "/c"
+            }
+            pointer h = proc.argsNew()
+            proc.argsAdd(h, opt)
+            proc.argsAdd(h, "exit 5")
+            assert.assertEqI(proc.exec(prog, h), 5, 701)
+            assert.assertEqI(proc.execCapture(prog, h, "fly_proc_bare.out"), 5, 702)
+            assert.assertEqI(proc.execCaptureAll(prog, h, "fly_proc_bare.out", "fly_proc_bare.err"), 5, 703)
+            pointer handles = mem.alloc(8)
+            pointer code = mem.alloc(4)
+            mem.writePtr(handles, 0, proc.start(prog, h, "fly_proc_bare.out"))
+            assert.assertEqI(proc.waitAny(handles, 1, code), 0, 704)
+            assert.assertEqI(mem.readInt(code, 0), 5, 705)
+            if win {
+                assert.assertEqI(proc.exec("cmd.exe", h), 5, 706)
+            }
+            mem.free(code, 4)
+            mem.free(handles, 8)
+            proc.argsFree(h)
+            fs.del("fly_proc_bare.out")
+            fs.del("fly_proc_bare.err")
+        }
+        case "a bare name does not start a file of the current directory": {
+            string file = makeProgram(".", "fly_proc_here")
+            pointer h = exitArgs()
+            assert.assertEqI(proc.exec("fly_proc_here", h), missingCode(), 707)
+            assert.assertEqI(proc.exec(path.basename(file), h), missingCode(), 708)
+            assert.assertEqI(proc.exec(file, h), 7, 709)
+            proc.argsFree(h)
+            fs.del(file)
+        }
+        case "the directories of PATH are searched in order, however long it is": {
+            string sep = ":"
+            if str.equals(env.osname(), "windows") {
+                sep = ";"
+            }
+            string before = env.get("PATH")
+            fs.dirCreateAll("fly_proc_path/a", 493)
+            fs.dirCreateAll("fly_proc_path/b", 493)
+            // the name is a directory in a, which is skipped
+            fs.dirCreateAll("fly_proc_path/a/fly_proc_there", 493)
+            makeProgram("fly_proc_path/b", "fly_proc_there")
+            string filler = str.repeat(str.concat("fly_proc_no_dir", sep), 400)
+            string root = path.absolute("fly_proc_path")
+            pointer h = exitArgs()
+            env.set("PATH", "{filler}{sep}{root}/a{sep}{root}/b")
+            int found = proc.exec("fly_proc_there", h)
+            env.set("PATH", "{root}/a{sep}")
+            int missing = proc.exec("fly_proc_there", h)
+            env.set("PATH", before)
+            proc.argsFree(h)
+            fs.dirDeleteAll("fly_proc_path")
+            assert.assertEqI(found, 7, 710)
+            assert.assertEqI(missing, missingCode(), 711)
+        }
+        case "a file that may not be executed is skipped": {
+            if str.equals(env.osname(), "windows") == false {
+                string before = env.get("PATH")
+                fs.dirCreateAll("fly_proc_exec/a", 493)
+                fs.dirCreateAll("fly_proc_exec/b", 493)
+                fs.writeStr("fly_proc_exec/a/fly_proc_x", "#!/bin/sh\nexit 3\n", 420)
+                makeProgram("fly_proc_exec/b", "fly_proc_x")
+                string root = path.absolute("fly_proc_exec")
+                env.set("PATH", "{root}/a:{root}/b")
+                int code = proc.run("fly_proc_x")
+                env.set("PATH", before)
+                fs.dirDeleteAll("fly_proc_exec")
+                assert.assertEqI(code, 7, 712)
+            }
+        }
+        case "an empty PATH is /usr/bin:/bin on Linux and macOS": {
+            if str.equals(env.osname(), "windows") == false {
+                string before = env.get("PATH")
+                env.set("PATH", "")
+                int code = proc.run("true")
+                env.set("PATH", before)
+                assert.assertEqI(code, 0, 713)
+            }
+        }
+        case "an empty name is a missing program": {
+            assert.assertEqI(proc.run(""), missingCode(), 714)
         }
     }
 

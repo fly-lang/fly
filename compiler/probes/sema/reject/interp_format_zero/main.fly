@@ -1,0 +1,6 @@
+// fly-lang/fly#454: only a number is filled with zeros.
+void main() {
+    bool ok = true
+    string s = "{ok:08}"
+    s = s + "c"
+}

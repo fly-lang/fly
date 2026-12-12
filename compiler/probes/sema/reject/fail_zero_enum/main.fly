@@ -1,0 +1,9 @@
+// an enum constant whose value is 0 is no failure code (fly-lang/fly#443)
+enum Step {
+    START,
+    END
+}
+
+void main() {
+    fail Step.START
+}

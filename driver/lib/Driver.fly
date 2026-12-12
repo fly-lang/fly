@@ -228,6 +228,7 @@ public class Driver {
         bool enableTls = false          // --tls: link the real TLS backend + -lssl
         bool cfGuard = true             // --no-guard-cf turns Control Flow Guard off
         bool cet = true                 // --no-cet turns Intel CET off (x86-64 Linux)
+        bool errorTrace = true          // --no-error-trace: failures without trace
         bool wipeCheck = true           // --no-wipe-check turns the wipe escape check off
         bool createLibrary = false      // --lib
         bool createHeader = false       // --header / --lib
@@ -412,6 +413,9 @@ public class Driver {
             } elsif str.equals(a, "--no-cet") {
                 // Intel CET (fly-lang/fly#358) is on by default on x86-64 Linux.
                 cet = false
+            } elsif str.equals(a, "--no-error-trace") {
+                // where a failure comes from (fly-lang/fly#446): on by default
+                errorTrace = false
             } elsif str.equals(a, "--no-wipe-check") {
                 // the check that no object outlives its `wipe` call
                 // (fly-lang/fly#431) is on by default
@@ -809,6 +813,7 @@ public class Driver {
         cgo.setEnableTls(enableTls)
         cgo.setCfGuard(cfGuard)
         cgo.setCet(cet)
+        cgo.setErrorTrace(errorTrace)
         cgo.setWipeCheck(wipeCheck)
         cgo.setLibrary(createLibrary || isShared)
         cgo.setOptLevel(optLevel)
@@ -1802,9 +1807,10 @@ public class Driver {
         io.printErrLn("  --debug         verbose logging (+ --debug-symbols)")
         io.printErrLn("  --debug-symbols emit DWARF: source lines, parameters and local variables")
         io.printErrLn("  --debug-prefix-map=OLD=NEW  write NEW for the directory prefix OLD (DWARF, trap positions)")
-        io.printErrLn("  --trace-calls   log every function entry/exit via fly.log (visible at FLY_LOG_LEVEL=trace)")
+        io.printErrLn("  --trace-calls   log every call, its values and what it returns via fly.log (at FLY_LOG_LEVEL=trace)")
         io.printErrLn("  --no-guard-cf   build without Control Flow Guard (Windows; on by default)")
         io.printErrLn("  --no-cet        build without Intel CET: IBT and shadow stack (x86-64 Linux; on by default)")
+        io.printErrLn("  --no-error-trace  build without the trace of failures: no origin, no calls, no names (on by default)")
         io.printErrLn("  --no-wipe-check build without the check that no object outlives its wipe call (on by default)")
         io.printErrLn("  --print-stats   print compilation statistics to stderr")
         io.printErrLn("  --ftime-report  phase timers (no effect yet: a warning says so)")

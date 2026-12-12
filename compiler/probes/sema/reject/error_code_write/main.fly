@@ -1,0 +1,7 @@
+// The parts of a handled failure are read-only (fly-lang/fly#444).
+void main() {
+    handle {
+        fail 3
+    }
+    error.code = 4
+}

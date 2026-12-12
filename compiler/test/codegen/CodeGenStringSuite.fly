@@ -55,5 +55,46 @@ suite CodeGenStringSuite {
             assert.assertTrue(str.contains(ir, "str_concat") == false, 24)
             assert.assertTrue(str.contains(ir, "str_append") == false, 25)
         }
+        // fly-lang/fly#454: the format is read here, the value written and padded
+        // in the same buffer
+        case "a format makes no temporary string": {
+            string src = "string f(const int n, const double d, const string s) \{\n" +
+                    "    return \"a\{n:08x\} b\{d:.2\} c\{s:>9\}\"\n" +
+                    "\}\n" +
+                    "void main() \{\n" +
+                    "    string r = f(1, 2.0, \"x\")\n" +
+                    "\}\n"
+            string ir = cgIR(src)
+            List<string> parts = str.split(ir, "call ptr @malloc(")
+            assert.assertEqI((int)parts.size(), 2, 31)
+            delete parts
+            assert.assertTrue(str.contains(ir, "@str_put_base("), 32)
+            assert.assertTrue(str.contains(ir, "@str_put_fixed("), 33)
+            assert.assertTrue(str.contains(ir, "@str_pad("), 34)
+            assert.assertTrue(str.contains(ir, "str_put_long") == false, 35)
+        }
+    }
+
+    void appendTest() {
+        // fly-lang/fly#455: a string that grows where it is kept gets room to
+        // spare; a temporary is cut to its size
+        case "+= grows with room, a chain to its size": {
+            string src = "string f(const string s, const string t) \{\n" +
+                    "    string r = s + t + s\n" +
+                    "    return r\n" +
+                    "\}\n" +
+                    "string g(const string t) \{\n" +
+                    "    string r = \"\"\n" +
+                    "    r += t\n" +
+                    "    return r\n" +
+                    "\}\n"
+            string ir = cgIR(src)
+            List<string> grows = str.split(ir, "call ptr @str_grow(")
+            assert.assertEqI((int)grows.size(), 2, 41)
+            delete grows
+            List<string> appends = str.split(ir, "call ptr @str_append(")
+            assert.assertEqI((int)appends.size(), 2, 42)
+            delete appends
+        }
     }
 }

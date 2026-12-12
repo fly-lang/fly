@@ -1,0 +1,38 @@
+// An unhandled failure prints its enum and constant, where it was raised and the
+// calls it went through (fly-lang/fly#444, fly-lang/fly#446).
+public enum AppError {
+    BAD_PORT = 1,
+    NO_USER = 2
+}
+
+int parsePort(const string s) {
+    if s == "" {
+        fail AppError.BAD_PORT, "empty port"
+    }
+    return 80
+}
+
+class Config {
+
+    int port
+
+    public Config(const string s) {
+        this.port = parsePort(s)
+    }
+
+    public int get() {
+        return this.port
+    }
+}
+
+int loadConfig(const string s) {
+    Config c = new Config(s)
+    int p = c.get()
+    delete c
+    return p
+}
+
+void main() {
+    int a = loadConfig("80") + loadConfig("")
+    a = a + 1
+}

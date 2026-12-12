@@ -1,0 +1,51 @@
+// fly-lang/fly#442: a method that restricts the class's type parameter, and a
+// field or a generic method that names it, after a static method: T does not
+// exist in the static method only.
+import fly.data.Comparable
+
+class Box<T> {
+    static int twice(const int n) {
+        return n * 2
+    }
+
+    T v
+
+    Box(const T v) {
+        this.v = v
+    }
+
+    static int half(const int n) {
+        return n / 2
+    }
+
+    bool over<T : Comparable<T>>(const T o) {
+        return this.v.compare(o) > 0
+    }
+
+    static T larger<T : Comparable<T>>(const T a, const T b) {
+        if a.compare(b) > 0 {
+            return a
+        }
+        return b
+    }
+
+    bool under<T : Comparable<T>>(const T o) {
+        return this.v.compare(o) < 0
+    }
+}
+
+void main() {
+    Box<int> a = new Box<int>(5)
+    Box<string> b = new Box<string>("m")
+    if a.over(4) == false || a.under(4) {
+        fail 1, "a restricted method of Box<int>"
+    }
+    if b.over("z") || b.under("z") == false {
+        fail 2, "a restricted method of Box<string>"
+    }
+    if Box.larger<int>(3, 9) != 9 || Box.twice(Box.half(8)) != 8 {
+        fail 3, "the static methods"
+    }
+    delete a
+    delete b
+}

@@ -1,0 +1,535 @@
+namespace fly.compiler.codegen
+
+import fly.compiler.sema.*
+import fly.compiler.ast.ASTBinaryKind
+import fly.compiler.basic.CodeGenOptions
+import fly.compiler.codegen.CodeGenExpr
+import fly.compiler.codegen.CodeGenModule
+import fly.compiler.codegen.CodeGenLLVM
+import llvm.api.*
+import fly.data.List
+import fly.math
+import fly.str
+
+// ─────────────────────────────────────────────────────────────────────────────
+// CodeGenFailInfo — what a failure says about itself (fly-lang/fly#444,
+// fly-lang/fly#446): the constants a `fail` points at, the calls a failure goes
+// through, and the reads of `error` after a `handle`. The layouts are the
+// runtime's (runtime/lib/ErrTraceState.fly):
+//
+//   descriptor  { ptr function, i32 line, i32 column + kind * 65536 [, ptr enum] }
+//               kind 0: no enum; 1: the enum that follows; 2: fly.error.RuntimeError
+//   enum        { i64 hash, ptr name, i32 count, [count x { i32 value, ptr name }] }
+//   function    { ptr name, ptr file }
+//
+// The enum is known by the hash of its full name, never by the address of its
+// constant: a library and the program each have a copy. Without trace
+// (--no-error-trace) a descriptor has no function, and a `fail` with a plain
+// number has no descriptor.
+//
+// The path costs nothing until a failure happens: the failing side of the check
+// after a call stores the call's position in the slot (notePlace), and the one
+// exit a function's failures share hands it to the runtime (err_trace).
+// ─────────────────────────────────────────────────────────────────────────────
+
+public class CodeGenFailInfo {
+
+    public CodeGenFailInfo() { }
+
+    // runtimeMark — in place of an enum constant: fly.error.RuntimeError, whose
+    // names the runtime holds itself (ErrTraceState.fly), so that a check of the
+    // language needs no pointer to them.
+    public static pointer runtimeMark() {
+        return 1
+    }
+
+    // runtimeHash — hashOf("fly.error.RuntimeError"), as the runtime has it written.
+    public static long runtimeHash() {
+        return CodeGenFailInfo.hashOf("fly.error.RuntimeError")
+    }
+
+    // fullName — the name two declarations of one enum share, in whatever program or
+    // library: its namespace (its file too, when it is private or in none) and name.
+    public static string fullName(const SemaEnumType en) {
+        return "{SemaBuilder.enumSymbolNs(en)}.{en.getName()}"
+    }
+
+    // hashOf — FNV-1a of `name`, 64 bits.
+    public static long hashOf(const string name) {
+        ulong h = 14695981039346656037
+        int n = str.len(name)
+        int i = 0
+        while i < n {
+            h = h ^ (ulong)str.byteAt(name, i)
+            h = math.wrapMulUL(h, 1099511628211)
+            i = i + 1
+        }
+        return (long)h
+    }
+
+    // constGlobal — a private constant of the module holding `init`.
+    static pointer constGlobal(const CodeGenModule cgm, const pointer init, const string name) {
+        LLVM llvm = cgm.getCg().getLLVM()
+        pointer ty
+        llvm.typeOf(init, ty)
+        pointer g
+        llvm.addGlobal(cgm.getModule(), ty, name, g)
+        llvm.setInitializer(g, init)
+        llvm.setGlobalConstant(g, true)
+        llvm.setLinkage(g, 9)               // private
+        llvm.setUnnamedAddress(g, 2)
+        return g
+    }
+
+    // enumInfo — the enum constant of `name`, whose constants are `values` and
+    // `names`; one per module.
+    static pointer enumInfo(const CodeGenModule cgm, const string full, const string name, const List<long> values,
+            const List<string> names) {
+        string sym = "err.enum.{full}"
+        LLVM llvm = cgm.getCg().getLLVM()
+        pointer g
+        llvm.getNamedGlobal(cgm.getModule(), sym, g)
+        if g != 0 {
+            return g
+        }
+        CodeGenLLVM cg = cgm.getCg()
+        pointer ctx = cgm.getCtx()
+        pointer i32
+        llvm.int32TypeInContext(ctx, i32)
+        pointer i64
+        llvm.int64TypeInContext(ctx, i64)
+        List<pointer> rows = new List<pointer>()
+        pointer rowTy = 0
+        int i = 0
+        while i < values.size() {
+            pointer v
+            llvm.constInt(i32, values.get(i), true, v)
+            List<pointer> cells = new List<pointer>()
+            cells.add(v)
+            cells.add(cgm.trapStr(names.get(i)))
+            pointer row
+            cg.constStructN(ctx, cells, row)
+            delete cells
+            llvm.typeOf(row, rowTy)
+            rows.add(row)
+            i = i + 1
+        }
+        pointer table
+        cg.constArrayN(rowTy, rows, table)
+        pointer hash
+        llvm.constInt(i64, CodeGenFailInfo.hashOf(full), false, hash)
+        pointer count
+        llvm.constInt(i32, (long)rows.size(), false, count)
+        List<pointer> fields = new List<pointer>()
+        fields.add(hash)
+        fields.add(cgm.trapStr(name))
+        fields.add(count)
+        fields.add(table)
+        pointer init
+        cg.constStructN(ctx, fields, init)
+        delete fields
+        delete rows
+        return CodeGenFailInfo.constGlobal(cgm, init, sym)
+    }
+
+    // enumOf — the enum constant of a declared enum.
+    public static pointer enumOf(const CodeGenModule cgm, const SemaEnumType en) {
+        List<long> values = new List<long>()
+        List<string> names = new List<string>()
+        for n in en.getNodes() {
+            SemaEnumEntry e = n.asEnumEntry()
+            if e != null {
+                values.add(e.getValue())
+                names.add(e.getName())
+            }
+        }
+        pointer g = CodeGenFailInfo.enumInfo(cgm, CodeGenFailInfo.fullName(en), en.getName(), values, names)
+        delete names
+        delete values
+        return g
+    }
+
+    // traceOn — is the module built with the trace (--no-error-trace takes it away)?
+    public static bool traceOn(const CodeGenModule cgm) {
+        CodeGenOptions o = cgm.getCodeGenOpts()
+        if o == null {
+            return true
+        }
+        return o.getErrorTrace()
+    }
+
+    // functionInfo — the function constant of the body being generated: its name
+    // (`Class.method` for a method, `lambda` for a lambda) and its file. 0 for code
+    // that is no function of the program (a helper, a wrapper), and without trace.
+    public static pointer functionInfo(const CodeGenExpr cge) {
+        if CodeGenFailInfo.traceOn(cge.getCgm()) == false {
+            return 0
+        }
+        SemaFunctionBase fn = cge.getFunction()
+        if fn == null {
+            return 0
+        }
+        pointer known = cge.getFailFn()
+        if known != 0 {
+            return known
+        }
+        string file = cge.sourceFile()
+        if str.isEmpty(file) {
+            return 0
+        }
+        string name = fn.getName()
+        if str.startsWith(name, "-") {
+            name = "delete"             // a destructor
+        }
+        if str.startsWith(name, "lambda.") {
+            name = "lambda"
+        }
+        SemaClassMethod m = fn.asClassMethod()
+        if m != null {
+            name = "{m.getClass().getName()}.{name}"
+        }
+        CodeGenModule cgm = cge.getCgm()
+        List<pointer> fields = new List<pointer>()
+        fields.add(cgm.trapStr(name))
+        fields.add(cgm.trapStr(file))
+        pointer init
+        cgm.getCg().constStructN(cgm.getCtx(), fields, init)
+        delete fields
+        pointer g = CodeGenFailInfo.constGlobal(cgm, init, "err.fn")
+        cge.setFailFn(g)
+        return g
+    }
+
+    // storeInfo — the descriptor of the failure being raised, stored in the slot:
+    // its enum `en` (0: none, runtimeMark) and where it is raised. Nothing is stored when there
+    // is neither: the slot was empty. `noEnum`, when not 0, is true at run time for
+    // a code that is no value of the enum: a 0 that became 1.
+    public static void storeInfo(const CodeGenExpr cge, const pointer en, const pointer noEnum) {
+        CodeGenModule cgm = cge.getCgm()
+        pointer place = CodeGenFailInfo.functionInfo(cge)
+        pointer info = CodeGenFailInfo.infoOf(cge, en, place)
+        if info == 0 {
+            return
+        }
+        if en != 0 && noEnum != 0 {
+            pointer plain = CodeGenFailInfo.infoOf(cge, 0, place)
+            if plain == 0 {
+                cge.getLLVM().constPointerNull(cge.ptrType(), plain)
+            }
+            pointer either
+            cge.getLLVM().buildSelect(cge.getBuilder(), noEnum, plain, info, "err.info", either)
+            info = either
+        }
+        cge.getLLVM().buildStore(cge.getBuilder(), info, cgm.errField(cge.getErrPtr(), 2, "edesc"))
+    }
+
+    // fileInfo — a function constant with no name, for the place of a check in a
+    // module built without trace: its message has had the file since before the
+    // trace. One per file.
+    public static pointer fileInfo(const CodeGenModule cgm, const string file) {
+        pointer known = cgm.failFile(file)
+        if known != 0 {
+            return known
+        }
+        pointer none
+        cgm.getCg().getLLVM().constPointerNull(cgm.getTypes().ptrType(), none)
+        List<pointer> fields = new List<pointer>()
+        fields.add(none)
+        fields.add(cgm.trapStr(file))
+        pointer init
+        cgm.getCg().constStructN(cgm.getCtx(), fields, init)
+        delete fields
+        pointer g = CodeGenFailInfo.constGlobal(cgm, init, "err.file")
+        cgm.setFailFile(file, g)
+        return g
+    }
+
+    // infoOf — the descriptor of a failure of the enum `en` (0: none) raised at the
+    // statement being generated, in the function constant `fn` (0: no place); 0 when
+    // it would say nothing. `en` may be runtimeMark.
+    public static pointer infoOf(const CodeGenExpr cge, const pointer en, const pointer fn) {
+        CodeGenModule cgm = cge.getCgm()
+        if fn == 0 && en == 0 {
+            return 0
+        }
+        LLVM llvm = cge.getLLVM()
+        pointer ptrTy = cge.ptrType()
+        pointer i32
+        llvm.int32TypeInContext(cgm.getCtx(), i32)
+        pointer none
+        llvm.constPointerNull(ptrTy, none)
+        int line = 0
+        int col = 0
+        pointer fnV = none
+        if fn != 0 {
+            fnV = fn
+            string file = ""
+            file, line, col = cge.stmtPlace()
+        }
+        int kind = 0
+        if en == CodeGenFailInfo.runtimeMark() {
+            kind = 2
+        } elsif en != 0 {
+            kind = 1
+        }
+        if col > 4095 {
+            col = 4095
+        }
+        pointer lineV
+        llvm.constInt(i32, line, false, lineV)
+        pointer colV
+        llvm.constInt(i32, col + kind * 65536, false, colV)
+        List<pointer> fields = new List<pointer>()
+        fields.add(fnV)
+        fields.add(lineV)
+        fields.add(colV)
+        if kind == 1 {
+            fields.add(en)
+        }
+        pointer init
+        cgm.getCg().constStructN(cgm.getCtx(), fields, init)
+        delete fields
+        return CodeGenFailInfo.constGlobal(cgm, init, "err.info")
+    }
+
+    // codeEnum — the enum constant of the code a `fail` raises: the enum of its
+    // operand, or runtimeMark for a number of RuntimeError written in the standard
+    // library, which the previous release compiles too and cannot name it yet.
+    public static pointer codeEnum(const CodeGenExpr cge, const SemaExpr code) {
+        SemaType t = code.getType()
+        SemaEnumType en = t.asEnum()
+        if en != null {
+            return CodeGenFailInfo.enumOf(cge.getCgm(), en)
+        }
+        SemaFunctionBase fn = cge.getFunction()
+        if fn == null {
+            return 0
+        }
+        if str.startsWith(fn.getNamespaceName(), "fly.") == false {
+            return 0
+        }
+        SemaConstFold fold = new SemaConstFold()
+        SemaConstValue v = fold.fold(code)
+        delete fold
+        if v == null {
+            return 0
+        }
+        if v.getInt() < 2988 || v.getInt() > 2993 {
+            return 0
+        }
+        return CodeGenFailInfo.runtimeMark()
+    }
+
+    // notePlace — on the failing side of the check after a call: the position of
+    // the call, stored in the slot (offset 4).
+    public static void notePlace(const CodeGenExpr cge) {
+        if CodeGenFailInfo.functionInfo(cge) == 0 {
+            return
+        }
+        int line = 0
+        int col = 0
+        line, col = cge.callPlace()
+        if line <= 0 {
+            return
+        }
+        if line > 524287 {
+            line = 524287
+        }
+        if col > 4095 {
+            col = 4095
+        }
+        CodeGenModule cgm = cge.getCgm()
+        LLVM llvm = cge.getLLVM()
+        pointer i32
+        llvm.int32TypeInContext(cgm.getCtx(), i32)
+        pointer at
+        llvm.constInt(i32, line * 4096 + col, false, at)
+        llvm.buildStore(cge.getBuilder(), at, cgm.errField(cge.getErrPtr(), 3, "eat"))
+    }
+
+    // flushPlace — `err_trace(slot, function)`: the position noted in `slot` joins
+    // the path of its failure. Where a failure leaves the function, moves to another
+    // slot or is reported.
+    public static void flushPlace(const CodeGenExpr cge, const pointer slot) {
+        CodeGenFailInfo.trace(cge.getCgm(), slot, CodeGenFailInfo.functionInfo(cge))
+    }
+
+    // trace — the call itself; nothing for `fn` 0.
+    public static void trace(const CodeGenModule cgm, const pointer slot, const pointer fn) {
+        if fn == 0 {
+            return
+        }
+        pointer ptrTy = cgm.getTypes().ptrType()
+        List<pointer> tys = new List<pointer>()
+        tys.add(ptrTy)
+        tys.add(ptrTy)
+        List<pointer> args = new List<pointer>()
+        args.add(slot)
+        args.add(fn)
+        cgm.callVoidRt("err_trace", tys, args)
+        delete args
+        delete tys
+    }
+
+    // ── reading a handled failure ─────────────────────────────────────────────
+
+    // keptSlot — the slot where the handle `node` reads keeps its failure.
+    static pointer keptSlot(const SemaError node) {
+        SemaHandleStmt h = node.getHandle()
+        return h.getKeptSlot()
+    }
+
+    // read — `error.code`, `error.message` and `error.trace`. The texts are new
+    // strings, built when read.
+    public static void read(const CodeGenExpr cge, const SemaError node) {
+        LLVM llvm = cge.getLLVM()
+        pointer b = cge.getBuilder()
+        CodeGenModule cgm = cge.getCgm()
+        pointer slot = CodeGenFailInfo.keptSlot(node)
+        pointer i32
+        llvm.int32TypeInContext(cgm.getCtx(), i32)
+        if node.isCode() {
+            pointer code
+            llvm.buildLoad2(b, i32, cgm.errField(slot, 0, "kcode"), "err.code", code)
+            node.setLlvmValue(code)
+            return
+        }
+        pointer ptrTy = cge.ptrType()
+        pointer out
+        llvm.buildAlloca(b, cgm.getStringTy(), "err.text", out)
+        pointer what
+        llvm.constInt(i32, node.getPart(), false, what)
+        List<pointer> tys = new List<pointer>()
+        tys.add(ptrTy)
+        tys.add(i32)
+        tys.add(ptrTy)
+        List<pointer> args = new List<pointer>()
+        args.add(slot)
+        args.add(what)
+        args.add(out)
+        cgm.callVoidRt("err_text", tys, args)
+        delete args
+        delete tys
+        pointer text
+        llvm.buildLoad2(b, cgm.getStringTy(), out, "err.str", text)
+        node.setLlvmValue(text)
+        node.setOwnedStrTemp(true)
+    }
+
+    // enumHash — the hash of the enum the failure `node` reads comes from (i64).
+    static pointer enumHash(const CodeGenExpr cge, const SemaError node) {
+        CodeGenModule cgm = cge.getCgm()
+        pointer i64
+        cge.getLLVM().int64TypeInContext(cgm.getCtx(), i64)
+        List<pointer> tys = new List<pointer>()
+        tys.add(cge.ptrType())
+        List<pointer> args = new List<pointer>()
+        args.add(CodeGenFailInfo.keptSlot(node))
+        pointer h = cgm.callRt("err_enum", i64, tys, args)
+        delete args
+        delete tys
+        return h
+    }
+
+    // matches — does the failure with this code and enum hash carry the value `v`
+    // of the enum `en`? Both must agree.
+    static pointer matches(const CodeGenExpr cge, const pointer code, const pointer hash, const pointer v,
+            const SemaEnumType en) {
+        LLVM llvm = cge.getLLVM()
+        pointer b = cge.getBuilder()
+        pointer i64
+        llvm.int64TypeInContext(cge.getCgm().getCtx(), i64)
+        pointer want
+        llvm.constInt(i64, CodeGenFailInfo.hashOf(CodeGenFailInfo.fullName(en)), false, want)
+        pointer sameEnum
+        llvm.buildICmp(b, 32, hash, want, "err.sameenum", sameEnum)     // EQ
+        pointer sameCode
+        llvm.buildICmp(b, 32, code, v, "err.samecode", sameCode)        // EQ
+        pointer both
+        llvm.buildAnd(b, sameEnum, sameCode, "err.is", both)
+        return both
+    }
+
+    // compare — `error.code == AppError.NO_USER`, either way round, or `!=`: the enum
+    // and the number. False when the comparison is none of these.
+    public static bool compare(const CodeGenExpr cge, const SemaBinary node, const ASTBinaryKind k) {
+        bool eq = k == ASTBinaryKind.OP_BINARY_COMPARE_EQ
+        if eq == false && k != ASTBinaryKind.OP_BINARY_COMPARE_NE {
+            return false
+        }
+        SemaExpr left = node.getLeft()
+        SemaExpr right = node.getRight()
+        SemaError e = left.asError()
+        SemaExpr other = right
+        if e == null {
+            e = right.asError()
+            other = left
+        }
+        if e == null {
+            return false
+        }
+        SemaType ot = other.getType()
+        if e.isCode() == false || ot == null {
+            return false
+        }
+        SemaEnumType en = ot.asEnum()
+        if en == null {
+            return false
+        }
+        pointer code = cge.gen(e)
+        pointer v = cge.gen(other)
+        pointer is = CodeGenFailInfo.matches(cge, code, CodeGenFailInfo.enumHash(cge, e), v, en)
+        if eq == false {
+            pointer i1
+            cge.getLLVM().int1TypeInContext(cge.getCgm().getCtx(), i1)
+            pointer no
+            cge.getLLVM().constInt(i1, 0, false, no)
+            pointer differs
+            cge.getLLVM().buildICmp(cge.getBuilder(), 32, is, no, "err.isnot", differs)     // EQ
+            is = differs
+        }
+        node.setLlvmValue(is)
+        return true
+    }
+
+    // switchOn — the labels of `switch error.code`, tried in the order written: an
+    // enum constant matches the enum and the number, an integer the number alone.
+    // `targets` has the block of each label; nothing matches: `none`.
+    public static void switchOn(const CodeGenExpr cge, const SemaError subject, const pointer code,
+            const List<SemaRuleStmt> cases, const List<pointer> targets, const pointer none) {
+        LLVM llvm = cge.getLLVM()
+        pointer b = cge.getBuilder()
+        pointer i32
+        llvm.int32TypeInContext(cge.getCgm().getCtx(), i32)
+        pointer hash = CodeGenFailInfo.enumHash(cge, subject)
+        SemaConstFold fold = new SemaConstFold()
+        int i = 0
+        while i < cases.size() {
+            SemaRuleStmt c = cases.get(i)
+            SemaExpr label = c.getExpr()
+            SemaConstValue cv = fold.fold(label)
+            long n = 0
+            if cv != null {
+                n = cv.getInt()
+            }
+            pointer v
+            llvm.constInt(i32, n, true, v)
+            SemaType lt = label.getType()
+            SemaEnumType en = lt.asEnum()
+            pointer is = 0
+            if en != null {
+                is = CodeGenFailInfo.matches(cge, code, hash, v, en)
+            } else {
+                llvm.buildICmp(b, 32, code, v, "err.samecode", is)      // EQ
+            }
+            pointer next = cge.newBlock("swnext")
+            pointer br
+            llvm.buildCondBr(b, is, targets.get(i), next, br)
+            llvm.positionBuilderAtEnd(b, next)
+            i = i + 1
+        }
+        delete fold
+        pointer last
+        llvm.buildBr(b, none, last)
+    }
+}

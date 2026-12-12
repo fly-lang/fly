@@ -960,7 +960,10 @@ public class FlyManifestReader {
         if str.equals(name, "debugInfo") || str.equals(name, "assertions") || str.equals(name, "lto") {
             return 3
         }
-        if str.equals(name, "strip") || str.equals(name, "warningsAsErrors") {
+        if str.equals(name, "strip") || str.equals(name, "warningsAsErrors") || str.equals(name, "errorTrace") {
+            return 3
+        }
+        if str.equals(name, "traceCalls") {
             return 3
         }
         if str.equals(name, "optLevel") {
@@ -1059,6 +1062,12 @@ public class FlyManifestReader {
                 }
                 if this.hasField(sv, "warningsAsErrors") {
                     p.setWarningsAsErrors(this.fieldBool(sv, "warningsAsErrors"))
+                }
+                if this.hasField(sv, "errorTrace") {
+                    p.setErrorTrace(this.fieldBool(sv, "errorTrace"))
+                }
+                if this.hasField(sv, "traceCalls") {
+                    p.setTraceCalls(this.fieldBool(sv, "traceCalls"))
                 }
                 p.setDebugPrefixMap(this.fieldStr(sv, "debugPrefixMap"))
                 if str.isEmpty(pn) {

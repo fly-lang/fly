@@ -67,6 +67,8 @@ public class Profile {
     bool   lto          // link-time optimisation
     bool   strip        // strip the output
     bool   warningsAsErrors  // a warning fails the build
+    bool   errorTrace   // a failure keeps its trace (on unless written false)
+    bool   traceCalls   // log every call with its values through fly.log (--trace-calls)
     string debugPrefixMap    // "OLD=NEW" written into the debug info (@out = output dir)
 }
 

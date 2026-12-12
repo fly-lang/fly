@@ -449,7 +449,7 @@ public class SemaBuilder {
         SemaEnumEntry entry = new SemaEnumEntry(ast, en)
         Map<string, SemaEnumEntry> es = en.getEntries()
         int sz = (int)es.size()
-        entry.setIndex(sz)
+        entry.setValue(sz)
         en.addEntry(entry)
         return entry
     }

@@ -52,10 +52,6 @@ private pointer runHeld(const (void)() body) {
     bool ran = false
     runtime.fn_run(slot + 24, slot, ran)
     llvm.slotFreeT(slot, 24, body)
-    if ran == false {
-        // a std built by the 0.18.0 seed: a body that fails leaves at once
-        body()
-    }
     return slot
 }
 
@@ -79,6 +75,8 @@ private void endHeld(const pointer slot) {
     bool raised = false
     runtime.err_raise(slot, raised)
     runtime.mem_free(slot, size)
+    // never taken: err_raise gives true. The `fail` stays because it alone tells
+    // the compiler that this function can fail (so in Thread.join, Group.wait)
     if raised == false {
         fail code, "a body failed"
     }
@@ -165,9 +163,6 @@ public Thread spawn(const (void)() body) {
 public Thread spawn(const (void)() body, const ulong stack) {
     pointer entry = 0
     runtime.thread_entry(entry)
-    if entry == 0 {
-        fail 1, "threads need a program built by Fly 0.19.0 or later"
-    }
     ulong sz = stack
     if sz == 0 {
         sz = 8388608
@@ -247,7 +242,8 @@ public class Mutex {
         runtime.fn_run(this.slot + 24, this.slot, ran)
         llvm.slotFreeT(this.slot, 24, body)
         if ran == false {
-            // a std built by the 0.18.0 seed: a body that fails keeps the lock
+            // never taken: the compiler answers fn_run with true. The call stays
+            // because it alone tells the compiler that this function can fail
             body()
         }
         int code = 0

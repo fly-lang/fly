@@ -17,7 +17,8 @@ import fly.data.List
 // output after its last statement, which no suite case can see. Each probe is
 // one property in miniature:
 //   main.fly     the program;
-//   expect.txt   line 1: the exit code it must end with;
+//   expect.txt   line 1: the exit code it must end with, or `fail N`: the one a
+//                failure of code N ends with (fly-lang/fly#447);
 //   stderr.txt   what stderr must be, exactly (absent: nothing at all);
 //   stdout.txt   what stdout must be, exactly (absent: nothing at all);
 //   flags.txt    optional: options for the compiler, one per line (a program
@@ -27,15 +28,19 @@ import fly.data.List
 //                by `fly --suite=<name>` (`fly --suite`) instead of as a
 //                program with a main (its output: the case results on stdout,
 //                the per-case leak warnings on stderr).
-// Line endings are ignored.
+//   absent.txt   optional: texts the program's file must not hold as texts of their
+//                own (NUL before and after), one per line.
+// Line endings are ignored. The programs are built without the trace of failures,
+// which the probes of compiler/probes/errors check (ErrorProbeSuite).
 // ─────────────────────────────────────────────────────────────────────────────
 
-// heapProbes — every heap probe ends with its exit code and exactly its
-// stdout and stderr. Returns the probes that failed ("" when none).
-string heapProbes() {
+// outputProbes — every probe of `family` ends with its exit code and exactly its
+// stdout and stderr, built with the compiler option `option`, where `@src` is the
+// probe's directory. Returns the probes that failed ("" when none).
+string outputProbes(const string family, const string option) {
     begin()
     string fly = flyUnderTest()
-    string root = probeRoot("heap")
+    string root = probeRoot(family)
     List<string> names = entryNames(root, true)
     string failed = ""
     int i = 0
@@ -44,12 +49,18 @@ string heapProbes() {
         string src = path.join(root, name)
         List<string> want = fileLines(path.join(src, "expect.txt"))
         int perr = 0
-        int wantCode = exitCode(str.toInt(str.trim(want.get(0)), perr))
+        string ends = str.trim(want.get(0))
+        int wantCode = 0
+        if str.startsWith(ends, "fail ") {
+            wantCode = failStatus(str.toInt(str.substring(ends, 5, str.len(ends)), perr))
+        } else {
+            wantCode = exitCode(str.toInt(ends, perr))
+        }
         delete want
         string wantErr = norm(readText(path.join(src, "stderr.txt")))
         string wantOut = norm(readText(path.join(src, "stdout.txt")))
 
-        string dir = freshOut("heap", name)
+        string dir = freshOut(family, name)
         int code = 0
         string out = ""
         string err = ""
@@ -61,6 +72,7 @@ string heapProbes() {
             delete sl
             List<string> args = new List<string>()
             addTarget(args)
+            args.add(str.replace(option, "@src", src))
             if str.equals(suiteName, "*") {
                 args.add("--suite")
                 args.add("-o")
@@ -77,6 +89,7 @@ string heapProbes() {
         } else {
             List<string> args = new List<string>()
             addTarget(args)
+            args.add(str.replace(option, "@src", src))
             // flags.txt: options of the compiler, one per line
             string flagsFile = path.join(src, "flags.txt")
             if fs.exists(flagsFile) {
@@ -111,7 +124,14 @@ string heapProbes() {
                 delete none
             }
         }
-        if built {
+        string held = ""
+        if built && fs.exists(path.join(src, "absent.txt")) {
+            held = textHeld(path.join(dir, exeName(name)), path.join(src, "absent.txt"))
+        }
+        if str.isEmpty(held) == false {
+            bad(name, "the program holds '{held}'")
+            failed = addFail(failed, name)
+        } elsif built {
             string gotErr = norm(err)
             string gotOut = norm(out)
             if code != wantCode {
@@ -141,11 +161,27 @@ string heapProbes() {
     return failed
 }
 
+// textHeld — the first line of `list` that `file` holds as a text of its own,
+// between two NUL bytes, "" for none. (As part of a longer text it does not
+// count: a symbol table spells a function's name inside its symbol.)
+string textHeld(const string file, const string list) {
+    string data = fs.readBytes(file)
+    string found = ""
+    List<string> texts = fileLines(list)
+    for t in texts {
+        if str.isEmpty(t) == false && str.isEmpty(found) && str.contains(data, "\0{t}\0") {
+            found = t
+        }
+    }
+    delete texts
+    return found
+}
+
 suite HeapProbeSuite {
 
     void heapTest() {
         case "every heap probe reports what it leaves, exactly": {
-            assert.assertStr(heapProbes(), "", 1)
+            assert.assertStr(outputProbes("heap", "--no-error-trace"), "", 1)
         }
     }
 }

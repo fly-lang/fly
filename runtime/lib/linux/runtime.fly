@@ -18,6 +18,7 @@ import fly.llvm
 public void malloc(const ulong size, pointer out) {}
 public void free(const pointer ptr) {}
 public void realloc(const pointer ptr, const ulong size, pointer out) {}
+public void malloc_usable_size(const pointer ptr, ulong out) {}
 public void write(const int fd, const pointer buf, const ulong count, long out) {}
 public void read(const int fd, const pointer buf, const ulong count, long out) {}
 public void open(const pointer path, const int flags, const int mode, int out) {}
@@ -235,6 +236,11 @@ public void mem_realloc(const pointer ptr, const ulong newSize, pointer out) {
     if out == 0 {
         fly.runtime.mem_oom()
     }
+}
+// mem_usable — how many bytes the block at `ptr` (not null) can hold: what was
+// asked for, or a little more (str_grow keeps its spare room there).
+public void mem_usable(const pointer ptr, ulong out) {
+    fly.runtime.malloc_usable_size(ptr, out)
 }
 
 // ── I/O ─────────────────────────────────────────────────────────────────────
@@ -1027,6 +1033,16 @@ public void proc_exec_redirect2(const pointer path, const pointer argv, const po
 public void proc_exec_capture(const pointer path, const pointer argv, const pointer outPath, const pointer errPath,
         const pointer crashed, int out) {
     posixExecRedirect(path, argv, outPath, errPath, crashed, out)
+}
+
+// err_exit_status — the exit code of a process that ends with a failure of code
+// `code`: the code, or 1 when its low 8 bits, all a parent sees, are 0 and would
+// read as a success (fly-lang/fly#447).
+public void err_exit_status(const int code, int out) {
+    out = code
+    if (code & 255) == 0 {
+        out = 1
+    }
 }
 
 // proc_exit_status — what a parent sees of `exit(code)`: its low 8 bits.

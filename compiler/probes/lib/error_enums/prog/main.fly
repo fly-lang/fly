@@ -1,0 +1,71 @@
+import fly.str
+import fly.error.RuntimeError
+import probe.parse
+import probe.store
+
+// Two libraries number their failures the same way and give their enums the same
+// name; a failure still says which one it comes from, across an archive and a
+// dynamic library, and its trace has the functions of the library
+// (fly-lang/fly#444, fly-lang/fly#446).
+int which() {
+    switch error_code() {
+        case 1:
+            return 1
+        default:
+            return 0
+    }
+}
+
+int error_code() {
+    handle {
+        store.stop(3)
+    }
+    return error.code
+}
+
+void main() {
+    handle {
+        parse.stop(1)
+    }
+    if error.code != parse.CodeError.BAD || error.code == store.CodeError.BAD {
+        fail 11, "a failure of the archive"
+    }
+    string t = error.trace
+    if str.contains(t, "at innerParse") == false || str.contains(t, "at stop ") == false ||
+            str.contains(t, "at main ") == false {
+        fail 12, "the trace through the archive"
+    }
+    handle {
+        store.stop(2)
+    }
+    if error.code == parse.CodeError.BAD || error.code != store.CodeError.BAD {
+        fail 13, "a failure of the dynamic library"
+    }
+    t = error.trace
+    if str.contains(t, "at innerStore") == false || str.contains(t, "at main ") == false {
+        fail 14, "the trace through the dynamic library"
+    }
+    if str.equals(error.message, "store 2") == false {
+        fail 15, "the message of the dynamic library"
+    }
+    handle {
+        store.stopWith(store.CodeError.WORSE)
+    }
+    int who = 0
+    switch error.code {
+        case parse.CodeError.WORSE:
+            who = 1
+        case RuntimeError.INDEX:
+            who = 2
+        case store.CodeError.WORSE:
+            who = 3
+        default:
+            who = 4
+    }
+    if who != 3 {
+        fail 16, "a switch over the enums of both"
+    }
+    if which() != 1 {
+        fail 17, "the number alone"
+    }
+}

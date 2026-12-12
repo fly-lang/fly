@@ -408,7 +408,14 @@ public class ResolverDecl {
             // a method that restricts its class's T: in its body T satisfies the
             // constraint it adds too (fly-lang/fly#386)
             ResolverDecl.restrict(m, true)
+            // no failure handled around a body is in its reach (fly-lang/fly#444)
+            SemaHandleStmt savedHandled = r.getHandled()
+            SemaHandleStmt savedFailed = r.getFailedHandle()
+            r.setHandled(null)
+            r.setFailedHandle(null)
             body.accept(r)
+            r.setHandled(savedHandled)
+            r.setFailedHandle(savedFailed)
             ResolverDecl.restrict(m, false)
             if isCtor {
                 r.reportThisValues()

@@ -142,12 +142,14 @@ public void objHeapThreaded() {
         llvm.memset(lk, 0, 8)
         ErrChainState.lock = lk
     }
+    // the table of the failures' paths, for the same reason
+    fly.runtime.err_trace_table()
 }
 
 // ── threads (fly-lang/fly#414, fly-lang/fly#433) ─────────────────────────────
 // A thread started by fly.sync.spawn has a 64-byte state block, made by the std:
 //    0  the body's code            8  the body's environment
-//   16  the body's failure: i32 code, 24 the message, 32 the object
+//   16  the body's failure: i32 code, 24 the message, 32 its descriptor
 //   40  i32 state, a futex word, a sum of:
 //          1  the body has ended
 //          2  its Thread was deleted or gave the block up: nobody will join
@@ -192,8 +194,7 @@ public void thread_flag(pointer out) {
 
 // thread_entry — the address of the C function a new thread starts in. The
 // compiler answers this call itself, with a function it emits in the calling
-// module; this body serves a program built by the 0.18.0 seed, which has no
-// such function: 0, and fly.sync.spawn fails.
+// module; this body only gives the call something to resolve to.
 public void thread_entry(pointer out) {
     out = 0
 }
@@ -201,18 +202,18 @@ public void thread_entry(pointer out) {
 // err_raise — the failure in the slot `src` becomes the failure of the calling
 // function (attached to it when it already has one), which then returns as
 // failed. The compiler answers this call itself (err_attach on the caller's
-// slot) and gives true; this body serves the 0.18.0 seed: false.
+// slot) and gives true; this body only gives the call something to resolve to.
 public void err_raise(const pointer src, bool out) {
     out = false
 }
 
 // fn_run — call the function value stored at `at` (its code, then its
 // environment: 16 bytes, as slotPokeT writes a `(void)()` value) with the
-// failure slot `slot` (24 bytes: i32 code, the message at 8, the object at 16)
+// failure slot `slot` (24 bytes, ErrTraceState.fly)
 // in place of the caller's: a failure of the body stays in the slot and the
 // caller goes on, to raise it later with err_raise (fly.sync.Mutex.with
 // unlocks in between). The compiler answers this call itself and gives true.
-// This body serves a std built by the 0.18.0 seed: false, nothing was called.
+// This body only gives the call something to resolve to.
 public void fn_run(const pointer at, const pointer slot, bool out) {
     out = false
 }
@@ -221,8 +222,7 @@ public void fn_run(const pointer at, const pointer slot, bool out) {
 // 8-byte atomics of fly.sync.AtomicLong (fly-lang/fly#217). The compiler
 // answers these calls itself, with LLVM atomic instructions, as it does for
 // the 4-byte ones (CodeGenIntrinsics.genAtomic64). These bodies, plain reads
-// and writes, serve a std built by the 0.18.0 seed, whose programs have one
-// thread (fly.sync.spawn fails there).
+// and writes, only give the calls something to resolve to.
 public void atomic_load_i64(const pointer addr, long out) {
     llvm.ptrReadLong(addr, 0, out)
 }
@@ -493,10 +493,10 @@ public void thread_orphan(const pointer st) {
     }
     int code = 0
     llvm.ptrReadInt(st, 16, code)
-    long msg = 0
-    llvm.ptrReadLong(st, 24, msg)
-    fly.runtime.err_print(code, (pointer)msg)
-    fly.runtime.proc_exit(code)
+    fly.runtime.err_report(st + 16)
+    int status = 0
+    fly.runtime.err_exit_status(code, status)
+    fly.runtime.proc_exit(status)
 }
 
 // thread_wait_all — the end of main: wait until every thread fly.sync.spawn
@@ -1341,7 +1341,7 @@ public void str_concat(const pointer p1, const ulong n1, const pointer p2, const
 }
 
 // str_append — str_concat that takes over the reference the left operand holds
-// (`s += t`, `s = s + t`, `a + b + c`): when it is the only one (count 1) the
+// (a temporary: `a + b + c`, `f() + s`): when it is the only one (count 1) the
 // buffer grows in place, realloc() keeping its bytes, instead of being copied
 // into a new one; otherwise the bytes are copied and the reference given back.
 // `p2` may be `p1` itself (`s += s`): its bytes are read from where the buffer
@@ -1372,6 +1372,41 @@ public void str_append(const pointer p1, const ulong n1, const pointer p2, const
     str_concat(p1, n1, p2, n2, r)
     str_release(p1)
     out = r
+}
+
+// str_grow — str_append for a string that grows where it is kept (`s += t`,
+// `s = s + t`): a buffer held once that has to grow takes half as much again, so
+// the next appends find room and do not call the allocator, and a loop of them
+// costs in proportion to the text (fly-lang/fly#455). How much room a buffer
+// has is the allocator's to say (mem_usable): neither the buffer nor the value
+// changes shape. A buffer somebody else holds is copied to its exact size.
+public void str_grow(const pointer p1, const ulong n1, const pointer p2, const ulong n2, pointer out) {
+    if p1 == 0 || n2 == 0 {
+        str_append(p1, n1, p2, n2, out)
+        return
+    }
+    pointer h = p1 - 8
+    long c = 0
+    llvm.ptrReadLong(h, 0, c)
+    if c != 1 {
+        str_append(p1, n1, p2, n2, out)
+        return
+    }
+    ulong need = n1 + n2 + 8
+    ulong room = 0
+    fly.runtime.mem_usable(h, room)
+    pointer d = p1
+    pointer src = p2
+    if room < need {
+        pointer nh = 0
+        fly.runtime.mem_realloc(h, need + need / 2, nh)
+        d = nh + 8
+        if p2 == p1 {
+            src = d
+        }
+    }
+    llvm.memcpy(d + n1, src, n2)
+    out = d
 }
 
 // str_alloc, str_realloc, str_free — the buffer of a string the std builds by
@@ -1651,6 +1686,357 @@ public void str_put_double(const pointer d, const double v, int out) {
     out = at + 2 + en
 }
 
+// ── formatted values (fly-lang/fly#454) ─────────────────────────────────────
+// `"{n:08x}"`: the value is written with one of the str_put_* functions, then
+// str_pad brings it to the width, all in the literal's buffer.
+
+// str_put_base — `v` in base 16 (`shift` 4) or 2 (`shift` 1) at `d`, lower case
+// or, with `upper` not 0, upper case: at most 16 or 64 bytes. A negative number
+// comes as the bits of its type.
+public void str_put_base(const pointer d, const ulong v, const int shift, const int upper, int out) {
+    int len = 1
+    ulong t = v >> (shift & 63)
+    while t != 0 {
+        len = len + 1
+        t = t >> (shift & 63)
+    }
+    ulong mask = 1
+    if shift == 4 {
+        mask = 15
+    }
+    int letter = 87             // 'a' - 10
+    if upper != 0 {
+        letter = 55             // 'A' - 10
+    }
+    t = v
+    int i = len - 1
+    while i >= 0 {
+        int digit = (int)(t & mask)
+        if digit < 10 {
+            llvm.strPoke(d, i, (byte)(48 + digit))
+        } else {
+            llvm.strPoke(d, i, (byte)(letter + digit))
+        }
+        t = t >> (shift & 63)
+        i = i - 1
+    }
+    out = len
+}
+
+// str_fixed_size — the room str_put_fixed needs for `v` with `prec` decimals.
+public void str_fixed_size(const double v, const int prec, int out) {
+    double t = v
+    if v < 0.0 {
+        t = 0.0 - v
+    }
+    int len = 1
+    while t >= 10.0 && len < 310 {
+        t = t / 10.0
+        len = len + 1
+    }
+    out = len + prec + 3        // a sign, the point, a digit more when it rounds up
+}
+
+// str_put_fixed — `v` at `d` with `prec` digits after the point (no point when
+// `prec` is 0): "12.50". The digits are those of the exact value of the double,
+// rounded to nearest, and to the even digit when it is exactly half way, as the
+// C library does: 2.675 is a little below itself and gives "2.67". Not finite:
+// "inf", "-inf", "nan". Integers only, so every system writes the same digits.
+public void str_put_fixed(const pointer d, const double v, const int prec, int out) {
+    if v != v || (v == v + v && v != 0.0) {
+        str_put_double(d, v, out)
+        return
+    }
+    bool neg = v < 0.0
+    double t = v
+    if neg {
+        t = 0.0 - v
+    } elsif v == 0.0 {
+        neg = 1.0 / v < 0.0
+    }
+    // t = m * 2^e, m a whole number below 2^53: each step is exact
+    int e = 0
+    while t >= 38685626227668133590597632.0 {
+        t = t / 4294967296.0
+        e = e + 32
+    }
+    while t >= 9007199254740992.0 {
+        t = t / 2.0
+        e = e + 1
+    }
+    if t != 0.0 {
+        while t < 1048576.0 {
+            t = t * 4294967296.0
+            e = e - 32
+        }
+        while t < 4503599627370496.0 {
+            t = t * 2.0
+            e = e - 1
+        }
+    }
+    ulong m = (ulong)t
+    while e < 0 && m % 2 == 0 && m != 0 {
+        m = m / 2
+        e = e + 1
+    }
+    if m == 0 {
+        e = 0
+    }
+    int o = 0
+    if neg {
+        llvm.strPoke(d, 0, (byte)45)
+        o = 1
+    }
+    int n = 0
+    if e >= 0 {
+        // a whole number: zeros after the point
+        if e <= 10 {
+            str_put_ulong(d + o, m << (e & 63), n)
+        } else {
+            str_put_big(d + o, m, e, n)
+        }
+        n = n + o
+        if prec > 0 {
+            llvm.strPoke(d, n, (byte)46)
+            str_put_zeros(d, n + 1, prec)
+            n = n + 1 + prec
+        }
+        out = n
+        return
+    }
+    int k = 0 - e               // k bits after the point
+    ulong whole = 0
+    if k < 64 {
+        whole = m >> (k & 63)
+    }
+    str_put_ulong(d + o, whole, n)
+    n = n + o
+    if prec > 0 {
+        llvm.strPoke(d, n, (byte)46)
+        n = n + 1
+    }
+    int rest = 0                // what is left after the last digit: -1, 0, 1 = below, at, above one half
+    if k <= 60 {
+        ulong one = 1
+        ulong mask = (one << (k & 63)) - 1
+        ulong f = m & mask
+        int i = 0
+        while i < prec {
+            f = f * 10
+            llvm.strPoke(d, n, (byte)(48 + (int)(f >> (k & 63))))
+            n = n + 1
+            f = f & mask
+            i = i + 1
+        }
+        ulong half = one << ((k - 1) & 63)
+        if f > half {
+            rest = 1
+        } elsif f < half {
+            rest = 0 - 1
+        }
+    } else {
+        str_put_tiny(d + n, m, k, prec, rest)
+        n = n + prec
+    }
+    bool up = rest > 0
+    if rest == 0 {
+        byte last = 0
+        llvm.ptrByteAt(d, n - 1, last)
+        up = (last & 1) != 0    // '1', '3'… are odd as their digits are
+    }
+    int at = n - 1
+    while up && at >= o {
+        byte b = 0
+        llvm.ptrByteAt(d, at, b)
+        if b == 57 {
+            llvm.strPoke(d, at, (byte)48)
+        } elsif b != 46 {
+            llvm.strPoke(d, at, (byte)(b + 1))
+            up = false
+        }
+        at = at - 1
+    }
+    if up {
+        // 9.99 gave 0.00: one digit more, in front
+        str_shift(d, o, n, 1)
+        llvm.strPoke(d, o, (byte)49)
+        n = n + 1
+    }
+    out = n
+}
+
+// str_put_big — the whole number m * 2^e (`e` > 0) in decimal at `d`, at most
+// 309 digits: parts of nine digits, the lowest first, 8 bytes each.
+public void str_put_big(const pointer d, const ulong m, const int e, int out) {
+    pointer parts = 0
+    fly.runtime.mem_alloc(320, parts)
+    long base = 1000000000
+    long low = (long)m % base
+    llvm.ptrPokeLong(parts, 0, low)
+    llvm.ptrPokeLong(parts, 8, (long)m / base)
+    int count = 2
+    int left = e
+    while left > 0 {
+        int step = left
+        if step > 29 {
+            step = 29
+        }
+        long carry = 0
+        int i = 0
+        while i < count {
+            long x = 0
+            llvm.ptrReadLong(parts, i * 8, x)
+            x = (x << (step & 63)) + carry
+            carry = x / base
+            llvm.ptrPokeLong(parts, i * 8, x % base)
+            i = i + 1
+        }
+        if carry != 0 {
+            llvm.ptrPokeLong(parts, count * 8, carry)
+            count = count + 1
+        }
+        left = left - step
+    }
+    long top = 0
+    while top == 0 && count > 0 {
+        count = count - 1
+        llvm.ptrReadLong(parts, count * 8, top)
+    }
+    int n = 0
+    str_put_ulong(d, (ulong)top, n)
+    while count > 0 {
+        count = count - 1
+        long x = 0
+        llvm.ptrReadLong(parts, count * 8, x)
+        str_put_digits(d, n, (ulong)x, 9)
+        n = n + 9
+    }
+    fly.runtime.free(parts)
+    out = n
+}
+
+// str_put_tiny — the first `prec` digits after the point of m / 2^k (`k` from 61
+// to 1074, so below 1) at `d`; `rest` is what is left after them against one
+// half: -1 below, 0 equal, 1 above. The fraction is kept in parts of 32 bits,
+// the lowest first, 8 bytes each: ten times it, the carry is the next digit.
+public void str_put_tiny(const pointer d, const ulong m, const int k, const int prec, int rest) {
+    int count = (k + 31) / 32
+    int shift = count * 32 - k
+    pointer parts = 0
+    fly.runtime.mem_alloc((ulong)(count * 8), parts)
+    long low32 = 4294967295
+    long lo = ((long)m & low32) << (shift & 63)
+    long hi = (((long)m >> 32) << (shift & 63)) + (lo >> 32)
+    llvm.ptrPokeLong(parts, 0, lo & low32)
+    llvm.ptrPokeLong(parts, 8, hi & low32)
+    if count > 2 {
+        llvm.ptrPokeLong(parts, 16, hi >> 32)
+    }
+    int i = 3
+    while i < count {
+        llvm.ptrPokeLong(parts, i * 8, 0)
+        i = i + 1
+    }
+    int p = 0
+    while p < prec {
+        long carry = 0
+        i = 0
+        while i < count {
+            long x = 0
+            llvm.ptrReadLong(parts, i * 8, x)
+            x = x * 10 + carry
+            llvm.ptrPokeLong(parts, i * 8, x & low32)
+            carry = x >> 32
+            i = i + 1
+        }
+        llvm.strPoke(d, p, (byte)(48 + (int)carry))
+        p = p + 1
+    }
+    long half = 2147483648
+    long top = 0
+    llvm.ptrReadLong(parts, (count - 1) * 8, top)
+    if top != half {
+        rest = 0 - 1
+        if top > half {
+            rest = 1
+        }
+    } else {
+        rest = 0
+        i = count - 2
+        while i >= 0 {
+            long x = 0
+            llvm.ptrReadLong(parts, i * 8, x)
+            if x != 0 {
+                rest = 1
+            }
+            i = i - 1
+        }
+    }
+    fly.runtime.free(parts)
+}
+
+// str_shift — the bytes `from`..`to` of `d` moved `by` places to the right.
+public void str_shift(const pointer d, const int from, const int to, const int by) {
+    int i = to - 1
+    while i >= from {
+        byte b = 0
+        llvm.ptrByteAt(d, i, b)
+        llvm.strPoke(d, i + by, b)
+        i = i - 1
+    }
+}
+
+// str_pad — the `n` bytes of text at `d` brought to `width` characters; `out` is
+// the new length, `n` when the text is as wide already. `mode`: 0 spaces in
+// front, 1 spaces after, 2 zeros after the sign of a number ("inf" and "nan" get
+// spaces). With `text` not 0 the characters are counted as UTF-8 code points;
+// the text of a number has one byte for each.
+public void str_pad(const pointer d, const int n, const int width, const int mode, const int text, int out) {
+    int chars = n
+    if text != 0 {
+        chars = 0
+        int i = 0
+        while i < n {
+            byte b = 0
+            llvm.ptrByteAt(d, i, b)
+            if (b & 192) != 128 {
+                chars = chars + 1
+            }
+            i = i + 1
+        }
+    }
+    int pad = width - chars
+    if pad <= 0 {
+        out = n
+        return
+    }
+    int from = n
+    byte fill = 32
+    if mode != 1 {
+        from = 0
+        if mode == 2 {
+            byte first = 0
+            llvm.ptrByteAt(d, 0, first)
+            if first == 45 {
+                from = 1
+                llvm.ptrByteAt(d, 1, first)
+            }
+            if first == 105 || first == 110 {
+                from = 0
+            } else {
+                fill = 48
+            }
+        }
+        str_shift(d, from, n, pad)
+    }
+    int k = 0
+    while k < pad {
+        llvm.strPoke(d, from + k, fill)
+        k = k + 1
+    }
+    out = n + pad
+}
+
 // obj_free — give an object back. Outside the region it is
 // the system's: free(). A slot already free is ignored here: `delete` checks
 // with obj_check first and traps.
@@ -1837,8 +2223,8 @@ public void obj_check(const pointer p, int out) {
 }
 
 // obj_owned — 1 when `p` is a live object of the heap whose class was built by
-// this compiler: what `handle` may delete as the object of a consumed failure.
-// 0 for anything else (a raw pointer, an object already deleted, a class of
+// this compiler: what the code of the 0.19.0 seed deletes as the object of a
+// consumed failure (stage 1 only, as err_take). 0 for anything else (a raw pointer, an object already deleted, a class of
 // another vtable layout).
 public void obj_owned(const pointer p, int out) {
     out = 0
@@ -3403,12 +3789,13 @@ public void obj_wipe_exit(const pointer frame) {
 // the cleanup of a failed `new`, of a failing return, of the end of `main`…)
 // does not replace it: the first stays in the error slot, the later one is
 // ATTACHED to it, like Java's suppressed exceptions. The slot keeps its ABI
-// ({ i32 code, ptr str, ptr obj }, byte offsets 0, 8, 16): the attached ones
+// (24 bytes, ErrTraceState.fly): the attached ones
 // live here, in one list of entries tied to the address of the slot they belong
-// to, in the order they happened. `handle` consumes them with the failure
-// (err_take), `main` reports them (`  also: error …`).
+// to, in the order they happened. `handle` consumes them with the failure, `main`
+// reports them (`  also: error …`): err_consume.
 //
-// Entry, 32 bytes: 0 slot   8 code (int)   16 str   24 obj.
+// Entry, 32 bytes: 0 slot   8 code (int)   12 what its path is kept under (int)
+// 16 message   24 descriptor.
 
 class ErrChainState {
     static pointer buf = 0          // the entries
@@ -3445,7 +3832,7 @@ private void ecUnlock() {
 }
 
 // ecAppend — one more entry at the end (the lock is held).
-private void ecAppend(const pointer slot, const int code, const pointer msg, const pointer obj) {
+private void ecAppend(const pointer slot, const int code, const int name, const long msg, const long desc) {
     if ErrChainState.count == ErrChainState.cap {
         long ncap = ErrChainState.cap * 2
         if ncap == 0 {
@@ -3462,8 +3849,9 @@ private void ecAppend(const pointer slot, const int code, const pointer msg, con
     pointer e = ErrChainState.buf + ErrChainState.count * 32
     llvm.ptrPokeLong(e, 0, (long)slot)
     llvm.ptrPokeInt(e, 8, code)
-    llvm.ptrPokeLong(e, 16, (long)msg)
-    llvm.ptrPokeLong(e, 24, (long)obj)
+    llvm.ptrPokeInt(e, 12, name)
+    llvm.ptrPokeLong(e, 16, msg)
+    llvm.ptrPokeLong(e, 24, desc)
     ErrChainState.count = ErrChainState.count + 1
 }
 
@@ -3543,35 +3931,81 @@ private void ecRekey(const pointer from, const pointer to) {
 // err_attach — the failure in the slot `src` (code not 0; the generated code
 // checks) joins the slot `dst`: it BECOMES dst's failure when dst has none, else
 // it is attached to it. What was attached to src follows it, after it. src is
-// left empty: its message and object now belong to dst.
+// left empty: its message and its path (ErrTraceState.fly) now belong to dst.
 public void err_attach(const pointer dst, const pointer src) {
     int code = 0
     llvm.ptrReadInt(src, 0, code)
     if code == 0 {
         return
     }
+    int at = 0
+    llvm.ptrReadInt(src, 4, at)
     long msg = 0
     llvm.ptrReadLong(src, 8, msg)
-    long obj = 0
-    llvm.ptrReadLong(src, 16, obj)
+    long desc = 0
+    llvm.ptrReadLong(src, 16, desc)
     ecLock()
     int dcode = 0
     llvm.ptrReadInt(dst, 0, dcode)
     if dcode == 0 {
         llvm.ptrPokeInt(dst, 0, code)
+        llvm.ptrPokeInt(dst, 4, at)
         llvm.ptrPokeLong(dst, 8, msg)
-        llvm.ptrPokeLong(dst, 16, obj)
+        llvm.ptrPokeLong(dst, 16, desc)
+        fly.runtime.err_moved(src, dst)
     } else {
-        ecAppend(dst, code, msg, obj)
+        int name = 0
+        fly.runtime.err_attached(src, name)
+        ecAppend(dst, code, name, msg, desc)
     }
     ecRekey(src, dst)
     ecUnlock()
-    llvm.ptrPokeInt(src, 0, 0)
+    llvm.ptrPokeLong(src, 0, 0)
     llvm.ptrPokeLong(src, 8, 0)
     llvm.ptrPokeLong(src, 16, 0)
 }
 
-// err_rekey — what is attached to the slot `from` is now attached to `to`.
+// err_next — take the first failure attached to `slot` off the list: a copy of
+// its entry, for the caller to free, 0 when there is none. (One value: a call
+// between functions of the runtime gives back only its first output.)
+public void err_next(const pointer slot, pointer out) {
+    out = 0
+    if ErrChainState.count == 0 {
+        return
+    }
+    ecLock()
+    long n = ErrChainState.count
+    long i = 0
+    bool found = false
+    while i < n && found == false {
+        long k = 0
+        llvm.ptrReadLong(ErrChainState.buf + i * 32, 0, k)
+        if k == (long)slot {
+            found = true
+        } else {
+            i = i + 1
+        }
+    }
+    if found {
+        fly.runtime.malloc(32, out)
+        if out == 0 {
+            fly.runtime.mem_oom()
+        }
+        pointer e = ErrChainState.buf + i * 32
+        llvm.memcpy(out, e, 32)
+        // one block at a time: they do not overlap
+        while i + 1 < n {
+            llvm.memcpy(ErrChainState.buf + i * 32, ErrChainState.buf + (i + 1) * 32, 32)
+            i = i + 1
+        }
+        ErrChainState.count = n - 1
+    }
+    ecUnlock()
+}
+
+// err_rekey, err_take — called by the code the 0.19.0 seed generates at stage 1
+// (with obj_owned and err_print_also); to be removed with the next seed.
+// err_rekey: what is attached to the slot `from` is now attached to `to`.
 public void err_rekey(const pointer from, const pointer to) {
     if ErrChainState.count == 0 {
         return
@@ -3581,59 +4015,18 @@ public void err_rekey(const pointer from, const pointer to) {
     ecUnlock()
 }
 
-// err_take — the first failure attached to `slot` moves into the slot `out`
+// err_take: the first failure attached to `slot` moves into the slot `out`
 // (code, message, object); out's code stays 0 when there is none.
 public void err_take(const pointer slot, const pointer out) {
-    llvm.ptrPokeInt(out, 0, 0)
-    llvm.ptrPokeLong(out, 8, 0)
-    llvm.ptrPokeLong(out, 16, 0)
-    if ErrChainState.count == 0 {
+    llvm.memset(out, 0, 24)
+    pointer e = 0
+    fly.runtime.err_next(slot, e)
+    if e == 0 {
         return
     }
-    ecLock()
-    long n = ErrChainState.count
-    long i = 0
-    bool found = false
-    while i < n && found == false {
-        pointer e = ErrChainState.buf + i * 32
-        long k = 0
-        llvm.ptrReadLong(e, 0, k)
-        if k == (long)slot {
-            found = true
-        } else {
-            i = i + 1
-        }
-    }
-    if found {
-        pointer e2 = ErrChainState.buf + i * 32
-        int code = 0
-        llvm.ptrReadInt(e2, 8, code)
-        long msg = 0
-        llvm.ptrReadLong(e2, 16, msg)
-        long obj = 0
-        llvm.ptrReadLong(e2, 24, obj)
-        llvm.ptrPokeInt(out, 0, code)
-        llvm.ptrPokeLong(out, 8, msg)
-        llvm.ptrPokeLong(out, 16, obj)
-        long j = i + 1
-        while j < n {
-            pointer s = ErrChainState.buf + j * 32
-            pointer d = ErrChainState.buf + (j - 1) * 32
-            long h0 = 0
-            llvm.ptrReadLong(s, 0, h0)
-            llvm.ptrPokeLong(d, 0, h0)
-            long h1 = 0
-            llvm.ptrReadLong(s, 8, h1)
-            llvm.ptrPokeLong(d, 8, h1)
-            long h2 = 0
-            llvm.ptrReadLong(s, 16, h2)
-            llvm.ptrPokeLong(d, 16, h2)
-            long h3 = 0
-            llvm.ptrReadLong(s, 24, h3)
-            llvm.ptrPokeLong(d, 24, h3)
-            j = j + 1
-        }
-        ErrChainState.count = n - 1
-    }
-    ecUnlock()
+    int code = 0
+    llvm.ptrReadInt(e, 8, code)
+    llvm.ptrPokeInt(out, 0, code)
+    llvm.memcpy(out + 8, e + 16, 16)
+    fly.runtime.free(e)
 }
