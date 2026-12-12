@@ -25,7 +25,7 @@ if [ "$event" != "push" ]; then
     exit 0
 fi
 
-version=$(./ci/version.sh)
+version=$(bash ./ci/version.sh)
 rc=0
 git ls-remote --exit-code --tags origin "refs/tags/v$version" > /dev/null 2>&1 || rc=$?
 # 0: the tag exists; 2: the remote answered and has no such tag; else: no answer.
