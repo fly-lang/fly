@@ -53,6 +53,12 @@ suite OsEnvSuite {
             assert.assertStr(env.get("FLY_ENV_TEST_VAR"), "a b=c:d/e", 106)
             env.del("FLY_ENV_TEST_VAR")
         }
+        case "a value longer than the first buffer comes back whole": {
+            string value = str.concat(str.repeat("x", 9000), "end")
+            env.set("FLY_ENV_TEST_LONG", value)
+            assert.assertStr(env.get("FLY_ENV_TEST_LONG"), value, 120)
+            env.del("FLY_ENV_TEST_LONG")
+        }
         case "deleting an already-absent variable is a no-op": {
             env.del("FLY_ENV_TEST_NEVER_SET_XYZ")
             assert.assertEmpty(env.get("FLY_ENV_TEST_NEVER_SET_XYZ"), 107)

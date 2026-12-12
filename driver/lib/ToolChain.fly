@@ -46,16 +46,10 @@ public string llvmMajor() {
     return "22"
 }
 
-// envPathSeparator — the $PATH list separator for host os name `osName`:
-// ";" on Windows, whose PATH
-// entries are drive paths like "C:\...", ":" everywhere else. Pure, so
-// ToolChainSuite can pin both branches.
-public string envPathSeparator(const string osName) {
-    if str.equals(osName, "windows") {
-        return ";"
-    } else {
-        return ":"
-    }
+// notStarted — `rc`, from proc.exec, says that the program was not found or could
+// not be started: 127 on Linux and macOS, -1 on Windows.
+public bool notStarted(const int rc) {
+    return rc == 127 || rc == -1
 }
 
 // windowsArtifactPath — the on-disk name the Windows link step gives `-o outFile`:
@@ -209,64 +203,8 @@ public class ToolChain {
         this.linkingRt = false
     }
 
-    // resolveProg — resolve a program name to a full path via $PATH. The runtime's
-    // proc_exec is raw execve (no PATH search), so the linker must be an
-    // absolute path. "" if not found.
-    // The list separator is the HOST's (envPathSeparator: ";" on Windows, ":"
-    // elsewhere — splitting a Windows PATH on ":" cuts at every drive letter and
-    // the search can never hit), and on Windows each dir is probed for `name`
-    // then `name.exe`, since the on-disk linker is `ld.lld.exe`.
-    public string resolveProg(const string name) {
-        if str.contains(name, "/") || path.isAbsolute(name) {
-            return name
-        }
-        string hostOs = env.osname()
-        bool win = str.equals(hostOs, "windows")
-        string sep = envPathSeparator(hostOs)
-        string pathEnv = env.get("PATH")
-        if str.isEmpty(pathEnv) {
-            if win {
-                return ""
-            }
-            pathEnv = "/usr/bin:/bin"
-        }
-        int from = 0
-        int len = str.len(pathEnv)
-        string found = ""
-        bool go = true
-        while go {
-            string tail = str.substring(pathEnv, from, len)
-            int rel = str.indexOf(tail, sep)
-            int end = len
-            if rel >= 0 {
-                end = from + rel
-            }
-            string dir = str.substring(pathEnv, from, end)
-            if str.isEmpty(dir) == false {
-                string cand = path.join(dir, name)
-                if fs.exists(cand) {
-                    found = cand
-                    go = false
-                } elsif win {
-                    string candExe = path.join(dir, str.concat(name, ".exe"))
-                    if fs.exists(candExe) {
-                        found = candExe
-                        go = false
-                    }
-                }
-            }
-            if rel < 0 {
-                go = false
-            } else {
-                from = end + 1
-            }
-        }
-        return found
-    }
-
     // ── runLinker — exec `prog` (fallback `alt`) with the built ArgList. Returns
-    // true on a 0 exit code. Resolves the binary against $PATH (execve needs a
-    // full path).
+    // true on a 0 exit code. A bare name is searched in PATH by fly.os.proc.
     //
     // The LLD linker bundled next to the fly executable (<exe_dir>/<prog>, e.g.
     // <exe_dir>/ld.lld — or lld-link.exe on Windows — the linker the release ships)
@@ -292,17 +230,16 @@ public class ToolChain {
                 p = bundledExe
             }
         }
-        if str.isEmpty(p) {
-            p = this.resolveProg(prog)
+        if str.isEmpty(p) == false {
+            return proc.exec(p, h) == 0
         }
-        if str.isEmpty(p) {
-            p = this.resolveProg(alt)
+        int rc = proc.exec(prog, h)
+        if notStarted(rc) {
+            rc = proc.exec(alt, h)
         }
-        if str.isEmpty(p) {
+        if notStarted(rc) {
             io.printErrLn("error: linker not found: {prog} / {alt}")
-            return false
         }
-        int rc = proc.exec(p, h)
         return rc == 0
     }
 
@@ -310,7 +247,7 @@ public class ToolChain {
     // dsymutil shipped next to fly, else the one on PATH. Failing only warns —
     // the program itself is linked and runs.
     public void runDsymutil(const string outFile) {
-        string p = ""
+        string p = "dsymutil"
         string exe = env.exePath()
         if str.isEmpty(exe) == false {
             string bundled = path.join(path.dirname(exe), "dsymutil")
@@ -318,18 +255,13 @@ public class ToolChain {
                 p = bundled
             }
         }
-        if str.isEmpty(p) {
-            p = this.resolveProg("dsymutil")
-        }
-        if str.isEmpty(p) {
-            io.printErrLn("warning: dsymutil not found: the program has no debug information")
-            return
-        }
         pointer h = proc.argsNew()
         proc.argsAdd(h, outFile)
         int rc = proc.exec(p, h)
         proc.argsFree(h)
-        if rc != 0 {
+        if notStarted(rc) {
+            io.printErrLn("warning: dsymutil not found: the program has no debug information")
+        } elsif rc != 0 {
             io.printErrLn("warning: dsymutil failed: the program has no debug information")
         }
     }

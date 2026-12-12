@@ -9,6 +9,7 @@ import fly.assert
 import fly.os.env
 import fly.os.fs
 import fly.os.path
+import fly.os.proc
 import fly.str
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -161,11 +162,11 @@ suite ToolChainSuite {
         }
     }
 
-    void pathSepTest() {
-        case "envPathSeparator: ';' on windows, ':' elsewhere": {
-            assert.assertStr(envPathSeparator("windows"), ";", 70)
-            assert.assertStr(envPathSeparator("linux"), ":", 71)
-            assert.assertStr(envPathSeparator("macos"), ":", 72)
+    void notStartedTest() {
+        case "a missing program is told apart from one that failed": {
+            assert.assertTrue(notStarted(proc.run("fly_no_such_linker_xyz")), 70)
+            assert.assertFalse(notStarted(0), 71)
+            assert.assertFalse(notStarted(1), 72)
         }
     }
 
