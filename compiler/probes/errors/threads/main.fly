@@ -1,0 +1,54 @@
+// The trace of a failure that crossed a join, a Group.wait and a `wait` function
+// (fly-lang/fly#446): the thread's own path, then the calls from the join on.
+import fly.sync
+import fly.os.io
+
+public enum Work {
+    BROKEN = 7
+}
+
+void step() {
+    fail Work.BROKEN, "step"
+}
+
+void joined() {
+    sync.Thread t = sync.spawn(() {
+        step()
+    })
+    handle {
+        t.join()
+    }
+    delete t
+    if error {
+        io.printLn(error.trace)
+        io.printLn("{error.code == Work.BROKEN}")
+    }
+}
+
+void grouped() {
+    sync.Group g = new sync.Group()
+    g.spawn(() {
+        step()
+    })
+    handle {
+        g.wait()
+    }
+    delete g
+    if error {
+        io.printLn(error.trace)
+        io.printLn("{error.code == Work.BROKEN}")
+    }
+}
+
+void waited() wait {
+    sync.Thread t = sync.spawn(() {
+        step()
+    })
+    delete t
+}
+
+void main() {
+    joined()
+    grouped()
+    waited()
+}

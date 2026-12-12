@@ -84,10 +84,6 @@ private WNode wReturn() wipe {
     return new WNode(4)
 }
 
-private void wFail() wipe {
-    fail 400, "bad request", new WNode(5)
-}
-
 private void wInner(WBox outerBox) wipe {
     outerBox.n = new WNode(6)
 }
@@ -170,20 +166,17 @@ suite WipeTrapSuite {
             WNode n = wReturn()
             n.v = 0
         } expect fail 134, "a 'WNode' created by a wipe call is returned by 'wReturn', which frees it"
-        case "an object of a wipe call carried by its failure": {
-            wFail()
-        } expect fail 134, "the object of a failure of 'wFail' was created by the call, which frees it"
         case "an object of an inner wipe call stored in an object of the outer one": {
             wOuter()
-        } expect fail 134, "a 'WNode' created by a wipe call is stored in an object that outlives the call at compiler/test/traps/WipeTrapSuite.fly:92:5"
+        } expect fail 134, "a 'WNode' created by a wipe call is stored in an object that outlives the call at compiler/test/traps/WipeTrapSuite.fly:88:5"
         case "an object of a wipe call stored in an array the call outlives": {
             WNode[] keep = {new WNode(0)}
             wArray(keep)
-        } expect fail 134, "a 'WNode' created by a wipe call is stored in an array that outlives the call at compiler/test/traps/WipeTrapSuite.fly:101:5"
+        } expect fail 134, "a 'WNode' created by a wipe call is stored in an array that outlives the call at compiler/test/traps/WipeTrapSuite.fly:97:5"
         case "an array of objects made by a wipe call stored in a field of the caller's object": {
             WArrBox b = new WArrBox()
             wArrayField(b)
-        } expect fail 134, "an array created by a wipe call is stored in an object that outlives the call at compiler/test/traps/WipeTrapSuite.fly:106:5"
+        } expect fail 134, "an array created by a wipe call is stored in an object that outlives the call at compiler/test/traps/WipeTrapSuite.fly:102:5"
         case "an array of objects made by a wipe call returned by it": {
             WNode[] got = wArrayReturn()
             int n = got[0].v
@@ -192,7 +185,7 @@ suite WipeTrapSuite {
         case "an object of a wipe call in a struct copied into a field": {
             WPairBox pb = new WPairBox()
             wStruct(pb)
-        } expect fail 134, "a 'WNode' created by a wipe call is stored in an object that outlives the call at compiler/test/traps/WipeTrapSuite.fly:117:5"
+        } expect fail 134, "a 'WNode' created by a wipe call is stored in an object that outlives the call at compiler/test/traps/WipeTrapSuite.fly:113:5"
         case "a static initialized for the first time inside a wipe call": {
             int v = wLazy()
             v = v + 1

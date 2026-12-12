@@ -3,6 +3,7 @@ import fly.compiler.sema.SemaVisitor
 
 import fly.compiler.sema.SemaKind
 import fly.compiler.sema.SemaStmt
+import fly.compiler.sema.SemaHandleStmt
 import fly.compiler.sema.SemaLocalVar
 import fly.compiler.ast.ASTStmt
 import fly.data.List
@@ -14,11 +15,13 @@ public class SemaBlockStmt : SemaStmt {
 
     List<SemaStmt> content
     List<SemaLocalVar> allocs
+    List<SemaHandleStmt> kept   // the handles of this block whose failure the code after them reads
 
     public SemaBlockStmt(const ASTStmt ast) {
         super(SemaKind.STMT_BLOCK, ast)
         this.content = new List<SemaStmt>()
         this.allocs = new List<SemaLocalVar>()
+        this.kept = new List<SemaHandleStmt>()
     }
 
     public void addContent(const SemaStmt stmt) {
@@ -36,6 +39,12 @@ public class SemaBlockStmt : SemaStmt {
     public List<SemaLocalVar> getAllocs() {
         return this.allocs
     }
+    public void addKept(const SemaHandleStmt h) {
+        this.kept.add(h)
+    }
+    public List<SemaHandleStmt> getKept() {
+        return this.kept
+    }
     public void accept(const SemaVisitor v) {
         v.visit(this)
     }
@@ -44,5 +53,6 @@ public class SemaBlockStmt : SemaStmt {
     delete() {
         delete this.content
         delete this.allocs
+        delete this.kept
     }
 }

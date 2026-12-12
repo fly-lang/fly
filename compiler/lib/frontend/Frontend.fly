@@ -38,7 +38,7 @@ public class Frontend {
     int statDepModules    // project modules pulled via imports
     int statHeaderModules // .fly.h header modules loaded
     int statDirsScanned   // directories walked (header + source discovery)
-    List<string> entryDefs // names the entry sources define (functions, classes), or null:
+    List<string> entryDefs // names the entry sources define (functions, classes, enums), or null:
                            // see loadHeadersFromDir
 
     // Optional cross-compile parse cache (setModuleCache). null = parse every
@@ -639,8 +639,9 @@ public class Frontend {
         }
     }
 
-    // topLevelNames — the names of the functions and classes `mods` declare at
-    // top level.
+    // topLevelNames — the names of the functions, classes and enums `mods` declare
+    // at top level. (Without the enums, the header of a file that declares only
+    // enums stayed next to the source being built again.)
     public List<string> topLevelNames(const List<ASTModule> mods) {
         List<string> res = new List<string>()
         int i = 0
@@ -651,10 +652,13 @@ public class Frontend {
                 ASTNode nd = nodes.get(j)
                 ASTFunction f = nd.asFunction()
                 ASTClass c = nd.asClass()
+                ASTEnum e = nd.asEnum()
                 if f != null {
                     res.add(f.getName())
                 } elsif c != null {
                     res.add(c.getName())
+                } elsif e != null {
+                    res.add(e.getName())
                 }
                 j = j + 1
             }
@@ -870,13 +874,13 @@ public class Frontend {
                         skip = false
                         hm.setDefinesAgain(true)
                     }
-                    // A header written before strings carried a count (fly-lang/fly#319)
-                    // that passes strings, and is used: refused. The runtime's and the
+                    // A header of another layout of strings or failures
+                    // (HeaderGen.olderAbi) that is used: refused. The runtime's and the
                     // intrinsics' are exempt: the runtime never builds a string (it only
                     // reads the bytes), and at stage 1 it is always the seed's.
                     if skip == false && older && HeaderGen.abiExempt(hnsStr) == false {
                         io.printErrLn(str.concat(str.concat("error: '", full),
-                                "' was written by an older Fly, whose strings have another layout: rebuild the library"))
+                                "' was written by an older Fly, whose strings or failures have another layout: rebuild the library"))
                         this.walkFailed = true
                         skip = true
                     }

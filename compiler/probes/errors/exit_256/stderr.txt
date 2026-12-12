@@ -1,0 +1,2 @@
+error 256: broken
+  at main (main.fly:4:5)

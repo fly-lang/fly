@@ -761,7 +761,12 @@ public class LspNavVisitor : ASTVisitor {
             b.accept(this)
         }
     }
-    public void visit(const ASTEnum node) { }
+    // the values written after `=` may name constants (fly-lang/fly#443)
+    public void visit(const ASTEnum node) {
+        for n in node.getNodes() {
+            n.accept(this)
+        }
+    }
     public void visit(const ASTLocalVar node) { }
     public void visit(const ASTParam node) { }
     public void visit(const ASTComment node) { }
@@ -791,5 +796,10 @@ public class LspNavVisitor : ASTVisitor {
     public void visit(const ASTArrayValue node) { }
     public void visit(const ASTStructValue node) { }
     public void visit(const ASTNullValue node) { }
-    public void visit(const ASTEnumEntry node) { }
+    public void visit(const ASTEnumEntry node) {
+        ASTExpr v = node.getValueExpr()
+        if v != null {
+            v.accept(this)
+        }
+    }
 }

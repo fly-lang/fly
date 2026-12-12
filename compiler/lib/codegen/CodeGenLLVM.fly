@@ -101,6 +101,15 @@ public class CodeGenLLVM {
         this.freeBuf(buf, n)
     }
 
+    // constStructN — a constant of a literal struct type over marshalled fields.
+    public void constStructN(const pointer ctx, const List<pointer> valAddrs, pointer v) {
+        int n = (int)valAddrs.size()
+        pointer buf = this.packAddrs(valAddrs)
+        pointer arr = buf
+        this.llvm.constStructInContext(ctx, arr, n, false, v)
+        this.freeBuf(buf, n)
+    }
+
     // constNamedStructN — a constant of a named struct type over marshalled fields.
     public void constNamedStructN(const pointer structTy, const List<pointer> valAddrs, pointer v) {
         int n = (int)valAddrs.size()

@@ -1,0 +1,20 @@
+namespace probe.store
+
+// One of two libraries whose enums have the same name and the same numbers
+// (fly-lang/fly#444).
+public enum CodeError {
+    BAD = 1,
+    WORSE = 2
+}
+
+private void innerStore(const int n) {
+    fail CodeError.BAD, "store {n}"
+}
+
+public void stop(const int n) {
+    innerStore(n)
+}
+
+public void stopWith(const CodeError e) {
+    fail e
+}

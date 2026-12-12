@@ -33,7 +33,7 @@ import fly.data.List
 //   WRONG MSG    it was rejected, but not for the reason the probe is about.
 //
 // The seed's verdicts: the same reject probes judged by the seed
-// (.fly/bootstrap/stage0), with the std headers of stage 1. The seed compiles
+// (.fly/bootstrap/stage0), with its own std headers. The seed compiles
 // the whole tree at stage 1, so what it accepts is part of the language's
 // effective definition: a probe it is known to accept carries a
 // seed-accepts.txt saying why, anything else must be refused by both. A probe
@@ -142,13 +142,15 @@ string rejectProbes() {
 
 // seedVerdicts — the seed refuses every reject probe, but the ones whose
 // seed-accepts.txt records that it accepts them. Skipped without a seed and
-// the std headers of stage 1. Returns the probes that failed ("" when none).
+// its lib. Returns the probes that failed ("" when none).
 string seedVerdicts() {
     begin()
     string seed = stageFly("0")
-    string seedLib = path.absolute(".fly/bootstrap/stage1/lib")
+    // the seed's own std headers: those of stage 1 carry the header ABI of the
+    // tree, which the 0.19.0 seed refuses (fly-lang/fly#444)
+    string seedLib = path.absolute(".fly/bootstrap/stage0/lib")
     if fs.exists(seed) == false || path.isDir(seedLib) == false {
-        ok("seed verdicts skipped - no .fly/bootstrap/stage0 or .fly/bootstrap/stage1/lib")
+        ok("seed verdicts skipped - no .fly/bootstrap/stage0 with its lib")
         return ""
     }
     string root = probeRoot("sema/reject")

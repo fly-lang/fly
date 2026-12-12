@@ -1,0 +1,12 @@
+// the value of an enum constant is an `int` (fly-lang/fly#443), the one that
+// follows the largest included
+enum Step {
+    WIDE = 3000000000,
+    LAST = 2147483647,
+    NEXT
+}
+
+void main() {
+    Step s = Step.LAST
+    fail s
+}

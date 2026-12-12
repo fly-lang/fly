@@ -718,17 +718,6 @@ public class CodeGenExprOps {
         return 2991
     }
 
-    // rangeMessage — "<what> out of range at <file>:<line>:<col>" for the
-    // statement being generated.
-    public static string rangeMessage(const CodeGenExpr cge, const string what) {
-        string where = cge.stmtWhere()
-        string m = str.concat(what, " out of range")
-        if str.isEmpty(where) {
-            return m
-        }
-        return "{m} at {where}"
-    }
-
     // failIf — fail with `code` and `what` when `cond` holds, as an index out
     // of range does (CodeGenArray.elementPtr): a cold branch to the failure.
     public static void failIf(const CodeGenExpr cge, const pointer cond, const int code, const string what,
@@ -740,7 +729,7 @@ public class CodeGenExprOps {
         llvm.buildCondBr(cge.getBuilder(), cond, failBB, okBB, cbr)
         cge.setTerminated(true)
         cge.position(failBB)
-        CodeGenError.failWithCode(cge, code, CodeGenExprOps.rangeMessage(cge, what))
+        CodeGenError.failAt(cge, code, str.concat(what, " out of range"))
         cge.position(okBB)
     }
 
@@ -1303,6 +1292,9 @@ public class CodeGenExprOps {
     // coerced to it, and the integer predicate follows its signedness (unsigned
     // for byte/ushort/uint/ulong/pointer).
     public static void compare(const CodeGenExpr cge, const SemaBinary node, const ASTBinaryKind k) {
+        if CodeGenFailInfo.compare(cge, node, k) {
+            return
+        }
         SemaExpr left = node.getLeft()
         SemaExpr right = node.getRight()
         pointer l = cge.gen(left)

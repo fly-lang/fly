@@ -1,0 +1,20 @@
+namespace probe.parse
+
+// One of two libraries whose enums have the same name and the same numbers
+// (fly-lang/fly#444).
+public enum CodeError {
+    BAD = 1,
+    WORSE = 2
+}
+
+private void innerParse(const int n) {
+    fail CodeError.BAD, "parse {n}"
+}
+
+public void stop(const int n) {
+    innerParse(n)
+}
+
+public void stopWith(const CodeError e) {
+    fail e
+}

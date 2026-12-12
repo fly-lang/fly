@@ -366,14 +366,14 @@ suite HeaderGenTypeSuite {
                 fs.del(hp)
             }
             List<string> one = new List<string>()
-            one.add("// fly-abi 2
+            one.add("// fly-abi 3
 namespace rt
 
 public void tls()
 ")
             HeaderGen.writeLibParts(hp, one, "tls")
             List<string> two = new List<string>()
-            two.add("// fly-abi 2
+            two.add("// fly-abi 3
 namespace rt
 
 public void alloc()
@@ -390,7 +390,7 @@ namespace rt
             assert.assertTrue(str.indexOf(hdr, "alloc") < str.indexOf(hdr, "tls()"), 322)
             // a rebuild of tls replaces its part alone
             List<string> three = new List<string>()
-            three.add("// fly-abi 2
+            three.add("// fly-abi 3
 namespace rt
 
 public void tls2()

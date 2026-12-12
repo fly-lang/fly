@@ -143,6 +143,11 @@ suite TrapSuite {
             }
             fail 3
         } expect fail 3, "error 3"
+        // fly-lang/fly#447: a code whose low 8 bits are zero would read as a
+        // success where the system keeps 8 bits of an exit code
+        case "a failure of code 256 does not end its process with 0": {
+            fail 256, "broken"
+        } expect fail 256, "error 256: broken"
         case "a negative array size is a failure a handle catches": {
             bool caught = false
             handle {
@@ -161,17 +166,17 @@ suite TrapSuite {
         case "a field of a null reference": {
             Gauge g = null
             g.v = 3
-        } expect fail 2993, "accessing field 'v' of a null 'Gauge' at compiler/test/traps/TrapSuite.fly:163:13"
+        } expect fail 2993, "accessing field 'v' of a null 'Gauge' at compiler/test/traps/TrapSuite.fly:168:13"
         case "a method of a null reference": {
             Gauge g = null
             int n = g.size()
             n = n + 1
-        } expect fail 2993, "calling 'size' on a null 'Gauge' at compiler/test/traps/TrapSuite.fly:167:13"
+        } expect fail 2993, "calling 'size' on a null 'Gauge' at compiler/test/traps/TrapSuite.fly:172:13"
         case "a method of a null interface": {
             Shape s = null
             int a = s.area()
             a = a + 1
-        } expect fail 2993, "calling 'area' on a null 'Shape' at compiler/test/traps/TrapSuite.fly:172:13"
+        } expect fail 2993, "calling 'area' on a null 'Shape' at compiler/test/traps/TrapSuite.fly:177:13"
         // after `delete g` the variable is null: a later use fails on the null
         // check instead of reading freed memory
         case "a variable used after its delete": {
@@ -179,7 +184,7 @@ suite TrapSuite {
             delete g
             int n = g.size()
             n = n + 1
-        } expect fail 2993, "calling 'size' on a null 'Gauge' at compiler/test/traps/TrapSuite.fly:180:13"
+        } expect fail 2993, "calling 'size' on a null 'Gauge' at compiler/test/traps/TrapSuite.fly:185:13"
         // a null reference is a failure (fly-lang/fly#367): a handle catches it,
         // in the function that reads through it or in a caller
         case "a handle catches a null reference": {
@@ -229,7 +234,7 @@ suite TrapSuite {
             Cell b = a
             delete a
             delete b
-        } expect fail 134, "double delete of a 'Cell' at compiler/test/traps/TrapSuite.fly:231:13"
+        } expect fail 134, "double delete of a 'Cell' at compiler/test/traps/TrapSuite.fly:236:13"
         // a destructor that deletes a field referring to the object being deleted
         // (fly-lang/fly#334): it used to run again until the stack overflowed
         case "a destructor deleting its own object": {

@@ -1,0 +1,5 @@
+// A failure never ends the process with 0 (fly-lang/fly#447): a parent reads 8 bits
+// of the exit code on Linux and macOS, all of it on Windows.
+void main() {
+    fail 256, "broken"
+}

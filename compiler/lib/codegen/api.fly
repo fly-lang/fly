@@ -2115,10 +2115,15 @@ public class LLVM {
 
     public void constStructInContext(const pointer ctx, const pointer vals, const int numVals, const bool packed,
             pointer v) {
-        PtrPtrIntArgs a = new PtrPtrIntArgs()
+        // without the last argument LLVM read whatever its register held
+        PtrPtrIntIntArgs a = new PtrPtrIntIntArgs()
         a.a = ctx
         a.b = vals
         a.n = numVals
+        a.p = 0
+        if packed {
+            a.p = 1
+        }
         CLang lib = new CLang("libLLVM-22.so")
         lib.call("LLVMConstStructInContext", a, v)
         delete lib

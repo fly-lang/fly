@@ -895,8 +895,7 @@ public class CodeGenClass {
         bargs.add(errP)
         pointer bcv
         cg.buildCallN(b, bodyTy, bodyFn, bargs, "", bcv)
-        pointer codeP
-        llvm.buildStructGEP2(b, cgm.getErrorTy(), errP, 0, "ecode", codeP)
+        pointer codeP = cgm.errField(errP, 0, "ecode")
         pointer code
         llvm.buildLoad2(b, i32Ty, codeP, "sinit.code", code)
         pointer clean
@@ -2090,39 +2089,22 @@ public class CodeGenClass {
     // strings, arrays, struct members: fly-lang/fly#324); an object a field refers
     // to does not: a constructor that fails after it set one deletes it itself
     // (fly-lang/fly#321).
-    // An object that travels in the error (a method the constructor called
-    // did `fail c, this`) belongs to the error: its `handle` deletes it.
     public static void emitFailedNew(const CodeGenExpr cge, const SemaClassType cls, const pointer obj,
             const bool onStack, const pointer failBB) {
         CodeGenModule cgm = cge.getCgm()
         LLVM llvm = cge.getLLVM()
         pointer b = cge.getBuilder()
-        pointer ptrTy = cge.ptrType()
         pointer contBB
         llvm.getInsertBlock(b, contBB)
         bool wasTerminated = cge.isTerminated()
 
         cge.position(failBB)
-        pointer errPtr = cge.getErrPtr()
-        pointer exitBB = cge.newBlock("new.fail.exit")
-        pointer relBB = cge.newBlock("new.fail.release")
-        pointer eobj
-        llvm.buildLoad2(b, ptrTy, cgm.errField(errPtr, 2, "nfo"), "nfobj", eobj)
-        pointer notInError
-        llvm.buildICmp(b, 33, eobj, obj, "nfown", notInError)   // NE
-        pointer cbr
-        llvm.buildCondBr(b, notInError, relBB, exitBB, cbr)
-
-        cge.position(relBB)
         // the values its fields took before the failure (fly-lang/fly#324): the
         // object was zeroed, so a field not set yet holds nothing to release
         CodeGenOwn.releaseFields(cge, cls, obj)
         if onStack == false {
             cgm.objFree(obj)
         }
-        cge.br(exitBB)
-
-        cge.position(exitBB)
         CodeGenError.takeFailExit(cge)
 
         cge.position(contBB)

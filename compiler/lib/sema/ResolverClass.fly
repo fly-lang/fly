@@ -1797,6 +1797,9 @@ public class ResolverClass {
         }
 
         r.exitScope()
+        if ResolverClass.firstValue(en) != 0 {
+            r.addPendingEnum(en)
+        }
         Symbol sym = new Symbol(node.getName(), SymbolKind.ENUM, en)
         sym.setTypeRef(en)
         r.declareType(sym, node.getLoc(), en.getVisibility() == SemaVisibilityKind.PRIVATE)
@@ -1810,8 +1813,100 @@ public class ResolverClass {
         // CreateEnumEntry already registers the entry on the enum (addEntry);
         // adding it again here duplicated every entry in enum.getNodes().
         SemaEnumEntry entry = SemaBuilder.CreateEnumEntry(en, node)
+        if node.getValueExpr() != null {
+            r.addPendingEnum(en)
+        }
         Symbol sym = new Symbol(node.getName(), SymbolKind.ENUM_ENTRY, entry)
         r.addSymbol(sym)
+    }
+
+    // firstValue — the value of a first constant with none written: 0, but for
+    // fly.error.RuntimeError, whose constants are the codes the compiler raises
+    // (2988 to 2993, runtime/lib/ErrTraceState.fly). The standard library cannot
+    // write them while the previous release compiles it too; to be removed, with
+    // the numbers written there, once the seed takes them (fly-lang/fly#444).
+    static long firstValue(const SemaEnumType en) {
+        if str.equals(en.getName(), "RuntimeError") == false {
+            return 0
+        }
+        if str.equals(SemaBuilder.enumSymbolNs(en), "fly.error") {
+            return 2988
+        }
+        return 0
+    }
+
+    // resolveEnumValues — the number of each constant of `en`, which has at
+    // least one written (fly-lang/fly#443): a constant integer expression that
+    // fits an `int`. A constant without one takes the value after the previous
+    // one's, the first 0. No two have the same value. An enum is queued once
+    // per written value; computing it again would only report again.
+    public static void resolveEnumValues(const Resolver r, const SemaEnumType en) {
+        if en.isValuesDone() {
+            return
+        }
+        en.setValuesDone()
+        SymbolTable savedScope = r.getCurrentScope()
+        SemaModule savedMod = r.getCurrentModule()
+        r.setCurrentScope(en.getSymbols())
+        r.setCurrentModule(en.getModule())
+        SemaType it = SemaBuiltin.getIntType()       // pooled: not deleted here
+        List<SemaEnumEntry> before = new List<SemaEnumEntry>()
+        long next = ResolverClass.firstValue(en)
+        for n in en.getNodes() {
+            SemaEnumEntry e = n.asEnumEntry()
+            ASTEnumEntry ast = e.getAST()
+            ASTExpr ve = ast.getValueExpr()
+            SourceLocation loc = ast.getLoc()
+            bool known = true
+            SemaConstFold fold = new SemaConstFold()
+            fold.setRunTimeShifts(true)
+            if ve != null {
+                loc = ve.getLoc()
+                known = false
+                r.setCurrentExpr(null)
+                ve.accept(r)
+                SemaExpr se = r.getCurrentExpr()
+                SemaType vt = null
+                if se != null {
+                    vt = se.getType()
+                }
+                SemaConstValue cv = null
+                if vt != null && vt.isInteger() {
+                    cv = fold.fold(se)
+                }
+                if cv != null {
+                    next = cv.getInt()
+                    known = true
+                } elsif vt != null && fold.isOverflowed() == false {
+                    r.diagStr(loc, DiagID.err_sema_enum_value_constant, e.getName())
+                }
+            }
+            // a ulong literal above the long range is a negative long: no `int`
+            bool wide = known && ve != null && next < 0 && ve.getExprKind() == ASTExprKind.EXPR_VALUE
+            if known && (wide || fold.fits(next, it) == false) {
+                r.diagStr(loc, DiagID.err_sema_enum_value_range, e.getName())
+                next = 0
+                known = false
+            }
+            delete fold
+            if known {
+                bool told = false
+                for p in before {
+                    if p.getValue() == next && told == false {
+                        told = true
+                        r.diagStr3(loc, DiagID.err_sema_enum_value_twice, e.getName(), p.getName(), "{next}")
+                    }
+                }
+                before.add(e)
+            }
+            e.setValue(next)
+            ast.setValue(next)
+            next = next + 1
+        }
+        delete before
+        r.setCurrentExpr(null)
+        r.setCurrentModule(savedMod)
+        r.setCurrentScope(savedScope)
     }
 }
 

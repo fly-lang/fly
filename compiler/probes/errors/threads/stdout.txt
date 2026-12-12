@@ -1,0 +1,8 @@
+  at step   (main.fly:11:5)
+  at lambda (main.fly:16:9)
+  at joined (main.fly:19:11)
+true
+  at step    (main.fly:11:5)
+  at lambda  (main.fly:31:9)
+  at grouped (main.fly:34:11)
+true

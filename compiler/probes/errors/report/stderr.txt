@@ -1,0 +1,5 @@
+error AppError.BAD_PORT (1): empty port
+  at parsePort     (main.fly:10:9)
+  at Config.Config (main.fly:20:21)
+  at loadConfig    (main.fly:29:16)
+  at main          (main.fly:36:32)

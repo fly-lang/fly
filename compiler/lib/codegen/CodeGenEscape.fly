@@ -337,7 +337,6 @@ public class CodeGenEscape : SemaVisitor {
     public void visit(const SemaFailStmt node) {
         this.walk(node.getFirst())
         this.walk(node.getSecond())
-        this.walk(node.getThird())
     }
     public void visit(const SemaHandleStmt node) {
         this.walkStmt(node.getHandle())

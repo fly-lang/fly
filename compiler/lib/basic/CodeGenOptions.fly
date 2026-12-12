@@ -36,6 +36,9 @@ public class CodeGenOptions {
     // traceCalls (--trace-calls) — instrument every user function/method with
     // fly.log enter/exit hooks at codegen time (see codegen/CodeGenTrace.fly).
     bool traceCalls
+    // errorTrace (on unless --no-error-trace) — a failure knows where it was raised
+    // and the calls it went through (fly-lang/fly#446, codegen/CodeGenFailInfo.fly).
+    bool errorTrace
     // enableTls (--tls) — link the real TLS backend plus -lssl -lcrypto instead of
     // the always-present no-op stub. Opt-in because `-lssl` needs the development
     // symlink, so making it unconditional would break every link on a machine that
@@ -134,6 +137,7 @@ public class CodeGenOptions {
         this.staticPie = false
         this.debugSymbols = false
         this.traceCalls = false
+        this.errorTrace = true
         this.enableTls = false
         this.cfGuard = true
         this.cet = true
@@ -255,6 +259,12 @@ public class CodeGenOptions {
     }
     public void setDebugSymbols(const bool b) {
         this.debugSymbols = b
+    }
+    public bool getErrorTrace() {
+        return this.errorTrace
+    }
+    public void setErrorTrace(const bool b) {
+        this.errorTrace = b
     }
     public bool getTraceCalls() {
         return this.traceCalls

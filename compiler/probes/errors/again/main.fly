@@ -1,0 +1,55 @@
+// `fail error` raises the handled failure again: its code, message, trace and the
+// failures attached to it (fly-lang/fly#428).
+class Part {
+
+    int n
+
+    public Part(const int n) {
+        this.n = n
+    }
+
+    delete() {
+        fail 40 + this.n, "part"
+    }
+}
+
+class Odd {
+
+    Part a
+
+    public Odd() {
+        this.a = new Part(1)
+    }
+}
+
+int half(const int x) {
+    if x % 2 != 0 {
+        fail 22, "odd"
+    }
+    return x / 2
+}
+
+void build(const int x) wipe {
+    Odd o = new Odd()
+    handle {
+        int h = half(x)
+        o.a.n = h
+    }
+    if error {
+        o.a.n = 2
+        fail error
+    }
+}
+
+void outer() {
+    handle {
+        build(5)
+    }
+    if error {
+        fail error
+    }
+}
+
+void main() {
+    outer()
+}

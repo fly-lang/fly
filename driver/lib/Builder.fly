@@ -289,6 +289,9 @@ public class Builder {
         if bp.getWarningsAsErrors() {
             f = str.concat(f, " --warnings-as-errors")
         }
+        if bp.getErrorTrace() == false {
+            f = str.concat(f, " --no-error-trace")
+        }
         if str.isEmpty(bp.getDebugPrefixMap()) == false {
             f += " --debug-prefix-map={bp.getDebugPrefixMap()}"
         }
@@ -409,6 +412,9 @@ public class Builder {
         }
         if bp.getWarningsAsErrors() {
             proc.argsAdd(h, "--warnings-as-errors")
+        }
+        if bp.getErrorTrace() == false {
+            proc.argsAdd(h, "--no-error-trace")
         }
         List<string> pairs = this.prefixMapPairs(bp.getDebugPrefixMap())
         int pk = 0

@@ -11,12 +11,16 @@ public class ASTEnumEntry : ASTExpr {
     ASTEnum enumType
     string name
     uint index
+    ASTExpr valueExpr   // the value written after `=` (fly-lang/fly#443), null without one
+    long value          // the number valueExpr gives, known once the enum is resolved
 
     public ASTEnumEntry(const SourceLocation loc, const ASTEnum enumType, const string name) {
         super(loc, ASTExprKind.EXPR_VALUE)
         this.enumType = enumType
         this.name = name
         this.index = 0
+        this.valueExpr = null
+        this.value = 0
     }
 
     public ASTEnum getEnum() {
@@ -30,6 +34,18 @@ public class ASTEnumEntry : ASTExpr {
     }
     public void setIndex(const uint index) {
         this.index = index
+    }
+    public ASTExpr getValueExpr() {
+        return this.valueExpr
+    }
+    public void setValueExpr(const ASTExpr valueExpr) {
+        this.valueExpr = valueExpr
+    }
+    public long getValue() {
+        return this.value
+    }
+    public void setValue(const long value) {
+        this.value = value
     }
     public ASTEnumEntry asEnumEntry() {
         return this

@@ -17,14 +17,12 @@ import fly.str
 // (fly-lang/fly#257).
 //
 // Assert codes: 1xx failing constructor, 2xx failing initializer,
-// 3xx failing argument, 4xx by return, 5xx the object of the error,
-// 6xx array elements.
+// 3xx failing argument, 4xx by return, 6xx array elements.
 // ─────────────────────────────────────────────────────────────────────────────
 
 class Tally {
     public static int parts = 0
     public static int wholes = 0
-    public static int selves = 0
     public static int made = 0
     public static int failAt = 0
     public static string order = ""
@@ -75,21 +73,6 @@ class BadInit {
 
     delete() {
         Tally.wholes = Tally.wholes + 1
-    }
-}
-
-class Selfish {
-
-    public Selfish() {
-        this.blame()
-    }
-
-    public void blame() {
-        fail 34, this
-    }
-
-    delete() {
-        Tally.selves = Tally.selves + 1
     }
 }
 
@@ -154,7 +137,6 @@ void failedNewBricks() {
 void failedNewReset() {
     Tally.parts = 0
     Tally.wholes = 0
-    Tally.selves = 0
     Tally.made = 0
     Tally.failAt = 99
     Tally.order = ""
@@ -221,19 +203,6 @@ suite FailedNewSuite {
             assert.assertTrue(caught, 401)
             assert.assertEqI(Tally.parts, 1, 402)
             assert.assertEqI(Tally.wholes, 0, 403)
-        }
-    }
-
-    void errorObjectTest() {
-        case "an object that is the error's object goes with the error": {
-            failedNewReset()
-            handle {
-                Selfish f = new Selfish()
-                delete f
-            }
-            bool caught = error
-            assert.assertTrue(caught, 501)
-            assert.assertEqI(Tally.selves, 1, 502)
         }
     }
 

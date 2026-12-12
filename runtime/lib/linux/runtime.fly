@@ -1029,6 +1029,16 @@ public void proc_exec_capture(const pointer path, const pointer argv, const poin
     posixExecRedirect(path, argv, outPath, errPath, crashed, out)
 }
 
+// err_exit_status — the exit code of a process that ends with a failure of code
+// `code`: the code, or 1 when its low 8 bits, all a parent sees, are 0 and would
+// read as a success (fly-lang/fly#447).
+public void err_exit_status(const int code, int out) {
+    out = code
+    if (code & 255) == 0 {
+        out = 1
+    }
+}
+
 // proc_exit_status — what a parent sees of `exit(code)`: its low 8 bits.
 public void proc_exit_status(const int code, int out) {
     out = code & 255

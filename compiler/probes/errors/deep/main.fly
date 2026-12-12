@@ -1,0 +1,12 @@
+// The trace keeps the 32 calls nearest to the failure and counts the rest
+// (fly-lang/fly#446).
+void down(const int n) {
+    if n == 0 {
+        fail 9, "bottom"
+    }
+    down(n - 1)
+}
+
+void main() {
+    down(40)
+}

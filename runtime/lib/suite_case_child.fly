@@ -356,7 +356,9 @@ public void suite_case_child(const int id, const int kind, const int code, const
         }
     } else {
         int want = 0
-        fly.runtime.proc_exit_status(code, want)
+        int status = 0
+        fly.runtime.err_exit_status(code, status)
+        fly.runtime.proc_exit_status(status, want)
         bool has = false
         scContains(errText, msg, has)
         if crashed != 0 {
@@ -406,5 +408,9 @@ public void suite_case_exit(const int code, const pointer msg) {
     if code != 0 {
         fly.runtime.err_print(code, msg)
     }
-    fly.runtime.proc_exit(code)
+    int status = 0
+    if code != 0 {
+        fly.runtime.err_exit_status(code, status)
+    }
+    fly.runtime.proc_exit(status)
 }

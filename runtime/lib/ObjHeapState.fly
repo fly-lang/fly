@@ -142,12 +142,14 @@ public void objHeapThreaded() {
         llvm.memset(lk, 0, 8)
         ErrChainState.lock = lk
     }
+    // the table of the failures' paths, for the same reason
+    fly.runtime.err_trace_table()
 }
 
 // ── threads (fly-lang/fly#414, fly-lang/fly#433) ─────────────────────────────
 // A thread started by fly.sync.spawn has a 64-byte state block, made by the std:
 //    0  the body's code            8  the body's environment
-//   16  the body's failure: i32 code, 24 the message, 32 the object
+//   16  the body's failure: i32 code, 24 the message, 32 its descriptor
 //   40  i32 state, a futex word, a sum of:
 //          1  the body has ended
 //          2  its Thread was deleted or gave the block up: nobody will join
@@ -207,7 +209,7 @@ public void err_raise(const pointer src, bool out) {
 
 // fn_run — call the function value stored at `at` (its code, then its
 // environment: 16 bytes, as slotPokeT writes a `(void)()` value) with the
-// failure slot `slot` (24 bytes: i32 code, the message at 8, the object at 16)
+// failure slot `slot` (24 bytes, ErrTraceState.fly)
 // in place of the caller's: a failure of the body stays in the slot and the
 // caller goes on, to raise it later with err_raise (fly.sync.Mutex.with
 // unlocks in between). The compiler answers this call itself and gives true.
@@ -491,10 +493,10 @@ public void thread_orphan(const pointer st) {
     }
     int code = 0
     llvm.ptrReadInt(st, 16, code)
-    long msg = 0
-    llvm.ptrReadLong(st, 24, msg)
-    fly.runtime.err_print(code, (pointer)msg)
-    fly.runtime.proc_exit(code)
+    fly.runtime.err_report(st + 16)
+    int status = 0
+    fly.runtime.err_exit_status(code, status)
+    fly.runtime.proc_exit(status)
 }
 
 // thread_wait_all — the end of main: wait until every thread fly.sync.spawn
@@ -1835,8 +1837,8 @@ public void obj_check(const pointer p, int out) {
 }
 
 // obj_owned — 1 when `p` is a live object of the heap whose class was built by
-// this compiler: what `handle` may delete as the object of a consumed failure.
-// 0 for anything else (a raw pointer, an object already deleted, a class of
+// this compiler: what the code of the 0.19.0 seed deletes as the object of a
+// consumed failure (stage 1 only, as err_take). 0 for anything else (a raw pointer, an object already deleted, a class of
 // another vtable layout).
 public void obj_owned(const pointer p, int out) {
     out = 0
@@ -3401,12 +3403,13 @@ public void obj_wipe_exit(const pointer frame) {
 // the cleanup of a failed `new`, of a failing return, of the end of `main`…)
 // does not replace it: the first stays in the error slot, the later one is
 // ATTACHED to it, like Java's suppressed exceptions. The slot keeps its ABI
-// ({ i32 code, ptr str, ptr obj }, byte offsets 0, 8, 16): the attached ones
+// (24 bytes, ErrTraceState.fly): the attached ones
 // live here, in one list of entries tied to the address of the slot they belong
-// to, in the order they happened. `handle` consumes them with the failure
-// (err_take), `main` reports them (`  also: error …`).
+// to, in the order they happened. `handle` consumes them with the failure, `main`
+// reports them (`  also: error …`): err_consume.
 //
-// Entry, 32 bytes: 0 slot   8 code (int)   16 str   24 obj.
+// Entry, 32 bytes: 0 slot   8 code (int)   12 what its path is kept under (int)
+// 16 message   24 descriptor.
 
 class ErrChainState {
     static pointer buf = 0          // the entries
@@ -3443,7 +3446,7 @@ private void ecUnlock() {
 }
 
 // ecAppend — one more entry at the end (the lock is held).
-private void ecAppend(const pointer slot, const int code, const pointer msg, const pointer obj) {
+private void ecAppend(const pointer slot, const int code, const int name, const long msg, const long desc) {
     if ErrChainState.count == ErrChainState.cap {
         long ncap = ErrChainState.cap * 2
         if ncap == 0 {
@@ -3460,8 +3463,9 @@ private void ecAppend(const pointer slot, const int code, const pointer msg, con
     pointer e = ErrChainState.buf + ErrChainState.count * 32
     llvm.ptrPokeLong(e, 0, (long)slot)
     llvm.ptrPokeInt(e, 8, code)
-    llvm.ptrPokeLong(e, 16, (long)msg)
-    llvm.ptrPokeLong(e, 24, (long)obj)
+    llvm.ptrPokeInt(e, 12, name)
+    llvm.ptrPokeLong(e, 16, msg)
+    llvm.ptrPokeLong(e, 24, desc)
     ErrChainState.count = ErrChainState.count + 1
 }
 
@@ -3541,35 +3545,81 @@ private void ecRekey(const pointer from, const pointer to) {
 // err_attach — the failure in the slot `src` (code not 0; the generated code
 // checks) joins the slot `dst`: it BECOMES dst's failure when dst has none, else
 // it is attached to it. What was attached to src follows it, after it. src is
-// left empty: its message and object now belong to dst.
+// left empty: its message and its path (ErrTraceState.fly) now belong to dst.
 public void err_attach(const pointer dst, const pointer src) {
     int code = 0
     llvm.ptrReadInt(src, 0, code)
     if code == 0 {
         return
     }
+    int at = 0
+    llvm.ptrReadInt(src, 4, at)
     long msg = 0
     llvm.ptrReadLong(src, 8, msg)
-    long obj = 0
-    llvm.ptrReadLong(src, 16, obj)
+    long desc = 0
+    llvm.ptrReadLong(src, 16, desc)
     ecLock()
     int dcode = 0
     llvm.ptrReadInt(dst, 0, dcode)
     if dcode == 0 {
         llvm.ptrPokeInt(dst, 0, code)
+        llvm.ptrPokeInt(dst, 4, at)
         llvm.ptrPokeLong(dst, 8, msg)
-        llvm.ptrPokeLong(dst, 16, obj)
+        llvm.ptrPokeLong(dst, 16, desc)
+        fly.runtime.err_moved(src, dst)
     } else {
-        ecAppend(dst, code, msg, obj)
+        int name = 0
+        fly.runtime.err_attached(src, name)
+        ecAppend(dst, code, name, msg, desc)
     }
     ecRekey(src, dst)
     ecUnlock()
-    llvm.ptrPokeInt(src, 0, 0)
+    llvm.ptrPokeLong(src, 0, 0)
     llvm.ptrPokeLong(src, 8, 0)
     llvm.ptrPokeLong(src, 16, 0)
 }
 
-// err_rekey — what is attached to the slot `from` is now attached to `to`.
+// err_next — take the first failure attached to `slot` off the list: a copy of
+// its entry, for the caller to free, 0 when there is none. (One value: a call
+// between functions of the runtime gives back only its first output.)
+public void err_next(const pointer slot, pointer out) {
+    out = 0
+    if ErrChainState.count == 0 {
+        return
+    }
+    ecLock()
+    long n = ErrChainState.count
+    long i = 0
+    bool found = false
+    while i < n && found == false {
+        long k = 0
+        llvm.ptrReadLong(ErrChainState.buf + i * 32, 0, k)
+        if k == (long)slot {
+            found = true
+        } else {
+            i = i + 1
+        }
+    }
+    if found {
+        fly.runtime.malloc(32, out)
+        if out == 0 {
+            fly.runtime.mem_oom()
+        }
+        pointer e = ErrChainState.buf + i * 32
+        llvm.memcpy(out, e, 32)
+        // one block at a time: they do not overlap
+        while i + 1 < n {
+            llvm.memcpy(ErrChainState.buf + i * 32, ErrChainState.buf + (i + 1) * 32, 32)
+            i = i + 1
+        }
+        ErrChainState.count = n - 1
+    }
+    ecUnlock()
+}
+
+// err_rekey, err_take — called by the code the 0.19.0 seed generates at stage 1
+// (with obj_owned and err_print_also); to be removed with the next seed.
+// err_rekey: what is attached to the slot `from` is now attached to `to`.
 public void err_rekey(const pointer from, const pointer to) {
     if ErrChainState.count == 0 {
         return
@@ -3579,59 +3629,18 @@ public void err_rekey(const pointer from, const pointer to) {
     ecUnlock()
 }
 
-// err_take — the first failure attached to `slot` moves into the slot `out`
+// err_take: the first failure attached to `slot` moves into the slot `out`
 // (code, message, object); out's code stays 0 when there is none.
 public void err_take(const pointer slot, const pointer out) {
-    llvm.ptrPokeInt(out, 0, 0)
-    llvm.ptrPokeLong(out, 8, 0)
-    llvm.ptrPokeLong(out, 16, 0)
-    if ErrChainState.count == 0 {
+    llvm.memset(out, 0, 24)
+    pointer e = 0
+    fly.runtime.err_next(slot, e)
+    if e == 0 {
         return
     }
-    ecLock()
-    long n = ErrChainState.count
-    long i = 0
-    bool found = false
-    while i < n && found == false {
-        pointer e = ErrChainState.buf + i * 32
-        long k = 0
-        llvm.ptrReadLong(e, 0, k)
-        if k == (long)slot {
-            found = true
-        } else {
-            i = i + 1
-        }
-    }
-    if found {
-        pointer e2 = ErrChainState.buf + i * 32
-        int code = 0
-        llvm.ptrReadInt(e2, 8, code)
-        long msg = 0
-        llvm.ptrReadLong(e2, 16, msg)
-        long obj = 0
-        llvm.ptrReadLong(e2, 24, obj)
-        llvm.ptrPokeInt(out, 0, code)
-        llvm.ptrPokeLong(out, 8, msg)
-        llvm.ptrPokeLong(out, 16, obj)
-        long j = i + 1
-        while j < n {
-            pointer s = ErrChainState.buf + j * 32
-            pointer d = ErrChainState.buf + (j - 1) * 32
-            long h0 = 0
-            llvm.ptrReadLong(s, 0, h0)
-            llvm.ptrPokeLong(d, 0, h0)
-            long h1 = 0
-            llvm.ptrReadLong(s, 8, h1)
-            llvm.ptrPokeLong(d, 8, h1)
-            long h2 = 0
-            llvm.ptrReadLong(s, 16, h2)
-            llvm.ptrPokeLong(d, 16, h2)
-            long h3 = 0
-            llvm.ptrReadLong(s, 24, h3)
-            llvm.ptrPokeLong(d, 24, h3)
-            j = j + 1
-        }
-        ErrChainState.count = n - 1
-    }
-    ecUnlock()
+    int code = 0
+    llvm.ptrReadInt(e, 8, code)
+    llvm.ptrPokeInt(out, 0, code)
+    llvm.memcpy(out + 8, e + 16, 16)
+    fly.runtime.free(e)
 }

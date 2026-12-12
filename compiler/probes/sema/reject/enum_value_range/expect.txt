@@ -1,0 +1,2 @@
+the value of the enum constant 'WIDE' does not fit an 'int'
+the value of the enum constant 'NEXT' does not fit an 'int'

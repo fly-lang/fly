@@ -1,0 +1,14 @@
+// the written value of an enum constant is a constant integer (fly-lang/fly#443)
+int compute() {
+    return 3
+}
+
+enum Step {
+    LATE = compute(),
+    TEXT = "a"
+}
+
+void main() {
+    Step s = Step.TEXT
+    fail s
+}

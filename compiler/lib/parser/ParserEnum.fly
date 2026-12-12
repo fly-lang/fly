@@ -15,7 +15,7 @@ public class ParserEnum {
 
     public ParserEnum() { }
 
-    // parse — `enum Name { A, B, C }`.
+    // parse — `enum Name { A, B = 4, C }`.
     public static ASTEnum parse(const Parser p, const List<ASTModifier> mods) {
         SourceLocation loc = p.curLoc()
         p.expectKw("enum")
@@ -56,8 +56,13 @@ public class ParserEnum {
                             str.concat(nm, "'"))))
                 }
                 seen.add(p.curText())
-                ASTEnumEntry _entry = ASTBuilder.CreateEnumEntry(eloc, e, p.curText(), noMods)
+                ASTEnumEntry entry = ASTBuilder.CreateEnumEntry(eloc, e, p.curText(), noMods)
                 p.bump()
+                if p.curIsPunct("=") {
+                    // a written value (fly-lang/fly#443)
+                    p.bump()
+                    entry.setValueExpr(p.parseExpr())
+                }
                 if p.curIsPunct(",") {
                     p.bump()
                 } else {

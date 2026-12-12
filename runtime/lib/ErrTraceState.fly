@@ -1,0 +1,717 @@
+namespace fly.runtime
+
+import fly.llvm
+
+// ─────────────────────────────────────────────────────────────────────────────
+// What a failure says about itself (fly-lang/fly#444, fly-lang/fly#446): its
+// report on stderr, the texts `error.message` and `error.trace` give, the enum
+// its code comes from, and the calls it went through. Shared by the three
+// runtimes.
+//
+// A failure slot, 24 bytes: 0 code (int)   4 the call it is leaving (int)
+// 8 the message, a NUL-terminated block the slot owns   16 the descriptor.
+//
+// Descriptor, a constant of the program, one per `fail`:
+//   0 the function, 0 when built without trace   8 line (int)
+//   12 column + kind * 65536 (int)   16 the enum, when kind is 1
+//   kind 0: a plain number; 2: fly.error.RuntimeError, whose names are here
+// Enum: 0 a 64-bit hash of its full name   8 its name   16 how many constants
+//   (int)   24 the constants, 16 bytes each: 0 value (int)   8 name
+// Function: 0 its name, 0 for the place of a check built without trace   8 its file
+//
+// The path. When a call fails, the caller writes the call's position at offset 4
+// of the slot (line * 4096 + column, always more than 1), and a function that
+// returns the failure calls err_trace, which moves that position into a table
+// here and leaves 1 at offset 4; 0 there is a failure that has left no function
+// yet. So a failure that happens allocates nothing: the table is made once, the
+// first time a failure leaves a function that called another. An entry of the
+// table belongs to a slot, whose address picks it; a slot is used by one thread.
+//
+// Entry, 528 bytes: 0 a lock word (int)   4 calls recorded (int)   8 the slot it
+// belongs to, 0 when free   16 the first 32 calls, the innermost first:
+// 0 the function   8 the position (int).
+// ─────────────────────────────────────────────────────────────────────────────
+
+class ErrTraceState {
+    static pointer table = 0
+    static bool none = false        // no memory for the table: no path is kept
+    static int seq = 0              // the names given to attached failures
+    static pointer runtimeEnum = 0  // fly.error.RuntimeError, as an enum of a descriptor
+    public ErrTraceState() { }
+}
+
+// err_trace_table — the table of 64 entries, made at the first use or when the
+// first thread starts, so that two threads never make it.
+public void err_trace_table() {
+    if ErrTraceState.table != 0 || ErrTraceState.none {
+        return
+    }
+    pointer t = 0
+    fly.runtime.malloc(33792, t)
+    if t == 0 {
+        ErrTraceState.none = true
+        return
+    }
+    llvm.memset(t, 0, 33792)
+    ErrTraceState.table = t
+    errRuntimeEnum()
+}
+
+// errRuntimeEnum — fly.error.RuntimeError as the enum of a descriptor: the codes
+// the checks of the language fail with. Its hash is the compiler's
+// CodeGenFailInfo.hashOf("fly.error.RuntimeError").
+private void errRuntimeEnum() {
+    if ErrTraceState.runtimeEnum != 0 {
+        return
+    }
+    pointer e = 0
+    fly.runtime.malloc(120, e)
+    if e == 0 {
+        fly.runtime.mem_oom()
+    }
+    llvm.ptrPokeLong(e, 0, 0 - 4619213967075334578)
+    errEnumName(e, 8, "RuntimeError")
+    llvm.ptrPokeInt(e, 16, 6)
+    errEnumName(e, 32, "CONTAINER_CHANGED")
+    errEnumName(e, 48, "INDEX")
+    errEnumName(e, 64, "SHIFT")
+    errEnumName(e, 80, "CONVERSION")
+    errEnumName(e, 96, "ARRAY_SIZE")
+    errEnumName(e, 112, "NULL")
+    int i = 0
+    while i < 6 {
+        llvm.ptrPokeInt(e, 24 + i * 16, 2988 + i)
+        i = i + 1
+    }
+    ErrTraceState.runtimeEnum = e
+}
+
+// errEnumName — the address of the bytes of the literal `name`, which end with a
+// NUL, at `at` in `e`.
+private void errEnumName(const pointer e, const int at, const string name) {
+    pointer p = 0
+    llvm.strGetPtr(name, p)
+    llvm.ptrPokeLong(e, at, (long)p)
+}
+
+// descEnum — the enum of the descriptor `desc`, 0 for none.
+private void descEnum(const pointer desc, long out) {
+    out = 0
+    if desc == 0 {
+        return
+    }
+    int kind = 0
+    llvm.ptrReadInt(desc, 12, kind)
+    kind = kind / 65536
+    if kind == 1 {
+        long en = 0
+        llvm.ptrReadLong(desc, 16, en)
+        out = en
+    } elsif kind == 2 {
+        errRuntimeEnum()
+        out = (long)ErrTraceState.runtimeEnum
+    }
+}
+
+// etEntry — entry `k` of the ones `key` may use: 8 in a row.
+private void etEntry(const long key, const int k, pointer out) {
+    long h = (key >> 4) ^ (key >> 11)
+    h = h ^ (key >> 18)
+    out = ErrTraceState.table + ((h + k) & 63) * 528
+}
+
+private void etLock(const pointer e) {
+    if ObjHeapState.threaded == 0 {
+        return
+    }
+    bool mine = false
+    while mine == false {
+        int old = 0
+        fly.runtime.atomic_cas_i32(e, 0, 1, old)
+        if old == 0 {
+            mine = true
+        }
+    }
+}
+
+private void etUnlock(const pointer e) {
+    if ObjHeapState.threaded != 0 {
+        fly.runtime.atomic_store_i32(e, 0)
+    }
+}
+
+// etFind — the entry that belongs to `key`, 0 when there is none.
+private void etFind(const long key, pointer out) {
+    out = 0
+    if ErrTraceState.table == 0 {
+        return
+    }
+    int k = 0
+    while k < 8 && out == 0 {
+        pointer e = 0
+        etEntry(key, k, e)
+        long owner = 0
+        llvm.ptrReadLong(e, 8, owner)
+        if owner == key {
+            out = e
+        }
+        k = k + 1
+    }
+}
+
+// etTake — an empty entry for `key`. When the 8 it may use are all taken, the
+// first one changes owner: the failure that had it loses its path.
+private void etTake(const long key, pointer out) {
+    out = 0
+    int k = 0
+    while k < 8 && out == 0 {
+        pointer e = 0
+        etEntry(key, k, e)
+        etLock(e)
+        long owner = 0
+        llvm.ptrReadLong(e, 8, owner)
+        if owner == 0 {
+            llvm.ptrPokeInt(e, 4, 0)
+            llvm.ptrPokeLong(e, 8, key)
+            out = e
+        }
+        etUnlock(e)
+        k = k + 1
+    }
+    if out == 0 {
+        pointer e0 = 0
+        etEntry(key, 0, e0)
+        etLock(e0)
+        llvm.ptrPokeInt(e0, 4, 0)
+        llvm.ptrPokeLong(e0, 8, key)
+        etUnlock(e0)
+        out = e0
+    }
+}
+
+// etDrop — the entry of `key` is free again.
+private void etDrop(const long key) {
+    pointer e = 0
+    etFind(key, e)
+    if e == 0 {
+        return
+    }
+    etLock(e)
+    long owner = 0
+    llvm.ptrReadLong(e, 8, owner)
+    if owner == key {
+        llvm.ptrPokeLong(e, 8, 0)
+    }
+    etUnlock(e)
+}
+
+// etMove — the path of `from` is now the one of `to`.
+private void etMove(const long from, const long to) {
+    pointer e = 0
+    etFind(from, e)
+    if e == 0 {
+        return
+    }
+    pointer d = 0
+    etTake(to, d)
+    if d == e {
+        return
+    }
+    int n = 0
+    llvm.ptrReadInt(e, 4, n)
+    int i = 0
+    while i < n && i < 32 {
+        long f = 0
+        llvm.ptrReadLong(e, 16 + i * 16, f)
+        int at = 0
+        llvm.ptrReadInt(e, 24 + i * 16, at)
+        llvm.ptrPokeLong(d, 16 + i * 16, f)
+        llvm.ptrPokeInt(d, 24 + i * 16, at)
+        i = i + 1
+    }
+    llvm.ptrPokeInt(d, 4, n)
+    etDrop(from)
+}
+
+// err_trace — the failure in `slot` is about to leave the function `fn`, or a
+// `handle` in it keeps the failure: the call it came from is recorded. Nothing
+// for a failure raised in `fn` itself, whose descriptor says where.
+public void err_trace(const pointer slot, const pointer fn) {
+    int at = 0
+    llvm.ptrReadInt(slot, 4, at)
+    if at <= 1 {
+        return
+    }
+    llvm.ptrPokeInt(slot, 4, 1)
+    err_trace_table()
+    if ErrTraceState.table == 0 {
+        return
+    }
+    long key = (long)slot
+    pointer e = 0
+    etFind(key, e)
+    if e == 0 {
+        etTake(key, e)
+    }
+    int n = 0
+    llvm.ptrReadInt(e, 4, n)
+    if n < 32 {
+        llvm.ptrPokeLong(e, 16 + n * 16, (long)fn)
+        llvm.ptrPokeInt(e, 24 + n * 16, at)
+    }
+    llvm.ptrPokeInt(e, 4, n + 1)
+}
+
+// err_moved — the failure in the slot `from` moves to the slot `to`.
+public void err_moved(const pointer from, const pointer to) {
+    if ErrTraceState.table != 0 {
+        etMove((long)from, (long)to)
+    }
+}
+
+// err_attached — the failure in the slot `from` becomes an attached one: `name`
+// is what its path is kept under, 0 when it has none. The caller counts the
+// attached failures under a lock.
+public void err_attached(const pointer from, int name) {
+    name = 0
+    pointer e = 0
+    etFind((long)from, e)
+    if e == 0 {
+        return
+    }
+    // the caller holds the lock of the attached failures
+    if ErrTraceState.seq == 1000000000 {
+        ErrTraceState.seq = 0
+    }
+    ErrTraceState.seq = ErrTraceState.seq + 1
+    name = ErrTraceState.seq
+    long key = 0
+    errName(name, key)
+    etMove((long)from, key)
+}
+
+// errName — the key of an attached failure's path: odd, as no slot's address is.
+private void errName(const int name, long out) {
+    out = (long)name * 32 + 1
+}
+
+// errDropped — the failure kept under `key` (a slot's address, or errName) is over.
+private void errDropped(const long key) {
+    if ErrTraceState.table != 0 {
+        etDrop(key)
+    }
+}
+
+// err_fail_at — a check of the language failed: the slot takes the code, the
+// descriptor `desc` and the message "<what> at <file>:<line>:<col>", its place.
+public void err_fail_at(const pointer slot, const int code, const pointer desc, const pointer what) {
+    long fn = 0
+    llvm.ptrReadLong(desc, 0, fn)
+    long file = 0
+    llvm.ptrReadLong((pointer)fn, 8, file)
+    int line = 0
+    llvm.ptrReadInt(desc, 8, line)
+    int col = 0
+    llvm.ptrReadInt(desc, 12, col)
+    col = col % 65536
+    pointer msg = 0
+    fly.runtime.err_msg_at(what, (pointer)file, line, col, msg)
+    llvm.ptrPokeInt(slot, 0, code)
+    llvm.ptrPokeLong(slot, 8, (long)msg)
+    llvm.ptrPokeLong(slot, 16, (long)desc)
+}
+
+// ── texts ────────────────────────────────────────────────────────────────────
+// A text under construction, 16 bytes: 0 its bytes   8 length (int)   12 room (int)
+
+private void txNew(pointer out) {
+    pointer t = 0
+    fly.runtime.malloc(16, t)
+    pointer b = 0
+    fly.runtime.malloc(256, b)
+    if t == 0 || b == 0 {
+        fly.runtime.mem_oom()
+    }
+    llvm.ptrPokeLong(t, 0, (long)b)
+    llvm.ptrPokeInt(t, 8, 0)
+    llvm.ptrPokeInt(t, 12, 256)
+    out = t
+}
+
+private void txByte(const pointer t, const int c) {
+    long b = 0
+    llvm.ptrReadLong(t, 0, b)
+    int n = 0
+    llvm.ptrReadInt(t, 8, n)
+    int room = 0
+    llvm.ptrReadInt(t, 12, room)
+    if n == room {
+        pointer nb = 0
+        fly.runtime.realloc((pointer)b, (ulong)(room * 2), nb)
+        if nb == 0 {
+            fly.runtime.mem_oom()
+        }
+        b = (long)nb
+        llvm.ptrPokeLong(t, 0, b)
+        llvm.ptrPokeInt(t, 12, room * 2)
+    }
+    llvm.ptrPokeByte((pointer)b, n, (byte)c)
+    llvm.ptrPokeInt(t, 8, n + 1)
+}
+
+// txStr — the NUL-terminated `s` (nothing for a null one).
+private void txStr(const pointer t, const pointer s) {
+    if s == 0 {
+        return
+    }
+    int i = 0
+    bool go = true
+    while go {
+        byte c = 0
+        llvm.ptrByteAt(s, i, c)
+        if c == 0 {
+            go = false
+        } else {
+            txByte(t, (int)c)
+            i = i + 1
+        }
+    }
+}
+
+private void txLit(const pointer t, const string s) {
+    pointer p = 0
+    llvm.strGetPtr(s, p)
+    int n = 0
+    llvm.strSize(s, n)
+    int i = 0
+    while i < n {
+        byte c = 0
+        llvm.ptrByteAt(p, i, c)
+        txByte(t, (int)c)
+        i = i + 1
+    }
+}
+
+private void txNum(const pointer t, const int v) {
+    long k = v
+    if k < 0 {
+        txByte(t, 45)
+        k = 0 - k
+    }
+    long unit = 1
+    while k / unit > 9 {
+        unit = unit * 10
+    }
+    while unit > 0 {
+        txByte(t, (int)(48 + (k / unit) % 10))
+        unit = unit / 10
+    }
+}
+
+private void txFree(const pointer t) {
+    long b = 0
+    llvm.ptrReadLong(t, 0, b)
+    fly.runtime.free((pointer)b)
+    fly.runtime.free(t)
+}
+
+private void cLen(const pointer s, int out) {
+    out = 0
+    if s == 0 {
+        return
+    }
+    byte c = 1
+    int n = 0
+    while c != 0 {
+        llvm.ptrByteAt(s, n, c)
+        if c != 0 {
+            n = n + 1
+        }
+    }
+    out = n
+}
+
+// txLine — "  at <function> (<file>:<line>:<col>)", the names padded to `width`;
+// two more blanks in front when `also`, under the line of an attached failure.
+private void txLine(const pointer t, const pointer fn, const int line, const int col, const int width,
+        const bool also) {
+    long name = 0
+    llvm.ptrReadLong(fn, 0, name)
+    long file = 0
+    llvm.ptrReadLong(fn, 8, file)
+    if also {
+        txLit(t, "  ")
+    }
+    txLit(t, "  at ")
+    txStr(t, (pointer)name)
+    int n = 0
+    cLen((pointer)name, n)
+    while n < width {
+        txByte(t, 32)
+        n = n + 1
+    }
+    txLit(t, " (")
+    txStr(t, (pointer)file)
+    txByte(t, 58)
+    txNum(t, line)
+    txByte(t, 58)
+    txNum(t, col)
+    txByte(t, 41)
+}
+
+// txWider — `width`, or the length of `fn`'s name when it is longer; a name
+// past 32 bytes does not push the others.
+private void txWider(const pointer fn, const int width, int out) {
+    long name = 0
+    llvm.ptrReadLong(fn, 0, name)
+    int n = 0
+    cLen((pointer)name, n)
+    out = width
+    if n > width && n <= 32 {
+        out = n
+    }
+}
+
+// txTrace — the trace of a failure: where its descriptor `desc` says it
+// started, then the calls kept under `key`. Every line but the first begins with
+// a line feed; nothing for a program built without trace.
+private void txTrace(const pointer t, const pointer desc, const long key, const bool also) {
+    long origin = 0
+    if desc != 0 {
+        llvm.ptrReadLong(desc, 0, origin)
+    }
+    if origin != 0 {
+        // a place without a function: a check of a program built without trace
+        long named = 0
+        llvm.ptrReadLong((pointer)origin, 0, named)
+        if named == 0 {
+            origin = 0
+        }
+    }
+    pointer e = 0
+    etFind(key, e)
+    int n = 0
+    if e != 0 {
+        llvm.ptrReadInt(e, 4, n)
+    }
+    int kept = n
+    if kept > 32 {
+        kept = 32
+    }
+    int width = 0
+    if origin != 0 {
+        txWider((pointer)origin, width, width)
+    }
+    int i = 0
+    while i < kept {
+        long f = 0
+        llvm.ptrReadLong(e, 16 + i * 16, f)
+        int w = 0
+        txWider((pointer)f, width, w)
+        width = w
+        i = i + 1
+    }
+    bool first = true
+    if origin != 0 {
+        int line = 0
+        llvm.ptrReadInt(desc, 8, line)
+        int col = 0
+        llvm.ptrReadInt(desc, 12, col)
+        col = col % 65536
+        txLine(t, (pointer)origin, line, col, width, also)
+        first = false
+    }
+    i = 0
+    while i < kept {
+        long f = 0
+        llvm.ptrReadLong(e, 16 + i * 16, f)
+        int at = 0
+        llvm.ptrReadInt(e, 24 + i * 16, at)
+        if first == false {
+            txByte(t, 10)
+        }
+        first = false
+        txLine(t, (pointer)f, at / 4096, at % 4096, width, also)
+        i = i + 1
+    }
+    if n > kept {
+        txByte(t, 10)
+        if also {
+            txLit(t, "  ")
+        }
+        txLit(t, "  ... ")
+        txNum(t, n - kept)
+        txLit(t, " more")
+    }
+}
+
+// txName — the code as the report names it: "AppError.NO_USER (1)", or the
+// number alone for a failure that comes from no enum.
+private void txName(const pointer t, const int code, const pointer desc) {
+    long en = 0
+    descEnum(desc, en)
+    if en == 0 {
+        txNum(t, code)
+        return
+    }
+    long name = 0
+    llvm.ptrReadLong((pointer)en, 8, name)
+    txStr(t, (pointer)name)
+    int n = 0
+    llvm.ptrReadInt((pointer)en, 16, n)
+    int i = 0
+    while i < n {
+        int v = 0
+        llvm.ptrReadInt((pointer)en, 24 + i * 16, v)
+        if v == code {
+            long cn = 0
+            llvm.ptrReadLong((pointer)en, 32 + i * 16, cn)
+            txByte(t, 46)
+            txStr(t, (pointer)cn)
+            i = n
+        }
+        i = i + 1
+    }
+    txLit(t, " (")
+    txNum(t, code)
+    txByte(t, 41)
+}
+
+// errReport — the report of a failure on stderr, in one write: "error <name>:
+// <message>", after "  also: " for an attached one, then its trace.
+private void errReport(const int code, const pointer msg, const pointer desc, const long key, const bool also) {
+    pointer t = 0
+    txNew(t)
+    if also {
+        txLit(t, "  also: ")
+    }
+    txLit(t, "error ")
+    txName(t, code, desc)
+    int n = 0
+    cLen(msg, n)
+    if n > 0 {
+        txLit(t, ": ")
+        txStr(t, msg)
+    }
+    txByte(t, 10)
+    int before = 0
+    llvm.ptrReadInt(t, 8, before)
+    txTrace(t, desc, key, also)
+    int len = 0
+    llvm.ptrReadInt(t, 8, len)
+    if len > before {
+        txByte(t, 10)
+        len = len + 1
+    }
+    long b = 0
+    llvm.ptrReadLong(t, 0, b)
+    long w = 0
+    fly.runtime.io_write(2, (pointer)b, (ulong)len, w)
+    txFree(t)
+}
+
+// err_report — the failure in `slot` as main reports one, not those attached to it.
+public void err_report(const pointer slot) {
+    int code = 0
+    llvm.ptrReadInt(slot, 0, code)
+    long msg = 0
+    llvm.ptrReadLong(slot, 8, msg)
+    long desc = 0
+    llvm.ptrReadLong(slot, 16, desc)
+    errReport(code, (pointer)msg, (pointer)desc, (long)slot, false)
+}
+
+// err_consume — the failure in `slot` is over, and those attached to it: their
+// messages are freed and the slot is left empty. `mode` says what is reported on
+// stderr: 0 nothing; 1 the failure (`error …`) and each attached one (`  also:
+// error …`); 2 the same, the failure itself as attached; 3 only the attached
+// ones. Nothing can fail here (fly-lang/fly#445).
+public void err_consume(const pointer slot, const int mode) {
+    int code = 0
+    llvm.ptrReadInt(slot, 0, code)
+    if code == 0 {
+        return
+    }
+    long msg = 0
+    llvm.ptrReadLong(slot, 8, msg)
+    long desc = 0
+    llvm.ptrReadLong(slot, 16, desc)
+    if mode == 1 || mode == 2 {
+        errReport(code, (pointer)msg, (pointer)desc, (long)slot, mode == 2)
+    }
+    bool more = true
+    while more {
+        pointer a = 0
+        fly.runtime.err_next(slot, a)
+        if a == 0 {
+            more = false
+        } else {
+            int acode = 0
+            llvm.ptrReadInt(a, 8, acode)
+            int aname = 0
+            llvm.ptrReadInt(a, 12, aname)
+            long amsg = 0
+            llvm.ptrReadLong(a, 16, amsg)
+            long adesc = 0
+            llvm.ptrReadLong(a, 24, adesc)
+            fly.runtime.free(a)
+            long key = 0
+            errName(aname, key)
+            if mode != 0 {
+                errReport(acode, (pointer)amsg, (pointer)adesc, key, true)
+            }
+            errDropped(key)
+            fly.runtime.free((pointer)amsg)
+        }
+    }
+    errDropped((long)slot)
+    fly.runtime.free((pointer)msg)
+    llvm.ptrPokeLong(slot, 0, 0)
+    llvm.ptrPokeLong(slot, 8, 0)
+    llvm.ptrPokeLong(slot, 16, 0)
+}
+
+// err_text — a text of the failure in `slot` as a new string, written to `to` (the
+// address of its bytes, then its length): `what` 2 its message, 3 its trace.
+public void err_text(const pointer slot, const int what, const pointer to) {
+    pointer t = 0
+    txNew(t)
+    int code = 0
+    llvm.ptrReadInt(slot, 0, code)
+    if code != 0 {
+        if what == 2 {
+            long msg = 0
+            llvm.ptrReadLong(slot, 8, msg)
+            txStr(t, (pointer)msg)
+        } else {
+            long desc = 0
+            llvm.ptrReadLong(slot, 16, desc)
+            txTrace(t, (pointer)desc, (long)slot, false)
+        }
+    }
+    int n = 0
+    llvm.ptrReadInt(t, 8, n)
+    pointer buf = 0
+    if n > 0 {
+        long b = 0
+        llvm.ptrReadLong(t, 0, b)
+        fly.runtime.str_alloc((ulong)n, buf)
+        llvm.memcpy(buf, (pointer)b, n)
+    }
+    txFree(t)
+    llvm.ptrPokeLong(to, 0, (long)buf)
+    llvm.ptrPokeInt(to, 8, n)
+}
+
+// err_enum — the hash of the enum the failure in `slot` comes from, 0 for none.
+public void err_enum(const pointer slot, long out) {
+    long h = 0
+    long desc = 0
+    llvm.ptrReadLong(slot, 16, desc)
+    long en = 0
+    descEnum((pointer)desc, en)
+    if en != 0 {
+        llvm.ptrReadLong((pointer)en, 0, h)
+    }
+    out = h
+}

@@ -2227,8 +2227,10 @@ public class Parser {
             this.parseMultiAssign(block)
             return
         }
-        // declaration (Type name ...) vs expression statement
-        if this.looksLikeDecl() {
+        // declaration (Type name ...) vs expression statement; `error.code …` is the
+        // handled failure, not a type (fly-lang/fly#444)
+        bool failure = this.curIsKw("error") && this.nxtIsPunct(".")
+        if failure == false && this.looksLikeDecl() {
             this.parseDecl(block)
             return
         }
@@ -2432,7 +2434,7 @@ public class Parser {
         }
     }
 
-    // ── fail: `fail [code [, msg [, cause]]]` ─────────────────────────────────
+    // ── fail: `fail [code [, msg]]`, a third operand for Sema to refuse ─────────────────────────────────
     public void parseFail(const ASTBlockStmt block) {
         SourceLocation loc = this.curLoc()
         this.expectKw("fail")

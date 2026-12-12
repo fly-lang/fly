@@ -1,0 +1,5 @@
+// `fail 0` failed with nothing: the program went on and exited with 0
+// (fly-lang/fly#443)
+void main() {
+    fail 0, "lost"
+}

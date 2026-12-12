@@ -11,12 +11,12 @@ import fly.str
 
 // ─────────────────────────────────────────────────────────────────────────────
 // CodeGenError — `fail` / `handle` lowering over the shared `%error` struct
-// ({ i32 code, ptr str, ptr obj }) that every function receives by pointer
+// ({ i32 code, i32 at, ptr str, ptr info }) that every function receives by pointer
 // (param 0). `fail` writes the struct then returns early; after every call to a
 // Fly function the caller checks the code and leaves too (`propagate`) — no
 // stack unwinding. The struct owns its message (a NUL-terminated heap copy);
 // `handle` runs its guarded block, then consumes the failure: frees the message
-// and clears message, object and code, so the next failure starts empty.
+// and empties the struct, so the next failure starts empty.
 // A failure raised while another is in flight (a destructor that fails in a cleanup)
 // does not replace it: it is attached to it (runtime err_attach, fly-lang/fly#260),
 // consumed with it by `handle` and reported after it by `main`.
@@ -26,7 +26,7 @@ public class CodeGenError {
 
     public CodeGenError() { }
 
-    // fail — write the error struct (code / str / obj by operand type), then:
+    // fail — write the error struct (code / str by operand type), then:
     // inside a handle block, jump to the handle's continuation ("safe") block;
     // inside a suite `case`, to the case's end; otherwise return early (the
     // failing function returns and its caller takes the failure on).
@@ -34,55 +34,14 @@ public class CodeGenError {
         if cge.isTerminated() {
             return
         }
-        LLVM llvm = cge.getLLVM()
-        pointer b = cge.getBuilder()
-        CodeGenModule cgm = cge.getCgm()
-        pointer errTy = cgm.getErrorTy()
-        pointer errPtr = cge.getErrPtr()
-
-        // Evaluate EVERY operand before writing any field: an operand may be a call
-        // (`fail c, str.concat(w, ": x")`), and the failure check after that call
-        // reads the code field. With the code already written it took the exit
-        // itself and the message was never stored.
-        List<SemaExpr> ops = new List<SemaExpr>()
+        SemaError again = null
         if node.getFirst() != null {
-            ops.add(node.getFirst())
+            again = node.getFirst().asError()
         }
-        if node.getSecond() != null {
-            ops.add(node.getSecond())
-        }
-        if node.getThird() != null {
-            ops.add(node.getThird())
-        }
-        List<pointer> vals = new List<pointer>()
-        int i = 0
-        while i < ops.size() {
-            vals.add(cge.gen(ops.get(i)))
-            i = i + 1
-        }
-        bool wroteCode = false
-        i = 0
-        while i < ops.size() {
-            SemaExpr op = ops.get(i)
-            writeField(cge, errTy, errPtr, op, vals.get(i))
-            SemaType ot = op.getType()
-            if ot != null {
-                if isCodeField(ot) {
-                    wroteCode = true
-                }
-            }
-            i = i + 1
-        }
-
-        // A failure with no integer code still signals "failed": default code = 1.
-        if wroteCode == false {
-            pointer i32
-            llvm.int32TypeInContext(cgm.getCtx(), i32)
-            pointer one
-            llvm.constInt(i32, 1, true, one)
-            pointer cp
-            llvm.buildStructGEP2(b, errTy, errPtr, 0, "ecode", cp)
-            llvm.buildStore(b, one, cp)
+        if again != null && again.getPart() == 0 {
+            CodeGenError.emitFailAgain(cge, again)
+        } else {
+            CodeGenError.writeFail(cge, node)
         }
 
         cge.noteFailSource()
@@ -98,7 +57,7 @@ public class CodeGenError {
             cge.emitCaseCleanup()
             cge.br(cge.getCaseEnd())
         } else {
-            CodeGenError.returnFailing(cge)
+            CodeGenError.returnRaised(cge)
         }
         // statements after a fail are unreachable, but the visitor still emits
         // them: park the builder in a fresh block so they don't land after the
@@ -106,12 +65,69 @@ public class CodeGenError {
         pointer deadBB = cge.newBlock("afterfail")
         cge.position(deadBB)
         cge.getNull().setDead()
+    }
+
+    // writeFail — the code, the message and the descriptor of a `fail`, stored in the
+    // function's slot.
+    static void writeFail(const CodeGenExpr cge, const SemaFailStmt node) {
+        LLVM llvm = cge.getLLVM()
+        pointer b = cge.getBuilder()
+        CodeGenModule cgm = cge.getCgm()
+        pointer errPtr = cge.getErrPtr()
+        // Evaluate EVERY operand before writing any field: an operand may be a call
+        // (`fail c, str.concat(w, ": x")`), and the failure check after that call
+        // reads the code field. With the code already written it took the exit
+        // itself and the message was never stored.
+        List<SemaExpr> ops = new List<SemaExpr>()
+        if node.getFirst() != null {
+            ops.add(node.getFirst())
+        }
+        if node.getSecond() != null {
+            ops.add(node.getSecond())
+        }
+        List<pointer> vals = new List<pointer>()
+        int i = 0
+        while i < ops.size() {
+            vals.add(cge.gen(ops.get(i)))
+            i = i + 1
+        }
+        bool wroteCode = false
+        pointer fromEnum = 0
+        pointer noEnum = 0
+        i = 0
+        while i < ops.size() {
+            SemaExpr op = ops.get(i)
+            writeField(cge, errPtr, op, vals.get(i))
+            SemaType ot = op.getType()
+            if ot != null {
+                if isCodeField(ot) {
+                    wroteCode = true
+                    fromEnum = CodeGenFailInfo.codeEnum(cge, op)
+                    if fromEnum != 0 {
+                        noEnum = CodeGenError.zeroCode(cge, op, vals.get(i))
+                    }
+                }
+            }
+            i = i + 1
+        }
+
+        // A failure with no integer code still signals "failed": default code = 1.
+        if wroteCode == false {
+            pointer i32
+            llvm.int32TypeInContext(cgm.getCtx(), i32)
+            pointer one
+            llvm.constInt(i32, 1, true, one)
+            pointer cp = cgm.errField(errPtr, 0, "ecode")
+            llvm.buildStore(b, one, cp)
+        }
+        CodeGenFailInfo.storeInfo(cge, fromEnum, noEnum)
         delete vals
         delete ops
     }
 
     // failWithCode — a failure raised BY THE COMPILER rather than by a `fail`
-    // statement: store a fixed integer code, then take the same exit emitFail
+    // statement, with no place of its own (else failAt): store a
+    // fixed integer code, then take the same exit emitFail
     // takes — the enclosing handle's safe block, the suite case's end, or a
     // return. The array
     // bounds check needs this: there is no SemaFailStmt to carry the code.
@@ -127,14 +143,12 @@ public class CodeGenError {
         LLVM llvm = cge.getLLVM()
         pointer b = cge.getBuilder()
         CodeGenModule cgm = cge.getCgm()
-        pointer errTy = cgm.getErrorTy()
         pointer errPtr = cge.getErrPtr()
         pointer i32
         llvm.int32TypeInContext(cgm.getCtx(), i32)
         pointer cv
         llvm.constInt(i32, (long)code, true, cv)
-        pointer cp
-        llvm.buildStructGEP2(b, errTy, errPtr, 0, "ecode", cp)
+        pointer cp = cgm.errField(errPtr, 0, "ecode")
         llvm.buildStore(b, cv, cp)
         if str.isEmpty(message) == false {
             // The error owns its message (handle frees it): store a heap copy of
@@ -146,10 +160,12 @@ public class CodeGenError {
             pointer buf = cgm.emitMalloc(nV)
             pointer mcr
             llvm.buildMemCpy(b, buf, cgm.cstr(message), nV, mcr)
-            pointer sp
-            llvm.buildStructGEP2(b, errTy, errPtr, 1, "estr", sp)
+            pointer sp = cgm.errField(errPtr, 1, "estr")
             llvm.buildStore(b, buf, sp)
         }
+        // no enum: the cycle of static initializers shares the number of a shift
+        // and is no constant of RuntimeError
+        CodeGenFailInfo.storeInfo(cge, 0, 0)
         CodeGenError.failExit(cge)
     }
 
@@ -168,7 +184,7 @@ public class CodeGenError {
             cge.emitCaseCleanup()
             cge.br(cge.getCaseEnd())
         } else {
-            CodeGenError.returnFailing(cge)
+            CodeGenError.returnRaised(cge)
         }
     }
 
@@ -179,54 +195,48 @@ public class CodeGenError {
         return 2993
     }
 
-    // failNullAt — a null reference fails with nullCode() and the message
-    // "<what> at <file>:<line>:<col>". The runtime puts the message together
-    // (err_msg_at) only when the failure happens, from the module's one copy of
-    // each text and file name, so a check costs no string of its own
-    // (fly-lang/fly#318). Like failWithCode it leaves the builder in the
-    // failing block, terminated.
-    public static void failNullAt(const CodeGenExpr cge, const string what) {
+    // failAt — a check of the language fails with `code`, one of
+    // fly.error.RuntimeError, and the message "<what> at <file>:<line>:<col>". The
+    // runtime puts the message together only when the failure happens
+    // (err_fail_at), from the module's one copy of each text and file name, so a
+    // check costs no string of its own (fly-lang/fly#318): the place is in the
+    // failure's descriptor. Like failWithCode it leaves the builder in the failing
+    // block, terminated.
+    public static void failAt(const CodeGenExpr cge, const int code, const string what) {
         string file = ""
         int line = 0
         int col = 0
         file, line, col = cge.stmtPlace()
         if str.isEmpty(file) {
-            CodeGenError.failWithCode(cge, CodeGenError.nullCode(), what)
+            CodeGenError.failWithCode(cge, code, what)
             return
         }
         LLVM llvm = cge.getLLVM()
-        pointer b = cge.getBuilder()
         CodeGenModule cgm = cge.getCgm()
-        pointer errTy = cgm.getErrorTy()
         pointer errPtr = cge.getErrPtr()
         pointer i32
         llvm.int32TypeInContext(cgm.getCtx(), i32)
         pointer ptrTy = cge.ptrType()
         pointer cv
-        llvm.constInt(i32, (long)CodeGenError.nullCode(), true, cv)
-        pointer cp
-        llvm.buildStructGEP2(b, errTy, errPtr, 0, "ecode", cp)
-        llvm.buildStore(b, cv, cp)
-        pointer lineV
-        llvm.constInt(i32, line, false, lineV)
-        pointer colV
-        llvm.constInt(i32, col, false, colV)
-        List<pointer> tys = new List<pointer>()
-        tys.add(ptrTy)
-        tys.add(ptrTy)
-        tys.add(i32)
-        tys.add(i32)
-        List<pointer> args = new List<pointer>()
-        args.add(cgm.trapStr(what))
-        args.add(cgm.trapStr(file))
-        args.add(lineV)
-        args.add(colV)
-        pointer msg = cgm.callRt("err_msg_at", ptrTy, tys, args)
-        delete args
-        delete tys
-        pointer sp
-        llvm.buildStructGEP2(b, errTy, errPtr, 1, "estr", sp)
-        llvm.buildStore(b, msg, sp)
+        llvm.constInt(i32, (long)code, true, cv)
+        // where: the function, or the file alone in a module built without trace
+        pointer place = CodeGenFailInfo.functionInfo(cge)
+        if place == 0 {
+            place = CodeGenFailInfo.fileInfo(cgm, file)
+        }
+        List<pointer> atTys = new List<pointer>()
+        atTys.add(ptrTy)
+        atTys.add(i32)
+        atTys.add(ptrTy)
+        atTys.add(ptrTy)
+        List<pointer> atArgs = new List<pointer>()
+        atArgs.add(errPtr)
+        atArgs.add(cv)
+        atArgs.add(CodeGenFailInfo.infoOf(cge, CodeGenFailInfo.runtimeMark(), place))
+        atArgs.add(cgm.trapStr(what))
+        cgm.callVoidRt("err_fail_at", atTys, atArgs)
+        delete atArgs
+        delete atTys
         CodeGenError.failExit(cge)
     }
 
@@ -282,13 +292,11 @@ public class CodeGenError {
         LLVM llvm = cge.getLLVM()
         pointer b = cge.getBuilder()
         CodeGenModule cgm = cge.getCgm()
-        pointer errTy = cgm.getErrorTy()
         pointer i32
         llvm.int32TypeInContext(cgm.getCtx(), i32)
         pointer zero
         llvm.constInt(i32, 0, true, zero)
-        pointer cp
-        llvm.buildStructGEP2(b, errTy, errPtr, 0, "pcode", cp)
+        pointer cp = cgm.errField(errPtr, 0, "pcode")
         pointer codeV
         llvm.buildLoad2(b, i32, cp, "pcodev", codeV)
         pointer hasErr
@@ -299,24 +307,32 @@ public class CodeGenError {
         pointer safe = cge.getHandleSafe()
         pointer caseEnd = cge.getCaseEnd()
         pointer cbr
+        // the position of the call, for the failure's path (fly-lang/fly#446)
+        bool notes = cge.keepsPath() && CodeGenFailInfo.functionInfo(cge) != 0
         if safe != 0 {
-            if cge.handleNeedsCleanup() {
+            if notes || cge.handleNeedsCleanup() {
                 // the scopes this failure leaves hold something: free it first
                 pointer hfailBB = cge.newBlock("call.hfail")
                 llvm.buildCondBr(b, hasErr, hfailBB, okBB, cbr)
                 cge.setTerminated(true)
                 cge.position(hfailBB)
+                if notes {
+                    CodeGenFailInfo.notePlace(cge)
+                }
                 cge.emitHandleCleanup()
                 cge.br(safe)
             } else {
                 llvm.buildCondBr(b, hasErr, safe, okBB, cbr)
             }
         } elsif caseEnd != 0 {
-            if cge.caseNeedsCleanup() {
+            if notes || cge.caseNeedsCleanup() {
                 pointer cfailBB = cge.newBlock("call.cfail")
                 llvm.buildCondBr(b, hasErr, cfailBB, okBB, cbr)
                 cge.setTerminated(true)
                 cge.position(cfailBB)
+                if notes {
+                    CodeGenFailInfo.notePlace(cge)
+                }
                 cge.emitCaseCleanup()
                 cge.br(caseEnd)
             } else {
@@ -327,6 +343,9 @@ public class CodeGenError {
             llvm.buildCondBr(b, hasErr, failBB, okBB, cbr)
             cge.setTerminated(true)
             cge.position(failBB)
+            if notes {
+                CodeGenFailInfo.notePlace(cge)
+            }
             CodeGenError.returnFailing(cge)
         }
         cge.setTerminated(true)
@@ -340,14 +359,45 @@ public class CodeGenError {
         }
     }
 
-    // returnFailing — leave the function with the failure in %error: free the
-    // locals, run the trace hook, return. Whether the function lets a failure
+    // returnFailing — leave the function with the failure a call left in %error:
+    // free the locals, then the one exit such failures share, which hands the
+    // position of the call to the failure's path (CodeGenFailInfo.flushPlace), runs
+    // the trace hook and returns. Whether the function lets a failure
     // out is recorded at the failure's source (CodeGenExpr.noteFailSource), not
     // here: a relay block (a half-built object released) is reached only from
     // checks that may all turn out dead.
     // In a `nofail` function (fly-lang/fly#317) a failure never leaves: the
     // program reports it and stops (exit 134), as a run-time trap does.
     public static void returnFailing(const CodeGenExpr cge) {
+        SemaFunctionBase fn = cge.getFunction()
+        if fn != null {
+            if fn.isNofail() {
+                CodeGenError.nofailFatal(cge, fn)
+                cge.setTerminated(true)
+                return
+            }
+        }
+        cge.emitFailReturnCleanup()
+        pointer exitBB = cge.getFailExit()
+        if exitBB == 0 || cge.getFailExitSlot() != cge.getErrPtr() {
+            // the one way out the failures of this function share
+            exitBB = cge.newBlock("fail.exit")
+            cge.setFailExit(exitBB, cge.getErrPtr())
+            cge.br(exitBB)
+            cge.position(exitBB)
+            CodeGenFailInfo.flushPlace(cge, cge.getErrPtr())
+            CodeGenTrace.emitExitFail(cge)
+            pointer r
+            cge.getLLVM().buildRetVoid(cge.getBuilder(), r)
+            cge.setTerminated(true)
+            return
+        }
+        cge.br(exitBB)
+    }
+
+    // returnRaised — leave the function with a failure raised in it, by a `fail` or
+    // a check: its descriptor says where, so there is no call to record.
+    public static void returnRaised(const CodeGenExpr cge) {
         SemaFunctionBase fn = cge.getFunction()
         if fn != null {
             if fn.isNofail() {
@@ -364,27 +414,17 @@ public class CodeGenError {
     }
 
     // nofailFatal — a failure reached the edge of the nofail function `fn`: print
-    // it as main would ("error <code>: <message>"), then stop with
+    // it as main would (err_report), then stop with
     // "error 134: a failure cannot leave the nofail function '<name>'".
     public static void nofailFatal(const CodeGenExpr cge, const SemaFunctionBase fn) {
-        LLVM llvm = cge.getLLVM()
-        pointer b = cge.getBuilder()
         CodeGenModule cgm = cge.getCgm()
         pointer errPtr = cge.getErrPtr()
-        pointer i32
-        llvm.int32TypeInContext(cgm.getCtx(), i32)
-        pointer ptrTy = cge.ptrType()
-        pointer code
-        llvm.buildLoad2(b, i32, cgm.errField(errPtr, 0, "nfc"), "nfcode", code)
-        pointer msg
-        llvm.buildLoad2(b, ptrTy, cgm.errField(errPtr, 1, "nfm"), "nfmsg", msg)
+        CodeGenFailInfo.flushPlace(cge, errPtr)
         List<pointer> tys = new List<pointer>()
-        tys.add(i32)
-        tys.add(ptrTy)
+        tys.add(cge.ptrType())
         List<pointer> args = new List<pointer>()
-        args.add(code)
-        args.add(msg)
-        cgm.callVoidRt("err_print", tys, args)
+        args.add(errPtr)
+        cgm.callVoidRt("err_report", tys, args)
         delete args
         delete tys
         string what = "a failure cannot leave the nofail function '{fn.getName()}'"
@@ -409,31 +449,29 @@ public class CodeGenError {
     }
 
     // writeField — store one evaluated fail operand `v` into its slot:
-    // int/enum/bool → code (0), string → str (1), class/other ptr → obj (2).
-    public static void writeField(const CodeGenExpr cge, const pointer errTy, const pointer errPtr, const SemaExpr e,
-            const pointer v) {
+    // int/enum → code (0), string → str (1).
+    public static void writeField(const CodeGenExpr cge, const pointer errPtr, const SemaExpr e, const pointer v) {
         LLVM llvm = cge.getLLVM()
         pointer b = cge.getBuilder()
-        int idx = 2
+        int idx = 0
         bool isStr = false
         SemaType t = e.getType()
         if t != null {
-            if isCodeField(t) {
-                idx = 0
-            } elsif t.isString() {
+            if t.isString() {
                 idx = 1
                 isStr = true
             }
         }
-        pointer fp
-        llvm.buildStructGEP2(b, errTy, errPtr, idx, "efld", fp)
-        if isStr {
+        CodeGenModule cgm = cge.getCgm()
+        pointer fp = cgm.errField(errPtr, idx, "efld")
+        if isStr == false {
+            llvm.buildStore(b, CodeGenError.codeValue(cge, e, v), fp)
+        } else {
             // The str field is a char* the runtime helpers (err_print /
             // suite_case_result) read until NUL — but a Fly string is {ptr,size}
             // and is NOT NUL-terminated, so store a fresh NUL-terminated copy:
             // malloc(size+1), memcpy, buf[size] = 0. The error owns that copy: the
             // handle that consumes the failure frees it (an unhandled one ends the run).
-            CodeGenModule cgm = cge.getCgm()
             CodeGenLLVM cg = cgm.getCg()
             pointer srcP
             llvm.buildExtractValue(b, v, 0, "efsp", srcP)
@@ -466,17 +504,67 @@ public class CodeGenError {
                 cgm.emitStrRelease(srcP)
             }
             delete gidx
-        } else {
-            llvm.buildStore(b, v, fp)
         }
+    }
+
+    // codeValue — the i32 code a `fail` stores for its operand `e`, evaluated to
+    // `v`: an `int`, an integer that widens to one or an enum value. A 0 there
+    // would mean "no failure" and the program would go on: at run time it
+    // becomes 1 (fly-lang/fly#443); a constant 0 is a compile error.
+    public static pointer codeValue(const CodeGenExpr cge, const SemaExpr e, const pointer v) {
+        SemaType t = e.getType()
+        pointer code = v
+        if t.isEnum() == false {
+            code = cge.coerce(v, t, SemaBuiltin.getIntType())
+        }
+        SemaConstFold fold = new SemaConstFold()
+        SemaConstValue known = fold.fold(e)
+        delete fold
+        if known != null {
+            return code
+        }
+        return CodeGenError.notZero(cge, code)
+    }
+
+    // zeroCode — is the value `v` of the enum operand `e` 0 (an i1), or 0 when it is a
+    // constant, which is not?
+    static pointer zeroCode(const CodeGenExpr cge, const SemaExpr e, const pointer v) {
+        SemaConstFold fold = new SemaConstFold()
+        SemaConstValue known = fold.fold(e)
+        delete fold
+        if known != null {
+            return 0
+        }
+        LLVM llvm = cge.getLLVM()
+        pointer i32
+        llvm.int32TypeInContext(cge.getCgm().getCtx(), i32)
+        pointer zero
+        llvm.constInt(i32, 0, true, zero)
+        pointer isZero
+        llvm.buildICmp(cge.getBuilder(), 32, v, zero, "fail.none", isZero)     // EQ
+        return isZero
+    }
+
+    // notZero — `code`, or 1 when it is 0.
+    static pointer notZero(const CodeGenExpr cge, const pointer code) {
+        LLVM llvm = cge.getLLVM()
+        pointer b = cge.getBuilder()
+        pointer i32
+        llvm.int32TypeInContext(cge.getCgm().getCtx(), i32)
+        pointer zero
+        llvm.constInt(i32, 0, true, zero)
+        pointer one
+        llvm.constInt(i32, 1, true, one)
+        pointer isZero
+        llvm.buildICmp(b, 32, code, zero, "fail.zero", isZero)     // EQ
+        pointer kept
+        llvm.buildSelect(b, isZero, one, code, "fail.code", kept)
+        return kept
     }
 
     // isCodeField — operand types that land in the i32 code slot.
     public static bool isCodeField(const SemaType t) {
         if t.isInteger() {
-            return true
-        }
-        if t.isBool() {
             return true
         }
         if t.getKind() == SemaKind.TYPE_ENUM {
@@ -485,31 +573,55 @@ public class CodeGenError {
         return false
     }
 
+    // emitFailAgain — `fail error` (fly-lang/fly#428): the failure the handle kept
+    // moves back to the function's slot, with its path and the failures attached
+    // to it, and takes the way out of any `fail`.
+    static void emitFailAgain(const CodeGenExpr cge, const SemaError again) {
+        SemaHandleStmt h = again.getHandle()
+        CodeGenModule cgm = cge.getCgm()
+        LLVM llvm = cge.getLLVM()
+        pointer b = cge.getBuilder()
+        cgm.attachErr(cge.getErrPtr(), h.getKeptSlot())
+        // a loop can come back here with the failure already gone: still one
+        pointer i32
+        llvm.int32TypeInContext(cgm.getCtx(), i32)
+        pointer cp = cgm.errField(cge.getErrPtr(), 0, "acode")
+        pointer code
+        llvm.buildLoad2(b, i32, cp, "again.code", code)
+        llvm.buildStore(b, CodeGenError.notZero(cge, code), cp)
+    }
+
     // handle — run the guarded block and UPDATE the implicit `error` variable:
-    //   1. clear the slot before the block (a fresh capture window)
-    //   2. run the block; a direct `fail` inside it jumps to the "safe" block
-    //   3. lasterr = struct.code (what `error` reads); then consume the whole
-    //      failure — free its message, clear message, object and code — so a handled
-    //      failure never propagates to the caller and the next one starts empty
+    //   1. run the block; a `fail` inside it, or a call that fails, jumps to the
+    //      "safe" block. The slot is empty before it: code never goes on with a
+    //      failure in the slot.
+    //   2. lasterr = struct.code (what `error` reads); then, when there is one,
+    //      consume the whole failure (free its message, empty the slot), so that it
+    //      never propagates to the caller and the next one starts empty. That
+    //      cannot fail: no check after it (fly-lang/fly#445, fly-lang/fly#381)
     public static void emitHandle(const CodeGenExpr cge, const SemaHandleStmt node) {
         LLVM llvm = cge.getLLVM()
         pointer b = cge.getBuilder()
         CodeGenModule cgm = cge.getCgm()
-        pointer errTy = cgm.getErrorTy()
         pointer errPtr = cge.getErrPtr()
         pointer i32
         llvm.int32TypeInContext(cgm.getCtx(), i32)
 
-        // 1) fresh window: clear the slot before the guarded block
-        cgm.zeroErrSlot(errPtr)
-
-        // 2) run the block; direct fails jump to `handle.safe`
+        // 1) run the block; direct fails jump to `handle.safe`
         pointer safeBB = cge.newBlock("handle.safe")
         // A failure in the block frees the locals of the scopes it leaves (the
         // block's and those nested in it) before it jumps there (fly-lang/fly#258).
         pointer savedSafe = cge.getHandleSafe()
         pointer savedDepth = cge.getHandleDepth()
         bool savedRelay = cge.getRelayReturns()
+        bool savedPath = cge.keepsPath()
+        bool kept = node.isKept()
+        if kept {
+            // the code after it reads the failure: a slot of the block that holds
+            // the handle keeps it until that block ends (CodeGenExpr.emitFrameCleanup)
+            node.setKeptSlot(cgm.freshErrSlot("handled"))
+        }
+        cge.setKeepsPath(kept)
         cge.setRelayReturns(false)
         cge.setHandleSafe(safeBB)
         cge.setHandleDepth(cge.getFrameDepth())
@@ -518,21 +630,34 @@ public class CodeGenError {
             block.accept(cge)
         }
         cge.setRelayReturns(savedRelay)
+        cge.setKeepsPath(savedPath)
         cge.setHandleSafe(savedSafe)
         cge.setHandleDepth(savedDepth)
         cge.br(safeBB)
         cge.position(safeBB)
 
-        // 3) error := struct.code ; consume the failure (message, object, code)
-        pointer cp1
-        llvm.buildStructGEP2(b, errTy, errPtr, 0, "ecode", cp1)
+        // 2) error := struct.code ; consume the failure
+        pointer cp1 = cgm.errField(errPtr, 0, "ecode")
         pointer codeV
         llvm.buildLoad2(b, i32, cp1, "hcode", codeV)
         llvm.buildStore(b, codeV, cge.getLastErrPtr())
-        cgm.zeroErrSlot(errPtr)
-        // Consuming deletes the error's object, and the failures attached to it
-        // with theirs: a destructor that fails there is a new failure, which starts
-        // after the handle as if a statement there had failed (fly-lang/fly#260).
-        CodeGenError.propagate(cge)
+        pointer zero
+        llvm.constInt(i32, 0, true, zero)
+        pointer failed
+        llvm.buildICmp(b, 33, codeV, zero, "hfailed", failed)   // NE
+        pointer failedBB = cge.newBlock("handle.failed")
+        pointer doneBB = cge.newBlock("handle.done")
+        pointer cbr
+        llvm.buildCondBr(b, failed, failedBB, doneBB, cbr)
+        cge.setTerminated(true)
+        cge.position(failedBB)
+        if kept {
+            CodeGenFailInfo.flushPlace(cge, errPtr)
+            cgm.attachErr(node.getKeptSlot(), errPtr)
+        } else {
+            cgm.zeroErrSlot(errPtr)
+        }
+        cge.br(doneBB)
+        cge.position(doneBB)
     }
 }

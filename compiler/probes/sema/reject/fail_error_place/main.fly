@@ -1,0 +1,41 @@
+// `fail error` is allowed only inside `if error`, for the failure the last handle
+// consumed (fly-lang/fly#428).
+void boom() {
+    fail 3
+}
+
+void bare() {
+    handle { boom() }
+    fail error
+}
+
+void again() {
+    handle {
+        boom()
+    }
+    if error {
+        handle {
+            boom()
+        }
+        // another handle: its failure, if any, needs an `if error` of its own
+        fail error
+    }
+    if error == false {
+        fail error
+    }
+}
+
+void more() {
+    handle {
+        boom()
+    }
+    if error {
+        // it keeps its code and its message: nothing else is written
+        // with it
+        fail error, "other"
+    }
+}
+
+void main() {
+    bare()
+}

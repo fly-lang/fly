@@ -7,31 +7,37 @@ import fly.compiler.sema.SemaType
 import fly.compiler.sema.SemaComment
 import fly.compiler.ast.ASTEnumEntry
 
-// SemaEnumEntry — a resolved enum value: its AST entry, its index and its comment.
+// SemaEnumEntry — a resolved enum value: its AST entry, its value and its comment.
 public class SemaEnumEntry : SemaExpr {
 
     ASTEnumEntry entryAst
-    long index
+    long value
     SemaComment comment
 
     public SemaEnumEntry(const ASTEnumEntry entryAst, const SemaType type) {
         super(SemaKind.ENUM_ENTRY, type)
         this.entryAst = entryAst
-        this.index = 0
+        this.value = 0
     }
 
     public SemaEnumEntry asEnumEntry() {
         return this
     }
 
+    public ASTEnumEntry getAST() {
+        return this.entryAst
+    }
     public string getName() {
         return this.entryAst.getName()
     }
-    public long getIndex() {
-        return this.index
+    // getValue — the number the constant stands for: the one written after `=`,
+    // else the one after the previous constant's, the first 0 (fly-lang/fly#443).
+    // Right for every constant once ResolverClass.resolveEnumValues has run.
+    public long getValue() {
+        return this.value
     }
-    public void setIndex(const long index) {
-        this.index = index
+    public void setValue(const long value) {
+        this.value = value
     }
     public SemaComment getComment() {
         return this.comment

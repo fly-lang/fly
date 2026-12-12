@@ -1,0 +1,12 @@
+// two constants of one enum with the same value (fly-lang/fly#443): THIRD takes
+// the value after SECOND's, the one FIRST has written.
+enum Step {
+    FIRST = 1,
+    SECOND = 0,
+    THIRD
+}
+
+void main() {
+    Step s = Step.FIRST
+    fail s
+}

@@ -456,7 +456,7 @@ public class CodeGenStmt {
         cge.setErrPtr(own)
         CodeGenClass.callNoArgMethod(cge, cls, m, obj)
         cge.setErrPtr(outErr)
-        cgm.errMerge(outErr, own)
+        cgm.errMerge(outErr, own, CodeGenFailInfo.functionInfo(cge))
     }
 
     // emitMarkFields — the teardown's mark pass (release entry mode 2): tell the
@@ -736,8 +736,20 @@ public class CodeGenStmt {
             defaultBB = cge.newBlock("swdefault")
         }
 
-        pointer sw
-        llvm.buildSwitch(b, sel, defaultBB, n, sw)
+        // `switch error.code` with a label of an enum: the enum counts too
+        SemaError failure = null
+        if node.getExpr() != null {
+            failure = node.getExpr().asError()
+        }
+        if failure != null && node.hasEnumLabel() == false {
+            failure = null
+        }
+        pointer sw = 0
+        pointer headBB
+        llvm.getInsertBlock(b, headBB)
+        if failure == null {
+            llvm.buildSwitch(b, sel, defaultBB, n, sw)
+        }
         cge.setTerminated(true)
 
         pointer savedBreak = cge.getBreakTarget()
@@ -765,14 +777,20 @@ public class CodeGenStmt {
                     caseV = 1
                 }
             }
-            pointer onVal
-            llvm.constInt(selTy, caseV, true, onVal)
             pointer caseBB = cge.newBlock("swcase")
-            llvm.addCase(sw, onVal, caseBB)
+            if failure == null {
+                pointer onVal
+                llvm.constInt(selTy, caseV, true, onVal)
+                llvm.addCase(sw, onVal, caseBB)
+            }
             caseBBs.add(caseBB)
             pi = pi + 1
         }
         delete fold
+        if failure != null {
+            llvm.positionBuilderAtEnd(b, headBB)
+            CodeGenFailInfo.switchOn(cge, failure, sel, cases, caseBBs, defaultBB)
+        }
 
         int i = 0
         while i < n {

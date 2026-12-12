@@ -1,0 +1,44 @@
+// `error.code`, `error.message` and `error.trace` are read after a `handle`, before
+// the next one and in the block that holds it (fly-lang/fly#444).
+import fly.os.io
+
+void boom() {
+    fail 3
+}
+
+int late(const bool b) {
+    if b {
+        handle {
+            boom()
+        }
+    }
+    int c = error.code
+    return c
+}
+
+void other() {
+    handle {
+        boom()
+    }
+    (void)() f = () {
+        string m = error.message
+    }
+}
+
+void none() {
+    io.printLn(error.trace)
+}
+
+void nested(const bool b) {
+    handle {
+        boom()
+    }
+    while b {
+        handle { }
+    }
+    int c = late(b) + error.code
+}
+
+void main() {
+    none()
+}

@@ -38,7 +38,7 @@ bool positive(const int n) {
 }
 
 void stop(const byte code) {
-    fail code, "stopped", new Box()
+    fail code, "stopped"
 }
 
 void main() {
@@ -89,7 +89,7 @@ void main() {
     }
     bool stopped = error
     if stopped == false {
-        fail 5, "fail with a byte code, a message and an object"
+        fail 5, "fail with a byte code and a message"
     }
     int big = 3000
     handle {

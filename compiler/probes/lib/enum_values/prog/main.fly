@@ -1,0 +1,23 @@
+import fly.str
+import lib.codes
+import lib.codes.CodeError
+
+// The header gives the enum the numbers of its source (fly-lang/fly#443).
+void main() {
+    if CodeError.BAD.value != 1 || CodeError.WORSE.value != 2 {
+        fail 1, "values written and following"
+    }
+    if CodeError.FAR.value != 42 || CodeError.BELOW.value != -5 {
+        fail 2, "values computed and negative"
+    }
+    CodeError w = codes.worst()
+    if w != CodeError.FAR || str.equals(w.name, "FAR") == false {
+        fail 3, "a value the library returns"
+    }
+    handle {
+        codes.stop(CodeError.BELOW)
+    }
+    if error == false {
+        fail 4, "the library's fail"
+    }
+}

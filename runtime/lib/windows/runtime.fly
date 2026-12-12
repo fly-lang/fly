@@ -2038,6 +2038,12 @@ public void proc_exec_capture(const pointer path, const pointer argv, const poin
     llvm.ptrPokeInt(crashed, 0, c)
 }
 
+// err_exit_status — the exit code of a process that ends with a failure of code
+// `code`: the code itself, which Windows keeps whole (fly-lang/fly#447).
+public void err_exit_status(const int code, int out) {
+    out = code
+}
+
 // proc_exit_status — what a parent sees of `exit(code)`: all of it.
 public void proc_exit_status(const int code, int out) {
     out = code

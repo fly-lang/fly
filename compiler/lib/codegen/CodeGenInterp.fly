@@ -245,12 +245,22 @@ public class CodeGenInterp {
         return next
     }
 
-    // enumName — the name of the value `idx` of enum `en`, from the enum's table
-    // of names (CodeGenModule.enumNamesTable), as `.name` reads it.
+    // enumName — the name of the value `idx` of enum `en`, for `.name` and an
+    // interpolated string: from the enum's table of names
+    // (CodeGenModule.enumNamesTable) when the values are the positions, else
+    // from a function that finds the value (enumNameFn, fly-lang/fly#443).
     public static pointer enumName(const CodeGenExpr cge, const SemaEnumType en, const pointer idx) {
         LLVM llvm = cge.getLLVM()
         CodeGenModule cgm = cge.getCgm()
         CodeGenLLVM cg = cgm.getCg()
+        if en.isDense() == false {
+            List<pointer> fargs = new List<pointer>()
+            fargs.add(idx)
+            pointer found
+            cg.buildCallN(cge.getBuilder(), cgm.enumNameFnTy(), cgm.enumNameFn(en), fargs, "interp.name", found)
+            delete fargs
+            return found
+        }
         pointer strTy = cgm.getStringTy()
         pointer table = cgm.enumNamesTable(en)
         List<SemaNode> ens = en.getNodes()

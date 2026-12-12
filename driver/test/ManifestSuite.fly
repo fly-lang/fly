@@ -1296,7 +1296,7 @@ suite ManifestSuite {
             s = str.concat(s, nlc("class Manifest : fly.meta.Manifest \{"))
             s = str.concat(s, nlc("    Profile[] profiles = \{"))
             s = str.concat(s, nlc(str.concat("        \{ name = ", str.concat(qq("dist"), ", optLevel = 2, warningsAsErrors = true \},"))))
-            s = str.concat(s, nlc(str.concat("        \{ name = ", str.concat(qq("release"), str.concat(", debugPrefixMap = ", str.concat(qq("@out=lib"), " \}"))))))
+            s = str.concat(s, nlc(str.concat("        \{ name = ", str.concat(qq("release"), str.concat(", errorTrace = false, debugPrefixMap = ", str.concat(qq("@out=lib"), " \}"))))))
             s = str.concat(s, nlc("    \}"))
             s = str.concat(s, "\}")
             int e = 0
@@ -1312,6 +1312,9 @@ suite ManifestSuite {
             assert.assertEqI(r.getOptLevel(), 3, 1026)          // release default kept
             assert.assertFalse(r.getDebugInfo(), 1027)
             assert.assertStr(r.getDebugPrefixMap(), "@out=lib", 1028)
+            // the trace of failures: on unless a profile says no (fly-lang/fly#446)
+            assert.assertTrue(d.getErrorTrace(), 1029)
+            assert.assertFalse(r.getErrorTrace(), 1030)
             delete m
             delete mr
         }

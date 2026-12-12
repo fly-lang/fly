@@ -21,6 +21,7 @@ public class ResolverStmt {
         SemaBlockStmt blk = SemaBuilder.CreateBlockStmt(node)
         SemaBlockStmt prev = r.getCurrentSemaBlock()
         r.setCurrentSemaBlock(blk)
+        SemaHandleStmt handled = r.getHandled()
         List<ASTStmt> content = node.getContent()
         // Does control certainly leave the function inside this block? One exiting
         // statement is enough — whatever follows it is unreachable.
@@ -70,6 +71,11 @@ public class ResolverStmt {
         }
         r.setCurrentSemaBlock(prev)
         r.setLastBlock(blk)
+        // a handle of this block goes with it, and it was the last one: no failure
+        // is in reach after the block (fly-lang/fly#444)
+        if r.getHandled() != handled {
+            r.setHandled(null)
+        }
         ResolverStmt.warnUnused(r, r.lambdaCount() != lambdasBefore)
         r.exitScope()
         r.setStmtExits(anyExit)
@@ -424,6 +430,22 @@ public class ResolverStmt {
         return r.getLastBlock()
     }
 
+    // resolveIfBlock — the block of an `if` or `elsif` with the condition `cond`. Under
+    // `if error` there is a failure: `fail error` may raise it again
+    // (fly-lang/fly#428).
+    static SemaBlockStmt resolveIfBlock(const Resolver r, const ASTStmt blockAst, const SemaExpr cond) {
+        SemaHandleStmt saved = r.getFailedHandle()
+        if cond != null {
+            SemaError e = cond.asError()
+            if e != null && e.getPart() == 0 {
+                r.setFailedHandle(e.getHandle())
+            }
+        }
+        SemaBlockStmt blk = ResolverStmt.resolveBlock(r, blockAst)
+        r.setFailedHandle(saved)
+        return blk
+    }
+
     // if — condition + then block (from ASTRuleStmt base) + elsif chain + else.
     public static void ifStmt(const Resolver r, const ASTIfStmt node) {
         ASTExpr condAst = node.getExpr()
@@ -431,7 +453,7 @@ public class ResolverStmt {
         SemaExpr cond = r.getCurrentExpr()
         checkCondition(r, condAst.getLoc(), cond)
         ASTStmt thenAst = node.getStmt()
-        SemaBlockStmt thenBlk = ResolverStmt.resolveBlock(r, thenAst)
+        SemaBlockStmt thenBlk = ResolverStmt.resolveIfBlock(r, thenAst, cond)
         // An if-chain exits only when it is total: an `else` must exist and every
         // branch, elsif included, must exit.
         bool allExit = r.getStmtExits()
@@ -446,7 +468,7 @@ public class ResolverStmt {
             SemaExpr ecExpr = r.getCurrentExpr()
             checkCondition(r, ec.getLoc(), ecExpr)
             ASTStmt eStmt = e.getStmt()
-            SemaBlockStmt eBlk = ResolverStmt.resolveBlock(r, eStmt)
+            SemaBlockStmt eBlk = ResolverStmt.resolveIfBlock(r, eStmt, ecExpr)
             if r.getStmtExits() == false {
                 allExit = false
             }
@@ -482,6 +504,12 @@ public class ResolverStmt {
         SemaConstFold fold = new SemaConstFold()
         List<SemaConstValue> seen = new List<SemaConstValue>()
         List<ASTExpr> seenAt = new List<ASTExpr>()
+        List<SemaType> seenTypes = new List<SemaType>()
+        bool onCode = false         // `switch error.code` (fly-lang/fly#444)
+        if sExpr != null {
+            SemaError failure = sExpr.asError()
+            onCode = failure != null && failure.isCode()
+        }
         // A switch exits when no case can fall out of it (a case ending in `break`
         // continues after the switch, so it does not) and every value of the
         // subject reaches a case: through a default, or because the cases handle
@@ -499,7 +527,7 @@ public class ResolverStmt {
             ce.accept(r)
             SemaExpr cExpr = r.getCurrentExpr()
             if subjectOk {
-                ResolverStmt.checkCaseLabel(r, fold, ce, cExpr, sExpr.getType(), seen, seenAt)
+                ResolverStmt.checkCaseLabel(r, fold, ce, cExpr, sExpr.getType(), seen, seenAt, seenTypes, onCode)
             }
             ASTBlockStmt cs = c.getStmt()
             // No case falls into the next (from 0.15). A value of `case 3, 4:` other
@@ -546,6 +574,7 @@ public class ResolverStmt {
         }
         delete seen
         delete seenAt
+        delete seenTypes
         delete fold
         r.exitSwitch()
         SemaBlockStmt blk = r.getCurrentSemaBlock()
@@ -588,10 +617,11 @@ public class ResolverStmt {
     // same switch already has (fly-lang/fly#336). Up to 0.15.2 none was checked: a
     // repeated or variable label, or a string subject, stopped in the LLVM
     // verifier, and a label outside the type was cut to it (`case 300:` taken by a
-    // byte 44). `seen` and `seenAt` hold the values and labels so far.
+    // byte 44). `seen`, `seenAt` and `seenTypes` hold the values, labels and types
+    // so far. On `error.code` (`onCode`) a label may be a constant of any enum.
     public static void checkCaseLabel(const Resolver r, const SemaConstFold fold, const ASTExpr ce,
                                       const SemaExpr cExpr, const SemaType st, const List<SemaConstValue> seen,
-                                      const List<ASTExpr> seenAt) {
+                                      const List<ASTExpr> seenAt, const List<SemaType> seenTypes, const bool onCode) {
         if cExpr == null {
             return
         }
@@ -609,6 +639,9 @@ public class ResolverStmt {
             typeOk = ct.isBool()
         } else {
             typeOk = ct.isInteger() && str.equals(ct.getName(), "pointer") == false
+            if onCode && ct.isEnum() {
+                typeOk = true
+            }
         }
         if typeOk == false {
             r.diagStr2(ce.getLoc(), DiagID.err_sema_case_type, ct.getName(), st.getName())
@@ -633,8 +666,17 @@ public class ResolverStmt {
         int i = 0
         while i < seen.size() {
             SemaConstValue p = seen.get(i)
-            if p.getInt() == v.getInt() && p.getBool() == v.getBool() {
-                r.diagStr(ce.getLoc(), DiagID.err_sema_case_duplicate, ResolverStmt.caseText(v, st))
+            bool same = p.getInt() == v.getInt() && p.getBool() == v.getBool()
+            if same && onCode {
+                // constants of two enums are two failures, whatever their numbers;
+                // an integer is none of an enum's
+                SemaType pt = seenTypes.get(i)
+                if pt.isEnum() || ct.isEnum() {
+                    same = pt.isEquals(ct)
+                }
+            }
+            if same {
+                r.diagStr(ce.getLoc(), DiagID.err_sema_case_duplicate, ResolverStmt.caseText(v, ct))
                 ASTExpr first = seenAt.get(i)
                 r.diag(first.getLoc(), DiagID.note_sema_previous_case)
                 return
@@ -643,6 +685,7 @@ public class ResolverStmt {
         }
         seen.add(v)
         seenAt.add(ce)
+        seenTypes.add(ct)
     }
 
     // caseFits — does integer label `v` (written `ce`) lie in the range of the
@@ -668,19 +711,9 @@ public class ResolverStmt {
         }
         SemaEnumType et = st.asEnum()
         if et != null {
-            List<ASTNode> nodes = et.getAST().getNodes()
-            long index = 0
-            int j = 0
-            while j < nodes.size() {
-                ASTNode n = nodes.get(j)
-                ASTEnumEntry e = n.asEnumEntry()
-                if e != null {
-                    if index == v.getInt() {
-                        return e.getName()
-                    }
-                    index = index + 1
-                }
-                j = j + 1
+            SemaEnumEntry e = et.entryOf(v.getInt())
+            if e != null {
+                return e.getName()
             }
         }
         return str.convertL(v.getInt())
@@ -712,14 +745,10 @@ public class ResolverStmt {
         }
         string missing = ""
         int count = 0
-        long index = 0
-        List<ASTNode> nodes = et.getAST().getNodes()
-        int j = 0
-        while j < nodes.size() {
-            ASTNode n = nodes.get(j)
-            ASTEnumEntry e = n.asEnumEntry()
+        for n in et.getNodes() {
+            SemaEnumEntry e = n.asEnumEntry()
             if e != null {
-                if ResolverStmt.seenHas(seen, index) == false {
+                if ResolverStmt.seenHas(seen, e.getValue()) == false {
                     if count < 4 {
                         if count > 0 {
                             missing = str.concat(missing, ", ")
@@ -728,9 +757,7 @@ public class ResolverStmt {
                     }
                     count = count + 1
                 }
-                index = index + 1
             }
-            j = j + 1
         }
         if count > 4 {
             missing += " and {count - 4} more"
@@ -1245,7 +1272,12 @@ public class ResolverStmt {
         ASTExpr first = node.getFirstExpr()
         if first != null {
             first.accept(r)
-            sf.setFirst(r.getCurrentExpr())
+            SemaExpr firstE = r.getCurrentExpr()
+            sf.setFirst(firstE)
+            if firstE != null && firstE.asError() != null && firstE.asError().getPart() == 0 {
+                ResolverStmt.failAgain(r, node, sf, firstE.asError())
+                return
+            }
         }
         ASTExpr second = node.getSecondExpr()
         if second != null {
@@ -1253,17 +1285,12 @@ public class ResolverStmt {
             sf.setSecond(r.getCurrentExpr())
         }
         ASTExpr third = node.getThirdExpr()
+        SemaExpr thirdE = null
         if third != null {
             third.accept(r)
-            sf.setThird(r.getCurrentExpr())
+            thirdE = r.getCurrentExpr()
         }
-        ResolverStmt.checkFailOperands(r, node, sf)
-        ResolverStmt.checkFailThis(r, fn, first, sf.getFirst())
-        ResolverStmt.checkFailThis(r, fn, second, sf.getSecond())
-        ResolverStmt.checkFailThis(r, fn, third, sf.getThird())
-        ResolverStmt.escapeFailOperand(sf.getFirst())
-        ResolverStmt.escapeFailOperand(sf.getSecond())
-        ResolverStmt.escapeFailOperand(sf.getThird())
+        ResolverStmt.checkFailOperands(r, node, sf, thirdE)
         SemaBlockStmt blk = r.getCurrentSemaBlock()
         if blk != null {
             blk.addContent(sf)
@@ -1273,14 +1300,38 @@ public class ResolverStmt {
         r.setStmtExits(true)
     }
 
-    // checkFailOperands — `fail` takes an integer code, a string message and an
-    // object, at most one of each, in any order (fly-lang/fly#338). The code is an
-    // `int`: what does not convert to one implicitly needs a cast (`fail
-    // 3000000000` wrapped to a negative code, and the process exited 0). A float,
-    // a bool, an enum (its first constant is 0, "no failure"), a struct and an
-    // array are not operands; neither are two codes, messages or objects, of
-    // which only the last was kept (an object leaked).
-    public static void checkFailOperands(const Resolver r, const ASTFailStmt node, const SemaFailStmt sf) {
+    // failAgain — `fail error` (fly-lang/fly#428): the failure the last handle
+    // consumed, raised again. Only under `if error`, where there is one, and
+    // alone: it has its code and its message.
+    static void failAgain(const Resolver r, const ASTFailStmt node, const SemaFailStmt sf, const SemaError e) {
+        r.setStmtExits(true)
+        SemaHandleStmt h = e.getHandle()
+        if h == null || h != r.getFailedHandle() {
+            r.diag(node.getLoc(), DiagID.err_sema_fail_error_place)
+            return
+        }
+        if node.getSecondExpr() != null {
+            r.diag(node.getSecondExpr().getLoc(), DiagID.err_sema_fail_error_alone)
+            return
+        }
+        h.keep()
+        SemaBlockStmt blk = r.getCurrentSemaBlock()
+        if blk != null {
+            blk.addContent(sf)
+        }
+    }
+
+    // checkFailOperands — `fail` takes a code and a string message, at most one of
+    // each, in any order (fly-lang/fly#338). An object is refused with a message
+    // of its own: up to 0.19.0 a failure could carry one, which nobody could read
+    // (fly-lang/fly#445). The code is an `int` or
+    // an enum value (fly-lang/fly#443): an integer that does not convert to
+    // `int` implicitly needs a cast (`fail 3000000000` wrapped to a negative
+    // code, and the process exited 0). A float, a bool, a struct and an
+    // array are not operands; neither are two codes or messages, of which only
+    // the last was kept. `thirdE` is the third operand, always one too many.
+    public static void checkFailOperands(const Resolver r, const ASTFailStmt node, const SemaFailStmt sf,
+            const SemaExpr thirdE) {
         List<ASTExpr> asts = new List<ASTExpr>()
         List<SemaExpr> ops = new List<SemaExpr>()
         asts.add(node.getFirstExpr())
@@ -1288,10 +1339,9 @@ public class ResolverStmt {
         asts.add(node.getSecondExpr())
         ops.add(sf.getSecond())
         asts.add(node.getThirdExpr())
-        ops.add(sf.getThird())
+        ops.add(thirdE)
         bool code = false
         bool msg = false
-        bool obj = false
         for i in 0..2 {
             ASTExpr a = asts.get(i)
             SemaExpr e = ops.get(i)
@@ -1304,20 +1354,26 @@ public class ResolverStmt {
                 SemaClassType c = t.asClass()
                 if t.isInteger() {
                     if code {
-                        r.diagStr(loc, DiagID.err_sema_fail_twice, "integer code")
+                        r.diagStr(loc, DiagID.err_sema_fail_twice, "code")
                     }
                     code = true
                     ResolverStmt.checkFailCode(r, loc, e, t)
+                    ResolverStmt.checkFailZero(r, loc, e)
+                } elsif t.isEnum() {
+                    if code {
+                        r.diagStr(loc, DiagID.err_sema_fail_twice, "code")
+                    }
+                    code = true
+                    ResolverStmt.checkFailZero(r, loc, e)
                 } elsif t.isString() {
                     if msg {
                         r.diagStr(loc, DiagID.err_sema_fail_twice, "string message")
                     }
                     msg = true
                 } elsif c != null && c.getClassKind() != SemaClassKind.STRUCT {
-                    if obj {
-                        r.diagStr(loc, DiagID.err_sema_fail_twice, "object")
-                    }
-                    obj = true
+                    r.diagStr(loc, DiagID.err_sema_fail_object, t.getName())
+                    // reported here: not again as a `this` used as a value
+                    r.takeThisReceiver(a)
                 } else {
                     r.diagStr(loc, DiagID.err_sema_fail_operand, t.getName())
                 }
@@ -1348,53 +1404,30 @@ public class ResolverStmt {
         }
     }
 
-    // checkFailThis — `fail …, this` in a constructor: a constructor that fails
-    // releases the object it was building (fly-lang/fly#254), so `this` cannot
-    // travel out in the error, whose `handle` would delete it a second time.
-    public static void checkFailThis(const Resolver r, const SemaFunctionBase fn, const ASTExpr ast, const SemaExpr e) {
-        if e == null {
+    // checkFailZero — a constant code of 0 is refused: 0 means "no failure", and
+    // the program went on (fly-lang/fly#443). A variable that holds 0 at run time
+    // fails with the code 1 (CodeGenError.codeValue).
+    public static void checkFailZero(const Resolver r, const SourceLocation loc, const SemaExpr e) {
+        SemaConstFold fold = new SemaConstFold()
+        fold.setRunTimeShifts(true)
+        SemaConstValue v = fold.fold(e)
+        delete fold
+        if v == null {
             return
         }
-        if e.getKind() != SemaKind.INSTANCE_VAR {
+        if v.getKind() != SemaConstKind.CONST_INT || v.getInt() != 0 {
             return
         }
-        SemaClassMethod cm = fn.asClassMethod()
-        if cm == null {
-            return
-        }
-        if cm.isConstructor() {
-            r.diag(ast.getLoc(), DiagID.err_sema_fail_this_in_ctor)
-            // reported here: not again as a `this` used as a value
-            r.takeThisReceiver(ast)
-        }
-    }
-
-    // escapeFailOperand — an object handle named in a `fail` travels out in the
-    // error's obj field, so the scope cleanup that `fail` runs must not free it.
-    // Strings are copied into the error and arrays are refcounted: neither
-    // escapes (the same exceptions as a call argument, ResolverCall).
-    public static void escapeFailOperand(const SemaExpr e) {
-        if e == null {
-            return
-        }
-        if e.isVarExpr() == false {
-            return
-        }
+        string what = "0"
         SemaType t = e.getType()
-        if t == null {
-            return
+        SemaEnumType et = t.asEnum()
+        if et != null {
+            SemaEnumEntry z = et.entryOf(0)
+            if z != null {
+                what = "{et.getName()}.{z.getName()}"
+            }
         }
-        if t.isString() {
-            return
-        }
-        if t.isArray() {
-            return
-        }
-        // a function value is counted as a string (fly-lang/fly#378)
-        if t.isFunction() {
-            return
-        }
-        e.setEscaped(true)
+        r.diagStr(loc, DiagID.err_sema_fail_zero, what)
     }
 
     // handle — guards a captured body region with a fresh error handler.
@@ -1412,6 +1445,8 @@ public class ResolverStmt {
             blk.addContent(sh)
         }
         r.exitHandle()
+        sh.setOwner(blk)
+        r.setHandled(sh)
         // A handle never exits on every path by itself: a failure in its body skips
         // the rest of it, `return` included, and goes on after the handle.
         r.setStmtExits(false)
