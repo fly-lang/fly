@@ -59,6 +59,7 @@ public void strlen(const pointer s, ulong out) {}
 public void fork(int out) {}
 public void execv(const pointer path, const pointer argv, int out) {}
 public void waitpid(const int pid, const pointer status, const int options, int out) {}
+public void sched_getaffinity(const int pid, const ulong size, const pointer mask, int out) {}
 public void dup2(const int oldfd, const int newfd, int out) {}
 public void pthread_create(const pointer thread, const pointer attr, const pointer start, const pointer arg, int out) {}
 public void pthread_attr_init(const pointer attr, int out) {}
@@ -1098,6 +1099,119 @@ private void posixExecRedirect(const pointer path, const pointer argv, const poi
             llvm.ptrPokeInt(crashed, 0, 1)
         }
     }
+}
+
+// proc_start_log — start `path` with the arguments of argv and do NOT wait: its
+// STDOUT and STDERR both go to logPath (created/truncated), in the order the
+// child writes them. The result is the child's handle (its pid) for
+// proc_wait_any, -1 when it cannot be started (127 is the exit code of a child
+// whose execv or log file fails). fly build starts its independent targets so
+// (fly-lang/fly#72).
+public void proc_start_log(const pointer path, const pointer argv, const pointer logPath, pointer out) {
+    int pid = 0
+    fly.runtime.fork(pid)
+    if pid < 0 {
+        out = 0 - 1
+        return
+    }
+    if pid == 0 {
+        int fd = 0
+        fly.runtime.open(logPath, 577, 420, fd)
+        if fd < 0 {
+            fly.runtime._exit(127)
+        }
+        int d = 0
+        fly.runtime.dup2(fd, 1, d)
+        int d2 = 0
+        fly.runtime.dup2(fd, 2, d2)
+        int cr = 0
+        fly.runtime.close(fd, cr)
+        int rc = 0
+        fly.runtime.execv(path, argv, rc)   // returns only on failure
+        fly.runtime._exit(127)
+    }
+    out = pid
+}
+
+// proc_wait_any — wait for the first of the n processes whose handles (8 bytes
+// each, from proc_start_log) are at `handles` to end; the result is its index,
+// and the int at `code` its exit code (128+signo when a signal ended it). -1 when
+// there is nothing to wait for. A child that is not in the list is reaped and
+// passed over.
+public void proc_wait_any(const pointer handles, const int n, const pointer code, int out) {
+    out = 0 - 1
+    if n <= 0 {
+        return
+    }
+    pointer status = 0
+    fly.runtime.malloc(4, status)
+    if status == 0 {
+        fly.runtime.mem_oom()
+    }
+    bool found = false
+    while found == false {
+        int r = 0
+        fly.runtime.waitpid(0 - 1, status, 0, r)
+        if r < 0 {
+            fly.runtime.free(status)
+            return
+        }
+        int i = 0
+        while i < n && found == false {
+            long h = 0
+            llvm.ptrReadLong(handles, i * 8, h)
+            if h == (long)r {
+                found = true
+                out = i
+            }
+            i = i + 1
+        }
+    }
+    int st = 0
+    llvm.ptrReadInt(status, 0, st)
+    fly.runtime.free(status)
+    int low = st & 127
+    int c = 0
+    if low == 0 {
+        int ex = st >> 8
+        c = ex & 255
+    } else {
+        c = 128 + low
+    }
+    llvm.ptrPokeInt(code, 0, c)
+}
+
+// cpu_count — the processors this process may run on: the CPUs of its affinity
+// mask (taskset, a container's cpuset), at least 1.
+public void cpu_count(int out) {
+    out = 1
+    pointer mask = 0
+    fly.runtime.malloc(128, mask)                  // 1024 CPUs
+    if mask == 0 {
+        fly.runtime.mem_oom()
+    }
+    ulong msz = 128
+    llvm.memset(mask, 0, msz)
+    int r = 0
+    fly.runtime.sched_getaffinity(0, 128, mask, r)
+    if r == 0 {
+        int n = 0
+        int i = 0
+        while i < 128 {
+            byte b = 0
+            llvm.ptrByteAt(mask, i, b)
+            int v = (int)b & 255
+            while v != 0 {
+                n = n + (v & 1)
+                v = v >> 1
+            }
+            i = i + 1
+        }
+        if n > 0 {
+            out = n
+        }
+    }
+    fly.runtime.free(mask)
 }
 
 // proc_symbol — the address of a C library function, 0 when there is none:

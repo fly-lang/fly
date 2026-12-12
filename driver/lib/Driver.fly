@@ -1904,7 +1904,7 @@ public class Driver {
         }
         if str.equals(cmd, "build") {
             return str.concat("fly build [--release | --profile <name>] [--target <key>] [--force] [--out-dir <dir>]",
-                    " [--keep-objects]")
+                    " [--keep-objects] [-j <n> | --jobs <n>]")
         }
         if str.equals(cmd, "run") {
             return "fly run [--release | --profile <name>] [--bin <key>] [--force]"
@@ -2043,6 +2043,33 @@ public class Driver {
         return strlist.segAt(this.pkgPos, k)
     }
 
+    // buildJobs — the compiler runs `fly build` starts at once (fly-lang/fly#72):
+    // the number --jobs or -j gives, 1 or more (at most 64 run), 0 when neither
+    // is given (as many as processors); -1, with the error printed, for anything
+    // else.
+    public int buildJobs() {
+        string v = this.pkgValue("--jobs")
+        string opt = "--jobs"
+        if this.segFind(this.pkgNames, "-j") >= 0 {
+            if str.isEmpty(v) == false {
+                this.packageError("build", "cannot specify both -j and --jobs")
+                return 0 - 1
+            }
+            v = this.pkgValue("-j")
+            opt = "-j"
+        }
+        if str.isEmpty(v) {
+            return 0
+        }
+        int n = this.parseUInt(v, 0)
+        if n < 1 {
+            string what = str.concat(str.concat("option '", opt), "' needs a number of 1 or more, not '")
+            this.packageError("build", str.concat(str.concat(what, v), "'"))
+            return 0 - 1
+        }
+        return n
+    }
+
     // pkgProfile — --release → "release", else the --profile value, else "".
     public string pkgProfile() {
         if this.pkgFlag("--release") {
@@ -2067,7 +2094,7 @@ public class Driver {
             pr = this.parsePackageArgs(args, n, cmd, ";--name;--version;", ";", 0)
         } elsif str.equals(cmd, "build") {
             string buildFlags = ";--release;--force;--keep-objects;"
-            pr = this.parsePackageArgs(args, n, cmd, ";--profile;--target;--out-dir;", buildFlags, 0)
+            pr = this.parsePackageArgs(args, n, cmd, ";--profile;--target;--out-dir;--jobs;-j;", buildFlags, 0)
         } elsif str.equals(cmd, "run") {
             pr = this.parsePackageArgs(args, n, cmd, ";--profile;--bin;", ";--release;--force;", 0)
         } elsif str.equals(cmd, "test") {
@@ -2100,8 +2127,12 @@ public class Driver {
             return commands.cmdInit(this.pkgValue("--name"), this.pkgValue("--version"))
         }
         if str.equals(cmd, "build") {
+            int jobs = this.buildJobs()
+            if jobs < 0 {
+                return 1
+            }
             return commands.cmdBuild(this.pkgProfile(), this.pkgValue("--target"), this.pkgFlag("--force"),
-                    this.pkgValue("--out-dir"), this.pkgFlag("--keep-objects"))
+                    this.pkgValue("--out-dir"), this.pkgFlag("--keep-objects"), jobs)
         }
         if str.equals(cmd, "run") {
             return commands.cmdRun(this.pkgProfile(), this.pkgValue("--bin"), this.pkgFlag("--force"))

@@ -61,6 +61,8 @@ public void CreateProcessW(const pointer app, const pointer cmd, const pointer p
 public void GetLastError(int out) {}
 public void WaitForSingleObject(const pointer h, const int ms, int out) {}
 public void GetExitCodeProcess(const pointer h, const pointer code, int out) {}
+public void WaitForMultipleObjects(const int n, const pointer handles, const int all, const int ms, int out) {}
+public void GetActiveProcessorCount(const int group, int out) {}
 // futex
 public void WaitOnAddress(const pointer addr, const pointer compare, const ulong size, const int ms, int out) {}
 public void WakeByAddressSingle(const pointer addr) {}
@@ -2147,6 +2149,110 @@ private void winExecRedirect(const pointer path, const pointer argv, const point
     fly.runtime.free(si)
     fly.runtime.free(pi)
     fly.runtime.free(codep)
+}
+
+// proc_start_log — start `path` with the arguments of argv and do NOT wait: its
+// STDOUT and STDERR both go to logPath (created/truncated), in the order the
+// child writes them; STDIN is inherited. The result is the child's process
+// handle for proc_wait_any, -1 when it cannot be started. fly build starts its
+// independent targets so (fly-lang/fly#72). The log handle is inheritable only
+// between its creation and CreateProcessW, on the one thread that starts
+// children: a child started later does not inherit an earlier child's log.
+public void proc_start_log(const pointer path, const pointer argv, const pointer logPath, pointer out) {
+    out = 0 - 1
+    pointer cmd = 0
+    winCmdLine(path, argv, cmd)
+    if cmd == 0 {
+        return
+    }
+    pointer sa = 0
+    fly.runtime.malloc(24, sa)
+    if sa == 0 {
+        fly.runtime.mem_oom()
+    }
+    zeroMem(sa, 24)
+    llvm.ptrPokeInt(sa, 0, 24)                     // nLength
+    llvm.ptrPokeInt(sa, 16, 1)                     // bInheritHandle = TRUE
+    pointer hLog = 0
+    // GENERIC_WRITE = 1073741824, CREATE_ALWAYS = 2
+    winCreateFile(logPath, 1073741824, sa, 2, hLog)
+    if hLog == 0 - 1 {
+        fly.runtime.free(cmd)
+        fly.runtime.free(sa)
+        return
+    }
+    pointer hIn = 0
+    fly.runtime.GetStdHandle(0 - 10, hIn)              // STD_INPUT_HANDLE
+    pointer si = 0
+    fly.runtime.malloc(104, si)
+    if si == 0 {
+        fly.runtime.mem_oom()
+    }
+    zeroMem(si, 104)
+    llvm.ptrPokeInt(si, 0, 104)                    // si.cb
+    llvm.ptrPokeInt(si, 60, 256)                   // dwFlags = STARTF_USESTDHANDLES
+    llvm.ptrPokeLong(si, 80, (long)hIn)
+    llvm.ptrPokeLong(si, 88, (long)hLog)
+    llvm.ptrPokeLong(si, 96, (long)hLog)
+    pointer pi = 0
+    fly.runtime.malloc(24, pi)
+    if pi == 0 {
+        fly.runtime.mem_oom()
+    }
+    zeroMem(pi, 24)
+    int ok = 0
+    fly.runtime.CreateProcessW(0, cmd, 0, 0, 1, 0, 0, 0, si, pi, ok)
+    int chl = 0
+    fly.runtime.CloseHandle(hLog, chl)                 // the child owns its copy
+    if ok != 0 {
+        long hpL = 0
+        llvm.ptrReadLong(pi, 0, hpL)                   // pi.hProcess @ 0
+        long htL = 0
+        llvm.ptrReadLong(pi, 8, htL)                   // pi.hThread @ 8
+        int cht = 0
+        fly.runtime.CloseHandle(htL, cht)
+        out = hpL
+    }
+    fly.runtime.free(cmd)
+    fly.runtime.free(sa)
+    fly.runtime.free(si)
+    fly.runtime.free(pi)
+}
+
+// proc_wait_any — wait for the first of the n processes whose handles (8 bytes
+// each, from proc_start_log) are at `handles` to end; the result is its index,
+// and the int at `code` its exit code. Its handle is closed. -1 when the wait
+// fails; at most 64 handles (MAXIMUM_WAIT_OBJECTS).
+public void proc_wait_any(const pointer handles, const int n, const pointer code, int out) {
+    out = 0 - 1
+    if n <= 0 || n > 64 {
+        return
+    }
+    int r = 0
+    fly.runtime.WaitForMultipleObjects(n, handles, 0, 0 - 1, r)
+    if r < 0 || r >= n {                           // WAIT_OBJECT_0 = 0
+        return
+    }
+    long hL = 0
+    llvm.ptrReadLong(handles, r * 8, hL)
+    pointer h = 0
+    h = hL
+    int gc = 0
+    fly.runtime.GetExitCodeProcess(h, code, gc)
+    int ch = 0
+    fly.runtime.CloseHandle(h, ch)
+    out = r
+}
+
+// cpu_count — the logical processors of every processor group
+// (GetActiveProcessorCount(ALL_PROCESSOR_GROUPS)), at least 1.
+public void cpu_count(int out) {
+    int n = 0
+    fly.runtime.GetActiveProcessorCount(65535, n)
+    out = 1
+    if n > 0 {
+        out = n
+    }
 }
 
 private void zeroMem(const pointer p, const int n) {

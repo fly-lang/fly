@@ -22,10 +22,65 @@ import fly.assert
 // own shell/echo so no fixture binary is needed.
 //
 // Assert codes: 1xx ArgList lifecycle, 2xx growth, 3xx spawn failure,
-// 4xx successful spawn.
+// 4xx successful spawn, 5xx capture, 6xx start / waitAny / cpuCount.
 // ─────────────────────────────────────────────────────────────────────────────
 
 suite OsProcSuite {
+
+    // ── start / waitAny ──────────────────────────────────────────────────────
+    //
+    // Two children run at once, each with a log of its own holding both of its
+    // streams; waitAny hands them back one at a time with their exit codes
+    // (fly-lang/fly#72). The subject is the platform's shell, as for execCapture.
+    void startTest() {
+        case "children started together are waited for one by one": {
+            string prog = "/bin/sh"
+            string opt = "-c"
+            if str.equals(env.osname(), "windows") {
+                prog = "cmd.exe"
+                opt = "/c"
+            }
+            pointer a = proc.argsNew()
+            proc.argsAdd(a, opt)
+            proc.argsAdd(a, "echo flyfirst&& echo flyerr 1>&2")
+            pointer b = proc.argsNew()
+            proc.argsAdd(b, opt)
+            proc.argsAdd(b, "exit 7")
+            pointer handles = mem.alloc(16)
+            pointer code = mem.alloc(4)
+            mem.writePtr(handles, 0, proc.start(prog, a, "fly_proc_start1.txt"))
+            mem.writePtr(handles, 8, proc.start(prog, b, "fly_proc_start2.txt"))
+            proc.argsFree(a)
+            proc.argsFree(b)
+            assert.assertTrue(mem.readPtr(handles, 0) != 0, 601)
+            assert.assertTrue(mem.readPtr(handles, 8) != 0, 602)
+            // the code each child is to end with, moved along with its handle
+            int[2] want = {0, 7}
+            int sum = 0
+            int left = 2
+            while left > 0 {
+                int i = proc.waitAny(handles, left, code)
+                assert.assertTrue(i >= 0 && i < left, 603)
+                assert.assertEqI(mem.readInt(code, 0), want[i], 604)
+                sum = sum + want[i]
+                left = left - 1
+                mem.writePtr(handles, i * 8, mem.readPtr(handles, left * 8))
+                want[i] = want[left]
+            }
+            assert.assertEqI(sum, 7, 605)
+            assert.assertEqI(proc.waitAny(handles, 0, code), 0 - 1, 606)
+            string log = fs.readStr("fly_proc_start1.txt")
+            assert.assertTrue(str.contains(log, "flyfirst"), 607)
+            assert.assertTrue(str.indexOf(log, "flyerr") > str.indexOf(log, "flyfirst"), 608)
+            fs.del("fly_proc_start1.txt")
+            fs.del("fly_proc_start2.txt")
+            mem.free(code, 4)
+            mem.free(handles, 16)
+        }
+        case "there is a processor": {
+            assert.assertTrue(proc.cpuCount() >= 1, 609)
+        }
+    }
 
     // ── execCapture ──────────────────────────────────────────────────────────
     //

@@ -95,6 +95,84 @@ suite BuilderSuite {
             delete b
             delete m
         }
+        case "a target reads the @out directories it names, and writes its own": {
+            // What a BuildQueue orders the targets by (fly-lang/fly#72): `lib`
+            // writes lib/, `app` and `copy` read it, `other` reads nothing of it.
+            Manifest m = new Manifest()
+            Builder b = new Builder(m, "debug", false)
+            b.setOutRoot("out")
+            Target lib = new Target("lib", "lib", "", "static")
+            lib.setArtifact("lib")
+            lib.setDir("lib")
+            Target app = new Target("app", "app", "", "")
+            app.setDir("bin")
+            app.getSrcDirs().add("app")
+            app.getLibDirs().add("@out/lib")
+            Target cp = new Target("cp", "cp", "", "")
+            cp.getCopy().add("@out/lib/lib.dll")
+            Target other = new Target("other", "other", "", "")
+            other.getSrcDirs().add("other")
+            other.getLibDirs().add("vendor")
+            BuildJob jl = new BuildJob(b, lib, ".")
+            jl.writes = b.targetWrites(lib)
+            BuildJob ja = new BuildJob(b, app, ".")
+            ja.writes = b.targetWrites(app)
+            BuildJob jc = new BuildJob(b, cp, ".")
+            jc.writes = b.targetWrites(cp)
+            BuildJob jo = new BuildJob(b, other, ".")
+            jo.writes = b.targetWrites(other)
+            List<string> ra = b.targetReads(app)
+            List<string> rc = b.targetReads(cp)
+            List<string> ro = b.targetReads(other)
+            int i = 0
+            while i < ra.size() {
+                ja.reads.add(ra.get(i))
+                i = i + 1
+            }
+            i = 0
+            while i < rc.size() {
+                jc.reads.add(rc.get(i))
+                i = i + 1
+            }
+            i = 0
+            while i < ro.size() {
+                jo.reads.add(ro.get(i))
+                i = i + 1
+            }
+            assert.assertTrue(ja.readsFrom(jl), 790)
+            assert.assertTrue(jc.readsFrom(jl), 791)
+            assert.assertFalse(jo.readsFrom(jl), 792)
+            assert.assertFalse(ja.readsFrom(jc), 793)
+            assert.assertTrue(ro.size() == 0, 794)
+            // a directory copied as a whole reads what is below it too; -L does not
+            BuildJob jt = new BuildJob(b, cp, ".")
+            jt.reads.add("/o/lib/*")
+            BuildJob jw = new BuildJob(b, lib, ".")
+            jw.writes = "/o/lib/compiler"
+            assert.assertTrue(jt.readsFrom(jw), 795)
+            jw.writes = "/o/library"
+            assert.assertFalse(jt.readsFrom(jw), 796)
+            BuildJob jl2 = new BuildJob(b, app, ".")
+            jl2.reads.add("/o/lib")
+            jw.writes = "/o/lib/compiler"
+            assert.assertFalse(jl2.readsFrom(jw), 797)
+            delete jt
+            delete jw
+            delete jl2
+            delete ra
+            delete rc
+            delete ro
+            delete jl
+            delete ja
+            delete jc
+            delete jo
+            delete lib
+            delete app
+            delete cp
+            delete other
+            delete b
+            delete m
+        }
         case "buildTarget on a missing key returns false": {
             Manifest m = new Manifest()
             Builder b = new Builder(m, "debug", false)

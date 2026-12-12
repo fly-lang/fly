@@ -4,6 +4,7 @@ import fly.driver.*
 import fly.compiler.manifest.*
 import fly.data.List
 import fly.str
+import fly.os.env
 import fly.os.fs
 import fly.os.io
 import fly.os.path
@@ -105,6 +106,13 @@ class ManifestHolder {
 
     public Manifest get() {
         return this.m
+    }
+
+    // take — the manifest, which the holder no longer deletes.
+    public Manifest take() {
+        Manifest r = this.m
+        this.m = null
+        return r
     }
 
     delete() {
@@ -245,17 +253,35 @@ public bool initManifestOk(const string man, const string name, const string ver
 // `force` bypasses the incremental fingerprint cache (see Builder); `outDir`
 // (--out-dir) replaces .fly/<profile> as the output directory; `keepObjects`
 // (--keep-objects) keeps the object of every executable and dynamic library
-// next to it.
+// next to it; `jobs` (--jobs) is how many compiler runs go at once, 0 for the
+// processors (fly-lang/fly#72).
 //
 // In a workspace (Workspace.fly next to the manifest, fly-lang/fly#297) the
 // directory's package is built, then each package of the workspace from its own
 // directory, in the order written, with the same options; `--target` names a
-// target of the directory's package alone.
+// target of the directory's package alone. Every target of them goes into one
+// BuildQueue: what does not depend on another target is built at the same time
+// as it, across packages too.
 public int cmdBuild(const string profile, const string targetKey, const bool force, const string outDir,
-        const bool keepObjects) {
+        const bool keepObjects, const int jobs) {
     if str.isEmpty(workspace.fileIn(".")) || str.isEmpty(targetKey) == false {
-        return buildPackage(profile, targetKey, force, outDir, keepObjects)
+        return buildPackage(profile, targetKey, force, outDir, keepObjects, jobs)
     }
+    BuildQueue q = new BuildQueue(jobs)
+    int rc = queueWorkspace(q, profile, force, outDir, keepObjects)
+    if rc == 0 && q.run() == false {
+        rc = 1
+    }
+    delete q
+    return rc
+}
+
+// queueWorkspace — the targets of the workspace in the current directory into
+// `q`: its own package, then each package from its directory, in the order
+// written (a package that is a workspace too brings its packages). 0, or the
+// error (printed) that stops the build before anything is built.
+int queueWorkspace(const BuildQueue q, const string profile, const bool force, const string outDir,
+        const bool keepObjects) {
     int e = 0
     List<string> pkgs = workspace.packages(e)
     if e != 0 {
@@ -264,23 +290,70 @@ public int cmdBuild(const string profile, const string targetKey, const bool for
     }
     int rc = 0
     if str.isEmpty(manifestPath()) == false {
-        rc = buildPackage(profile, targetKey, force, outDir, keepObjects)
+        rc = queuePackage(q, profile, force, outDir, keepObjects)
     }
     string out = workspace.absoluteOr(outDir)
     int i = 0
     while rc == 0 && i < pkgs.size() {
-        string back = workspace.enterPackage(pkgs.get(i))
-        rc = cmdBuild(profile, "", force, out, keepObjects)
-        workspace.leavePackage(back)
+        string back = env.cwdGet()
+        q.addLine(str.concat("package ", pkgs.get(i)))
+        env.cwdSet(pkgs.get(i))
+        if str.isEmpty(workspace.fileIn(".")) {
+            rc = queuePackage(q, profile, force, out, keepObjects)
+        } else {
+            rc = queueWorkspace(q, profile, force, out, keepObjects)
+        }
+        env.cwdSet(back)
         i = i + 1
     }
     delete pkgs
     return rc
 }
 
-// buildPackage — `fly build` of the package in the current directory alone.
-public int buildPackage(const string profile, const string targetKey, const bool force, const string outDir,
+// queuePackage — the targets of the package in the current directory into `q`,
+// once its dependencies are built (buildDeps). 0, or the error (printed).
+int queuePackage(const BuildQueue q, const string profile, const bool force, const string outDir,
         const bool keepObjects) {
+    int e = 0
+    ManifestHolder mh = new ManifestHolder(loadManifest(e))
+    if e != 0 {
+        manifestError(e)
+        delete mh
+        return e
+    }
+    Manifest m = mh.take()
+    delete mh
+    string prof = profile
+    if str.isEmpty(prof) {
+        prof = "debug"
+    }
+    Builder b = new Builder(m, prof, false)
+    b.setOwnsManifest(true)
+    q.own(b)
+    b.setForce(force)
+    b.setWorkspace(workspace.enclosing())
+    b.setOutRoot(outDir)
+    b.setKeepObjects(keepObjects)
+    if buildDeps(m, b, prof, false, force) == false {
+        return 1
+    }
+    q.addPackage(b, env.cwdGet())
+    return 0
+}
+
+// buildPackage — `fly build` of the package in the current directory alone:
+// every target through a BuildQueue, or the target `targetKey` by itself.
+public int buildPackage(const string profile, const string targetKey, const bool force, const string outDir,
+        const bool keepObjects, const int jobs) {
+    if str.isEmpty(targetKey) {
+        BuildQueue q = new BuildQueue(jobs)
+        int qr = queuePackage(q, profile, force, outDir, keepObjects)
+        if qr == 0 && q.run() == false {
+            qr = 1
+        }
+        delete q
+        return qr
+    }
     int e = 0
     ManifestHolder mh = new ManifestHolder(loadManifest(e))
     Manifest m = mh.get()
@@ -303,21 +376,13 @@ public int buildPackage(const string profile, const string targetKey, const bool
         delete mh
         return 1
     }
-    bool ok = false
-    if str.isEmpty(targetKey) {
-        ok = b.buildAll()
-    } else {
-        ok = b.buildTarget(targetKey)
-    }
+    bool ok = b.buildTarget(targetKey)
+    delete b
+    delete mh
     if ok {
-        delete b
-        delete mh
         return 0
-    } else {
-        delete b
-        delete mh
-        return 1
     }
+    return 1
 }
 
 // cmdRun — build a bin target then execute it (the build step honours the

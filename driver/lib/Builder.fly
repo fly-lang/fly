@@ -14,8 +14,11 @@ import fly.compiler.basic.strlist
 import fly.driver.shell
 
 // ─────────────────────────────────────────────────────────────────────────────
-// Builder — invoke the fly compiler to build a manifest's targets, one after
-// the other (SEQUENTIAL: no thread pool). The build is incremental, on a
+// Builder — invoke the fly compiler to build a manifest's targets: one target
+// alone (buildTarget, the compiler's output reaching the terminal), or as the
+// jobs of a BuildQueue, which runs the independent ones at the same time
+// (fly-lang/fly#72): beginTarget collects a target's compiler runs into its job
+// and finishTarget records it once they succeed. The build is incremental, on a
 // fingerprint per target (Fingerprint.fly): the whole source tree is hashed
 // (not just the entry file), the output artifacts must still exist, and the
 // compiler's own identity is part of the key. A fresh target is skipped
@@ -41,6 +44,8 @@ public class Builder {
     BuildProfile fallback   // the built-in profile activeProfile hands out, when the manifest has none
     string wsRoot           // the workspace the package belongs to (absolute), "" when none
     Target suiteTarget      // the target whose settings the suites of `fly test` are compiled with
+    BuildJob job            // the job being prepared or finished (BuildQueue), null when building alone
+    bool ownsManifest       // delete deletes the manifest too
 
     public Builder(const Manifest m, const string prof, const bool testMode) {
         this.fallback = null
@@ -58,6 +63,38 @@ public class Builder {
         this.indirectNs = new List<string>()
         this.wsRoot = ""
         this.suiteTarget = null
+        this.job = null
+        this.ownsManifest = false
+    }
+
+    // setOwnsManifest — the builder deletes its manifest when it is deleted.
+    public void setOwnsManifest(const bool own) {
+        this.ownsManifest = own
+    }
+
+    // setJob — the job whose messages and compiler runs the builder collects from
+    // now on; null builds and prints at once.
+    public void setJob(const BuildJob j) {
+        this.job = j
+    }
+
+    // say — a progress line: printed, or kept by the job being prepared, which a
+    // BuildQueue prints in the manifest's order.
+    public void say(const string s) {
+        if this.job == null {
+            io.printLn(s)
+        } else {
+            this.job.outLine(s)
+        }
+    }
+
+    // sayErr — an error line, like say.
+    public void sayErr(const string s) {
+        if this.job == null {
+            io.printErrLn(s)
+        } else {
+            this.job.errLine(s)
+        }
     }
 
     // setDeps — the directories of the dependencies' libraries (headers and
@@ -237,6 +274,9 @@ public class Builder {
         }
         delete this.depLibDirs
         delete this.indirectNs
+        if this.ownsManifest && this.manifest != null {
+            delete this.manifest
+        }
     }
 
     // profileFlags — "-O<n> [--debug-symbols]" from the active profile.
@@ -468,10 +508,15 @@ public class Builder {
             ri = ri + 1
         }
 
+        delete pairs
+        if this.job != null {
+            // run by the queue, which prints the progress line when it starts it
+            this.job.addRun(this.getFlyBinary(), h, label)
+            return true
+        }
         io.printLn(str.concat("  fly ", label))
         int rc = proc.exec(this.getFlyBinary(), h)
         proc.argsFree(h)
-        delete pairs
         return rc == 0
     }
 
@@ -814,7 +859,7 @@ public class Builder {
             } elsif fs.exists(src) {
                 this.copyOne(src, path.join(od, base))
             } else {
-                io.printErrLn(str.concat("error: copy: not found: ", cl.get(i)))
+                this.sayErr(str.concat("error: copy: not found: ", cl.get(i)))
                 return false
             }
             i = i + 1
@@ -1311,8 +1356,6 @@ public class Builder {
         fs.writeStr(fpFile, computed, 420)
     }
 
-    // buildTarget — build one [targets] entry (bin or lib); skip when the
-    // fingerprint matches and the artifacts exist (unless --force).
     // libShapeFlag — the compile-mode SHAPE flag for a lib target's build pass.
     // The dynamic pass MUST use --lib-dyn: the old `--shared` spelling is gone
     // from the driver and would now be a hard unknown-option error. Extracted so
@@ -1324,9 +1367,10 @@ public class Builder {
         return "--lib"
     }
 
-    public bool buildTarget(const string key) {
-        int idx = 0
+    // findTarget — the target `key` names, null when the manifest has none.
+    public Target findTarget(const string key) {
         Target t = null
+        int idx = 0
         while idx < this.manifest.targetCount() {
             Target cand = this.manifest.targetAt(idx)
             if str.equals(cand.getKey(), key) {
@@ -1334,24 +1378,44 @@ public class Builder {
             }
             idx = idx + 1
         }
+        return t
+    }
+
+    // buildTarget — build one [targets] entry (bin or lib) alone, its compiler
+    // runs one after the other; skip when the fingerprint matches and the
+    // artifacts exist (unless --force).
+    public bool buildTarget(const string key) {
+        Target t = this.findTarget(key)
         if t == null {
             io.printErrLn(str.concat(str.concat("error: no target named '", key), "' in the manifest"))
             return false
         }
+        return this.beginTarget(t) == 0
+    }
+
+    // beginTarget — everything a target's build does before the compiler: 0 when
+    // that is all (up to date, of another system, copies alone, or built when no
+    // job collects the runs), 1 when it failed, 2 when the compiler runs wait in
+    // the job (setJob), for finishTarget once they succeed.
+    public int beginTarget(const Target t) {
+        string key = t.getKey()
         if this.skipsHost(t) {
-            io.printLn(str.concat("  skipped ", str.concat(key, str.concat(" (os ", str.concat(t.getOs(), ")")))))
-            return true
+            this.say(str.concat("  skipped ", str.concat(key, str.concat(" (os ", str.concat(t.getOs(), ")")))))
+            return 0
         }
         // a target of copies alone compiles nothing; copyOne keeps it incremental
         if this.copyOnly(t) {
-            io.printLn(str.concat("  copy ", key))
-            return this.copyFiles(t)
+            this.say(str.concat("  copy ", key))
+            if this.copyFiles(t) {
+                return 0
+            }
+            return 1
         }
         if this.isNamed(t) == false {
             string pe = this.pathError(t)
             if str.isEmpty(pe) == false {
-                io.printErrLn(str.concat("error: ", pe))
-                return false
+                this.sayErr(str.concat("error: ", pe))
+                return 1
             }
         }
         // staged files and the package module are part of what is fingerprinted
@@ -1365,8 +1429,8 @@ public class Builder {
         string fpFile = this.fpPath(t.getKey())
         if this.force == false {
             if this.upToDate(fpFile, base) && this.artifactsExist(t) {
-                io.printLn(str.concat("  up-to-date ", key))
-                return true
+                this.say(str.concat("  up-to-date ", key))
+                return 0
             }
         }
         string src = path.absolute(t.getPath())
@@ -1392,30 +1456,86 @@ public class Builder {
             ok = this.runFly(t, broots, o, "", "", key)
             delete broots
         }
-        if ok {
-            // the libraries as the build left them: what the target wrote into a
-            // directory it also reads (headers next to the archives) is then
-            // part of the state the next build compares with, not a change
-            this.saveFp(fpFile, str.concat(base, this.libsSection(t)))
+        if ok == false {
+            return 1
         }
-        if ok && t.getCopy().size() > 0 {
-            ok = this.copyFiles(t)
+        if this.job != null {
+            this.job.setRecord(base, fpFile)
+            return 2
         }
+        if this.finishTarget(t, base, fpFile) {
+            return 0
+        }
+        return 1
+    }
+
+    // finishTarget — after the compiler runs of a target succeeded: its
+    // fingerprint, then its copies. False when a copy fails.
+    public bool finishTarget(const Target t, const string base, const string fpFile) {
+        // the libraries as the build left them: what the target wrote into a
+        // directory it also reads (headers next to the archives) is then
+        // part of the state the next build compares with, not a change
+        this.saveFp(fpFile, str.concat(base, this.libsSection(t)))
+        if t.getCopy().size() > 0 {
+            return this.copyFiles(t)
+        }
+        return true
+    }
+
+    // buildAll — build every target, the independent ones at the same time
+    // (BuildQueue, as many compiler runs at once as processors); false if any
+    // fails.
+    public bool buildAll() {
+        BuildQueue q = new BuildQueue(0)
+        q.addPackage(this, env.cwdGet())
+        bool ok = q.run()
+        delete q
         return ok
     }
 
-    // buildAll — build every target sequentially; false if any fails.
-    public bool buildAll() {
-        bool allOk = true
+    // targetReads — the directories of the output a target reads (ABSOLUTE,
+    // `/`-separated): its `@out` -L directories and flags, the directories its
+    // `@out` copies come from and, as `<dir>/*`, a directory copied as a whole
+    // tree. What a BuildQueue orders the targets by.
+    public List<string> targetReads(const Target t) {
+        List<string> r = new List<string>()
+        List<string> ld = t.getLibDirs()
         int i = 0
-        while i < this.manifest.targetCount() {
-            Target t = this.manifest.targetAt(i)
-            if this.buildTarget(t.getKey()) == false {
-                allOk = false
+        while i < ld.size() {
+            if str.contains(ld.get(i), "@out") {
+                r.add(normDir(this.projectPath(ld.get(i))))
             }
             i = i + 1
         }
-        return allOk
+        List<string> fl = t.getFlags()
+        i = 0
+        while i < fl.size() {
+            if str.startsWith(fl.get(i), "@out") {
+                r.add(normDir(this.projectPath(fl.get(i))))
+            }
+            i = i + 1
+        }
+        List<string> cl = t.getCopy()
+        i = 0
+        while i < cl.size() {
+            if str.startsWith(cl.get(i), "@out") {
+                string src = this.projectPath(cl.get(i))
+                r.add(normDir(path.dirname(src)))
+                r.add(str.concat(normDir(src), "/*"))
+            }
+            i = i + 1
+        }
+        return r
+    }
+
+    // targetWrites — the directory of the output a target writes (ABSOLUTE,
+    // `/`-separated): its target dir, or the output directory of a target of the
+    // positional form.
+    public string targetWrites(const Target t) {
+        if this.isNamed(t) || this.copyOnly(t) {
+            return normDir(this.targetOut(t))
+        }
+        return normDir(this.outDir())
     }
 
     // runTarget — build a bin target then execute it. Returns the child exit code
@@ -1453,4 +1573,14 @@ void copyAll(const List<string> from, const List<string> to) {
         to.add(from.get(i))
         i = i + 1
     }
+}
+
+// normDir — a directory as a BuildQueue compares them: `/` separators, no `/` at
+// the end.
+string normDir(const string d) {
+    string r = str.replace(d, "\\", "/")
+    while str.len(r) > 1 && str.endsWith(r, "/") {
+        r = str.substring(r, 0, str.len(r) - 1)
+    }
+    return r
 }

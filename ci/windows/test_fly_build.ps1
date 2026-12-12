@@ -24,6 +24,9 @@
 #   8. fly init, the target paths of fly build, --entry, fly test and fly fmt
 #      do what they say (fly-lang/fly#347), and a workspace (Workspace.fly)
 #      builds, tests and cleans its packages with its own (fly-lang/fly#297).
+#   9. fly build runs independent targets at the same time, -j 1 one by one;
+#      a failed target skips the ones that read its output, and the lines come
+#      in the manifest's order (fly-lang/fly#72).
 # Run from stage2.ps1 (STAGE=2 by default). Exit 0 = all checks passed.
 # -----------------------------------------------------------------------------
 $ErrorActionPreference = 'Stop'
@@ -687,6 +690,9 @@ $cliErrors = @(
     @(@('build', '--profile', 'a', '--profile', 'b'), "option '--profile' given twice"),
     @(@('build', '--target', 'nope'), "no target named 'nope' in the manifest"),
     @(@('build', 'extra'), "unexpected argument 'extra'"),
+    @(@('build', '-j', '0'), "option '-j' needs a number of 1 or more, not '0'"),
+    @(@('build', '--jobs', 'x'), "option '--jobs' needs a number of 1 or more, not 'x'"),
+    @(@('build', '-j', '2', '--jobs', '2'), 'cannot specify both -j and --jobs'),
     @(@('test', '--bogus'), "unknown option '--bogus' for fly test"),
     @(@('clean', '--bogus'), "unknown option '--bogus' for fly clean"),
     @(@('run', 'a', 'b'), "unexpected argument 'a'"),
@@ -1034,6 +1040,95 @@ if ($wo -match 'rc=0' -or -not $wo.Contains("error: package 'none' of Workspace.
     Write-Host '  FAIL  a package with no manifest:'; Write-Host $wo; exit 1
 }
 Write-Host '  ok    a workspace names directories below it, each with its Manifest.fly'
+
+# -- 9. independent targets at the same time (fly-lang/fly#72) ------------------------
+# A stand-in compiler (FLYLANG_BIN names the directory of the fly that compiles)
+# leaves a file in FAKE_MARKS and waits, up to 10 s, for a second one: two targets
+# that read nothing of each other both succeed only when fly build runs them at the
+# same time; with -j 1 the first one waits in vain and fails.
+$P = Join-Path (Resolve-Path $OUT).Path 'parallel'
+Remove-Item $P -Recurse -Force -ErrorAction SilentlyContinue
+foreach ($d in 'fake', 'marks', 'proj/a', 'proj/b', 'proj/app') { New-Item -ItemType Directory -Force "$P/$d" | Out-Null }
+@'
+import fly.os.env
+import fly.os.fs
+import fly.os.time
+
+void main() {
+    string marks = env.get("FAKE_MARKS")
+    string mine = ""
+    fs.File f = new fs.File()
+    mine, f = fs.tempFile(marks, "run")
+    fs.close(f)
+    time.Duration tick = new time.Duration()
+    tick.nsec = 100000000
+    int waited = 0
+    while waited < 100 {
+        fs.DirEntries d = fs.dirRead(marks)
+        ulong n = d.len
+        fs.dirEntriesFree(d)
+        if n >= 2 {
+            env.exit(0)
+        }
+        time.sleep(tick)
+        waited = waited + 1
+    }
+    env.exit(1)
+}
+'@ | Set-Content "$P/fake/main.fly" -Encoding UTF8
+Push-Location "$P/fake"
+try { $fo = & $FLY -o fly.exe 2>&1 | Out-String; $frc = $LASTEXITCODE } finally { Pop-Location }
+if ($frc -ne 0) { Write-Host '  FAIL  the stand-in compiler does not build:'; Write-Host $fo; exit 1 }
+@'
+import fly.meta.*
+
+class Manifest : fly.meta.Manifest {
+    string name = "par"
+    string version = "1.0.0"
+    Target[] targets = {
+        { name = "a", lib = "static", artifact = "a", dir = "lib", srcDirs = { "a" } },
+        { name = "b", lib = "static", artifact = "b", dir = "lib", srcDirs = { "b" } },
+        { name = "app", dir = "bin", srcDirs = { "app" }, libDirs = { "@out/lib" } }
+    }
+}
+'@ | Set-Content "$P/proj/Manifest.fly" -Encoding UTF8
+"namespace pa`n`npublic int one() {`n    return 1`n}" | Set-Content "$P/proj/a/pa.fly" -Encoding UTF8
+"namespace pb`n`npublic int two() {`n    return 2`n}" | Set-Content "$P/proj/b/pb.fly" -Encoding UTF8
+"import fly.os.io`nimport pa`nimport pb`n`nvoid main() {`n    io.printLn(`"sum`")`n    int s = pa.one() + pb.two()`n}" |
+    Set-Content "$P/proj/app/main.fly" -Encoding UTF8
+# Invoke-Fake ARGS... - fly build ARGS in the project, the stand-in compiling;
+# its output, `rc=<exit>` last.
+function Invoke-Fake {
+    Remove-Item "$P/marks/*" -Force -ErrorAction SilentlyContinue
+    $env:FLYLANG_BIN = "$P/fake"; $env:FAKE_MARKS = "$P/marks"
+    try { return Invoke-In "$P/proj" build --force @args } finally {
+        Remove-Item Env:FLYLANG_BIN, Env:FAKE_MARKS -ErrorAction SilentlyContinue
+    }
+}
+$po = Invoke-Fake -j 2
+if ($po -notmatch 'rc=0' -or $po -notmatch '(?s)  fly a\s+  fly b\s+  fly app') {
+    Write-Host '  FAIL  fly build -j 2 did not run a and b at the same time:'; Write-Host $po; exit 1
+}
+$po = Invoke-Fake -j 1
+if ($po -notmatch 'rc=1' -or $po -notmatch '(?m)^  skipped app \(needs a\)\s*$') {
+    Write-Host '  FAIL  fly build -j 1 ran a and b at the same time:'; Write-Host $po; exit 1
+}
+Write-Host '  ok    fly build runs two targets that read nothing of each other at the same time, -j 1 one by one'
+# With the real compiler: `a` fails, `b` beside it is built, `app` (reading the
+# lib/ that `a` writes) is skipped; the error of `a` comes right after its line.
+"namespace pa`n`npublic int one() {`n    retrn 1`n}" | Set-Content "$P/proj/a/pa.fly" -Encoding UTF8
+$po = Invoke-In "$P/proj" build
+$want = '(?s)^  fly a\s+[^\n]*pa\.fly:4:5: error: [^\n]*\n.*  fly b\s+  skipped app \(needs a\)\s+rc=1\s*$'
+if ($po -notmatch $want -or -not (Test-Path "$P/proj/.fly/debug/lib/b.lib") -or (Test-Path "$P/proj/.fly/debug/bin/app.exe")) {
+    Write-Host '  FAIL  a failed target, the one beside it and the one reading its output:'; Write-Host $po; exit 1
+}
+"namespace pa`n`npublic int one() {`n    return 1`n}" | Set-Content "$P/proj/a/pa.fly" -Encoding UTF8
+$po = Invoke-In "$P/proj" build
+if ($po -notmatch 'rc=0' -or $po -notmatch '(?s)  fly a\s+  up-to-date b\s+  fly app' -or
+        -not (Test-Path "$P/proj/.fly/debug/bin/app.exe")) {
+    Write-Host '  FAIL  the build after the fix:'; Write-Host $po; exit 1
+}
+Write-Host '  ok    a failed target skips the one that reads its output, builds the one beside it; lines in the manifest order'
 
 Write-Host 'test_fly_build: all checks passed'
 exit 0

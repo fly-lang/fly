@@ -25,6 +25,9 @@
 #   7. fly init, the target paths of fly build, --entry, fly test and fly fmt
 #      do what they say (fly-lang/fly#347), and a workspace (Workspace.fly)
 #      builds, tests and cleans its packages with its own (fly-lang/fly#297).
+#   8. fly build runs independent targets at the same time, -j 1 one by one;
+#      a failed target skips the ones that read its output, and the lines come
+#      in the manifest's order (fly-lang/fly#72).
 # Run from stage2.sh (STAGE=2 by default). Exit 0 = all checks passed.
 # -----------------------------------------------------------------------------
 set -euo pipefail
@@ -595,6 +598,9 @@ cli_error "cannot specify both --release and --profile" build --release --profil
 cli_error "option '--profile' given twice" build --profile a --profile b
 cli_error "no target named 'nope' in the manifest" build --target nope
 cli_error "unexpected argument 'extra'" build extra
+cli_error "option '-j' needs a number of 1 or more, not '0'" build -j 0
+cli_error "option '--jobs' needs a number of 1 or more, not 'x'" build --jobs x
+cli_error "cannot specify both -j and --jobs" build -j 2 --jobs 2
 cli_error "unknown option '--bogus' for fly test" test --bogus
 cli_error "unknown option '--bogus' for fly clean" clean --bogus
 cli_error "unexpected argument 'a'" run a b
@@ -944,5 +950,104 @@ if has "$wo" 'rc=0' || ! has "$wo" "error: package 'none' of Workspace.fly has n
     echo "  FAIL  a package with no manifest:"; echo "$wo"; exit 1
 fi
 echo "  ok    a workspace names directories below it, each with its Manifest.fly"
+
+# -- 8. independent targets at the same time (fly-lang/fly#72) ------------------------
+# A stand-in compiler (FLYLANG_BIN names the directory of the fly that compiles)
+# leaves a file in FAKE_MARKS and waits, up to 10 s, for a second one: two targets
+# that read nothing of each other both succeed only when fly build runs them at the
+# same time; with -j 1 the first one waits in vain and fails.
+P="$(cd "$OUT" && pwd)/parallel"
+rm -rf "$P"
+mkdir -p "$P/fake" "$P/marks" "$P/proj/a" "$P/proj/b" "$P/proj/app"
+cat > "$P/fake/main.fly" <<'EOF'
+import fly.os.env
+import fly.os.fs
+import fly.os.time
+
+void main() {
+    string marks = env.get("FAKE_MARKS")
+    string mine = ""
+    fs.File f = new fs.File()
+    mine, f = fs.tempFile(marks, "run")
+    fs.close(f)
+    time.Duration tick = new time.Duration()
+    tick.nsec = 100000000
+    int waited = 0
+    while waited < 100 {
+        fs.DirEntries d = fs.dirRead(marks)
+        ulong n = d.len
+        fs.dirEntriesFree(d)
+        if n >= 2 {
+            env.exit(0)
+        }
+        time.sleep(tick)
+        waited = waited + 1
+    }
+    env.exit(1)
+}
+EOF
+if ! fo="$(cd "$P/fake" && "$FLY" -o fly 2>&1)"; then
+    echo "  FAIL  the stand-in compiler does not build:"; echo "$fo"; exit 1
+fi
+cat > "$P/proj/Manifest.fly" <<'EOF'
+import fly.meta.*
+
+class Manifest : fly.meta.Manifest {
+    string name = "par"
+    string version = "1.0.0"
+    Target[] targets = {
+        { name = "a", lib = "static", artifact = "a", dir = "lib", srcDirs = { "a" } },
+        { name = "b", lib = "static", artifact = "b", dir = "lib", srcDirs = { "b" } },
+        { name = "app", dir = "bin", srcDirs = { "app" }, libDirs = { "@out/lib" } }
+    }
+}
+EOF
+printf 'namespace pa\n\npublic int one() {\n    return 1\n}\n' > "$P/proj/a/pa.fly"
+printf 'namespace pb\n\npublic int two() {\n    return 2\n}\n' > "$P/proj/b/pb.fly"
+cat > "$P/proj/app/main.fly" <<'EOF'
+import fly.os.io
+import pa
+import pb
+
+void main() {
+    io.printLn("sum")
+    int s = pa.one() + pb.two()
+}
+EOF
+# run_fake ARGS... — fly build ARGS in the project, the stand-in compiling.
+run_fake() {
+    rm -f "$P"/marks/*
+    FLYLANG_BIN="$P/fake" FAKE_MARKS="$P/marks" run_in "$P/proj" build --force "$@"
+}
+# steps TEXT — the progress lines of TEXT, joined with `|`.
+steps() {
+    printf '%s\n' "$1" | grep -E '^  (fly|copy|up-to-date|skipped) ' | tr '\n' '|' || true
+}
+po="$(run_fake -j 2)"
+if ! has "$po" 'rc=0' || [ "$(steps "$po")" != '  fly a|  fly b|  fly app|' ]; then
+    echo "  FAIL  fly build -j 2 did not run a and b at the same time:"; echo "$po"; exit 1
+fi
+po="$(run_fake -j 1)"
+if ! has "$po" 'rc=1' || [ "$(steps "$po")" != '  fly a|  fly b|  skipped app (needs a)|' ]; then
+    echo "  FAIL  fly build -j 1 ran a and b at the same time:"; echo "$po"; exit 1
+fi
+echo "  ok    fly build runs two targets that read nothing of each other at the same time, -j 1 one by one"
+# With the real compiler: `a` fails, `b` beside it is built, `app` (reading the
+# lib/ that `a` writes) is skipped; the error of `a` comes before the line of `b`.
+printf 'namespace pa\n\npublic int one() {\n    retrn 1\n}\n' > "$P/proj/a/pa.fly"
+po="$(run_in "$P/proj" build)"
+before_b="${po%%  fly b*}"
+if ! has "$po" 'rc=1' || [ "$(steps "$po")" != '  fly a|  fly b|  skipped app (needs a)|' ] \
+        || ! has "$before_b" "pa.fly:4:5: error: " || [ ! -f "$P/proj/.fly/debug/lib/b.a" ] \
+        || [ -e "$P/proj/.fly/debug/bin/app" ]; then
+    echo "  FAIL  a failed target, the one beside it and the one reading its output:"; echo "$po"; exit 1
+fi
+printf 'namespace pa\n\npublic int one() {\n    return 1\n}\n' > "$P/proj/a/pa.fly"
+po="$(run_in "$P/proj" build)"
+if ! has "$po" 'rc=0' || [ "$(steps "$po")" != '  fly a|  up-to-date b|  fly app|' ] \
+        || [ ! -x "$P/proj/.fly/debug/bin/app" ]; then
+    echo "  FAIL  the build after the fix:"; echo "$po"; exit 1
+fi
+echo "  ok    a failed target skips the one that reads its output, builds the one beside it; lines in the manifest order"
 
 echo "test_fly_build: all checks passed"
