@@ -2222,50 +2222,6 @@ public void obj_check(const pointer p, int out) {
     out = dead
 }
 
-// obj_owned — 1 when `p` is a live object of the heap whose class was built by
-// this compiler: what the code of the 0.19.0 seed deletes as the object of a
-// consumed failure (stage 1 only, as err_take). 0 for anything else (a raw pointer, an object already deleted, a class of
-// another vtable layout).
-public void obj_owned(const pointer p, int out) {
-    out = 0
-    if p == 0 {
-        return
-    }
-    int rc = 0
-    obj_check(p, rc)
-    if rc != 0 || ObjHeapState.state != 1 {
-        return
-    }
-    long a = (long)p
-    pointer cb = ObjHeapState.base
-    long bump = 0
-    llvm.ptrReadLong(cb, 8, bump)
-    if a < (long)cb + 65536 || a >= bump {
-        return
-    }
-    pointer s = a & (0 - 65536)
-    int kind = 0
-    llvm.ptrReadInt(s, 0, kind)
-    if kind == 1 {
-        int idx = 0
-        ohSlot(s, a, idx)
-        int first = 0
-        llvm.ptrReadInt(s, 52, first)
-        int slotSize = 0
-        llvm.ptrReadInt(s, 8, slotSize)
-        if a != (long)s + first + idx * slotSize {
-            return
-        }
-    } elsif a != (long)s + 128 {
-        return
-    }
-    pointer ti = 0
-    ohTypeInfo(p, ti)
-    if ti != 0 {
-        out = 1
-    }
-}
-
 // ── per-case accounting (suites) ─────────────────────────────────────────────
 
 // ohLive — the live object count (which = 0) or bytes (which = 1).
@@ -4001,32 +3957,4 @@ public void err_next(const pointer slot, pointer out) {
         ErrChainState.count = n - 1
     }
     ecUnlock()
-}
-
-// err_rekey, err_take — called by the code the 0.19.0 seed generates at stage 1
-// (with obj_owned and err_print_also); to be removed with the next seed.
-// err_rekey: what is attached to the slot `from` is now attached to `to`.
-public void err_rekey(const pointer from, const pointer to) {
-    if ErrChainState.count == 0 {
-        return
-    }
-    ecLock()
-    ecRekey(from, to)
-    ecUnlock()
-}
-
-// err_take: the first failure attached to `slot` moves into the slot `out`
-// (code, message, object); out's code stays 0 when there is none.
-public void err_take(const pointer slot, const pointer out) {
-    llvm.memset(out, 0, 24)
-    pointer e = 0
-    fly.runtime.err_next(slot, e)
-    if e == 0 {
-        return
-    }
-    int code = 0
-    llvm.ptrReadInt(e, 8, code)
-    llvm.ptrPokeInt(out, 0, code)
-    llvm.memcpy(out + 8, e + 16, 16)
-    fly.runtime.free(e)
 }

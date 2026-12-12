@@ -294,7 +294,7 @@ public class CodeGenFailInfo {
 
     // codeEnum — the enum constant of the code a `fail` raises: the enum of its
     // operand, or runtimeMark for a number of RuntimeError written in the standard
-    // library, which the previous release compiles too and cannot name it yet.
+    // library, until it names them (fly-lang/fly#449).
     public static pointer codeEnum(const CodeGenExpr cge, const SemaExpr code) {
         SemaType t = code.getType()
         SemaEnumType en = t.asEnum()

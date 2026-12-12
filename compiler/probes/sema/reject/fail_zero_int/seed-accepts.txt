@@ -1,1 +1,0 @@
-v0.19.0 takes a fail with the constant 0, which fails with nothing (fly-lang/fly#443)

@@ -105,8 +105,19 @@ ROOT="$(cd "$SCRIPT_DIR/../.." && pwd)"
 # Chain from scratch: 0.13.19 → release/0.14.X → 0.14.9 → release/0.15.X →
 # 0.15.2 → release/0.16.X → 0.16.0 → release/0.17.X → 0.17.0 →
 # release/0.18.X → 0.18.0 → release/0.19.X → 0.19.0 → this branch.
-# What the tree may use is bounded by what 0.19.0 can compile.
-FLY_VERSION="${FLY_VERSION:-0.19.0}"
+# What the tree could use was bounded by what 0.19.0 could compile.
+#
+# From release/0.21.X the seed is the 0.20.0 self-host release: it adds the error
+# model (enums with written values as the code of a `fail`, `error.code`,
+# `fail error`, the error trace) and the formats in the braces of a string. A
+# library it builds has the layout of failures of this tree (header ABI 3). LLVM
+# 22.1.8 and the layout are those of 0.19.0.
+# Chain from scratch: 0.13.19 → release/0.14.X → 0.14.9 → release/0.15.X →
+# 0.15.2 → release/0.16.X → 0.16.0 → release/0.17.X → 0.17.0 →
+# release/0.18.X → 0.18.0 → release/0.19.X → 0.19.0 → release/0.20.X →
+# 0.20.0 → this branch.
+# What the tree may use is bounded by what 0.20.0 can compile.
+FLY_VERSION="${FLY_VERSION:-0.20.0}"
 
 BUILD_DIR="$ROOT/.fly/bootstrap"
 STAGE0_DIR="$BUILD_DIR/stage0"
@@ -281,6 +292,9 @@ fi
 #   0.19.0   fly-0.19.0-{linux-x86_64,macos-arm64}.tar.gz, the self-host release of
 #            2026-12-12 (tag v0.19.0, release/0.19.X 3ce520c9e, main 76492767d):
 #            the seed of release/0.20.X (SHA256SUMS of the release)
+#   0.20.0   fly-0.20.0-{linux-x86_64,macos-arm64}.tar.gz, the self-host release of
+#            2026-12-12 (tag v0.20.0, release/0.20.X 608432c8d, main 6fae80e58):
+#            the seed of release/0.21.X (SHA256SUMS of the release)
 seed_sha256() {
     case "$1/$2" in
         0.13.18/linux-x86_64) echo "f328c4d081de52140e3e704c6f73d71792f21b34b7039be8dc4470b7fb1bbf50" ;;
@@ -298,6 +312,8 @@ seed_sha256() {
         0.18.0/macos-arm64)   echo "7e90a8613983b7ab90c36727f481a8e9b3c4bd6465443918a3452057008d39ca" ;;
         0.19.0/linux-x86_64)  echo "8f34a81439c1a1453c50be63922fa2f2be8dc808b64c1516f91082ee191d22c4" ;;
         0.19.0/macos-arm64)   echo "e5df2f4fff6e283b3af008f96fa62ce91fb6223651ffab8ab6ef5ba9c5f906ca" ;;
+        0.20.0/linux-x86_64)  echo "4a0d9e7e4c9a08512850c29db1d2f141e576983227b73a3852fe7f265ffcef4e" ;;
+        0.20.0/macos-arm64)   echo "17186954daa21cdb8f97eaaa4afe7e68bffb71c5f31e33ddae74ca71d530bdf7" ;;
         *)                    echo "" ;;
     esac
 }

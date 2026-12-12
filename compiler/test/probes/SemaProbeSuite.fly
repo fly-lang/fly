@@ -146,8 +146,8 @@ string rejectProbes() {
 string seedVerdicts() {
     begin()
     string seed = stageFly("0")
-    // the seed's own std headers: those of stage 1 carry the header ABI of the
-    // tree, which the 0.19.0 seed refuses (fly-lang/fly#444)
+    // the seed's own std headers: those of stage 1 may carry a header ABI newer
+    // than the one the seed reads
     string seedLib = path.absolute(".fly/bootstrap/stage0/lib")
     if fs.exists(seed) == false || path.isDir(seedLib) == false {
         ok("seed verdicts skipped - no .fly/bootstrap/stage0 with its lib")

@@ -131,7 +131,7 @@ public final class RawList<T> {
     // under 17 elements. A compare that fails fails the sort: every element is
     // still in the buffer, in some order.
     public void sort<T : Comparable<T>>() {
-        this.sortWithin(this.depthFor(this.len))
+        this.sortWithin(RawList.depthFor(this.len))
     }
 
     // sort(cmp) — the elements in the order of `cmp`: < 0 when its first argument
@@ -139,7 +139,7 @@ public final class RawList<T> {
     // and not stable, like sort(); a `cmp` that fails fails the sort, every
     // element still in the buffer.
     public void sort(const (int)(const T, const T) cmp) {
-        this.sortBy(this.depthFor(this.len), cmp)
+        this.sortBy(RawList.depthFor(this.len), cmp)
     }
 
     // clear — every element goes; the storage stays for the next add().
@@ -196,11 +196,8 @@ public final class RawList<T> {
         this.cap = newcap
     }
 
-    // depthFor — the quicksort levels before heapsort takes over: 2·log2(n). An
-    // instance method: called as the static RawList.depthFor from sort, the
-    // v0.19.0 seed loses the T of the restricted methods after it ("unknown
-    // type 'T'" on sortWithin).
-    private int depthFor(const pointer n) {
+    // depthFor — the quicksort levels before heapsort takes over: 2·log2(n).
+    private static int depthFor(const pointer n) {
         int depth = 0
         pointer m = n
         while m > 1 {

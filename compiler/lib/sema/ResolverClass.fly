@@ -1797,9 +1797,6 @@ public class ResolverClass {
         }
 
         r.exitScope()
-        if ResolverClass.firstValue(en) != 0 {
-            r.addPendingEnum(en)
-        }
         Symbol sym = new Symbol(node.getName(), SymbolKind.ENUM, en)
         sym.setTypeRef(en)
         r.declareType(sym, node.getLoc(), en.getVisibility() == SemaVisibilityKind.PRIVATE)
@@ -1820,21 +1817,6 @@ public class ResolverClass {
         r.addSymbol(sym)
     }
 
-    // firstValue — the value of a first constant with none written: 0, but for
-    // fly.error.RuntimeError, whose constants are the codes the compiler raises
-    // (2988 to 2993, runtime/lib/ErrTraceState.fly). The standard library cannot
-    // write them while the previous release compiles it too; to be removed, with
-    // the numbers written there, once the seed takes them (fly-lang/fly#444).
-    static long firstValue(const SemaEnumType en) {
-        if str.equals(en.getName(), "RuntimeError") == false {
-            return 0
-        }
-        if str.equals(SemaBuilder.enumSymbolNs(en), "fly.error") {
-            return 2988
-        }
-        return 0
-    }
-
     // resolveEnumValues — the number of each constant of `en`, which has at
     // least one written (fly-lang/fly#443): a constant integer expression that
     // fits an `int`. A constant without one takes the value after the previous
@@ -1851,7 +1833,7 @@ public class ResolverClass {
         r.setCurrentModule(en.getModule())
         SemaType it = SemaBuiltin.getIntType()       // pooled: not deleted here
         List<SemaEnumEntry> before = new List<SemaEnumEntry>()
-        long next = ResolverClass.firstValue(en)
+        long next = 0
         for n in en.getNodes() {
             SemaEnumEntry e = n.asEnumEntry()
             ASTEnumEntry ast = e.getAST()
