@@ -1494,8 +1494,8 @@ public class CodeGenExpr : SemaVisitor {
     // runs the case in a new process of the same program and reports whether that
     // process ended as the `expect` says; a mismatch counts as a failed case. In
     // the case's own process (`only` is its number) the body runs, and at its end
-    // suite_case_exit ends the process as a main would: with the failure that left
-    // the body, printed, or with 0. A run-time error or a crash in the body ends it
+    // the process ends as a main would: with the failure that left the body,
+    // printed with what is attached to it, or with 0 (suite_case_exit). A run-time error or a crash in the body ends it
     // before that. Any other process skips the case.
     public void expectCase(const SemaCaseStmt node, const pointer only, const pointer doneBB) {
         string label = node.getLabel()
@@ -1582,6 +1582,25 @@ public class CodeGenExpr : SemaVisitor {
         this.llvm.buildStructGEP2(this.builder, errTy, errSlot, 1, "endm", endMsgP)
         pointer endMsg
         this.llvm.buildLoad2(this.builder, pty, endMsgP, "endmsg", endMsg)
+        // a failure that left the case is reported as main reports one: the
+        // failure, then each one attached to it (`  also: error …`,
+        // fly-lang/fly#438), and the process ends with its code
+        pointer endFailed
+        this.llvm.buildICmp(this.builder, 33, endCode, zero, "endfailed", endFailed)   // NE
+        pointer failBB = this.newBlock(str.concat("case.failed.", label))
+        pointer cleanBB = this.newBlock(str.concat("case.clean.", label))
+        pointer ebr
+        this.llvm.buildCondBr(this.builder, endFailed, failBB, cleanBB, ebr)
+        this.terminated = true
+        this.position(failBB)
+        this.cgm.consumeErr(errSlot, 1)
+        List<pointer> peTy = new List<pointer>()
+        peTy.add(i32)
+        List<pointer> peArgs = new List<pointer>()
+        peArgs.add(endCode)
+        this.cgm.callVoidRt("proc_exit", peTy, peArgs)
+        this.br(doneBB)
+        this.position(cleanBB)
         List<pointer> exTy = new List<pointer>()
         exTy.add(i32)
         exTy.add(pty)
@@ -1592,6 +1611,8 @@ public class CodeGenExpr : SemaVisitor {
         this.br(doneBB)
         delete exArgs
         delete exTy
+        delete peArgs
+        delete peTy
         delete chArgs
         delete chTy
         delete beginArgs

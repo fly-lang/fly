@@ -393,9 +393,7 @@ suite SyncSuite {
             delete g
             delete box
         }
-        // the other failure is attached (`  also: error 53: started second` when
-        // main reports it); a case's own report prints the first one only
-        case "two bodies that fail: wait fails with the one started first": {
+        case "two bodies that fail: the first failure, the other attached": {
             sync.Group g = new sync.Group()
             g.spawn(() {
                 syncPause(50)
@@ -405,7 +403,7 @@ suite SyncSuite {
                 fail 53, "started second"
             })
             g.wait()
-        } expect fail 52, "started first"
+        } expect fail 52, "also: error 53: started second"
         case "a group deleted without wait: a body that fails stops the program": {
             sync.Group g = new sync.Group()
             g.spawn(() {

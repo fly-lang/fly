@@ -88,6 +88,13 @@ class DtorFlaky : DtorBase {
     }
 }
 
+// dtorFailsTwice — the call fails, and the destructor of the object it created
+// fails while the call frees it: the second failure is attached to the first
+void dtorFailsTwice() wipe {
+    DtorFlaky f = new DtorFlaky()
+    fail 71, "the call"
+}
+
 class DtorBroken {
 
     public DtorBroken() {
@@ -177,6 +184,10 @@ suite DestructorSuite {
             assert.assertTrue(x == null, 312)
             assert.assertStr(DtorLog.order, "", 313)
         }
+        // a case that must fail reports what is attached too (fly-lang/fly#438)
+        case "a destructor that fails during a failure is attached to it": {
+            dtorFailsTwice()
+        } expect fail 71, "also: error 31: destructor"
     }
 
     void plainTest() {
