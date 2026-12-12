@@ -12,26 +12,58 @@ env:
 
 jobs:
 
-  # Release artifacts ship WITHOUT debug symbols (lean): pass debug_symbols="0"
-  # so the build workflows skip --debug-symbols / DWARF. Plain pushes and
-  # workflow_dispatch of the build workflows still default to "1" for debugging.
+  # The push of the version commit to release/* already built these files, lean, and
+  # tested them on the three systems. When those runs are green and the merge changed
+  # nothing, the release publishes THEIR artifacts: what ships is what was tested, and
+  # nothing is built twice. Otherwise the build workflows run here.
+  find-build:
+    runs-on: ubuntu-latest
+    outputs:
+      reuse: ${{ steps.find.outputs.reuse }}
+      linux_run: ${{ steps.find.outputs.linux_run }}
+      windows_run: ${{ steps.find.outputs.windows_run }}
+      macos_run: ${{ steps.find.outputs.macos_run }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          # HEAD's parents too: a merge commit names the branch it brought in.
+          fetch-depth: 2
+      - name: Find the tested build of these sources
+        id: find
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: bash ./ci/find_release_build.sh | tee -a $GITHUB_OUTPUT
+
+  # Release artifacts ship WITHOUT debug symbols (lean): debug_symbols="0".
   build-linux:
+    needs: find-build
+    if: needs.find-build.outputs.reuse != 'true'
     uses: ./.github/workflows/build-linux.yml
     with:
       debug_symbols: "0"
 
   build-windows:
+    needs: find-build
+    if: needs.find-build.outputs.reuse != 'true'
     uses: ./.github/workflows/build-windows.yml
     with:
       debug_symbols: "0"
 
   build-macos:
+    needs: find-build
+    if: needs.find-build.outputs.reuse != 'true'
     uses: ./.github/workflows/build-macos.yml
     with:
       debug_symbols: "0"
 
   release:
-    needs: [build-linux, build-windows, build-macos]
+    needs: [find-build, build-linux, build-windows, build-macos]
+    # With a build to reuse the three builds are skipped, which would skip this job too.
+    if: >-
+      !cancelled() && needs.find-build.result == 'success' &&
+      (needs.find-build.outputs.reuse == 'true' ||
+       (needs.build-linux.result == 'success' && needs.build-windows.result == 'success' &&
+        needs.build-macos.result == 'success'))
     runs-on: ubuntu-latest
 
     steps:
@@ -41,37 +73,35 @@ jobs:
         id: version
         shell: bash
         run: |
-          # The root Manifest.fly is the single source of the version (0.20.0):
-          # its `string version = "x.y.z"` line, the pattern test_fly_build reads too.
-          VERSION=$(sed -n 's/^[[:space:]]*string[[:space:]]\{1,\}version[[:space:]]*=[[:space:]]*"\([0-9]*\.[0-9]*\.[0-9]*\)".*/\1/p' Manifest.fly | head -1)
-          [ -n "$VERSION" ] || { echo "ERROR: no version input and Manifest.fly has no 'string version = \"x.y.z\"' line"; exit 1; }
+          VERSION=$(bash ./ci/version.sh)
           echo "version=$VERSION" >> $GITHUB_OUTPUT
           echo "Resolved version: $VERSION"
 
-      - name: Resolve artifact suffix
-        id: artifact
-        shell: bash
-        run: |
-          SUFFIX="${{ github.ref_name }}"
-          echo "suffix=${SUFFIX//\//-}" >> $GITHUB_OUTPUT
-
+      # From the run that built them: find-build's when there is one, else this one
+      # (without a token the action reads the current run).
       - name: Download Linux artifact
         uses: actions/download-artifact@v4
         with:
-          name: linux-artifact-${{ steps.artifact.outputs.suffix }}
+          name: linux-lean
           path: .fly/bootstrap/linux
+          run-id: ${{ needs.find-build.outputs.linux_run || github.run_id }}
+          github-token: ${{ needs.find-build.outputs.reuse == 'true' && github.token || '' }}
 
       - name: Download Windows artifact
         uses: actions/download-artifact@v4
         with:
-          name: windows-artifact-${{ steps.artifact.outputs.suffix }}
+          name: windows-lean
           path: .fly/bootstrap/windows
+          run-id: ${{ needs.find-build.outputs.windows_run || github.run_id }}
+          github-token: ${{ needs.find-build.outputs.reuse == 'true' && github.token || '' }}
 
       - name: Download macOS artifact
         uses: actions/download-artifact@v4
         with:
-          name: macos-artifact-${{ steps.artifact.outputs.suffix }}
+          name: macos-lean
           path: .fly/bootstrap/macos
+          run-id: ${{ needs.find-build.outputs.macos_run || github.run_id }}
+          github-token: ${{ needs.find-build.outputs.reuse == 'true' && github.token || '' }}
 
       - name: Package Linux
         run: |

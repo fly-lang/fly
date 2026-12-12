@@ -4,10 +4,9 @@ on:
   workflow_call:
     inputs:
       debug_symbols:
-        description: '"1" embeds DWARF (crash → source line); "0" for lean release artifacts.'
-        required: false
+        description: '"1" embeds DWARF (crash → source line); "0" builds lean, as a release ships.'
+        required: true
         type: string
-        default: "1"
   push:
     paths-ignore:
       - '.github/workflows/**'
@@ -27,15 +26,21 @@ jobs:
 
   build-windows:
     runs-on: windows-latest
-    # Emit DWARF into every stage (the seed at stage 1, the self-host from stage 2)
-    # so a crash symbolizes to a source line via llvm-symbolizer. release.yml
-    # passes debug_symbols="0" for lean artifacts; plain push /
-    # workflow_dispatch default to "1".
-    env:
-      FLY_DEBUG_SYMBOLS: ${{ inputs.debug_symbols == '0' && '0' || '1' }}
 
     steps:
       - uses: actions/checkout@v4
+
+      # FLY_DEBUG_SYMBOLS for every step below. "1" emits DWARF into every stage, so a
+      # crash symbolizes to a source line. "0" is the lean build a release ships: on the
+      # version commit of a release this run builds the files release.yml publishes.
+      - name: Choose debug symbols or lean
+        id: flavor
+        shell: bash
+        run: |
+          DEBUG=$(bash ./ci/build_flavor.sh "${{ github.event_name }}" "${{ inputs.debug_symbols }}")
+          echo "FLY_DEBUG_SYMBOLS=$DEBUG" >> $GITHUB_ENV
+          echo "debug=$DEBUG" >> $GITHUB_OUTPUT
+          echo "FLY_DEBUG_SYMBOLS=$DEBUG"
 
       # NO Visual Studio / Windows SDK: the Windows toolchain targets
       # x86_64-w64-windows-gnu (UCRT) and links with the fork's own lld (as ld.lld)
@@ -212,8 +217,11 @@ jobs:
         id: artifact
         shell: bash
         run: |
+          # windows-lean is what release.yml publishes (ci/find_release_build.sh).
           BRANCH="${{ github.ref_name }}"
-          echo "artifact_name=windows-artifact-${BRANCH//\//-}" >> $GITHUB_OUTPUT
+          NAME="windows-artifact-${BRANCH//\//-}"
+          if [ "${{ steps.flavor.outputs.debug }}" = "0" ]; then NAME="windows-lean"; fi
+          echo "artifact_name=$NAME" >> $GITHUB_OUTPUT
 
       - uses: actions/upload-artifact@v4
         with:
