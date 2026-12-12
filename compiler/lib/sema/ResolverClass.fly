@@ -1196,6 +1196,12 @@ public class ResolverClass {
         r.enterScope()
         SymbolTable mscope = r.getCurrentScope()
         SemaClassMethod meth = SemaBuilder.CreateClassMethod(cls, node, mscope)
+        // every type of the declaration, its constraints included, is looked up
+        // in this method: in the one before, a static one, the class's type
+        // parameters do not exist (ResolverType.classTypeParamInStatic,
+        // fly-lang/fly#442)
+        SemaFunctionBase outerFn = r.getCurrentFunction()
+        r.setCurrentFunctionBase(meth)
         ResolverClass.checkMemberPlacement(r, cls, node.getModifiers())
         // a generic method's own type parameters (fly-lang/fly#385), and the
         // class's ones it restates to restrict them (fly-lang/fly#386)
@@ -1331,7 +1337,6 @@ public class ResolverClass {
             }
         }
 
-        r.setCurrentFunctionBase(meth)
         ResolverClass.resolveMethodSignature(r, meth, node)
 
         // a generic method is not virtual: it overrides nothing and nothing
@@ -1478,6 +1483,7 @@ public class ResolverClass {
             sym.setParamTypes(meth.getParamTypes())
             r.addSymbol(sym)
         }
+        r.setCurrentFunctionBase(outerFn)
     }
 
     // resolveMethodSignature — the parameters and the return types of `meth`,

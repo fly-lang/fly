@@ -1,5 +1,7 @@
 namespace probe.gstatic
 
+import fly.data.Comparable
+
 // The archive side of the probe (compiler/test/probes/LibProbeSuite.fly): a
 // generic class with static fields (fly-lang/fly#366) and static methods
 // (fly-lang/fly#427). They are one variable
@@ -24,6 +26,12 @@ public class Tally<T> {
     // instances, defined here (fly-lang/fly#427)
     public static int twice(const int n) {
         return n * 2
+    }
+
+    // over — a method that restricts T, declared after a static one: T is the
+    // class's here (fly-lang/fly#442)
+    public bool over<T : Comparable<T>>(const T o) {
+        return this.value.compare(o) > 0
     }
 
     // first — a static method with a type parameter of its own: the program

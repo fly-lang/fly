@@ -32,6 +32,9 @@ void main() {
     if probe.gstatic.Tally.first<int>(4, 5) != 4 {
         fail 7, "a static generic method of a generic from a header"
     }
+    if b.over(1) == false || a.over(1) || c.over("y") {
+        fail 8, "a method that restricts T after a static one, from a header"
+    }
     delete a
     delete b
     delete c
