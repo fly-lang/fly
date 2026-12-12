@@ -292,6 +292,9 @@ public class Builder {
         if bp.getErrorTrace() == false {
             f = str.concat(f, " --no-error-trace")
         }
+        if bp.getTraceCalls() {
+            f = str.concat(f, " --trace-calls")
+        }
         if str.isEmpty(bp.getDebugPrefixMap()) == false {
             f += " --debug-prefix-map={bp.getDebugPrefixMap()}"
         }
@@ -415,6 +418,9 @@ public class Builder {
         }
         if bp.getErrorTrace() == false {
             proc.argsAdd(h, "--no-error-trace")
+        }
+        if bp.getTraceCalls() {
+            proc.argsAdd(h, "--trace-calls")
         }
         List<string> pairs = this.prefixMapPairs(bp.getDebugPrefixMap())
         int pk = 0

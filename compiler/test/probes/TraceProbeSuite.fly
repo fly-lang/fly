@@ -1,0 +1,162 @@
+namespace fly.compiler.test.probes
+
+import fly.os.fs
+import fly.os.env
+import fly.os.path
+import fly.str
+import fly.assert
+import fly.data.List
+
+// ─────────────────────────────────────────────────────────────────────────────
+// TraceProbeSuite — what a program built with `--trace-calls` logs when it runs
+// (compiler/probes/trace, fly-lang/fly#236): the values of each call, what it
+// returns and the failure that leaves it, at FLY_LOG_LEVEL=trace; nothing at the
+// default level. Each probe:
+//   main.fly     the program;
+//   expect.txt   line 1: the exit code it must end with, or `fail N`;
+//   trace.txt    what stderr must be at FLY_LOG_LEVEL=trace, without the date
+//                and time each line starts with and with `@0x#` for the address
+//                of an object;
+//   quiet.txt    what stderr must be without FLY_LOG_LEVEL (absent: nothing).
+// stdout must be the same in both runs. Line endings are ignored.
+// ─────────────────────────────────────────────────────────────────────────────
+
+// isHex — is byte `b` a digit of base 16 as fly.log writes one?
+bool isHex(const byte b) {
+    return (b >= 48 && b <= 57) || (b >= 97 && b <= 102)
+}
+
+// plainTrace — the lines of `text` as trace.txt spells them: no date and time in
+// front of a log line, `@0x#` for an address.
+string plainTrace(const string text) {
+    List<string> ls = str.split(norm(text), "\n")
+    string r = ""
+    bool first = true
+    for one in ls {
+        string l = one
+        if str.len(l) > 20 && str.byteAt(l, 4) == 45 && str.byteAt(l, 19) == 32 && str.byteAt(l, 20) == 91 {
+            l = str.substring(l, 20, str.len(l))
+        }
+        string kept = ""
+        int from = 0
+        int at = str.indexOfFrom(l, "@0x", 0)
+        while at >= 0 {
+            int end = at + 3
+            while end < str.len(l) && isHex(str.byteAt(l, end)) {
+                end = end + 1
+            }
+            kept += str.substring(l, from, at)
+            kept += "@0x#"
+            from = end
+            at = str.indexOfFrom(l, "@0x", end)
+        }
+        kept += str.substring(l, from, str.len(l))
+        if first == false {
+            r += "\n"
+        }
+        first = false
+        r += kept
+    }
+    delete ls
+    return r
+}
+
+// traceProbes — every probe of compiler/probes/trace, built with --trace-calls,
+// logs exactly its trace.txt at FLY_LOG_LEVEL=trace and its quiet.txt without.
+// Returns the probes that failed ("" when none).
+string traceProbes() {
+    begin()
+    string fly = flyUnderTest()
+    string root = probeRoot("trace")
+    List<string> names = entryNames(root, true)
+    string failed = ""
+    for name in names {
+        string src = path.join(root, name)
+        List<string> want = fileLines(path.join(src, "expect.txt"))
+        int perr = 0
+        string ends = str.trim(want.get(0))
+        int wantCode = 0
+        if str.startsWith(ends, "fail ") {
+            wantCode = failStatus(str.toInt(str.substring(ends, 5, str.len(ends)), perr))
+        } else {
+            wantCode = exitCode(str.toInt(ends, perr))
+        }
+        delete want
+        string wantTrace = norm(readText(path.join(src, "trace.txt")))
+        string wantQuiet = norm(readText(path.join(src, "quiet.txt")))
+
+        string dir = freshOut("trace", name)
+        List<string> args = new List<string>()
+        addTarget(args)
+        args.add("--trace-calls")
+        args.add("--debug-prefix-map={src}/=")
+        args.add("--src-dir")
+        args.add(src)
+        args.add("-o")
+        args.add(exeName(name))
+        args.add("--out-dir")
+        args.add(dir)
+        int code = 0
+        string out = ""
+        string err = ""
+        code, out, err = run(fly, args, dir, "compile")
+        delete args
+        string exe = path.join(dir, exeName(name))
+        if code != 0 || fs.exists(exe) == false {
+            bad(name, "does not compile")
+            show(str.concat(out, err), 5)
+            failed = addFail(failed, name)
+        } else {
+            List<string> none = new List<string>()
+            string was = env.get("FLY_LOG_LEVEL")
+            env.set("FLY_LOG_LEVEL", "trace")
+            int tcode = 0
+            string tout = ""
+            string terr = ""
+            tcode, tout, terr = run(exe, none, dir, "trace")
+            env.del("FLY_LOG_LEVEL")
+            int qcode = 0
+            string qout = ""
+            string qerr = ""
+            qcode, qout, qerr = run(exe, none, dir, "quiet")
+            if str.isEmpty(was) == false {
+                env.set("FLY_LOG_LEVEL", was)
+            }
+            delete none
+            string gotTrace = plainTrace(terr)
+            string gotQuiet = norm(qerr)
+            if tcode != wantCode || qcode != wantCode {
+                bad(name, "exit {tcode} traced and {qcode} quiet, expected {wantCode}")
+                failed = addFail(failed, name)
+            } elsif str.equals(gotTrace, wantTrace) == false {
+                bad(name, "the trace differs; expected:")
+                show(wantTrace, 60)
+                show("got:", 1)
+                show(gotTrace, 60)
+                failed = addFail(failed, name)
+            } elsif str.equals(gotQuiet, wantQuiet) == false {
+                bad(name, "stderr without FLY_LOG_LEVEL differs; expected:")
+                show(wantQuiet, 10)
+                show("got:", 1)
+                show(gotQuiet, 10)
+                failed = addFail(failed, name)
+            } elsif str.equals(norm(tout), norm(qout)) == false {
+                bad(name, "stdout differs between the two runs")
+                failed = addFail(failed, name)
+            } else {
+                ok(name)
+            }
+        }
+    }
+    delete names
+    return failed
+}
+
+suite TraceProbeSuite {
+
+    void traceTest() {
+        case "every trace probe logs its calls with their values, exactly": {
+            assert.assertStr(traceProbes(), "", 1)
+        }
+    }
+}

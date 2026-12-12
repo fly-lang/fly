@@ -1,0 +1,90 @@
+namespace fly.compiler.codegen
+
+import fly.data.List
+import fly.str
+
+// ─────────────────────────────────────────────────────────────────────────────
+// TraceText — the text of one `--trace-calls` line while CodeGenTrace puts it
+// together (fly-lang/fly#236): pieces of constant text and, between them, the
+// values the program holds when it runs. Piece `i` is the text before value
+// `i`; `tail` is the text after the last value.
+// ─────────────────────────────────────────────────────────────────────────────
+
+public class TraceText {
+
+    List<string> texts      // the text before each value
+    List<pointer> vals      // each value, as CodeGenInterp writes one
+    List<int> kinds         // how it is written (CodeGenInterp.bytesPart() …)
+    List<int> widths        // the most bytes a number takes, 0 for a string
+    List<int> owned         // 1: a string made for this line, given back once copied
+    string tail
+
+    public TraceText() {
+        this.texts = new List<string>()
+        this.vals = new List<pointer>()
+        this.kinds = new List<int>()
+        this.widths = new List<int>()
+        this.owned = new List<int>()
+        this.tail = ""
+    }
+
+    delete() {
+        delete this.texts
+        delete this.vals
+        delete this.kinds
+        delete this.widths
+        delete this.owned
+    }
+
+    // text — more constant text.
+    public void text(const string s) {
+        this.tail = str.concat(this.tail, s)
+    }
+
+    // value — a value after the text so far.
+    public void value(const pointer v, const int kind, const int width, const bool owns) {
+        this.texts.add(this.tail)
+        this.tail = ""
+        this.vals.add(v)
+        this.kinds.add(kind)
+        this.widths.add(width)
+        if owns {
+            this.owned.add(1)
+        } else {
+            this.owned.add(0)
+        }
+    }
+
+    public int count() {
+        return (int)this.vals.size()
+    }
+
+    public string textAt(const int i) {
+        return this.texts.get(i)
+    }
+
+    public pointer valueAt(const int i) {
+        return this.vals.get(i)
+    }
+
+    public int kindAt(const int i) {
+        return this.kinds.get(i)
+    }
+
+    public int widthAt(const int i) {
+        return this.widths.get(i)
+    }
+
+    public bool ownsAt(const int i) {
+        return this.owned.get(i) == 1
+    }
+
+    public string getTail() {
+        return this.tail
+    }
+
+    // isEmpty — no text and no value.
+    public bool isEmpty() {
+        return this.vals.size() == 0 && str.isEmpty(this.tail)
+    }
+}

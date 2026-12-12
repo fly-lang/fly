@@ -672,14 +672,28 @@ public void err_consume(const pointer slot, const int mode) {
 }
 
 // err_text — a text of the failure in `slot` as a new string, written to `to` (the
-// address of its bytes, then its length): `what` 2 its message, 3 its trace.
+// address of its bytes, then its length): `what` 2 its message, 3 its trace, 1 its
+// code as the report names it, then ": " and its message when it has one (what
+// `--trace-calls` logs, fly-lang/fly#236). The failure is only read.
 public void err_text(const pointer slot, const int what, const pointer to) {
     pointer t = 0
     txNew(t)
     int code = 0
     llvm.ptrReadInt(slot, 0, code)
     if code != 0 {
-        if what == 2 {
+        if what == 1 {
+            long desc = 0
+            llvm.ptrReadLong(slot, 16, desc)
+            txName(t, code, (pointer)desc)
+            long msg = 0
+            llvm.ptrReadLong(slot, 8, msg)
+            int n = 0
+            cLen((pointer)msg, n)
+            if n > 0 {
+                txLit(t, ": ")
+                txStr(t, (pointer)msg)
+            }
+        } elsif what == 2 {
             long msg = 0
             llvm.ptrReadLong(slot, 8, msg)
             txStr(t, (pointer)msg)

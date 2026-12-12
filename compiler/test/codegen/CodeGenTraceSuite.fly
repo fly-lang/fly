@@ -13,15 +13,17 @@ import fly.test.util.*
 
 // ─────────────────────────────────────────────────────────────────────────────
 // CodeGenTraceSuite — `--trace-calls` instrumentation (codegen/CodeGenTrace.fly):
-// with CodeGenOptions.traceCalls on, every user function/method body gets a
-// fly.log enter hook in its entry block and an exit/exitFail hook before each
-// `ret void`. The hook symbols are hardcoded in CodeGenTrace; the mangling
-// cross-check case pins them to what the mangler actually produces for the
-// real fly.log signatures, so a mangling change cannot silently detach them.
+// with CodeGenOptions.traceCalls on, every user function/method body logs its
+// call through fly.log in its entry block and its return, or the failure that
+// leaves it, before each `ret void`, with the values (fly-lang/fly#236). The
+// hook symbols are hardcoded in CodeGenTrace; the mangling cross-check case
+// pins them to what the mangler actually produces for the real fly.log
+// signatures, so a mangling change cannot silently detach them. What a program
+// prints is checked by compiler/test/probes/TraceProbeSuite.
 //
 // Assert codes: 91-93 reserved by fly.test.util-shaped helpers, 1xx free functions,
 // 2xx methods, 3xx fail/handle exits, 4xx the off/exclusion gates, 5xx the
-// mangling cross-check.
+// mangling cross-check, 6xx how each kind of value is written.
 // ─────────────────────────────────────────────────────────────────────────────
 
 // cgIRTrace — fly.test.util cgIR with traceCalls switched on before generate().
@@ -63,16 +65,16 @@ string cgIRTrace(const string src) {
 suite CodeGenTraceSuite {
 
     void freeFunctionTest() {
-        case "a free function gets enter and exit hooks with its pretty name": {
+        case "a free function logs its call and its return with its pretty name": {
             string ir = cgIRTrace("
                 int square(const int n) \{ return n * n \}
                 void main() \{ int x = square(3) \}
             ")
-            assert.assertTrue(str.contains(ir, "call void @_F7fly.log5enter_Ss"), 101)
-            assert.assertTrue(str.contains(ir, "call void @_F7fly.log4exit_Ss"), 102)
+            assert.assertTrue(str.contains(ir, "call void @_F7fly.log9enterWith_Ss_Ss"), 101)
+            assert.assertTrue(str.contains(ir, "call void @_F7fly.log8exitWith_Ss_Ss"), 102)
             assert.assertTrue(str.contains(ir, "square"), 103)
         }
-        case "an explicit return also routes through the exit hook": {
+        case "an explicit return of a function without a value goes through exit": {
             string ir = cgIRTrace("
                 void early(const int n) \{
                     if n > 0 \{ return \}
@@ -81,31 +83,53 @@ suite CodeGenTraceSuite {
                 void main() \{ early(1) \}
             ")
             assert.assertTrue(str.contains(ir, "call void @_F7fly.log4exit_Ss"), 104)
+            assert.assertEqI(str.count(ir, "call void @_F7fly.log8exitWith_Ss_Ss"), 0, 105)
+        }
+        case "the values are put together only when fly.log.tracing() says so": {
+            string ir = cgIRTrace("
+                int square(const int n) \{ return n * n \}
+            ")
+            // once for the call, once for the return
+            assert.assertEqI(str.count(ir, "call void @_F7fly.log7tracing_b"), 2, 106)
+            assert.assertTrue(str.contains(ir, "label %trace.on, label %trace.cont"), 107)
+        }
+        case "a function without parameters asks nothing before its call is logged": {
+            string ir = cgIRTrace("
+                void idle() \{ \}
+            ")
+            assert.assertTrue(str.contains(ir, "call void @_F7fly.log9enterWith_Ss_Ss"), 108)
+            assert.assertEqI(str.count(ir, "call void @_F7fly.log7tracing_b"), 0, 109)
         }
     }
 
     void methodTest() {
-        case "a class method is traced as ns-less Class.method": {
+        case "a class method is traced as ns-less Class.method, with its object": {
             string ir = cgIRTrace("
                 public class Box \{
                     int v
                     public Box(const int v) \{ this.v = v \}
                     public int get() \{ return this.v \}
+                    public static int one() \{ return 1 \}
                 \}
-                void main() \{ Box b = new Box(7)  int x = b.get() \}
+                void main() \{ Box b = new Box(7)  int x = b.get()  int y = Box.one()  delete b \}
             ")
-            assert.assertTrue(str.contains(ir, "call void @_F7fly.log5enter_Ss"), 201)
+            assert.assertTrue(str.contains(ir, "call void @_F7fly.log9enterWith_Ss_Ss"), 201)
             assert.assertTrue(str.contains(ir, "Box.get"), 202)
+            // `this=` and the object, in the constructor and in get(); not in one()
+            assert.assertTrue(str.contains(ir, "c\"this=\\00\""), 203)
+            assert.assertEqI(str.count(ir, "call void @_F7fly.log3ref_Ss_pz_Ss"), 2, 204)
         }
     }
 
     void failExitTest() {
-        case "an unhandled fail exits through exitFail": {
+        case "a failure that leaves the function is logged as the runtime names it": {
             string ir = cgIRTrace("
                 void risky(const int n) \{ if n > 0 \{ fail 7 \} \}
                 void main() \{ risky(1) \}
             ")
-            assert.assertTrue(str.contains(ir, "call void @_F7fly.log8exitFail_Ss"), 301)
+            assert.assertTrue(str.contains(ir, "call void @_F7fly.log12exitFailWith_Ss_Ss"), 301)
+            // its text: read from the function's own slot, which stays as it is
+            assert.assertTrue(str.contains(ir, "call void @err_text(ptr %0, i32 1, ptr %tr.fail"), 304)
         }
         case "a fail inside its own handle is not a function exit": {
             string ir = cgIRTrace("
@@ -113,8 +137,16 @@ suite CodeGenTraceSuite {
                 void main() \{ int x = 1 \}
             ")
             // consuming a failure cannot fail (fly-lang/fly#445): no exit at all
-            assert.assertEqI(str.count(ir, "call void @_F7fly.log8exitFail_Ss"), 0, 302)
+            assert.assertEqI(str.count(ir, "call void @_F7fly.log12exitFailWith_Ss_Ss"), 0, 302)
             assert.assertTrue(str.contains(ir, "call void @_F7fly.log4exit_Ss"), 303)
+        }
+        case "a hook never gets the slot of the failure in flight": {
+            string ir = cgIRTrace("
+                void risky(const int n) \{ if n > 0 \{ fail 7 \} \}
+            ")
+            assert.assertEqI(str.count(ir, "call void @_F7fly.log12exitFailWith_Ss_Ss(ptr %0"), 0, 305)
+            assert.assertEqI(str.count(ir, "call void @_F7fly.log9enterWith_Ss_Ss(ptr %0"), 0, 306)
+            assert.assertEqI(str.count(ir, "call void @_F7fly.log7tracing_b(ptr %0"), 0, 307)
         }
     }
 
@@ -140,13 +172,70 @@ suite CodeGenTraceSuite {
         case "the real fly.log hook signatures mangle to the hardcoded symbols": {
             string ir = cgIR("
                 namespace fly.log
-                public void enter(const string name) \{ \}
                 public void exit(const string name) \{ \}
-                public void exitFail(const string name) \{ \}
+                bool tracing() \{ return false \}
+                void enterWith(const string name, const string args) \{ \}
+                void exitWith(const string name, const string value) \{ \}
+                void exitFailWith(const string name, const string what) \{ \}
+                string quoted(const string s) \{ return s \}
+                string ref(const string typeName, const pointer p) \{ return typeName \}
             ")
-            assert.assertTrue(str.contains(ir, "define void @_F7fly.log5enter_Ss"), 501)
-            assert.assertTrue(str.contains(ir, "define void @_F7fly.log4exit_Ss"), 502)
-            assert.assertTrue(str.contains(ir, "define void @_F7fly.log8exitFail_Ss"), 503)
+            assert.assertTrue(str.contains(ir, "define void @_F7fly.log4exit_Ss("), 502)
+            assert.assertTrue(str.contains(ir, "define void @_F7fly.log7tracing_b("), 504)
+            assert.assertTrue(str.contains(ir, "define void @_F7fly.log9enterWith_Ss_Ss("), 505)
+            assert.assertTrue(str.contains(ir, "define void @_F7fly.log8exitWith_Ss_Ss("), 506)
+            assert.assertTrue(str.contains(ir, "define void @_F7fly.log12exitFailWith_Ss_Ss("), 507)
+            assert.assertTrue(str.contains(ir, "define void @_F7fly.log6quoted_Ss_Ss("), 508)
+            assert.assertTrue(str.contains(ir, "define void @_F7fly.log3ref_Ss_pz_Ss("), 509)
+        }
+    }
+
+    void valueTest() {
+        case "numbers are written in place by the runtime, as in an interpolated string": {
+            string ir = cgIRTrace("
+                void f(const int a, const ulong b, const double c) \{ \}
+            ")
+            assert.assertTrue(str.contains(ir, "c\"a=\\00\""), 601)
+            assert.assertTrue(str.contains(ir, "c\", b=\\00\""), 602)
+            assert.assertTrue(str.contains(ir, "@str_put_long"), 603)
+            assert.assertTrue(str.contains(ir, "@str_put_ulong"), 604)
+            assert.assertTrue(str.contains(ir, "@str_put_double"), 605)
+        }
+        case "a string is quoted by fly.log and given back once copied": {
+            string ir = cgIRTrace("
+                void f(const string s) \{ \}
+            ")
+            assert.assertEqI(str.count(ir, "call void @_F7fly.log6quoted_Ss_Ss"), 1, 606)
+            // the quoted string, then the line itself
+            assert.assertEqI(str.count(ir, "call void @str_release"), 2, 607)
+        }
+        case "a bool and an enum value are their names": {
+            string ir = cgIRTrace("
+                enum Mode \{ FAST, SLOW \}
+                void f(const bool on, const Mode m) \{ \}
+            ")
+            assert.assertTrue(str.contains(ir, "tr.bool"), 608)
+            assert.assertTrue(str.contains(ir, "interp.name"), 609)
+        }
+        case "a struct shows its fields, an array its length, an object its class": {
+            string ir = cgIRTrace("
+                struct P \{ int x  int y \}
+                class Box \{ int v \}
+                void f(const P p, const int[] xs, const Box b) \{ \}
+            ")
+            assert.assertTrue(str.contains(ir, "c\"p=\{x=\\00\""), 610)
+            assert.assertTrue(str.contains(ir, "c\", y=\\00\""), 611)
+            assert.assertTrue(str.contains(ir, "c\"\}, xs=int[\\00\""), 612)
+            assert.assertTrue(str.contains(ir, "c\"], b=\\00\""), 613)
+            assert.assertEqI(str.count(ir, "call void @_F7fly.log3ref_Ss_pz_Ss"), 1, 614)
+        }
+        case "every returned value is logged": {
+            string ir = cgIRTrace("
+                int, string two() \{ return 1, \"a\" \}
+            ")
+            assert.assertEqI(str.count(ir, "call void @_F7fly.log8exitWith_Ss_Ss"), 1, 615)
+            assert.assertTrue(str.contains(ir, "c\", \\00\""), 616)
+            assert.assertEqI(str.count(ir, "call void @_F7fly.log6quoted_Ss_Ss"), 1, 617)
         }
     }
 }
