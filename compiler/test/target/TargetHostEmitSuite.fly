@@ -40,7 +40,7 @@ suite TargetHostEmitSuite {
             // `void main()`: a main that declares a return type is rejected now
             // (the exit code comes from the error protocol, never from `out`), and
             // this suite only needs SOME module to emit an object for.
-            Parser p = new Parser("void main() \x7B \x7D")
+            Parser p = new Parser("void main() \{ \}")
             ASTModule m = p.parseModule("hostemit")
             assert.assertTrue(p.isSuccess(), 3)
             List<ASTModule> mods = new List<ASTModule>()

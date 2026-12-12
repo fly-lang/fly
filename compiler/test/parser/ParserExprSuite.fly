@@ -35,21 +35,21 @@ suite ParserExprSuite {
     // in the parentheses, then `{`; a parenthesized expression or a cast is none
     void lambdaTest() {
         case "a lambda": {
-            Parser p = new Parser("(const int a, const List<int> b) \x7B return a \x7D")
+            Parser p = new Parser("(const int a, const List<int> b) \{ return a \}")
             ASTExpr e = p.parseExpr()
             assert.assertTrue(p.isSuccess(), 11)
             assert.assertTrue(e.asLambda() != null, 12)
             delete p
         }
         case "a lambda with no parameter": {
-            Parser p = new Parser("() \x7B \x7D")
+            Parser p = new Parser("() \{ \}")
             ASTExpr e = p.parseExpr()
             assert.assertTrue(p.isSuccess(), 13)
             assert.assertTrue(e.asLambda() != null, 14)
             delete p
         }
         case "a lambda taking a function value": {
-            Parser p = new Parser("(const (int)(const int) nofail f, int[] xs) \x7B return f(xs[0]) \x7D")
+            Parser p = new Parser("(const (int)(const int) nofail f, int[] xs) \{ return f(xs[0]) \}")
             ASTExpr e = p.parseExpr()
             assert.assertTrue(p.isSuccess(), 15)
             assert.assertTrue(e.asLambda() != null, 16)

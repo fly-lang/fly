@@ -53,8 +53,8 @@ int gitIn(const string dir, const string args) {
 // commitTagged — write the package's Manifest.fly at `version`, commit it and
 // tag it v<version>; the exit code of the last git step that failed, else 0.
 int commitTagged(const string repo, const string version) {
-    string man = "class Manifest : fly.meta.Manifest \x7B\n    string name = \"json\"\n"
-    man = str.concat(man, str.concat("    string version = \"", str.concat(version, "\"\n\x7D\n")))
+    string man = "class Manifest : fly.meta.Manifest \{\n    string name = \"json\"\n"
+    man = str.concat(man, str.concat("    string version = \"", str.concat(version, "\"\n\}\n")))
     fs.writeStr(str.concat(repo, "/Manifest.fly"), man, 420)
     int rc = gitIn(repo, "add Manifest.fly")
     if rc == 0 {

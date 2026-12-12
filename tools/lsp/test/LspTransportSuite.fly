@@ -133,9 +133,9 @@ suite LspTransportSuite {
     // ── framing ──────────────────────────────────────────────────────────────
     void framingTest() {
         case "a frame is Content-Length, CRLFCRLF, then exactly that many bytes": {
-            string f = lsp.frameFor("\x7B\x7D")
+            string f = lsp.frameFor("\{\}")
             assert.assertTrue(str.startsWith(f, "Content-Length: 2"), 101)
-            assert.assertTrue(str.endsWith(f, "\x7B\x7D"), 102)
+            assert.assertTrue(str.endsWith(f, "\{\}"), 102)
             // The four separator bytes are REAL CR LF CR LF, not the two-character
             // escapes a raw-escape dialect would give a careless author. A text-mode
             // fd on Windows rewrites exactly these, which is why setBinaryMode exists.
@@ -164,7 +164,7 @@ suite LspTransportSuite {
             mem.writeByte(bq, 0, 34)
             string bqs = str.fromBytes(bq, 1)
             mem.free(bq, 0)
-            string body = str.concat("\x7B", str.concat(bqs, str.concat("k", bqs)))
+            string body = str.concat("\{", str.concat(bqs, str.concat("k", bqs)))
             string f = lsp.frameFor(body)
             assert.assertTrue(str.contains(f,
                 str.concat("Content-Length: ", str.convert(str.len(body)))), 107)
@@ -215,7 +215,7 @@ suite LspTransportSuite {
             pointer n = lsp.idNodeOf("5")
             assert.assertTrue(json.isNumber(n), 214)
             json.freeValue(n)
-            pointer bad = lsp.idNodeOf("\x7B\x7B\x7B")
+            pointer bad = lsp.idNodeOf("\{\{\{")
             assert.assertTrue(json.isNull(bad), 215)
             json.freeValue(bad)
         }

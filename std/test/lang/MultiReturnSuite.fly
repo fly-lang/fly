@@ -123,10 +123,8 @@ suite MultiReturnSuite {
         }
         case "four values": {
             long n = 0
-            long n2 = 0
-            long n3 = 0
             long n4 = 0
-            n, n2, n3, n4 = quad(5)
+            n, _, _, n4 = quad(5)
             assert.assertEqL(n, 5, 202)
             assert.assertEqL(n4, 20, 206)
         }
@@ -229,8 +227,7 @@ suite MultiReturnSuite {
     void callExprTest() {
         case "a received value as a call argument": {
             int q = 0
-            int r = 0
-            q, r = divmod(20, 3)
+            q, _ = divmod(20, 3)
             assert.assertEqI(q, 6, 301)
         }
         case "a received value in arithmetic and in a comparison": {
@@ -243,15 +240,13 @@ suite MultiReturnSuite {
         }
         case "a received value as the argument of another multi-return call": {
             int q = 0
-            int r = 0
-            q, r = divmod(100, 7)
-            q, r = divmod(q, 2)
+            q, _ = divmod(100, 7)
+            q, _ = divmod(q, 2)
             assert.assertEqI(q, 7, 305)
         }
         case "a received string feeds a string function": {
             string l = ""
-            string r = ""
-            l, r = splitPair()
+            l, _ = splitPair()
             assert.assertEqI(str.len(l), 4, 306)
         }
     }

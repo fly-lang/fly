@@ -20,8 +20,8 @@ suite FrontendStatsSuite {
             assert.assertEqI(fe.getStatHeaderModules(), 0, 3)
             assert.assertEqI(fe.getStatDirsScanned(), 0, 4)
             string js = fe.statsJson()
-            assert.assertTrue(str.startsWith(js, "\x7B"), 5)
-            assert.assertTrue(str.endsWith(js, "\x7D"), 6)
+            assert.assertTrue(str.startsWith(js, "\{"), 5)
+            assert.assertTrue(str.endsWith(js, "\}"), 6)
             string q = "\""
             string k1 = str.concat(q, str.concat("input-files", str.concat(q, ":0")))
             assert.assertTrue(str.contains(js, k1), 7)

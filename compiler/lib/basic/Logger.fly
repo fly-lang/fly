@@ -14,17 +14,17 @@ public class Logger {
 
     // Start a record: "<head>{".
     public Logger(const string head) {
-        this.buf = str.concat(head, "\x7B")
+        this.buf = str.concat(head, "\{")
         this.isEmpty = true
     }
 
     // attrStr — append a "key=val" entry, comma-separating from any previous one.
     public void attrStr(const string key, const string val) {
-        string entry = str.concat(str.concat(key, "="), val)
+        string entry = "{key}={val}"
         if this.isEmpty {
             this.buf = str.concat(this.buf, entry)
         } else {
-            this.buf = str.concat(this.buf, str.concat(", ", entry))
+            this.buf += ", {entry}"
         }
         this.isEmpty = false
     }
@@ -43,6 +43,6 @@ public class Logger {
 
     // End the record: append "}" and return the built string.
     public string end() {
-        return str.concat(this.buf, "\x7D")
+        return str.concat(this.buf, "\}")
     }
 }

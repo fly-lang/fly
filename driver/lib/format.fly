@@ -57,10 +57,10 @@ public int cmdFmt(const string pathsSemi, const bool check) {
     while i < np {
         string arg = strlist.segAt(pathsSemi, i)
         if fs.exists(arg) == false {
-            io.printErrLn(str.concat(str.concat("fmt: no such file or directory: '", arg), "'"))
+            io.printErrLn("fmt: no such file or directory: '{arg}'")
             broken = broken + 1
         } elsif path.isDir(arg) == false && str.endsWith(arg, ".fly") == false {
-            io.printErrLn(str.concat(str.concat("fmt: not a Fly source file: '", arg), "'"))
+            io.printErrLn("fmt: not a Fly source file: '{arg}'")
             broken = broken + 1
         } else {
             collectFlyFiles(arg, files)
@@ -81,7 +81,7 @@ public int cmdFmt(const string pathsSemi, const bool check) {
         fm.setFile(f)
         string out = fm.format(src)
         if readable == false {
-            io.printErrLn(str.concat(str.concat("fmt: cannot read '", f), "'"))
+            io.printErrLn("fmt: cannot read '{f}'")
             broken = broken + 1
         } elsif fm.isOk() == false {
             io.printErrLn(str.concat("fmt: does not parse, left as is: ", f))
@@ -98,7 +98,7 @@ public int cmdFmt(const string pathsSemi, const bool check) {
         delete fm
     }
     if check == false {
-        io.printLn(str.concat(str.concat("fmt: ", str.convert(changed)), " file(s) reformatted"))
+        io.printLn("fmt: {changed} file(s) reformatted")
     }
     if broken > 0 {
         delete files

@@ -149,8 +149,7 @@ suite ExecMultiReturnSuite {
     void expressionTest() {
         case "a received value inside arithmetic": {
             int q = 0
-            int m = 0
-            q, m = execMrDivmod(17, 5)
+            q, _ = execMrDivmod(17, 5)
             int r = q * 2 + 1
             assert.assertEqI(r, 7, 201)
         }

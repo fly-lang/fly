@@ -60,11 +60,9 @@ public class TextDiagnostic {
 
     // header — "<file>:<line>:<col>: <level>: <message>".
     public string header(const Diagnostic diag) {
-        string lc = str.concat(str.convert(diag.getLine()),
-                    str.concat(":", str.concat(str.convert(diag.getColumn()), ": ")))
+        string lc = "{diag.getLine()}:{diag.getColumn()}: "
         string lvl = str.concat(diagLevelName(diag.getLevel()), ": ")
-        return str.concat(str.concat(diag.getFilename(), ":"),
-              str.concat(lc, str.concat(lvl, diag.getMessage())))
+        return "{diag.getFilename()}:{lc}{lvl}{diag.getMessage()}"
     }
 
     // render — the full caret diagnostic. Falls back to the header alone when no
@@ -89,7 +87,7 @@ public class TextDiagnostic {
         if tokLen > 1 {
             tilde = str.repeat("~", tokLen - 1)
         }
-        string underline = str.concat(pad, str.concat("^", tilde))
+        string underline = "{pad}^{tilde}"
 
         string nl = "\n"
         return str.concat(head, str.concat(nl,

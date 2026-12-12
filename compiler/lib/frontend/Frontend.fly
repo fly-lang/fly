@@ -214,28 +214,19 @@ public class Frontend {
     // counters (see the field note).
     public void printStats() {
         io.printErrLn("*** Compilation Stats:")
-        io.printErrLn(str.concat(str.convert(this.statInputFiles),
-                             str.concat(" input files parsed, ",
-                             str.concat(str.convert(this.statDepModules), " dependency modules pulled."))))
-        io.printErrLn(str.concat(str.convert(this.statHeaderModules),
-                             str.concat(" header modules loaded, ",
-                             str.concat(str.convert(this.statDirsScanned), " directories scanned."))))
+        io.printErrLn("{this.statInputFiles} input files parsed, {this.statDepModules} dependency modules pulled.")
+        io.printErrLn("{this.statHeaderModules} header modules loaded, {this.statDirsScanned} directories scanned.")
     }
 
     // statsJson — the --stats-file payload (fixed keys, numeric values).
     public string statsJson() {
         string q = "\""
-        string p1 = str.concat(q,
-                str.concat("input-files", str.concat(q, str.concat(":", str.convert(this.statInputFiles)))))
-        string p2 = str.concat(q,
-                str.concat("dep-modules", str.concat(q, str.concat(":", str.convert(this.statDepModules)))))
-        string p3 = str.concat(q,
-                str.concat("header-modules", str.concat(q, str.concat(":", str.convert(this.statHeaderModules)))))
-        string p4 = str.concat(q,
-                str.concat("dirs-scanned", str.concat(q, str.concat(":", str.convert(this.statDirsScanned)))))
-        string body = str.concat(p1, str.concat(",", str.concat(p2,
-                      str.concat(",", str.concat(p3, str.concat(",", p4))))))
-        return str.concat("\x7B", str.concat(body, "\x7D"))
+        string p1 = "{q}input-files{q}:{this.statInputFiles}"
+        string p2 = "{q}dep-modules{q}:{this.statDepModules}"
+        string p3 = "{q}header-modules{q}:{this.statHeaderModules}"
+        string p4 = "{q}dirs-scanned{q}:{this.statDirsScanned}"
+        string body = "{p1},{p2},{p3},{p4}"
+        return "\{{body}\}"
     }
 
     // writeStatsFile — write statsJson() to the --stats-file path; failure warns
@@ -243,7 +234,7 @@ public class Frontend {
     public void writeStatsFile(const string path) {
         fs.writeStr(path, this.statsJson(), 420)
         if fs.exists(path) == false {
-            io.printErrLn(str.concat(str.concat("warning: unable to open statistics output file '", path), "'"))
+            io.printErrLn("warning: unable to open statistics output file '{path}'")
         }
     }
 
@@ -403,8 +394,7 @@ public class Frontend {
             }
             if str.isEmpty(tf0) == false {
                 if this.checkTestFilter(reg, cgo0.getSuiteName(), tf0) == false {
-                    io.printErrLn(str.concat(str.concat("error: --test filter '", tf0),
-                            "' matches no test method in the selected suites"))
+                    io.printErrLn("error: --test filter '{tf0}' matches no test method in the selected suites")
                     delete ctx
                     delete mods
                     delete entryNs
@@ -545,7 +535,7 @@ public class Frontend {
             bool eok = false
             cgm.emitObjectOrAsm(ti, objPath, 1, eok)     // 1 = object
             if eok == false {
-                io.printErrLn(str.concat(str.concat("error: object emission failed: cannot write '", objPath), "'"))
+                io.printErrLn("error: object emission failed: cannot write '{objPath}'")
                 delete cgm
                 delete ctx
                 delete mods
@@ -596,8 +586,7 @@ public class Frontend {
                 bool eok = false
                 cgm.emitObjectOrAsm(ti, outPath, fileType, eok)
                 if eok == false {
-                    io.printErrLn(str.concat(str.concat("error: object/assembly emission failed: cannot write '", outPath),
-                            "'"))
+                    io.printErrLn("error: object/assembly emission failed: cannot write '{outPath}'")
                     delete cgm
                     delete ctx
                     delete mods
@@ -701,7 +690,7 @@ public class Frontend {
         if isDir {
             what = "error: cannot read directory '"
         }
-        io.printErrLn(str.concat(str.concat(what, p), "'"))
+        io.printErrLn("{what}{p}'")
         this.walkFailed = true
     }
 
@@ -1562,8 +1551,8 @@ public class Frontend {
                 bool caseOnly = str.equals(res.get(k), res.get(i)) == false
                 if bothNs && caseOnly && str.equalsIgnoreCase(res.get(k), res.get(i)) {
                     string msg = str.concat("error: ", mods.get(i).getName())
-                    string msg2 = str.concat(msg, str.concat(" and ", mods.get(k).getName()))
-                    string msg3 = str.concat(msg2, str.concat(" would both write ", res.get(i)))
+                    string msg2 = "{msg} and {mods.get(k).getName()}"
+                    string msg3 = "{msg2} would both write {res.get(i)}"
                     io.printErrLn(str.concat(msg3, ": their namespaces differ only in case"))
                     return false
                 }
@@ -1649,8 +1638,8 @@ public class Frontend {
             while k < res.size() {
                 if str.equalsIgnoreCase(res.get(k), res.get(i)) {
                     string msg = str.concat("error: ", mods.get(i).getName())
-                    string msg2 = str.concat(msg, str.concat(" and ", mods.get(k).getName()))
-                    string msg3 = str.concat(msg2, str.concat(" would both write ", res.get(i)))
+                    string msg2 = "{msg} and {mods.get(k).getName()}"
+                    string msg3 = "{msg2} would both write {res.get(i)}"
                     io.printErrLn(str.concat(msg3, ": give them different namespaces or file names"))
                     delete plain
                     return false
@@ -1716,11 +1705,8 @@ public class Frontend {
             if str.isEmpty(file) {
                 io.printErrLn(sink.getMessage(i))
             } else {
-                string head = str.concat(str.concat(file, ":"),
-                              str.concat(sink.getLine(i), str.concat(":",
-                              str.concat(sink.getCol(i), ": "))))
-                io.printErrLn(str.concat(head, str.concat(sink.getLevelName(i),
-                              str.concat(": ", sink.getText(i)))))
+                string head = "{file}:{sink.getLine(i)}:{sink.getCol(i)}: "
+                io.printErrLn("{head}{sink.getLevelName(i)}: {sink.getText(i)}")
             }
             if this.logger != null {
                 this.logger.add(sink.getLevelName(i), file, sink.getLine(i),
@@ -1768,7 +1754,7 @@ public class Frontend {
         }
         fs.writeStr(path, text, 420)
         if fs.exists(path) == false {
-            io.printErrLn(str.concat(str.concat("warning: unable to open log file '", path), "'"))
+            io.printErrLn("warning: unable to open log file '{path}'")
         }
     }
 }

@@ -127,14 +127,14 @@ suite LexerSuite {
         }
         case "braces": {
             Pool casePool = openPool()
-            Lexer lx = newLexer("()\x7B\x7D")
+            Lexer lx = newLexer("()\{\}")
             Token p1 = lx.next()
             assert.assertStr(lx.tokenText(p1), "(", 22)
             Token p2 = lx.next()
             Token p3 = lx.next()
-            assert.assertStr(lx.tokenText(p3), "\x7B", 24)
+            assert.assertStr(lx.tokenText(p3), "\{", 24)
             Token p4 = lx.next()
-            assert.assertStr(lx.tokenText(p4), "\x7D", 25)
+            assert.assertStr(lx.tokenText(p4), "\}", 25)
             delete lx
             delete casePool
         }

@@ -65,8 +65,8 @@ suite CodeGenTraceSuite {
     void freeFunctionTest() {
         case "a free function gets enter and exit hooks with its pretty name": {
             string ir = cgIRTrace("
-                int square(const int n) \x7B return n * n \x7D
-                void main() \x7B int x = square(3) \x7D
+                int square(const int n) \{ return n * n \}
+                void main() \{ int x = square(3) \}
             ")
             assert.assertTrue(str.contains(ir, "call void @_F7fly.log5enter_Ss"), 101)
             assert.assertTrue(str.contains(ir, "call void @_F7fly.log4exit_Ss"), 102)
@@ -74,11 +74,11 @@ suite CodeGenTraceSuite {
         }
         case "an explicit return also routes through the exit hook": {
             string ir = cgIRTrace("
-                void early(const int n) \x7B
-                    if n > 0 \x7B return \x7D
+                void early(const int n) \{
+                    if n > 0 \{ return \}
                     int y = n
-                \x7D
-                void main() \x7B early(1) \x7D
+                \}
+                void main() \{ early(1) \}
             ")
             assert.assertTrue(str.contains(ir, "call void @_F7fly.log4exit_Ss"), 104)
         }
@@ -87,12 +87,12 @@ suite CodeGenTraceSuite {
     void methodTest() {
         case "a class method is traced as ns-less Class.method": {
             string ir = cgIRTrace("
-                public class Box \x7B
+                public class Box \{
                     int v
-                    public Box(const int v) \x7B this.v = v \x7D
-                    public int get() \x7B return this.v \x7D
-                \x7D
-                void main() \x7B Box b = new Box(7)  int x = b.get() \x7D
+                    public Box(const int v) \{ this.v = v \}
+                    public int get() \{ return this.v \}
+                \}
+                void main() \{ Box b = new Box(7)  int x = b.get() \}
             ")
             assert.assertTrue(str.contains(ir, "call void @_F7fly.log5enter_Ss"), 201)
             assert.assertTrue(str.contains(ir, "Box.get"), 202)
@@ -102,15 +102,15 @@ suite CodeGenTraceSuite {
     void failExitTest() {
         case "an unhandled fail exits through exitFail": {
             string ir = cgIRTrace("
-                void risky(const int n) \x7B if n > 0 \x7B fail 7 \x7D \x7D
-                void main() \x7B risky(1) \x7D
+                void risky(const int n) \{ if n > 0 \{ fail 7 \} \}
+                void main() \{ risky(1) \}
             ")
             assert.assertTrue(str.contains(ir, "call void @_F7fly.log8exitFail_Ss"), 301)
         }
         case "a fail inside its own handle is not a function exit": {
             string ir = cgIRTrace("
-                void guarded() \x7B handle \x7B fail 5 \x7D \x7D
-                void main() \x7B int x = 1 \x7D
+                void guarded() \{ handle \{ fail 5 \} \}
+                void main() \{ int x = 1 \}
             ")
             // one exit only: the failure a handle may raise as it consumes the error (a
             // destructor of its object that fails, fly-lang/fly#260) leaves after the handle;
@@ -123,16 +123,16 @@ suite CodeGenTraceSuite {
     void gatingTest() {
         case "without the flag no hook is emitted at all": {
             string ir = cgIR("
-                int square(const int n) \x7B return n * n \x7D
-                void main() \x7B int x = square(3) \x7D
+                int square(const int n) \{ return n * n \}
+                void main() \{ int x = square(3) \}
             ")
             assert.assertFalse(str.contains(ir, "fly.log"), 401)
         }
         case "the fly.* namespaces are excluded even with the flag on": {
             string ir = cgIRTrace("
                 namespace fly.foo
-                int helper(const int n) \x7B return n + 1 \x7D
-                void main() \x7B int x = helper(1) \x7D
+                int helper(const int n) \{ return n + 1 \}
+                void main() \{ int x = helper(1) \}
             ")
             assert.assertFalse(str.contains(ir, "fly.log"), 402)
         }
@@ -142,9 +142,9 @@ suite CodeGenTraceSuite {
         case "the real fly.log hook signatures mangle to the hardcoded symbols": {
             string ir = cgIR("
                 namespace fly.log
-                public void enter(const string name) \x7B \x7D
-                public void exit(const string name) \x7B \x7D
-                public void exitFail(const string name) \x7B \x7D
+                public void enter(const string name) \{ \}
+                public void exit(const string name) \{ \}
+                public void exitFail(const string name) \{ \}
             ")
             assert.assertTrue(str.contains(ir, "define void @_F7fly.log5enter_Ss"), 501)
             assert.assertTrue(str.contains(ir, "define void @_F7fly.log4exit_Ss"), 502)

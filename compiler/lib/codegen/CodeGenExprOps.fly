@@ -614,7 +614,7 @@ public class CodeGenExprOps {
         if uns {
             sgn = "llvm.u"
         }
-        string head = str.concat(sgn, str.concat(op, ".with.overflow.i"))
+        string head = "{sgn}{op}.with.overflow.i"
         string iname = str.concat(head, str.convert(w))
         pointer i1t
         llvm.int1TypeInContext(cgm.getCtx(), i1t)
@@ -641,7 +641,7 @@ public class CodeGenExprOps {
         llvm.buildExtractValue(b, pair, 0, "val", v)
         pointer o
         llvm.buildExtractValue(b, pair, 1, "ovfbit", o)
-        string what = str.concat("integer overflow in '", str.concat(sym, "'"))
+        string what = "integer overflow in '{sym}'"
         cge.trapIf(o, what, "ovf")
         delete args
         delete ptys
@@ -726,7 +726,7 @@ public class CodeGenExprOps {
         if str.isEmpty(where) {
             return m
         }
-        return str.concat(m, str.concat(" at ", where))
+        return "{m} at {where}"
     }
 
     // failIf — fail with `code` and `what` when `cond` holds, as an index out
@@ -993,7 +993,7 @@ public class CodeGenExprOps {
             }
             pointer lost
             llvm.buildICmp(b, 33, back, v, "fitlost", lost)
-            string what = str.concat("integer overflow: the result does not fit in '", str.concat(lt.getName(), "'"))
+            string what = "integer overflow: the result does not fit in '{lt.getName()}'"
             cge.trapIf(lost, what, "fit")
         }
         v = cge.coerce(v, at, lt)

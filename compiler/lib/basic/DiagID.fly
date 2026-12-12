@@ -357,7 +357,7 @@ public string getDescription(const DiagID id) {
         return "number literal '%0' does not fit '%1'"
     }
     if id == DiagID.err_parser_bad_escape {
-        return "invalid escape sequence '%0' in a string literal: a backslash takes n, t, r, 0, a backslash, a quote, an apostrophe, a brace, xHH (two hex digits) or u\x7BH\x7D (a code point up to 10FFFF); a raw literal between three double quotes keeps backslashes as written"
+        return "invalid escape sequence '%0' in a string literal: a backslash takes n, t, r, 0, a backslash, a quote, an apostrophe, a brace, xHH (two hex digits) or u\{H\} (a code point up to 10FFFF); a raw literal between three double quotes keeps backslashes as written"
     }
     if id == DiagID.err_sema_generic_new_no_args {
         return "'%0' is a generic class: give its type arguments, in the 'new' and in the declaration (for example 'List<int> l = new List<int>()')"
@@ -432,10 +432,10 @@ public string getDescription(const DiagID id) {
         return "unclosed type argument list: expected '>' to close the generic type arguments"
     }
     if id == DiagID.err_parser_expected_lbrace {
-        return "expected '\x7B' to open a block"
+        return "expected '\{' to open a block"
     }
     if id == DiagID.err_parser_unclosed_bracket {
-        return "unclosed block: missing '\x7D'"
+        return "unclosed block: missing '\}'"
     }
     if id == DiagID.err_parser_right_paren {
         return "unclosed '(': missing ')' to match the opening parenthesis"
@@ -444,7 +444,7 @@ public string getDescription(const DiagID id) {
         return "duplicate 'default' label in switch"
     }
     if id == DiagID.err_parser_class_block_unclosed {
-        return "unclosed class or struct body: missing '\x7D'"
+        return "unclosed class or struct body: missing '\}'"
     }
     if id == DiagID.err_parser_new_instance {
         return "expected a class name after 'new'"
@@ -489,10 +489,10 @@ public string getDescription(const DiagID id) {
         return "wildcard import ('.*') cannot be combined with 'as' alias"
     }
     if id == DiagID.err_parser_paren_wrapped_cond {
-        return "conditions are paren-less in Fly: drop the parentheses wrapping the whole condition (write 'if x > 0 \x7B', not 'if (x > 0) \x7B')"
+        return "conditions are paren-less in Fly: drop the parentheses wrapping the whole condition (write 'if x > 0 \{', not 'if (x > 0) \{')"
     }
     if id == DiagID.err_parser_error_type_not_declarable {
-        return "'error' is not a declarable type: a handle block always binds the implicit 'error' variable — write a bare 'handle \x7B \x7D' (it cannot be tied to a named variable), then test 'if error'"
+        return "'error' is not a declarable type: a handle block always binds the implicit 'error' variable — write a bare 'handle \{ \}' (it cannot be tied to a named variable), then test 'if error'"
     }
     if id == DiagID.err_parser_unknown_token {
         return "unknown character '%0'; this character is not part of Fly's syntax"
@@ -549,7 +549,7 @@ public string getDescription(const DiagID id) {
         return "parameter '%0' is never modified; consider declaring it 'const'"
     }
     if id == DiagID.warn_sema_free_not_destructor {
-        return "'delete' does not call 'free()': '%0' has no destructor, write 'delete() \x7B ... \x7D' to release what it owns"
+        return "'delete' does not call 'free()': '%0' has no destructor, write 'delete() \{ ... \}' to release what it owns"
     }
     if id == DiagID.warn_sema_module_name {
         return "file name '%0' is not the namespace, a type or a function of this file"
@@ -588,7 +588,7 @@ public string getDescription(const DiagID id) {
         return "array element of type '%0' does not match the array's element type"
     }
     if id == DiagID.err_sema_cannot_infer_array_type {
-        return "cannot infer the element type of an empty array literal; annotate the target (e.g. 'int[] a = \x7B\x7D')"
+        return "cannot infer the element type of an empty array literal; annotate the target (e.g. 'int[] a = \{\}')"
     }
     if id == DiagID.err_sema_type_mismatch {
         return "cannot assign a value of type '%0' to a variable of type '%1'"
@@ -615,7 +615,7 @@ public string getDescription(const DiagID id) {
         return "'%0' must return a value on every path: this one can reach the end of the body without a 'return'"
     }
     if id == DiagID.err_sema_array_no_size_or_init {
-        return "array declaration must specify either a size (e.g. 'int[10]') or an initializer (e.g. 'int[] = \x7B1,2,3\x7D')"
+        return "array declaration must specify either a size (e.g. 'int[10]') or an initializer (e.g. 'int[] = \{1,2,3\}')"
     }
     if id == DiagID.err_sema_subscript_not_array {
         return "'%0' is not an array; only arrays can be indexed with '[]'"
@@ -813,19 +813,19 @@ public string getDescription(const DiagID id) {
         return "a lambda of type '%0' does not fit the function type '%1'"
     }
     if id == DiagID.err_parser_interp_lone_brace {
-        return "a '\x7D' in a string literal closes nothing: write '\\\x7D' for a brace"
+        return "a '\}' in a string literal closes nothing: write '\\\}' for a brace"
     }
     if id == DiagID.err_parser_interp_unclosed {
-        return "the '\x7B' of this interpolation is not closed on its line: close it with '\x7D', or write '\\\x7B' for a brace"
+        return "the '\{' of this interpolation is not closed on its line: close it with '\}', or write '\\\{' for a brace"
     }
     if id == DiagID.err_parser_interp_empty {
-        return "an interpolation needs an expression between its braces: write '\\\x7B\\\x7D' for two braces"
+        return "an interpolation needs an expression between its braces: write '\\\{\\\}' for two braces"
     }
     if id == DiagID.err_parser_interp_trailing {
-        return "expected '\x7D' after the interpolated expression"
+        return "expected '\}' after the interpolated expression"
     }
     if id == DiagID.err_sema_interp_type {
-        return "a value of type '%0' cannot be interpolated: only a string, an integer, a float or double, a bool or an enum value can; write a call that returns a string, as '\x7Bp.describe()\x7D'"
+        return "a value of type '%0' cannot be interpolated: only a string, an integer, a float or double, a bool or an enum value can; write a call that returns a string, as '\{p.describe()\}'"
     }
     if id == DiagID.err_sema_capture_assign {
         return "'%0' is captured: it cannot be assigned"

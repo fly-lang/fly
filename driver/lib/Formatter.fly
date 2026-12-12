@@ -52,8 +52,7 @@ public class Formatter {
         if this.ok == false {
             return src
         }
-        int pass = 0
-        while pass < 16 {
+        for pass in 0..15 {
             string next = this.layoutPass(cur)
             if this.ok == false {
                 return src
@@ -62,11 +61,9 @@ public class Formatter {
                 break
             }
             cur = next
-            pass = pass + 1
         }
         // the seams the layout leaves where one-liners were expanded
-        int tpass = 0
-        while tpass < 8 {
+        for tpass in 0..7 {
             string next = this.tidyPass(cur)
             if this.ok == false {
                 return src
@@ -75,7 +72,6 @@ public class Formatter {
                 break
             }
             cur = next
-            tpass = tpass + 1
         }
         cur = this.wrapPass(cur)
         if this.ok == false {
@@ -169,11 +165,11 @@ public class Formatter {
         StoringDiagnosticConsumer sink = p.getSink()
         int di = 0
         while di < sink.count() {
-            string at = str.concat(sink.getLine(di), str.concat(":", sink.getCol(di)))
+            string at = "{sink.getLine(di)}:{sink.getCol(di)}"
             if str.isEmpty(this.file) == false {
-                at = str.concat(this.file, str.concat(":", at))
+                at = "{this.file}:{at}"
             }
-            io.printErrLn(str.concat(at, str.concat(": error: ", sink.getText(di))))
+            io.printErrLn("{at}: error: {sink.getText(di)}")
             di = di + 1
         }
     }
@@ -316,7 +312,7 @@ public class Formatter {
         texts.add("")
         starts.add(lb + 1)
         ends.add(first)
-        texts.add(str.concat(" ", str.concat(comment, str.concat("\n", inner))))
+        texts.add(" {comment}\n{inner}")
     }
 
     // tidyPass — fix, around every block, what expanding a one-liner leaves behind:

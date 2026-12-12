@@ -71,23 +71,23 @@ string navFixturePath() {
 void writeNavFixture() {
     string s = "import fly.str\n"
     s = str.concat(s, "\n")
-    s = str.concat(s, "int square(const int n) \x7B\n")
+    s = str.concat(s, "int square(const int n) \{\n")
     s = str.concat(s, "    return n * n\n")
-    s = str.concat(s, "\x7D\n")
+    s = str.concat(s, "\}\n")
     s = str.concat(s, "\n")
-    s = str.concat(s, "void main() \x7B\n")
+    s = str.concat(s, "void main() \{\n")
     s = str.concat(s, "    int base = 3\n")
     s = str.concat(s, "    int result = square(base)\n")
     s = str.concat(s, "    Point p = new Point()\n")
     s = str.concat(s, "    int px = p.getX()\n")
     s = str.concat(s, "    int py = p.x\n")
-    s = str.concat(s, "\x7D\n")
+    s = str.concat(s, "\}\n")
     s = str.concat(s, "\n")
-    s = str.concat(s, "class Point \x7B\n")
+    s = str.concat(s, "class Point \{\n")
     s = str.concat(s, "    int x\n")
-    s = str.concat(s, "    public Point() \x7B this.x = 0 \x7D\n")
-    s = str.concat(s, "    public int getX() \x7B return this.x \x7D\n")
-    s = str.concat(s, "\x7D\n")
+    s = str.concat(s, "    public Point() \{ this.x = 0 \}\n")
+    s = str.concat(s, "    public int getX() \{ return this.x \}\n")
+    s = str.concat(s, "\}\n")
     fs.dirCreateAll(navFixtureDir(), 493)
     fs.writeStr(navFixturePath(), s, 420)
 }
@@ -130,14 +130,14 @@ string enumFixturePath() {
 void writeEnumFixture() {
     string s = "namespace fxenum.e\n"
     s = str.concat(s, "\n")
-    s = str.concat(s, "public enum Color \x7B\n")
+    s = str.concat(s, "public enum Color \{\n")
     s = str.concat(s, "    RED,\n")
     s = str.concat(s, "    GREEN\n")
-    s = str.concat(s, "\x7D\n")
+    s = str.concat(s, "\}\n")
     s = str.concat(s, "\n")
-    s = str.concat(s, "Color pick() \x7B\n")
+    s = str.concat(s, "Color pick() \{\n")
     s = str.concat(s, "    return Color.RED\n")
-    s = str.concat(s, "\x7D\n")
+    s = str.concat(s, "\}\n")
     fs.dirCreateAll(enumFixtureDir(), 493)
     fs.writeStr(enumFixturePath(), s, 420)
 }
@@ -165,7 +165,7 @@ void writeHdrFixture() {
     fs.dirCreateAll("lsp_suite_fx_hdr/app", 493)
     string h = "// fly-abi 2\nnamespace fxhdr.greet\n\npublic string hello()\n"
     fs.writeStr("lsp_suite_fx_hdr/lib/greet.fly.h", h, 420)
-    string m = "namespace fxhdr.app\n\nimport fxhdr.greet\n\nvoid main() \x7B\n    string s = greet.hello()\n\x7D\n"
+    string m = "namespace fxhdr.app\n\nimport fxhdr.greet\n\nvoid main() \{\n    string s = greet.hello()\n\}\n"
     fs.writeStr("lsp_suite_fx_hdr/app/main.fly", m, 420)
 }
 
@@ -176,12 +176,12 @@ void writeRootFixture() {
     // extends fly.meta.Manifest, because ordinary sources carry that name too
     // (compiler/lib/manifest/Manifest.fly). It is also parsed by the source scan,
     // so it must be valid Fly.
-    string mf = "namespace fxroot.manifest\n\nclass Manifest : fly.meta.Manifest \x7B\n\x7D\n"
+    string mf = "namespace fxroot.manifest\n\nclass Manifest : fly.meta.Manifest \{\n\}\n"
     fs.writeStr("lsp_suite_fx_root/Manifest.fly", mf, 420)
-    string u = "namespace fxroot.util\n\npublic int seven() \x7B\n    return 7\n\x7D\n"
+    string u = "namespace fxroot.util\n\npublic int seven() \{\n    return 7\n\}\n"
     fs.writeStr("lsp_suite_fx_root/lib/util.fly", u, 420)
-    string m = "namespace fxroot.app\n\nimport fxroot.util\n\nvoid main() \x7B\n"
-    m = str.concat(m, "    int x = util.seven()\n    if x == 7 \x7B\n        return\n    \x7D\n\x7D\n")
+    string m = "namespace fxroot.app\n\nimport fxroot.util\n\nvoid main() \{\n"
+    m = str.concat(m, "    int x = util.seven()\n    if x == 7 \{\n        return\n    \}\n\}\n")
     fs.writeStr("lsp_suite_fx_root/app/main.fly", m, 420)
 }
 
@@ -204,15 +204,15 @@ void writeLibDirsFixture() {
     fs.dirCreateAll("lsp_suite_fx_libdirs/app", 493)
     fs.dirCreateAll("lsp_suite_fx_libdirs/deps", 493)
     fs.dirCreateAll("lsp_suite_fx_libdirs/tc/lib/extra", 493)
-    string mf = "namespace fxlib.manifest\n\nclass Manifest : fly.meta.Manifest \x7B\n"
-    mf = str.concat(mf, "    Target[] targets = \x7B\n        \x7B name = \"app\", srcDirs = \x7B \"app\" \x7D,\n")
-    mf = str.concat(mf, "          libDirs = \x7B \"deps\", \"@out/lib/extra\", \"deps\", \"missing\", \"@out/lib\" \x7D \x7D\n")
-    mf = str.concat(mf, "    \x7D\n\x7D\n")
+    string mf = "namespace fxlib.manifest\n\nclass Manifest : fly.meta.Manifest \{\n"
+    mf = str.concat(mf, "    Target[] targets = \{\n        \{ name = \"app\", srcDirs = \{ \"app\" \},\n")
+    mf = str.concat(mf, "          libDirs = \{ \"deps\", \"@out/lib/extra\", \"deps\", \"missing\", \"@out/lib\" \} \}\n")
+    mf = str.concat(mf, "    \}\n\}\n")
     fs.writeStr("lsp_suite_fx_libdirs/Manifest.fly", mf, 420)
     fs.writeStr("lsp_suite_fx_libdirs/deps/one.fly.h", "namespace fxlib.one\n\npublic int one()\n", 420)
     fs.writeStr("lsp_suite_fx_libdirs/tc/lib/extra/nine.fly.h", "namespace fxlib.nine\n\npublic int nine()\n", 420)
-    string m = "namespace fxlib.app\n\nimport fxlib.one\nimport fxlib.nine\n\nvoid main() \x7B\n"
-    m = str.concat(m, "    int x = one.one() + nine.nine()\n    if x == 10 \x7B\n        return\n    \x7D\n\x7D\n")
+    string m = "namespace fxlib.app\n\nimport fxlib.one\nimport fxlib.nine\n\nvoid main() \{\n"
+    m = str.concat(m, "    int x = one.one() + nine.nine()\n    if x == 10 \{\n        return\n    \}\n\}\n")
     fs.writeStr("lsp_suite_fx_libdirs/app/main.fly", m, 420)
 }
 
@@ -242,29 +242,29 @@ void writeProgFixture() {
     fs.dirCreateAll("lsp_suite_fx_prog/examples/b", 493)
     fs.dirCreateAll("lsp_suite_fx_prog/examples/c", 493)
     fs.dirCreateAll("lsp_suite_fx_prog/checks", 493)
-    string mf = "namespace fxprog.manifest\n\nclass Manifest : fly.meta.Manifest \x7B\n"
-    mf = str.concat(mf, "    Target[] targets = \x7B\n        \x7B name = \"app\", srcDirs = \x7B \"src\" \x7D \x7D\n    \x7D\n\x7D\n")
+    string mf = "namespace fxprog.manifest\n\nclass Manifest : fly.meta.Manifest \{\n"
+    mf = str.concat(mf, "    Target[] targets = \{\n        \{ name = \"app\", srcDirs = \{ \"src\" \} \}\n    \}\n\}\n")
     fs.writeStr("lsp_suite_fx_prog/Manifest.fly", mf, 420)
-    string sm = "void main() \x7B\n    int v = helper()\n    if v == 1 \x7B\n        return\n    \x7D\n\x7D\n"
+    string sm = "void main() \{\n    int v = helper()\n    if v == 1 \{\n        return\n    \}\n\}\n"
     fs.writeStr("lsp_suite_fx_prog/src/main.fly", sm, 420)
-    fs.writeStr("lsp_suite_fx_prog/src/helper.fly", "int helper() \x7B\n    return 1\n\x7D\n", 420)
-    string am = "void main() \x7B\n    int v = twice(2)\n    if v == 4 \x7B\n        return\n    \x7D\n\x7D\n"
+    fs.writeStr("lsp_suite_fx_prog/src/helper.fly", "int helper() \{\n    return 1\n\}\n", 420)
+    string am = "void main() \{\n    int v = twice(2)\n    if v == 4 \{\n        return\n    \}\n\}\n"
     fs.writeStr("lsp_suite_fx_prog/examples/a/main.fly", am, 420)
-    string ut = "int twice(const int n) \x7B\n    return n * 2\n\x7D\n"
+    string ut = "int twice(const int n) \{\n    return n * 2\n\}\n"
     fs.writeStr("lsp_suite_fx_prog/examples/a/sub/twice.fly", ut, 420)
-    string bm = "void main() \x7B\n    int v = 3\n    if v == 3 \x7B\n        return\n    \x7D\n\x7D\n"
+    string bm = "void main() \{\n    int v = 3\n    if v == 3 \{\n        return\n    \}\n\}\n"
     fs.writeStr("lsp_suite_fx_prog/examples/b/main.fly", bm, 420)
-    string lo = "namespace fxprog.c\n\npublic int seven() \x7B\n    return 7\n\x7D\n"
+    string lo = "namespace fxprog.c\n\npublic int seven() \{\n    return 7\n\}\n"
     fs.writeStr("lsp_suite_fx_prog/examples/c/c.fly", lo, 420)
     fs.dirCreateAll("lsp_suite_fx_prog/examples/d/lib", 493)
-    string dm = "namespace fxprog.d\n\nimport fxprog.d.lib\n\nvoid main() \x7B\n    int v = lib.three()\n"
-    dm = str.concat(dm, "    if v == 3 \x7B\n        return\n    \x7D\n\x7D\n")
+    string dm = "namespace fxprog.d\n\nimport fxprog.d.lib\n\nvoid main() \{\n    int v = lib.three()\n"
+    dm = str.concat(dm, "    if v == 3 \{\n        return\n    \}\n\}\n")
     fs.writeStr("lsp_suite_fx_prog/examples/d/main.fly", dm, 420)
-    string dp = "namespace fxprog.d.lib\n\npublic int three() \x7B\n    return 3\n\x7D\n"
+    string dp = "namespace fxprog.d.lib\n\npublic int three() \{\n    return 3\n\}\n"
     fs.writeStr("lsp_suite_fx_prog/examples/d/lib/lib.fly", dp, 420)
-    string su = "import fxprog.c\n\nsuite ProgSuite \x7B\n    void oneTest() \x7B\n        case \"first\": \x7B\n"
-    su = str.concat(su, "            int v = c.seven()\n            if v != 7 \x7B\n                fail 1, \"seven\"\n")
-    su = str.concat(su, "            \x7D\n        \x7D\n    \x7D\n\x7D\n")
+    string su = "import fxprog.c\n\nsuite ProgSuite \{\n    void oneTest() \{\n        case \"first\": \{\n"
+    su = str.concat(su, "            int v = c.seven()\n            if v != 7 \{\n                fail 1, \"seven\"\n")
+    su = str.concat(su, "            \}\n        \}\n    \}\n\}\n")
     fs.writeStr("lsp_suite_fx_prog/checks/ProgSuite.fly", su, 420)
 }
 
@@ -304,13 +304,13 @@ string implFixtureDir() {
 
 // implCompiled — an analyzer with the implementation fixture compiled.
 LspAnalyzer implCompiled() {
-    string s = "interface Shape \x7B\n    int area()\n\x7D\n\n"
-    s = str.concat(s, "class Square : Shape \x7B\n    int side = 2\n    public int area() \x7B\n")
-    s = str.concat(s, "        return this.side * this.side\n    \x7D\n\x7D\n\n")
-    s = str.concat(s, "class Tile : Square \x7B\n    public int area() \x7B\n        return 1\n    \x7D\n\x7D\n\n")
-    s = str.concat(s, "int twice(const int n) \x7B\n    return n * 2\n\x7D\n\n")
-    s = str.concat(s, "void main() \x7B\n    Shape s = new Square()\n    int a = s.area()\n")
-    s = str.concat(s, "    int b = twice(a)\n    delete s\n\x7D\n")
+    string s = "interface Shape \{\n    int area()\n\}\n\n"
+    s = str.concat(s, "class Square : Shape \{\n    int side = 2\n    public int area() \{\n")
+    s = str.concat(s, "        return this.side * this.side\n    \}\n\}\n\n")
+    s = str.concat(s, "class Tile : Square \{\n    public int area() \{\n        return 1\n    \}\n\}\n\n")
+    s = str.concat(s, "int twice(const int n) \{\n    return n * 2\n\}\n\n")
+    s = str.concat(s, "void main() \{\n    Shape s = new Square()\n    int a = s.area()\n")
+    s = str.concat(s, "    int b = twice(a)\n    delete s\n\}\n")
     fs.dirCreateAll(implFixtureDir(), 493)
     string file = path.join(implFixtureDir(), "impl.fly")
     fs.writeStr(file, s, 420)
@@ -348,29 +348,29 @@ string visFixtureDir() {
 }
 
 LspAnalyzer visCompiled() {
-    string s = "class Base \x7B
+    string s = "class Base \{
     private int secret = 1
     protected int shared = 2
 "
     s = str.concat(s, "    public int open = 3
-    public int peek() \x7B
+    public int peek() \{
         return this.secret
-    \x7D
-\x7D
+    \}
+\}
 
 ")
-    s = str.concat(s, "class Child : Base \x7B
-    public int look() \x7B
+    s = str.concat(s, "class Child : Base \{
+    public int look() \{
         return this.shared
-    \x7D
-\x7D
+    \}
+\}
 
 ")
-    s = str.concat(s, "void main() \x7B
+    s = str.concat(s, "void main() \{
     Child c = new Child()
     int v = c.open
     delete c
-\x7D
+\}
 ")
     fs.dirCreateAll(visFixtureDir(), 493)
     string file = path.join(visFixtureDir(), "vis.fly")
@@ -575,8 +575,8 @@ suite LspAnalyzerSuite {
             string dir = "lsp_suite_fx_const"
             fs.dirCreateAll(dir, 493)
             string p = "lsp_suite_fx_const/twice.fly"
-            string src = "int twice(int n) \x7B\n    return n * 2\n\x7D\n\nvoid main() \x7B\n"
-            src = str.concat(src, "    if twice(2) != 4 \x7B\n        fail 1, \"twice\"\n    \x7D\n\x7D\n")
+            string src = "int twice(int n) \{\n    return n * 2\n\}\n\nvoid main() \{\n"
+            src = str.concat(src, "    if twice(2) != 4 \{\n        fail 1, \"twice\"\n    \}\n\}\n")
             fs.writeStr(p, src, 420)
             LspAnalyzer a = new LspAnalyzer()
             List<LspDiag> d = a.compileFile(p)
@@ -594,7 +594,7 @@ suite LspAnalyzerSuite {
             string dir = "lsp_suite_fx_broken"
             fs.dirCreateAll(dir, 493)
             string p = "lsp_suite_fx_broken/main.fly"
-            string src = "void main() \x7B\n    nosuchfn(1)\n\x7D\n"
+            string src = "void main() \{\n    nosuchfn(1)\n\}\n"
             fs.writeStr(p, src, 420)
             LspAnalyzer a = new LspAnalyzer()
             List<LspDiag> d = a.compileFile(p)
@@ -614,7 +614,7 @@ suite LspAnalyzerSuite {
             string dir = "lsp_suite_fx_parse"
             fs.dirCreateAll(dir, 493)
             string p = "lsp_suite_fx_parse/parse.fly"
-            fs.writeStr(p, "void main( \x7B\n\x7D\n", 420)
+            fs.writeStr(p, "void main( \{\n\}\n", 420)
             LspAnalyzer a = new LspAnalyzer()
             List<LspDiag> d = a.compileFile(p)
             assert.assertTrue(d.size() > 0, 206)
@@ -800,8 +800,8 @@ suite LspAnalyzerSuite {
         }
         case "a destructor is a member of its class (fly-lang/fly#322)": {
             fs.dirCreateAll("lsp_suite_fx_dtor", 493)
-            string src = "class Res \x7B\n\n    public Res() \x7B\n    \x7D\n\n    delete() \x7B\n    \x7D\n\x7D\n\n"
-            src = str.concat(src, "void main() \x7B\n    Res r = new Res()\n    delete r\n\x7D\n")
+            string src = "class Res \{\n\n    public Res() \{\n    \}\n\n    delete() \{\n    \}\n\}\n\n"
+            src = str.concat(src, "void main() \{\n    Res r = new Res()\n    delete r\n\}\n")
             fs.writeStr("lsp_suite_fx_dtor/main.fly", src, 420)
             LspAnalyzer a = new LspAnalyzer()
             List<LspDiag> d = a.compileFile("lsp_suite_fx_dtor/main.fly")
@@ -975,13 +975,13 @@ suite LspAnalyzerSuite {
             // it still reports its own line and column, not one shifted by the
             // newlines inside the literal.
             string q = str.repeat("\"", 3)
-            string s = "void main() \x7B\n"
+            string s = "void main() \{\n"
             s = str.concat(s, str.concat("    string t = ", str.concat(q, "a\n")))
             s = str.concat(s, "b\n")
             s = str.concat(s, str.concat("c", str.concat(q, "\n")))
             s = str.concat(s, "    int k = 1\n")
             s = str.concat(s, "    int m = k\n")
-            s = str.concat(s, "\x7D\n")
+            s = str.concat(s, "\}\n")
             fs.dirCreateAll("lsp_suite_fx_raw", 493)
             fs.writeStr("lsp_suite_fx_raw/raw.fly", s, 420)
             LspAnalyzer a = new LspAnalyzer()
@@ -1354,7 +1354,7 @@ suite LspAnalyzerSuite {
             // text is deliberately a DIFFERENT LENGTH: same-size content would
             // leave the check leaning on mtime alone, and a filesystem with
             // coarse timestamp granularity could then make this test flaky.
-            string broken = "namespace fxroot.util\n\npublic int eightyEight() \x7B\n    return 88\n\x7D\n"
+            string broken = "namespace fxroot.util\n\npublic int eightyEight() \{\n    return 88\n\}\n"
             fs.writeStr("lsp_suite_fx_root/lib/util.fly",
                         broken, 420)
             List<LspDiag> after = a.compileFile("lsp_suite_fx_root/app/main.fly")
@@ -1578,7 +1578,7 @@ suite LspAnalyzerSuite {
         }
         case "a syntax error in another program does not stop the analysis of this one": {
             writeProgFixture()
-            fs.writeStr("lsp_suite_fx_prog/examples/b/main.fly", "void main( \x7B\n", 420)
+            fs.writeStr("lsp_suite_fx_prog/examples/b/main.fly", "void main( \{\n", 420)
             LspAnalyzer a = new LspAnalyzer()
             List<LspDiag> d = a.compileFile("lsp_suite_fx_prog/examples/a/main.fly")
             assert.assertEqI((int)d.size(), 0, 1517)
@@ -1604,8 +1604,8 @@ suite LspAnalyzerSuite {
             List<LspDiag> d = a.compileFile("lsp_suite_fx_prog/checks/ProgSuite.fly")
             assert.assertEqI((int)d.size(), 0, 1520)
             string bad = "import fxprog.c"
-            bad = str.concat(bad, "\n\nsuite ProgSuite \x7B\n    void oneTest() \x7B\n        case \"first\": \x7B\n")
-            bad = str.concat(bad, "            int v = c.noSuchFunction()\n        \x7D\n    \x7D\n\x7D\n")
+            bad = str.concat(bad, "\n\nsuite ProgSuite \{\n    void oneTest() \{\n        case \"first\": \{\n")
+            bad = str.concat(bad, "            int v = c.noSuchFunction()\n        \}\n    \}\n\}\n")
             fs.writeStr("lsp_suite_fx_prog/checks/ProgSuite.fly", bad, 420)
             List<LspDiag> e = a.compileFile("lsp_suite_fx_prog/checks/ProgSuite.fly")
             assert.assertTrue(e.size() > 0, 1521)
@@ -1638,9 +1638,9 @@ suite LspAnalyzerSuite {
         }
         case "a manifest with library directories and no namespace publishes nothing": {
             fs.dirCreateAll("lsp_suite_fx_mf", 493)
-            string mf = "import fly.meta.*\n\nclass Manifest : fly.meta.Manifest \x7B\n    string name = \"app\"\n"
-            mf = str.concat(mf, "    Profile[] profiles = \x7B\n        \x7B name = \"dist\", optLevel = 2 \x7D\n    \x7D\n")
-            mf = str.concat(mf, "    Target[] targets = \x7B new Target(\"app\", \"src/main.fly\", \"\") \x7D\n\x7D\n")
+            string mf = "import fly.meta.*\n\nclass Manifest : fly.meta.Manifest \{\n    string name = \"app\"\n"
+            mf = str.concat(mf, "    Profile[] profiles = \{\n        \{ name = \"dist\", optLevel = 2 \}\n    \}\n")
+            mf = str.concat(mf, "    Target[] targets = \{ new Target(\"app\", \"src/main.fly\", \"\") \}\n\}\n")
             fs.writeStr("lsp_suite_fx_mf/Manifest.fly", mf, 420)
             LspAnalyzer a = new LspAnalyzer()
             List<LspDiag> d = a.compileFile("lsp_suite_fx_mf/Manifest.fly")
@@ -1652,7 +1652,7 @@ suite LspAnalyzerSuite {
         }
         case "a syntax error in a manifest is reported, with its line": {
             fs.dirCreateAll("lsp_suite_fx_mf", 493)
-            string mf = "class Manifest : fly.meta.Manifest \x7B\n    string name = \"app\"\n    Target[] targets = \x7B\n\x7D\n"
+            string mf = "class Manifest : fly.meta.Manifest \{\n    string name = \"app\"\n    Target[] targets = \{\n\}\n"
             fs.writeStr("lsp_suite_fx_mf/Manifest.fly", mf, 420)
             LspAnalyzer a = new LspAnalyzer()
             List<LspDiag> d = a.compileFile("lsp_suite_fx_mf/Manifest.fly")
@@ -1665,13 +1665,13 @@ suite LspAnalyzerSuite {
         }
         case "a field the schema does not declare is reported where it is written": {
             fs.dirCreateAll("lsp_suite_fx_mf", 493)
-            string mf = "class Manifest : fly.meta.Manifest \x7B
+            string mf = "class Manifest : fly.meta.Manifest \{
     string name = \"app\"
 "
-            mf = str.concat(mf, "    Target[] targets = \x7B
-        \x7B name = \"app\", srcDir = \x7B \"src\" \x7D \x7D
-    \x7D
-\x7D
+            mf = str.concat(mf, "    Target[] targets = \{
+        \{ name = \"app\", srcDir = \{ \"src\" \} \}
+    \}
+\}
 ")
             fs.writeStr("lsp_suite_fx_mf/Manifest.fly", mf, 420)
             LspAnalyzer a = new LspAnalyzer()
@@ -1690,7 +1690,7 @@ suite LspAnalyzerSuite {
             // compiler/lib/manifest/Manifest.fly is such a file: no class of it
             // extends fly.meta.Manifest.
             fs.dirCreateAll("lsp_suite_fx_mf", 493)
-            string src = "namespace fxmf.model\n\npublic int broken() \x7B\n    return noSuchName\n\x7D\n"
+            string src = "namespace fxmf.model\n\npublic int broken() \{\n    return noSuchName\n\}\n"
             fs.writeStr("lsp_suite_fx_mf/Manifest.fly", src, 420)
             LspAnalyzer a = new LspAnalyzer()
             List<LspDiag> d = a.compileFile("lsp_suite_fx_mf/Manifest.fly")
@@ -1757,7 +1757,7 @@ suite LspAnalyzerSuite {
             LspAnalyzer a = compiled()
             LspTarget t0 = a.findTargetAt(9, 18)
             assert.assertEqI(t0.kind, 1, 1801)
-            fs.writeStr(navFixturePath(), "void main( \x7B\n", 420)
+            fs.writeStr(navFixturePath(), "void main( \{\n", 420)
             List<LspDiag> d = a.compileFile(navFixturePath())
             assert.assertTrue(d.size() > 0, 1802)
             LspTarget t1 = a.findTargetAt(9, 18)
@@ -1862,22 +1862,22 @@ suite LspAnalyzerSuite {
     // ── the language of 0.16 (fly-lang/fly#251) ──────────────────────────────
     void language016Test() {
         case "a write to a const field and a protected access reach the editor at their lines": {
-            string s = "class A \x7B
+            string s = "class A \{
     protected int p = 1
     const int c
-    public A() \x7B
+    public A() \{
 "
             s = str.concat(s, "        this.c = 1
-    \x7D
-\x7D
+    \}
+\}
 
-void main() \x7B
+void main() \{
     A a = new A()
 ")
             s = str.concat(s, "    int v = a.p
     a.c = 2
     delete a
-\x7D
+\}
 ")
             string file = writeFile("lsp_suite_fx_rules", "rules.fly", s)
             LspAnalyzer a = new LspAnalyzer()
@@ -1889,12 +1889,12 @@ void main() \x7B
             delete a
         }
         case "a removed allocator is a parse error at its line": {
-            string s = "class Box \x7B
-\x7D
+            string s = "class Box \{
+\}
 
-void main() \x7B
+void main() \{
     Box b = new unique Box()
-\x7D
+\}
 "
             string file = writeFile("lsp_suite_fx_removed", "removed.fly", s)
             LspAnalyzer a = new LspAnalyzer()
@@ -1907,27 +1907,27 @@ void main() \x7B
         case "a function of another file of the namespace is reached without an import": {
             // fly-lang/fly#246: the files with no namespace of a project are one
             string dir = "lsp_suite_fx_ns"
-            writeFile(dir, "Manifest.fly", "class Fixture : fly.meta.Manifest \x7B
-\x7D
+            writeFile(dir, "Manifest.fly", "class Fixture : fly.meta.Manifest \{
+\}
 ")
-            writeFile(dir, "b.fly", "int seed() \x7B
+            writeFile(dir, "b.fly", "int seed() \{
     return 4
-\x7D
+\}
 
-int helper(const int n) \x7B
+int helper(const int n) \{
     return n + 1
-\x7D
+\}
 ")
-            string s = "class Box \x7B
+            string s = "class Box \{
     int size = seed()
-\x7D
+\}
 
-void main() \x7B
+void main() \{
     Box b = new Box()
 "
             s = str.concat(s, "    int v = helper(b.size)
     delete b
-\x7D
+\}
 ")
             string file = writeFile(dir, "a.fly", s)
             LspAnalyzer a = new LspAnalyzer()
@@ -1947,27 +1947,27 @@ void main() \x7B
         case "a name in a field initializer is navigable": {
             // fly-lang/fly#243: `int size = seed()` runs at every creation
             string dir = "lsp_suite_fx_ns"
-            writeFile(dir, "Manifest.fly", "class Fixture : fly.meta.Manifest \x7B
-\x7D
+            writeFile(dir, "Manifest.fly", "class Fixture : fly.meta.Manifest \{
+\}
 ")
-            writeFile(dir, "b.fly", "int seed() \x7B
+            writeFile(dir, "b.fly", "int seed() \{
     return 4
-\x7D
+\}
 
-int helper(const int n) \x7B
+int helper(const int n) \{
     return n + 1
-\x7D
+\}
 ")
-            string s = "class Box \x7B
+            string s = "class Box \{
     int size = seed()
-\x7D
+\}
 
-void main() \x7B
+void main() \{
     Box b = new Box()
 "
             s = str.concat(s, "    int v = helper(b.size)
     delete b
-\x7D
+\}
 ")
             string file = writeFile(dir, "a.fly", s)
             LspAnalyzer a = new LspAnalyzer()

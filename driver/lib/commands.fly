@@ -45,8 +45,7 @@ public bool misnamedManifest(const string dir) {
     if str.isEmpty(dir) == false {
         file = path.join(dir, file)
     }
-    io.printErrLn(str.concat(str.concat("error: '", file),
-            "' is not a project manifest: a manifest is named 'Manifest.fly', rename it"))
+    io.printErrLn("error: '{file}' is not a project manifest: a manifest is named 'Manifest.fly', rename it")
     return true
 }
 
@@ -84,9 +83,9 @@ public Manifest readManifestFile(const string path, int errOut) {
     int i = 0
     while i < r.issueCount() {
         ManifestIssue mi = r.issueAt(i)
-        string at = str.concat(path, str.concat(":", str.convert(mi.getLine())))
-        at = str.concat(at, str.concat(":", str.convert(mi.getCol())))
-        io.printErrLn(str.concat(at, str.concat(": error: ", mi.getMessage())))
+        string at = "{path}:{mi.getLine()}"
+        at += ":{mi.getCol()}"
+        io.printErrLn("{at}: error: {mi.getMessage()}")
         i = i + 1
     }
     errOut = e
@@ -132,7 +131,7 @@ public void manifestError(const int e) {
         return
     }
     string where = "no valid Manifest.fly in the current directory"
-    io.printErrLn(str.concat("error: ", str.concat(where, " (a class extending fly.meta.Manifest)")))
+    io.printErrLn("error: {where} (a class extending fly.meta.Manifest)")
 }
 
 // buildDeps — build the dependencies of the project and give their libraries
@@ -179,14 +178,14 @@ public int cmdInit(const string nameArg, const string versionArg) {
     }
 
     if str.isEmpty(manifestPath()) == false {
-        io.printErrLn(str.concat("error: ", str.concat(manifestPath(), " already exists")))
+        io.printErrLn("error: {manifestPath()} already exists")
         return 3
     }
     // Nothing is written over: a project's own main.fly used to be replaced by
     // the template (fly-lang/fly#347).
     string mainFile = "src/main.fly"
     if fs.exists(mainFile) {
-        io.printErrLn(str.concat("error: ", str.concat(mainFile, " already exists")))
+        io.printErrLn("error: {mainFile} already exists")
         return 3
     }
 
@@ -197,12 +196,12 @@ public int cmdInit(const string nameArg, const string versionArg) {
     string manTpl = "namespace pkg.manifest
 import fly.meta.*
 
-class Manifest : fly.meta.Manifest \x7B
+class Manifest : fly.meta.Manifest \{
     string name = \"%N%\"
     string version = \"%V%\"
     string flyVersion = \"%F%\"
-    Target[] targets = \x7B new Target(\"%N%\", \"src/main.fly\", \"\") \x7D
-\x7D
+    Target[] targets = \{ new Target(\"%N%\", \"src/main.fly\", \"\") \}
+\}
 "
     string t1 = str.replace(manTpl, "%N%", name)
     string t2 = str.replace(t1, "%V%", ver)
@@ -218,7 +217,7 @@ class Manifest : fly.meta.Manifest \x7B
     fs.dirCreateAll("src", 493)
 
     // src/main.fly — a valid Fly hello-world (void main + fly.os.io).
-    string prog = "namespace app\n\nimport fly.os.io\n\nvoid main() \x7B\n    fly.os.io.printLn(\"Hello, world!\")\n\x7D\n"
+    string prog = "namespace app\n\nimport fly.os.io\n\nvoid main() \{\n    fly.os.io.printLn(\"Hello, world!\")\n\}\n"
     fs.writeStr(mainFile, prog, 420)
     fs.writeStr("Manifest.fly", man, 420)
 
@@ -240,7 +239,7 @@ public bool initManifestOk(const string man, const string name, const string ver
             i = i + 1
         }
         string what = str.concat("error: no project created for --name '", name)
-        io.printErrLn(str.concat(what, str.concat("' --version '", str.concat(ver, "'"))))
+        io.printErrLn("{what}' --version '{ver}'")
     }
     if m != null {
         delete m
@@ -547,8 +546,7 @@ public int testPackage(const string profile, const bool force, const string targ
     int failures = 0
     int start = 0
     int n = str.len(list)
-    int i = 0
-    while i <= n {
+    for i in 0..n {
         bool atEnd = i == n
         bool atNl = false
         if atEnd == false {
@@ -563,12 +561,12 @@ public int testPackage(const string profile, const bool force, const string targ
             // with a line saying so. It used to be built as the program it is
             // and run, its exit code reported as the suite's (fly-lang/fly#347).
             if str.isEmpty(sf) == false && declaresNoSuite(sf) {
-                io.printLn(str.concat("  skip  ", str.concat(b.suiteKey(sf), " (no suite)")))
+                io.printLn("  skip  {b.suiteKey(sf)} (no suite)")
                 sf = ""
             }
             if str.isEmpty(sf) == false {
                 string stem = b.suiteKey(sf)
-                string outp = str.concat(b.outDir(), str.concat("/", stem))
+                string outp = "{b.outDir()}/{stem}"
                 // fingerprint gate: skip only the COMPILE of a fresh suite exe —
                 // the suite always RUNS. NOTE: suite case labels only parse in
                 // `*Test`-named suite methods; a bad suite is a COMPILE FAIL here.
@@ -609,7 +607,6 @@ public int testPackage(const string profile, const bool force, const string targ
             }
             start = i + 1
         }
-        i = i + 1
     }
     if failures == 0 {
         delete walker
@@ -794,8 +791,8 @@ public class RealFetcher : ManifestFetcher {
             // be cloned as a git repository with no address)
             string dir = dep.getPath()
             if manifestState(dir) != 0 {
-                string what = str.concat("dependency '", str.concat(name, "': no Manifest.fly in '"))
-                this.errors.add(str.concat(what, str.concat(dir, "'")))
+                string what = "dependency '{name}': no Manifest.fly in '"
+                this.errors.add("{what}{dir}'")
                 return null
             }
             fr = new FetchResult()
@@ -813,8 +810,8 @@ public class RealFetcher : ManifestFetcher {
             }
             string url = this.root.getRepo(reg)
             if str.isEmpty(url) {
-                string what = str.concat("dependency '", str.concat(name, "': registry '"))
-                this.errors.add(str.concat(what, str.concat(reg, "' is not one of the project's 'registries'")))
+                string what = "dependency '{name}': registry '"
+                this.errors.add("{what}{reg}' is not one of the project's 'registries'")
                 return null
             }
             fr = this.reg.fetch(name, dep, url)
@@ -847,13 +844,13 @@ public class RealFetcher : ManifestFetcher {
         Manifest m = this.git.readManifest(name, fr.getLocalPath(), e)
         if e != 0 {
             if e == 212 {
-                string bad = str.concat("the Manifest.fly of fetched package '", str.concat(name, "' is not valid: "))
+                string bad = "the Manifest.fly of fetched package '{name}' is not valid: "
                 this.errors.add(str.concat(bad, this.git.getManifestIssue()))
             } elsif e == 1 {
-                this.errors.add(str.concat("no Manifest.fly in fetched package '", str.concat(name, "'")))
+                this.errors.add("no Manifest.fly in fetched package '{name}'")
             } else {
                 string what = "' does not parse, or holds no class extending fly.meta.Manifest"
-                this.errors.add(str.concat("the Manifest.fly of fetched package '", str.concat(name, what)))
+                this.errors.add("the Manifest.fly of fetched package '{name}{what}")
             }
             if m != null {
                 delete m
@@ -875,9 +872,9 @@ public class RealFetcher : ManifestFetcher {
                 pd.setPath(path.join(fr.getLocalPath(), pd.getPath()))
             } elsif pd.isGitDep() && isRelativeGitPath(pd.getGitUrl()) {
                 if dep.isPathDep() == false {
-                    string what = str.concat("dependency '", str.concat(m.depAt(pi).getName(), "' of '"))
-                    what = str.concat(what, str.concat(name, "': the git address '"))
-                    what = str.concat(what, str.concat(pd.getGitUrl(), "' is a relative path in a fetched package"))
+                    string what = "dependency '{m.depAt(pi).getName()}' of '"
+                    what += "{name}': the git address '"
+                    what += "{pd.getGitUrl()}' is a relative path in a fetched package"
                     this.errors.add(what)
                     return null
                 }
@@ -1024,7 +1021,7 @@ public int cmdAdd(const string name, const string gitUrl, const string tag, cons
         m.addDep(name, d)
     }
     m.save()
-    io.printLn(str.concat("added ", str.concat(name, " to Manifest.fly")))
+    io.printLn("added {name} to Manifest.fly")
     int result = doLock(m, manifestPath())
     delete mh
     return result
@@ -1041,12 +1038,12 @@ public int cmdRemove(const string name) {
         return e
     }
     if m.removeDep(name) == false {
-        io.printErrLn(str.concat("error: '", str.concat(name, "' is not a dependency")))
+        io.printErrLn("error: '{name}' is not a dependency")
         delete mh
         return 1
     }
     m.save()
-    io.printLn(str.concat("removed ", str.concat(name, " from Manifest.fly")))
+    io.printLn("removed {name} from Manifest.fly")
     int result = doLock(m, manifestPath())
     delete mh
     return result
@@ -1074,8 +1071,7 @@ public int cmdWhy(const string name) {
         delete scope
         return 1
     }
-    io.printLn(str.concat(name,
-            str.concat(" ", str.concat(p.getVersion(), str.concat(" (", str.concat(p.getSource(), ")"))))))
+    io.printLn("{name} {p.getVersion()} ({p.getSource()})")
     delete _mh
     delete scope
     return 0

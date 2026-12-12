@@ -120,26 +120,26 @@ suite MathSuite {
         case "divmod on positive operands": {
             long q = 0
             long r = 0
-            math.divmod(17, 5, q, r)
+            q, r = math.divmod(17, 5)
             assert.assertEqL(q, 3, 219)
             assert.assertEqL(r, 2, 220)
-            math.divmod(10, 3, q, r)
+            q, r = math.divmod(10, 3)
             assert.assertEqL(q, 3, 221)
             assert.assertEqL(r, 1, 222)
-            math.divmod(9, 3, q, r)
+            q, r = math.divmod(9, 3)
             assert.assertEqL(q, 3, 223)
             assert.assertEqL(r, 0, 224)                                 // exact
         }
         case "divmod truncates toward zero on negatives": {
             long q = 0
             long r = 0
-            math.divmod(0 - 17, 5, q, r)
+            q, r = math.divmod(0 - 17, 5)
             assert.assertEqL(q, 0 - 3, 225)
             assert.assertEqL(r, 0 - 2, 226)                             // sign follows the dividend
-            math.divmod(17, 0 - 5, q, r)
+            q, r = math.divmod(17, 0 - 5)
             assert.assertEqL(q, 0 - 3, 227)
             assert.assertEqL(r, 2, 228)
-            math.divmod(0, 5, q, r)
+            q, r = math.divmod(0, 5)
             assert.assertEqL(q, 0, 229)
             assert.assertEqL(r, 0, 230)
         }

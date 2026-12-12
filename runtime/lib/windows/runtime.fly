@@ -2622,10 +2622,8 @@ public void net_bind(const long s, const int addr, const int port, int out) {
     if sa == 0 {
         fly.runtime.mem_oom()
     }
-    int z = 0
-    while z < 16 {
+    for z in 0..15 {
         llvm.ptrPokeByte(sa, z, 0)
-        z = z + 1
     }
     llvm.ptrPokeByte(sa, 0, 2)                  // AF_INET, low byte
     llvm.ptrPokeByte(sa, 2, (byte)((port >> 8) & 255))
@@ -2682,10 +2680,8 @@ public void net_connect(const long s, const int addr, const int port, int out) {
     if sa == 0 {
         fly.runtime.mem_oom()
     }
-    int z = 0
-    while z < 16 {
+    for z in 0..15 {
         llvm.ptrPokeByte(sa, z, 0)
-        z = z + 1
     }
     llvm.ptrPokeByte(sa, 0, 2)                  // AF_INET, low byte
     llvm.ptrPokeByte(sa, 2, (byte)((port >> 8) & 255))
@@ -2804,10 +2800,8 @@ public void net_send_to(const long s, const pointer buf, const int n, const int 
     if sa == 0 {
         fly.runtime.mem_oom()
     }
-    int z = 0
-    while z < 16 {
+    for z in 0..15 {
         llvm.ptrPokeByte(sa, z, 0)
-        z = z + 1
     }
     llvm.ptrPokeByte(sa, 0, 2)                  // AF_INET, low byte
     llvm.ptrPokeByte(sa, 2, (byte)((port >> 8) & 255))
@@ -3645,8 +3639,7 @@ private void crHexLine(const long v, const pointer buf) {
     llvm.strGetPtr(digits, dp)
     llvm.ptrPokeByte(buf, 0, 48)
     llvm.ptrPokeByte(buf, 1, 120)
-    int i = 0
-    while i < 16 {
+    for i in 0..15 {
         long shift = (long)(60 - i * 4)
         long nib = (v >> shift) & 15
         int ni = 0
@@ -3654,7 +3647,6 @@ private void crHexLine(const long v, const pointer buf) {
         byte c = 0
         llvm.ptrByteAt(dp, ni, c)
         llvm.ptrPokeByte(buf, 2 + i, c)
-        i = i + 1
     }
     llvm.ptrPokeByte(buf, 18, 10)
     int w = 0

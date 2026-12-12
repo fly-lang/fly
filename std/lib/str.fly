@@ -185,8 +185,7 @@ public int lastIndexOf(const string src, const string sub) {
     }
     int limit = ss - ns
     int found = 0 - 1
-    int i = 0
-    while i <= limit {
+    for i in 0..limit {
         bool match = true
         int j = 0
         while j < ns {
@@ -203,7 +202,6 @@ public int lastIndexOf(const string src, const string sub) {
         if match {
             found = i
         }
-        i = i + 1
     }
     return found
 }
@@ -643,14 +641,12 @@ private int utf8LenAt(const string s, const int at) {
     if at + need >= n {
         return 1
     }
-    int k = 1
-    while k <= need {
+    for k in 1..need {
         int b = fly.str.byteAt(s, at + k) & 255
         if (b & 192) != 128 {
             return 1
         }
         cp = (cp << 6) | (b & 63)
-        k = k + 1
     }
     if cp < min || cp > 1114111 || (cp >= 55296 && cp <= 57343) {
         return 1

@@ -51,7 +51,7 @@ public class DiagnosticOptions {
     }
     // disableWarning — switch off the warning called `name` (see warningName).
     public void disableWarning(const string name) {
-        this.disabled = str.concat(this.disabled, str.concat(name, ";"))
+        this.disabled += "{name};"
     }
 
     // setDisabledWarnings — the whole ";a;b;" list at once (FrontendOptions carries it).
@@ -60,7 +60,7 @@ public class DiagnosticOptions {
     }
 
     public bool isWarningDisabled(const string name) {
-        return str.contains(this.disabled, str.concat(";", str.concat(name, ";")))
+        return str.contains(this.disabled, ";{name};")
     }
 
     public int getErrorLimit() {

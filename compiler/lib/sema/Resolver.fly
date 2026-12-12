@@ -448,7 +448,7 @@ public class Resolver : ASTVisitor {
         this.unusedPending.add(s)
     }
     public string nextLambdaName() {
-        string n = str.concat("lambda.", str.convert(this.lambdaCounter))
+        string n = "lambda.{this.lambdaCounter}"
         this.lambdaCounter = this.lambdaCounter + 1
         return n
     }
@@ -747,7 +747,7 @@ public class Resolver : ASTVisitor {
                 i = i + 1
             }
         }
-        string r = str.concat("namespace '", str.concat(full, "'"))
+        string r = "namespace '{full}'"
         return r
     }
 
@@ -863,8 +863,8 @@ public class Resolver : ASTVisitor {
             }
             SemaModule f0 = files.get(0)
             SemaModule f1 = files.get(1)
-            string both = str.concat("'", str.concat(SemaBuilder.fileBaseName(f0.getName()), "' and to '"))
-            both = str.concat(both, str.concat(SemaBuilder.fileBaseName(f1.getName()), "'"))
+            string both = "'{SemaBuilder.fileBaseName(f0.getName())}' and to '"
+            both += "{SemaBuilder.fileBaseName(f1.getName())}'"
             this.diagStr2(loc, DiagID.err_sema_private_several_files, name, both)
             delete files
             return true

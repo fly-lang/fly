@@ -288,8 +288,7 @@ public class Driver {
                     fmtName = "--emit-as"
                 }
                 if str.isEmpty(formatFlag) == false && str.equals(formatFlag, fmtName) == false {
-                    io.printErrLn(str.concat(str.concat(str.concat("error: cannot specify both ", formatFlag), " and "),
-                            fmtName))
+                    io.printErrLn("error: cannot specify both {formatFlag} and {fmtName}")
                     return 1
                 }
                 formatFlag = fmtName
@@ -339,8 +338,7 @@ public class Driver {
                 logFormat = this.argAt(args, i)
                 // only txt and json are log formats
                 if this.validLogFormat(logFormat) == false {
-                    io.printErrLn(str.concat(str.concat("error: invalid --log-format '", logFormat),
-                            "' (expected txt or json)"))
+                    io.printErrLn("error: invalid --log-format '{logFormat}' (expected txt or json)")
                     return 1
                 }
             } elsif str.equals(a, "--src-dir") {
@@ -361,7 +359,7 @@ public class Driver {
                 if path.isDir(this.argAt(args, i)) == false {
                     return this.noSuchDir(a, this.argAt(args, i))
                 }
-                sdNew = str.concat(srcDirs, str.concat(this.argAt(args, i), ";"))
+                sdNew = "{srcDirs}{this.argAt(args, i)};"
                 srcDirs = sdNew
             } elsif str.equals(a, "--entry") {
                 i = i + 1
@@ -397,7 +395,7 @@ public class Driver {
                     io.printErrLn(str.concat("error: --debug-prefix-map expects OLD=NEW, got: ", dpmPair))
                     return 1
                 }
-                string dpmNew = str.concat(debugPrefixMap, str.concat(dpmPair, ";"))
+                string dpmNew = "{debugPrefixMap}{dpmPair};"
                 debugPrefixMap = dpmNew
             } elsif str.equals(a, "--trace-calls") {
                 traceCalls = true
@@ -493,13 +491,13 @@ public class Driver {
                 if i >= n {
                     return this.missingValue(a)
                 }
-                string inNew = str.concat(indirectNs, str.concat(this.argAt(args, i), ";"))
+                string inNew = "{indirectNs}{this.argAt(args, i)};"
                 indirectNs = inNew
             } elsif str.equals(a, "--link-lib") {
                 i = i + 1
                 if i < n {
                     // distinct temp — same self-alias gotcha as --src-dir above
-                    llNew = str.concat(linkLibs, str.concat(str.concat("-l", this.argAt(args, i)), ";"))
+                    llNew = "{linkLibs}-l{this.argAt(args, i)};"
                     linkLibs = llNew
                 } else {
                     return this.missingValue(a)
@@ -510,12 +508,12 @@ public class Driver {
                 if str.isEmpty(this.eqValue(a)) {
                     return this.missingValue("--link-lib")
                 }
-                llNew = str.concat(linkLibs, str.concat(str.concat("-l", this.eqValue(a)), ";"))
+                llNew = "{linkLibs}-l{this.eqValue(a)};"
                 linkLibs = llNew
             } elsif str.equals(a, "--rpath") {
                 i = i + 1
                 if i < n {
-                    string rpNew = str.concat(rpaths, str.concat(this.argAt(args, i), ";"))
+                    string rpNew = "{rpaths}{this.argAt(args, i)};"
                     rpaths = rpNew
                 } else {
                     return this.missingValue(a)
@@ -524,7 +522,7 @@ public class Driver {
                 if str.isEmpty(this.eqValue(a)) {
                     return this.missingValue("--rpath")
                 }
-                string rpEq = str.concat(rpaths, str.concat(this.eqValue(a), ";"))
+                string rpEq = "{rpaths}{this.eqValue(a)};"
                 rpaths = rpEq
             } elsif str.equals(a, "--lib-dyn") || str.equals(a, "--lib-dynamic") {
                 // `--shared` was an old spelling and is GONE: it now falls
@@ -573,7 +571,7 @@ public class Driver {
                     io.printErrLn(str.concat("error: --no-warn: unknown warning: ", offName))
                     return 1
                 }
-                offWarnings = str.concat(offWarnings, str.concat(offName, ";"))
+                offWarnings += "{offName};"
             } elsif str.equals(a, "--help") || str.equals(a, "-help") {
                 if n != 2 {
                     return this.aloneError(a)
@@ -635,8 +633,7 @@ public class Driver {
                     // A subcommand is the first argument: an option before it
                     // (`fly -v build`) used to be taken as the command.
                     if i != 1 {
-                        io.printErrLn(str.concat(str.concat(str.concat(str.concat("error: '", a),
-                                "' is a subcommand: it comes first (fly "), a), " [options])"))
+                        io.printErrLn("error: '{a}' is a subcommand: it comes first (fly {a} [options])")
                         return 1
                     }
                     return this.runPackage(args)
@@ -688,13 +685,13 @@ public class Driver {
         string discovered = ""
         if str.isEmpty(entryFile) == false {
             if fs.exists(entryFile) == false {
-                io.printErrLn(str.concat(str.concat("error: --entry file '", entryFile), "' does not exist"))
+                io.printErrLn("error: --entry file '{entryFile}' does not exist")
                 return 1
             }
             // stem, not basename: the fallback artifact name for
             // tools/lsp/lib/main.fly must be "main", not "main.fly".
             this.discStem = path.stem(path.basename(entryFile))
-            discovered = str.concat(";", str.concat(entryFile, ";"))
+            discovered = ";{entryFile};"
         } else {
             string discRoot = "."
             if strlist.segCount(srcDirs) > 0 {
@@ -840,8 +837,7 @@ public class Driver {
             effThread = "posix"
         }
         if str.equals(effThread, "posix") == false && str.equals(effThread, "single") == false {
-            io.printErrLn(str.concat(str.concat("warning: invalid thread model '", effThread),
-                    "', falling back to posix"))
+            io.printErrLn("warning: invalid thread model '{effThread}', falling back to posix")
             effThread = "posix"
         }
         cgo.setThreadModel(effThread)
@@ -1054,7 +1050,7 @@ public class Driver {
             return ""
         }
         if strlist.segCount(sorted) <= 0 {
-            io.printErrLn(str.concat(str.concat("error: no .fly source files found in source directory '", root), "'"))
+            io.printErrLn("error: no .fly source files found in source directory '{root}'")
             return ""
         }
 
@@ -1108,8 +1104,7 @@ public class Driver {
         if wantTest && wantLink {
             if str.isEmpty(suiteSel) == false {
                 if strlist.segCount(chosen) <= 0 {
-                    io.printErrLn(str.concat(str.concat(str.concat("error: no suite or namespace matches '", suiteSel),
-                            "' in source directory '"), str.concat(root, "'")))
+                    io.printErrLn("error: no suite or namespace matches '{suiteSel}' in source directory '{root}'")
                     return ""
                 }
                 this.discStem = suiteSel
@@ -1132,7 +1127,7 @@ public class Driver {
         int mc = strlist.segCount(mains)
         if mc > 1 {
             string list = this.segJoin(mains)
-            io.printErrLn(str.concat(str.concat(str.concat("error: multiple main() functions found in source directory '", root), "': "), list))
+            io.printErrLn("error: multiple main() functions found in source directory '{root}': {list}")
             return ""
         }
         if mc == 1 {
@@ -1144,7 +1139,7 @@ public class Driver {
             this.discStem = this.rootStem(root)
             return sorted
         }
-        io.printErrLn(str.concat(str.concat("error: no main() function found in source directory '", root), "'"))
+        io.printErrLn("error: no main() function found in source directory '{root}'")
         return ""
     }
 
@@ -1186,7 +1181,7 @@ public class Driver {
         fly.os.fs.DirEntries de = fs.dirRead(dir)
         pointer items = de.items
         if items == 0 {
-            io.printErrLn(str.concat(str.concat("error: cannot read directory '", dir), "'"))
+            io.printErrLn("error: cannot read directory '{dir}'")
             this.discFailed = true
             return
         }
@@ -1205,7 +1200,7 @@ public class Driver {
             // walk never enters.
             if mem.readInt(items, off + 40) == 0 {
                 if discoverySkipsDir(entry) == false {
-                    io.printErrLn(str.concat(str.concat("error: cannot read '", full), "'"))
+                    io.printErrLn("error: cannot read '{full}'")
                     this.discFailed = true
                 }
             } elsif path.isDir(full) {
@@ -1298,7 +1293,7 @@ public class Driver {
             int k = 0
             while k < m {
                 string f = strlist.segAt(one, k)
-                if str.contains(acc, str.concat(";", str.concat(f, ";"))) == false {
+                if str.contains(acc, ";{f};") == false {
                     string a2 = strlist.segAppend(acc, f)
                     acc = a2
                 }
@@ -1367,8 +1362,8 @@ public class Driver {
             if str.endsWith(entry, ext) && this.isToolchainDynLib(entry) == false {
                 string full = path.join(dir, entry)
                 string bare = str.substring(full, 0, str.len(full) - str.len(ext))
-                bool asArchive = str.contains(archives, str.concat(";", str.concat(bare, ".a;")))
-                if str.contains(archives, str.concat(";", str.concat(bare, ".lib;"))) {
+                bool asArchive = str.contains(archives, ";{bare}.a;")
+                if str.contains(archives, ";{bare}.lib;") {
                     asArchive = true
                 }
                 bool isSelf = str.isEmpty(self) == false && str.equals(FileTags.pathKey(full), self)
@@ -1395,7 +1390,7 @@ public class Driver {
             int k = 0
             while k < m {
                 string f = strlist.segAt(one, k)
-                if str.contains(acc, str.concat(";", str.concat(f, ";"))) == false {
+                if str.contains(acc, ";{f};") == false {
                     string a2 = strlist.segAppend(acc, f)
                     acc = a2
                 }
@@ -1508,7 +1503,7 @@ public class Driver {
         // Link inputs = the emitted object, followed by any .a/.lib positionals the user
         // passed (e.g. the compiler archive when building the driver). BuildOutput links
         // every .a/.lib input it finds in this ";"-delimited list.
-        string inFiles = str.concat(";", str.concat(objFile, ";"))
+        string inFiles = ";{objFile};"
         int lc = strlist.segCount(libInputs)
         int li = 0
         while li < lc {
@@ -1601,7 +1596,7 @@ public class Driver {
 
     // missingValue — report a value-taking option used without its value.
     public int missingValue(const string opt) {
-        io.printErrLn(str.concat(str.concat("error: option '", opt), "' requires a value"))
+        io.printErrLn("error: option '{opt}' requires a value")
         return 1
     }
 
@@ -1651,20 +1646,19 @@ public class Driver {
 
     // invalidValue — report a value an option does not take; returns 1.
     public int invalidValue(const string opt, const string value, const string expected) {
-        io.printErrLn(str.concat(str.concat(str.concat(str.concat(str.concat("error: invalid value '", value),
-                "' for "), opt), " (expected "), str.concat(expected, ")")))
+        io.printErrLn("error: invalid value '{value}' for {opt} (expected {expected})")
         return 1
     }
 
     // noSuchDir — report a directory option naming no directory; returns 1.
     public int noSuchDir(const string opt, const string dir) {
-        io.printErrLn(str.concat(str.concat(str.concat(str.concat("error: ", opt), ": no directory '"), dir), "'"))
+        io.printErrLn("error: {opt}: no directory '{dir}'")
         return 1
     }
 
     // aloneError — --help/--version (and `fly version`) take no other argument.
     public int aloneError(const string opt) {
-        io.printErrLn(str.concat(str.concat("error: '", opt), "' takes no other argument"))
+        io.printErrLn("error: '{opt}' takes no other argument")
         return 1
     }
 
@@ -1801,7 +1795,7 @@ public class Driver {
         io.printErrLn("  --target-cpu <cpu>   target CPU, e.g. x86-64-v3 (default: generic);")
         io.printErrLn("                       LLVM warns on a name it does not know and builds for a generic CPU")
         io.printErrLn("  --no-output     type-check only, produce no output")
-        io.printErrLn("  --test[=Method] compile in test mode (test \x7B\x7D blocks + suites); with a value, run only that test-method")
+        io.printErrLn("  --test[=Method] compile in test mode (test \{\} blocks + suites); with a value, run only that test-method")
         io.printErrLn("  --suite[=Sel]   build the suite test exe AND run it (fly exits with the run's code).")
         io.printErrLn("                  Sel: a suite name, a qualified ns.SuiteName, or a NAMESPACE —")
         io.printErrLn("                  a namespace runs every suite declared under it (prefix match)")
@@ -1830,7 +1824,7 @@ public class Driver {
     // the root Manifest.fly, through the fly.meta.package module `fly build`
     // generates (release.yml reads the version from Manifest.fly too).
     public void printVersion() {
-        io.printLn(str.concat(str.concat("fly version ", flyVersion()), " (https://flylang.org)"))
+        io.printLn("fly version {flyVersion()} (https://flylang.org)")
     }
 
     // applyOutDir — prefix a RELATIVE output path with outDir (absolute paths and
@@ -1975,28 +1969,27 @@ public class Driver {
                     if hasEq == false {
                         i = i + 1
                         if i >= n {
-                            return this.packageError(cmd, str.concat(str.concat("option '", name),
-                                    "' requires a value"))
+                            return this.packageError(cmd, "option '{name}' requires a value")
                         }
                         value = this.argAt(args, i)
                     }
                     if str.isEmpty(value) {
-                        return this.packageError(cmd, str.concat(str.concat("option '", name), "' requires a value"))
+                        return this.packageError(cmd, "option '{name}' requires a value")
                     }
                     if this.segFind(this.pkgNames, name) >= 0 {
-                        return this.packageError(cmd, str.concat(str.concat("option '", name), "' given twice"))
+                        return this.packageError(cmd, "option '{name}' given twice")
                     }
                     this.pkgNames = strlist.segAppend(this.pkgNames, name)
                     this.pkgValues = strlist.segAppend(this.pkgValues, value)
                 } elsif hasEq == false && this.segFind(flagOpts, name) >= 0 {
                     this.pkgFlags = strlist.segAppend(this.pkgFlags, name)
                 } else {
-                    string what = str.concat(str.concat("unknown option '", a), "' for fly ")
+                    string what = "unknown option '{a}' for fly "
                     return this.packageError(cmd, str.concat(what, cmd))
                 }
             } else {
                 if maxPos >= 0 && strlist.segCount(this.pkgPos) >= maxPos {
-                    return this.packageError(cmd, str.concat(str.concat("unexpected argument '", a), "'"))
+                    return this.packageError(cmd, "unexpected argument '{a}'")
                 }
                 this.pkgPos = strlist.segAppend(this.pkgPos, a)
             }
@@ -2063,8 +2056,8 @@ public class Driver {
         }
         int n = this.parseUInt(v, 0)
         if n < 1 {
-            string what = str.concat(str.concat("option '", opt), "' needs a number of 1 or more, not '")
-            this.packageError("build", str.concat(str.concat(what, v), "'"))
+            string what = "option '{opt}' needs a number of 1 or more, not '"
+            this.packageError("build", "{what}{v}'")
             return 0 - 1
         }
         return n

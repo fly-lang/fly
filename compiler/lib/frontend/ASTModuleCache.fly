@@ -6,7 +6,6 @@ import fly.data.List
 import fly.data.Map
 import fly.os.fs
 import fly.os.fs.Stat
-import fly.str
 
 // ─────────────────────────────────────────────────────────────────────────────
 // ASTModuleCache — parsed modules reused across compiles of the same process.
@@ -42,7 +41,7 @@ import fly.str
 
 // partKey — the key of part `k` of the header `path` (fly-lang/fly#411).
 string partKey(const string path, const int k) {
-    return str.concat(str.concat(path, "#"), str.convert(k))
+    return "{path}#{k}"
 }
 
 // CachedModule — a parsed module plus the file identity it was parsed from.

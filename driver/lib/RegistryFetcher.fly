@@ -86,7 +86,7 @@ public class RegistryFetcher {
     // listVersions — GET <registry>/v1/<pkg> → JSON array → the version strings.
     public List<string> listVersions(const string registryUrl, const string pkg) {
         List<string> vers = new List<string>()
-        string url = str.concat(registryUrl, str.concat("/v1/", pkg))
+        string url = "{registryUrl}/v1/{pkg}"
         string body = this.httpGet(url)
         int e = 0
         pointer v = json.parse(body, e)
@@ -192,12 +192,11 @@ public class RegistryFetcher {
 
         string version = this.resolveVersion(registryUrl, pkg, dep.getVersionReq())
         if str.isEmpty(version) {
-            r.setError(str.concat("registry: no version of ",
-                    str.concat(pkg, str.concat(" satisfies ", dep.getVersionReq()))))
+            r.setError("registry: no version of {pkg} satisfies {dep.getVersionReq()}")
             return r
         }
 
-        string key = str.concat(pkg, str.concat("/", version))
+        string key = "{pkg}/{version}"
         if this.cache.has(registryUrl, key) {
             string entry = this.cache.entryPath(registryUrl, key)
             this.fill(r, version, entry)
@@ -207,10 +206,8 @@ public class RegistryFetcher {
         // download tarball → extract → clean up
         this.cache.prepare(registryUrl, key)
         string entry = this.cache.entryPath(registryUrl, key)
-        string durl = str.concat(registryUrl, str.concat("/v1/",
-                      str.concat(pkg, str.concat("/", str.concat(version, "/download")))))
-        string tarball = str.concat(entry, str.concat("/", str.concat(pkg,
-                         str.concat("-", str.concat(version, ".tar.gz")))))
+        string durl = "{registryUrl}/v1/{pkg}/{version}/download"
+        string tarball = "{entry}/{pkg}-{version}.tar.gz"
         if this.httpDownload(durl, tarball) == false {
             r.setError(str.concat("registry: download failed for ", pkg))
             return r
@@ -281,8 +278,7 @@ public class RegistryFetcher {
     // publish — POST a tarball to <registry>/v1/<pkg>/<version>.
     public bool publish(const string pkg, const string version, const string tarball, const string registryUrl,
             const string token) {
-        string url = str.concat(registryUrl, str.concat("/v1/",
-                     str.concat(pkg, str.concat("/", version))))
+        string url = "{registryUrl}/v1/{pkg}/{version}"
         return this.httpPostFile(url, tarball, token)
     }
 

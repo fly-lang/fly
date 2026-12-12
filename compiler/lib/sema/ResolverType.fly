@@ -4,7 +4,6 @@ import fly.compiler.sema.*
 import fly.compiler.ast.*
 import fly.compiler.basic.*
 import fly.data.List
-import fly.str
 
 // ResolverType — type-node resolution companion (static methods threading the
 // Resolver). Sets r.currentType.
@@ -449,7 +448,7 @@ public class ResolverType {
                 List<ASTModifier> noMods = new List<ASTModifier>()
                 string on = "__ret"
                 if rts.size() > 1 {
-                    on = str.concat("__ret_", str.convert(j))
+                    on = "__ret_{j}"
                 }
                 ASTParam outAst = ASTBuilder.CreateParam(rt.getLoc(), rt, on, noMods, null)
                 SemaParam op = SemaBuilder.CreateParam(outAst, rtt)

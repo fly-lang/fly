@@ -123,7 +123,7 @@ public class DepBuilder {
         int i = 0
         while i < this.nsNames.size() {
             if this.inList(direct, this.nsOwners.get(i)) == false {
-                res.add(str.concat(this.nsNames.get(i), str.concat("=", this.nsOwners.get(i))))
+                res.add("{this.nsNames.get(i)}={this.nsOwners.get(i)}")
             }
             i = i + 1
         }
@@ -179,7 +179,7 @@ public class DepBuilder {
                 return 1
             }
             if this.locate(lf) == false {
-                io.printErrLn(str.concat("error: dependency '", str.concat(this.missing, "' is not on disk")))
+                io.printErrLn("error: dependency '{this.missing}' is not on disk")
                 return 1
             }
         }
@@ -254,7 +254,7 @@ public class DepBuilder {
                 int at = this.nsIndex(nss, ns)
                 if at < 0 {
                     if isDep && (str.equals(ns, "fly") || str.startsWith(ns, "fly.")) {
-                        string a = str.concat("error: package '", str.concat(pkg, "' declares namespace '"))
+                        string a = "error: package '{pkg}' declares namespace '"
                         string b = str.concat(ns, "': 'fly.*' belongs to the Fly toolchain")
                         msgs.add(str.concat(a, b))
                         msgs.add(str.concat("  ", f))
@@ -264,11 +264,11 @@ public class DepBuilder {
                     owners.add(pkg)
                     files.add(f)
                 } elsif str.equals(owners.get(at), pkg) == false {
-                    string a = str.concat("error: namespace '", str.concat(ns, "' is declared by package '"))
-                    string b = str.concat(owners.get(at), str.concat("' and by package '", str.concat(pkg, "'")))
+                    string a = "error: namespace '{ns}' is declared by package '"
+                    string b = "{owners.get(at)}' and by package '{pkg}'"
                     msgs.add(str.concat(a, b))
-                    msgs.add(str.concat("  ", str.concat(owners.get(at), str.concat(": ", files.get(at)))))
-                    msgs.add(str.concat("  ", str.concat(pkg, str.concat(": ", f))))
+                    msgs.add("  {owners.get(at)}: {files.get(at)}")
+                    msgs.add("  {pkg}: {f}")
                     // reported once per pair: the namespace is the second one's from now on
                     owners.set(at, pkg)
                     files.set(at, f)
@@ -401,7 +401,7 @@ public class DepBuilder {
             if str.contains(url, "://") == false {
                 return ""
             }
-            string key = str.concat(p.getName(), str.concat("/", p.getVersion()))
+            string key = "{p.getName()}/{p.getVersion()}"
             RegistryFetcher rf = new RegistryFetcher(cache)
             string result = rf.packageRoot(cache.entryPath(url, key))
             delete rf
@@ -487,19 +487,19 @@ public class DepBuilder {
         }
         int idx = this.indexOf(name)
         if idx < 0 {
-            string what = str.concat("error: dependency '", str.concat(name, "' of "))
-            io.printErrLn(str.concat(what, str.concat(from, " is not in Lock.fly")))
+            string what = "error: dependency '{name}' of "
+            io.printErrLn("{what}{from} is not in Lock.fly")
             return false
         }
         if this.inList(this.visiting, name) {
-            io.printErrLn(str.concat("error: dependency '", str.concat(name, "' depends on itself")))
+            io.printErrLn("error: dependency '{name}' depends on itself")
             return false
         }
         this.visiting.add(name)
         Manifest m = this.manifests.get(idx)
         int i = 0
         while i < m.depCount() {
-            if this.visit(m.depAt(i).getName(), str.concat("'", str.concat(name, "'"))) == false {
+            if this.visit(m.depAt(i).getName(), "'{name}'") == false {
                 return false
             }
             i = i + 1
@@ -517,7 +517,7 @@ public class DepBuilder {
         while i < this.order.size() && rc == 0 {
             string name = this.order.get(i)
             int idx = this.indexOf(name)
-            string label = str.concat(name, str.concat(" ", this.versions.get(idx)))
+            string label = "{name} {this.versions.get(idx)}"
             io.printLn(str.concat("  dependency ", label))
             env.cwdSet(this.dirs.get(idx))
             Builder b = new Builder(this.manifests.get(idx), this.profile, false)
@@ -531,10 +531,10 @@ public class DepBuilder {
             List<string> made = b.libOutDirs()
             env.cwdSet(back)
             if built < 0 {
-                io.printErrLn(str.concat("error: dependency '", str.concat(name, "' does not build")))
+                io.printErrLn("error: dependency '{name}' does not build")
                 rc = 1
             } elsif built == 0 {
-                string what = str.concat("error: dependency '", str.concat(name, "' has no library target"))
+                string what = "error: dependency '{name}' has no library target"
                 io.printErrLn(str.concat(what, " (a target with lib = \"static\", \"dynamic\" or \"both\")"))
                 rc = 1
             } else {
@@ -568,7 +568,7 @@ public class DepBuilder {
             int k = 0
             while k < files.size() {
                 string f = path.join(dirs.get(i), files.get(k))
-                all = str.concat(all, str.concat(files.get(k), str.concat(" ", shell.sha256File(f))))
+                all += "{files.get(k)} {shell.sha256File(f)}"
                 all = str.concat(all, "\n")
                 k = k + 1
             }

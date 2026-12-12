@@ -98,7 +98,7 @@ public class CodeGenCall {
         pointer fv = cge.gen(callee)
         pointer code
         llvm.buildExtractValue(b, fv, 0, "fncode", code)
-        string what = str.concat(str.concat("calling the function value '", node.getAST().getName()), "'")
+        string what = "calling the function value '{node.getAST().getName()}'"
         cge.nullCheck(callee, code, what)
         // the environment goes last (fly-lang/fly#378); a value nobody else
         // holds (a call's result) is released after the call

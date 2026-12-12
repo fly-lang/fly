@@ -52,16 +52,16 @@ public List<string> readFile(const string file, int errOut) {
     int i = 0
     while i < r.issueCount() {
         ManifestIssue mi = r.issueAt(i)
-        string at = str.concat(file, str.concat(":", str.convert(mi.getLine())))
-        at = str.concat(at, str.concat(":", str.convert(mi.getCol())))
-        io.printErrLn(str.concat(at, str.concat(": error: ", mi.getMessage())))
+        string at = "{file}:{mi.getLine()}"
+        at += ":{mi.getCol()}"
+        io.printErrLn("{at}: error: {mi.getMessage()}")
         i = i + 1
     }
     delete r
     if e == 211 {
-        io.printErrLn(str.concat("error: ", str.concat(file, " declares no class extending fly.meta.Workspace")))
+        io.printErrLn("error: {file} declares no class extending fly.meta.Workspace")
     } elsif e != 0 {
-        io.printErrLn(str.concat("error: ", str.concat(file, " is not valid")))
+        io.printErrLn("error: {file} is not valid")
     }
     errOut = e
     return pkgs
@@ -134,7 +134,7 @@ public bool inherit(const Manifest m) {
             m.setFlyVersion(root.getFlyVersion())
         }
     } else {
-        io.printErrLn(str.concat("error: the manifest of the workspace, ", str.concat(mf, ", is not valid")))
+        io.printErrLn("error: the manifest of the workspace, {mf}, is not valid")
     }
     delete root
     return ok
@@ -157,7 +157,7 @@ public List<string> packages(int errOut) {
             return pkgs
         }
         if manifestState(pkgs.get(i)) != 0 {
-            string head = str.concat("error: package '", str.concat(pkgs.get(i), "' of Workspace.fly has no "))
+            string head = "error: package '{pkgs.get(i)}' of Workspace.fly has no "
             io.printErrLn(str.concat(head, "Manifest.fly"))
             errOut = 1
             return pkgs

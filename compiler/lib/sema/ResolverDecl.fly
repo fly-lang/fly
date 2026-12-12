@@ -262,7 +262,7 @@ public class ResolverDecl {
                     ASTType rti = rts.get(ri)
                     rti.accept(r)
                     List<ASTModifier> noMods = new List<ASTModifier>()
-                    string on = str.concat("__ret_", str.convert(ri))
+                    string on = "__ret_{ri}"
                     ASTParam outAst = ASTBuilder.CreateParam(node.getLoc(), rti, on, noMods, null)
                     outAst.accept(r)
                     SemaParam retParam = r.getCurrentParam()

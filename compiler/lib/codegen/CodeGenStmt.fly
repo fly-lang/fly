@@ -12,7 +12,6 @@ import fly.compiler.codegen.CodeGenError
 import fly.compiler.codegen.CodeGenEscape
 import llvm.api.*
 import fly.os.io
-import fly.str
 import fly.data.List
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -87,8 +86,7 @@ public class CodeGenStmt {
                 // Sema decided NRVO and dropped the assignment at `return name`,
                 // so a body emitted without its slot bound would hand back
                 // nothing. Say so instead of miscompiling in silence.
-                io.printErrLn(str.concat("error: internal: return slot not bound for NRVO local '",
-                        str.concat(v.getName(), "'")))
+                io.printErrLn("error: internal: return slot not bound for NRVO local '{v.getName()}'")
             }
         }
         if useNrvo {
@@ -264,7 +262,7 @@ public class CodeGenStmt {
             llvm.constInt(i32Ty, 2, false, two)
             pointer twice
             llvm.buildICmp(cge.getBuilder(), 32, rc, two, "ddtwice", twice)
-            cge.trapIf(twice, str.concat("double delete of a '", str.concat(cls.getName(), "'")), "ddel")
+            cge.trapIf(twice, "double delete of a '{cls.getName()}'", "ddel")
         }
         CodeGenStmt.emitDeleteSlot(cge, cls, slot)
         // a failure comes back only from a destructor: when every class the

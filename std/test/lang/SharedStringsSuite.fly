@@ -275,7 +275,7 @@ suite SharedStringsSuite {
             // the buffer the std writes is the string's own (fly-lang/fly#368):
             // grown (json), cut to its length (a fixed buffer, env), joined (path)
             int perr = 0
-            pointer v = json.parse("\x7B\"k\": [1, 2]\x7D", perr)
+            pointer v = json.parse("\{\"k\": [1, 2]\}", perr)
             string j = json.write(v)
             json.freeValue(v)
             assert.assertEqL(countOf(j), 1, 706)

@@ -160,8 +160,7 @@ void main() {
     }
     io.printLn("fly-registry")
     io.printLn(str.concat("  storage : ", storage))
-    io.printLn(str.concat("  listen  : ",
-        str.concat(host, str.concat(":", str.convert(port)))))
+    io.printLn("  listen  : {host}:{port}")
     io.printLn(str.concat("  auth    : ", auth))
 
     int addr = net.anyAddr()
@@ -184,7 +183,7 @@ void main() {
     }
     // Port 0 asks the OS to choose; report it so a caller (a test) can find us.
     int bound = net.localPort(server)
-    io.printLn(str.concat("  ready   : port ", str.convert(bound)))
+    io.printLn("  ready   : port {bound}")
 
     // --once serves a single request and exits: that is what makes an
     // end-to-end test terminate without signals.

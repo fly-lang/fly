@@ -147,7 +147,7 @@ public string localEntryName(const string url) {
         repo = str.substring(repo, 0, str.len(repo) - 4)
     }
     string id = str.substring(hash.sha256Hex(abs), 0, 12)
-    return str.concat(repo, str.concat("-", id))
+    return "{repo}-{id}"
 }
 
 // The cache directory manager.

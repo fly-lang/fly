@@ -626,7 +626,7 @@ public class MVSResolver {
             }
             i = i + 1
         }
-        string msg = str.concat("no version of '", str.concat(g.getName(), "' satisfies every requirement:"))
+        string msg = "no version of '{g.getName()}' satisfies every requirement:"
         i = 0
         while i < n {
             Constraint c = g.at(i)
@@ -638,9 +638,9 @@ public class MVSResolver {
             if tags {
                 req = str.concat("tag ", c.getDep().getRefValue())
             }
-            string line = str.concat("\n  ", str.concat(who, str.concat(" requires ", req)))
+            string line = "\n  {who} requires {req}"
             if str.equals(c.getRequirer(), this.rootName) == false && str.isEmpty(c.getReqVer()) == false {
-                line = str.concat(line, str.concat("  (", str.concat(c.getRequirer(), str.concat(" ", str.concat(c.getReqVer(), ")")))))
+                line += "  ({c.getRequirer()} {c.getReqVer()})"
             }
             msg = str.concat(msg, line)
             i = i + 1

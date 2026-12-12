@@ -3,7 +3,6 @@ namespace fly.compiler.ast
 import fly.compiler.basic.SourceLocation
 import fly.compiler.basic.Pooled
 import fly.compiler.ast.ASTKind
-import fly.str as s   // aliased: this class defines a str() method
 
 // A node joins the active pool when it is built (basic/Pool.fly, fly-lang/fly#238).
 public class ASTBase : Pooled {
@@ -34,6 +33,6 @@ public class ASTBase : Pooled {
     // str — "<kind name>@<loc id>", e.g. "CLASS@42". Kind via enum `.name`,
     // position via SourceLocation.str() (its raw id). No Logger for now.
     public string str() {
-        return s.concat(this.kind.name, s.concat("@", this.loc.str()))
+        return "{this.kind.name}@{this.loc.str()}"
     }
 }

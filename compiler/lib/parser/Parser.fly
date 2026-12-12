@@ -100,7 +100,7 @@ public ASTBinaryKind binKindFor(const string p) {
 
 // punctDiag — the diagnostic id for a missing/expected punctuator spelling.
 public DiagID punctDiag(const string p) {
-    if p == "\x7B" {
+    if p == "\{" {
         return DiagID.err_parser_expected_lbrace
     }
     if p == ">" {
@@ -112,7 +112,7 @@ public DiagID punctDiag(const string p) {
     if p == "]" {
         return DiagID.err_parser_unclosed_bracket
     }
-    if p == "\x7D" {
+    if p == "\}" {
         return DiagID.err_parser_unclosed_bracket
     }
     return DiagID.err_parser_syntax_error
@@ -482,7 +482,7 @@ public class Parser {
         if after.kind != TokenKind.PUNCT {
             return false
         }
-        return tx == ")" || tx == "," || tx == "]" || tx == "\x7D" || tx == ";"
+        return tx == ")" || tx == "," || tx == "]" || tx == "\}" || tx == ";"
     }
 
     // genericDeclAhead — with cur=identifier and nxt='<', probe forward over a
@@ -558,7 +558,7 @@ public class Parser {
         bool go = true
         if this.tokIs(t, ")") {
             t = this.lambdaTok()
-            isLambda = this.tokIs(t, "\x7B")
+            isLambda = this.tokIs(t, "\{")
             go = false
         }
         while go {
@@ -577,7 +577,7 @@ public class Parser {
                 } else {
                     if this.tokIs(t, ")") {
                         t = this.lambdaTok()
-                        isLambda = this.tokIs(t, "\x7B")
+                        isLambda = this.tokIs(t, "\{")
                     }
                     go = false
                 }
@@ -677,7 +677,7 @@ public class Parser {
         int depth = 1
         while depth > 0 {
             Token t = this.lambdaTok()
-            if t.isEof() || this.tokIs(t, "\x7B") || this.tokIs(t, ";") {
+            if t.isEof() || this.tokIs(t, "\{") || this.tokIs(t, ";") {
                 return false
             }
             if this.tokIs(t, "<") {
@@ -813,7 +813,7 @@ public class Parser {
         if depth <= 0 {
             Token after = this.nextRaw()
             scanned.add(after)
-            if after.kind == TokenKind.PUNCT && str.equals(this.lx.tokenText(after), "\x7B") {
+            if after.kind == TokenKind.PUNCT && str.equals(this.lx.tokenText(after), "\{") {
                 wrapped = true
             }
         }
@@ -1301,7 +1301,7 @@ public class Parser {
         if comparison {
             kind = "c"
         }
-        this.mixArgs.add(str.concat(kind, str.concat(";", str.concat(a0, str.concat(";", a1)))))
+        this.mixArgs.add("{kind};{a0};{a1}")
     }
 
     // noteRemoved — `new unique`, `new shared` or `weak` at `loc`: removed from the
@@ -1309,14 +1309,14 @@ public class Parser {
     // goes on as if the word were not there and nothing else is reported for it.
     public void noteRemoved(const SourceLocation loc, const string word) {
         this.mixLocs.add(loc)
-        this.mixArgs.add(str.concat("r;", str.concat(word, ";")))
+        this.mixArgs.add("r;{word};")
     }
 
     // noteEnumDestructor — `delete()` in an enum (fly-lang/fly#322): reported with
     // the mixes, so the parse goes on past it.
     public void noteEnumDestructor(const SourceLocation loc, const string name) {
         this.mixLocs.add(loc)
-        this.mixArgs.add(str.concat("d;", str.concat(name, ";")))
+        this.mixArgs.add("d;{name};")
     }
 
     // noteDecl — a declaration rule broken at `loc` (fly-lang/fly#340): `kind` "t"
@@ -1326,7 +1326,7 @@ public class Parser {
     // holds no ';'.
     public void noteDecl(const SourceLocation loc, const string kind, const string arg) {
         this.mixLocs.add(loc)
-        this.mixArgs.add(str.concat(kind, str.concat(";", str.concat(arg, ";"))))
+        this.mixArgs.add("{kind};{arg};")
     }
 
     // noteNumber — a number literal `text` at `loc` that is not one (fly-lang/fly#332):
@@ -1336,9 +1336,9 @@ public class Parser {
     public void noteNumber(const SourceLocation loc, const string text, const string type) {
         this.mixLocs.add(loc)
         if str.len(type) == 0 {
-            this.mixArgs.add(str.concat("n;", str.concat(text, ";")))
+            this.mixArgs.add("n;{text};")
         } else {
-            this.mixArgs.add(str.concat("o;", str.concat(text, str.concat(";", type))))
+            this.mixArgs.add("o;{text};{type}")
         }
     }
 
@@ -1895,7 +1895,7 @@ public class Parser {
                 delete rets
                 return null
             }
-            string pn = str.concat("p", str.convert((int)params.size()))
+            string pn = "p{(int)params.size()}"
             params.add(ASTBuilder.CreateParam(ploc, pt, pn, pmods, null))
             if this.curIsPunct(",") {
                 this.bump()
@@ -2027,7 +2027,7 @@ public class Parser {
                 List<ASTParam> hparams = this.parseParams()
                 int hsm = this.parseSigMods()
                 ASTBlockStmt hbody = null
-                if this.curIsPunct("\x7B") {
+                if this.curIsPunct("\{") {
                     hbody = this.parseBlock()
                 }
                 ASTFunction hf = ASTBuilder.CreateFunction(this.module, loc, hn, mods, hparams, hbody)
@@ -2086,7 +2086,7 @@ public class Parser {
         int fsm = this.parseSigMods()
         ASTBlockStmt body = null
         this.beginBody()
-        if this.curIsPunct("\x7B") {
+        if this.curIsPunct("\{") {
             body = this.parseBlock()
         }
         ASTFunction f = ASTBuilder.CreateFunction(this.module, loc, nm, mods, params, body)
@@ -2135,11 +2135,11 @@ public class Parser {
     public ASTBlockStmt parseBlock() {
         SourceLocation loc = this.curLoc()
         ASTBlockStmt block = ASTBuilder.CreateBlockStmt(loc)
-        this.expectPunct("\x7B")
-        bool go = this.curIsPunct("\x7D") == false && this.hadErr() == false
+        this.expectPunct("\{")
+        bool go = this.curIsPunct("\}") == false && this.hadErr() == false
         while go {
             this.parseStmt(block)
-            if this.curIsPunct("\x7D") || this.curIsEof() || this.hadErr() {
+            if this.curIsPunct("\}") || this.curIsEof() || this.hadErr() {
                 go = false
             }
         }
@@ -2147,7 +2147,7 @@ public class Parser {
         // body's end, and HeaderGen slices [getLoc(), getEndLoc()] to ship a
         // generic template as source.
         block.setEndLoc(this.curLoc())
-        this.expectPunct("\x7D")
+        this.expectPunct("\}")
         if this.recordBlocks {
             this.blocks.add(block)
         }
@@ -2215,7 +2215,7 @@ public class Parser {
             this.bump()
             return
         }
-        if this.curIsPunct("\x7B") {
+        if this.curIsPunct("\{") {
             ASTBlockStmt inner = this.parseBlock()
             block.addContent(inner)
             return
@@ -2293,7 +2293,7 @@ public class Parser {
         this.expectPunct(";")
         // post: one or more comma-separated expressions (`...; i++, j--`)
         ASTBlockStmt postBlock = ASTBuilder.CreateBlockStmt(loc)
-        if this.curIsPunct("\x7B") == false {
+        if this.curIsPunct("\{") == false {
             this.parseExprStmt(postBlock)
             bool goPost = this.curIsPunct(",")
             while goPost {
@@ -2337,9 +2337,9 @@ public class Parser {
         if this.recordBlocks {
             layout = ASTBuilder.CreateBlockStmt(this.curLoc())
         }
-        this.expectPunct("\x7B")
+        this.expectPunct("\{")
         bool sawDefault = false
-        bool go = this.curIsPunct("\x7D") == false && this.hadErr() == false
+        bool go = this.curIsPunct("\}") == false && this.hadErr() == false
         while go {
             if this.curIsKw("case") {
                 SourceLocation cloc = this.curLoc()
@@ -2381,14 +2381,14 @@ public class Parser {
             } else {
                 go = false
             }
-            if this.curIsPunct("\x7D") || this.curIsEof() || this.hadErr() {
+            if this.curIsPunct("\}") || this.curIsEof() || this.hadErr() {
                 go = false
             }
         }
         if layout != null {
             layout.setEndLoc(this.curLoc())
         }
-        this.expectPunct("\x7D")
+        this.expectPunct("\}")
         if layout != null {
             this.blocks.add(layout)
         }
@@ -2415,7 +2415,7 @@ public class Parser {
 
     // parseCaseBody — statements up to the next case/default/'}'.
     public void parseCaseBody(const ASTBlockStmt body) {
-        bool go = this.curIsPunct("\x7D") == false && this.curIsKw("case") == false
+        bool go = this.curIsPunct("\}") == false && this.curIsKw("case") == false
                && this.curIsKw("default") == false && this.hadErr() == false
         while go {
             if this.curIsKw("break") {
@@ -2425,7 +2425,7 @@ public class Parser {
             } else {
                 this.parseStmt(body)
             }
-            if this.curIsPunct("\x7D") || this.curIsKw("case") || this.curIsKw("default")
+            if this.curIsPunct("\}") || this.curIsKw("case") || this.curIsKw("default")
                || this.curIsEof() || this.hadErr() {
                    go = false
                }
@@ -2459,7 +2459,7 @@ public class Parser {
     // ── parseBlockOrStmt — `{ ... }` or a single inline statement wrapped in a
     // fresh block (doc: `if cond doSomething()`, `while cond doSomething()`). ──
     public ASTBlockStmt parseBlockOrStmt() {
-        if this.curIsPunct("\x7B") {
+        if this.curIsPunct("\{") {
             return this.parseBlock()
         }
         ASTBlockStmt b = ASTBuilder.CreateBlockStmt(this.curLoc())
@@ -2506,7 +2506,7 @@ public class Parser {
         this.expectPunct(":")
 
         ASTBlockStmt body = null
-        if this.curIsPunct("\x7D") == false && this.curIsKw("case") == false {
+        if this.curIsPunct("\}") == false && this.curIsKw("case") == false {
             body = this.parseBlockOrStmt()
         } else {
             body = ASTBuilder.CreateBlockStmt(this.curLoc())
@@ -2601,7 +2601,7 @@ public class Parser {
             // `{` starts an array or struct literal here — in value position it is
             // never a block, so `return {1, 2}` reads as the literal it looks like.
             bool startsValue = this.startsExpr()
-            if this.curIsPunct("\x7B") {
+            if this.curIsPunct("\{") {
                 startsValue = true
             }
             if startsValue {

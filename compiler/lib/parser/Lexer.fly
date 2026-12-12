@@ -225,10 +225,10 @@ public class Lexer {
             return ")"
         }
         if c1 == 123 {
-            return "\x7B"
+            return "\{"
         }
         if c1 == 125 {
-            return "\x7D"
+            return "\}"
         }
         if c1 == 91 {
             return "["

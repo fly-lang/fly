@@ -189,7 +189,7 @@ public class Fingerprint {
         int rootLen = str.len(this.root)
         string rel = str.substring(full, rootLen + 1, str.len(full))
         string relNorm = str.replace(rel, "\\", "/")
-        string line = str.concat(relNorm, str.concat(" ", hash))
-        this.lines = str.concat(this.lines, str.concat(line, "\n"))
+        string line = "{relNorm} {hash}"
+        this.lines += "{line}\n"
     }
 }

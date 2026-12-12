@@ -37,9 +37,7 @@ import fly.os.io.Buf
 // frameFor — the LSP frame for `body`: header, CRLFCRLF, then exactly len bytes.
 public string frameFor(const string body) {
     string sep = "\r\n\r\n"
-    return str.concat("Content-Length: ",
-          str.concat(str.convert(str.len(body)),
-          str.concat(sep, body)))
+    return "Content-Length: {str.len(body)}{sep}{body}"
 }
 
 // headerLength — what one header line says about the length of the body: its

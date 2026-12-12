@@ -259,7 +259,7 @@ public class SemaBuilder {
                 List<ASTName> hn = hns.getNames()
                 int j = 0
                 while j < hn.size() {
-                    string part = str.concat(dotted, str.concat(hn.get(j).getName(), "."))
+                    string part = "{dotted}{hn.get(j).getName()}."
                     dotted = part
                     j = j + 1
                 }
@@ -786,7 +786,7 @@ public string typeParamIds(const SemaType t) {
     }
     SemaTypeParam tp = t.asTypeParam()
     if tp != null {
-        return str.concat("#", str.convert(tp.getId()))
+        return "#{tp.getId()}"
     }
     SemaArrayType at = t.asArray()
     if at != null {

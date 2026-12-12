@@ -299,7 +299,7 @@ public class ToolChain {
             p = this.resolveProg(alt)
         }
         if str.isEmpty(p) {
-            io.printErrLn(str.concat(str.concat("error: linker not found: ", prog), str.concat(" / ", alt)))
+            io.printErrLn("error: linker not found: {prog} / {alt}")
             return false
         }
         int rc = proc.exec(p, h)
@@ -431,7 +431,7 @@ public class ToolChain {
             this.linkingRt = false
             this.codeGenOpts.setShared(wasShared)
             if ok == false {
-                io.printErrLn(str.concat("error: cannot link the shared runtime '", str.concat(rt, "'")))
+                io.printErrLn("error: cannot link the shared runtime '{rt}'")
                 return false
             }
         }
@@ -1144,7 +1144,7 @@ public class ToolChain {
         string s2 = path.join(path.join(parent, "llvm"), "lib")
         string build = path.dirname(parent)
         string s3 = path.join(path.join(build, "llvm"), "lib")
-        return str.concat(s1, str.concat(";", str.concat(s2, str.concat(";", s3))))
+        return "{s1};{s2};{s3}"
     }
 
     // builtinsCandidates — where libclang_rt.builtins.a may sit relative to the fly
@@ -1159,7 +1159,7 @@ public class ToolChain {
         string s1 = path.join(parent, relLib)
         string build = path.dirname(parent)
         string s2 = path.join(path.join(build, "llvm"), relLib)
-        return str.concat(s1, str.concat(";", s2))
+        return "{s1};{s2}"
     }
 
     // getLLVMLibDir — locate the dir holding the LLVM import lib (LLVM-22.lib, the
@@ -1495,13 +1495,11 @@ public class ToolChain {
         bool ok = true
         string base = this.codeGenOpts.getRuntimeLibDir()
         if str.isEmpty(this.GetStdLibPath()) {
-            io.printErrLn(str.concat(str.concat("error: fly_std_lib archive not found under '", base),
-                    "' (set --runtime-lib-dir)"))
+            io.printErrLn("error: fly_std_lib archive not found under '{base}' (set --runtime-lib-dir)")
             ok = false
         }
         if str.isEmpty(this.GetRuntimeLibPath()) {
-            io.printErrLn(str.concat(str.concat("error: fly_runtime_lib archive not found under '", base),
-                    "' (set --runtime-lib-dir)"))
+            io.printErrLn("error: fly_runtime_lib archive not found under '{base}' (set --runtime-lib-dir)")
             ok = false
         }
         return ok
@@ -1714,7 +1712,7 @@ public class ToolChain {
         string major = llvmMajor()
         string tripleDir = this.t.getTriple()
         string newLib = "libclang_rt.builtins.a"
-        string oldLib = str.concat(str.concat("libclang_rt.builtins-", suffix), ".a")
+        string oldLib = "libclang_rt.builtins-{suffix}.a"
         string sysBase = str.concat("/usr/lib/llvm-", major)
 
         // 0) next to the fly binary — the release bundle ships the archive as
@@ -1743,18 +1741,17 @@ public class ToolChain {
         }
 
         // 1) system new-style: /usr/lib/llvm-<major>/lib/clang/<major>/lib/<triple>/libclang_rt.builtins.a
-        string c1 = path.join(path.join(path.join(sysBase, str.concat("lib/clang/", str.concat(major, "/lib"))),
-                tripleDir), newLib)
+        string c1 = path.join(path.join(path.join(sysBase, "lib/clang/{major}/lib"), tripleDir), newLib)
         if fs.exists(c1) {
             return c1
         }
         // 2) system legacy: .../lib/clang/<major>/lib/linux/libclang_rt.builtins-<arch>.a
-        string c2 = path.join(path.join(sysBase, str.concat("lib/clang/", str.concat(major, "/lib/linux"))), oldLib)
+        string c2 = path.join(path.join(sysBase, "lib/clang/{major}/lib/linux"), oldLib)
         if fs.exists(c2) {
             return c2
         }
         // 3) /usr/lib/clang/<major>/lib/linux/libclang_rt.builtins-<arch>.a
-        string c3 = path.join(str.concat("/usr/lib/clang/", str.concat(major, "/lib/linux")), oldLib)
+        string c3 = path.join("/usr/lib/clang/{major}/lib/linux", oldLib)
         if fs.exists(c3) {
             return c3
         }

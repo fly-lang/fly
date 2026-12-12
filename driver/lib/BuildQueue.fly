@@ -157,8 +157,7 @@ public class BuildQueue {
                         again = true
                     } elsif lost {
                         BuildJob f = this.jobs.get(blocker)
-                        j.outLine(str.concat("  skipped ", str.concat(j.key, str.concat(" (needs ",
-                                str.concat(f.key, ")")))))
+                        j.outLine("  skipped {j.key} (needs {f.key})")
                         j.state = SKIPPED
                         this.ok = false
                         again = true
@@ -229,7 +228,7 @@ public class BuildQueue {
         env.cwdSet(j.pkgDir)
         string dir = path.join(j.builder.outDir(), ".state")
         fs.dirCreateAll(dir, 493)
-        string log = path.join(dir, str.concat(j.key, str.concat(".", str.concat(str.convert(j.nextRun), ".log"))))
+        string log = path.join(dir, "{j.key}.{j.nextRun}.log")
         j.outLine(str.concat("  fly ", label))
         pointer h = proc.start(bin, args, log)
         env.cwdSet(back)

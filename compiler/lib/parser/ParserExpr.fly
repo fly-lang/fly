@@ -488,7 +488,7 @@ public class ParserExpr {
         // array literal: `{ e0, e1, ... }` (elements are any expression, so
         // `{ new Dep(...), ... }` works too). Unambiguous in expression position —
         // a block `{` is only a statement, never a primary.
-        if p.curIsPunct("\x7B") {
+        if p.curIsPunct("\{") {
             return ParserExpr.parseArrayLiteral(p)
         }
         // identifier, or call `name(...)`
@@ -550,18 +550,18 @@ public class ParserExpr {
 
     public static ASTExpr parseArrayLiteral(const Parser p) {
         SourceLocation loc = p.curLoc()
-        p.expectPunct("\x7B")
+        p.expectPunct("\{")
         if p.curIsIdent() && p.nxtIsPunct("=") {
             return ParserExpr.parseStructLiteral(p, loc)
         }
         List<ASTExpr> elems = new List<ASTExpr>()
-        bool go = p.curIsPunct("\x7D") == false && p.hadErr() == false
+        bool go = p.curIsPunct("\}") == false && p.hadErr() == false
         while go {
             ASTExpr e = ParserExpr.parse(p)
             elems.add(e)
             if p.curIsPunct(",") {
                 p.bump()
-                if p.curIsPunct("\x7D") {
+                if p.curIsPunct("\}") {
                     go = false
                 }
             } else {
@@ -571,7 +571,7 @@ public class ParserExpr {
                 go = false
             }
         }
-        p.expectPunct("\x7D")
+        p.expectPunct("\}")
         ASTExpr result = ASTBuilder.CreateArrayValue(loc, elems)
         delete elems
         return result
@@ -581,7 +581,7 @@ public class ParserExpr {
     // `{` is already consumed). Pairs land in ASTStructValue's parallel lists.
     public static ASTExpr parseStructLiteral(const Parser p, const SourceLocation loc) {
         ASTStructValue st = ASTBuilder.CreateStructValue(loc)
-        bool go = p.curIsPunct("\x7D") == false && p.hadErr() == false
+        bool go = p.curIsPunct("\}") == false && p.hadErr() == false
         while go {
             string nm = ""
             SourceLocation nmLoc = p.curLoc()
@@ -598,7 +598,7 @@ public class ParserExpr {
                 st.addField(nm, v, nmLoc)
                 if p.curIsPunct(",") {
                     p.bump()
-                    if p.curIsPunct("\x7D") {
+                    if p.curIsPunct("\}") {
                         go = false
                     }
                 } else {
@@ -609,7 +609,7 @@ public class ParserExpr {
                 go = false
             }
         }
-        p.expectPunct("\x7D")
+        p.expectPunct("\}")
         return st
     }
 

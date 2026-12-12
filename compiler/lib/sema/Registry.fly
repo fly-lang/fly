@@ -71,7 +71,7 @@ public class Registry {
     // indirectOwner — the package of namespace `ns` when the package compiled
     // does not depend on it, "" otherwise.
     public string indirectOwner(const string ns) {
-        string key = str.concat(";", str.concat(ns, "="))
+        string key = ";{ns}="
         int at = str.indexOf(this.indirectNs, key)
         if at < 0 {
             return ""

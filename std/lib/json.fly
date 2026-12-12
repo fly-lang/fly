@@ -777,15 +777,13 @@ private int hex4(const string raw, const int m, const int i) {
         return 0 - 1
     }
     int acc = 0
-    int j = 0
-    while j < 4 {
+    for j in 0..3 {
         byte hb = str.byteAt(raw, i + j)
         int hv = hexVal(hb & 255)
         if hv < 0 {
             return 0 - 1
         }
         acc = (acc << 4) | hv
-        j = j + 1
     }
     return acc
 }

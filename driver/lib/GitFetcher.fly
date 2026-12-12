@@ -139,7 +139,7 @@ public class GitFetcher {
         proc.argsFree(ca)
         if rc != 0 {
             fs.dirDeleteAll(work)
-            r.errMsg = str.concat("failed to clone ", str.concat(url, str.concat(" ref=", refVal)))
+            r.errMsg = "failed to clone {url} ref={refVal}"
             return r
         }
 
@@ -271,8 +271,8 @@ public class GitFetcher {
         this.manifestIssue = ""
         if r.issueCount() > 0 {
             ManifestIssue mi = r.issueAt(0)
-            string at = str.concat(str.convert(mi.getLine()), str.concat(":", str.convert(mi.getCol())))
-            this.manifestIssue = str.concat(at, str.concat(": ", mi.getMessage()))
+            string at = "{mi.getLine()}:{mi.getCol()}"
+            this.manifestIssue = "{at}: {mi.getMessage()}"
         }
         errOut = e
         delete r
@@ -327,7 +327,7 @@ public class GitFetcher {
                 if str.startsWith(ref, "refs/tags/") {
                     string tag = str.substring(ref, 10, str.len(ref))
                     // annotated tags are listed twice, the second as "<tag>^{}"
-                    if str.endsWith(tag, "^\x7B\x7D") == false {
+                    if str.endsWith(tag, "^\{\}") == false {
                         string acc = str.concat(res, str.concat(tag, nl))
                         res = acc
                     }

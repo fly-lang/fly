@@ -40,5 +40,5 @@ public string segAt(const string s, const int idx) {
 
 // segAppend — append `v` to a ";"-delimited list.
 public string segAppend(const string s, const string v) {
-    return str.concat(s, str.concat(v, ";"))
+    return "{s}{v};"
 }

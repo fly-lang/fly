@@ -8,19 +8,19 @@ import fly.assert
 suite ParserModifierSuite {
     void modifierTest() {
         case "public static int f()": {
-            Parser p = new Parser("public static int f() \x7B return 1 \x7D")
+            Parser p = new Parser("public static int f() \{ return 1 \}")
             ASTModule m = p.parseModule("t")
             assert.assertTrue(p.isSuccess(), 1)
             delete p
         }
         case "private/protected members": {
-            Parser p = new Parser("class C \x7B private int a  protected string s  public C() \x7B \x7D \x7D")
+            Parser p = new Parser("class C \{ private int a  protected string s  public C() \{ \} \}")
             ASTModule m = p.parseModule("t")
             assert.assertTrue(p.isSuccess(), 2)
             delete p
         }
         case "final abstract class": {
-            Parser p = new Parser("public abstract class Base \x7B public int x \x7D")
+            Parser p = new Parser("public abstract class Base \{ public int x \}")
             ASTModule m = p.parseModule("t")
             assert.assertTrue(p.isSuccess(), 3)
             delete p
@@ -31,7 +31,7 @@ suite ParserModifierSuite {
     // order; neither is a reserved word.
     void signatureModifierTest() {
         case "nofail and wipe after the parameters, in either order": {
-            Parser p = new Parser("int f() nofail wipe \x7B return 1 \x7D  int g() wipe \x7B return 2 \x7D  int h() wipe nofail \x7B return 3 \x7D")
+            Parser p = new Parser("int f() nofail wipe \{ return 1 \}  int g() wipe \{ return 2 \}  int h() wipe nofail \{ return 3 \}")
             ASTModule m = p.parseModule("t")
             assert.assertTrue(p.isSuccess(), 10)
             List<ASTNode> nodes = m.getNodes()
@@ -68,7 +68,7 @@ suite ParserModifierSuite {
         }
         // fly-lang/fly#433: `wait`, a third word, in any order with the others
         case "wait after the parameters, with nofail and wipe in any order": {
-            Parser p = new Parser("int f() wait \x7B return 1 \x7D  int g() wipe wait \x7B return 2 \x7D  int h() wait nofail wipe \x7B return 3 \x7D  int k() nofail \x7B return 4 \x7D")
+            Parser p = new Parser("int f() wait \{ return 1 \}  int g() wipe wait \{ return 2 \}  int h() wait nofail wipe \{ return 3 \}  int k() nofail \{ return 4 \}")
             ASTModule m = p.parseModule("t")
             assert.assertTrue(p.isSuccess(), 30)
             List<ASTNode> nodes = m.getNodes()
@@ -83,7 +83,7 @@ suite ParserModifierSuite {
             delete p
         }
         case "wait is a name everywhere else": {
-            Parser p = new Parser("int wait(const int wait) \x7B return wait \x7D  void f()  wait g()")
+            Parser p = new Parser("int wait(const int wait) \{ return wait \}  void f()  wait g()")
             ASTModule m = p.parseModule("t")
             assert.assertTrue(p.isSuccess(), 35)
             List<ASTNode> nodes = m.getNodes()
@@ -94,7 +94,7 @@ suite ParserModifierSuite {
             delete p
         }
         case "nofail and wipe are names everywhere else": {
-            Parser p = new Parser("int nofail(const int wipe) \x7B int nofail = wipe  return nofail \x7D")
+            Parser p = new Parser("int nofail(const int wipe) \{ int nofail = wipe  return nofail \}")
             ASTModule m = p.parseModule("t")
             assert.assertTrue(p.isSuccess(), 23)
             ASTFunction f = m.getNodes().get(0).asFunction()

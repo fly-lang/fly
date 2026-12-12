@@ -182,7 +182,7 @@ public class HeaderGen {
                             sz = nv.getValue()
                         }
                     }
-                    dims = str.concat(dims, str.concat("[", str.concat(sz, "]")))
+                    dims += "[{sz}]"
                     leaf = at.getElementType()
                 }
             }
@@ -395,11 +395,11 @@ public class HeaderGen {
         List<ASTName> nn = ns.getNames()
         int i = 0
         while i < nn.size() {
-            string part = str.concat(name, str.concat(nn.get(i).getName(), "."))
+            string part = "{name}{nn.get(i).getName()}."
             name = part
             i = i + 1
         }
-        string file = str.concat(name, str.concat(path.basename(stem), ".fly.h"))
+        string file = "{name}{path.basename(stem)}.fly.h"
         return path.join(outDir, file)
     }
 
@@ -419,7 +419,7 @@ public class HeaderGen {
             List<ASTName> nn = ns.getNames()
             int i = 0
             while i < nn.size() {
-                string part = str.concat(name, str.concat(nn.get(i).getName(), "."))
+                string part = "{name}{nn.get(i).getName()}."
                 name = part
                 i = i + 1
             }
@@ -502,7 +502,7 @@ public class HeaderGen {
                     h = str.concat(h, HeaderGen.modifiersStr(e.getModifiers()))
                     h = str.concat(h, "enum ")
                     h = str.concat(h, e.getName())
-                    h = str.concat(h, " \x7B")
+                    h = str.concat(h, " \{")
                     h = str.concat(h, lf)
                     List<ASTNode> entries = e.getNodes()
                     int en = 0
@@ -519,7 +519,7 @@ public class HeaderGen {
                         en = en + 1
                     }
                     h = str.concat(h, lf)
-                    h = str.concat(h, "\x7D")
+                    h = str.concat(h, "\}")
                     h = str.concat(h, lf)
                     h = str.concat(h, lf)
                 }
@@ -684,7 +684,7 @@ public class HeaderGen {
         if str.isEmpty(lib) {
             return text
         }
-        string mark = str.concat(HeaderGen.libMarkPrefix(), str.concat(lib, "\n"))
+        string mark = "{HeaderGen.libMarkPrefix()}{lib}\n"
         int at = str.indexOf(text, "\nnamespace ")
         if at < 0 {
             return str.concat(text, mark)
@@ -784,10 +784,10 @@ public class HeaderGen {
             dotted = str.concat(dotted, nn.get(i).getName())
             i = i + 1
         }
-        string nsLine = str.concat(str.concat("\nnamespace ", dotted), "\n")
+        string nsLine = "\nnamespace {dotted}\n"
         List<string> olds = new List<string>()
         olds.add(path.join(outDir, str.concat(stem, ".fly.h")))
-        olds.add(path.join(outDir, str.concat(str.concat(dotted, "."), str.concat(stem, ".fly.h"))))
+        olds.add(path.join(outDir, "{dotted}.{stem}.fly.h"))
         int k = 0
         while k < olds.size() {
             string old = olds.get(k)
@@ -1316,7 +1316,7 @@ public class HeaderGen {
     // typeKey — a type declaration in the list neededTypes fills: the file that
     // declares it, and its name.
     public static string typeKey(const ASTModule m, const string name) {
-        return str.concat(m.getName(), str.concat("\n", name))
+        return "{m.getName()}\n{name}"
     }
 
     // isDeclared — does the header of `m` declare the class or enum `nd`? The
@@ -1645,10 +1645,10 @@ public class HeaderGen {
                             h = str.concat(h, HeaderGen.typeStr(bases.get(b)))
                             b = b + 1
                         }
-                        h = str.concat(h, " \x7B")
+                        h = str.concat(h, " \{")
                         h = str.concat(h, lf)
                         h = str.concat(h, HeaderGen.emitMembers(c, kind, lf, hs))
-                        h = str.concat(h, "\x7D")
+                        h = str.concat(h, "\}")
                         h = str.concat(h, lf)
                         h = str.concat(h, lf)
                     }

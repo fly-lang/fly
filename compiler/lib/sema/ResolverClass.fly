@@ -492,7 +492,7 @@ public class ResolverClass {
                 ResolverClass.resolveClassType(r, bc)
                 cycle = ResolverClass.basePath(bc, cls)
                 if str.isEmpty(cycle) == false {
-                    string path = str.concat(str.concat(cls.getName(), " -> "), cycle)
+                    string path = "{cls.getName()} -> {cycle}"
                     r.diagStr2(ac.getNameLoc(), DiagID.err_sema_inheritance_cycle, ResolverClass.kindAndName(cls), path)
                     bc = null
                 }
@@ -530,7 +530,7 @@ public class ResolverClass {
     // extends an enum, a builtin type, an array or its own type parameter.
     public static string baseKindError(const SemaClassType cls, const SemaType st, const SemaClassType bc) {
         if st.getKind() == SemaKind.TYPE_PARAM {
-            return str.concat(str.concat("a type cannot extend its type parameter '", st.getName()), "'")
+            return "a type cannot extend its type parameter '{st.getName()}'"
         }
         SemaClassKind k = cls.getClassKind()
         string rule = "a class extends a class or a struct and implements interfaces"
@@ -542,9 +542,9 @@ public class ResolverClass {
         string what = ""
         if bc == null {
             if st.isEnum() {
-                what = str.concat(str.concat("the enum '", st.getName()), "'")
+                what = "the enum '{st.getName()}'"
             } else {
-                what = str.concat(str.concat("'", st.getName()), "'")
+                what = "'{st.getName()}'"
             }
         } else {
             SemaClassKind bk = bc.getClassKind()
@@ -559,9 +559,9 @@ public class ResolverClass {
             if ok {
                 return ""
             }
-            what = str.concat(str.concat(str.concat(ResolverClass.kindWord(bk), " '"), bc.getName()), "'")
+            what = "{ResolverClass.kindWord(bk)} '{bc.getName()}'"
         }
-        return str.concat(str.concat(rule, ", not "), what)
+        return "{rule}, not {what}"
     }
 
     // needsBody — must a method of `cls` have a body? Yes in a class, a struct or
@@ -699,7 +699,7 @@ public class ResolverClass {
         while i < bases.size() {
             string rest = ResolverClass.basePath(bases.get(i), to)
             if str.isEmpty(rest) == false {
-                return str.concat(str.concat(from.getName(), " -> "), rest)
+                return "{from.getName()} -> {rest}"
             }
             i = i + 1
         }
@@ -714,7 +714,7 @@ public class ResolverClass {
         } elsif cls.getClassKind() == SemaClassKind.STRUCT {
             kind = "struct"
         }
-        return str.concat(str.concat(str.concat(kind, " '"), cls.getName()), "'")
+        return "{kind} '{cls.getName()}'"
     }
 
     // checkStructCycles — a struct holds its struct fields and the elements of its
@@ -736,11 +736,11 @@ public class ResolverClass {
                     string text = root.getName()
                     int k = 1
                     while k < path.size() {
-                        text = str.concat(str.concat(text, " -> "), path.get(k).getName())
+                        text += " -> {path.get(k).getName()}"
                         reported.add(path.get(k))
                         k = k + 1
                     }
-                    text = str.concat(str.concat(text, " -> "), root.getName())
+                    text += " -> {root.getName()}"
                     ASTClass ac = root.getAST()
                     r.diagStr2(ac.getNameLoc(), DiagID.err_sema_struct_contains_itself, root.getName(), text)
                     reported.add(root)
@@ -1241,7 +1241,7 @@ public class ResolverClass {
                 r.diagStr2(node.getNameLoc(), DiagID.err_sema_declaration, node.getName(),
                     "an abstract method has no body")
             } elsif body == null && ResolverClass.needsBody(cls) {
-                string fix = str.concat(str.concat("declare '", cls.getName()), "' abstract or give the method a body")
+                string fix = "declare '{cls.getName()}' abstract or give the method a body"
                 r.diagStr2(node.getNameLoc(), DiagID.err_sema_declaration, node.getName(),
                     str.concat("a method without a body is abstract, and only an abstract class declares one: ", fix))
             }
@@ -1523,7 +1523,7 @@ public class ResolverClass {
                 ASTType rti = rts.get(ri)
                 rti.accept(r)
                 List<ASTModifier> noMods = new List<ASTModifier>()
-                string on = str.concat("__ret_", str.convert(ri))
+                string on = "__ret_{ri}"
                 ASTParam outAst = ASTBuilder.CreateParam(node.getLoc(), rti, on, noMods, null)
                 outAst.accept(r)
                 SemaParam retParam = r.getCurrentParam()

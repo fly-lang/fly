@@ -659,13 +659,12 @@ suite SyncSuite {
             })
             syncPause(100)
             assert.assertEqI(box.n, 0, 561)
-            bool ok = false
             int v = 0
-            ok, v = ch.receive()
+            _, v = ch.receive()
             assert.assertEqI(v, 1, 562)
             sender.join()
             assert.assertEqI(box.n, 1, 563)
-            ok, v = ch.receive()
+            _, v = ch.receive()
             assert.assertEqI(v, 2, 564)
             delete sender
             delete box

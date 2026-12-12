@@ -118,7 +118,7 @@ public string uriEscape(const string p) {
         }
         if keep == false {
             out = str.concat(out, str.substring(p, start, i))
-            out = str.concat(out, str.concat("%", str.substring(hex, c / 16, c / 16 + 1)))
+            out += "%{str.substring(hex, c / 16, c / 16 + 1)}"
             out = str.concat(out, str.substring(hex, c % 16, c % 16 + 1))
             start = i + 1
         }

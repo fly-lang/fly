@@ -282,7 +282,7 @@ public class Builder {
     // profileFlags — "-O<n> [--debug-symbols]" from the active profile.
     public string profileFlags() {
         BuildProfile bp = this.activeProfile()
-        string f = str.concat("-O", str.convert(bp.getOptLevel()))
+        string f = "-O{bp.getOptLevel()}"
         if bp.getDebugInfo() {
             f = str.concat(f, " --debug-symbols")
         }
@@ -290,7 +290,7 @@ public class Builder {
             f = str.concat(f, " --warnings-as-errors")
         }
         if str.isEmpty(bp.getDebugPrefixMap()) == false {
-            f = str.concat(f, str.concat(" --debug-prefix-map=", bp.getDebugPrefixMap()))
+            f += " --debug-prefix-map={bp.getDebugPrefixMap()}"
         }
         return f
     }
@@ -379,7 +379,7 @@ public class Builder {
         if str.isEmpty(key) {
             return true
         }
-        io.printErrLn(str.concat("error: no target '", str.concat(key, "' in Manifest.fly")))
+        io.printErrLn("error: no target '{key}' in Manifest.fly")
         return false
     }
 
@@ -403,7 +403,7 @@ public class Builder {
         pointer h = proc.argsNew()
         // profile: -O<n> [--debug-symbols] — same source of truth as profileFlags()
         BuildProfile bp = this.activeProfile()
-        proc.argsAdd(h, str.concat("-O", str.convert(bp.getOptLevel())))
+        proc.argsAdd(h, "-O{bp.getOptLevel()}")
         if bp.getDebugInfo() {
             proc.argsAdd(h, "--debug-symbols")
         }
@@ -542,20 +542,20 @@ public class Builder {
     // empty path used to root the build in the directory ABOVE the project
     // (the directory of the absolute "") (fly-lang/fly#347).
     public string pathError(const Target t) {
-        string what = str.concat("target '", str.concat(t.getKey(), "': "))
+        string what = "target '{t.getKey()}': "
         string p = t.getPath()
         if str.isEmpty(p) {
             return str.concat(what, "no path (the source file to build)")
         }
-        string quoted = str.concat("path '", str.concat(p, "'"))
+        string quoted = "path '{p}'"
         if this.insideProject(p) == false {
-            return str.concat(what, str.concat(quoted, " is outside the project"))
+            return "{what}{quoted} is outside the project"
         }
         if fs.exists(p) == false {
-            return str.concat(what, str.concat(quoted, " does not exist"))
+            return "{what}{quoted} does not exist"
         }
         if path.isFile(p) == false || str.endsWith(p, ".fly") == false {
-            return str.concat(what, str.concat(quoted, " is not a .fly source file"))
+            return "{what}{quoted} is not a .fly source file"
         }
         return ""
     }
@@ -586,8 +586,7 @@ public class Builder {
         int depth = 0
         int start = 0
         int n = str.len(rel)
-        int i = 0
-        while i <= n {
+        for i in 0..n {
             bool atEnd = i == n
             bool atSep = false
             if atEnd == false {
@@ -605,7 +604,6 @@ public class Builder {
                 }
                 start = i + 1
             }
-            i = i + 1
         }
         return true
     }
@@ -631,7 +629,7 @@ public class Builder {
     // the bracketing ";"; empty pairs are dropped.)
     public List<string> prefixMapPairs(const string m) {
         List<string> res = new List<string>()
-        string pm = str.concat(";", str.concat(m, ";"))
+        string pm = ";{m};"
         int n = strlist.segCount(pm)
         int i = 0
         while i < n {
@@ -1004,9 +1002,9 @@ public class Builder {
         if str.isEmpty(tr) {
             tr = "-"
         }
-        h = str.concat(h, str.concat("triple ", tr))
+        h += "triple {tr}"
         h = str.concat(h, "\n")
-        h = str.concat(h, str.concat("profile ", this.profileFlags()))
+        h += "profile {this.profileFlags()}"
         h = str.concat(h, "\n")
         // trim only a NON-empty string: the pinned seed's std has an unguarded
         // first read in trim() that segfaults on an empty heap string (fixed
@@ -1019,9 +1017,9 @@ public class Builder {
                 lk = lkTrim
             }
         }
-        h = str.concat(h, str.concat("link ", lk))
+        h += "link {lk}"
         h = str.concat(h, "\n")
-        h = str.concat(h, str.concat("kind ", str.concat(kind, str.concat(" ", name))))
+        h += "kind {kind} {name}"
         h = str.concat(h, "\n")
         // Lock.fly is cwd-relative: package commands run in the package root,
         // same contract as loadManifest. Missing lock → "none" (and a lock
@@ -1030,7 +1028,7 @@ public class Builder {
         if str.isEmpty(lock) {
             lock = "none"
         }
-        h = str.concat(h, str.concat("lock ", lock))
+        h += "lock {lock}"
         h = str.concat(h, "\n")
         // what the dependencies' libraries hold: one built again rebuilds the
         // targets that are given it
@@ -1038,11 +1036,10 @@ public class Builder {
         if str.isEmpty(this.depStamp) == false {
             ds = this.depStamp
         }
-        h = str.concat(h, str.concat("deps ", ds))
+        h += "deps {ds}"
         h = str.concat(h, "\n")
         // the package module every executable gets carries name and version
-        h = str.concat(h, str.concat("package ", str.concat(this.manifest.getName(), str.concat(" ",
-                this.manifest.getVersion()))))
+        h += "package {this.manifest.getName()} {this.manifest.getVersion()}"
         h = str.concat(h, "\n")
         return h
     }
@@ -1051,14 +1048,14 @@ public class Builder {
     // fingerprint (a changed flag, entry or -L dir rebuilds it).
     public string targetLine(const Target t) {
         string l = str.concat("os=", t.getOs())
-        l = str.concat(l, str.concat(" artifact=", t.getArtifact()))
-        l = str.concat(l, str.concat(" entry=", t.getEntry()))
+        l += " artifact={t.getArtifact()}"
+        l += " entry={t.getEntry()}"
         l = str.concat(l, this.listLine(" srcDirs=", t.getSrcDirs()))
         l = str.concat(l, this.listLine(" files=", t.getFiles()))
         l = str.concat(l, this.listLine(" libDirs=", t.getLibDirs()))
         l = str.concat(l, this.listLine(" linkLibs=", t.getLinkLibs()))
         l = str.concat(l, this.listLine(" flags=", t.getFlags()))
-        l = str.concat(l, str.concat(" dir=", t.getDir()))
+        l += " dir={t.getDir()}"
         l = str.concat(l, this.listLine(" rpaths=", t.getRpaths()))
         return l
     }
@@ -1086,7 +1083,7 @@ public class Builder {
         string nl = "\n"
         string t = str.concat("namespace fly.meta.package", nl)
         t = str.concat(t, nl)
-        t = str.concat(t, str.concat("// GENERATED from Manifest.fly - do not edit.", nl))
+        t += "// GENERATED from Manifest.fly - do not edit.{nl}"
         t = str.concat(t, this.packageFn("name", this.manifest.getName(), q, nl))
         t = str.concat(t, this.packageFn("version", this.manifest.getVersion(), q, nl))
         t = str.concat(t, this.packageFn("description", this.manifest.getDescription(), q, nl))
@@ -1099,9 +1096,9 @@ public class Builder {
         string bs = "\\"
         string v = str.replace(value, bs, str.concat(bs, bs))
         v = str.replace(v, q, str.concat(bs, q))
-        string t = str.concat("public string ", str.concat(fn, str.concat("() \x7B", nl)))
-        t = str.concat(t, str.concat("    return ", str.concat(q, str.concat(v, str.concat(q, nl)))))
-        t = str.concat(t, str.concat("\x7D", nl))
+        string t = "public string {fn}() \{{nl}"
+        t += "    return {q}{v}{q}{nl}"
+        t += "\}{nl}"
         return t
     }
 
@@ -1139,7 +1136,7 @@ public class Builder {
         int i = 0
         while i < ld.size() {
             string dir = this.projectPath(ld.get(i))
-            s = str.concat(s, str.concat("libdir ", str.concat(ld.get(i), "\n")))
+            s += "libdir {ld.get(i)}\n"
             if path.isDir(dir) {
                 List<string> names = this.dirNames(dir)
                 int j = 0
@@ -1147,8 +1144,8 @@ public class Builder {
                     string nm = names.get(j)
                     string full = path.join(dir, nm)
                     if path.isDir(full) == false && this.copiedInto(dir, nm) == false {
-                        string line = str.concat(nm, str.concat(" ", this.fileStamp(full)))
-                        s = str.concat(s, str.concat(line, "\n"))
+                        string line = "{nm} {this.fileStamp(full)}"
+                        s += "{line}\n"
                     }
                     j = j + 1
                 }
@@ -1164,8 +1161,8 @@ public class Builder {
     // fileStamp — "<size> <mtime seconds>.<nanoseconds>" of a file.
     public string fileStamp(const string file) {
         fly.os.fs.Stat st = fs.stat(file)
-        string s = str.concat(str.convertL((long)st.size), " ")
-        s = str.concat(s, str.concat(str.convertL((long)st.mtime_sec), "."))
+        string s = "{(long)st.size} "
+        s += "{(long)st.mtime_sec}."
         return str.concat(s, str.convertL((long)st.mtime_nsec))
     }
 
@@ -1276,12 +1273,12 @@ public class Builder {
             // the path is the entry of an executable: naming another file of
             // the same directory builds another program
             string srcDir = path.dirname(path.absolute(t.getPath()))
-            string what = str.concat(t.getName(), str.concat(" path=", t.getPath()))
+            string what = "{t.getName()} path={t.getPath()}"
             return this.computeFpForDir(srcDir, kind, what)
         }
         // a named-form target: every root, and what else reaches the command line
         string head = this.fpHeader(kind, t.getName())
-        head = str.concat(head, str.concat("target ", this.targetLine(t)))
+        head += "target {this.targetLine(t)}"
         head = str.concat(head, "\n")
         List<string> roots = this.targetRoots(t)
         string all = ""
@@ -1290,9 +1287,9 @@ public class Builder {
         while i < roots.size() {
             string r = roots.get(i)
             if fs.exists(r) {
-                all = str.concat(all, fpr.compute(r, str.concat(head, str.concat("root ", r))))
+                all = str.concat(all, fpr.compute(r, "{head}root {r}"))
             } else {
-                all = str.concat(all, str.concat("missing root ", r))
+                all += "missing root {r}"
             }
             i = i + 1
         }
@@ -1314,20 +1311,20 @@ public class Builder {
             string lib = t.getLib()
             bool ok = true
             if str.equals(lib, "dynamic") || str.equals(lib, "both") {
-                string so = str.concat(od, str.concat("/lib", str.concat(t.getName(), this.dynLibExt())))
+                string so = "{od}/lib{t.getName()}{this.dynLibExt()}"
                 if fs.exists(so) == false {
                     ok = false
                 }
             }
             if str.equals(lib, "dynamic") == false {
-                string ar = str.concat(od, str.concat("/lib", str.concat(t.getName(), ".a")))
+                string ar = "{od}/lib{t.getName()}.a"
                 if fs.exists(ar) == false {
                     ok = false
                 }
             }
             res = ok
         } else {
-            string bin = str.concat(od, str.concat("/", t.getName()))
+            string bin = "{od}/{t.getName()}"
             bool have = fs.exists(bin)
             if have == false {
                 have = fs.exists(str.concat(bin, ".exe"))
@@ -1387,7 +1384,7 @@ public class Builder {
     public bool buildTarget(const string key) {
         Target t = this.findTarget(key)
         if t == null {
-            io.printErrLn(str.concat(str.concat("error: no target named '", key), "' in the manifest"))
+            io.printErrLn("error: no target named '{key}' in the manifest")
             return false
         }
         return this.beginTarget(t) == 0
@@ -1400,7 +1397,7 @@ public class Builder {
     public int beginTarget(const Target t) {
         string key = t.getKey()
         if this.skipsHost(t) {
-            this.say(str.concat("  skipped ", str.concat(key, str.concat(" (os ", str.concat(t.getOs(), ")")))))
+            this.say("  skipped {key} (os {t.getOs()})")
             return 0
         }
         // a target of copies alone compiles nothing; copyOne keeps it incremental
@@ -1440,15 +1437,15 @@ public class Builder {
         } elsif t.isLib() {
             string lib = t.getLib()
             if str.equals(lib, "dynamic") || str.equals(lib, "both") {
-                string so = str.concat(this.outDir(), str.concat("/lib", str.concat(t.getName(), this.dynLibExt())))
+                string so = "{this.outDir()}/lib{t.getName()}{this.dynLibExt()}"
                 ok = this.invokeFly(src, so, this.libShapeFlag(true), key)
             }
             if ok && (str.equals(lib, "dynamic") == false) {
-                string ar = str.concat(this.outDir(), str.concat("/lib", str.concat(t.getName(), ".a")))
+                string ar = "{this.outDir()}/lib{t.getName()}.a"
                 ok = this.invokeFly(src, ar, this.libShapeFlag(false), key)
             }
         } else {
-            string o = str.concat(this.outDir(), str.concat("/", t.getName()))
+            string o = "{this.outDir()}/{t.getName()}"
             this.writePackageModule(t)
             List<string> broots = new List<string>()
             broots.add(path.dirname(src))
@@ -1556,7 +1553,7 @@ public class Builder {
         if t == null {
             return 1
         }
-        string bin = str.concat(this.outDir(), str.concat("/", t.getName()))
+        string bin = "{this.outDir()}/{t.getName()}"
         if this.isNamed(t) {
             bin = this.namedArtifact(t)
         }

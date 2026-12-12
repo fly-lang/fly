@@ -625,9 +625,9 @@ public class Manifest {
         string q = "\""
         string nl = "\n"
         string s = str.concat("namespace pkg.manifest", nl)
-        s = str.concat(s, str.concat("import fly.meta.*", nl))
+        s += "import fly.meta.*{nl}"
         s = str.concat(s, nl)
-        s = str.concat(s, str.concat("class Manifest : fly.meta.Manifest \x7B", nl))
+        s += "class Manifest : fly.meta.Manifest \{{nl}"
         if str.isEmpty(this.name) == false {
             s = str.concat(s, this.scalarField("name", this.name, q, nl))
         }
@@ -673,55 +673,55 @@ public class Manifest {
         if this.targets.size() > 0 {
             s = str.concat(s, this.targetArray(this.targets, q, nl))
         }
-        s = str.concat(s, str.concat("\x7D", nl))
+        s += "\}{nl}"
         return s
     }
 
     // registryArray — `  Registry[] registries = { { name = "central", url = "..." } }`.
     string registryArray(const string q, const string nl) {
-        string a = str.concat("  Registry[] registries = \x7B", nl)
+        string a = str.concat("  Registry[] registries = \{", nl)
         int i = 0
         while i < this.repos.size() {
             StrEntry e = this.repos.get(i)
-            string l = str.concat("    \x7B name = ", str.concat(q, str.concat(e.getName(), q)))
-            l = str.concat(l, str.concat(", url = ", str.concat(q, str.concat(e.getValue(), q))))
-            l = str.concat(l, " \x7D")
+            string l = "    \{ name = {q}{e.getName()}{q}"
+            l += ", url = {q}{e.getValue()}{q}"
+            l = str.concat(l, " \}")
             if i + 1 < this.repos.size() {
                 l = str.concat(l, ",")
             }
             a = str.concat(a, str.concat(l, nl))
             i = i + 1
         }
-        return str.concat(a, str.concat("  \x7D", nl))
+        return "{a}  \}{nl}"
     }
 
     // profileArray — `  Profile[] profiles = { { name = "dist", optLevel = 0, ... } }`,
     // every field written, so reading it back gives the same profile whatever
     // the built-in defaults of its name are.
     string profileArray(const string q, const string nl) {
-        string a = str.concat("  Profile[] profiles = \x7B", nl)
+        string a = str.concat("  Profile[] profiles = \{", nl)
         int i = 0
         while i < this.profiles.size() {
             ProfileEntry e = this.profiles.get(i)
             BuildProfile p = e.getProf()
-            string l = str.concat("    \x7B name = ", str.concat(q, str.concat(e.getName(), q)))
-            l = str.concat(l, str.concat(", optLevel = ", str.convert(p.getOptLevel())))
+            string l = "    \{ name = {q}{e.getName()}{q}"
+            l += ", optLevel = {p.getOptLevel()}"
             l = str.concat(l, this.boolField("debugInfo", p.getDebugInfo()))
             l = str.concat(l, this.boolField("assertions", p.getAssertions()))
             l = str.concat(l, this.boolField("lto", p.getLto()))
             l = str.concat(l, this.boolField("strip", p.getStrip()))
             l = str.concat(l, this.boolField("warningsAsErrors", p.getWarningsAsErrors()))
             if str.isEmpty(p.getDebugPrefixMap()) == false {
-                l = str.concat(l, str.concat(", debugPrefixMap = ", str.concat(q, str.concat(p.getDebugPrefixMap(), q))))
+                l += ", debugPrefixMap = {q}{p.getDebugPrefixMap()}{q}"
             }
-            l = str.concat(l, " \x7D")
+            l = str.concat(l, " \}")
             if i + 1 < this.profiles.size() {
                 l = str.concat(l, ",")
             }
             a = str.concat(a, str.concat(l, nl))
             i = i + 1
         }
-        return str.concat(a, str.concat("  \x7D", nl))
+        return "{a}  \}{nl}"
     }
 
     // boolField — `, <name> = true|false`.
@@ -730,7 +730,7 @@ public class Manifest {
         if v {
             b = "true"
         }
-        return str.concat(", ", str.concat(name, str.concat(" = ", b)))
+        return ", {name} = {b}"
     }
 
     // usesNamedForm — a target with any 0.15.2 (or later) field, written as a
@@ -753,7 +753,7 @@ public class Manifest {
 
     // namedTarget — `{ name = "...", <each non-empty field> }`.
     string namedTarget(const Target t, const string q) {
-        string l = str.concat("\x7B name = ", str.concat(q, str.concat(t.getName(), q)))
+        string l = "\{ name = {q}{t.getName()}{q}"
         l = str.concat(l, this.optStr("path", t.getPath(), q))
         l = str.concat(l, this.optStr("lib", t.getLib(), q))
         l = str.concat(l, this.optStr("os", t.getOs(), q))
@@ -767,7 +767,7 @@ public class Manifest {
         l = str.concat(l, this.optStr("dir", t.getDir(), q))
         l = str.concat(l, this.optList("copy", t.getCopy(), q))
         l = str.concat(l, this.optList("rpaths", t.getRpaths(), q))
-        return str.concat(l, " \x7D")
+        return str.concat(l, " \}")
     }
 
     // optStr — `, <name> = "<v>"`, or nothing for an empty value.
@@ -775,7 +775,7 @@ public class Manifest {
         if str.isEmpty(v) {
             return ""
         }
-        return str.concat(", ", str.concat(name, str.concat(" = ", str.concat(q, str.concat(v, q)))))
+        return ", {name} = {q}{v}{q}"
     }
 
     // optList — `, <name> = { "a", "b" }`, or nothing for an empty list.
@@ -783,7 +783,7 @@ public class Manifest {
         if xs.size() == 0 {
             return ""
         }
-        string l = str.concat(", ", str.concat(name, " = \x7B "))
+        string l = ", {name} = \{ "
         int i = 0
         while i < xs.size() {
             if i > 0 {
@@ -792,18 +792,17 @@ public class Manifest {
             l = str.concat(l, str.concat(q, str.concat(xs.get(i), q)))
             i = i + 1
         }
-        return str.concat(l, " \x7D")
+        return str.concat(l, " \}")
     }
 
     // scalarField — `  string <name> = "<val>"`.
     string scalarField(const string name, const string val, const string q, const string nl) {
-        return str.concat("  string ",
-                str.concat(name, str.concat(" = ", str.concat(q, str.concat(val, str.concat(q, nl))))))
+        return "  string {name} = {q}{val}{q}{nl}"
     }
 
     // strArray — `  <decl> = { "a", "b" }`.
     string strArray(const string decl, const List<string> items, const string q, const string nl) {
-        string a = str.concat("  ", str.concat(decl, " = \x7B "))
+        string a = "  {decl} = \{ "
         int i = 0
         while i < items.size() {
             if i > 0 {
@@ -812,12 +811,12 @@ public class Manifest {
             a = str.concat(a, str.concat(q, str.concat(items.get(i), q)))
             i = i + 1
         }
-        return str.concat(a, str.concat(" \x7D", nl))
+        return "{a} \}{nl}"
     }
 
     // depArray — `  Dependency[] <field> = { new Dependency(...), ... }`.
     string depArray(const string field, const List<DepEntry> ds, const string q, const string nl) {
-        string a = str.concat("  Dependency[] ", str.concat(field, " = \x7B "))
+        string a = "  Dependency[] {field} = \{ "
         int i = 0
         while i < ds.size() {
             if i > 0 {
@@ -827,7 +826,7 @@ public class Manifest {
             a = str.concat(a, this.depNew(e.getName(), e.getDep(), q))
             i = i + 1
         }
-        return str.concat(a, str.concat(" \x7D", nl))
+        return "{a} \}{nl}"
     }
 
     // depNew — new Dependency(name, version, registry, git, tag, branch, rev, path).
@@ -858,7 +857,7 @@ public class Manifest {
     // targetArray — `  Target[] targets = { new Target("name", "path", "lib"), ... }`;
     // a target with any 0.15.2 field is written in the named form instead.
     string targetArray(const List<Target> ts, const string q, const string nl) {
-        string a = "  Target[] targets = \x7B "
+        string a = "  Target[] targets = \{ "
         int i = 0
         while i < ts.size() {
             if i > 0 {
@@ -870,17 +869,17 @@ public class Manifest {
             } else {
                 string tn = str.concat("new Target(", this.qc(t.getName(), q))
                 tn = str.concat(tn, this.qc(t.getPath(), q))
-                tn = str.concat(tn, str.concat(q, str.concat(t.getLib(), str.concat(q, ")"))))
+                tn += "{q}{t.getLib()}{q})"
                 a = str.concat(a, tn)
             }
             i = i + 1
         }
-        return str.concat(a, str.concat(" \x7D", nl))
+        return "{a} \}{nl}"
     }
 
     // qc — a quoted value followed by ", " (a comma-separated arg).
     string qc(const string v, const string q) {
-        return str.concat(q, str.concat(v, str.concat(q, ", ")))
+        return "{q}{v}{q}, "
     }
 
     // save — write serialize() to Manifest.fly in the current directory.
@@ -1008,8 +1007,7 @@ public string requirementIssue(const string req) {
     }
     int n = str.len(t)
     int start = 0
-    int i = 0
-    while i <= n {
+    for i in 0..n {
         bool atEnd = i == n
         bool isComma = false
         if atEnd == false {
@@ -1041,7 +1039,6 @@ public string requirementIssue(const string req) {
             }
             start = i + 1
         }
-        i = i + 1
     }
     return ""
 }

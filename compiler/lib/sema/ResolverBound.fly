@@ -186,8 +186,7 @@ public class ResolverBound {
                     string an = ResolverBound.display(arg)
                     string bn = ResolverBound.display(bcls)
                     // a signature resolved twice names its instance twice: one error
-                    string key = str.concat(str.concat(str.concat(str.convert(bc.loc.getRawEncoding()), ":"),
-                        an), bn)
+                    string key = "{bc.loc.getRawEncoding()}:{an}{bn}"
                     if r.firstBoundReport(key) {
                         if bcls.getClassKind() == SemaClassKind.INTERFACE {
                             r.diagStr2(bc.loc, DiagID.err_sema_bound_unsatisfied, an, bn)

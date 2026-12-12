@@ -274,8 +274,7 @@ public int codeModelValue(const string name) {
 public string codeModelError(const string name, const string triple) {
     int cm = codeModelValue(name)
     if cm < 0 {
-        return str.concat(str.concat("invalid --mcmodel '", name),
-                "' (expected tiny, small, kernel, medium, large or default)")
+        return "invalid --mcmodel '{name}' (expected tiny, small, kernel, medium, large or default)"
     }
     if cm == 0 {
         return ""
@@ -292,5 +291,5 @@ public string codeModelError(const string name, const string triple) {
     if ok {
         return ""
     }
-    return str.concat(str.concat(str.concat("--mcmodel ", name), " is not supported for target "), triple)
+    return "--mcmodel {name} is not supported for target {triple}"
 }

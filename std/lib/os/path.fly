@@ -723,8 +723,7 @@ public string rel(const string base, const string target) {
     // "../../D:/b".
     string root = rootOf(nb)
     if str.equals(root, rootOf(nt)) == false {
-        fail 1, str.concat(str.concat(str.concat("rel: no relative path from '", base), "' to '"),
-                           str.concat(target, "': different roots"))
+        fail 1, "rel: no relative path from '{base}' to '{target}': different roots"
     }
     // a drive letter is one drive in either case: `C:` and `c:` match
     bool drive = str.len(root) == 2
@@ -794,8 +793,7 @@ public string rel(const string base, const string target) {
     // leads to, which the strings do not hold: rel("../a", "b") is not
     // "../../b" (fly-lang/fly#344).
     if hasDotDot(nb, b_start, blen) {
-        fail 1, str.concat(str.concat(str.concat("rel: no relative path from '", base), "' to '"),
-                           str.concat(target, "': the base climbs out of '..'"))
+        fail 1, "rel: no relative path from '{base}' to '{target}': the base climbs out of '..'"
     }
 
     int dotdot_count = 0

@@ -290,7 +290,7 @@ public class FrontendOptions {
     }
 
     public void addInputFile(const string f) {
-        this.inputFiles = str.concat(this.inputFiles, str.concat(f, ";"))
+        this.inputFiles += "{f};"
     }
 
     // inputCount — number of input paths stored ("a;b;" boundaries → segments).

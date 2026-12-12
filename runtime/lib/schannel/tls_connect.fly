@@ -805,8 +805,7 @@ public void tls_recv(const pointer ctx, const pointer buf, const int n, long out
                     pointer plainPtr = 0
                     int extraLen = 0
                     pointer extraPtr = 0
-                    int bi = 0
-                    while bi < 4 {
+                    for bi in 0..3 {
                         int bt = 0
                         llvm.ptrReadInt(bufs, bi * 16 + 4, bt)
                         int bl = 0
@@ -823,7 +822,6 @@ public void tls_recv(const pointer ctx, const pointer buf, const int n, long out
                             extraLen = bl
                             extraPtr = bpL
                         }
-                        bi = bi + 1
                     }
 
                     if st == 590615 {

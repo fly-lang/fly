@@ -22,15 +22,15 @@ suite CodeGenGenericsSuite {
     void specializationTest() {
         case "Wrapper<int> specialization emitted with a mangled name": {
             string ir = cgIR("
-                public class Wrapper<T> \x7B T value
-                    public Wrapper(const T v) \x7B this.value = v \x7D
-                    public T get() \x7B return this.value \x7D
-                \x7D
-                void main() \x7B Wrapper<int> w = new Wrapper<int>(42)
+                public class Wrapper<T> \{ T value
+                    public Wrapper(const T v) \{ this.value = v \}
+                    public T get() \{ return this.value \}
+                \}
+                void main() \{ Wrapper<int> w = new Wrapper<int>(42)
                     fail w.get()
-                \x7D
+                \}
             ")
-            assert.assertTrue(str.contains(ir, "%\"..f_t.Wrapper<int>\" = type \x7B ptr, i32 \x7D"), 11)
+            assert.assertTrue(str.contains(ir, "%\"..f_t.Wrapper<int>\" = type \{ ptr, i32 \}"), 11)
             assert.assertTrue(str.contains(ir, "@\"Wrapper<int>_F5..f_t"), 12)
         }
     }
@@ -41,12 +41,12 @@ suite CodeGenGenericsSuite {
     void lazyTest() {
         case "a specialization named only in a signature emits nothing": {
             string ir = cgIR("
-                public class Wrapper<T> \x7B T value
-                    public Wrapper(const T v) \x7B this.value = v \x7D
-                    public T get() \x7B return this.value \x7D
-                \x7D
-                int peek(const Wrapper<long> w) \x7B return 0 \x7D
-                void main() \x7B int x = 1 \x7D
+                public class Wrapper<T> \{ T value
+                    public Wrapper(const T v) \{ this.value = v \}
+                    public T get() \{ return this.value \}
+                \}
+                int peek(const Wrapper<long> w) \{ return 0 \}
+                void main() \{ int x = 1 \}
             ")
             // (the NAME may still appear in peek's mangled symbol: no type, no method)
             assert.assertFalse(str.contains(ir, "%\"..f_t.Wrapper<long>\" = type"), 21)
@@ -54,26 +54,26 @@ suite CodeGenGenericsSuite {
         }
         case "a call through a parameter brings the specialization in": {
             string ir = cgIR("
-                public class Wrapper<T> \x7B T value
-                    public Wrapper(const T v) \x7B this.value = v \x7D
-                    public T get() \x7B return this.value \x7D
-                \x7D
-                long peek(const Wrapper<long> w) \x7B return w.get() \x7D
-                void main() \x7B int x = 1 \x7D
+                public class Wrapper<T> \{ T value
+                    public Wrapper(const T v) \{ this.value = v \}
+                    public T get() \{ return this.value \}
+                \}
+                long peek(const Wrapper<long> w) \{ return w.get() \}
+                void main() \{ int x = 1 \}
             ")
             assert.assertTrue(str.contains(ir, "@\"Wrapper<long>_F5..f_t"), 22)
         }
         case "a specialization used only by another one comes in with it": {
             string ir = cgIR("
-                public class Wrapper<T> \x7B T value
-                    public Wrapper(const T v) \x7B this.value = v \x7D
-                    public T get() \x7B return this.value \x7D
-                \x7D
-                public class Holder<T> \x7B Wrapper<T> inner
-                    public Holder(const T v) \x7B this.inner = new Wrapper<T>(v) \x7D
-                \x7D
-                Holder<int> keep(const Holder<int> h) \x7B return h \x7D
-                void main() \x7B Holder<int> h = new Holder<int>(3) \x7D
+                public class Wrapper<T> \{ T value
+                    public Wrapper(const T v) \{ this.value = v \}
+                    public T get() \{ return this.value \}
+                \}
+                public class Holder<T> \{ Wrapper<T> inner
+                    public Holder(const T v) \{ this.inner = new Wrapper<T>(v) \}
+                \}
+                Holder<int> keep(const Holder<int> h) \{ return h \}
+                void main() \{ Holder<int> h = new Holder<int>(3) \}
             ")
             assert.assertTrue(str.contains(ir, "%\"..f_t.Holder<int>\" = type"), 23)
             assert.assertTrue(str.contains(ir, "%\"..f_t.Wrapper<int>\" = type"), 24)

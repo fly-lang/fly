@@ -415,12 +415,12 @@ public class CodeGenIntrinsics {
             return
         }
 
-        io.printErrLn(str.concat(str.concat("error: fly.llvm.", bn), " is not yet supported by the self-host compiler"))
+        io.printErrLn("error: fly.llvm.{bn} is not yet supported by the self-host compiler")
     }
 
     // nameIn — membership in a ";a;b;c;" list.
     public static bool nameIn(const string name, const string list) {
-        return str.contains(list, str.concat(";", str.concat(name, ";")))
+        return str.contains(list, ";{name};")
     }
 
     // floatMath — `fly.llvm.<name>(a[, b[, c]], out)` → `out = llvm.<llvmName>.f64(a…)`.
@@ -441,7 +441,7 @@ public class CodeGenIntrinsics {
             ptys.add(dbl)
             i = i + 1
         }
-        string iname = str.concat("llvm.", str.concat(llvmName, ".f64"))
+        string iname = "llvm.{llvmName}.f64"
         pointer fty
         cg.functionTypeN(dbl, ptys, false, fty)
         pointer fn
@@ -482,7 +482,7 @@ public class CodeGenIntrinsics {
             inArgs.add(fV)
             ptys.add(i1t)
         }
-        string iname = str.concat("llvm.", str.concat(name, ".i64"))
+        string iname = "llvm.{name}.i64"
         pointer fty
         cg.functionTypeN(i64t, ptys, false, fty)
         pointer fn

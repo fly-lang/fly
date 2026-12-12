@@ -568,7 +568,7 @@ public string joinHeaders(const string a, const string b) {
     if str.isEmpty(b) {
         return a
     }
-    return str.concat(a, str.concat("\n", b))
+    return "{a}\n{b}"
 }
 
 // responseWith — a complete HTTP/1.1 response with `Connection: close`: status
@@ -666,7 +666,7 @@ public string buildRequestConn(const string method, const string targetPath, con
 // This is transport-level obfuscation, NOT encryption: over plaintext http the
 // credentials are trivially recoverable. Use it only over TLS.
 public string basicAuth(const string user, const string password) {
-    string pair = str.concat(user, str.concat(":", password))
+    string pair = "{user}:{password}"
     return str.concat("Basic ", codec.base64Encode(pair))
 }
 
@@ -865,7 +865,7 @@ public string resolveUrl(const string baseUrl, const string location) {
         scheme = "http"
     }
     int port = urlPort(baseUrl)
-    string origin = str.concat(scheme, str.concat("://", host))
+    string origin = "{scheme}://{host}"
     bool defaultPort = false
     if str.equals(scheme, "https") && port == 443 {
         defaultPort = true
@@ -874,7 +874,7 @@ public string resolveUrl(const string baseUrl, const string location) {
         defaultPort = true
     }
     if port > 0 && defaultPort == false {
-        origin = str.concat(origin, str.concat(":", str.convert(port)))
+        origin += ":{port}"
     }
     if findByte(location, 47, 0, 1) == 0 {
         return str.concat(origin, location)
@@ -1484,12 +1484,11 @@ public string get(const string url) {
 // no TLS, and silently falling back to plaintext would be worse than failing.
 public string getFollow(const string url, const int maxHops) {
     string current = url
-    int hops = 0
     int limit = maxHops
     if limit < 0 {
         limit = 0
     }
-    while hops <= limit {
+    for hops in 0..limit {
         string resp = fetch(current)
         if str.isEmpty(resp) {
             return ""
@@ -1506,7 +1505,6 @@ public string getFollow(const string url, const int maxHops) {
             return ""
         }
         current = next
-        hops = hops + 1
     }
     return ""
 }

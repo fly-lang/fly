@@ -336,7 +336,7 @@ public class CodeGenArray {
         string where = cge.stmtWhere()
         string msg = "negative array size"
         if str.isEmpty(where) == false {
-            msg = str.concat(msg, str.concat(" at ", where))
+            msg += " at {where}"
         }
         CodeGenError.failWithCode(cge, CodeGenArray.sizeCode(), msg)
         cge.position(okBB)

@@ -86,7 +86,7 @@ public class SemVer : Pooled {
         string s = fly.str.concat(d, fly.str.convert(this.patch))
         int i = 0
         while i < this.more.size() {
-            s = fly.str.concat(s, fly.str.concat(".", fly.str.convert(this.more.get(i))))
+            s += ".{this.more.get(i)}"
             i = i + 1
         }
         return s
@@ -332,8 +332,7 @@ public SemVerRange rangeParse(const string s) {
     // split on ',' (AND) into trimmed tokens
     int n = str.len(t)
     int start = 0
-    int i = 0
-    while i <= n {
+    for i in 0..n {
         bool atEnd = i == n
         bool isComma = false
         if atEnd == false {
@@ -349,7 +348,6 @@ public SemVerRange rangeParse(const string s) {
             }
             start = i + 1
         }
-        i = i + 1
     }
     return range
 }

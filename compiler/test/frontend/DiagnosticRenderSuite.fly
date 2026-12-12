@@ -19,7 +19,7 @@ suite DiagnosticRenderSuite {
     void caretTest() {
         case "TextDiagnostic renders header + source line + caret underline": {
             Pool casePool = openPool()
-            string src = "void main() \x7B return zzz \x7D"
+            string src = "void main() \{ return zzz \}"
             SourceManager sm = new SourceManager("t.fly", src)
             SourceLocation loc = new SourceLocation(21)
             Diagnostic diag = new Diagnostic(DiagLevel.Error, loc, 1, 22, "t.fly",
@@ -28,7 +28,7 @@ suite DiagnosticRenderSuite {
             assert.assertStr(td.header(diag), "t.fly:1:22: error: use of undeclared 'zzz'", 1)
             string full = td.render(diag)
             assert.assertTrue(str.contains(full, "t.fly:1:22: error: use of undeclared 'zzz'"), 2)
-            assert.assertTrue(str.contains(full, "void main() \x7B return zzz \x7D"), 3)
+            assert.assertTrue(str.contains(full, "void main() \{ return zzz \}"), 3)
             // caret + tilde underline: 21 spaces, then ^~~ across 'zzz'
             string expected = str.concat(str.repeat(" ", 21), "^~~")
             assert.assertTrue(str.contains(full, expected), 4)
@@ -56,7 +56,7 @@ suite DiagnosticRenderSuite {
     void printerTest() {
         case "TextDiagnosticPrinter counts errors via the rich Diagnostic": {
             Pool casePool = openPool()
-            string src = "void main() \x7B return zzz \x7D"
+            string src = "void main() \{ return zzz \}"
             SourceManager sm = new SourceManager("t.fly", src)
             SourceLocation loc = new SourceLocation(21)
             Diagnostic diag = new Diagnostic(DiagLevel.Error, loc, 1, 22, "t.fly",
@@ -74,7 +74,7 @@ suite DiagnosticRenderSuite {
     void chainTest() {
         case "ChainedDiagnosticConsumer forwards to both sinks": {
             Pool casePool = openPool()
-            string src = "void main() \x7B return zzz \x7D"
+            string src = "void main() \{ return zzz \}"
             SourceManager sm = new SourceManager("t.fly", src)
             SourceLocation loc = new SourceLocation(21)
             Diagnostic diag = new Diagnostic(DiagLevel.Error, loc, 1, 22, "t.fly",
@@ -97,7 +97,7 @@ suite DiagnosticRenderSuite {
     void logTest() {
         case "LogDiagnosticPrinter serialises to JSON and text": {
             Pool casePool = openPool()
-            string src = "void main() \x7B return zzz \x7D"
+            string src = "void main() \{ return zzz \}"
             SourceManager sm = new SourceManager("t.fly", src)
             SourceLocation loc = new SourceLocation(21)
             Diagnostic diag = new Diagnostic(DiagLevel.Error, loc, 1, 22, "t.fly",
@@ -150,7 +150,7 @@ suite DiagnosticRenderSuite {
             log.add("error", "a.fly", "1", "1", "boom")
             string rep = log.toJsonReport("a.fly", "out.o")
             string q = "\""
-            assert.assertTrue(str.startsWith(rep, "\x7B"), 56)
+            assert.assertTrue(str.startsWith(rep, "\{"), 56)
             string inputsKey = str.concat(q, str.concat("inputs", q))
             assert.assertTrue(str.contains(rep, inputsKey), 57)
             string diagKey = str.concat(q, str.concat("diagnostics", str.concat(q, ":[")))

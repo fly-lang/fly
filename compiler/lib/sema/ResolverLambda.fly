@@ -4,7 +4,6 @@ import fly.compiler.sema.*
 import fly.compiler.ast.*
 import fly.compiler.basic.*
 import fly.data.List
-import fly.str
 
 // ─────────────────────────────────────────────────────────────────────────────
 // ResolverLambda — lambdas without captures (fly-lang/fly#377). Static methods
@@ -133,7 +132,7 @@ public class ResolverLambda {
             ASTVar srcAst = src.getAST()
             string on = "__ret"
             if outs > 1 {
-                on = str.concat("__ret_", str.convert(k))
+                on = "__ret_{k}"
             }
             List<ASTModifier> noMods = new List<ASTModifier>()
             ASTParam outAst = ASTBuilder.CreateParam(la.getLoc(), srcAst.getType(), on, noMods, null)

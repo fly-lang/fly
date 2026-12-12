@@ -471,7 +471,7 @@ public class CodeGenExpr : SemaVisitor {
         if str.isEmpty(file) {
             return ""
         }
-        string fl = str.concat(str.concat(file, ":"), str.concat(str.convert(line), ":"))
+        string fl = "{file}:{line}:"
         return str.concat(fl, str.convert(col))
     }
 

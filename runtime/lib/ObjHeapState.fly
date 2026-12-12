@@ -622,8 +622,7 @@ private void ohInit() {
     llvm.ptrPokeLong(cb, 96, (long)raw)
     llvm.ptrPokeLong(cb, 104, region + span)
     // the classes: 16..128 by 16, then about 25% steps to 2048
-    int c = 0
-    while c < 24 {
+    for c in 0..23 {
         int size = 0
         if c < 8 {
             size = (c + 1) * 16
@@ -646,12 +645,10 @@ private void ohInit() {
         llvm.ptrPokeInt(cb, 896 + 4 * c, n)
         llvm.ptrPokeInt(cb, 1024 + 4 * c, first)
         llvm.ptrPokeInt(cb, 1152 + 4 * c, bmBytes)
-        c = c + 1
     }
     // size → class, in 16-byte units (1..128)
-    int k = 1
     int cls = 0
-    while k <= 128 {
+    for k in 1..128 {
         bool small = true
         while small {
             int cs = 0
@@ -663,7 +660,6 @@ private void ohInit() {
             }
         }
         llvm.ptrPokeByte(cb, 1280 + k, (byte)cls)
-        k = k + 1
     }
     ObjHeapState.base = cb
     ObjHeapState.top = b + region
