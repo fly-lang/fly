@@ -402,6 +402,10 @@ class Child {
         this.command = c
         this.rec = mem.alloc(Child.RECORD)
         mem.zero(this.rec, Child.RECORD)
+        // no pipe yet: 0 would be the input of this program, and delete closes them
+        for i in 0..2 {
+            mem.writeLong(this.rec, 80 + i * 8, 0 - 1)
+        }
         this.out = new Text()
         this.err = new Text()
     }

@@ -1,4 +1,6 @@
 import fly.os.proc
+import fly.os.io.Buf
+import fly.mem
 import fly.os.proc.Command
 import fly.os.proc.Output
 import fly.os.proc.ProcError
@@ -659,6 +661,29 @@ suite OsProcSuite {
                 proc.capture("./fly_proc_definitely_missing_xyzabc")
             }
             assert.assertTrue(error.code == ProcError.NOT_STARTED, 307)
+        }
+        case "it closes nothing of this program": {
+            // the descriptors of its pipes, never made, were 0: the input of this
+            // program was closed, then the file that took its number
+            int[] sizes = {0, 0, 0}
+            Buf kept = {ptr = mem.alloc(4), size = 4, cap = 4}
+            for i in 0..2 {
+                handle {
+                    proc.run("fly_proc_definitely_missing_xyzabc")
+                }
+                fs.File f = fs.create("fly_proc_kept.txt")
+                handle {
+                    proc.capture("fly_proc_definitely_missing_xyzabc")
+                }
+                handle {
+                    f.write(kept, 4)
+                }
+                delete f
+                sizes[i] = str.len(fs.readStr("fly_proc_kept.txt"))
+            }
+            mem.free(kept.ptr, 4)
+            fs.del("fly_proc_kept.txt")
+            assert.assertEqI(sizes[0] + sizes[1] + sizes[2], 12, 310)
         }
         case "a directory is not started, by its name or by its path": {
             fs.dirCreateAll("fly_proc_dir", 493)
