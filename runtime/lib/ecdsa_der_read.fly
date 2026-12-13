@@ -1,0 +1,96 @@
+namespace fly.runtime
+
+import fly.llvm
+
+// ─────────────────────────────────────────────────────────────────────────────
+// The two spellings of an ECDSA signature. fly.crypto writes it plain, r then s,
+// 32 bytes each, as Windows does. OpenSSL and the Security framework of macOS
+// write it in DER: SEQUENCE { INTEGER r, INTEGER s }, where an INTEGER has no
+// leading zeros but one when its first bit is set. For P-256 it takes at most 72
+// bytes.
+// ─────────────────────────────────────────────────────────────────────────────
+
+// ecdsaByteAt — the byte at p + i as a number from 0 to 255.
+private void ecdsaByteAt(const pointer p, const int i, int out) {
+    byte b = 0
+    llvm.ptrByteAt(p, i, b)
+    int v = b
+    out = v & 255
+}
+
+// ecdsaDerInt — write the 32-byte number at `num` as an INTEGER at der + at;
+// `next` is the place after it.
+private void ecdsaDerInt(const pointer num, const pointer der, const int at, int next) {
+    int skip = 0
+    int b = 0
+    ecdsaByteAt(num, 0, b)
+    while skip < 31 && b == 0 {
+        skip = skip + 1
+        ecdsaByteAt(num, skip, b)
+    }
+    int pad = 0
+    if b >= 128 {
+        pad = 1
+    }
+    int n = 32 - skip
+    llvm.ptrPokeByte(der, at, 2)
+    llvm.ptrPokeByte(der, at + 1, (byte)(n + pad))
+    if pad == 1 {
+        llvm.ptrPokeByte(der, at + 2, 0)
+    }
+    llvm.memcpy(der + (at + 2 + pad), num + skip, (pointer)n)
+    next = at + 2 + pad + n
+}
+
+// ecdsa_der_write — the plain signature at `sig` (64 bytes) in DER at `der`
+// (room for 72); `len` is its length.
+public void ecdsa_der_write(const pointer sig, const pointer der, int len) {
+    int second = 0
+    ecdsaDerInt(sig, der, 2, second)
+    int end = 0
+    ecdsaDerInt(sig + 32, der, second, end)
+    llvm.ptrPokeByte(der, 0, 48)
+    llvm.ptrPokeByte(der, 1, (byte)(end - 2))
+    len = end
+}
+
+// ecdsaDerRead — read the INTEGER at der + at into the 32 bytes at `num`; `next`
+// is the place after it, -1 when there is none that fits.
+private void ecdsaDerRead(const pointer der, const int len, const pointer num, const int at, int next) {
+    next = -1
+    if at < 0 || at + 2 > len {
+        return
+    }
+    int tag = 0
+    int n = 0
+    ecdsaByteAt(der, at, tag)
+    ecdsaByteAt(der, at + 1, n)
+    int from = at + 2
+    if tag != 2 || n < 1 || from + n > len {
+        return
+    }
+    int past = from + n
+    if n == 33 {
+        from = from + 1
+        n = 32
+    }
+    if n > 32 {
+        return
+    }
+    llvm.memset(num, 0, 32)
+    llvm.memcpy(num + (32 - n), der + from, (pointer)n)
+    next = past
+}
+
+// ecdsa_der_read — the DER signature at `der` (len bytes), as the system wrote it,
+// plain at `sig` (64 bytes); ok is 0 when it is not one.
+public void ecdsa_der_read(const pointer der, const int len, const pointer sig, int ok) {
+    int second = 0
+    ecdsaDerRead(der, len, sig, 2, second)
+    int end = 0
+    ecdsaDerRead(der, len, sig + 32, second, end)
+    ok = 0
+    if end == len {
+        ok = 1
+    }
+}

@@ -1,0 +1,190 @@
+namespace fly.runtime
+
+import fly.llvm
+
+// ─────────────────────────────────────────────────────────────────────────────
+// ecdsa_* — signatures with ECDSA on the curve P-256, the backend of
+// fly.crypto's SigningKey and VerifyKey (fly-lang/fly#472). Windows: CNG
+// (bcrypt.dll, which every program already loads for rand_fill), so it is part
+// of the runtime and needs no option.
+//
+// The same seven functions are defined by runtime/lib/openssl/ecdsa_load.fly (Linux,
+// linked with --tls), runtime/lib/security/ecdsa_load.fly (macOS) and
+// runtime/lib/ecdsa_available.fly (no backend linked). On every system:
+//   a secret key   97 bytes: the public key, then the secret number (32 bytes)
+//   a public key   65 bytes: 4, then x and y (32 bytes each)
+//   a signature    64 bytes: r, then s
+//   a digest       32 bytes: SHA-256 of the message
+// `rc` is 0 when it worked, 1 when the system refuses the signature, any other
+// number the error of the system (2 when it gave none). Each function has one
+// result: a function of fly.runtime is called as C, which returns one value.
+//
+// A key handle is a block of 16 bytes: the algorithm provider and the key. It
+// does not change once made, so any number of threads may use it at once.
+// ─────────────────────────────────────────────────────────────────────────────
+
+public void BCryptOpenAlgorithmProvider(const pointer algOut, const pointer name, const pointer impl,
+        const uint flags, int out) {}
+public void BCryptCloseAlgorithmProvider(const pointer alg, const uint flags, int out) {}
+public void BCryptGenerateKeyPair(const pointer alg, const pointer keyOut, const uint bits, const uint flags,
+        int out) {}
+public void BCryptFinalizeKeyPair(const pointer key, const uint flags, int out) {}
+public void BCryptImportKeyPair(const pointer alg, const pointer importKey, const pointer blobType,
+        const pointer keyOut, const pointer blob, const uint len, const uint flags, int out) {}
+public void BCryptExportKey(const pointer key, const pointer exportKey, const pointer blobType,
+        const pointer blob, const uint cap, const pointer lenOut, const uint flags, int out) {}
+public void BCryptSignHash(const pointer key, const pointer padding, const pointer digest, const uint digestLen,
+        const pointer sig, const uint sigCap, const pointer lenOut, const uint flags, int out) {}
+public void BCryptVerifySignature(const pointer key, const pointer padding, const pointer digest,
+        const uint digestLen, const pointer sig, const uint sigLen, const uint flags, int out) {}
+public void BCryptDestroyKey(const pointer key, int out) {}
+
+// ecdsaWide — `s`, plain ASCII, as a fresh NUL-terminated UTF-16 text.
+private void ecdsaWide(const string s, pointer out) {
+    int n = 0
+    llvm.strSize(s, n)
+    pointer w = 0
+    fly.runtime.mem_alloc((ulong)(n * 2 + 2), w)
+    llvm.memset(w, 0, (pointer)(n * 2 + 2))
+    int i = 0
+    while i < n {
+        byte b = 0
+        llvm.strByteAt(s, i, b)
+        llvm.ptrPokeByte(w, i * 2, b)
+        i = i + 1
+    }
+    out = w
+}
+
+// ecdsaOpen — open the provider of the new handle at `h`, whose key stays null.
+private void ecdsaOpen(const pointer h, int status) {
+    llvm.memset(h, 0, 16)
+    pointer name = 0
+    ecdsaWide("ECDSA_P256", name)
+    fly.runtime.BCryptOpenAlgorithmProvider(h, name, 0, 0, status)
+    fly.runtime.mem_free(name, 0)
+}
+
+// ecdsa_available — 1 when a backend is linked, 0 otherwise.
+public void ecdsa_available(int out) {
+    out = 1
+}
+
+// ecdsa_free — release a key handle; 0 is ignored. CNG clears its copy of the
+// secret when the key is destroyed.
+public void ecdsa_free(const pointer h) {
+    if h == 0 {
+        return
+    }
+    int status = 0
+    long key = 0
+    llvm.ptrReadLong(h, 8, key)
+    if key != 0 {
+        fly.runtime.BCryptDestroyKey((pointer)key, status)
+    }
+    long alg = 0
+    llvm.ptrReadLong(h, 0, alg)
+    if alg != 0 {
+        fly.runtime.BCryptCloseAlgorithmProvider((pointer)alg, 0, status)
+    }
+    fly.runtime.mem_free(h, 16)
+}
+
+// ecdsa_generate — a new random key, written at `secret` (97 bytes).
+public void ecdsa_generate(const pointer secret, int rc) {
+    pointer h = 0
+    fly.runtime.mem_alloc(16, h)
+    int sys = 0
+    ecdsaOpen(h, sys)
+    if sys != 0 {
+        fly.runtime.ecdsa_free(h)
+        rc = sys
+        return
+    }
+    long alg = 0
+    llvm.ptrReadLong(h, 0, alg)
+    fly.runtime.BCryptGenerateKeyPair((pointer)alg, h + 8, 256, 0, sys)
+    long key = 0
+    llvm.ptrReadLong(h, 8, key)
+    if sys == 0 {
+        fly.runtime.BCryptFinalizeKeyPair((pointer)key, 0, sys)
+    }
+    if sys == 0 {
+        // BCRYPT_ECCKEY_BLOB: magic and size (4 bytes each), x, y, the secret
+        pointer blob = 0
+        fly.runtime.mem_alloc(104, blob)
+        pointer len = 0
+        fly.runtime.mem_alloc(4, len)
+        pointer kind = 0
+        ecdsaWide("ECCPRIVATEBLOB", kind)
+        fly.runtime.BCryptExportKey((pointer)key, 0, kind, blob, 104, len, 0, sys)
+        if sys == 0 {
+            llvm.ptrPokeByte(secret, 0, 4)
+            llvm.memcpy(secret + 1, blob + 8, 96)
+        }
+        fly.runtime.mem_wipe(blob, 104)
+        fly.runtime.mem_free(blob, 104)
+        fly.runtime.mem_free(len, 4)
+        fly.runtime.mem_free(kind, 0)
+    }
+    fly.runtime.ecdsa_free(h)
+    rc = sys
+}
+
+// ecdsa_load — a handle for the key at `bytes`: a secret one (97 bytes) when
+// isSecret is not 0, else a public one (65 bytes); 0 when the system refuses it.
+// The first byte is the caller's to check.
+public void ecdsa_load(const pointer bytes, const int isSecret, pointer h) {
+    fly.runtime.mem_alloc(16, h)
+    int sys = 0
+    ecdsaOpen(h, sys)
+    if sys == 0 {
+        pointer blob = 0
+        fly.runtime.mem_alloc(104, blob)
+        int n = 72
+        pointer kind = 0
+        if isSecret != 0 {
+            n = 104
+            ecdsaWide("ECCPRIVATEBLOB", kind)
+            llvm.ptrPokeInt(blob, 0, 844317509)     // BCRYPT_ECDSA_PRIVATE_P256_MAGIC
+        } else {
+            ecdsaWide("ECCPUBLICBLOB", kind)
+            llvm.ptrPokeInt(blob, 0, 827540293)     // BCRYPT_ECDSA_PUBLIC_P256_MAGIC
+        }
+        llvm.ptrPokeInt(blob, 4, 32)
+        llvm.memcpy(blob + 8, bytes + 1, (pointer)(n - 8))
+        long alg = 0
+        llvm.ptrReadLong(h, 0, alg)
+        fly.runtime.BCryptImportKeyPair((pointer)alg, 0, kind, h + 8, blob, (uint)n, 0, sys)
+        fly.runtime.mem_wipe(blob, 104)
+        fly.runtime.mem_free(blob, 104)
+        fly.runtime.mem_free(kind, 0)
+    }
+    if sys != 0 {
+        fly.runtime.ecdsa_free(h)
+        h = 0
+    }
+}
+
+// ecdsa_sign — the signature of `digest` with a secret key, written at `sig`.
+public void ecdsa_sign(const pointer h, const pointer digest, const pointer sig, int rc) {
+    long key = 0
+    llvm.ptrReadLong(h, 8, key)
+    pointer len = 0
+    fly.runtime.mem_alloc(4, len)
+    fly.runtime.BCryptSignHash((pointer)key, 0, digest, 32, sig, 64, len, 0, rc)
+    fly.runtime.mem_free(len, 4)
+}
+
+// ecdsa_verify — rc 0 when `sig` is the signature of `digest` by this key, 1
+// when it is not.
+public void ecdsa_verify(const pointer h, const pointer digest, const pointer sig, int rc) {
+    long key = 0
+    llvm.ptrReadLong(h, 8, key)
+    fly.runtime.BCryptVerifySignature((pointer)key, 0, digest, 32, sig, 64, 0, rc)
+    // STATUS_INVALID_SIGNATURE, and STATUS_INVALID_PARAMETER for an r or an s
+    // that no signature can hold (0, or not below the order of the curve)
+    if rc == -1073700864 || rc == -1073741811 {
+        rc = 1
+    }
+}

@@ -56,6 +56,17 @@ suite RuntimeLinuxSuite {
             assert.assertEqI(mem.readInt(p, 0), 424242, 8)
             mem.free(p, 4)
         }
+        case "mem_wipe zeroes what it is given and no more": {
+            pointer p = mem.alloc(24)
+            mem.writeLong(p, 0, 111)
+            mem.writeLong(p, 8, 222)
+            mem.writeLong(p, 16, 333)
+            runtime.mem_wipe(p, 16)
+            assert.assertEqL(mem.readLong(p, 0), 0, 900)
+            assert.assertEqL(mem.readLong(p, 8), 0, 901)
+            assert.assertEqL(mem.readLong(p, 16), 333, 902)
+            mem.free(p, 24)
+        }
         case "copy + compare + zero": {
             pointer a = mem.alloc(16)
             pointer b = mem.alloc(16)

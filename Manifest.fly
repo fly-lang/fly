@@ -81,15 +81,34 @@ class Manifest : fly.meta.Manifest {
                     "runtime/lib/HashState.fly", "runtime/lib/suite_case_child.fly",
                     "runtime/lib/err_msg_at.fly", "runtime/lib/ErrTraceState.fly" } },
         { name = "runtime-windows", os = "windows", lib = "static", artifact = "fly_runtime_lib", dir = "lib",
-          files = { "runtime/lib/windows/runtime.fly", "runtime/lib/ObjHeapState.fly",
+          files = { "runtime/lib/windows/runtime.fly", "runtime/lib/windows/ecdsa_load.fly",
+                    "runtime/lib/ObjHeapState.fly",
                     "runtime/lib/HashState.fly", "runtime/lib/suite_case_child.fly",
                     "runtime/lib/err_msg_at.fly", "runtime/lib/ErrTraceState.fly" } },
-        { name = "tls-stub", lib = "static", artifact = "fly_tls_stub", dir = "lib",
+        // TLS and the signatures of fly.crypto, the two things only a library of the
+        // system does: one of these archives is linked with the runtime, the stub when
+        // the program wants neither (ToolChain.addTlsArchives). On Windows the
+        // signatures are in the runtime; on macOS fly_tls_lib.sign has them without TLS
+        // (fly-lang/fly#472). Its name starts like fly_tls_lib so that the previous
+        // release, which builds stage 1, leaves it out of every link, as it does any
+        // `fly_tls_lib.` in a -L directory.
+        { name = "tls-stub-windows", os = "windows", lib = "static", artifact = "fly_tls_stub", dir = "lib",
           files = { "runtime/lib/tls_available.fly" }, libDirs = { "@out/lib" } },
+        { name = "tls-stub-linux", os = "linux", lib = "static", artifact = "fly_tls_stub", dir = "lib",
+          files = { "runtime/lib/tls_available.fly", "runtime/lib/ecdsa_available.fly" },
+          libDirs = { "@out/lib" } },
+        { name = "tls-stub-macos", os = "macos", lib = "static", artifact = "fly_tls_stub", dir = "lib",
+          files = { "runtime/lib/tls_available.fly", "runtime/lib/ecdsa_available.fly" },
+          libDirs = { "@out/lib" } },
+        { name = "sign-macos", os = "macos", lib = "static", artifact = "fly_tls_lib.sign", dir = "lib",
+          files = { "runtime/lib/tls_available.fly", "runtime/lib/security/ecdsa_load.fly",
+                    "runtime/lib/ecdsa_der_read.fly" }, libDirs = { "@out/lib" } },
         { name = "tls-openssl-linux", os = "linux", lib = "static", artifact = "fly_tls_lib", dir = "lib",
-          files = { "runtime/lib/openssl/tls_connect.fly" }, libDirs = { "@out/lib" } },
+          files = { "runtime/lib/openssl/tls_connect.fly", "runtime/lib/openssl/ecdsa_load.fly",
+                    "runtime/lib/ecdsa_der_read.fly" }, libDirs = { "@out/lib" } },
         { name = "tls-openssl-macos", os = "macos", lib = "static", artifact = "fly_tls_lib", dir = "lib",
-          files = { "runtime/lib/openssl/tls_connect.fly" }, libDirs = { "@out/lib" } },
+          files = { "runtime/lib/openssl/tls_connect.fly", "runtime/lib/security/ecdsa_load.fly",
+                    "runtime/lib/ecdsa_der_read.fly" }, libDirs = { "@out/lib" } },
         { name = "tls-schannel", os = "windows", lib = "static", artifact = "fly_tls_lib", dir = "lib",
           files = { "runtime/lib/schannel/tls_connect.fly" }, libDirs = { "@out/lib" } },
         { name = "std", lib = "static", artifact = "fly_std_lib", dir = "lib",

@@ -52,6 +52,7 @@ public void opendir(const pointer path, pointer out) {}
 public void readdir(const pointer dir, pointer out) {}
 public void closedir(const pointer dir, int out) {}
 public void clock_gettime(const int clk, const pointer ts, int out) {}
+public void memset_s(const pointer ptr, const ulong cap, const int value, const ulong size, int out) {}
 public void getentropy(const pointer buf, const ulong len, int out) {}
 public void nanosleep(const pointer req, const pointer rem, int out) {}
 public void getcwd(const pointer buf, const ulong size, pointer out) {}
@@ -662,6 +663,14 @@ public void fs_lmtime(const pointer path, long out) {
         out = sec * 1000000000 + nsec
     }
     freeKeep(st)
+}
+
+// mem_wipe — zero `size` bytes at ptr (memset_s), for a secret about to be
+// released: the compiler does not know the function, so it cannot leave the call
+// out because nobody reads the memory afterwards (fly-lang/fly#472).
+public void mem_wipe(const pointer ptr, const ulong size) {
+    int rc = 0
+    fly.runtime.memset_s(ptr, size, 0, size, rc)
 }
 
 // rand_fill — `len` (at most 256) bytes from the kernel's random source into buf

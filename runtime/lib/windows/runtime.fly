@@ -164,6 +164,7 @@ public void RtlGetVersion(const pointer info, int out) {}
 // bcrypt (-lbcrypt): the system's random generator. A null algorithm handle with
 // flag 2 (BCRYPT_USE_SYSTEM_PREFERRED_RNG) uses the system-preferred one; returns an
 // NTSTATUS, 0 on success.
+public void RtlZeroMemory(const pointer ptr, const ulong size) {}
 public void BCryptGenRandom(const pointer alg, const pointer buf, const uint len, const uint flags, int out) {}
 public void GetModuleFileNameW(const pointer mod, const pointer buf, const int n, int out) {}
 public void GetCommandLineW(pointer out) {}
@@ -1222,6 +1223,13 @@ public void dir_close(const pointer ctx) {
     int rc = 0
     fly.runtime.FindClose(h, rc)
     fly.runtime.mem_free(ctx, 608)
+}
+
+// mem_wipe — zero `size` bytes at ptr (RtlZeroMemory), for a secret about to be
+// released: the compiler does not know the function, so it cannot leave the call
+// out because nobody reads the memory afterwards (fly-lang/fly#472).
+public void mem_wipe(const pointer ptr, const ulong size) {
+    fly.runtime.RtlZeroMemory(ptr, size)
 }
 
 // rand_fill — `len` bytes from the system's random source into buf (BCryptGenRandom,

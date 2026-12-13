@@ -45,6 +45,8 @@ export STAGE=2
 # a --tls program links (fly-lang/fly#363).
 # test_swift: macOS only - a Fly program calls Swift code (CryptoKit) through C
 # functions, linked by Fly's own linker (fly-lang/fly#471).
+# test_sign: the signatures of fly.crypto with OpenSSL (--tls) on Linux; on macOS,
+# that only a program that signs loads the Security framework (fly-lang/fly#472).
 # What the compiler must refuse, the run-time traps, the object report and the
 # library boundary are the probe suites of compiler/test/probes (fly-lang/fly#305),
 # run by test_compiler with the compiler's suites.
@@ -59,6 +61,7 @@ export STAGE=2
 ./ci/linux/test_hardening.sh
 ./ci/linux/test_oom.sh
 ./ci/linux/test_swift.sh
+./ci/linux/test_sign.sh
 bash ./ci/linux/test_fly_build.sh
 
 echo "stage2: done — .fly/bootstrap/stage2/bin/fly"

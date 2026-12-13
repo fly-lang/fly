@@ -37,6 +37,7 @@ public void stat(const pointer path, const pointer buf, int out) {}
 public void lstat(const pointer path, const pointer buf, int out) {}
 public void getdents64(const int fd, const pointer buf, const ulong size, long out) {}
 public void clock_gettime(const int clk, const pointer ts, int out) {}
+public void explicit_bzero(const pointer ptr, const ulong size) {}
 public void getrandom(const pointer buf, const ulong len, const uint flags, long out) {}
 public void nanosleep(const pointer req, const pointer rem, int out) {}
 public void getcwd(const pointer buf, const ulong size, pointer out) {}
@@ -578,6 +579,13 @@ public void fs_lmtime(const pointer path, long out) {
         out = sec * 1000000000 + nsec
     }
     freeKeep(st)
+}
+
+// mem_wipe — zero `size` bytes at ptr (explicit_bzero, glibc 2.25), for a secret about to be
+// released: the compiler does not know the function, so it cannot leave the call
+// out because nobody reads the memory afterwards (fly-lang/fly#472).
+public void mem_wipe(const pointer ptr, const ulong size) {
+    fly.runtime.explicit_bzero(ptr, size)
 }
 
 // rand_fill — `len` (at most 256) bytes from the kernel's random source into buf
