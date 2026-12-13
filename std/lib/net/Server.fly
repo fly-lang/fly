@@ -580,6 +580,9 @@ private class Loop {
         }
         if g.last {
             g.state = Guest.LEAVING
+            // room for what it still sends: a full buffer receives 0 bytes, as if the
+            // client had closed
+            g.wire.clear()
             g.conn.shutdownWrite()
             g.deadline = nowMillis() + 2000
             this.set.set(g.conn, PollSet.READ)

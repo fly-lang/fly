@@ -297,6 +297,21 @@ suite HttpServerSuite {
             assert.assertStr(statusOf(chunks), "413", 403)
             assert.assertStr(statusOf(fits), "200", 404)
         }
+        case "a client that goes on sending still gets its answer": {
+            Server server = new Server(echo)
+            server.maxHeaders = 1000
+            server.maxBody = 10
+            Running s = running(server)
+            string head = ""
+            string body = ""
+            for i in 1..20 {
+                head += statusOf(s.raw("GET / HTTP/1.1~Host: x~X: {blob(500000)}~~"))
+                body += statusOf(s.raw("POST / HTTP/1.1~Host: x~Content-Length: 500000~~{blob(500000)}"))
+            }
+            delete s
+            assert.assertStr(head, str.repeat("431", 20), 407)
+            assert.assertStr(body, str.repeat("413", 20), 408)
+        }
         case "what is not a good request: 400 and 501": {
             Running s = running(new Server(echo))
             string[] bad = {
