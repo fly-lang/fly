@@ -2,6 +2,7 @@ namespace fly.compiler.test.probes
 
 import fly.compiler.basic.quiet
 import fly.os.fs
+import fly.os.fs.DirEntry
 import fly.os.env
 import fly.os.path
 import fly.os.proc
@@ -109,31 +110,20 @@ string freshOut(const string family, const string name) {
 }
 
 // entryNames — the names in `dir`, in name order; directories only when
-// `dirs`, files only otherwise (str.fromBytes copies each name).
+// `dirs`, files only otherwise.
 List<string> entryNames(const string dir, const bool dirs) {
     List<string> names = new List<string>()
-    fly.os.fs.DirEntries de = quiet.dirRead(dir)
-    pointer items = de.items
-    if items == 0 {
+    List<DirEntry> de = quiet.dirRead(dir)
+    if de == null {
         return names
     }
-    long lenL = (long)de.len
-    int n = 0
-    fly.llvm.longToInt(lenL, n)
-    int i = 0
-    while i < n {
-        int off = i * 56
-        pointer namePtr = mem.readPtr(items, off)
-        int nameLen = mem.readInt(items, off + 8)
-        if nameLen > 0 {
-            string name = str.fromBytes(namePtr, nameLen)
-            if path.isDir(path.join(dir, name)) == dirs {
-                names.add(name)
-            }
+    for e in de {
+        string name = e.name
+        if path.isDir(path.join(dir, name)) == dirs {
+            names.add(name)
         }
-        i = i + 1
     }
-    fs.dirEntriesFree(de)
+    delete de
     return names
 }
 

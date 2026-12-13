@@ -14,10 +14,10 @@ import fly.assert
 // DriverCliSuite — audit item T4: Driver CLI helpers (parseUInt, emitExt,
 // applyOutDir, defaultOut, missingValue — the B14a diagnostic).
 //
-// NOTE: driving Driver.run() in-process (building a StringArray argv) is BLOCKED
+// NOTE: driving Driver.run() in-process (building its argv) is BLOCKED
 // by a reference-compiler parser limitation: a namespace-qualified type does not
 // parse in a local declaration or function return type, and a qualified `new`
-// (new fly.os.env.StringArray()) derails suite parsing — with --src-dir it hangs
+// (new a.b.C()) derails suite parsing — with --src-dir it hangs
 // the compiler outright. The end-to-end CLI error paths (--lib/--header exit 1,
 // second positional rejected, missing option values) are exercised by the audit's
 // manual repros; move them here if/when the bootstrap accepts qualified types.

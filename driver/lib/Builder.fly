@@ -6,10 +6,10 @@ import fly.str
 import fly.os.env
 import fly.os.path
 import fly.os.fs
+import fly.os.fs.DirEntry
 import fly.os.io
 import fly.os.proc
 import fly.data.List
-import fly.mem
 import fly.compiler.frontend.installDir
 import fly.compiler.basic.strlist
 import fly.driver.shell
@@ -941,29 +941,17 @@ public class Builder {
         return count
     }
 
-    // dirNames — the entry names of `dir`: str.fromBytes copies each name, and the
-    // listing is released after them.
+    // dirNames — the entry names of `dir`; none when it cannot be listed.
     public List<string> dirNames(const string dir) {
         List<string> names = new List<string>()
-        fly.os.fs.DirEntries de = quiet.dirRead(dir)
-        pointer items = de.items
-        if items == 0 {
+        List<DirEntry> de = quiet.dirRead(dir)
+        if de == null {
             return names
         }
-        long lenL = (long)de.len
-        int n = 0
-        fly.llvm.longToInt(lenL, n)
-        int i = 0
-        while i < n {
-            int off = i * 56
-            pointer namePtr = mem.readPtr(items, off)
-            int nameLen = mem.readInt(items, off + 8)
-            if nameLen > 0 {
-                names.add(str.fromBytes(namePtr, nameLen))
-            }
-            i = i + 1
+        for e in de {
+            names.add(e.name)
         }
-        fs.dirEntriesFree(de)
+        delete de
         return names
     }
 

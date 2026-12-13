@@ -2,7 +2,7 @@ import fly.assert
 import fly.mem
 import fly.str
 import fly.os.fs
-import fly.os.fs.DirEntries
+import fly.os.fs.DirEntry
 import fly.os.io
 import fly.data.List
 
@@ -21,20 +21,16 @@ import fly.data.List
 
 // sourcesBelow — the .fly files of `dir` and of the directories below it.
 private void sourcesBelow(const string dir, const List<string> files) {
-    DirEntries de = fs.dirRead(dir)
-    ulong i = 0
-    while i < de.len {
-        pointer slot = de.items + i * 56
-        string name = str.fromBytes(mem.readPtr(slot, 0), mem.readInt(slot, 8))
-        string full = "{dir}/{name}"
-        if mem.readInt(slot, 48) != 0 {
+    List<DirEntry> de = fs.dirRead(dir)
+    for e in de {
+        string full = "{dir}/{e.name}"
+        if e.stat.is_dir != 0 {
             sourcesBelow(full, files)
-        } elsif str.endsWith(name, ".fly") {
+        } elsif str.endsWith(e.name, ".fly") {
             files.add(full)
         }
-        i = i + 1
     }
-    fs.dirEntriesFree(de)
+    delete de
 }
 
 // isEnumConstant — `code` is written as a constant of an error enum:

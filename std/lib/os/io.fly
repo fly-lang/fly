@@ -2,7 +2,8 @@ namespace fly.os.io
 
 import fly.llvm
 import fly.runtime
-import fly.os.env
+import fly.data.List
+import fly.os.fs.File
 import fly.os.fs.FsError
 
 // ── Types ─────────────────────────────────────────────────────────────────────
@@ -25,7 +26,8 @@ public interface Reader {
     // read fills buf with up to n bytes and returns the byte count: 0 at the end
     // of the data. A read that the system refuses fails with an FsError.
     long read(Buf buf, const ulong n)
-    // close releases any underlying resources (file descriptors, buffers).
+    // close releases what the reader itself holds (a buffer). The File it reads
+    // stays open: its owner deletes it.
     void close()
 }
 
@@ -37,45 +39,79 @@ public interface Writer {
     long write(Buf buf, const ulong n)
     // flush ensures any buffered writes are committed to the underlying sink.
     void flush()
-    // close flushes any remaining buffered data and releases resources.
+    // close writes what is still buffered and releases what the writer itself holds.
+    // The File it writes stays open: its owner deletes it.
     void close()
 }
 
-// FileReader wraps a raw OS file descriptor and implements Reader.
-// Delegates read/close directly to fly.runtime syscall wrappers.
+// FileReader — a File as a Reader; see fileReader().
 public class FileReader : Reader {
-    // OS file descriptor for the open file.
-    int fd
 
-    // read calls the fs_read syscall and fills buf with up to n bytes.
-    // Sets buf.size to the number of bytes actually read.
-    public long read(Buf buf, const ulong n) {
-        long nread = 0
-        runtime.fs_read(fd, buf.ptr, n, nread)
-        if nread < 0 {
-            failedIo("read")
-        }
-        buf.size = (ulong)nread
-        return nread
+    File file
+
+    FileReader(const File file) {
+        this.file = file
     }
 
-    // close closes the file descriptor.
+    public long read(Buf buf, const ulong n) {
+        return this.file.read(buf, n)
+    }
+
     public void close() {
-        runtime.fs_close(fd)
     }
 }
 
-// FileWriter wraps a raw OS file descriptor and implements Writer.
-// Delegates write/flush/close directly to fly.runtime syscall wrappers.
+// FileWriter — a File as a Writer; see fileWriter(). flush() waits for the disk.
 public class FileWriter : Writer {
-    // OS file descriptor for the open file.
+
+    File file
+
+    FileWriter(const File file) {
+        this.file = file
+    }
+
+    public long write(Buf buf, const ulong n) {
+        return this.file.write(buf, n)
+    }
+
+    public void flush() {
+        this.file.sync()
+    }
+
+    public void close() {
+    }
+}
+
+// StdReader — the standard input; see stdin().
+class StdReader : Reader {
+
+    public long read(Buf buf, const ulong n) {
+        long got = 0
+        runtime.fs_read(0, buf.ptr, n, got)
+        if got < 0 {
+            failedIo("read")
+        }
+        buf.size = (ulong)got
+        return got
+    }
+
+    public void close() {
+    }
+}
+
+// StdWriter — the standard output or the standard error; see stdout() and stderr().
+class StdWriter : Writer {
+
     int fd
 
-    // write sends all n bytes of buf, looping over short writes, and returns n.
-    // An error fails with an FsError.
+    StdWriter(const int fd) {
+        this.fd = fd
+    }
+
+    // write — all the n bytes, over the short writes of a pipe.
     public long write(Buf buf, const ulong n) {
-        long done = writeFd(fd, buf.ptr, n)
-        if done == 0 - 1 {
+        long done = writeFd(this.fd, buf.ptr, n)
+        if done == -1 {
             failedIo("write")
         }
         if done < 0 {
@@ -84,18 +120,11 @@ public class FileWriter : Writer {
         return done
     }
 
-    // flush calls fsync to force all writes to the underlying storage.
+    // Every write goes to the system at once: there is nothing to flush.
     public void flush() {
-        int ret = 0
-        runtime.fs_fsync(fd, ret)
-        if ret < 0 {
-            failedIo("flush")
-        }
     }
 
-    // close closes the file descriptor.
     public void close() {
-        runtime.fs_close(fd)
     }
 }
 
@@ -400,20 +429,35 @@ public void bufFree(const Buf b) {
 
 // ── Constructor helpers ───────────────────────────────────────────────────────
 
-// fileReader wraps a raw OS file descriptor as a Reader.
-// Called by fly.os.fs.reader() to avoid qualified 'new' from an external namespace.
-public Reader fileReader(const int fd) {
-    FileReader fr = new FileReader()
-    fr.fd = fd
-    return fr
+// fileReader — a Reader of `file`, from where the file is. The caller deletes both:
+// deleting the reader leaves the file open.
+public Reader fileReader(const File file) {
+    return new FileReader(file)
 }
 
-// fileWriter wraps a raw OS file descriptor as a Writer.
-// Called by fly.os.fs.writer() to avoid qualified 'new' from an external namespace.
-public Writer fileWriter(const int fd) {
-    FileWriter fw = new FileWriter()
-    fw.fd = fd
-    return fw
+// fileWriter — a Writer to `file`, from where the file is. The caller deletes both:
+// deleting the writer leaves the file open.
+public Writer fileWriter(const File file) {
+    return new FileWriter(file)
+}
+
+// stdin, stdout, stderr — the three standard streams of the program. Their bytes go
+// through as they are: on Windows the system would otherwise turn line endings, for
+// reads and writes alike. After stdout() or stderr() this holds for print and
+// printErr too. The caller deletes the result; the stream itself stays open.
+public Reader stdin() {
+    binaryMode(0)
+    return new StdReader()
+}
+
+public Writer stdout() {
+    binaryMode(1)
+    return new StdWriter(1)
+}
+
+public Writer stderr() {
+    binaryMode(2)
+    return new StdWriter(2)
 }
 
 // ── IO primitive functions ────────────────────────────────────────────────────
@@ -529,15 +573,12 @@ public Buf readExact(const Reader r, const ulong n) {
     return res
 }
 
-// setBinaryMode stops the platform CRT from translating this fd's bytes, and is
-// a NO-OP on POSIX where nothing is translated.
-//
-// On Windows the UCRT opens descriptors in TEXT mode: reads collapse \r\n into
-// \n and stop at a 0x1A byte, writes expand every \n into \r\n. Any byte-exact
-// protocol must call this on its fds first — the LSP's `Content-Length:\r\n\r\n`
-// framing is destroyed without it, and a binary file read is silently truncated.
-// It fails with FsError.OTHER when the system refuses.
-public void setBinaryMode(const int fd) {
+// binaryMode — the system stops converting the bytes of the stream `fd`; nothing is
+// converted on Linux and macOS. On Windows a converted stream reads \r\n as \n, ends
+// at a 0x1A byte, and writes \n as \r\n: no byte-exact protocol survives it (the
+// language server's `Content-Length:\r\n\r\n`). Fails with FsError.OTHER when the
+// system refuses.
+private void binaryMode(const int fd) {
     int rc = 0
     runtime.io_set_binary(fd, rc)
     if rc != 0 {
@@ -606,90 +647,25 @@ public bool, string readLine(const Reader r) {
     return true, res
 }
 
-// readLines reads all lines from r until EOF and returns them as a StringArray.
-// Each entry does not include the trailing newline.  An empty trailing line is
-// not appended if the stream ends exactly on a '\n'. A read that fails fails
-// readLines, with nothing left to free.
-public fly.os.env.StringArray readLines(const Reader r) {
-    fly.os.env.StringArray res
-    int arr_cap = 16
-    pointer arr = 0
-    runtime.mem_alloc((ulong)(arr_cap * 16), arr)
-    pointer one = 0
-    runtime.mem_alloc(1, one)
-    int count = 0
-    bool at_eof = false
-    while at_eof == false {
-        int line_cap = 256
-        pointer line_buf = 0
-        runtime.mem_alloc((ulong)line_cap, line_buf)
-        int pos = 0
-        bool line_done = false
-        while line_done == false {
-            Buf chunk = new Buf()
-            chunk.ptr = one
-            chunk.size = 0
-            chunk.cap = 1
-            long nread = 0
-            handle {
-                nread = r.read(chunk, 1)
+// readLines — every line left in r, without its newline, until the end of the data.
+// The caller deletes the list. A read that fails fails readLines, with nothing left
+// to delete.
+public List<string> readLines(const Reader r) {
+    List<string> res = new List<string>()
+    bool more = true
+    string line = ""
+    handle {
+        while more {
+            more, line = readLine(r)
+            if more {
+                res.add(line)
             }
-            if error {
-                // the lines read so far, and the one being read, go with the failure
-                runtime.mem_free(line_buf, (ulong)line_cap)
-                runtime.mem_free(one, 1)
-                res.items = arr
-                res.count = count
-                fly.os.env.stringArrayFree(res)
-                fail error
-            }
-            if nread <= 0 {
-                line_done = true
-                at_eof = true
-            } else {
-                byte b = 0
-                llvm.ptrByteAt(one, 0, b)
-                if b == 10 {
-                    line_done = true
-                } else {
-                    if pos >= line_cap {
-                        int newcap = line_cap * 2
-                        pointer newbuf = 0
-                        runtime.mem_realloc(line_buf, (ulong)newcap, newbuf)
-                        line_buf = newbuf
-                        line_cap = newcap
-                    }
-                    llvm.strPoke(line_buf, pos, b)
-                    pos = pos + 1
-                }
-            }
-        }
-        bool add_line = false
-        if at_eof == false {
-            add_line = true
-        }
-        if pos > 0 {
-            add_line = true
-        }
-        if add_line {
-            if count >= arr_cap {
-                int newcap = arr_cap * 2
-                pointer newarr = 0
-                runtime.mem_realloc(arr, (ulong)(newcap * 16), newarr)
-                arr = newarr
-                arr_cap = newcap
-            }
-            runtime.str_slot_set(arr, count, line_buf, pos)
-            count = count + 1
-        } else {
-            // the empty tail after a final newline is not a line: its buffer
-            // is nobody's
-            runtime.mem_free(line_buf, (ulong)line_cap)
         }
     }
-    runtime.mem_free(one, 1)
-    res.items = arr
-    res.count = count
+    if error {
+        delete res
+        fail error
+    }
     return res
 }
 

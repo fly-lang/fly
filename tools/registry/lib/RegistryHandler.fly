@@ -1,13 +1,13 @@
 namespace fly.registry
 
 import fly.str
-import fly.mem
-import fly.llvm
 import fly.json
 import fly.codec
 import fly.targz
+import fly.targz.TarReader
 import fly.net.http
 import fly.os.fs
+import fly.os.fs.DirEntry
 import fly.os.path
 import fly.data.List
 
@@ -139,33 +139,17 @@ public bool strLess(const string a, const string b) {
     return na < nb
 }
 
-// dirNames — the entry names of `dir`. DirEntry stride is 56 bytes with
-// name.ptr at +0 and name.size at +8 (the Frontend.loadHeadersFromDir pattern).
-// str.fromBytes copies each name; the listing is released after them.
+// dirNames — the entry names of `dir`.
 public List<string> dirNames(const string dir) {
     List<string> names = new List<string>()
     if path.isDir(dir) == false {
         return names
     }
-    fly.os.fs.DirEntries de = fs.dirRead(dir)
-    pointer items = de.items
-    if items == 0 {
-        return names
+    List<DirEntry> de = fs.dirRead(dir)
+    for e in de {
+        names.add(e.name)
     }
-    long lenL = (long)de.len
-    int n = 0
-    llvm.longToInt(lenL, n)
-    int i = 0
-    while i < n {
-        int off = i * 56
-        pointer namePtr = mem.readPtr(items, off)
-        int nameLen = mem.readInt(items, off + 8)
-        if nameLen > 0 {
-            names.add(str.fromBytes(namePtr, nameLen))
-        }
-        i = i + 1
-    }
-    fs.dirEntriesFree(de)
+    delete de
     return names
 }
 
@@ -218,17 +202,17 @@ public class RegistryHandler {
     // manifestIn — the text of the Manifest.fly of an archive, "" when it has
     // none; a damaged archive fails.
     private string manifestIn(const string tarBytes) {
-        pointer h = targz.tarOpen(tarBytes)
+        TarReader t = new TarReader(tarBytes)
         string found = ""
         handle {
-            while targz.tarNext(h) {
-                if targz.tarIsFile(h) && this.isManifestName(targz.tarName(h)) {
-                    found = targz.tarData(h)
+            while t.next() {
+                if t.isFile() && this.isManifestName(t.name()) {
+                    found = t.data()
                     break
                 }
             }
         }
-        targz.tarFree(h)
+        delete t
         if error {
             fail error
         }

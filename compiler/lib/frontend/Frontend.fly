@@ -11,8 +11,8 @@ import fly.compiler.target.*
 import fly.data.*
 import fly.os.io
 import fly.os.fs
+import fly.os.fs.DirEntry
 import fly.os.path
-import fly.mem
 import fly.str
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -719,24 +719,20 @@ public class Frontend {
     // library)? Such a directory is a lib directory in its own right, read only
     // when a -L names it: the compiler's `lib/compiler` below the toolchain's `lib`.
     public bool holdsLibrary(const string dir) {
-        fly.os.fs.DirEntries de = quiet.dirRead(dir)
-        pointer items = de.items
-        if items == 0 {
+        List<DirEntry> de = quiet.dirRead(dir)
+        if de == null {
             return false
         }
-        long lenL = (long)de.len
-        int n = 0
-        fly.llvm.longToInt(lenL, n)
         bool found = false
-        int i = 0
-        while i < n && found == false {
-            int off = i * 56
-            string name = str.fromBytes(mem.readPtr(items, off), mem.readInt(items, off + 8))
-            found = str.endsWith(name, ".lib") || str.endsWith(name, ".a") || str.endsWith(name, ".dll")
-                    || str.endsWith(name, ".so") || str.endsWith(name, ".dylib")
-            i = i + 1
+        for e in de {
+            string name = e.name
+            if str.endsWith(name, ".lib") || str.endsWith(name, ".a") || str.endsWith(name, ".dll") ||
+                    str.endsWith(name, ".so") || str.endsWith(name, ".dylib") {
+                found = true
+                break
+            }
         }
-        fs.dirEntriesFree(de)
+        delete de
         return found
     }
 
@@ -748,26 +744,14 @@ public class Frontend {
             return
         }
         this.statDirsScanned = this.statDirsScanned + 1
-        fly.os.fs.DirEntries de = quiet.dirRead(dir)
-        pointer items = de.items
-        if items == 0 {
+        List<DirEntry> de = quiet.dirRead(dir)
+        if de == null {
             this.reportUnreadable(dir, true)
             return
         }
 
-        // DirEntry stride is 56 bytes: name.ptr at +0 (i64), name.size at +8 (i32).
-        // Read via readPtr/readInt with byte offsets (the Driver.argAt pattern) — no
-        // pointer arithmetic locals.
-        long lenL = (long)de.len
-        int n = 0
-        fly.llvm.longToInt(lenL, n)
-
-        int i = 0
-        while i < n {
-            int off = i * 56
-            pointer namePtr = mem.readPtr(items, off)
-            int nameLen = mem.readInt(items, off + 8)
-            string name = str.fromBytes(namePtr, nameLen)
+        for e in de {
+            string name = e.name
 
             // `.fly.h` is the ONE textual shape a lib directory holds. It carries
             // declarations, and — for a module that declares generics — the source
@@ -785,7 +769,7 @@ public class Frontend {
                 }
             }
             // mode 0: the listing names the header and its lstat failed
-            if isLibModule && mem.readInt(items, off + 40) == 0 {
+            if isLibModule && e.stat.mode == 0 {
                 this.reportUnreadable(path.join(dir, name), false)
                 isLibModule = false
             }
@@ -894,10 +878,8 @@ public class Frontend {
                 }
                 delete parts
             }
-            i = i + 1
         }
-        // str.fromBytes copied every name it used: the listing goes back whole
-        fs.dirEntriesFree(de)
+        delete de
     }
 
     // ── resolveSourceDeps — import-based source discovery.
@@ -1335,32 +1317,23 @@ public class Frontend {
 
     // scanSrcDir — recursive walk: map every `*.fly` (never `*.fly.h`) under dir by
     // its declared namespace. A file that is already a parsed module (the entry
-    // itself, typically) is skipped. Same DirEntry-stride read pattern as
-    // loadHeadersFromDir.
+    // itself, typically) is skipped.
     public void scanSrcDir(const string dir, List<string> mapNs, List<string> mapPath, const List<string> known) {
         if path.isDir(dir) == false {
             return
         }
         this.statDirsScanned = this.statDirsScanned + 1
-        fly.os.fs.DirEntries de = quiet.dirRead(dir)
-        pointer items = de.items
-        if items == 0 {
+        List<DirEntry> de = quiet.dirRead(dir)
+        if de == null {
             this.reportUnreadable(dir, true)
             return
         }
-        long lenL = (long)de.len
-        int n = 0
-        fly.llvm.longToInt(lenL, n)
-        int i = 0
-        while i < n {
-            int off = i * 56
-            pointer namePtr = mem.readPtr(items, off)
-            int nameLen = mem.readInt(items, off + 8)
-            string entry = str.fromBytes(namePtr, nameLen)
+        for e in de {
+            string entry = e.name
             string full = path.join(dir, entry)
             // mode 0: the listing names the entry and its lstat failed. Not under
             // a name the walk never enters (a dot-name).
-            if mem.readInt(items, off + 40) == 0 {
+            if e.stat.mode == 0 {
                 if str.byteAt(entry, 0) != 46 {
                     this.reportUnreadable(full, false)
                 }
@@ -1394,10 +1367,8 @@ public class Frontend {
                     }
                 }
             }
-            i = i + 1
         }
-        // str.fromBytes copied every name it used: the listing goes back whole
-        fs.dirEntriesFree(de)
+        delete de
     }
 
     // inDefaultNsDirs — is `file` under a directory of the default namespace?

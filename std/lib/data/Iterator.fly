@@ -5,6 +5,7 @@ public interface Iterator<T> {
     // hasNext is true while next() has an element to give.
     bool hasNext()
 
-    // next gives the next element and moves past it.
+    // next gives the next element and moves past it; past the end it fails with
+    // DataError.EMPTY.
     T next()
 }

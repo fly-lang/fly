@@ -117,7 +117,7 @@ public class MapIterator<K : Hashable<K>, V> : Iterator<Entry<K, V>> {
         Entry<K, V> e
         RawTable<K, V> t = this.map.table
         if this.at >= t.cap {
-            return e
+            fail DataError.EMPTY, "no more elements"
         }
         K k
         V v

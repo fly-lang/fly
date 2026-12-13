@@ -1,4 +1,5 @@
 import fly.os.env
+import fly.data.List
 import fly.os.env.EnvError
 import fly.str
 import fly.assert
@@ -22,7 +23,7 @@ import fly.assert
 // exists with an empty value on Linux and macOS: no case depends on which.
 //
 // Assert codes: 1xx get/find/set/delete, 2xx expand, 3xx cwd, 4xx argv,
-// 5xx host identity, 6xx the StringArray listings.
+// 5xx host identity, 6xx the listings.
 // ─────────────────────────────────────────────────────────────────────────────
 
 suite OsEnvSuite {
@@ -210,9 +211,10 @@ suite OsEnvSuite {
             assert.assertGtI((int)env.argsCount(), 0, 401)
         }
         case "argsGet agrees with argsCount and has a non-empty argv[0]": {
-            fly.os.env.StringArray a = env.argsGet()
-            assert.assertEqI((int)a.count, (int)env.argsCount(), 402)
-            assert.assertGtI((int)a.count, 0, 403)
+            List<string> a = env.argsGet()
+            assert.assertEqI((int)a.size(), (int)env.argsCount(), 402)
+            assert.assertNotEmpty(a.get(0), 403)
+            delete a
         }
         case "exePath is a non-empty absolute-looking path": {
             string p = env.exePath()
@@ -264,9 +266,10 @@ suite OsEnvSuite {
             assert.assertGtI((int)env.allCount(), 0, 601)
         }
         case "all() agrees with allCount": {
-            fly.os.env.StringArray vars = env.all()
-            assert.assertEqI((int)vars.count, (int)env.allCount(), 602)
-            assert.assertGtI((int)vars.count, 0, 603)
+            List<string> vars = env.all()
+            assert.assertEqI((int)vars.size(), (int)env.allCount(), 602)
+            assert.assertTrue(str.contains(vars.get(0), "="), 603)
+            delete vars
         }
         case "setting a new variable adds exactly one to the count": {
             env.del("FLY_ENV_TEST_COUNTED")            // make sure it is absent

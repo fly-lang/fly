@@ -43,7 +43,7 @@ public class ResolverDecl {
         // Register the function SYMBOL now (name only). Its param/return TYPES are
         // resolved later in the signature phase (resolveSignature), after EVERY module
         // has been visited and imports resolved — so a qualified cross-namespace param
-        // or return type (e.g. fly.os.env.StringArray in path.fly.h) resolves no matter
+        // or return type (e.g. fly.os.io.Buf in fs.fly.h) resolves no matter
         // the header visit order. Overload lookup (which reads the symbol's param types)
         // only runs during body resolution, which is strictly after the signature phase.
         Symbol sym = new Symbol(node.getName(), SymbolKind.FUNCTION, fn)

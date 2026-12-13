@@ -900,18 +900,7 @@ public string gunzipMax(const string data, const int maxBytes) {
 // entry's contents padded to a 512-byte boundary, and terminated by two zero
 // blocks. Everything numeric is ASCII octal.
 //
-// Reader handle, 64 bytes:
-//   [0..7]   pointer data     — the whole archive
-//   [8..11]  int     len
-//   [12..15] int     pos      — offset of the NEXT header
-//   [16..23] pointer name     — current entry's name (owned, may be 0)
-//   [24..27] int     nameLen
-//   [28..31] int     type     — the typeflag byte
-//   [32..39] long    size
-//   [40..43] int     dataOff
-//   [44..47] int     unused
-//   [48..55] pointer pending  — a GNU long name awaiting its real header
-//   [56..59] int     pendingLen
+// TarReader walks the entries of an archive held in memory.
 // ─────────────────────────────────────────────────────────────────────────────
 
 // octalAt — an ASCII octal field. Fields are padded with spaces or NULs on both
@@ -984,253 +973,123 @@ private int cstrLen(const pointer buf, const int off, const int max) {
 }
 
 // entryName — name, prefixed by the ustar `prefix` field when it is in use.
-// Returns a freshly allocated buffer; its length goes to lenOut.
-private pointer entryName(const pointer buf, const int off, int lenOut) {
-    int nameLen = cstrLen(buf, off, 100)
+private string entryName(const pointer buf, const int off) {
+    string name = str.fromBytes(buf + off, cstrLen(buf, off, 100))
+    // `prefix` sits at offset 345 WITHIN THIS HEADER, so the source is off + 345:
+    // the first version read from 345, i.e. the first header of the archive, for
+    // every entry.
     int preLen = cstrLen(buf, off + 345, 155)
-    int total = nameLen
-    if preLen > 0 {
-        total = preLen + 1 + nameLen
+    if preLen == 0 {
+        return name
     }
-    if total < 1 {
-        total = 1
-    }
-    pointer nb = mem.alloc(total)
-    int w = 0
-    if preLen > 0 {
-        // `prefix` sits at offset 345 WITHIN THIS HEADER, so the source is
-        // off + 345 — the first version read from 345, i.e. the first header of
-        // the archive, for every entry. Copied through the same readByte the
-        // length above uses, so the two cannot disagree about where the field is.
-        int p = 0
-        while p < preLen {
-            mem.writeByte(nb, w, mem.readByte(buf, off + 345 + p))
-            w = w + 1
-            p = p + 1
+    string prefix = str.fromBytes(buf + off + 345, preLen)
+    return "{prefix}/{name}"
+}
+
+// TarReader — the entries of an archive, one at a time: next() moves to an entry,
+// the other methods tell about the one it is at.
+public class TarReader {
+
+    string archive
+    pointer bytes               // the bytes of archive
+    int len
+    int pos                     // where the next header is
+    string entry                // the path of the current entry
+    int flag                    // its typeflag byte
+    long entrySize
+    int dataOff                 // where its contents are
+    string longName             // a GNU long name waiting for the header it belongs to
+
+    // An archive too short to hold even one header fails with TarGzError.TRUNCATED.
+    public TarReader(const string archive) {
+        if str.len(archive) < 512 {
+            raise(TarGzError.TRUNCATED.value)
         }
-        mem.writeByte(nb, w, (byte)47)          // '/'
-        w = w + 1
+        this.archive = archive
+        pointer p = 0
+        llvm.strGetPtr(this.archive, p)
+        this.bytes = p
+        this.len = str.len(archive)
     }
-    int q = 0
-    while q < nameLen {
-        mem.writeByte(nb, w + q, mem.readByte(buf, off + q))
-        q = q + 1
-    }
-    lenOut = w + nameLen
-    return nb
-}
 
-// tarOpen — a reader over the archive bytes. An input too short to hold even one
-// header fails with TarGzError.TRUNCATED. The reader owns its own copy of the
-// data.
-public pointer tarOpen(const string data) {
-    int n = str.len(data)
-    if n < 512 {
-        raise(TarGzError.TRUNCATED.value)
-    }
-    int nb = 0
-    pointer buf = strToBuf(data, nb)
-    pointer h = mem.alloc(64)
-    mem.zero(h, 64)
-    mem.writePtr(h, 0, buf)
-    mem.writeInt(h, 8, n)
-    return h
-}
+    // next — move to the next entry; false at the end of the archive. A damaged
+    // archive fails with TarGzError.BAD_HEADER, and is then at its end. GNU long
+    // names and pax extension records are read here and not reported: a caller only
+    // sees real entries.
+    public bool next() {
+        while this.pos + 512 <= this.len && blockIsZero(this.bytes, this.pos) == false {
+            int at = this.pos
+            int off = at + 512
+            this.pos = this.len
+            if hdrChecksumOk(this.bytes, at) == false {
+                raise(TarGzError.BAD_HEADER.value)
+            }
+            long sz = octalAt(this.bytes, at + 124, 12)
+            int ty = byteOfBuf(this.bytes, at + 156)
+            // The entry's data must lie inside the archive. A hostile size (up to
+            // 8^12 - 1) is corrupt input, BAD_HEADER — never an int that overflows.
+            // Only the padding of the last block may be missing. The next header is
+            // then always past this one: the walk ends.
+            if sz > this.len - off {
+                raise(TarGzError.BAD_HEADER.value)
+            }
+            long after = off + (sz + 511) / 512 * 512
+            if after < this.len {
+                this.pos = (int)after
+            }
 
-// tarNext — advance to the next real entry; false at the end of the archive. A
-// damaged archive fails with TarGzError.BAD_HEADER. GNU long-name and pax extension records are
-// consumed here rather than reported, so a caller only ever sees real entries.
-public bool tarNext(const pointer h) {
-    if h == 0 {
-        return false
-    }
-    pointer data = mem.readPtr(h, 0)
-    int len = mem.readInt(h, 8)
-    bool done = false
-    bool found = false
-    while done == false {
-        int pos = mem.readInt(h, 12)
-        if pos + 512 > len {
-            done = true
-        } else {
-            if blockIsZero(data, pos) {
-                done = true
-            } else {
-                if hdrChecksumOk(data, pos) == false {
-                    mem.writeInt(h, 12, len)
-                    raise(TarGzError.BAD_HEADER.value)
-                } else {
-                    long sz = octalAt(data, pos + 124, 12)
-                    int ty = byteOfBuf(data, pos + 156)
-                    int dataOff = pos + 512
-                    // The entry's data must lie inside the archive. A hostile size
-                    // (up to 8^12 - 1) is corrupt input, BAD_HEADER — never an int
-                    // that overflows. Only the padding of the last block may be
-                    // missing.
-                    if sz > len - dataOff {
-                        mem.writeInt(h, 12, len)
-                        raise(TarGzError.BAD_HEADER.value)
-                    }
-                    long blocks = (sz + 511) / 512
-                    long nextL = dataOff + blocks * 512
-                    int next = len
-                    if nextL < len {
-                        next = (int)nextL
-                    }
-                    mem.writeInt(h, 12, next)
-                    // A malformed size can make `padded` overflow and send `next`
-                    // BACKWARDS. Left unchecked that is not a wrong answer, it is
-                    // an infinite loop over the same header — and the archives
-                    // this reads arrive from the network. Treat it as corrupt.
-                    if next <= pos {
-                        mem.writeInt(h, 12, len)
-                        raise(TarGzError.BAD_HEADER.value)
-                    }
-
-                    if ty == 76 {
-                        // GNU 'L': this record's DATA is the name of the entry
-                        // that follows, which is how names longer than the 100
-                        // byte field are carried.
-                        pointer old = mem.readPtr(h, 48)
-                        if old != 0 {
-                            mem.free(old, mem.readInt(h, 56))
-                        }
-                        // Cleared at once: a zero-size record used to leave the
-                        // freed pointer here, for the next entry to adopt as its
-                        // name and free a second time.
-                        mem.writePtr(h, 48, 0)
-                        mem.writeInt(h, 56, 0)
-                        // The name must lie inside the archive — `next` was clamped
-                        // to the end above, the copy was not, and this input comes
-                        // from the network.
-                        if sz > len - dataOff {
-                            mem.writeInt(h, 12, len)
-                            raise(TarGzError.BAD_HEADER.value)
-                        }
-                        int pl = (int)sz
-                        if pl > 0 {
-                            pointer pn = mem.alloc(pl)
-                            mem.copy(pn, data + dataOff, pl)
-                            // The stored name is NUL terminated; drop it.
-                            int realLen = cstrLen(pn, 0, pl)
-                            mem.writePtr(h, 48, pn)
-                            mem.writeInt(h, 56, realLen)
-                        }
-                    } else {
-                        bool pax = ty == 120 || ty == 103
-                        if pax == false {
-                            pointer oldName = mem.readPtr(h, 16)
-                            if oldName != 0 {
-                                mem.free(oldName, mem.readInt(h, 24))
-                            }
-                            pointer pend = mem.readPtr(h, 48)
-                            if pend != 0 {
-                                mem.writePtr(h, 16, pend)
-                                mem.writeInt(h, 24, mem.readInt(h, 56))
-                                mem.writePtr(h, 48, 0)
-                                mem.writeInt(h, 56, 0)
-                            } else {
-                                int nl = 0
-                                pointer nb = entryName(data, pos, nl)
-                                mem.writePtr(h, 16, nb)
-                                mem.writeInt(h, 24, nl)
-                            }
-                            mem.writeInt(h, 28, ty)
-                            mem.writeLong(h, 32, sz)
-                            mem.writeInt(h, 40, dataOff)
-                            found = true
-                            done = true
-                        }
-                    }
+            if ty == 76 {
+                // GNU 'L': this record's DATA is the name of the entry that
+                // follows, which is how names longer than the 100 byte field are
+                // carried. The stored name is NUL terminated; drop it.
+                this.longName = str.fromBytes(this.bytes + off, cstrLen(this.bytes, off, (int)sz))
+            } elsif ty != 120 && ty != 103 {
+                this.entry = this.longName
+                this.longName = ""
+                if str.isEmpty(this.entry) {
+                    this.entry = entryName(this.bytes, at)
                 }
+                this.flag = ty
+                this.entrySize = sz
+                this.dataOff = off
+                return true
             }
         }
+        return false
     }
-    return found
-}
 
-// tarName — the current entry's path, "" before the first tarNext.
-public string tarName(const pointer h) {
-    string s = ""
-    if h == 0 {
-        return s
+    // name — the current entry's path, "" before the first next().
+    public string name() {
+        return this.entry
     }
-    int n = mem.readInt(h, 24)
-    if n <= 0 {
-        return s
-    }
-    pointer src = mem.readPtr(h, 16)
-    s = str.fromBytes(src, n)
-    return s
-}
 
-// tarSize — the current entry's size in bytes.
-public long tarSize(const pointer h) {
-    if h == 0 {
-        return 0
+    // size — the current entry's size in bytes.
+    public long size() {
+        return this.entrySize
     }
-    return mem.readLong(h, 32)
-}
 
-// tarType — the raw typeflag: 48 ('0') or 0 for a regular file, 53 ('5') for a
-// directory, 50 ('2') for a symlink. isFile/isDir below spare the caller the
-// ASCII codes.
-public int tarType(const pointer h) {
-    if h == 0 {
-        return 0
+    // type — the raw typeflag: 48 ('0') or 0 for a regular file, 53 ('5') for a
+    // directory, 50 ('2') for a symbolic link. isFile and isDir spare the caller
+    // the ASCII codes.
+    public int type() {
+        return this.flag
     }
-    return mem.readInt(h, 28)
-}
 
-// tarIsFile — true for a regular file. BOTH '0' and NUL mean regular: the NUL
-// form is what pre-ustar archivers wrote, and it is still in the wild.
-public bool tarIsFile(const pointer h) {
-    int t = tarType(h)
-    return t == 48 || t == 0
-}
+    // isFile — true for a regular file. BOTH '0' and NUL mean regular: the NUL form
+    // is what pre-ustar archivers wrote, and it is still in the wild.
+    public bool isFile() {
+        return this.flag == 48 || this.flag == 0
+    }
 
-// tarIsDir — true for a directory entry.
-public bool tarIsDir(const pointer h) {
-    return tarType(h) == 53
-}
+    // isDir — true for a directory.
+    public bool isDir() {
+        return this.flag == 53
+    }
 
-// tarData — the current entry's contents.
-public string tarData(const pointer h) {
-    string s = ""
-    if h == 0 {
-        return s
+    // data — the current entry's contents.
+    public string data() {
+        return str.fromBytes(this.bytes + this.dataOff, (int)this.entrySize)
     }
-    long sz = mem.readLong(h, 32)
-    int off = mem.readInt(h, 40)
-    int len = mem.readInt(h, 8)
-    if sz <= 0 || sz > len - off {
-        return s
-    }
-    int n = (int)sz
-    pointer data = mem.readPtr(h, 0)
-    s = str.fromBytes(data + off, n)
-    return s
-}
-
-// tarFree — release the reader and everything it owns.
-public void tarFree(const pointer h) {
-    if h == 0 {
-        return
-    }
-    pointer data = mem.readPtr(h, 0)
-    int len = mem.readInt(h, 8)
-    if data != 0 {
-        mem.free(data, len + 1)
-    }
-    pointer nm = mem.readPtr(h, 16)
-    if nm != 0 {
-        mem.free(nm, mem.readInt(h, 24))
-    }
-    pointer pend = mem.readPtr(h, 48)
-    if pend != 0 {
-        mem.free(pend, mem.readInt(h, 56))
-    }
-    mem.free(h, 64)
 }
 
 // ── extraction ────────────────────────────────────────────────────────────────
@@ -1311,35 +1170,35 @@ public bool safeName(const string name) {
 // the archive and an FsError for an entry that cannot be written; the entries
 // before it stay on disk.
 public void extractTar(const string data, const string destDir) {
-    pointer h = tarOpen(data)
+    TarReader t = new TarReader(data)
     handle {
-        extractEntries(h, destDir)
+        extractEntries(t, destDir)
     }
-    tarFree(h)
+    delete t
     if error {
         fail error
     }
 }
 
 // extractEntries — the loop of extractTar, whose reader the caller releases.
-private void extractEntries(const pointer h, const string destDir) {
+private void extractEntries(const TarReader t, const string destDir) {
     fs.dirCreateAll(destDir, 493)
-    while tarNext(h) {
-        string nm = tarName(h)
+    while t.next() {
+        string nm = t.name()
         if safeName(nm) == false {
             fail TarGzError.UNSAFE_PATH, "an entry whose path leaves the destination directory"
         }
         string dst = path.join(destDir, nm)
-        if tarIsDir(h) {
+        if t.isDir() {
             fs.dirCreateAll(dst, 493)
-        } elsif tarIsFile(h) {
+        } elsif t.isFile() {
             string parent = path.dirname(dst)
             if str.isEmpty(parent) == false {
                 fs.dirCreateAll(parent, 493)
             }
             // writeBytes, not writeStr: an archive carries binary payloads, and a
             // text-mode write would rewrite every newline on Windows.
-            fs.writeBytes(dst, tarData(h), 420)
+            fs.writeBytes(dst, t.data(), 420)
             if fs.exists(dst) == false {
                 fail TarGzError.NOT_WRITTEN, "an entry could not be written to disk"
             }

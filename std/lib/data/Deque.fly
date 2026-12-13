@@ -127,6 +127,9 @@ public class DequeIterator<T> : Iterator<T> {
 
     public T next() {
         this.check()
+        if this.at >= this.deque.ring.len {
+            fail DataError.EMPTY, "no more elements"
+        }
         T res = this.deque.ring.get(this.at)
         this.at = this.at + 1
         return res

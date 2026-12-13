@@ -2,8 +2,9 @@ namespace fly.compiler.basic.quiet
 
 import fly.os.fs
 import fly.os.proc
-import fly.os.fs.DirEntries
+import fly.os.fs.DirEntry
 import fly.os.fs.Stat
+import fly.data.List
 
 // ─────────────────────────────────────────────────────────────────────────────
 // quiet — the file reads of the toolchain that take "not there" for an answer.
@@ -34,10 +35,10 @@ public string readBytes(const string path) {
     return bytes
 }
 
-// dirRead — the entries of the directory `path`, for the caller to release
-// (fs.dirEntriesFree); none when it is missing or is no directory.
-public DirEntries dirRead(const string path) {
-    DirEntries res = new DirEntries()
+// dirRead — the entries of the directory `path`, for the caller to delete; null when
+// it is missing, is no directory or cannot be listed.
+public List<DirEntry> dirRead(const string path) {
+    List<DirEntry> res = null
     handle {
         res = fs.dirRead(path)
     }

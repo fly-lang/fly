@@ -13,9 +13,10 @@ import fly.driver.commands
 import fly.driver.format
 import fly.os.env
 import fly.os.fs
+import fly.os.fs.DirEntry
+import fly.data.List
 import fly.os.io
 import fly.os.path
-import fly.mem
 import fly.str
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -38,10 +39,11 @@ void main() {
 }
 
 int runDriver() {
-    fly.os.env.StringArray args = env.argsGet()
+    List<string> args = env.argsGet()
     Driver d = new Driver()
     int result = d.run(args)
     delete d
+    delete args
     return result
 }
 
@@ -163,7 +165,7 @@ public class Driver {
         return this.discFailed
     }
 
-    public int run(const fly.os.env.StringArray args) {
+    public int run(const List<string> args) {
         string input = ""
         string outPath = ""
         string outDir = ""
@@ -238,28 +240,28 @@ public class Driver {
         bool warnErrors = false         // --warnings-as-errors
         string offWarnings = ";"        // --no-warn=<name>, ";a;b;"
 
-        int n = (int)args.count
+        int n = (int)args.size()
         int i = 1                       // skip argv[0] (program name)
         while i < n {
-            string a = this.normalizeArg(this.argAt(args, i))
+            string a = this.normalizeArg(args.get(i))
             if str.equals(a, "-o") {
                 i = i + 1
                 if i < n {
-                    outPath = this.argAt(args, i)
+                    outPath = args.get(i)
                 } else {
                     return this.missingValue(a)
                 }
             } elsif str.equals(a, "--out-dir") {
                 i = i + 1
                 if i < n {
-                    outDir = this.argAt(args, i)
+                    outDir = args.get(i)
                 } else {
                     return this.missingValue(a)
                 }
             } elsif str.equals(a, "--target") {
                 i = i + 1
                 if i < n {
-                    targetTriple = this.argAt(args, i)
+                    targetTriple = args.get(i)
                 } else {
                     return this.missingValue(a)
                 }
@@ -273,7 +275,7 @@ public class Driver {
             } elsif str.equals(a, "--target-cpu") {
                 i = i + 1
                 if i < n {
-                    targetCpu = this.argAt(args, i)
+                    targetCpu = args.get(i)
                 } else {
                     return this.missingValue(a)
                 }
@@ -297,14 +299,14 @@ public class Driver {
             } elsif str.equals(a, "--mcmodel") {
                 i = i + 1
                 if i < n {
-                    codeModel = this.argAt(args, i)
+                    codeModel = args.get(i)
                 } else {
                     return this.missingValue(a)
                 }
             } elsif str.equals(a, "--mthread-model") {
                 i = i + 1
                 if i < n {
-                    threadModel = this.argAt(args, i)
+                    threadModel = args.get(i)
                 } else {
                     return this.missingValue(a)
                 }
@@ -313,21 +315,21 @@ public class Driver {
                 if i >= n {
                     return this.missingValue(a)
                 }
-                jobs = this.parseUInt(this.argAt(args, i), 0 - 1)
+                jobs = this.parseUInt(args.get(i), 0 - 1)
                 if jobs < 0 {
-                    return this.invalidValue(a, this.argAt(args, i), "a number")
+                    return this.invalidValue(a, args.get(i), "a number")
                 }
             } elsif str.equals(a, "--stats-file") {
                 i = i + 1
                 if i < n {
-                    statsFile = this.argAt(args, i)
+                    statsFile = args.get(i)
                 } else {
                     return this.missingValue(a)
                 }
             } elsif str.equals(a, "--log-file") {
                 i = i + 1
                 if i < n {
-                    logFile = this.argAt(args, i)
+                    logFile = args.get(i)
                 } else {
                     return this.missingValue(a)
                 }
@@ -336,7 +338,7 @@ public class Driver {
                 if i >= n {
                     return this.missingValue(a)
                 }
-                logFormat = this.argAt(args, i)
+                logFormat = args.get(i)
                 // only txt and json are log formats
                 if this.validLogFormat(logFormat) == false {
                     io.printErrLn("error: invalid --log-format '{logFormat}' (expected txt or json)")
@@ -357,10 +359,10 @@ public class Driver {
                 // A single --src-dir therefore behaves exactly as before.
                 // distinct temp: `x = concat(x, …)` self-aliases (documented
                 // string gotcha)
-                if path.isDir(this.argAt(args, i)) == false {
-                    return this.noSuchDir(a, this.argAt(args, i))
+                if path.isDir(args.get(i)) == false {
+                    return this.noSuchDir(a, args.get(i))
                 }
-                sdNew = "{srcDirs}{this.argAt(args, i)};"
+                sdNew = "{srcDirs}{args.get(i)};"
                 srcDirs = sdNew
             } elsif str.equals(a, "--entry") {
                 i = i + 1
@@ -374,7 +376,7 @@ public class Driver {
                 // functions" error cannot fire, while the --src-dir roots still
                 // resolve every import. In test mode it names ONE suite file,
                 // built on its own (fly-lang/fly#286): see Frontend.resolveSourceDeps.
-                entryFile = this.argAt(args, i)
+                entryFile = args.get(i)
             } elsif str.equals(a, "--working-dir") {
                 i = i + 1                 // value consumed and ignored: see the warning
                 if i >= n {
@@ -442,7 +444,7 @@ public class Driver {
                     if i >= n {
                         return this.missingValue(a)
                     }
-                    lvl = this.argAt(args, i)
+                    lvl = args.get(i)
                 }
                 optLevel = this.optLevelOf(lvl)
                 if optLevel < 0 {
@@ -451,35 +453,35 @@ public class Driver {
             } elsif str.equals(a, "--runtime-lib-dir") {
                 i = i + 1
                 if i < n {
-                    runtimeLibDir = this.argAt(args, i)
+                    runtimeLibDir = args.get(i)
                 } else {
                     return this.missingValue(a)
                 }
             } elsif str.equals(a, "--mingw-sysroot") {
                 i = i + 1
                 if i < n {
-                    mingwSysrootDir = this.argAt(args, i)
+                    mingwSysrootDir = args.get(i)
                 } else {
                     return this.missingValue(a)
                 }
             } elsif str.equals(a, "--llvm-lib-dir") {
                 i = i + 1
                 if i < n {
-                    llvmLibDir = this.argAt(args, i)
+                    llvmLibDir = args.get(i)
                 } else {
                     return this.missingValue(a)
                 }
             } elsif str.equals(a, "-L") {
                 i = i + 1
-                if i < n && path.isDir(this.argAt(args, i)) == false {
-                    return this.noSuchDir(a, this.argAt(args, i))
+                if i < n && path.isDir(args.get(i)) == false {
+                    return this.noSuchDir(a, args.get(i))
                 }
                 if i < n {
                     // -L may be given MORE THAN ONCE: every directory resolves
                     // imports and has its archives linked (fly-lang/fly#287 — the
                     // value used to be one string, so the last -L won). Distinct
                     // temp: same self-alias gotcha as --src-dir above.
-                    ldNew = strlist.segAppend(toolchainLibDirs, this.argAt(args, i))
+                    ldNew = strlist.segAppend(toolchainLibDirs, args.get(i))
                     toolchainLibDirs = ldNew
                 } else {
                     return this.missingValue(a)
@@ -489,7 +491,7 @@ public class Driver {
                 if i >= n {
                     return this.missingValue(a)
                 }
-                packageName = this.argAt(args, i)
+                packageName = args.get(i)
             } elsif str.equals(a, "--indirect-ns") {
                 // a namespace of a package the one compiled does not depend on,
                 // `<ns>=<package>`: importing it is an error (fly-lang/fly#416)
@@ -497,13 +499,13 @@ public class Driver {
                 if i >= n {
                     return this.missingValue(a)
                 }
-                string inNew = "{indirectNs}{this.argAt(args, i)};"
+                string inNew = "{indirectNs}{args.get(i)};"
                 indirectNs = inNew
             } elsif str.equals(a, "--link-lib") {
                 i = i + 1
                 if i < n {
                     // distinct temp — same self-alias gotcha as --src-dir above
-                    llNew = "{linkLibs}-l{this.argAt(args, i)};"
+                    llNew = "{linkLibs}-l{args.get(i)};"
                     linkLibs = llNew
                 } else {
                     return this.missingValue(a)
@@ -519,7 +521,7 @@ public class Driver {
             } elsif str.equals(a, "--rpath") {
                 i = i + 1
                 if i < n {
-                    string rpNew = "{rpaths}{this.argAt(args, i)};"
+                    string rpNew = "{rpaths}{args.get(i)};"
                     rpaths = rpNew
                 } else {
                     return this.missingValue(a)
@@ -1178,34 +1180,25 @@ public class Driver {
     }
 
     // scanOneDirAt — scan the qi-th pending directory: enqueue its subdirectories
-    // on discPending, append its *.fly files to discFiles. Same DirEntry-stride
-    // read pattern as Frontend.scanSrcDir.
+    // on discPending, append its *.fly files to discFiles.
     public void scanOneDirAt(const int qi) {
         string dir = strlist.segAt(this.discPending, qi)
         if path.isDir(dir) == false {
             return
         }
-        fly.os.fs.DirEntries de = quiet.dirRead(dir)
-        pointer items = de.items
-        if items == 0 {
+        List<DirEntry> de = quiet.dirRead(dir)
+        if de == null {
             io.printErrLn("error: cannot read directory '{dir}'")
             this.discFailed = true
             return
         }
-        long lenL = (long)de.len
-        int n = 0
-        fly.llvm.longToInt(lenL, n)
-        int i = 0
-        while i < n {
-            int off = i * 56
-            pointer namePtr = mem.readPtr(items, off)
-            int nameLen = mem.readInt(items, off + 8)
-            string entry = str.fromBytes(namePtr, nameLen)
+        for e in de {
+            string entry = e.name
             string full = path.join(dir, entry)
             // mode 0: the listing names the entry and its lstat failed (a path
             // past the system's limits, a permission). Not under a name the
             // walk never enters.
-            if mem.readInt(items, off + 40) == 0 {
+            if e.stat.mode == 0 {
                 if discoverySkipsDir(entry) == false {
                     io.printErrLn("error: cannot read '{full}'")
                     this.discFailed = true
@@ -1220,9 +1213,8 @@ public class Driver {
             } elsif str.endsWith(entry, ".fly") {
                 this.discFiles = strlist.segAppend(this.discFiles, full)
             }
-            i = i + 1
         }
-        fs.dirEntriesFree(de)
+        delete de
     }
 
     // isFlyInternalArchive — an archive ToolChain adds ITSELF and that must not be
@@ -1265,29 +1257,20 @@ public class Driver {
         if path.isDir(dir) == false {
             return acc
         }
-        fly.os.fs.DirEntries de = quiet.dirRead(dir)
-        pointer items = de.items
-        if items == 0 {
+        List<DirEntry> de = quiet.dirRead(dir)
+        if de == null {
             return acc
         }
-        long lenL = (long)de.len
-        int n = 0
-        fly.llvm.longToInt(lenL, n)
-        int i = 0
-        while i < n {
-            int off = i * 56
-            pointer namePtr = mem.readPtr(items, off)
-            int nameLen = mem.readInt(items, off + 8)
-            string entry = str.fromBytes(namePtr, nameLen)
+        for e in de {
+            string entry = e.name
             bool isArchive = str.endsWith(entry, ".a") || str.endsWith(entry, ".lib")
             if isArchive && this.isFlyInternalArchive(entry) == false {
                 string full = path.join(dir, entry)
                 string a2 = strlist.segAppend(acc, full)
                 acc = a2
             }
-            i = i + 1
         }
-        fs.dirEntriesFree(de)
+        delete de
         return acc
     }
 
@@ -1355,20 +1338,12 @@ public class Driver {
         if this.isToolchainLibDir(dir) {
             return acc
         }
-        fly.os.fs.DirEntries de = quiet.dirRead(dir)
-        pointer items = de.items
-        if items == 0 {
+        List<DirEntry> de = quiet.dirRead(dir)
+        if de == null {
             return acc
         }
-        long lenL = (long)de.len
-        int n = 0
-        fly.llvm.longToInt(lenL, n)
-        int i = 0
-        while i < n {
-            int off = i * 56
-            pointer namePtr = mem.readPtr(items, off)
-            int nameLen = mem.readInt(items, off + 8)
-            string entry = str.fromBytes(namePtr, nameLen)
+        for e in de {
+            string entry = e.name
             if str.endsWith(entry, ext) && this.isToolchainDynLib(entry) == false {
                 string full = path.join(dir, entry)
                 string bare = str.substring(full, 0, str.len(full) - str.len(ext))
@@ -1382,9 +1357,8 @@ public class Driver {
                     acc = a2
                 }
             }
-            i = i + 1
         }
-        fs.dirEntriesFree(de)
+        delete de
         return acc
     }
 
@@ -1872,32 +1846,6 @@ public class Driver {
         return str.concat(slash, outPath)
     }
 
-    // argAt — read argv[i] from the StringArray's 16-byte {ptr,len} slots.
-    public string argAt(const fly.os.env.StringArray args, const int i) {
-        pointer base = args.items
-        pointer ptr = mem.readPtr(base, i * 16)
-        int len = mem.readInt(base, i * 16 + 8)
-        // Copy the bytes into an OWNED buffer. `fromBytes`/`strMake` would only ALIAS
-        // the argv buffer (owned by the StringArray, not by this string), and the
-        // string model frees that alias at scope exit → use-after-free of the argv
-        // slot. A later read of the SAME index then returns garbage — classically a
-        // ";..."-list alloc (srcInputs/libInputs start ";") reuses the freed slot, so
-        // `clean` read after the arg loop comes back ";clea" (";"+"clea", last byte
-        // dropped) and `why` → ";wh". Owning our own copy makes every read safe.
-        pointer buf = 0
-        fly.runtime.str_alloc((ulong)len, buf)
-        int j = 0
-        while j < len {
-            byte b = 0
-            fly.llvm.ptrByteAt(ptr, j, b)
-            fly.llvm.ptrPokeByte(buf, j, b)
-            j = j + 1
-        }
-        string s = ""
-        fly.llvm.strMake(buf, len, s)
-        return s
-    }
-
     // ── Package mode (Manifest.fly) ───────────────────────────────────────────────
     // runPackage is invoked from run() when argv[1] is a project subcommand; it
     // dispatches to the cmd* functions of commands.fly (a subcommand with no
@@ -1955,7 +1903,7 @@ public class Driver {
     // profile, `fly run a b` dropped its arguments (fly-lang/fly#346). An
     // option takes its value as the next argument or after `=`. `--help`
     // prints the usage and returns -1. 0 = read, in the pkg* fields.
-    public int parsePackageArgs(const fly.os.env.StringArray args, const int n, const string cmd,
+    public int parsePackageArgs(const List<string> args, const int n, const string cmd,
             const string valueOpts, const string flagOpts, const int maxPos) {
         this.pkgNames = ";"
         this.pkgValues = ";"
@@ -1963,7 +1911,7 @@ public class Driver {
         this.pkgPos = ";"
         int i = 2
         while i < n {
-            string a = this.argAt(args, i)
+            string a = args.get(i)
             if str.equals(a, "--help") {
                 io.printLn(str.concat("usage: ", this.packageUsage(cmd)))
                 return 0 - 1
@@ -1985,7 +1933,7 @@ public class Driver {
                         if i >= n {
                             return this.packageError(cmd, "option '{name}' requires a value")
                         }
-                        value = this.argAt(args, i)
+                        value = args.get(i)
                     }
                     if str.isEmpty(value) {
                         return this.packageError(cmd, "option '{name}' requires a value")
@@ -2088,13 +2036,13 @@ public class Driver {
     // runPackage — dispatch a project subcommand to fly.driver: its arguments
     // are read strictly first (parsePackageArgs). A parse error exits 1;
     // `--help` prints the usage and exits 0.
-    public int runPackage(const fly.os.env.StringArray args) {
-        int n = (int)args.count
+    public int runPackage(const List<string> args) {
+        int n = (int)args.size()
         if n < 2 {
             io.printLn("usage: fly <version|init|build|run|test|clean|add|remove|lock|why|fmt> [options]")
             return 1
         }
-        string cmd = this.argAt(args, 1)
+        string cmd = args.get(1)
         string profOpts = ";--profile;"
         int pr = 0
         if str.equals(cmd, "init") {

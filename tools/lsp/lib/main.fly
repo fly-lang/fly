@@ -51,8 +51,6 @@ void main() {
         return
     }
 
-    io.setBinaryMode(0)
-    io.setBinaryMode(1)
     LspServer server = new LspServer()
     if str.isEmpty(libDir) == false {
         server.setFallbackLibDir(libDir)

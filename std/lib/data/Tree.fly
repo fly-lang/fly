@@ -552,7 +552,7 @@ public class TreeIterator<K : Comparable<K>, V> : Iterator<Entry<K, V>> {
         this.check()
         Entry<K, V> e
         if this.cur == 0 && this.top == 0 {
-            return e
+            fail DataError.EMPTY, "no more elements"
         }
         pointer valOff = this.tree.kstride
         pointer leftOff = this.tree.kstride + this.tree.vstride

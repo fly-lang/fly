@@ -162,6 +162,9 @@ public class ListIterator<T> : Iterator<T> {
 
     public T next() {
         this.check()
+        if this.at >= this.list.slots.len {
+            fail DataError.EMPTY, "no more elements"
+        }
         T x = this.list.slots.get(this.at)
         this.at = this.at + 1
         return x

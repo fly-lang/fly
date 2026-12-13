@@ -734,7 +734,7 @@ public class Parser {
     // dotted name `A.B.C…`. Probe the whole qualified name, with its type
     // arguments (`A.B.C<…>`) and array brackets (`A.B.C[2]`, fly-lang/fly#269),
     // and report whether a plain identifier (the variable name) follows it — i.e.
-    // `fly.os.env.StringArray args` and `probe.left.Cell[2] all` are
+    // `fly.os.fs.Stat s` and `probe.left.Cell[2] all` are
     // DECLARATIONS, whereas `fly.os.env.argsGet()` (a call), `fly.data.foo` (a
     // namespaced value) or `shelf.slots[2] = v` (a subscript) is not.
     public bool qualifiedDeclAhead() {

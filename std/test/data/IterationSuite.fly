@@ -412,14 +412,77 @@ suite IterationSuite {
             delete it
             delete m
         }
-        case "next() past the end gives the zero value": {
+        case "next() past the end fails, in every container": {
+            List<int> l = new List<int>()
+            l.add(5)
+            Iterator<int> il = l.iterator()
+            il.next()
+            handle {
+                il.next()
+            }
+            assert.assertTrue(error.code == DataError.EMPTY, 811)
+            delete il
+            delete l
             Stack<int> s = new Stack<int>()
             s.push(5)
-            Iterator<int> it = s.iterator()
-            assert.assertEqI(it.next(), 5, 811)
-            assert.assertEqI(it.next(), 0, 812)
-            delete it
+            Iterator<int> is = s.iterator()
+            is.next()
+            handle {
+                is.next()
+            }
+            assert.assertTrue(error.code == DataError.EMPTY, 812)
+            delete is
             delete s
+            Queue<int> q = new Queue<int>()
+            q.enqueue(5)
+            Iterator<int> iq = q.iterator()
+            iq.next()
+            handle {
+                iq.next()
+            }
+            assert.assertTrue(error.code == DataError.EMPTY, 813)
+            delete iq
+            delete q
+            Deque<int> d = new Deque<int>()
+            d.pushBack(5)
+            Iterator<int> id = d.iterator()
+            id.next()
+            handle {
+                id.next()
+            }
+            assert.assertTrue(error.code == DataError.EMPTY, 814)
+            delete id
+            delete d
+            Set<int> t = new Set<int>()
+            t.add(5)
+            Iterator<int> it = t.iterator()
+            it.next()
+            handle {
+                it.next()
+            }
+            assert.assertTrue(error.code == DataError.EMPTY, 815)
+            delete it
+            delete t
+            Map<int, int> m = new Map<int, int>()
+            m.put(5, 1)
+            Iterator<Entry<int, int>> im = m.iterator()
+            im.next()
+            handle {
+                im.next()
+            }
+            assert.assertTrue(error.code == DataError.EMPTY, 816)
+            delete im
+            delete m
+            Tree<int, int> r = new Tree<int, int>()
+            r.put(5, 1)
+            Iterator<Entry<int, int>> ir = r.iterator()
+            ir.next()
+            handle {
+                ir.next()
+            }
+            assert.assertTrue(error.code == DataError.EMPTY, 817)
+            delete ir
+            delete r
         }
         case "two iterators over one container": {
             List<int> l = new List<int>()

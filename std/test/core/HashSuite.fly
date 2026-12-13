@@ -3,6 +3,7 @@ import fly.hash
 import fly.str
 import fly.mem
 import fly.os.fs
+import fly.os.fs.FsError
 import fly.assert
 
 // bytesUpTo — a string holding the byte values 0..n-1.
@@ -110,10 +111,15 @@ suite HashSuite {
             assert.assertFalse(hash.sha256Verify(p, hash.sha256String("abd")), 205)
             fs.del(p)
         }
-        case "a missing file hashes to empty and never verifies": {
-            assert.assertEmpty(hash.sha256File("fly_hash_absent.txt"), 206)
-            assert.assertFalse(hash.sha256Verify("fly_hash_absent.txt",
-                hash.sha256String("")), 207)
+        case "a missing file fails: it is no wrong checksum": {
+            handle {
+                hash.sha256File("fly_hash_absent.txt")
+            }
+            assert.assertTrue(error.code == FsError.NOT_FOUND, 206)
+            handle {
+                hash.sha256Verify("fly_hash_absent.txt", hash.sha256String(""))
+            }
+            assert.assertTrue(error.code == FsError.NOT_FOUND, 207)
         }
         case "an empty file hashes to the empty-message digest": {
             string p = "fly_hash_empty.txt"

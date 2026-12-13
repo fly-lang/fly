@@ -988,6 +988,7 @@ P="$(cd "$OUT" && pwd)/parallel"
 rm -rf "$P"
 mkdir -p "$P/fake" "$P/marks" "$P/proj/a" "$P/proj/b" "$P/proj/app"
 cat > "$P/fake/main.fly" <<'EOF'
+import fly.data.List
 import fly.os.env
 import fly.os.fs
 import fly.os.time
@@ -995,16 +996,16 @@ import fly.os.time
 void main() {
     string marks = env.get("FAKE_MARKS")
     string mine = ""
-    fs.File f = new fs.File()
+    fs.File f = null
     mine, f = fs.tempFile(marks, "run")
-    fs.close(f)
+    delete f
     time.Duration tick = new time.Duration()
     tick.nsec = 100000000
     int waited = 0
     while waited < 100 {
-        fs.DirEntries d = fs.dirRead(marks)
-        ulong n = d.len
-        fs.dirEntriesFree(d)
+        List<fs.DirEntry> d = fs.dirRead(marks)
+        pointer n = d.size()
+        delete d
         if n >= 2 {
             env.exit(0)
         }

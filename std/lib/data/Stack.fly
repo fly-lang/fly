@@ -84,7 +84,7 @@ public class StackIterator<T> : Iterator<T> {
         this.check()
         T res
         if this.left == 0 {
-            return res
+            fail DataError.EMPTY, "no more elements"
         }
         this.left = this.left - 1
         res = this.stack.slots.get(this.left)

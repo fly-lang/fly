@@ -3,8 +3,8 @@ namespace fly.driver
 import fly.compiler.basic.quiet
 import fly.driver.shell
 import fly.os.fs
+import fly.os.fs.DirEntry
 import fly.os.path
-import fly.mem
 import fly.str
 import fly.data.List
 
@@ -130,20 +130,12 @@ public class Fingerprint {
         if path.isDir(dir) == false {
             return
         }
-        fly.os.fs.DirEntries de = quiet.dirRead(dir)
-        pointer items = de.items
-        if items == 0 {
+        List<DirEntry> de = quiet.dirRead(dir)
+        if de == null {
             return
         }
-        long lenL = (long)de.len
-        int n = 0
-        fly.llvm.longToInt(lenL, n)
-        int i = 0
-        while i < n {
-            int off = i * 56
-            pointer namePtr = mem.readPtr(items, off)
-            int nameLen = mem.readInt(items, off + 8)
-            string entry = str.fromBytes(namePtr, nameLen)
+        for e in de {
+            string entry = e.name
             string full = path.join(dir, entry)
             if path.isDir(full) {
                 // what the source walk never enters is no source of the build:
@@ -155,9 +147,8 @@ public class Fingerprint {
             } elsif str.endsWith(entry, ".fly") {
                 files.add(full)
             }
-            i = i + 1
         }
-        fs.dirEntriesFree(de)
+        delete de
     }
 
     // sortPaths — insertion sort, bytewise (fpStrCompare).

@@ -3,6 +3,7 @@ namespace fly.lsp
 import fly.str
 import fly.mem
 import fly.json
+import fly.json.JsonValue
 import fly.os.io
 import fly.os.io.Reader
 import fly.os.io.Writer
@@ -79,8 +80,8 @@ public int headerLength(const string line) {
 // idNodeOf — an id given as its own JSON TEXT, back as a node. Number, string
 // and null all round-trip without this file knowing which it was; anything
 // unparseable degrades to null rather than corrupting the response.
-public pointer idNodeOf(const string idJson) {
-    pointer idNode = 0
+public JsonValue idNodeOf(const string idJson) {
+    JsonValue idNode = null
     handle {
         idNode = json.parse(idJson)
     }
@@ -91,48 +92,48 @@ public pointer idNodeOf(const string idJson) {
 }
 
 // resultJson — the serialized success response for `id`. TAKES OWNERSHIP of
-// `result` (0 = null result).
-public string resultJson(const string idJson, const pointer result) {
-    pointer o = json.newObject()
-    json.put(o, "jsonrpc", json.newString("2.0"))
-    json.put(o, "id", idNodeOf(idJson))
-    pointer res = result
-    if res == 0 {
+// `result` (null = a null result).
+public string resultJson(const string idJson, const JsonValue result) {
+    JsonValue o = json.newObject()
+    o.put("jsonrpc", "2.0")
+    o.put("id", idNodeOf(idJson))
+    JsonValue res = result
+    if res == null {
         res = json.newNull()
     }
-    json.put(o, "result", res)
-    string s = json.write(o)
-    json.freeValue(o)
+    o.put("result", res)
+    string s = o.write()
+    delete o
     return s
 }
 
 // errorJson — the serialized error response for `id`.
 public string errorJson(const string idJson, const int code, const string message) {
-    pointer o = json.newObject()
-    json.put(o, "jsonrpc", json.newString("2.0"))
-    json.put(o, "id", idNodeOf(idJson))
-    pointer err = json.newObject()
-    json.put(err, "code", json.newInt(code))
-    json.put(err, "message", json.newString(message))
-    json.put(o, "error", err)
-    string s = json.write(o)
-    json.freeValue(o)
+    JsonValue o = json.newObject()
+    o.put("jsonrpc", "2.0")
+    o.put("id", idNodeOf(idJson))
+    JsonValue err = json.newObject()
+    err.put("code", code)
+    err.put("message", message)
+    o.put("error", err)
+    string s = o.write()
+    delete o
     return s
 }
 
 // notificationJson — the serialized server-push notification. TAKES OWNERSHIP
-// of `params` (0 = an empty object).
-public string notificationJson(const string method, const pointer params) {
-    pointer o = json.newObject()
-    json.put(o, "jsonrpc", json.newString("2.0"))
-    json.put(o, "method", json.newString(method))
-    pointer p = params
-    if p == 0 {
+// of `params` (null = an empty object).
+public string notificationJson(const string method, const JsonValue params) {
+    JsonValue o = json.newObject()
+    o.put("jsonrpc", "2.0")
+    o.put("method", method)
+    JsonValue p = params
+    if p == null {
         p = json.newObject()
     }
-    json.put(o, "params", p)
-    string s = json.write(o)
-    json.freeValue(o)
+    o.put("params", p)
+    string s = o.write()
+    delete o
     return s
 }
 
@@ -141,11 +142,11 @@ public class LspTransport {
     Writer outW
 
     public LspTransport() {
-        this.inR = io.fileReader(0)
-        this.outW = io.fileWriter(1)
+        this.inR = io.stdin()
+        this.outW = io.stdout()
     }
 
-    // delete() — the reader and the writer only: the descriptors stay open.
+    // delete() — the reader and the writer only: the streams stay open.
     delete() {
         delete this.inR
         delete this.outW
@@ -237,18 +238,19 @@ public class LspTransport {
 
     // sendNode — serialize a fly.json tree, send it, AND FREE IT. Every response
     // path funnels through here so no caller can leak or double-free a tree.
-    public void sendNode(const pointer root) {
-        if root == 0 {
+    public void sendNode(const JsonValue root) {
+        if root == null {
             return
         }
-        string body = json.write(root)
-        json.freeValue(root)
+        JsonValue tree = root
+        string body = tree.write()
+        delete tree
         this.send(body)
     }
 
     // sendResult — success response for request `idJson` (the id's own JSON
     // text, spliced back verbatim — number, string or null all round-trip).
-    public void sendResult(const string idJson, const pointer result) {
+    public void sendResult(const string idJson, const JsonValue result) {
         this.send(resultJson(idJson, result))
     }
 
@@ -259,7 +261,7 @@ public class LspTransport {
 
     // sendNotification — server-push notification (no id). Takes ownership of
     // `params`.
-    public void sendNotification(const string method, const pointer params) {
+    public void sendNotification(const string method, const JsonValue params) {
         this.send(notificationJson(method, params))
     }
 }

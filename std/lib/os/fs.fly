@@ -3,7 +3,9 @@ namespace fly.os.fs
 import fly.llvm
 import fly.runtime
 import fly.os.io
-import fly.mem
+import fly.os.io.Buf
+import fly.str
+import fly.data.List
 
 // ─────────────────────────────────────────────────────────────────────────────
 // fly.os.fs — files and directories.
@@ -38,13 +40,65 @@ public enum FsError {
     OTHER = 8
 }
 
-// File represents an open OS file descriptor with optional flag metadata.
-// Obtain via open(), create(), or openOpts(); release via close().
-public struct File {
-    // OS file descriptor returned by open(2).
+// File — an open file, from open(), create(), openOpts() or tempFile(). `delete`
+// closes it. Its bytes are read and written as they are, with no conversion of line
+// endings on any system. io.fileReader and io.fileWriter make a Reader or a Writer
+// of it, for the functions of fly.os.io.
+public class File {
+
     int fd
-    // Internal open-mode hint (1=read-only, 2=write/create, 0=custom).
-    byte flags
+    string path
+
+    File(const int fd, const string path) {
+        this.fd = fd
+        this.path = path
+    }
+
+    // read — up to n bytes into buf: how many, 0 at the end of the file.
+    public long read(Buf buf, const ulong n) {
+        long got = 0
+        runtime.fs_read(this.fd, buf.ptr, n, got)
+        if got < 0 {
+            failedFile("read", this.path, lastError())
+        }
+        buf.size = (ulong)got
+        return got
+    }
+
+    // write — the n bytes of buf, all of them; returns n.
+    public long write(Buf buf, const ulong n) {
+        writeAllTo(this.fd, buf.ptr, n, this.path)
+        return (long)n
+    }
+
+    // seekTo — move to `offset` from the start (whence 0), from where it is (1) or
+    // from the end (2). Returns the new position from the start.
+    public long seekTo(const long offset, const int whence) {
+        long at = 0
+        runtime.fs_seek(this.fd, offset, whence, at)
+        if at < 0 {
+            failedFile("move in", this.path, lastError())
+        }
+        return at
+    }
+
+    // seekPos — the position from the start.
+    public long seekPos() {
+        return this.seekTo(0, 1)
+    }
+
+    // sync — what was written reaches the disk before this returns.
+    public void sync() {
+        int ret = 0
+        runtime.fs_fsync(this.fd, ret)
+        if ret < 0 {
+            failedFile("flush", this.path, lastError())
+        }
+    }
+
+    delete() {
+        runtime.fs_close(this.fd)
+    }
 }
 
 // Stat holds file metadata returned by stat() or lstat().
@@ -66,24 +120,12 @@ public struct Stat {
     int is_symlink
 }
 
-// DirEntry represents a single entry returned by a directory listing.
-// name is a Fly string; stat contains the metadata for that entry.
+// DirEntry — an entry of a directory, as dirRead lists it.
 public struct DirEntry {
-    // Filename (basename only, without the directory prefix).
+    // The name alone, without the directory.
     string name
-    // File metadata for this entry.
+    // Its metadata: of a symbolic link, the link's own.
     Stat stat
-}
-
-// DirEntries is a heap-allocated array of DirEntry values.
-// items points to the first element; len is the valid count; cap is allocated capacity.
-public struct DirEntries {
-    // Raw pointer to the array of DirEntry structs.
-    pointer items
-    // Number of valid entries.
-    ulong len
-    // Allocated capacity (in entries).
-    ulong cap
 }
 
 // ── Private helpers ───────────────────────────────────────────────────────────
@@ -283,24 +325,40 @@ private int openFd(const string path, const int flags, const int perm, const str
 }
 
 // writeFd — every one of the `n` bytes at `ptr` to `fd`, then the descriptor is
-// closed. A write that the system cuts short is taken up again; one that fails,
-// or writes nothing, fails for `path`.
+// closed.
 private void writeFd(const int fd, const pointer ptr, const ulong n, const string path) {
+    handle {
+        writeAllTo(fd, ptr, n, path)
+    }
+    runtime.fs_close(fd)
+    if error {
+        fail error
+    }
+}
+
+// writeAllTo — every one of the `n` bytes at `ptr` to `fd`. A write that the system
+// cuts short is taken up again; one that fails, or writes nothing, fails for `path`.
+private void writeAllTo(const int fd, const pointer ptr, const ulong n, const string path) {
     ulong done = 0
     while done < n {
         long nw = 0
         runtime.fs_write(fd, ptr + done, n - done, nw)
-        if nw <= 0 {
-            int code = lastError()
-            runtime.fs_close(fd)
-            if nw == 0 {
-                fail FsError.DISK_FULL, "cannot write '{path}' (nothing was written)"
-            }
-            failedFile("write", path, code)
+        if nw == 0 {
+            fail FsError.DISK_FULL, "cannot write '{path}' (nothing was written)"
+        }
+        if nw < 0 {
+            failedFile("write", path, lastError())
         }
         done = done + (ulong)nw
     }
-    runtime.fs_close(fd)
+}
+
+// openFile — openFd as a File, its bytes as they are.
+private File openFile(const string path, const int flags, const int perm, const string verb) {
+    int fd = openFd(path, flags, perm, verb)
+    int bm = 0
+    runtime.io_set_binary(fd, bm)
+    return new File(fd, path)
 }
 
 // fileSize — the size of the file `path`; fails as failedFile for `verb` when
@@ -355,34 +413,20 @@ private Stat fillStatMode(const int fmode, const long fsize, const long mtimeNs)
 
 // ── Functions ─────────────────────────────────────────────────────────────────
 
-// open opens path for reading (O_RDONLY) and returns a File.
+// open opens path for reading.
 public File open(const string path) {
-    File res = new File()
-    res.fd = openFd(path, 0, 0, "open")
-    res.flags = 1
-    return res
+    return openFile(path, 0, 0, "open")
 }
 
-// create creates or truncates path for writing (O_WRONLY|O_CREAT|O_TRUNC, 0644).
+// create creates or truncates path for writing, with the permissions 0644.
 public File create(const string path) {
-    File res = new File()
-    res.fd = openFd(path, 577, 420, "create")
-    res.flags = 2
-    return res
+    return openFile(path, 577, 420, "create")
 }
 
-// openOpts opens path with explicit flags and permission bits.
-// flags and perm follow the open(2) convention (e.g. O_RDWR = 2, mode 0644 = 420).
+// openOpts opens path with the flags and the permissions of open(2) (O_RDWR = 2,
+// mode 0644 = 420).
 public File openOpts(const string path, const int flags, const int perm) {
-    File res = new File()
-    res.fd = openFd(path, flags, perm, "open")
-    res.flags = 0
-    return res
-}
-
-// close closes the file descriptor of f.
-public void close(const File f) {
-    runtime.fs_close(f.fd)
+    return openFile(path, flags, perm, "open")
 }
 
 // read reads the entire file at path into a newly allocated Buf, which the caller
@@ -426,22 +470,6 @@ public void write(const string path, const fly.os.io.Buf data, const int perm) {
 public void append(const string path, const fly.os.io.Buf data, const int perm) {
     int fd = openFd(path, 1089, perm, "write")
     writeFd(fd, data.ptr, data.size, path)
-}
-
-// seekTo moves the file offset of f to offset using the whence strategy.
-// whence: 0=SEEK_SET, 1=SEEK_CUR, 2=SEEK_END.  Returns the new offset.
-public long seekTo(const File f, const long offset, const int whence) {
-    long res = 0
-    runtime.fs_seek(f.fd, offset, whence, res)
-    if res < 0 {
-        fail FsError.OTHER, "cannot move in the file (os error {lastError()})"
-    }
-    return res
-}
-
-// seekPos returns the current file offset of f (SEEK_CUR with offset 0).
-public long seekPos(const File f) {
-    return seekTo(f, 0, 1)
 }
 
 // stat returns file metadata for path, following symbolic links.
@@ -497,15 +525,6 @@ public bool exists(const string path) {
     runtime.fs_mode(cpath, fmode)
     cstrFree(cpath)
     return fmode >= 0
-}
-
-// sync calls fsync on f, flushing OS buffers to persistent storage.
-public void sync(const File f) {
-    int ret = 0
-    runtime.fs_fsync(f.fd, ret)
-    if ret < 0 {
-        fail FsError.OTHER, "cannot flush the file (os error {lastError()})"
-    }
 }
 
 // truncate truncates the file at path to exactly size bytes.
@@ -797,131 +816,17 @@ private void deleteEntries(const string path, const pointer dh, const pointer db
     }
 }
 
-// dirEntriesFree releases what dirRead returned — every entry's name and the
-// entry array — then empties it, so a second call is harmless.
-public void dirEntriesFree(const DirEntries d) {
-    if d.items != 0 {
-        ulong i = 0
-        while i < d.len {
-            ulong off = i * 56
-            pointer slot = d.items + off
-            pointer name = mem.readPtr(slot, 0)
-            if name != 0 {
-                runtime.mem_free(name, 0)
-            }
-            i = i + 1
-        }
-        runtime.mem_free(d.items, 0)
-    }
-    d.items = 0
-    d.len = 0
-    d.cap = 0
+// byName — the order of dirRead: the names byte by byte, a name that is the start of
+// the other first.
+private int byName(const DirEntry a, const DirEntry b) {
+    return str.compare(a.name, b.name)
 }
 
-// dirEntryLess — does the entry at a come before the entry at b? Names are
-// compared byte by byte; a name that is the start of the other comes first.
-bool dirEntryLess(const pointer a, const pointer b) {
-    pointer aName = mem.readPtr(a, 0)
-    pointer bName = mem.readPtr(b, 0)
-    int aLen = mem.readInt(a, 8)
-    int bLen = mem.readInt(b, 8)
-    int common = aLen
-    if bLen < common {
-        common = bLen
-    }
-    int c = 0
-    if common > 0 {
-        c = mem.compare(aName, bName, common)
-    }
-    if c != 0 {
-        return c < 0
-    }
-    return aLen < bLen
-}
-
-// dirEntriesSift — heap step of dirEntriesSort: sink the entry at index start
-// to its place among the first count entries. tmp holds one entry for a swap.
-void dirEntriesSift(const pointer items, const ulong start, const ulong count, const pointer tmp) {
-    ulong root = start
-    bool go = true
-    while go {
-        ulong child = root * 2 + 1
-        if child >= count {
-            go = false
-        } else {
-            ulong next = child + 1
-            if next < count {
-                ulong childOff = child * 56
-                ulong nextOff = next * 56
-                if dirEntryLess(items + childOff, items + nextOff) {
-                    child = next
-                }
-            }
-            ulong rootOff = root * 56
-            ulong bigOff = child * 56
-            pointer rootSlot = items + rootOff
-            pointer bigSlot = items + bigOff
-            if dirEntryLess(rootSlot, bigSlot) {
-                mem.copy(tmp, rootSlot, 56)
-                mem.copy(rootSlot, bigSlot, 56)
-                mem.copy(bigSlot, tmp, 56)
-                root = child
-            } else {
-                go = false
-            }
-        }
-    }
-}
-
-// dirEntriesSort — put the count entries at items in the order of their
-// names (dirEntryLess). The operating system lists a directory in no promised
-// order, and the same directory may come back in another one; a heap sort
-// keeps a directory of tens of thousands of entries cheap.
-void dirEntriesSort(const pointer items, const ulong count) {
-    if count < 2 {
-        return
-    }
-    pointer tmp = 0
-    runtime.mem_alloc(56, tmp)
-    ulong i = count / 2
-    while i > 0 {
-        i = i - 1
-        dirEntriesSift(items, i, count, tmp)
-    }
-    ulong end = count
-    while end > 1 {
-        end = end - 1
-        ulong endOff = end * 56
-        pointer last = items + endOff
-        mem.copy(tmp, items, 56)
-        mem.copy(items, last, 56)
-        mem.copy(last, tmp, 56)
-        dirEntriesSift(items, 0, end, tmp)
-    }
-    runtime.mem_free(tmp, 56)
-}
 // dirRead lists the entries in path (excluding "." and ".."), sorted by name
 // byte by byte: the same directory always comes back in the same order, on every
-// operating system (fly-lang/fly#273). The caller releases them with
-// dirEntriesFree. A path that is not a directory fails with
-// FsError.NOT_A_DIRECTORY, a missing one with NOT_FOUND.
-// DirEntry layout in raw heap memory (56 bytes, little-endian):
-//   0: string.ptr   (i64)   8 bytes
-//   8: string.size  (i32)   4 bytes
-//  12: padding               4 bytes
-//  16: Stat.size    (i64)   8 bytes
-//  24: Stat.mtime_sec (i64) 8 bytes
-//  32: Stat.mtime_nsec(i64) 8 bytes
-//  40: Stat.mode    (i32)   4 bytes
-//  44: Stat.is_file (i32)   4 bytes
-//  48: Stat.is_dir  (i32)   4 bytes
-//  52: Stat.is_symlink(i32) 4 bytes
-public DirEntries dirRead(const string path) {
-    DirEntries res = new DirEntries()
-    res.items = 0
-    res.len = 0
-    res.cap = 0
-
+// operating system (fly-lang/fly#273). The caller deletes the list. A path that is
+// not a directory fails with FsError.NOT_A_DIRECTORY, a missing one with NOT_FOUND.
+public List<DirEntry> dirRead(const string path) {
     pointer cpath = strToCstr(path)
     pointer dh = 0
     runtime.dir_open(cpath, dh)
@@ -932,25 +837,33 @@ public DirEntries dirRead(const string path) {
     }
     cstrFree(cpath)
 
-    ulong cap = 16
-    ulong stride = 56
-    pointer items = 0
-    runtime.mem_alloc(cap * stride, items)
-
+    List<DirEntry> res = new List<DirEntry>()
     int bufsize = 4096
     pointer dbuf = 0
     runtime.mem_alloc((ulong)bufsize, dbuf)
-    ulong count = 0
+    handle {
+        readEntries(path, dh, dbuf, bufsize, res)
+    }
+    runtime.dir_close(dh)
+    runtime.mem_free(dbuf, (ulong)bufsize)
+    if error {
+        delete res
+        fail error
+    }
+    res.sort(byName)
+    return res
+}
 
+// readEntries — every entry of the directory `path`, open as `dh`, goes into `res`.
+private void readEntries(const string path, const pointer dh, const pointer dbuf, const int bufsize,
+        const List<DirEntry> res) {
     bool done = false
-    int readCode = 0
     while done == false {
         int nbytes = 0
         runtime.dir_read(dh, dbuf, (ulong)bufsize, nbytes)
         if nbytes < 0 {
             // not a directory after all: Linux and macOS open a file too
-            readCode = lastError()
-            done = true
+            failedDir("list", path, lastError())
         } elsif nbytes == 0 {
             done = true
         } else {
@@ -970,10 +883,6 @@ public DirEntries dirRead(const string path) {
                     done = true
                     break
                 }
-
-                // Read d_type (byte at offset 18 in linux_dirent64)
-                byte dtype = 0
-                llvm.ptrByteAt(dbuf, pos + 18, dtype)
 
                 // Read null-terminated name starting at offset 19
                 int name_len = 0
@@ -1007,95 +916,16 @@ public DirEntries dirRead(const string path) {
                 }
 
                 if skip == false {
-                    if reclen > 0 {
-                        // Build the full entry path for stat
-                        int path_len = 0
-                        llvm.strSize(path, path_len)
-                        int ep_total = path_len + 1 + name_len
-                        pointer ep_buf = 0
-                        runtime.str_alloc((ulong)(ep_total + 1), ep_buf)
-                        int ki = 0
-                        while ki < path_len {
-                            byte pb = 0
-                            llvm.strByteAt(path, ki, pb)
-                            llvm.strPoke(ep_buf, ki, pb)
-                            ki = ki + 1
-                        }
-                        llvm.strPoke(ep_buf, path_len, 47)
-                        int ni2 = 0
-                        while ni2 < name_len {
-                            byte nb2 = 0
-                            llvm.ptrByteAt(dbuf, pos + 19 + ni2, nb2)
-                            llvm.strPoke(ep_buf, path_len + 1 + ni2, nb2)
-                            ni2 = ni2 + 1
-                        }
-                        llvm.strPoke(ep_buf, ep_total, 0)
-                        string entry_path = ""
-                        llvm.strMake(ep_buf, ep_total, entry_path)
-
-                        // Copy just the basename into a separate buffer for DirEntry.name
-                        pointer name_buf = 0
-                        runtime.mem_alloc((ulong)name_len, name_buf)
-                        int nk = 0
-                        while nk < name_len {
-                            byte nb3 = 0
-                            llvm.ptrByteAt(dbuf, pos + 19 + nk, nb3)
-                            llvm.strPoke(name_buf, nk, nb3)
-                            nk = nk + 1
-                        }
-
-                        // Stat the entry
-                        Stat st = lstat(entry_path)
-
-                        // Grow array if needed
-                        if count >= cap {
-                            ulong newcap = cap * 2
-                            pointer newbuf = 0
-                            runtime.mem_alloc(newcap * stride, newbuf)
-                            ulong copied = count * stride
-                            llvm.memcpy(newbuf, items, copied)
-                            runtime.mem_free(items, cap * stride)
-                            items = newbuf
-                            cap = newcap
-                        }
-
-                        // Serialize DirEntry into slot at items + count * stride
-                        ulong slot_u = count * stride
-                        pointer slot = items + slot_u
-
-                        // string name: ptr at offset 0, size at offset 8
-                        llvm.ptrPokeLong(slot, 0, (long)name_buf)
-                        llvm.ptrPokeInt(slot, 8, name_len)
-
-                        // Stat fields (offset 16..55)
-                        llvm.ptrPokeLong(slot, 16, (long)st.size)
-                        llvm.ptrPokeLong(slot, 24, (long)st.mtime_sec)
-                        llvm.ptrPokeLong(slot, 32, (long)st.mtime_nsec)
-                        llvm.ptrPokeInt(slot, 40, (int)st.mode)
-                        llvm.ptrPokeInt(slot, 44, st.is_file)
-                        llvm.ptrPokeInt(slot, 48, st.is_dir)
-                        llvm.ptrPokeInt(slot, 52, st.is_symlink)
-
-                        count = count + 1
-                    }
+                    DirEntry e = new DirEntry()
+                    e.name = str.fromBytes(dbuf + pos + 19, name_len)
+                    e.stat = lstat("{path}/{e.name}")
+                    res.add(e)
                 }
 
                 pos = pos + reclen
             }
         }
     }
-
-    runtime.dir_close(dh)
-    runtime.mem_free(dbuf, (ulong)bufsize)
-    res.items = items
-    res.len = count
-    res.cap = cap
-    if readCode != 0 {
-        dirEntriesFree(res)
-        failedDir("list", path, readCode)
-    }
-    dirEntriesSort(items, count)
-    return res
 }
 
 // symlinkCreate creates a symbolic link at link pointing to target.
@@ -1224,10 +1054,9 @@ public string, File tempFile(const string dir, const string pattern) {
         }
         cstrFree(cpath)
         if fd >= 0 {
-            File tmp_f = new File()
-            tmp_f.fd = fd
-            tmp_f.flags = 2
-            return full_path, tmp_f
+            int bm = 0
+            runtime.io_set_binary(fd, bm)
+            return full_path, new File(fd, full_path)
         }
         if kindOf(code) != 3 {
             failedFile("create", full_path, code)
@@ -1349,7 +1178,7 @@ private int len(const string s) {
 //
 // readBytes/writeBytes switch the descriptor to binary mode immediately after
 // opening, before a single byte moves, using the same fly.runtime.io_set_binary
-// that fly.os.io.setBinaryMode exposes for stdio. It is a no-op on POSIX.
+// as a File and the standard streams of fly.os.io. It is a no-op on POSIX.
 //
 // The alternative — making winOpenFlags open EVERYTHING in binary — was
 // deliberately not taken: it would change how the compiler reads its own .fly

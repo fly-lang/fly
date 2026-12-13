@@ -6,6 +6,8 @@ import fly.llvm
 import fly.os.fs
 import fly.os.fs.FsError
 import fly.os.env
+import fly.os.fs.DirEntry
+import fly.data.List
 import fly.os.proc
 import fly.os.proc.ProcError
 import fly.str
@@ -267,10 +269,11 @@ suite RuntimeLinuxSuite {
             fs.dirCreateAll(dir, 493)
             fs.writeStr("rt_linux_dir_list/one.txt", "1", 420)
             fs.writeStr("rt_linux_dir_list/two.txt", "2", 420)
-            fly.os.fs.DirEntries de = fs.dirRead(dir)
-            if de.len < 2 {
+            List<DirEntry> de = fs.dirRead(dir)
+            if de.size() < 2 {
                 assert.errExit(71)
             }
+            delete de
             fs.dirDeleteAll(dir)
         }
     }
@@ -290,8 +293,9 @@ suite RuntimeLinuxSuite {
         }
         case "cwd / args / hostname / arch / exe non-empty": {
             assert.assertNotEmpty(env.cwdGet(), 84)
-            fly.os.env.StringArray a = env.argsGet()
-            assert.assertTrue((int)a.count > 0, 85)
+            List<string> a = env.argsGet()
+            assert.assertTrue((int)a.size() > 0, 85)
+            delete a
             assert.assertNotEmpty(env.hostname(), 86)
             assert.assertNotEmpty(env.arch(), 87)
             assert.assertNotEmpty(env.exePath(), 88)

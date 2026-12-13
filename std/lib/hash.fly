@@ -592,7 +592,8 @@ public string sha256String(const string data) {
     return str.concat("sha256:", sha256Digest(data))
 }
 
-// sha256File — "sha256:<hex>" of a file's contents; "" when the file is missing.
+// sha256File — "sha256:<hex>" of a file's contents. A file that cannot be read fails with an
+// FsError, NOT_FOUND when it is missing.
 //
 // readBytes, NOT readStr: a digest is only meaningful over the file's actual bytes.
 // Text-mode reading collapses \r\n and stops at 0x1A, so on Windows a text-mode
@@ -600,15 +601,12 @@ public string sha256String(const string data) {
 // which is precisely the case that matters, since the callers hash downloaded
 // package tarballs to decide whether to trust them.
 public string sha256File(const string path) {
-    if fs.exists(path) == false {
-        return ""
-    }
     string data = fs.readBytes(path)
     return str.concat("sha256:", sha256Digest(data))
 }
 
-// sha256Verify — true when the file hashes to `expected` ("sha256:<hex>"). A
-// missing file hashes to "" and therefore never matches.
+// sha256Verify — true when the file hashes to `expected` ("sha256:<hex>"). It
+// fails as sha256File does: a missing file is no wrong checksum.
 public bool sha256Verify(const string path, const string expected) {
     return str.equals(sha256File(path), expected)
 }

@@ -2,6 +2,7 @@ namespace fly.sync
 
 import fly.runtime
 import fly.llvm
+import fly.data.DataError
 import fly.data.List
 import fly.data.Queue
 import fly.data.Iterable
@@ -436,8 +437,7 @@ public class ChannelIterator<T> : Iterator<T> {
 
     public T next() {
         if this.hasNext() == false {
-            T none
-            return none
+            fail DataError.EMPTY, "no more elements"
         }
         this.have = false
         return this.value

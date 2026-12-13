@@ -1,6 +1,7 @@
 namespace fly.test.os
 
 import fly.os.path
+import fly.data.List
 import fly.os.path.PathError
 import fly.os.fs
 import fly.os.env
@@ -79,14 +80,17 @@ suite OsPathSuite {
         case "join chains": {
             assert.assertStr(path.join(path.join("/a", "b"), "c"), "/a/b/c", 111)
         }
-        case "joinN folds an array with join": {
-            fly.os.env.StringArray c = path.comp("a/b/c")
+        case "joinN folds a list with join": {
+            List<string> c = path.comp("a/b/c")
             assert.assertStr(path.joinN(c), "a/b/c", 121)
-            // the array is only read: a second pass sees the same segments
-            // (joinN used to adopt the slots' buffers and free them)
-            assert.assertStr(path.joinN(c), "a/b/c", 122)
-            assert.assertStr(path.joinN(path.comp("solo")), "solo", 123)
-            assert.assertEmpty(path.joinN(path.comp("")), 124)
+            assert.assertEqI((int)c.size(), 3, 122)             // the list is only read
+            delete c
+            List<string> one = path.comp("solo")
+            assert.assertStr(path.joinN(one), "solo", 123)
+            delete one
+            List<string> none = path.comp("")
+            assert.assertEmpty(path.joinN(none), 124)
+            delete none
         }
     }
 
@@ -371,9 +375,12 @@ suite OsPathSuite {
             assert.assertEqI(path.compCount(""), 0, 704)
         }
         case "comp agrees with compCount": {
-            fly.os.env.StringArray c = path.comp("/foo/bar/baz")
-            assert.assertEqI((int)c.count, path.compCount("/foo/bar/baz"), 705)
-            assert.assertEqI((int)c.count, 3, 706)
+            List<string> c = path.comp("/foo/bar/baz")
+            assert.assertEqI((int)c.size(), path.compCount("/foo/bar/baz"), 705)
+            assert.assertEqI((int)c.size(), 3, 706)
+            assert.assertStr(c.get(0), "foo", 708)
+            assert.assertStr(c.get(2), "baz", 709)
+            delete c
         }
         case "sep is a separator byte": {
             int s = (int)path.sep() & 255
@@ -444,9 +451,11 @@ suite OsPathSuite {
         }
         case "glob agrees with globCount": {
             fs.writeStr("fly_path_glob_c.txt", "c", 420)
-            fly.os.env.StringArray hits = path.glob("./fly_path_glob_c*.txt")
-            assert.assertEqI((int)hits.count, path.globCount("./fly_path_glob_c*.txt"), 911)
-            assert.assertGtI((int)hits.count, 0, 912)
+            List<string> hits = path.glob("./fly_path_glob_c*.txt")
+            assert.assertEqI((int)hits.size(), path.globCount("./fly_path_glob_c*.txt"), 911)
+            assert.assertGtI((int)hits.size(), 0, 912)
+            assert.assertStr(hits.get(0), "./fly_path_glob_c.txt", 915)
+            delete hits
             fs.del("fly_path_glob_c.txt")
         }
         case "glob walks past a long entry name": {
@@ -456,8 +465,9 @@ suite OsPathSuite {
             fs.writeStr(path.join("fly_path_glob_long", str.repeat("g", 150)), "g", 420)
             fs.writeStr("fly_path_glob_long/z.txt", "z", 420)
             assert.assertEqI(path.globCount("fly_path_glob_long/*"), 2, 913)
-            fly.os.env.StringArray all = path.glob("fly_path_glob_long/*")
-            assert.assertEqI((int)all.count, 2, 914)
+            List<string> all = path.glob("fly_path_glob_long/*")
+            assert.assertEqI((int)all.size(), 2, 914)
+            delete all
             fs.dirDeleteAll("fly_path_glob_long")
         }
     }

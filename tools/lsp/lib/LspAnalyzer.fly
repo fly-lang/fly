@@ -5,6 +5,7 @@ import fly.str
 import fly.data.List
 import fly.mem
 import fly.os.fs
+import fly.os.fs.DirEntry
 import fly.os.env
 import fly.os.io
 import fly.os.path
@@ -767,27 +768,18 @@ public class LspAnalyzer {
     // holdsProgram — does `dir` itself (not its subdirectories) hold the entry
     // of a program (declaresProgram)?
     public bool holdsProgram(const string dir) {
-        fly.os.fs.DirEntries de = quiet.dirRead(dir)
-        pointer items = de.items
-        if items == 0 {
+        List<DirEntry> de = quiet.dirRead(dir)
+        if de == null {
             return false
         }
-        // DirEntry stride is 56 bytes: name.ptr at +0, name.size at +8 (the walk
-        // of Frontend.scanSrcDir).
-        int n = (int)de.len
         bool found = false
-        int i = 0
-        while i < n {
-            int off = i * 56
-            pointer namePtr = mem.readPtr(items, off)
-            int nameLen = mem.readInt(items, off + 8)
-            string entry = str.fromBytes(namePtr, nameLen)
+        for e in de {
+            string entry = e.name
             if found == false && str.endsWith(entry, ".fly") {
                 found = this.declaresProgram(path.join(dir, entry))
             }
-            i = i + 1
         }
-        fs.dirEntriesFree(de)
+        delete de
         return found
     }
 

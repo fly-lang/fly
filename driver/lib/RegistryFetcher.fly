@@ -6,11 +6,12 @@ import fly.driver.shell
 import fly.data.List
 import fly.str
 import fly.json
+import fly.json.JsonValue
 import fly.targz
 import fly.net.http
 import fly.os.fs
+import fly.os.fs.DirEntry
 import fly.os.path
-import fly.mem
 import fly.os.io
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -101,29 +102,29 @@ public class RegistryFetcher {
         List<string> vers = new List<string>()
         string url = "{registryUrl}/v1/{pkg}"
         string body = this.httpGet(url)
-        pointer v = 0
+        JsonValue v = null
         handle {
             v = json.parse(body)
         }
         if error {
             return vers
         }
-        if json.isArray(v) == false {
-            json.freeValue(v)
+        if v.isArray() == false {
+            delete v
             return vers
         }
         int i = 0
-        while i < json.size(v) {
-            pointer el = json.at(v, i)
-            if json.isString(el) {
-                string s = json.asString(el)
+        while i < v.size() {
+            JsonValue el = v.at(i)
+            if el.isString() {
+                string s = el.asString()
                 if str.isEmpty(s) == false {
                     vers.add(s)
                 }
             }
             i = i + 1
         }
-        json.freeValue(v)
+        delete v
         return vers
     }
 
@@ -253,27 +254,18 @@ public class RegistryFetcher {
         if manifestState(entry) == 0 {
             return entry
         }
-        fly.os.fs.DirEntries de = quiet.dirRead(entry)
-        pointer items = de.items
-        if items == 0 {
+        List<DirEntry> de = quiet.dirRead(entry)
+        if de == null {
             return entry
         }
-        // DirEntry stride is 56 bytes: name.ptr at +0, name.size at +8 (the walk
-        // of Frontend.scanSrcDir).
-        int n = (int)de.len
         string found = entry
-        int i = 0
-        while i < n {
-            int off = i * 56
-            pointer namePtr = mem.readPtr(items, off)
-            int nameLen = mem.readInt(items, off + 8)
-            string below = path.join(entry, str.fromBytes(namePtr, nameLen))
+        for e in de {
+            string below = path.join(entry, e.name)
             if manifestState(below) == 0 {
                 found = below
             }
-            i = i + 1
         }
-        fs.dirEntriesFree(de)
+        delete de
         return found
     }
 
