@@ -1,5 +1,6 @@
 namespace fly.driver
 
+import fly.compiler.basic.quiet
 import fly.compiler.manifest.*
 import fly.driver.shell
 import fly.data.List
@@ -64,21 +65,33 @@ public class RegistryFetcher {
             this.reportNoHttps(url)
             return ""
         }
-        return http.get(url)
+        string body = ""
+        handle {
+            body = http.get(url)
+        }
+        return body
     }
     public bool httpDownload(const string url, const string dest) {
         if this.httpsUsable(url) == false {
             this.reportNoHttps(url)
             return false
         }
-        return http.download(url, dest)
+        bool saved = false
+        handle {
+            saved = http.download(url, dest)
+        }
+        return saved
     }
     public bool httpPostFile(const string url, const string file, const string token) {
         if this.httpsUsable(url) == false {
             this.reportNoHttps(url)
             return false
         }
-        return http.postFile(url, file, token)
+        bool sent = false
+        handle {
+            sent = http.postFile(url, file, token)
+        }
+        return sent
     }
 
     // ── version listing / resolution ──────────────────────────────────────────
@@ -88,10 +101,11 @@ public class RegistryFetcher {
         List<string> vers = new List<string>()
         string url = "{registryUrl}/v1/{pkg}"
         string body = this.httpGet(url)
-        int e = 0
-        pointer v = json.parse(body, e)
-        if e != 0 {
-            json.freeValue(v)
+        pointer v = 0
+        handle {
+            v = json.parse(body)
+        }
+        if error {
             return vers
         }
         if json.isArray(v) == false {
@@ -217,11 +231,12 @@ public class RegistryFetcher {
         // external tool did not give us: gzip's CRC-32 and ISIZE are VERIFIED,
         // so a truncated download is reported instead of silently unpacked; and
         // entries whose paths would escape the cache entry are refused.
-        int xe = 0
-        bool xok = targz.extractTarGz(tarball, entry, xe)
-        fs.del(tarball)
-        if xok == false {
-            r.setError(str.concat("registry: corrupt or unreadable archive for ", pkg))
+        handle {
+            targz.extractTarGz(tarball, entry)
+        }
+        quiet.del(tarball)
+        if error {
+            r.setError("registry: corrupt or unreadable archive for {pkg}: {error.message}")
             return r
         }
         this.fill(r, version, entry)
@@ -238,7 +253,7 @@ public class RegistryFetcher {
         if manifestState(entry) == 0 {
             return entry
         }
-        fly.os.fs.DirEntries de = fs.dirRead(entry)
+        fly.os.fs.DirEntries de = quiet.dirRead(entry)
         pointer items = de.items
         if items == 0 {
             return entry
@@ -289,7 +304,7 @@ public class RegistryFetcher {
             errOut = 1
             return new Manifest()
         }
-        string src = fs.readStr(mpath)
+        string src = quiet.readStr(mpath)
         int e = 0
         FlyManifestReader r = new FlyManifestReader()
         Manifest m = r.read(src, e)

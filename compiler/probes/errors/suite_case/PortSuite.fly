@@ -1,0 +1,45 @@
+namespace probe.ports
+
+// A suite case that fails says which constant of which enum, and where the
+// failure comes from, down to the line of the case (fly-lang/fly#466).
+public enum PortError {
+    EMPTY = 1,
+    TOO_BIG = 2
+}
+
+int parsePort(const string text) {
+    if text == "" {
+        fail PortError.EMPTY, "empty port"
+    }
+    if text == "99999" {
+        fail PortError.TOO_BIG
+    }
+    return 80
+}
+
+int loadConfig(const string text) {
+    return parsePort(text)
+}
+
+suite PortSuite {
+
+    void portTest() {
+        case "an empty port": {
+            int p = loadConfig("")
+            p = p + 1
+        }
+        case "a constant with no message": {
+            int p = loadConfig("99999")
+            p = p + 1
+        }
+        case "a number of the case itself": {
+            fail 7, "seven"
+        }
+        case "a handled failure leaves no trace": {
+            handle {
+                int p = loadConfig("")
+                p = p + 1
+            }
+        }
+    }
+}

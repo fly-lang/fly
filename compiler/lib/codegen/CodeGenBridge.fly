@@ -106,8 +106,10 @@ public class CodeGenBridge {
             return str.concat("-l:", lib)
         }
         string name = lib
-        int dot = str.indexOf(name, ".")
-        if dot >= 0 {
+        bool hasDot = false
+        int dot = 0
+        hasDot, dot = str.find(name, ".")
+        if hasDot {
             name = str.substring(name, 0, dot)
         }
         if str.startsWith(name, "lib") {

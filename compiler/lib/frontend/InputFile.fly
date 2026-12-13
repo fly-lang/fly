@@ -1,5 +1,6 @@
 namespace fly.compiler.frontend
 
+import fly.compiler.basic.quiet
 import fly.compiler.frontend.*
 import fly.compiler.basic.*
 import fly.os.fs
@@ -66,7 +67,7 @@ public class InputFile {
         if fs.exists(this.fileName) == false {
             return false
         }
-        string txt = fs.readStr(this.fileName)
+        string txt = quiet.readStr(this.fileName)
         return this.loadBuffer(txt)
     }
 

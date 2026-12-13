@@ -1,5 +1,6 @@
 namespace fly.driver
 
+import fly.compiler.basic.quiet
 import fly.compiler.manifest.*
 import fly.str
 import fly.os.env
@@ -203,7 +204,8 @@ public class Builder {
     // exePath() is the compiler and they self-exec it in compile mode); else bare `fly`
     // on PATH as the last resort.
     public string resolveFly() {
-        string binDir = env.get("FLYLANG_BIN")
+        string binDir = ""
+        _, binDir = env.find("FLYLANG_BIN")
         if str.isEmpty(binDir) == false {
             string exe = "fly"
             if str.equals(env.osname(), "windows") {
@@ -436,7 +438,8 @@ public class Builder {
         }
         // FLYLANG_LIB — directory holding fly_std_lib.a / fly_runtime_lib.a (else the
         // compiler auto-detects <exe>/lib or <exe>/../lib).
-        string libDir = env.get("FLYLANG_LIB")
+        string libDir = ""
+        _, libDir = env.find("FLYLANG_LIB")
         if str.isEmpty(libDir) == false {
             proc.argsAdd(h, "--runtime-lib-dir")
             proc.argsAdd(h, libDir)
@@ -527,7 +530,7 @@ public class Builder {
             return true
         }
         io.printLn(str.concat("  fly ", label))
-        int rc = proc.exec(this.getFlyBinary(), h)
+        int rc = quiet.exec(this.getFlyBinary(), h)
         proc.argsFree(h)
         return rc == 0
     }
@@ -737,7 +740,7 @@ public class Builder {
         string p = path.join(d, "package.fly")
         string text = this.packageModule()
         if fs.exists(p) {
-            if str.equals(fs.readStr(p), text) {
+            if str.equals(quiet.readStr(p), text) {
                 return
             }
         }
@@ -880,9 +883,9 @@ public class Builder {
     // copyOne — copy a file unless the copy is already there: same size and no
     // older than the source. The mode comes along (an executable stays one).
     public void copyOne(const string src, const string dst) {
-        fly.os.fs.Stat ss = fs.stat(src)
+        fly.os.fs.Stat ss = quiet.stat(src)
         if fs.exists(dst) {
-            fly.os.fs.Stat ds = fs.stat(dst)
+            fly.os.fs.Stat ds = quiet.stat(dst)
             if ds.size == ss.size && ds.mtime_sec >= ss.mtime_sec {
                 return
             }
@@ -915,7 +918,8 @@ public class Builder {
     // copyMatching — the files of `dir` matching `pattern` (one `*`) into
     // `dst`; returns how many.
     public int copyMatching(const string dir, const string pattern, const string dst) {
-        int star = str.indexOf(pattern, "*")
+        int star = 0
+        _, star = str.find(pattern, "*")
         string pre = str.substring(pattern, 0, star)
         string post = str.substring(pattern, star + 1, str.len(pattern))
         List<string> names = this.dirNames(dir)
@@ -941,7 +945,7 @@ public class Builder {
     // listing is released after them.
     public List<string> dirNames(const string dir) {
         List<string> names = new List<string>()
-        fly.os.fs.DirEntries de = fs.dirRead(dir)
+        fly.os.fs.DirEntries de = quiet.dirRead(dir)
         pointer items = de.items
         if items == 0 {
             return names
@@ -1172,7 +1176,7 @@ public class Builder {
 
     // fileStamp — "<size> <mtime seconds>.<nanoseconds>" of a file.
     public string fileStamp(const string file) {
-        fly.os.fs.Stat st = fs.stat(file)
+        fly.os.fs.Stat st = quiet.stat(file)
         string s = "{(long)st.size} "
         s += "{(long)st.mtime_sec}."
         return str.concat(s, str.convertL((long)st.mtime_nsec))
@@ -1185,9 +1189,11 @@ public class Builder {
         int pos = 0
         int n = str.len(libs)
         while pos < n {
-            int rel = str.indexOf(str.substring(libs, pos, n), "\n")
+            bool hasRel = false
+            int rel = 0
+            hasRel, rel = str.find(str.substring(libs, pos, n), "\n")
             int end = n
-            if rel >= 0 {
+            if hasRel {
                 end = pos + rel
             }
             string line = str.substring(libs, pos, end)
@@ -1200,9 +1206,12 @@ public class Builder {
                 }
             } elsif str.isEmpty(line) == false {
                 // "<name> <size> <mtime>": the name is what precedes the last two fields
-                int sp2 = str.lastIndexOf(line, " ")
-                int sp1 = str.lastIndexOf(str.substring(line, 0, sp2), " ")
-                if sp1 < 0 || sp2 < 0 {
+                int sp2 = 0
+                _, sp2 = str.findLast(line, " ")
+                bool hasSp1 = false
+                int sp1 = 0
+                hasSp1, sp1 = str.findLast(str.substring(line, 0, sp2), " ")
+                if hasSp1 == false {
                     return false
                 }
                 string file = path.join(dir, str.substring(line, 0, sp1))
@@ -1223,9 +1232,11 @@ public class Builder {
         if fs.exists(fpFile) == false {
             return false
         }
-        string stored = fs.readStr(fpFile)
-        int at = str.indexOf(stored, "\nlibs\n")
-        if at < 0 {
+        string stored = quiet.readStr(fpFile)
+        bool hasAt = false
+        int at = 0
+        hasAt, at = str.find(stored, "\nlibs\n")
+        if hasAt == false {
             return str.equals(stored, base)
         }
         if str.equals(str.substring(stored, 0, at + 1), base) == false {
@@ -1245,8 +1256,10 @@ public class Builder {
                 int k = 0
                 while k < cl.size() {
                     string base = path.basename(cl.get(k))
-                    int star = str.indexOf(base, "*")
-                    if star < 0 {
+                    bool hasStar = false
+                    int star = 0
+                    hasStar, star = str.find(base, "*")
+                    if hasStar == false {
                         if str.equals(base, name) {
                             return true
                         }
@@ -1353,7 +1366,7 @@ public class Builder {
         if fs.exists(fpFile) == false {
             return false
         }
-        string stored = fs.readStr(fpFile)
+        string stored = quiet.readStr(fpFile)
         return str.equals(stored, computed)
     }
 
@@ -1571,7 +1584,7 @@ public class Builder {
         }
         // Direct spawn, not `sh -c`: the shell form is dead on Windows, and there
         // is nothing here a shell was needed for.
-        return proc.run(bin)
+        return quiet.run(bin)
     }
 }
 

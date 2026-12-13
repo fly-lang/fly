@@ -53,10 +53,9 @@ public string uriToPath(const string uri) {
         return ""
     }
     s = str.substring(s, 7, str.len(s))
-    int de = 0
-    string dec = codec.percentDecode(s, de)
-    if de == 0 {
-        s = dec
+    // a URI with a broken escape is taken as it is written
+    handle {
+        s = codec.percentDecode(s)
     }
     // "/c:/x" → "c:/x": the leading slash is URI syntax, not part of the path.
     if str.len(s) >= 3 {
@@ -473,8 +472,10 @@ public LspDiag parseRendered(const string s, const string file) {
         return null
     }
     tail = str.substring(tail, 2, str.len(tail))
-    int lv = str.indexOf(tail, ": ")
-    if lv < 0 {
+    bool hasLv = false
+    int lv = 0
+    hasLv, lv = str.find(tail, ": ")
+    if hasLv == false {
         return null
     }
     string word = str.substring(tail, 0, lv)

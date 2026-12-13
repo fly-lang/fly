@@ -1,5 +1,7 @@
 namespace fly.data
 
+import fly.error.RuntimeError
+
 // Set<T> — unordered hash set over a RawTable of keys alone (fly-lang/fly#387);
 // an element is stored at most once. Elements are hashed with hash() and told
 // apart with equals(), as Map keys: a class element implements Hashable. The
@@ -108,7 +110,7 @@ public class SetIterator<T : Hashable<T>> : Iterator<T> {
     // check — fails when the set changed since this iterator was made.
     private void check() {
         if this.seen != this.set.mods {
-            fail 2988, "container changed during iteration"
+            fail RuntimeError.CONTAINER_CHANGED, "container changed during iteration"
         }
     }
 }

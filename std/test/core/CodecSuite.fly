@@ -1,4 +1,5 @@
 import fly.codec
+import fly.codec.CodecError
 import fly.str
 import fly.mem
 import fly.assert
@@ -69,81 +70,67 @@ suite CodecSuite {
     // ── base64 decoding ──────────────────────────────────────────────────────
     void base64DecodeTest() {
         case "the vectors decode back": {
-            int e = 0
-            assert.assertStr(codec.base64Decode("Zg==", e), "f", 201)
-            assert.assertEqI(e, 0, 202)
-            int e2 = 0
-            assert.assertStr(codec.base64Decode("Zm8=", e2), "fo", 203)
-            int e3 = 0
-            assert.assertStr(codec.base64Decode("Zm9vYmFy", e3), "foobar", 204)
-            int e4 = 0
-            assert.assertEmpty(codec.base64Decode("", e4), 205)
-            assert.assertEqI(e4, 0, 206)
+            assert.assertStr(codec.base64Decode("Zg=="), "f", 201)
+            assert.assertStr(codec.base64Decode("Zm8="), "fo", 203)
+            assert.assertStr(codec.base64Decode("Zm9vYmFy"), "foobar", 204)
+            assert.assertEmpty(codec.base64Decode(""), 205)
         }
         case "padding is optional on input": {
-            int e1 = 0
-            assert.assertStr(codec.base64Decode("Zg", e1), "f", 207)
-            assert.assertEqI(e1, 0, 208)
-            int e2 = 0
-            assert.assertStr(codec.base64Decode("Zm8", e2), "fo", 209)
-            assert.assertEqI(e2, 0, 210)
+            assert.assertStr(codec.base64Decode("Zg"), "f", 207)
+            assert.assertStr(codec.base64Decode("Zm8"), "fo", 209)
         }
         case "high bytes decode back exactly": {
-            int e = 0
-            string got = codec.base64Decode("////", e)
-            assert.assertEqI(e, 0, 211)
+            string got = codec.base64Decode("////")
             assert.assertEqI(str.len(got), 3, 212)
             assert.assertEqI(byteAt(got, 0), 255, 213)
             assert.assertEqI(byteAt(got, 2), 255, 214)
         }
-        case "a character outside the alphabet is error 1": {
-            int e = 0
-            assert.assertEmpty(codec.base64Decode("Zm9v!", e), 215)
-            assert.assertEqI(e, 1, 216)
+        case "a character outside the alphabet is BAD_CHARACTER": {
+            handle {
+                codec.base64Decode("Zm9v!")
+            }
+            assert.assertTrue(error.code == CodecError.BAD_CHARACTER, 216)
         }
         case "WHITESPACE IS REJECTED, not skipped": {
             // Silently ignoring it would hide a corrupted payload. A caller who
             // wants MIME line folding strips it deliberately first.
-            int e1 = 0
-            assert.assertEmpty(codec.base64Decode("Zm9v Zm9v", e1), 217)
-            assert.assertEqI(e1, 1, 218)
-            int e2 = 0
-            codec.base64Decode("Zm9v", e2)
-            assert.assertEqI(e2, 0, 219)
+            handle {
+                codec.base64Decode("Zm9v Zm9v")
+            }
+            assert.assertTrue(error.code == CodecError.BAD_CHARACTER, 218)
+            codec.base64Decode("Zm9v")
         }
-        case "an impossible length is error 2": {
+        case "an impossible length is BAD_LENGTH": {
             // One leftover character cannot encode any whole byte.
-            int e = 0
-            assert.assertEmpty(codec.base64Decode("Zm9vZ", e), 220)
-            assert.assertEqI(e, 2, 221)
+            handle {
+                codec.base64Decode("Zm9vZ")
+            }
+            assert.assertTrue(error.code == CodecError.BAD_LENGTH, 221)
         }
-        case "non-zero leftover bits are error 3": {
+        case "non-zero leftover bits are BAD_PADDING": {
             // "Zh" carries bits the single decoded byte does not use.
-            int e = 0
-            assert.assertEmpty(codec.base64Decode("Zh", e), 222)
-            assert.assertEqI(e, 3, 223)
+            handle {
+                codec.base64Decode("Zh")
+            }
+            assert.assertTrue(error.code == CodecError.BAD_PADDING, 223)
         }
-        case "padding that does not complete a group of 4 is error 3": {
-            // fly-lang/fly#344: these used to decode with errOut 0.
+        case "padding that does not complete a group of 4 is BAD_PADDING": {
+            // fly-lang/fly#344: these used to decode.
             string[] bad = {"Zg=", "Zg====", "====", "=", "Zm9=v", "Zm9vZ===", "Zm9v===="}
             int k = 0
             for s in bad {
-                int e = 0
-                string got = codec.base64Decode(s, e)
-                assert.assertEmpty(got, 224 + k * 2)
-                if str.equals(s, "Zm9=v") {
-                    assert.assertEqI(e, 1, 225 + k * 2)       // a '=' in the middle
+                handle {
+                    codec.base64Decode(s)
+                }
+                if str.equals(s, "Zm9=v") {               // a '=' in the middle
+                    assert.assertTrue(error.code == CodecError.BAD_CHARACTER, 225 + k * 2)
                 } else {
-                    assert.assertEqI(e, 3, 225 + k * 2)
+                    assert.assertTrue(error.code == CodecError.BAD_PADDING, 225 + k * 2)
                 }
                 k = k + 1
             }
-            int e1 = 0
-            assert.assertStr(codec.base64Decode("Zm8=", e1), "fo", 240)
-            assert.assertEqI(e1, 0, 241)
-            int e2 = 0
-            assert.assertStr(codec.base64Decode("Zm9vYg==", e2), "foob", 242)
-            assert.assertEqI(e2, 0, 243)
+            assert.assertStr(codec.base64Decode("Zm8="), "fo", 240)
+            assert.assertStr(codec.base64Decode("Zm9vYg=="), "foob", 242)
         }
     }
 
@@ -160,12 +147,9 @@ suite CodecSuite {
         case "the decoder accepts EITHER alphabet": {
             // Rejecting the other variant's two characters would only create work
             // for callers, so both decode.
-            int e1 = 0
-            assert.assertStr(codec.base64UrlDecode("____", e1), codec.base64Decode("////", e1), 306)
-            int e2 = 0
-            string viaUrl = codec.base64UrlDecode("Zm9vYmFy", e2)
+            assert.assertStr(codec.base64UrlDecode("____"), codec.base64Decode("////"), 306)
+            string viaUrl = codec.base64UrlDecode("Zm9vYmFy")
             assert.assertStr(viaUrl, "foobar", 307)
-            assert.assertEqI(e2, 0, 308)
         }
     }
 
@@ -201,43 +185,36 @@ suite CodecSuite {
     // ── percent decoding ─────────────────────────────────────────────────────
     void percentDecodeTest() {
         case "escapes decode, in either case": {
-            int e1 = 0
-            assert.assertStr(codec.percentDecode("a%20b", e1), "a b", 501)
-            assert.assertEqI(e1, 0, 502)
-            int e2 = 0
-            assert.assertStr(codec.percentDecode("%c3%a9", e2), codec.percentDecode("%C3%A9", e2), 503)
-            int e3 = 0
-            string hi = codec.percentDecode("%FF", e3)
+            assert.assertStr(codec.percentDecode("a%20b"), "a b", 501)
+            assert.assertStr(codec.percentDecode("%c3%a9"), codec.percentDecode("%C3%A9"), 503)
+            string hi = codec.percentDecode("%FF")
             assert.assertEqI(byteAt(hi, 0), 255, 504)
         }
         case "a PLUS is left alone, not turned into a space": {
             // '+' means space only in application/x-www-form-urlencoded, which is
             // a different format. Substituting here would corrupt any path or
             // JSON body containing a plus.
-            int e = 0
-            assert.assertStr(codec.percentDecode("a+b", e), "a+b", 505)
-            assert.assertEqI(e, 0, 506)
+            assert.assertStr(codec.percentDecode("a+b"), "a+b", 505)
         }
-        case "a truncated escape is error 2": {
-            int e1 = 0
-            assert.assertEmpty(codec.percentDecode("ab%", e1), 507)
-            assert.assertEqI(e1, 2, 508)
-            int e2 = 0
-            assert.assertEmpty(codec.percentDecode("ab%4", e2), 509)
-            assert.assertEqI(e2, 2, 510)
+        case "a truncated escape is BAD_LENGTH": {
+            handle {
+                codec.percentDecode("ab%")
+            }
+            assert.assertTrue(error.code == CodecError.TRUNCATED_ESCAPE, 508)
+            handle {
+                codec.percentDecode("ab%4")
+            }
+            assert.assertTrue(error.code == CodecError.TRUNCATED_ESCAPE, 510)
         }
         case "a non-hex escape is error 4": {
-            int e = 0
-            assert.assertEmpty(codec.percentDecode("a%zzb", e), 511)
-            assert.assertEqI(e, 4, 512)
+            handle {
+                codec.percentDecode("a%zzb")
+            }
+            assert.assertTrue(error.code == CodecError.BAD_CHARACTER, 512)
         }
         case "text with no escapes passes through": {
-            int e = 0
-            assert.assertStr(codec.percentDecode("plain/text", e), "plain/text", 513)
-            assert.assertEqI(e, 0, 514)
-            int e2 = 0
-            assert.assertEmpty(codec.percentDecode("", e2), 515)
-            assert.assertEqI(e2, 0, 516)
+            assert.assertStr(codec.percentDecode("plain/text"), "plain/text", 513)
+            assert.assertEmpty(codec.percentDecode(""), 515)
         }
     }
 
@@ -249,25 +226,21 @@ suite CodecSuite {
             assert.assertEmpty(codec.hexEncode(""), 603)
         }
         case "hex decodes either case": {
-            int e1 = 0
-            assert.assertStr(codec.hexDecode("616263", e1), "abc", 604)
-            assert.assertEqI(e1, 0, 605)
-            int e2 = 0
-            assert.assertStr(codec.hexDecode("ABC123", e2), codec.hexDecode("abc123", e2), 606)
-            int e3 = 0
-            string hi = codec.hexDecode("ff", e3)
+            assert.assertStr(codec.hexDecode("616263"), "abc", 604)
+            assert.assertStr(codec.hexDecode("ABC123"), codec.hexDecode("abc123"), 606)
+            string hi = codec.hexDecode("ff")
             assert.assertEqI(byteAt(hi, 0), 255, 607)
         }
-        case "an odd length is error 2 and a bad digit is error 1": {
-            int e1 = 0
-            assert.assertEmpty(codec.hexDecode("abc", e1), 608)
-            assert.assertEqI(e1, 2, 609)
-            int e2 = 0
-            assert.assertEmpty(codec.hexDecode("zz", e2), 610)
-            assert.assertEqI(e2, 1, 611)
-            int e3 = 0
-            assert.assertEmpty(codec.hexDecode("", e3), 612)
-            assert.assertEqI(e3, 0, 613)
+        case "an odd length is error 2 and a bad digit is BAD_CHARACTER": {
+            handle {
+                codec.hexDecode("abc")
+            }
+            assert.assertTrue(error.code == CodecError.BAD_LENGTH, 609)
+            handle {
+                codec.hexDecode("zz")
+            }
+            assert.assertTrue(error.code == CodecError.BAD_CHARACTER, 611)
+            assert.assertEmpty(codec.hexDecode(""), 612)
         }
     }
 
@@ -286,27 +259,17 @@ suite CodecSuite {
             mem.free(p, 0)
             assert.assertEqI(str.len(all), 256, 701)
 
-            int e1 = 0
-            assert.assertStr(codec.base64Decode(codec.base64Encode(all), e1), all, 702)
-            assert.assertEqI(e1, 0, 703)
+            assert.assertStr(codec.base64Decode(codec.base64Encode(all)), all, 702)
 
-            int e2 = 0
-            assert.assertStr(codec.base64UrlDecode(codec.base64UrlEncode(all), e2), all, 704)
-            assert.assertEqI(e2, 0, 705)
+            assert.assertStr(codec.base64UrlDecode(codec.base64UrlEncode(all)), all, 704)
 
-            int e3 = 0
-            assert.assertStr(codec.hexDecode(codec.hexEncode(all), e3), all, 706)
-            assert.assertEqI(e3, 0, 707)
+            assert.assertStr(codec.hexDecode(codec.hexEncode(all)), all, 706)
 
-            int e4 = 0
-            assert.assertStr(codec.percentDecode(codec.percentEncodeComponent(all), e4), all, 708)
-            assert.assertEqI(e4, 0, 709)
+            assert.assertStr(codec.percentDecode(codec.percentEncodeComponent(all)), all, 708)
         }
         case "a long input round-trips through base64": {
             string src = str.repeat("The quick brown fox. ", 60)   // 1260 bytes
-            int e = 0
-            assert.assertStr(codec.base64Decode(codec.base64Encode(src), e), src, 710)
-            assert.assertEqI(e, 0, 711)
+            assert.assertStr(codec.base64Decode(codec.base64Encode(src)), src, 710)
         }
     }
 

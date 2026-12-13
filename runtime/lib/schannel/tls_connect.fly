@@ -161,6 +161,8 @@ public void tls_available(int out) {
 //
 // One function on purpose (see the header): after the first ptrPoke an internal
 // call can be dropped, so everything it calls from that point on is an extern.
+// On a failure `out` is 0, or 1 when the certificate was refused: neither is a
+// connection.
 public void tls_connect(const long sock, const pointer sniHost, const int verify, pointer out) {
     out = 0
     if sock < 0 {
@@ -274,6 +276,7 @@ public void tls_connect(const long sock, const pointer sniHost, const int verify
     bool usedInput = false
     bool done = false
     bool failed = false
+    bool certBad = false         // the handshake stopped at the certificate (fly-lang/fly#451)
     int guard = 0
 
     while done == false {
@@ -375,6 +378,10 @@ public void tls_connect(const long sock, const pointer sniHost, const int verify
             } else {
                 bool more = st == 590610 || st == -2146893032
                 if more == false {
+                    // SEC_E_WRONG_PRINCIPAL, UNTRUSTED_ROOT, CERT_UNKNOWN, CERT_EXPIRED,
+                    // CERT_E_EXPIRED, UNTRUSTEDROOT, CN_NO_MATCH
+                    certBad = st == -2146893022 || st == -2146893019 || st == -2146893017 || st == -2146893016 ||
+                            st == -2146762495 || st == -2146762487 || st == -2146762481
                     failed = true
                     done = true
                 } else {
@@ -451,6 +458,9 @@ public void tls_connect(const long sock, const pointer sniHost, const int verify
         fly.runtime.LocalFree(h, discard)
         fly.runtime.LocalFree(cred, discard)
         fly.runtime.LocalFree(ctxh, discard)
+        if certBad {
+            out = 1
+        }
         return
     }
 

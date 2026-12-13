@@ -550,7 +550,7 @@ suite SyncSuite {
             handle {
                 ch.send(1)
             }
-            bool caught = error
+            bool caught = error.code == sync.SyncError.CLOSED
             assert.assertTrue(caught, 521)
             delete ch
         }
@@ -559,7 +559,7 @@ suite SyncSuite {
             handle {
                 ch = new sync.Channel<int>(0 - 1)
             }
-            bool caught = error
+            bool caught = error.code == sync.SyncError.BAD_ARGUMENT
             assert.assertTrue(caught, 526)
             assert.assertTrue(ch == null, 527)
         }
@@ -895,7 +895,7 @@ suite SyncSuite {
             handle {
                 s = new sync.Semaphore(0 - 1)
             }
-            bool caught = error
+            bool caught = error.code == sync.SyncError.BAD_ARGUMENT
             assert.assertTrue(caught, 941)
         }
     }

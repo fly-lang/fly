@@ -1,4 +1,7 @@
 import fly.json
+import fly.json.JsonError
+import fly.str.StrError
+import fly.error.RuntimeError
 import fly.str
 import fly.assert
 
@@ -37,75 +40,67 @@ suite JsonSuite {
     // ── kinds and scalar accessors ───────────────────────────────────────────
     void scalarTest() {
         case "null parses to the null kind": {
-            int e = 0
-            pointer v = json.parse("null", e)
-            assert.assertEqI(e, 0, 101)
+            pointer v = json.parse("null")
             assert.assertEqI(json.kind(v), 0, 102)
             assert.assertTrue(json.isNull(v), 103)
             assert.assertFalse(json.isBool(v), 104)
             json.freeValue(v)
         }
         case "true and false parse to bools": {
-            int e1 = 0
-            pointer t = json.parse("true", e1)
-            assert.assertEqI(e1, 0, 105)
+            pointer t = json.parse("true")
             assert.assertTrue(json.isBool(t), 106)
             assert.assertTrue(json.asBool(t), 107)
             json.freeValue(t)
 
-            int e2 = 0
-            pointer f = json.parse("false", e2)
-            assert.assertEqI(e2, 0, 108)
+            pointer f = json.parse("false")
             assert.assertFalse(json.asBool(f), 109)
             json.freeValue(f)
         }
         case "an integer keeps its literal and reads back with asInt": {
-            int e = 0
-            pointer v = json.parse("42", e)
-            assert.assertEqI(e, 0, 110)
+            pointer v = json.parse("42")
             assert.assertTrue(json.isNumber(v), 111)
             assert.assertEqI(json.asInt(v), 42, 112)
             assert.assertStr(json.asString(v), "42", 113)
             json.freeValue(v)
         }
         case "a negative integer and a fraction": {
-            int e1 = 0
-            pointer n = json.parse("-7", e1)
+            pointer n = json.parse("-7")
             assert.assertEqI(json.asInt(n), 0 - 7, 114)
             json.freeValue(n)
 
-            int e2 = 0
-            pointer f = json.parse("3.5", e2)
+            pointer f = json.parse("3.5")
             assert.assertStr(json.asString(f), "3.5", 115)
             // asInt stops at the '.', so it yields the integral part.
             assert.assertEqI(json.asInt(f), 3, 116)
             json.freeValue(f)
         }
         case "asInt at and beyond the range of an int (fly-lang/fly#335)": {
-            int e = 0
-            pointer lo = json.parse("-2147483648", e)
+            pointer lo = json.parse("-2147483648")
             assert.assertEqI(json.asInt(lo), 0 - 2147483647 - 1, 193)
             json.freeValue(lo)
-            pointer hi = json.parse("2147483647", e)
+            pointer hi = json.parse("2147483647")
             assert.assertEqI(json.asInt(hi), 2147483647, 194)
             json.freeValue(hi)
-            pointer over = json.parse("2147483648", e)
-            assert.assertEqI(json.asInt(over), 0, 195)
+            pointer over = json.parse("2147483648")
+            handle {
+                json.asInt(over)
+            }
+            assert.assertTrue(error.code == StrError.OUT_OF_RANGE, 195)
             json.freeValue(over)
-            pointer big = json.parse("-12345678901234567890123", e)
-            assert.assertEqI(json.asInt(big), 0, 196)
+            pointer big = json.parse("-12345678901234567890123")
+            handle {
+                json.asInt(big)
+            }
+            assert.assertTrue(error.code == StrError.OUT_OF_RANGE, 196)
             json.freeValue(big)
         }
         case "an exponent form is consumed whole": {
-            int e = 0
-            pointer v = json.parse("1e10", e)
-            assert.assertEqI(e, 0, 117)
+            pointer v = json.parse("1e10")
             assert.assertStr(json.asString(v), "1e10", 118)
             json.freeValue(v)
         }
         case "asNumber converts the literal to a double": {
-            int e = 0
-            pointer v = json.parse("-12.5e-1", e)
+            pointer v = json.parse("-12.5e-1")
             assert.assertApprox(json.asNumber(v), 0.0 - 1.25, 119)
             json.freeValue(v)
             pointer d = json.newDouble(0.1)
@@ -114,17 +109,13 @@ suite JsonSuite {
             json.freeValue(d)
         }
         case "a string parses to the string kind": {
-            int e = 0
-            pointer v = json.parse(mkJson("|hi|"), e)
-            assert.assertEqI(e, 0, 120)
+            pointer v = json.parse(mkJson("|hi|"))
             assert.assertTrue(json.isString(v), 121)
             assert.assertStr(json.asString(v), "hi", 122)
             json.freeValue(v)
         }
         case "an empty string value": {
-            int e = 0
-            pointer v = json.parse(mkJson("||"), e)
-            assert.assertEqI(e, 0, 123)
+            pointer v = json.parse(mkJson("||"))
             assert.assertTrue(json.isString(v), 124)
             assert.assertEmpty(json.asString(v), 125)
             json.freeValue(v)
@@ -133,25 +124,62 @@ suite JsonSuite {
             assert.assertEqI(json.kind(0), 0 - 1, 126)
             assert.assertFalse(json.isNull(0), 127)
             assert.assertFalse(json.isArray(0), 128)
-            assert.assertFalse(json.asBool(0), 129)
-            assert.assertEmpty(json.asString(0), 130)
-            assert.assertEqI(json.asInt(0), 0, 131)
+            handle {
+                json.asBool(0)
+            }
+            assert.assertTrue(error.code == JsonError.WRONG_KIND, 129)
+            handle {
+                json.asString(0)
+            }
+            assert.assertTrue(error.code == JsonError.WRONG_KIND, 130)
+            handle {
+                json.asInt(0)
+            }
+            assert.assertTrue(error.code == JsonError.WRONG_KIND, 131)
             assert.assertEqI(json.size(0), 0, 132)
             json.freeValue(0)
         }
-        case "accessors of the wrong kind return the neutral value": {
-            int e = 0
-            pointer v = json.parse(mkJson("|text|"), e)
-            assert.assertEqI(json.asInt(v), 0, 133)
-            assert.assertFalse(json.asBool(v), 134)
+        case "reading a value as another kind fails": {
+            pointer v = json.parse(mkJson("|text|"))
+            handle {
+                json.asInt(v)
+            }
+            assert.assertTrue(error.code == JsonError.WRONG_KIND, 133)
+            handle {
+                json.asBool(v)
+            }
+            assert.assertTrue(error.code == JsonError.WRONG_KIND, 134)
+            handle {
+                json.asNumber(v)
+            }
+            assert.assertTrue(error.code == JsonError.WRONG_KIND, 140)
+            handle {
+                json.at(v, 0)
+            }
+            assert.assertTrue(error.code == JsonError.WRONG_KIND, 141)
+            handle {
+                json.get(v, "a")
+            }
+            assert.assertTrue(error.code == JsonError.WRONG_KIND, 142)
+            handle {
+                json.keyAt(v, 0)
+            }
+            assert.assertTrue(error.code == JsonError.WRONG_KIND, 143)
+            handle {
+                json.add(v, json.newNull())
+            }
+            assert.assertTrue(error.code == JsonError.WRONG_KIND, 144)
+            handle {
+                json.put(v, "a", json.newNull())
+            }
+            assert.assertTrue(error.code == JsonError.WRONG_KIND, 145)
+            assert.assertFalse(json.has(v, "a"), 146)
             assert.assertEqI(json.size(v), 0, 135)
             assert.assertEqI(json.keyCount(v), 0, 136)
             json.freeValue(v)
         }
         case "leading whitespace is skipped": {
-            int e = 0
-            pointer v = json.parse("   true", e)
-            assert.assertEqI(e, 0, 137)
+            pointer v = json.parse("   true")
             assert.assertTrue(json.asBool(v), 138)
             json.freeValue(v)
         }
@@ -160,9 +188,7 @@ suite JsonSuite {
     // ── arrays ───────────────────────────────────────────────────────────────
     void arrayTest() {
         case "a flat array of numbers": {
-            int e = 0
-            pointer v = json.parse("[1,2,3]", e)
-            assert.assertEqI(e, 0, 201)
+            pointer v = json.parse("[1,2,3]")
             assert.assertTrue(json.isArray(v), 202)
             assert.assertEqI(json.size(v), 3, 203)
             assert.assertEqI(json.asInt(json.at(v, 0)), 1, 204)
@@ -170,32 +196,31 @@ suite JsonSuite {
             json.freeValue(v)
         }
         case "an empty array": {
-            int e = 0
-            pointer v = json.parse("[]", e)
-            assert.assertEqI(e, 0, 206)
+            pointer v = json.parse("[]")
             assert.assertTrue(json.isArray(v), 207)
             assert.assertEqI(json.size(v), 0, 208)
             json.freeValue(v)
         }
-        case "an out-of-range index yields a null handle": {
-            int e = 0
-            pointer v = json.parse("[1]", e)
-            assert.assertNull(json.at(v, 1), 209)
-            assert.assertNull(json.at(v, 0 - 1), 210)
+        case "an index out of range fails": {
+            pointer v = json.parse("[1]")
+            handle {
+                json.at(v, 1)
+            }
+            assert.assertTrue(error.code == RuntimeError.INDEX, 209)
+            handle {
+                json.at(v, 0 - 1)
+            }
+            assert.assertTrue(error.code == RuntimeError.INDEX, 210)
             json.freeValue(v)
         }
         case "whitespace between elements": {
-            int e = 0
-            pointer v = json.parse("[ 1 , 2 ]", e)
-            assert.assertEqI(e, 0, 211)
+            pointer v = json.parse("[ 1 , 2 ]")
             assert.assertEqI(json.size(v), 2, 212)
             assert.assertEqI(json.asInt(json.at(v, 1)), 2, 213)
             json.freeValue(v)
         }
         case "nested arrays": {
-            int e = 0
-            pointer v = json.parse("[[1],[2,3]]", e)
-            assert.assertEqI(e, 0, 214)
+            pointer v = json.parse("[[1],[2,3]]")
             assert.assertEqI(json.size(v), 2, 215)
             pointer inner = json.at(v, 1)
             assert.assertTrue(json.isArray(inner), 216)
@@ -204,18 +229,14 @@ suite JsonSuite {
             json.freeValue(v)
         }
         case "an array of strings — the registry version-list shape": {
-            int e = 0
-            pointer v = json.parse(mkJson("[|0.1.0|,|0.2.0|]"), e)
-            assert.assertEqI(e, 0, 219)
+            pointer v = json.parse(mkJson("[|0.1.0|,|0.2.0|]"))
             assert.assertEqI(json.size(v), 2, 220)
             assert.assertTrue(json.isString(json.at(v, 0)), 221)
             assert.assertStr(json.asString(json.at(v, 1)), "0.2.0", 222)
             json.freeValue(v)
         }
         case "an array growing past its initial capacity of 4": {
-            int e = 0
-            pointer v = json.parse("[0,1,2,3,4,5,6,7,8,9]", e)
-            assert.assertEqI(e, 0, 223)
+            pointer v = json.parse("[0,1,2,3,4,5,6,7,8,9]")
             assert.assertEqI(json.size(v), 10, 224)
             assert.assertEqI(json.asInt(json.at(v, 9)), 9, 225)
             json.freeValue(v)
@@ -225,9 +246,7 @@ suite JsonSuite {
     // ── objects ──────────────────────────────────────────────────────────────
     void objectTest() {
         case "an object exposes its members by key and by position": {
-            int e = 0
-            pointer v = json.parse(mkJson("\{|a|:1,|b|:|x|\}"), e)
-            assert.assertEqI(e, 0, 301)
+            pointer v = json.parse(mkJson("\{|a|:1,|b|:|x|\}"))
             assert.assertTrue(json.isObject(v), 302)
             assert.assertEqI(json.keyCount(v), 2, 303)
             assert.assertStr(json.keyAt(v, 0), "a", 304)
@@ -238,34 +257,43 @@ suite JsonSuite {
             json.freeValue(v)
         }
         case "an absent key": {
-            int e = 0
-            pointer v = json.parse(mkJson("\{|a|:1\}"), e)
+            pointer v = json.parse(mkJson("\{|a|:1\}"))
             assert.assertFalse(json.has(v, "zz"), 309)
-            assert.assertNull(json.get(v, "zz"), 310)
-            assert.assertEmpty(json.keyAt(v, 5), 311)
+            handle {
+                json.get(v, "zz")
+            }
+            assert.assertTrue(error.code == JsonError.NO_MEMBER, 310)
+            handle {
+                json.keyAt(v, 5)
+            }
+            assert.assertTrue(error.code == RuntimeError.INDEX, 311)
+            bool has = true
+            pointer none = 1
+            has, none = json.find(v, "zz")
+            assert.assertFalse(has, 330)
+            assert.assertNull(none, 331)
+            has, none = json.find(v, "a")
+            assert.assertTrue(has, 332)
+            assert.assertEqI(json.asInt(none), 1, 333)
+            has, none = json.find(0, "a")
+            assert.assertFalse(has, 334)
             json.freeValue(v)
         }
         case "an empty object": {
-            int e = 0
-            pointer v = json.parse("\{\}", e)
-            assert.assertEqI(e, 0, 312)
+            pointer v = json.parse("\{\}")
             assert.assertTrue(json.isObject(v), 313)
             assert.assertEqI(json.keyCount(v), 0, 314)
             json.freeValue(v)
         }
         case "a duplicate key replaces the value and keeps its position": {
-            int e = 0
-            pointer v = json.parse(mkJson("\{|a|:1,|b|:2,|a|:9\}"), e)
-            assert.assertEqI(e, 0, 315)
+            pointer v = json.parse(mkJson("\{|a|:1,|b|:2,|a|:9\}"))
             assert.assertEqI(json.keyCount(v), 2, 316)
             assert.assertStr(json.keyAt(v, 0), "a", 317)
             assert.assertEqI(json.asInt(json.get(v, "a")), 9, 318)
             json.freeValue(v)
         }
         case "nested objects and arrays": {
-            int e = 0
-            pointer v = json.parse(mkJson("\{|o|:\{|k|:true\},|a|:[1,2]\}"), e)
-            assert.assertEqI(e, 0, 319)
+            pointer v = json.parse(mkJson("\{|o|:\{|k|:true\},|a|:[1,2]\}"))
             pointer o = json.get(v, "o")
             assert.assertTrue(json.isObject(o), 320)
             assert.assertTrue(json.asBool(json.get(o, "k")), 321)
@@ -274,9 +302,7 @@ suite JsonSuite {
             json.freeValue(v)
         }
         case "an object growing past its initial capacity of 4": {
-            int e = 0
-            pointer v = json.parse(mkJson("\{|a|:1,|b|:2,|c|:3,|d|:4,|e|:5,|f|:6\}"), e)
-            assert.assertEqI(e, 0, 323)
+            pointer v = json.parse(mkJson("\{|a|:1,|b|:2,|c|:3,|d|:4,|e|:5,|f|:6\}"))
             assert.assertEqI(json.keyCount(v), 6, 324)
             assert.assertStr(json.keyAt(v, 5), "f", 325)
             assert.assertEqI(json.asInt(json.get(v, "f")), 6, 326)
@@ -286,108 +312,104 @@ suite JsonSuite {
 
     // ── parse errors (the 30x band) ──────────────────────────────────────────
     void parseErrorTest() {
-        case "a truncated literal is 301": {
-            int e = 0
-            pointer v = json.parse("tru", e)
-            assert.assertEqI(e, 301, 401)
-            json.freeValue(v)
+        case "a truncated literal is BAD_LITERAL": {
+            handle {
+                json.parse("tru")
+            }
+            assert.assertTrue(error.code == JsonError.BAD_LITERAL, 401)
         }
-        case "an unexpected byte is 302": {
-            int e = 0
-            pointer v = json.parse("@", e)
-            assert.assertEqI(e, 302, 402)
-            json.freeValue(v)
+        case "an unexpected byte is UNEXPECTED_CHARACTER": {
+            handle {
+                json.parse("@")
+            }
+            assert.assertTrue(error.code == JsonError.UNEXPECTED_CHARACTER, 402)
         }
-        case "an unterminated string is 303": {
-            int e = 0
-            pointer v = json.parse(mkJson("|abc"), e)
-            assert.assertEqI(e, 303, 403)
-            json.freeValue(v)
+        case "an unterminated string is UNTERMINATED_STRING": {
+            handle {
+                json.parse(mkJson("|abc"))
+            }
+            assert.assertTrue(error.code == JsonError.UNTERMINATED_STRING, 403)
         }
-        case "an unknown escape is 304": {
-            int e = 0
-            pointer v = json.parse(mkJson("|a~qb|"), e)
-            assert.assertEqI(e, 304, 404)
-            json.freeValue(v)
+        case "an unknown escape is BAD_ESCAPE": {
+            handle {
+                json.parse(mkJson("|a~qb|"))
+            }
+            assert.assertTrue(error.code == JsonError.BAD_ESCAPE, 404)
         }
-        case "a missing comma in an array is 305": {
-            int e = 0
-            pointer v = json.parse("[1 2]", e)
-            assert.assertEqI(e, 305, 405)
-            json.freeValue(v)
+        case "a missing comma in an array is BAD_ARRAY": {
+            handle {
+                json.parse("[1 2]")
+            }
+            assert.assertTrue(error.code == JsonError.BAD_ARRAY, 405)
         }
-        case "a non-string object key is 306": {
-            int e = 0
-            pointer v = json.parse("\{1:2\}", e)
-            assert.assertEqI(e, 306, 406)
-            json.freeValue(v)
+        case "a non-string object key is MISSING_KEY": {
+            handle {
+                json.parse("\{1:2\}")
+            }
+            assert.assertTrue(error.code == JsonError.MISSING_KEY, 406)
         }
-        case "a missing colon is 307": {
-            int e = 0
-            pointer v = json.parse(mkJson("\{|a| 1\}"), e)
-            assert.assertEqI(e, 307, 407)
-            json.freeValue(v)
+        case "a missing colon is MISSING_COLON": {
+            handle {
+                json.parse(mkJson("\{|a| 1\}"))
+            }
+            assert.assertTrue(error.code == JsonError.MISSING_COLON, 407)
         }
-        case "a missing comma between members is 308": {
-            int e = 0
-            pointer v = json.parse(mkJson("\{|a|:1 |b|:2\}"), e)
-            assert.assertEqI(e, 308, 408)
-            json.freeValue(v)
+        case "a missing comma between members is BAD_OBJECT": {
+            handle {
+                json.parse(mkJson("\{|a|:1 |b|:2\}"))
+            }
+            assert.assertTrue(error.code == JsonError.BAD_OBJECT, 408)
         }
-        case "a short unicode escape is 309": {
-            int e = 0
-            pointer v = json.parse(mkJson("|~u12|"), e)
-            assert.assertEqI(e, 309, 409)
-            json.freeValue(v)
+        case "a short unicode escape is BAD_UNICODE_ESCAPE": {
+            handle {
+                json.parse(mkJson("|~u12|"))
+            }
+            assert.assertTrue(error.code == JsonError.BAD_UNICODE_ESCAPE, 409)
         }
-        case "a non-hex unicode escape is 309": {
-            int e = 0
-            pointer v = json.parse(mkJson("|~u12zz|"), e)
-            assert.assertEqI(e, 309, 410)
-            json.freeValue(v)
+        case "a non-hex unicode escape is BAD_UNICODE_ESCAPE": {
+            handle {
+                json.parse(mkJson("|~u12zz|"))
+            }
+            assert.assertTrue(error.code == JsonError.BAD_UNICODE_ESCAPE, 410)
         }
-        case "a lone high surrogate is 310": {
-            int e = 0
-            pointer v = json.parse(mkJson("|~ud83d|"), e)
-            assert.assertEqI(e, 310, 411)
-            json.freeValue(v)
+        case "a lone high surrogate is UNPAIRED_SURROGATE": {
+            handle {
+                json.parse(mkJson("|~ud83d|"))
+            }
+            assert.assertTrue(error.code == JsonError.UNPAIRED_SURROGATE, 411)
         }
-        case "a lone low surrogate is 310": {
-            int e = 0
-            pointer v = json.parse(mkJson("|~ude00|"), e)
-            assert.assertEqI(e, 310, 412)
-            json.freeValue(v)
+        case "a lone low surrogate is UNPAIRED_SURROGATE": {
+            handle {
+                json.parse(mkJson("|~ude00|"))
+            }
+            assert.assertTrue(error.code == JsonError.UNPAIRED_SURROGATE, 412)
         }
         case "a well-formed document reports no error": {
-            int e = 0
-            pointer v = json.parse(mkJson("\{|a|:[1,null,true]\}"), e)
-            assert.assertEqI(e, 0, 413)
+            pointer v = json.parse(mkJson("\{|a|:[1,null,true]\}"))
             json.freeValue(v)
         }
-        case "content after the root value is 311": {
-            // fly-lang/fly#344: these were read up to the value with errOut 0
+        case "content after the root value is EXTRA_TEXT": {
+            // fly-lang/fly#344: these were read up to the value
             string[] docs = {"[1] garbage", "1 2", "\{\} x", "truex", "nullnull", "[]]", "0 ,"}
             int k = 0
             for d in docs {
-                int e = 0
-                pointer v = json.parse(d, e)
-                assert.assertEqI(e, 311, 420 + k)
-                json.freeValue(v)
+                handle {
+                    json.parse(d)
+                }
+                assert.assertTrue(error.code == JsonError.EXTRA_TEXT, 420 + k)
                 k = k + 1
             }
-            int e2 = 0
-            pointer w = json.parse(" [1] \n\t\r ", e2)
-            assert.assertEqI(e2, 0, 429)                    // trailing whitespace is fine
+            pointer w = json.parse(" [1] \n\t\r ")
             json.freeValue(w)
         }
-        case "a malformed number is 312": {
+        case "a malformed number is BAD_NUMBER": {
             string[] docs = {"-", "--1", "01", "-01", "1.", "1.e5", "1e", "1e+", "1E-", "[01]", "\{|a|:1.\}"}
             int k = 0
             for d in docs {
-                int e = 0
-                pointer v = json.parse(mkJson(d), e)
-                assert.assertEqI(e, 312, 430 + k)
-                json.freeValue(v)
+                handle {
+                    json.parse(mkJson(d))
+                }
+                assert.assertTrue(error.code == JsonError.BAD_NUMBER, 430 + k)
                 k = k + 1
             }
         }
@@ -395,74 +417,62 @@ suite JsonSuite {
             string[] docs = {"0", "-0", "10", "-12", "0.5", "-0.25", "1e5", "1E+5", "2e-3", "0e0", "1.5E10"}
             int k = 0
             for d in docs {
-                int e = 0
-                pointer v = json.parse(d, e)
-                assert.assertEqI(e, 0, 450 + k)
+                pointer v = json.parse(d)
                 assert.assertStr(json.asString(v), d, 465 + k)
                 json.freeValue(v)
                 k = k + 1
             }
         }
-        case "a raw control byte in a string is 313": {
+        case "a raw control byte in a string is CONTROL_CHARACTER": {
             string[] docs = {"|a\nb|", "|\t|", "|\x01|", "\{|k\r|:1\}"}
             int k = 0
             for d in docs {
-                int e = 0
-                pointer v = json.parse(mkJson(d), e)
-                assert.assertEqI(e, 313, 480 + k)
-                json.freeValue(v)
+                handle {
+                    json.parse(mkJson(d))
+                }
+                assert.assertTrue(error.code == JsonError.CONTROL_CHARACTER, 480 + k)
                 k = k + 1
             }
-            int e2 = 0
-            pointer w = json.parse(mkJson("|a~nb~t|"), e2)
-            assert.assertEqI(e2, 0, 485)                     // the escaped forms are fine
+            pointer w = json.parse(mkJson("|a~nb~t|"))
             json.freeValue(w)
         }
-        case "nesting deeper than 512 levels is 314, not a stack overflow": {
+        case "nesting deeper than 512 levels is TOO_DEEP, not a stack overflow": {
             // fly-lang/fly#326: the reader recursed once per level with no limit,
             // so ~800 bytes of `[` killed the process with a stack overflow
-            int e1 = 0
-            pointer ok = json.parse(str.concat(str.repeat("[", 512), str.repeat("]", 512)), e1)
-            assert.assertEqI(e1, 0, 490)
+            pointer ok = json.parse(str.concat(str.repeat("[", 512), str.repeat("]", 512)))
             json.freeValue(ok)
-            int e2 = 0
-            pointer deep = json.parse(str.concat(str.repeat("[", 513), str.repeat("]", 513)), e2)
-            assert.assertEqI(e2, 314, 491)
-            json.freeValue(deep)
-            int e3 = 0
-            pointer bomb = json.parse(str.repeat("[", 100000), e3)
-            assert.assertEqI(e3, 314, 492)
-            json.freeValue(bomb)
-            int e4 = 0
+            handle {
+                json.parse(str.concat(str.repeat("[", 513), str.repeat("]", 513)))
+            }
+            assert.assertTrue(error.code == JsonError.TOO_DEEP, 491)
+            handle {
+                json.parse(str.repeat("[", 100000))
+            }
+            assert.assertTrue(error.code == JsonError.TOO_DEEP, 492)
             string objs = str.concat(str.repeat(mkJson("\{|a|:"), 600), str.concat("1", str.repeat("\}", 600)))
-            pointer o = json.parse(objs, e4)
-            assert.assertEqI(e4, 314, 493)
-            json.freeValue(o)
-            int e5 = 0
-            pointer mixed = json.parse(str.repeat(mkJson("[\{|a|:"), 300), e5)
-            assert.assertEqI(e5, 314, 494)
-            json.freeValue(mixed)
+            handle {
+                json.parse(objs)
+            }
+            assert.assertTrue(error.code == JsonError.TOO_DEEP, 493)
+            handle {
+                json.parse(str.repeat(mkJson("[\{|a|:"), 300))
+            }
+            assert.assertTrue(error.code == JsonError.TOO_DEEP, 494)
         }
         case "parseDepth takes another nesting limit": {
-            int e1 = 0
-            pointer a = json.parseDepth("[[[]]]", 3, e1)
-            assert.assertEqI(e1, 0, 495)
+            pointer a = json.parseDepth("[[[]]]", 3)
             json.freeValue(a)
-            int e2 = 0
-            pointer b = json.parseDepth("[[[]]]", 2, e2)
-            assert.assertEqI(e2, 314, 496)
-            json.freeValue(b)
-            int e3 = 0
-            pointer c = json.parseDepth("1", 0, e3)               // a scalar needs no level
-            assert.assertEqI(e3, 0, 497)
+            handle {
+                json.parseDepth("[[[]]]", 2)
+            }
+            assert.assertTrue(error.code == JsonError.TOO_DEEP, 496)
+            pointer c = json.parseDepth("1", 0)               // a scalar needs no level
             json.freeValue(c)
-            int e4 = 0
-            pointer d = json.parseDepth("[]", 0, e4)
-            assert.assertEqI(e4, 314, 498)
-            json.freeValue(d)
-            int e5 = 0
-            pointer f = json.parseDepth(str.concat(str.repeat("[", 600), str.repeat("]", 600)), 600, e5)
-            assert.assertEqI(e5, 0, 499)
+            handle {
+                json.parseDepth("[]", 0)
+            }
+            assert.assertTrue(error.code == JsonError.TOO_DEEP, 498)
+            pointer f = json.parseDepth(str.concat(str.repeat("[", 600), str.repeat("]", 600)), 600)
             json.freeValue(f)
         }
     }
@@ -470,18 +480,14 @@ suite JsonSuite {
     // ── escape decoding on read ──────────────────────────────────────────────
     void escapeReadTest() {
         case "the two-character escapes decode to their control bytes": {
-            int e = 0
-            pointer v = json.parse(mkJson("|a~nb|"), e)
-            assert.assertEqI(e, 0, 501)
+            pointer v = json.parse(mkJson("|a~nb|"))
             string s = json.asString(v)
             assert.assertEqI(str.len(s), 3, 502)
             assert.assertEqI(byteOf(s, 1), 10, 503)
             json.freeValue(v)
         }
         case "tab, backspace, formfeed and carriage return": {
-            int e = 0
-            pointer v = json.parse(mkJson("|~t~b~f~r|"), e)
-            assert.assertEqI(e, 0, 504)
+            pointer v = json.parse(mkJson("|~t~b~f~r|"))
             string s = json.asString(v)
             assert.assertEqI(str.len(s), 4, 505)
             assert.assertEqI(byteOf(s, 0), 9, 506)
@@ -491,9 +497,7 @@ suite JsonSuite {
             json.freeValue(v)
         }
         case "quote, backslash and solidus": {
-            int e = 0
-            pointer v = json.parse(mkJson("|~|~~~/|"), e)
-            assert.assertEqI(e, 0, 510)
+            pointer v = json.parse(mkJson("|~|~~~/|"))
             string s = json.asString(v)
             assert.assertEqI(str.len(s), 3, 511)
             assert.assertEqI(byteOf(s, 0), 34, 512)
@@ -502,16 +506,12 @@ suite JsonSuite {
             json.freeValue(v)
         }
         case "an ASCII code point in a u-escape is one byte": {
-            int e = 0
-            pointer v = json.parse(mkJson("|~u0041|"), e)
-            assert.assertEqI(e, 0, 515)
+            pointer v = json.parse(mkJson("|~u0041|"))
             assert.assertStr(json.asString(v), "A", 516)
             json.freeValue(v)
         }
         case "a Latin-1 code point becomes two UTF-8 bytes": {
-            int e = 0
-            pointer v = json.parse(mkJson("|~u00e9|"), e)
-            assert.assertEqI(e, 0, 517)
+            pointer v = json.parse(mkJson("|~u00e9|"))
             string s = json.asString(v)
             assert.assertEqI(str.len(s), 2, 518)
             assert.assertEqI(byteOf(s, 0), 195, 519)
@@ -519,9 +519,7 @@ suite JsonSuite {
             json.freeValue(v)
         }
         case "a BMP code point becomes three UTF-8 bytes": {
-            int e = 0
-            pointer v = json.parse(mkJson("|~u20ac|"), e)
-            assert.assertEqI(e, 0, 521)
+            pointer v = json.parse(mkJson("|~u20ac|"))
             string s = json.asString(v)
             assert.assertEqI(str.len(s), 3, 522)
             assert.assertEqI(byteOf(s, 0), 226, 523)
@@ -530,9 +528,7 @@ suite JsonSuite {
             json.freeValue(v)
         }
         case "a surrogate pair becomes four UTF-8 bytes": {
-            int e = 0
-            pointer v = json.parse(mkJson("|~ud83d~ude00|"), e)
-            assert.assertEqI(e, 0, 526)
+            pointer v = json.parse(mkJson("|~ud83d~ude00|"))
             string s = json.asString(v)
             assert.assertEqI(str.len(s), 4, 527)
             assert.assertEqI(byteOf(s, 0), 240, 528)
@@ -542,24 +538,19 @@ suite JsonSuite {
             json.freeValue(v)
         }
         case "an escaped object key decodes too": {
-            int e = 0
-            pointer v = json.parse(mkJson("\{|a~tb|:1\}"), e)
-            assert.assertEqI(e, 0, 532)
+            pointer v = json.parse(mkJson("\{|a~tb|:1\}"))
             string k = json.keyAt(v, 0)
             assert.assertEqI(str.len(k), 3, 533)
             assert.assertEqI(byteOf(k, 1), 9, 534)
             json.freeValue(v)
         }
         case "unescape decodes a bare body and reports its own errors": {
-            int e1 = 0
-            string ok = json.unescape(mkJson("x~ny"), e1)
-            assert.assertEqI(e1, 0, 535)
+            string ok = json.unescape(mkJson("x~ny"))
             assert.assertEqI(byteOf(ok, 1), 10, 536)
-
-            int e2 = 0
-            string bad = json.unescape(mkJson("x~qy"), e2)
-            assert.assertEqI(e2, 304, 537)
-            assert.assertNotEmpty(bad, 538)
+            handle {
+                json.unescape(mkJson("x~qy"))
+            }
+            assert.assertTrue(error.code == JsonError.BAD_ESCAPE, 537)
         }
     }
 
@@ -573,8 +564,7 @@ suite JsonSuite {
             assert.assertEqI(byteOf(esc, 2), 34, 603)
         }
         case "the named control escapes come back as two characters": {
-            int e = 0
-            pointer v = json.parse(mkJson("|~n~t|"), e)
+            pointer v = json.parse(mkJson("|~n~t|"))
             string raw = json.asString(v)
             string esc = json.escape(raw)
             assert.assertEqI(str.len(esc), 4, 604)
@@ -584,15 +574,13 @@ suite JsonSuite {
             json.freeValue(v)
         }
         case "an unnamed control byte becomes a u00XX escape": {
-            int e = 0
-            pointer v = json.parse(mkJson("|~u0001|"), e)
+            pointer v = json.parse(mkJson("|~u0001|"))
             string esc = json.escape(json.asString(v))
             assert.assertStr(esc, mkJson("~u0001"), 608)
             json.freeValue(v)
         }
         case "bytes above 0x7f pass through — the input is already UTF-8": {
-            int e = 0
-            pointer v = json.parse(mkJson("|~u00e9|"), e)
+            pointer v = json.parse(mkJson("|~u00e9|"))
             string esc = json.escape(json.asString(v))
             assert.assertEqI(str.len(esc), 2, 609)
             assert.assertEqI(byteOf(esc, 0), 195, 610)
@@ -602,12 +590,9 @@ suite JsonSuite {
             assert.assertEmpty(json.escape(""), 611)
         }
         case "escape and unescape round-trip": {
-            int e0 = 0
-            pointer v = json.parse(mkJson("|a~nb~|c|"), e0)
+            pointer v = json.parse(mkJson("|a~nb~|c|"))
             string raw = json.asString(v)
-            int e1 = 0
-            string back = json.unescape(json.escape(raw), e1)
-            assert.assertEqI(e1, 0, 612)
+            string back = json.unescape(json.escape(raw))
             assert.assertStr(back, raw, 613)
             json.freeValue(v)
         }
@@ -673,10 +658,16 @@ suite JsonSuite {
             assert.assertStr(json.write(o), mkJson("\{|a|:9,|b|:2\}"), 713)
             json.freeValue(o)
         }
-        case "add and put on the wrong kind add nothing and release the child": {
+        case "add and put on the wrong kind fail, add nothing and release the child": {
             pointer n = json.newInt(1)
-            json.add(n, json.newInt(2))
-            json.put(n, "k", json.newInt(3))
+            handle {
+                json.add(n, json.newInt(2))
+            }
+            assert.assertTrue(error.code == JsonError.WRONG_KIND, 730)
+            handle {
+                json.put(n, "k", json.newInt(3))
+            }
+            assert.assertTrue(error.code == JsonError.WRONG_KIND, 731)
             assert.assertStr(json.write(n), "1", 714)
             json.freeValue(n)
         }
@@ -702,17 +693,13 @@ suite JsonSuite {
         }
         case "parse then write round-trips a document": {
             string doc = mkJson("\{|name|:|fly|,|vers|:[|0.1.0|,|0.2.0|],|ok|:true,|n|:null\}")
-            int e = 0
-            pointer v = json.parse(doc, e)
-            assert.assertEqI(e, 0, 721)
+            pointer v = json.parse(doc)
             assert.assertStr(json.write(v), doc, 722)
             json.freeValue(v)
         }
         case "a control byte survives the parse and write round-trip": {
             string doc = mkJson("\{|k|:|a~nb|\}")
-            int e = 0
-            pointer v = json.parse(doc, e)
-            assert.assertEqI(e, 0, 723)
+            pointer v = json.parse(doc)
             assert.assertStr(json.write(v), doc, 724)
             json.freeValue(v)
         }

@@ -386,6 +386,7 @@ public class CodeGenError {
             cge.br(exitBB)
             cge.position(exitBB)
             CodeGenFailInfo.flushPlace(cge, cge.getErrPtr())
+            CodeGenError.releaseReturned(cge)
             CodeGenTrace.emitExitFail(cge)
             pointer r
             cge.getLLVM().buildRetVoid(cge.getBuilder(), r)
@@ -407,10 +408,41 @@ public class CodeGenError {
             }
         }
         cge.emitFailReturnCleanup()
+        CodeGenError.releaseReturned(cge)
         CodeGenTrace.emitExitFail(cge)
         pointer r
         cge.getLLVM().buildRetVoid(cge.getBuilder(), r)
         cge.setTerminated(true)
+    }
+
+    // releaseReturned — the strings, arrays and struct members the return slots
+    // already hold when the function fails: its caller takes nothing from a call
+    // that fails, so they were leaked (fly-lang/fly#448). A slot is written before
+    // the `return` in two cases only: the local every `return` hands back is built
+    // in it, and `return a, f()` stores `a` before calling `f`. The caller zeroes
+    // the slots, so one not written yet releases nothing.
+    public static void releaseReturned(const CodeGenExpr cge) {
+        SemaFunctionBase fn = cge.getFunction()
+        if fn == null {
+            return
+        }
+        if fn.getOutParamCount() < 2 && fn.buildsReturn() == false {
+            return
+        }
+        for p in fn.getParams() {
+            if p.isSynthetic() == false || p.getLlvmAlloca() == 0 {
+                continue
+            }
+            pointer slot = p.getLlvmAlloca()
+            if CodeGenOwn.structOf(p.getType()) == null {
+                CodeGenOwn.releaseAt(cge, slot, p.getType())
+                continue
+            }
+            // a struct's slot holds the address of the caller's storage
+            pointer obj
+            cge.getLLVM().buildLoad2(cge.getBuilder(), cge.ptrType(), slot, "ret.obj", obj)
+            CodeGenOwn.releaseAt(cge, obj, p.getType())
+        }
     }
 
     // nofailFatal — a failure reached the edge of the nofail function `fn`: print

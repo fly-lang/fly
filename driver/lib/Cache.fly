@@ -1,5 +1,6 @@
 namespace fly.driver
 
+import fly.compiler.basic.quiet
 import fly.compiler.basic.Pooled
 import fly.str
 import fly.hash
@@ -44,8 +45,10 @@ public UrlParts parseUrl(const string gitUrl) {
     // git@host:owner/repo → host/owner/repo
     if str.startsWith(url, "git@") {
         string rest = str.substring(url, 4, str.len(url))
-        int colon = str.indexOf(rest, ":")
-        if colon >= 0 {
+        bool hasColon = false
+        int colon = 0
+        hasColon, colon = str.find(rest, ":")
+        if hasColon {
             string h = str.substring(rest, 0, colon)
             string tail = str.substring(rest, colon + 1, str.len(rest))
             string j = str.concat(h, "/")
@@ -63,17 +66,21 @@ public UrlParts parseUrl(const string gitUrl) {
         url = str.substring(url, 0, str.len(url) - 4)
     }
     // split host/owner/repo on '/'
-    int p1 = str.indexOf(url, "/")
+    bool hasP1 = false
+    int p1 = 0
+    hasP1, p1 = str.find(url, "/")
     string host = url
     string rest = ""
-    if p1 >= 0 {
+    if hasP1 {
         host = str.substring(url, 0, p1)
         rest = str.substring(url, p1 + 1, str.len(url))
     }
-    int p2 = str.indexOf(rest, "/")
+    bool hasP2 = false
+    int p2 = 0
+    hasP2, p2 = str.find(rest, "/")
     string owner = rest
     string repo = rest
-    if p2 >= 0 {
+    if hasP2 {
         owner = str.substring(rest, 0, p2)
         repo = str.substring(rest, p2 + 1, str.len(rest))
     }
@@ -97,13 +104,19 @@ public bool isLocalGitUrl(const string url) {
             return true             // a drive: `C:` is not a host
         }
     }
-    int colon = str.indexOf(url, ":")
-    if colon < 0 {
+    bool hasColon = false
+    int colon = 0
+    hasColon, colon = str.find(url, ":")
+    if hasColon == false {
         return true
     }
-    int slash = str.indexOf(url, "/")
-    int back = str.indexOf(url, "\\")
-    bool before = (slash < 0 || colon < slash) && (back < 0 || colon < back)
+    bool hasSlash = false
+    int slash = 0
+    hasSlash, slash = str.find(url, "/")
+    bool hasBack = false
+    int back = 0
+    hasBack, back = str.find(url, "\\")
+    bool before = (hasSlash == false || colon < slash) && (hasBack == false || colon < back)
     return before == false
 }
 
@@ -157,11 +170,13 @@ public class Cache {
     public Cache() {
         // FLYLANG_CACHE — the package cache directory itself; else the OS-standard
         // default ~/.fly/cache (HOME is an OS convention, not a fly config knob).
-        string flyCache = env.get("FLYLANG_CACHE")
+        string flyCache = ""
+        _, flyCache = env.find("FLYLANG_CACHE")
         if str.isEmpty(flyCache) == false {
             this.root = flyCache
         } else {
-            string home = env.get("HOME")
+            string home = ""
+            _, home = env.find("HOME")
             string dotfly = path.join(home, ".fly")
             this.root = path.join(dotfly, "cache")
         }
@@ -199,7 +214,7 @@ public class Cache {
 
     public void clean() {
         if fs.isDir(this.root) {
-            fs.del(this.root)
+            quiet.del(this.root)
             fs.dirCreateAll(this.root, 493)
             io.printLn(str.concat("Cache cleared: ", this.root))
         }

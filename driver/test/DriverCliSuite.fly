@@ -375,9 +375,10 @@ suite DriverCliSuite {
             // fly-lang/fly#354: on Linux and macOS lib/ holds the compiler
             // library next to LLVM and the shared runtime; a program that reads
             // lib/ through -L (fly-registry, a user's program) links none of them
-            string tmp = env.get("TMPDIR")
+            string tmp = ""
+            _, tmp = env.find("TMPDIR")
             if str.isEmpty(tmp) {
-                tmp = env.get("TEMP")
+                _, tmp = env.find("TEMP")
             }
             if str.isEmpty(tmp) {
                 tmp = "/tmp"

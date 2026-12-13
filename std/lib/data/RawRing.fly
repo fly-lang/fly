@@ -1,5 +1,7 @@
 namespace fly.data
 
+import fly.error.RuntimeError
+
 // RawRing<T> — the circular buffer under Queue and Deque (fly-lang/fly#387):
 // elements added and taken at both ends in O(1), in a power-of-two block where
 // the element at position i sits at slot (head + i) & (cap - 1). A building block
@@ -32,13 +34,14 @@ public final class RawRing<T> {
         return this.len
     }
 
-    // get — the element at position `idx` from the front; the zero value of T
-    // past the end.
+    // get — the element at position `idx` from the front; past the end it fails
+    // with RuntimeError.INDEX.
     public T get(const pointer idx) {
-        T res
-        if idx < this.len {
-            fly.llvm.slotReadT(this.items, this.slot(idx) * this.stride, res)
+        if idx >= this.len {
+            fail RuntimeError.INDEX, "index out of range"
         }
+        T res
+        fly.llvm.slotReadT(this.items, this.slot(idx) * this.stride, res)
         return res
     }
 
@@ -58,13 +61,13 @@ public final class RawRing<T> {
         this.len = this.len + 1
     }
 
-    // removeFirst — the first element, taken out: the caller owns it. The zero
-    // value of T when the buffer is empty.
+    // removeFirst — the first element, taken out: the caller owns it. An empty
+    // buffer fails with DataError.EMPTY.
     public T removeFirst() {
-        T res
         if this.len == 0 {
-            return res
+            fail DataError.EMPTY, "empty container"
         }
+        T res
         fly.llvm.slotReadT(this.items, this.head * this.stride, res)
         T probe
         fly.llvm.slotFreeT(this.items, this.head * this.stride, probe)
@@ -73,13 +76,13 @@ public final class RawRing<T> {
         return res
     }
 
-    // removeLast — the last element, taken out: the caller owns it. The zero
-    // value of T when the buffer is empty.
+    // removeLast — the last element, taken out: the caller owns it. An empty
+    // buffer fails with DataError.EMPTY.
     public T removeLast() {
-        T res
         if this.len == 0 {
-            return res
+            fail DataError.EMPTY, "empty container"
         }
+        T res
         pointer last = this.slot(this.len - 1)
         fly.llvm.slotReadT(this.items, last * this.stride, res)
         T probe

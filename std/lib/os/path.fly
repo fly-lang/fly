@@ -6,6 +6,12 @@ import fly.os.env
 import fly.mem
 import fly.str
 
+// PathError — the failures of fly.os.path (fly-lang/fly#452).
+public enum PathError {
+    // rel of two paths with no relative path between them
+    NO_RELATIVE_PATH = 1
+}
+
 // ── Private helpers ───────────────────────────────────────────────────────────
 
 // Copy a Fly string into a fresh null-terminated C-string buffer.
@@ -723,7 +729,7 @@ public string rel(const string base, const string target) {
     // "../../D:/b".
     string root = rootOf(nb)
     if str.equals(root, rootOf(nt)) == false {
-        fail 1, "rel: no relative path from '{base}' to '{target}': different roots"
+        fail PathError.NO_RELATIVE_PATH, "rel: no relative path from '{base}' to '{target}': different roots"
     }
     // a drive letter is one drive in either case: `C:` and `c:` match
     bool drive = str.len(root) == 2
@@ -793,7 +799,7 @@ public string rel(const string base, const string target) {
     // leads to, which the strings do not hold: rel("../a", "b") is not
     // "../../b" (fly-lang/fly#344).
     if hasDotDot(nb, b_start, blen) {
-        fail 1, "rel: no relative path from '{base}' to '{target}': the base climbs out of '..'"
+        fail PathError.NO_RELATIVE_PATH, "rel: no relative path from '{base}' to '{target}': the base climbs out of '..'"
     }
 
     int dotdot_count = 0

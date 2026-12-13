@@ -294,8 +294,10 @@ public Arch archFromName(const string name) {
 // shared cursor pattern is not available) leave splitting to tripleParse. This
 // helper returns the head; tripleParse advances the tail itself.
 public string tripleHead(const string s) {
-    int p = str.indexOf(s, "-")
-    if p < 0 {
+    bool hasP = false
+    int p = 0
+    hasP, p = str.find(s, "-")
+    if hasP == false {
         return s
     }
     return str.substring(s, 0, p)
@@ -303,8 +305,10 @@ public string tripleHead(const string s) {
 
 // tripleTail — the remainder of `s` after the first '-' ("" if there is none).
 public string tripleTail(const string s) {
-    int p = str.indexOf(s, "-")
-    if p < 0 {
+    bool hasP = false
+    int p = 0
+    hasP, p = str.find(s, "-")
+    if hasP == false {
         return ""
     }
     return str.substring(s, p + 1, str.len(s))

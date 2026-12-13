@@ -1,5 +1,6 @@
 namespace fly.driver
 
+import fly.compiler.basic.quiet
 import fly.compiler.basic.*
 import fly.compiler.target.*
 import fly.compiler.frontend.FrontendOptions
@@ -231,11 +232,11 @@ public class ToolChain {
             }
         }
         if str.isEmpty(p) == false {
-            return proc.exec(p, h) == 0
+            return quiet.exec(p, h) == 0
         }
-        int rc = proc.exec(prog, h)
+        int rc = quiet.exec(prog, h)
         if notStarted(rc) {
-            rc = proc.exec(alt, h)
+            rc = quiet.exec(alt, h)
         }
         if notStarted(rc) {
             io.printErrLn("error: linker not found: {prog} / {alt}")
@@ -257,7 +258,7 @@ public class ToolChain {
         }
         pointer h = proc.argsNew()
         proc.argsAdd(h, outFile)
-        int rc = proc.exec(p, h)
+        int rc = quiet.exec(p, h)
         proc.argsFree(h)
         if notStarted(rc) {
             io.printErrLn("warning: dsymutil not found: the program has no debug information")
@@ -404,9 +405,9 @@ public class ToolChain {
         if fs.exists(rt) == false {
             return true
         }
-        fly.os.fs.Stat rs = fs.stat(rt)
-        fly.os.fs.Stat ss = fs.stat(this.GetStdLibPath())
-        fly.os.fs.Stat us = fs.stat(this.GetRuntimeLibPath())
+        fly.os.fs.Stat rs = quiet.stat(rt)
+        fly.os.fs.Stat ss = quiet.stat(this.GetStdLibPath())
+        fly.os.fs.Stat us = quiet.stat(this.GetRuntimeLibPath())
         return rs.mtime_sec < ss.mtime_sec || rs.mtime_sec < us.mtime_sec
     }
 
@@ -1113,8 +1114,10 @@ public class ToolChain {
             string rest = this.llvmLibDirCandidates(path.dirname(exe))
             while str.isEmpty(rest) == false {
                 string cand = rest
-                int sep = str.indexOf(rest, ";")
-                if sep >= 0 {
+                bool hasSep = false
+                int sep = 0
+                hasSep, sep = str.find(rest, ";")
+                if hasSep {
                     cand = str.substring(rest, 0, sep)
                     // distinct temp: `x = substring(x, …)` would self-alias
                     string tail = str.substring(rest, sep + 1, str.len(rest))
@@ -1657,8 +1660,10 @@ public class ToolChain {
             string rest = this.builtinsCandidates(path.dirname(exe), major, tripleDir)
             while str.isEmpty(rest) == false {
                 string cand = rest
-                int sep = str.indexOf(rest, ";")
-                if sep >= 0 {
+                bool hasSep = false
+                int sep = 0
+                hasSep, sep = str.find(rest, ";")
+                if hasSep {
                     cand = str.substring(rest, 0, sep)
                     // distinct temp: `x = substring(x, …)` would self-alias
                     string tail = str.substring(rest, sep + 1, str.len(rest))

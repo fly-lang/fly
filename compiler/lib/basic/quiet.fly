@@ -1,0 +1,117 @@
+namespace fly.compiler.basic.quiet
+
+import fly.os.fs
+import fly.os.proc
+import fly.os.fs.DirEntries
+import fly.os.fs.Stat
+
+// ─────────────────────────────────────────────────────────────────────────────
+// quiet — the file reads of the toolchain that take "not there" for an answer.
+//
+// fly.os.fs fails when a file is missing or cannot be read (fly-lang/fly#450). The
+// compiler, the driver and the tools often ask about a file that may well not be
+// there (a header, a fingerprint, a cache entry) and go on with nothing: these
+// functions give them the empty answer in place of the failure. What is written
+// is never quiet: a file that cannot be written fails.
+// ─────────────────────────────────────────────────────────────────────────────
+
+// readStr — the text of `path`; "" when it is missing or cannot be read.
+public string readStr(const string path) {
+    string text = ""
+    handle {
+        text = fs.readStr(path)
+    }
+    return text
+}
+
+// readBytes — the bytes of `path` as they are; "" when it is missing or cannot
+// be read.
+public string readBytes(const string path) {
+    string bytes = ""
+    handle {
+        bytes = fs.readBytes(path)
+    }
+    return bytes
+}
+
+// dirRead — the entries of the directory `path`, for the caller to release
+// (fs.dirEntriesFree); none when it is missing or is no directory.
+public DirEntries dirRead(const string path) {
+    DirEntries res = new DirEntries()
+    handle {
+        res = fs.dirRead(path)
+    }
+    return res
+}
+
+// stat — the state of `path`; every field 0 when nothing has that name.
+public Stat stat(const string path) {
+    Stat res = new Stat()
+    handle {
+        res = fs.stat(path)
+    }
+    return res
+}
+
+// size — the size of the file `path`; 0 when nothing has that name.
+public ulong size(const string path) {
+    ulong n = 0
+    handle {
+        n = fs.size(path)
+    }
+    return n
+}
+
+// del — the file `path` is removed, if it is there and can be.
+public void del(const string path) {
+    handle {
+        fs.del(path)
+    }
+}
+
+// ── Programs ─────────────────────────────────────────────────────────────────
+//
+// fly.os.proc fails when a program cannot be started. The driver tries one
+// program and then another (a linker, git), and tells "not there" from "it
+// failed" by the result: here a program that cannot be started is -1.
+
+// exec — proc.exec; -1 when the program cannot be started.
+public int exec(const string prog, const pointer args) {
+    int rc = 0 - 1
+    handle {
+        rc = proc.exec(prog, args)
+    }
+    return rc
+}
+
+// run — proc.run; -1 when the program cannot be started.
+public int run(const string prog) {
+    return exec(prog, 0)
+}
+
+// execCapture — proc.execCapture; -1 when the program cannot be started.
+public int execCapture(const string prog, const pointer args, const string outPath) {
+    int rc = 0 - 1
+    handle {
+        rc = proc.execCapture(prog, args, outPath)
+    }
+    return rc
+}
+
+// execCaptureAll — proc.execCaptureAll; -1 when the program cannot be started.
+public int execCaptureAll(const string prog, const pointer args, const string outPath, const string errPath) {
+    int rc = 0 - 1
+    handle {
+        rc = proc.execCaptureAll(prog, args, outPath, errPath)
+    }
+    return rc
+}
+
+// start — proc.start; 0 when the program cannot be started.
+public pointer start(const string prog, const pointer args, const string logPath) {
+    pointer h = 0
+    handle {
+        h = proc.start(prog, args, logPath)
+    }
+    return h
+}

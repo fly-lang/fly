@@ -436,9 +436,7 @@ suite RegistryHandlerSuite {
             assert.assertEqI(str.len(r.body), str.len(tgz), 911)
             assert.assertStr(r.body, tgz, 912)
             // And what came back is still a valid archive, not text-mangled.
-            int ge = 0
-            targz.gunzip(r.body, ge)
-            assert.assertEqI(ge, 0, 913)
+            assert.assertTrue(str.len(targz.gunzip(r.body)) > 0, 913)
             fs.dirDeleteAll(d)
             delete r
             delete h

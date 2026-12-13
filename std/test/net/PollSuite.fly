@@ -1,4 +1,5 @@
 import fly.net
+import fly.error.RuntimeError
 import fly.str
 import fly.mem
 import fly.os.env
@@ -6,10 +7,17 @@ import fly.os.time
 import fly.os.time.Time
 import fly.assert
 
+// envSet — the environment variable `name` is set to something.
+private bool envSet(const string name) {
+    string v = ""
+    _, v = env.find(name)
+    return str.isEmpty(v) == false
+}
+
 // skipSockets — see NetSuite; gates every case that opens a socket so a
 // sandboxed CI reports green-but-skipped instead of a wall of red.
 private bool skipSockets() {
-    return str.isEmpty(env.get("FLY_SKIP_NET_TESTS")) == false
+    return envSet("FLY_SKIP_NET_TESTS")
 }
 
 // msSince — milliseconds between two monotonic readings.
@@ -38,8 +46,8 @@ long msSince(const Time a, const Time b) {
 // documents: connect() to a listening socket completes without an accept(),
 // so one thread can build a connected pair.
 //
-// Every wait uses a bounded timeout. An unbounded pollWait in a test would hang
-// the suite rather than fail it, because `fail` does not abort a case.
+// Every wait uses a bounded timeout: an unbounded pollWait in a test would hang
+// the suite rather than fail it.
 //
 // Assert codes: 1xx set lifecycle, 2xx add/remove/set bookkeeping,
 // 3xx readiness, 4xx timeouts and errors.
@@ -61,15 +69,22 @@ suite PollSuite {
             assert.assertEqI(net.pollErr(), 4, 105)
             assert.assertEqI(net.pollHup(), 8, 106)
         }
-        case "every accessor tolerates a null set": {
+        case "the readers tolerate a null set, set and remove fail with INDEX": {
             assert.assertEqI(net.pollCount(0), 0, 107)
             assert.assertEqI(net.pollAdd(0, 1, 1), 0 - 1, 108)
-            assert.assertFalse(net.pollSet(0, 0, 1), 109)
-            assert.assertFalse(net.pollRemove(0, 0), 110)
+            handle {
+                net.pollSet(0, 0, 1)
+            }
+            assert.assertTrue(error.code == RuntimeError.INDEX, 109)
+            handle {
+                net.pollRemove(0, 0)
+            }
+            assert.assertTrue(error.code == RuntimeError.INDEX, 110)
             assert.assertEqL(net.pollSocketAt(0, 0), 0 - 1, 111)
             assert.assertEqI(net.pollEventsAt(0, 0), 0, 112)
             assert.assertEqI(net.pollRevents(0, 0), 0, 113)
-            assert.assertEqI(net.pollWait(0, 0), 0 - 1, 114)
+            // a null set has nothing ready
+            assert.assertEqI(net.pollWait(0, 0), 0, 114)
             net.pollFree(0)
         }
         case "waiting on an empty set is an immediate zero": {
@@ -126,18 +141,31 @@ suite PollSuite {
                 net.close(first)
             }
         }
-        case "set changes what an entry watches": {
+        case "set changes what an entry watches, and fails with INDEX out of range": {
             if skipSockets() {
                 assert.assertTrue(true, 211)
             } else {
                 pointer ps = net.pollNew()
                 long s = net.socket()
                 net.pollAdd(ps, s, net.pollRead())
-                assert.assertTrue(net.pollSet(ps, 0, net.pollWrite()), 211)
-                assert.assertEqI(net.pollEventsAt(ps, 0), net.pollWrite(), 212)
-                assert.assertFalse(net.pollSet(ps, 5, net.pollRead()), 213)
+                net.pollSet(ps, 0, net.pollWrite())
+                int watched = net.pollEventsAt(ps, 0)
+                handle {
+                    net.pollSet(ps, 5, net.pollRead())
+                }
+                bool past = error.code == RuntimeError.INDEX
+                handle {
+                    net.pollSet(ps, 0 - 1, net.pollRead())
+                }
+                bool before = error.code == RuntimeError.INDEX
+                // a refused set changes nothing
+                int after = net.pollEventsAt(ps, 0)
                 net.pollFree(ps)
                 net.close(s)
+                assert.assertEqI(watched, net.pollWrite(), 212)
+                assert.assertTrue(past, 213)
+                assert.assertTrue(before, 223)
+                assert.assertEqI(after, net.pollWrite(), 224)
             }
         }
         case "remove moves the LAST entry into the hole": {
@@ -153,15 +181,25 @@ suite PollSuite {
                 net.pollAdd(ps, a, net.pollRead())
                 net.pollAdd(ps, b, net.pollRead())
                 net.pollAdd(ps, c, net.pollRead())
-                assert.assertTrue(net.pollRemove(ps, 0), 214)
-                assert.assertEqI(net.pollCount(ps), 2, 215)
-                assert.assertEqL(net.pollSocketAt(ps, 0), c, 216)
-                assert.assertEqL(net.pollSocketAt(ps, 1), b, 217)
-                assert.assertFalse(net.pollRemove(ps, 9), 218)
+                net.pollRemove(ps, 0)
+                int left = net.pollCount(ps)
+                long at0 = net.pollSocketAt(ps, 0)
+                long at1 = net.pollSocketAt(ps, 1)
+                // out of range: fails with INDEX and removes nothing
+                handle {
+                    net.pollRemove(ps, 9)
+                }
+                bool past = error.code == RuntimeError.INDEX
+                int still = net.pollCount(ps)
                 net.pollFree(ps)
                 net.close(a)
                 net.close(b)
                 net.close(c)
+                assert.assertEqI(left, 2, 215)
+                assert.assertEqL(at0, c, 216)
+                assert.assertEqL(at1, b, 217)
+                assert.assertTrue(past, 218)
+                assert.assertEqI(still, 2, 225)
             }
         }
         case "out-of-range reads are neutral, not faults": {
@@ -183,21 +221,18 @@ suite PollSuite {
                 long srv = net.listenOn(net.loopback(), 0, 4)
                 int port = net.localPort(srv)
                 long cli = net.socket()
-                bool ok = net.connect(cli, net.loopback(), port)
-                assert.assertTrue(ok, 301)
-                if ok {
-                    long acc = net.accept(srv)
-                    net.sendStr(cli, "ping")
+                net.connect(cli, net.loopback(), port)
+                long acc = net.accept(srv)
+                net.sendStr(cli, "ping")
 
-                    pointer ps = net.pollNew()
-                    int idx = net.pollAdd(ps, acc, net.pollRead())
-                    assert.assertEqI(net.pollWait(ps, 3000), 1, 302)
-                    assert.assertTrue(net.pollIsReady(ps, idx, net.pollRead()), 303)
-                    // and the data really is there
-                    assert.assertStr(net.recvStr(acc, 16), "ping", 304)
-                    net.pollFree(ps)
-                    net.close(acc)
-                }
+                pointer ps = net.pollNew()
+                int idx = net.pollAdd(ps, acc, net.pollRead())
+                assert.assertEqI(net.pollWait(ps, 3000), 1, 302)
+                assert.assertTrue(net.pollIsReady(ps, idx, net.pollRead()), 303)
+                // and the data really is there
+                assert.assertStr(net.recvStr(acc, 16), "ping", 304)
+                net.pollFree(ps)
+                net.close(acc)
                 net.close(cli)
                 net.close(srv)
             }
@@ -212,22 +247,19 @@ suite PollSuite {
                 long srv = net.listenOn(net.loopback(), 0, 4)
                 int port = net.localPort(srv)
                 long cli = net.socket()
-                bool ok = net.connect(cli, net.loopback(), port)
-                assert.assertTrue(ok, 305)
-                if ok {
-                    long acc = net.accept(srv)
-                    pointer ps = net.pollNew()
-                    int idx = net.pollAdd(ps, acc, net.pollRead())
-                    Time t0 = time.monotonic()
-                    assert.assertEqI(net.pollWait(ps, 300), 0, 306)
-                    Time t1 = time.monotonic()
-                    long ms = msSince(t0, t1)
-                    assert.assertTrue(ms >= 100, 307)      // really waited
-                    assert.assertTrue(ms < 30000, 308)     // and came back
-                    assert.assertEqI(net.pollRevents(ps, idx), 0, 309)
-                    net.pollFree(ps)
-                    net.close(acc)
-                }
+                net.connect(cli, net.loopback(), port)
+                long acc = net.accept(srv)
+                pointer ps = net.pollNew()
+                int idx = net.pollAdd(ps, acc, net.pollRead())
+                Time t0 = time.monotonic()
+                assert.assertEqI(net.pollWait(ps, 300), 0, 306)
+                Time t1 = time.monotonic()
+                long ms = msSince(t0, t1)
+                assert.assertTrue(ms >= 100, 307)      // really waited
+                assert.assertTrue(ms < 30000, 308)     // and came back
+                assert.assertEqI(net.pollRevents(ps, idx), 0, 309)
+                net.pollFree(ps)
+                net.close(acc)
                 net.close(cli)
                 net.close(srv)
             }
@@ -239,17 +271,14 @@ suite PollSuite {
                 long srv = net.listenOn(net.loopback(), 0, 4)
                 int port = net.localPort(srv)
                 long cli = net.socket()
-                bool ok = net.connect(cli, net.loopback(), port)
-                assert.assertTrue(ok, 310)
-                if ok {
-                    long acc = net.accept(srv)
-                    pointer ps = net.pollNew()
-                    int idx = net.pollAdd(ps, cli, net.pollWrite())
-                    assert.assertEqI(net.pollWait(ps, 3000), 1, 311)
-                    assert.assertTrue(net.pollIsReady(ps, idx, net.pollWrite()), 312)
-                    net.pollFree(ps)
-                    net.close(acc)
-                }
+                net.connect(cli, net.loopback(), port)
+                long acc = net.accept(srv)
+                pointer ps = net.pollNew()
+                int idx = net.pollAdd(ps, cli, net.pollWrite())
+                assert.assertEqI(net.pollWait(ps, 3000), 1, 311)
+                assert.assertTrue(net.pollIsReady(ps, idx, net.pollWrite()), 312)
+                net.pollFree(ps)
+                net.close(acc)
                 net.close(cli)
                 net.close(srv)
             }
@@ -268,18 +297,15 @@ suite PollSuite {
                 net.pollFree(idle)
 
                 long cli = net.socket()
-                bool ok = net.connect(cli, net.loopback(), port)
-                assert.assertTrue(ok, 314)
-                if ok {
-                    pointer ps = net.pollNew()
-                    int idx = net.pollAdd(ps, srv, net.pollRead())
-                    assert.assertEqI(net.pollWait(ps, 3000), 1, 315)
-                    assert.assertTrue(net.pollIsReady(ps, idx, net.pollRead()), 316)
-                    long acc = net.accept(srv)
-                    assert.assertTrue(acc >= 0, 317)
-                    net.pollFree(ps)
-                    net.close(acc)
-                }
+                net.connect(cli, net.loopback(), port)
+                pointer ps = net.pollNew()
+                int idx = net.pollAdd(ps, srv, net.pollRead())
+                assert.assertEqI(net.pollWait(ps, 3000), 1, 315)
+                assert.assertTrue(net.pollIsReady(ps, idx, net.pollRead()), 316)
+                long acc = net.accept(srv)
+                assert.assertTrue(acc >= 0, 317)
+                net.pollFree(ps)
+                net.close(acc)
                 net.close(cli)
                 net.close(srv)
             }
@@ -294,29 +320,23 @@ suite PollSuite {
                 long srv = net.listenOn(net.loopback(), 0, 4)
                 int port = net.localPort(srv)
                 long cliA = net.socket()
-                bool okA = net.connect(cliA, net.loopback(), port)
-                assert.assertTrue(okA, 318)
-                if okA {
-                    long accA = net.accept(srv)
-                    long cliB = net.socket()
-                    bool okB = net.connect(cliB, net.loopback(), port)
-                    assert.assertTrue(okB, 319)
-                    if okB {
-                        long accB = net.accept(srv)
-                        net.sendStr(cliB, "hello")
+                net.connect(cliA, net.loopback(), port)
+                long accA = net.accept(srv)
+                long cliB = net.socket()
+                net.connect(cliB, net.loopback(), port)
+                long accB = net.accept(srv)
+                net.sendStr(cliB, "hello")
 
-                        pointer ps = net.pollNew()
-                        int iA = net.pollAdd(ps, accA, net.pollRead())
-                        int iB = net.pollAdd(ps, accB, net.pollRead())
-                        assert.assertEqI(net.pollWait(ps, 3000), 1, 320)
-                        assert.assertFalse(net.pollIsReady(ps, iA, net.pollRead()), 321)
-                        assert.assertTrue(net.pollIsReady(ps, iB, net.pollRead()), 322)
-                        net.pollFree(ps)
-                        net.close(accB)
-                        net.close(cliB)
-                    }
-                    net.close(accA)
-                }
+                pointer ps = net.pollNew()
+                int iA = net.pollAdd(ps, accA, net.pollRead())
+                int iB = net.pollAdd(ps, accB, net.pollRead())
+                assert.assertEqI(net.pollWait(ps, 3000), 1, 320)
+                assert.assertFalse(net.pollIsReady(ps, iA, net.pollRead()), 321)
+                assert.assertTrue(net.pollIsReady(ps, iB, net.pollRead()), 322)
+                net.pollFree(ps)
+                net.close(accB)
+                net.close(cliB)
+                net.close(accA)
                 net.close(cliA)
                 net.close(srv)
             }
@@ -333,22 +353,19 @@ suite PollSuite {
                 long srv = net.listenOn(net.loopback(), 0, 4)
                 int port = net.localPort(srv)
                 long cli = net.socket()
-                bool ok = net.connect(cli, net.loopback(), port)
-                assert.assertTrue(ok, 323)
-                if ok {
-                    long acc = net.accept(srv)
-                    net.close(cli)
-                    pointer ps = net.pollNew()
-                    int idx = net.pollAdd(ps, acc, net.pollRead())
-                    assert.assertTrue(net.pollWait(ps, 3000) >= 1, 324)
-                    int gone = net.pollRead() | net.pollHup() | net.pollErr()
-                    assert.assertTrue(net.pollIsReady(ps, idx, gone), 325)
-                    pointer buf = mem.alloc(16)
-                    assert.assertEqL(net.recv(acc, buf, 16), 0, 326)   // EOF
-                    mem.free(buf, 16)
-                    net.pollFree(ps)
-                    net.close(acc)
-                }
+                net.connect(cli, net.loopback(), port)
+                long acc = net.accept(srv)
+                net.close(cli)
+                pointer ps = net.pollNew()
+                int idx = net.pollAdd(ps, acc, net.pollRead())
+                assert.assertTrue(net.pollWait(ps, 3000) >= 1, 324)
+                int gone = net.pollRead() | net.pollHup() | net.pollErr()
+                assert.assertTrue(net.pollIsReady(ps, idx, gone), 325)
+                pointer buf = mem.alloc(16)
+                assert.assertEqL(net.recv(acc, buf, 16), 0, 326)   // EOF
+                mem.free(buf, 16)
+                net.pollFree(ps)
+                net.close(acc)
                 net.close(srv)
             }
         }
@@ -379,21 +396,18 @@ suite PollSuite {
                 long srv = net.listenOn(net.loopback(), 0, 4)
                 int port = net.localPort(srv)
                 long cli = net.socket()
-                bool ok = net.connect(cli, net.loopback(), port)
-                assert.assertTrue(ok, 403)
-                if ok {
-                    long acc = net.accept(srv)
-                    net.sendStr(cli, "x")
-                    pointer ps = net.pollNew()
-                    int idx = net.pollAdd(ps, acc, net.pollRead())
-                    assert.assertEqI(net.pollWait(ps, 3000), 1, 404)
-                    assert.assertTrue(net.pollIsReady(ps, idx, net.pollRead()), 405)
-                    net.recvStr(acc, 16)                       // drain it
-                    assert.assertEqI(net.pollWait(ps, 200), 0, 406)
-                    assert.assertEqI(net.pollRevents(ps, idx), 0, 407)
-                    net.pollFree(ps)
-                    net.close(acc)
-                }
+                net.connect(cli, net.loopback(), port)
+                long acc = net.accept(srv)
+                net.sendStr(cli, "x")
+                pointer ps = net.pollNew()
+                int idx = net.pollAdd(ps, acc, net.pollRead())
+                assert.assertEqI(net.pollWait(ps, 3000), 1, 404)
+                assert.assertTrue(net.pollIsReady(ps, idx, net.pollRead()), 405)
+                net.recvStr(acc, 16)                       // drain it
+                assert.assertEqI(net.pollWait(ps, 200), 0, 406)
+                assert.assertEqI(net.pollRevents(ps, idx), 0, 407)
+                net.pollFree(ps)
+                net.close(acc)
                 net.close(cli)
                 net.close(srv)
             }

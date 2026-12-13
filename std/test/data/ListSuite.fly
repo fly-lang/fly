@@ -1,6 +1,7 @@
 import fly.assert
 import fly.str
 import fly.data.List
+import fly.error.RuntimeError
 import fly.data.Comparable
 import fly.data.Equatable
 
@@ -11,10 +12,12 @@ import fly.data.Equatable
 //   add()     stride-init, first-alloc (items == 0 → mem_alloc), grow
 //             (mem_realloc), no-grow fast path
 //   get()     in range; idx == len; idx far past len; "negative" index (an int
-//             -1 widens to the unsigned pointer max → out of range) → default T
-//   set()     in range (frees the old slot); idx >= len → no-op
+//             -1 widens to the unsigned pointer max → out of range) → fails
+//             with RuntimeError.INDEX
+//   set()     in range (frees the old slot); idx >= len → fails with
+//             RuntimeError.INDEX
 //   remove()  first (memmove), middle (memmove), last (rest == 0, no memmove),
-//             idx >= len → no-op
+//             idx >= len → fails with RuntimeError.INDEX
 //   clear()   frees every live slot, keeps the buffer for reuse
 //   clear()   on a never-used list (items == 0); delete on a populated one
 //
@@ -127,25 +130,39 @@ suite ListSuite {
             assert.assertEqL(l.get(2), 30, 106)
             delete l
         }
-        case "get out of bounds yields default T": {
+        case "get out of bounds fails with RuntimeError.INDEX": {
             List<long> l = new List<long>()
             l.add(10)
-            assert.assertEqL(l.get(1), 0, 107)        // exactly at len
-            assert.assertEqL(l.get(99), 0, 108)       // far past len
+            handle {
+                l.get(1)
+            }
+            assert.assertTrue(error.code == RuntimeError.INDEX, 107)
+            handle {
+                l.get(99)
+            }
+            assert.assertTrue(error.code == RuntimeError.INDEX, 108)
             int neg = 0 - 1                            // widens to pointer max
-            assert.assertEqL(l.get(neg), 0, 109)
+            handle {
+                l.get(neg)
+            }
+            assert.assertTrue(error.code == RuntimeError.INDEX, 109)
+            assert.assertEqI((int)l.size(), 1, 111)
+            assert.assertEqL(l.get(0), 10, 112)
             delete l
         }
-        case "get out of bounds on an empty list": {
+        case "get out of bounds on an empty list fails": {
             // len == 0 and items == 0: the `idx < len` guard must reject before
             // any load from the null buffer.
             List<long> l = new List<long>()
-            assert.assertEqL(l.get(0), 0, 110)
+            handle {
+                l.get(0)
+            }
+            assert.assertTrue(error.code == RuntimeError.INDEX, 110)
             delete l
         }
     }
 
-    // ── set / remove, including the no-op guards ─────────────────────────────
+    // ── set / remove, including the out-of-range guards ──────────────────────
     void mutateTest() {
         case "set in range": {
             List<long> l = new List<long>()
@@ -158,11 +175,17 @@ suite ListSuite {
             assert.assertEqI((int)l.size(), 2, 203)
             delete l
         }
-        case "set out of range is a no-op": {
+        case "set out of range fails with RuntimeError.INDEX": {
             List<long> l = new List<long>()
             l.add(10)
-            l.set(1, 99)                               // idx == len
-            l.set(500, 99)                             // far past len
+            handle {
+                l.set(1, 99)                           // idx == len
+            }
+            assert.assertTrue(error.code == RuntimeError.INDEX, 220)
+            handle {
+                l.set(500, 99)                         // far past len
+            }
+            assert.assertTrue(error.code == RuntimeError.INDEX, 221)
             assert.assertEqI((int)l.size(), 1, 204)
             assert.assertEqL(l.get(0), 10, 205)
             delete l
@@ -197,14 +220,23 @@ suite ListSuite {
             l.remove(1)
             assert.assertEqI((int)l.size(), 1, 212)
             assert.assertEqL(l.get(0), 10, 213)
-            assert.assertEqL(l.get(1), 0, 214)
+            handle {
+                l.get(1)
+            }
+            assert.assertTrue(error.code == RuntimeError.INDEX, 214)
             delete l
         }
-        case "remove out of range is a no-op": {
+        case "remove out of range fails with RuntimeError.INDEX": {
             List<long> l = new List<long>()
             l.add(10)
-            l.remove(1)                                // idx == len
-            l.remove(400)
+            handle {
+                l.remove(1)                            // idx == len
+            }
+            assert.assertTrue(error.code == RuntimeError.INDEX, 222)
+            handle {
+                l.remove(400)
+            }
+            assert.assertTrue(error.code == RuntimeError.INDEX, 223)
             assert.assertEqI((int)l.size(), 1, 215)
             assert.assertEqL(l.get(0), 10, 216)
             delete l
@@ -284,7 +316,10 @@ suite ListSuite {
             l.add(3)
             l.clear()
             assert.assertEqI((int)l.size(), 0, 401)
-            assert.assertEqL(l.get(0), 0, 402)
+            handle {
+                l.get(0)
+            }
+            assert.assertTrue(error.code == RuntimeError.INDEX, 402)
             l.add(9)
             assert.assertEqI((int)l.size(), 1, 403)
             assert.assertEqL(l.get(0), 9, 404)
@@ -357,11 +392,19 @@ suite ListSuite {
             assert.assertStr(ls.get(0), "two", 515)
             delete ls
         }
-        case "out-of-range get yields the empty string": {
+        case "out-of-range get fails with RuntimeError.INDEX": {
             List<string> ls = new List<string>()
             ls.add("only")
-            assert.assertEmpty(ls.get(1), 516)
-            assert.assertEmpty(ls.get(77), 517)
+            handle {
+                ls.get(1)
+            }
+            assert.assertTrue(error.code == RuntimeError.INDEX, 516)
+            handle {
+                ls.get(77)
+            }
+            assert.assertTrue(error.code == RuntimeError.INDEX, 517)
+            assert.assertEqI((int)ls.size(), 1, 521)
+            assert.assertStr(ls.get(0), "only", 522)
             delete ls
         }
         case "string list grows across reallocs": {
@@ -394,7 +437,10 @@ suite ListSuite {
             lb.add(false)
             assert.assertTrue(lb.get(0), 602)
             assert.assertFalse(lb.get(1), 603)
-            assert.assertFalse(lb.get(2), 604)         // default T is false
+            handle {
+                lb.get(2)
+            }
+            assert.assertTrue(error.code == RuntimeError.INDEX, 604)
             delete lb
         }
         case "List<double>": {
@@ -403,7 +449,10 @@ suite ListSuite {
             ld.add(0.0 - 2.25)
             assert.assertApprox(ld.get(0), 1.5, 605)
             assert.assertApprox(ld.get(1), 0.0 - 2.25, 606)
-            assert.assertApprox(ld.get(2), 0.0, 607)   // default T is 0.0
+            handle {
+                ld.get(2)
+            }
+            assert.assertTrue(error.code == RuntimeError.INDEX, 607)
             delete ld
         }
         case "class handles are borrowed, not cloned": {

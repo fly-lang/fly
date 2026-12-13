@@ -1,5 +1,6 @@
 namespace fly.compiler.codegen.test.trace
 
+import fly.compiler.basic.quiet
 import fly.compiler.basic.*
 import fly.compiler.ast.*
 import fly.compiler.parser.*
@@ -7,7 +8,6 @@ import fly.compiler.sema.*
 import fly.compiler.codegen.*
 import fly.data.*
 import fly.assert
-import fly.os.fs
 import fly.str
 import fly.test.util.*
 
@@ -53,7 +53,7 @@ string cgIRTrace(const string src) {
     string vmsg = cgm.verifyMsg(ok)
     assert.assertStr(vmsg, "", 93)
     cgm.emitIR("/tmp/cg/suite.ll")
-    string result = fs.readStr("/tmp/cg/suite.ll")
+    string result = quiet.readStr("/tmp/cg/suite.ll")
     delete o
     delete cgm
     delete ctx

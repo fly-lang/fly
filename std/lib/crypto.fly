@@ -6,6 +6,7 @@ import fly.mem
 import fly.os.io
 import fly.runtime
 import fly.str
+import fly.error.RuntimeError
 
 // ─────────────────────────────────────────────────────────────────────────────
 // fly.crypto — random bytes for secrets and the comparison of secrets
@@ -51,10 +52,13 @@ private void fillRandom(const pointer p, const int n) {
 }
 
 // randomBytes — n random bytes from the system's generator, as a string of
-// length n; "" when n <= 0.
+// length n; "" when n is 0. A negative n fails with RuntimeError.INDEX.
 public string randomBytes(const int n) {
     string res = ""
-    if n <= 0 {
+    if n < 0 {
+        fail RuntimeError.INDEX, "randomBytes: a negative count"
+    }
+    if n == 0 {
         return res
     }
     pointer p = 0
@@ -75,11 +79,11 @@ private ulong randomULong() {
 }
 
 // randomLong — a random value in [a, b] (both included), every value equally
-// likely; a when a > b. Draws that would favour the low values (the last partial
+// likely. An empty range (a > b) fails with RuntimeError.INDEX. Draws that would favour the low values (the last partial
 // run of 2^64 mod (b - a + 1)) are thrown away and drawn again.
 public long randomLong(const long a, const long b) {
     if a > b {
-        return a
+        fail RuntimeError.INDEX, "randomLong: an empty range"
     }
     ulong span = math.wrapSubUL((ulong)b, (ulong)a)
     long allOnes = -1

@@ -1,20 +1,29 @@
 import fly.net
+import fly.net.NetError
 import fly.net.tls
+import fly.net.tls.TlsError
 import fly.net.http
 import fly.str
 import fly.mem
 import fly.os.env
 import fly.assert
 
+// envSet — the environment variable `name` is set to something.
+private bool envSet(const string name) {
+    string v = ""
+    _, v = env.find(name)
+    return str.isEmpty(v) == false
+}
+
 // onlineTests — the ONE real handshake case is opt-in via FLY_NET_ONLINE_TESTS=1
 // and off by default. See the header note: TLS correctness here is validated by
 // that case, not by CI.
 bool onlineTests() {
-    return str.isEmpty(env.get("FLY_NET_ONLINE_TESTS")) == false
+    return envSet("FLY_NET_ONLINE_TESTS")
 }
 
 private bool skipSockets() {
-    return str.isEmpty(env.get("FLY_SKIP_NET_TESTS")) == false
+    return envSet("FLY_SKIP_NET_TESTS")
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -31,13 +40,11 @@ private bool skipSockets() {
 //
 // So: everything testable WITHOUT a peer is tested here and runs in CI — handle
 // lifecycle, null-handle sentinels, idempotent release, and that tlsAvailable()
-// agrees with what the platform can actually do. **The single real handshake sits
+// agrees with what the platform can actually do — and that every call that cannot
+// succeed FAILS with a TlsError or a NetError (fly-lang/fly#451) instead of
+// answering a null handle. **The single real handshake sits
 // behind FLY_NET_ONLINE_TESTS=1 and is OFF by default**, so a green board here
 // does NOT mean the handshake works. Run it deliberately.
-//
-// Note also that `fail` does not abort a case, so any call that could block sits
-// behind the precondition that must hold — never an assert followed by an
-// unguarded read.
 //
 // Assert codes: 1xx availability, 2xx null-handle sentinels, 3xx failure paths,
 // 4xx the opt-in online handshake.
@@ -63,14 +70,20 @@ suite TlsSuite {
             // --tls-built program, not from here.
             assert.assertFalse(a, 102)
         }
-        case "with no backend every connect fails cleanly": {
+        case "with no backend every connect fails with NOT_AVAILABLE": {
             if skipSockets() {
                 assert.assertTrue(true, 103)
             } else {
                 if tls.tlsAvailable() == false {
                     // No network traffic at all: the availability check short-circuits.
-                    assert.assertNull(tls.tlsConnect("example.org", 443), 103)
-                    assert.assertNull(tls.tlsConnectOpts("example.org", 443, true, 1000), 104)
+                    handle {
+                        tls.tlsConnect("example.org", 443)
+                    }
+                    assert.assertTrue(error.code == TlsError.NOT_AVAILABLE, 103)
+                    handle {
+                        tls.tlsConnectOpts("example.org", 443, true, 1000)
+                    }
+                    assert.assertTrue(error.code == TlsError.NOT_AVAILABLE, 104)
                 } else {
                     assert.assertTrue(true, 103)
                     assert.assertTrue(true, 104)
@@ -81,14 +94,31 @@ suite TlsSuite {
 
     // ── null-handle sentinels ────────────────────────────────────────────────
     void sentinelTest() {
-        case "every accessor tolerates a null connection": {
+        case "a null connection has no socket, and sending or receiving on it fails with OTHER": {
             assert.assertEqL(tls.tlsSocket(0), 0 - 1, 201)
-            assert.assertTrue(tls.tlsSend(0, 0, 0) < 0, 202)
-            assert.assertFalse(tls.tlsSendStr(0, "x"), 203)
-            assert.assertTrue(tls.tlsRecv(0, 0, 0) < 0, 204)
-            assert.assertEmpty(tls.tlsRecvStr(0, 16), 205)
-            assert.assertEmpty(tls.tlsRecvAll(0), 206)
-            assert.assertEqI(tls.tlsLastError(0), 0, 207)
+            handle {
+                tls.tlsSend(0, 0, 0)
+            }
+            assert.assertTrue(error.code == TlsError.OTHER, 202)
+            handle {
+                tls.tlsSendStr(0, "x")
+            }
+            assert.assertTrue(error.code == TlsError.OTHER, 203)
+            handle {
+                tls.tlsRecv(0, 0, 0)
+            }
+            assert.assertTrue(error.code == TlsError.OTHER, 204)
+            handle {
+                tls.tlsRecvStr(0, 16)
+            }
+            assert.assertTrue(error.code == TlsError.OTHER, 205)
+            handle {
+                tls.tlsRecvAll(0)
+            }
+            assert.assertTrue(error.code == TlsError.OTHER, 206)
+            // An empty string is sent without touching the connection.
+            tls.tlsSendStr(0, "")
+            assert.assertTrue(true, 207)
         }
         case "releasing a null connection is a no-op, twice over": {
             tls.tlsClose(0)
@@ -104,7 +134,19 @@ suite TlsSuite {
     // ── failure paths that need no peer ──────────────────────────────────────
     void failureTest() {
         case "wrapping a negative socket fails": {
-            assert.assertNull(tls.tlsWrap(0 - 1, "example.org", true), 301)
+            pointer c = 0
+            handle {
+                c = tls.tlsWrap(0 - 1, "example.org", true)
+            }
+            bool failed = error
+            bool notAvailable = error.code == TlsError.NOT_AVAILABLE
+            assert.assertTrue(failed, 301)
+            assert.assertNull(c, 307)
+            if tls.tlsAvailable() == false {
+                assert.assertTrue(notAvailable, 308)
+            } else {
+                assert.assertTrue(true, 308)
+            }
         }
         case "wrapping a real socket fails when there is no backend": {
             // A plain socket is opened and NOT connected; with the stub linked the
@@ -115,22 +157,38 @@ suite TlsSuite {
             } else {
                 long s = net.socket()
                 assert.assertTrue(s >= 0, 302)
-                pointer c = tls.tlsWrap(s, "example.org", true)
-                if tls.tlsAvailable() {
-                    // A real backend would fail too (the socket is unconnected),
-                    // just for a different reason.
-                    assert.assertNull(c, 303)
-                } else {
-                    assert.assertNull(c, 303)
+                pointer c = 0
+                handle {
+                    c = tls.tlsWrap(s, "example.org", true)
                 }
+                bool failed = error
+                bool notAvailable = error.code == TlsError.NOT_AVAILABLE
+                // A failed wrap leaves the socket to the caller.
                 net.close(s)
+                assert.assertTrue(failed, 303)
+                assert.assertNull(c, 309)
+                if tls.tlsAvailable() {
+                    // A real backend fails too (the socket is unconnected), just
+                    // for a different reason.
+                    assert.assertFalse(notAvailable, 310)
+                } else {
+                    assert.assertTrue(notAvailable, 310)
+                }
             }
         }
-        case "an unresolvable host fails before any TLS work": {
+        case "an unresolvable host fails: NO_HOST with a backend, NOT_AVAILABLE without": {
             if skipSockets() {
                 assert.assertTrue(true, 304)
             } else {
-                assert.assertNull(tls.tlsConnectOpts("fly-no-such-host-xyzabc.invalid", 443, true, 1000), 304)
+                handle {
+                    tls.tlsConnectOpts("fly-no-such-host-xyzabc.invalid", 443, true, 1000)
+                }
+                if tls.tlsAvailable() {
+                    assert.assertTrue(error.code == NetError.NO_HOST, 304)
+                } else {
+                    // the availability check comes first: no lookup is made
+                    assert.assertTrue(error.code == TlsError.NOT_AVAILABLE, 304)
+                }
             }
         }
         case "https through fly.net.http fails closed when nothing can serve it": {
@@ -143,8 +201,14 @@ suite TlsSuite {
                 assert.assertTrue(true, 305)
                 assert.assertTrue(true, 306)
             } else {
-                assert.assertEmpty(http.get("https://example.org/"), 305)
-                assert.assertEqI(http.getStatus("https://example.org/"), 0 - 1, 306)
+                handle {
+                    http.get("https://example.org/")
+                }
+                assert.assertTrue(error.code == TlsError.NOT_AVAILABLE, 305)
+                handle {
+                    http.getStatus("https://example.org/")
+                }
+                assert.assertTrue(error.code == TlsError.NOT_AVAILABLE, 306)
             }
         }
     }
@@ -167,17 +231,21 @@ suite TlsSuite {
             if run == false {
                 assert.assertTrue(true, 401)
             } else {
+                // A connection that cannot be made fails the case.
                 pointer c = tls.tlsConnectOpts("example.org", 443, true, 10000)
                 assert.assertNotNull(c, 401)
-                if c != 0 {
-                    string req = http.buildRequest("HEAD", "/", "example.org", "", "")
-                    assert.assertTrue(tls.tlsSendStr(c, req), 402)
-                    string resp = tls.tlsRecvStr(c, 4096)
-                    assert.assertNotEmpty(resp, 403)
-                    assert.assertTrue(str.startsWith(resp, "HTTP/1."), 404)
-                    assert.assertTrue(http.respStatus(resp) > 0, 405)
-                    tls.tlsClose(c)
+                string req = http.buildRequest("HEAD", "/", "example.org", "", "")
+                string resp = ""
+                handle {
+                    tls.tlsSendStr(c, req)
+                    resp = tls.tlsRecvStr(c, 4096)
                 }
+                bool exchanged = error == false
+                tls.tlsClose(c)
+                assert.assertTrue(exchanged, 402)
+                assert.assertNotEmpty(resp, 403)
+                assert.assertTrue(str.startsWith(resp, "HTTP/1."), 404)
+                assert.assertTrue(http.respStatus(resp) > 0, 405)
             }
         }
         case "verification REJECTS a certificate that does not match the host": {
@@ -195,24 +263,27 @@ suite TlsSuite {
             if run == false {
                 assert.assertTrue(true, 406)
             } else {
-                int addr = net.resolve("example.org")
-                if addr == 0 {
+                // No route to the host is not what this case is about: it then
+                // asserts nothing.
+                long s = 0 - 1
+                handle {
+                    s = net.connectTo("example.org", 443)
+                }
+                if error {
                     assert.assertTrue(true, 406)
                 } else {
-                    long s = net.socket()
-                    bool ok = net.connect(s, addr, 443)
-                    if ok == false {
-                        assert.assertTrue(true, 406)
-                    } else {
-                        // Right server, WRONG expected name → must be refused.
-                        pointer bad = tls.tlsWrap(s, "fly-wrong-name.invalid", true)
-                        assert.assertNull(bad, 406)
-                        if bad != 0 {
-                            tls.tlsClose(bad)
-                        } else {
-                            net.close(s)
-                        }
+                    // Right server, WRONG expected name → must be refused.
+                    pointer bad = 0
+                    handle {
+                        bad = tls.tlsWrap(s, "fly-wrong-name.invalid", true)
                     }
+                    bool refused = error.code == TlsError.BAD_CERTIFICATE
+                    if bad != 0 {
+                        tls.tlsClose(bad)
+                    } else {
+                        net.close(s)
+                    }
+                    assert.assertTrue(refused, 406)
                 }
             }
         }

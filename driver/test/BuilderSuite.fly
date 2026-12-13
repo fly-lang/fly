@@ -1,5 +1,6 @@
 namespace fly.driver.test.builder
 
+import fly.compiler.basic.quiet
 import fly.compiler.manifest.*
 import fly.driver.*
 import fly.compiler.basic.*
@@ -28,9 +29,10 @@ import fly.data.List
 
 // builderTmp — the OS temp dir (TMPDIR/TEMP, /tmp fallback) for scratch trees.
 string builderTmp() {
-    string tmp = env.get("TMPDIR")
+    string tmp = ""
+    _, tmp = env.find("TMPDIR")
     if str.isEmpty(tmp) {
-        tmp = env.get("TEMP")
+        _, tmp = env.find("TEMP")
     }
     if str.isEmpty(tmp) {
         tmp = "/tmp"
@@ -240,9 +242,10 @@ suite BuilderSuite {
             // in the repo root would be picked up by the directory CLI's discovery
             // (the compiler target's srcDirs) and abort the stage-1 build with
             // "multiple main()".
-            string tmp = env.get("TMPDIR")
+            string tmp = ""
+            _, tmp = env.find("TMPDIR")
             if str.isEmpty(tmp) {
-                tmp = env.get("TEMP")
+                _, tmp = env.find("TEMP")
             }
             if str.isEmpty(tmp) {
                 tmp = "/tmp"
@@ -313,9 +316,10 @@ suite BuilderSuite {
             string repo = env.cwdGet()
             env.set("FLYLANG_BIN", stageFlyDir(repo))
 
-            string tmp = env.get("TMPDIR")
+            string tmp = ""
+            _, tmp = env.find("TMPDIR")
             if str.isEmpty(tmp) {
-                tmp = env.get("TEMP")
+                _, tmp = env.find("TEMP")
             }
             if str.isEmpty(tmp) {
                 tmp = "/tmp"
@@ -505,9 +509,12 @@ suite BuilderSuite {
             Fingerprint f = new Fingerprint()
             string txt = f.compute(root, "h\n")
             fs.dirDeleteAll(root)
-            int ia = str.indexOf(txt, "a.fly")
-            int ib = str.indexOf(txt, "b.fly")
-            int ic = str.indexOf(txt, "sub/c.fly")
+            int ia = 0
+            int ib = 0
+            int ic = 0
+            _, ia = str.find(txt, "a.fly")
+            _, ib = str.find(txt, "b.fly")
+            _, ic = str.find(txt, "sub/c.fly")
             assert.assertTrue(ia > 0, 531)
             assert.assertTrue(ia < ib, 532)
             assert.assertTrue(ib < ic, 533)
@@ -575,7 +582,7 @@ suite BuilderSuite {
             bool ok = b.copyFiles(t)
             string od = b.targetOut(t)
             bool a = fs.exists(path.join(od, "a.txt"))
-            string bText = fs.readStr(path.join(path.join(path.join(od, "tree"), "sub"), "b.txt"))
+            string bText = quiet.readStr(path.join(path.join(path.join(od, "tree"), "sub"), "b.txt"))
             bool x1 = fs.exists(path.join(od, "libx.so.1"))
             bool x2 = fs.exists(path.join(od, "libx.so.2"))
             bool other = fs.exists(path.join(od, "other.so.3"))
@@ -680,9 +687,10 @@ suite BuilderSuite {
         }
         // A namespace belongs to one package, `fly.*` to the toolchain (fly-lang/fly#415).
         case "a namespace is claimed by one package, fly.* by no dependency": {
-            string tmp = env.get("TMPDIR")
+            string tmp = ""
+            _, tmp = env.find("TMPDIR")
             if str.isEmpty(tmp) {
-                tmp = env.get("TEMP")
+                _, tmp = env.find("TEMP")
             }
             if str.isEmpty(tmp) {
                 tmp = "/tmp"
@@ -763,9 +771,10 @@ suite BuilderSuite {
 
     void walkOrderTest() {
         case "collectFlySources returns each directory sorted by name": {
-            string tmp = env.get("TMPDIR")
+            string tmp = ""
+            _, tmp = env.find("TMPDIR")
             if str.isEmpty(tmp) {
-                tmp = env.get("TEMP")
+                _, tmp = env.find("TEMP")
             }
             if str.isEmpty(tmp) {
                 tmp = "/tmp"
@@ -911,7 +920,7 @@ suite BuilderSuite {
             int rc1 = commands.cmdTest("", false, "", "")        // cold: builds and runs the three suites
             string ran1 = ""
             if fs.exists("ran.log") {
-                ran1 = fs.readStr("ran.log")
+                ran1 = quiet.readStr("ran.log")
             }
             bool exeTop = fs.exists(".fly/test/TopSuite") || fs.exists(".fly/test/TopSuite.exe")
             bool exeX = fs.exists(".fly/test/x/FooSuite") || fs.exists(".fly/test/x/FooSuite.exe")
@@ -926,7 +935,7 @@ suite BuilderSuite {
             int rc2 = commands.cmdTest("", false, "", "")        // warm: nothing to compile, the suites run
             string ran2 = ""
             if fs.exists("ran.log") {
-                ran2 = fs.readStr("ran.log")
+                ran2 = quiet.readStr("ran.log")
             }
 
             // restore + clean up BEFORE asserting

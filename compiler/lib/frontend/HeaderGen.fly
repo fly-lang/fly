@@ -1,5 +1,6 @@
 namespace fly.compiler.frontend
 
+import fly.compiler.basic.quiet
 import fly.compiler.ast.*
 import fly.compiler.basic.*
 import fly.compiler.sema.SemaBuilder
@@ -444,8 +445,8 @@ public class HeaderGen {
     // when it declares something public, naming the first such declaration.
     public static void leaveOut(const ASTModule m, const string hpath, const DiagnosticsEngine diags) {
         // not a header another library shares (writeLibParts)
-        if fs.exists(hpath) && str.contains(fs.readStr(hpath), "\n// fly-lib ") == false {
-            fs.del(hpath)
+        if fs.exists(hpath) && str.contains(quiet.readStr(hpath), "\n// fly-lib ") == false {
+            quiet.del(hpath)
         }
         List<ASTNode> nodes = m.getNodes()
         int i = 0
@@ -482,7 +483,7 @@ public class HeaderGen {
         // the generic methods of a class are shipped whole (fly-lang/fly#385)
         HeaderSource hs = new HeaderSource(hpath, diags)
         if HeaderGen.hasGenericMethod(m) {
-            hs.text = fs.readStr(str.concat(stem, ".fly"))
+            hs.text = quiet.readStr(str.concat(stem, ".fly"))
         }
 
         // structs (before interfaces/classes that use them)
@@ -623,7 +624,7 @@ public class HeaderGen {
         List<string> libs = new List<string>()
         List<string> parts = new List<string>()
         if str.isEmpty(lib) == false && path.isFile(hpath) {
-            List<string> old = HeaderGen.rawParts(fs.readStr(hpath))
+            List<string> old = HeaderGen.rawParts(quiet.readStr(hpath))
             int k = 0
             while k < old.size() {
                 string pl = HeaderGen.partLib(old.get(k))
@@ -690,8 +691,10 @@ public class HeaderGen {
             return text
         }
         string mark = "{HeaderGen.libMarkPrefix()}{lib}\n"
-        int at = str.indexOf(text, "\nnamespace ")
-        if at < 0 {
+        bool hasAt = false
+        int at = 0
+        hasAt, at = str.find(text, "\nnamespace ")
+        if hasAt == false {
             return str.concat(text, mark)
         }
         return str.concat(str.substring(text, 0, at + 1), str.concat(mark, str.substring(text, at + 1, str.len(text))))
@@ -700,8 +703,10 @@ public class HeaderGen {
     // partLib — the library a part of a header is marked with, "" when none.
     public static string partLib(const string part) {
         string key = str.concat("\n", HeaderGen.libMarkPrefix())
-        int at = str.indexOf(part, key)
-        if at < 0 {
+        bool hasAt = false
+        int at = 0
+        hasAt, at = str.find(part, key)
+        if hasAt == false {
             return ""
         }
         int from = at + str.len(key)
@@ -798,8 +803,8 @@ public class HeaderGen {
             string old = olds.get(k)
             // the header it writes now is merged by writeLibParts, not dropped
             bool now = str.equals(path.normalize(old), path.normalize(hpath))
-            if now == false && path.isFile(old) && str.contains(fs.readStr(old), nsLine) {
-                fs.del(old)
+            if now == false && path.isFile(old) && str.contains(quiet.readStr(old), nsLine) {
+                quiet.del(old)
             }
             k = k + 1
         }
@@ -945,7 +950,7 @@ public class HeaderGen {
     // which leaves the header a pure declaration file.
     public static string templatesText(const ASTModule m, const string srcPath, const string outPath, const string lf,
             const DiagnosticsEngine diags) {
-        string src = fs.readStr(srcPath)
+        string src = quiet.readStr(srcPath)
         if str.isEmpty(src) {
             return ""
         }
@@ -1080,8 +1085,10 @@ public class HeaderGen {
         bool go = true
         while go {
             string rest = str.substring(hay, from, hl)
-            int at = str.indexOf(rest, needle)
-            if at < 0 {
+            bool hasAt = false
+            int at = 0
+            hasAt, at = str.find(rest, needle)
+            if hasAt == false {
                 go = false
             } else {
                 int p = from + at
@@ -1153,8 +1160,13 @@ public class HeaderGen {
         if i <= 0 {
             return 0
         }
-        int nl = str.lastIndexOf(str.substring(src, 0, i), "\n")
-        return nl + 1
+        bool hasNl = false
+        int nl = 0
+        hasNl, nl = str.findLast(str.substring(src, 0, i), "\n")
+        if hasNl {
+            return nl + 1
+        }
+        return 0
     }
 
     // declStart — see sliceDecl. Walks back over the modifiers on the declaration's
@@ -1197,9 +1209,11 @@ public class HeaderGen {
             if str.isEmpty(rest) {
                 go = false
             } else {
-                int sp = str.indexOf(rest, " ")
+                bool hasSp = false
+                int sp = 0
+                hasSp, sp = str.find(rest, " ")
                 string w = rest
-                if sp >= 0 {
+                if hasSp {
                     w = str.substring(rest, 0, sp)
                     rest = str.substring(rest, sp, str.len(rest))
                 } else {

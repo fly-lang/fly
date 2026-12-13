@@ -1,8 +1,8 @@
 namespace fly.driver.shell
 
+import fly.compiler.basic.quiet
 import fly.str
 import fly.hash
-import fly.os.proc
 import fly.os.fs
 import fly.os.env
 
@@ -29,9 +29,10 @@ import fly.os.env
 // tmpRoot — the platform temp dir: TMPDIR, else TEMP, else /tmp (the current
 // directory on Windows, which has no /tmp).
 public string tmpRoot() {
-    string tmpdir = env.get("TMPDIR")
+    string tmpdir = ""
+    _, tmpdir = env.find("TMPDIR")
     if str.isEmpty(tmpdir) {
-        tmpdir = env.get("TEMP")
+        _, tmpdir = env.find("TEMP")
     }
     if str.isEmpty(tmpdir) {
         if str.equals(env.osname(), "windows") {
@@ -66,11 +67,11 @@ public void dropTmpPath(const string p) {
 // what the callers want (git prints a usable answer and still fails sometimes).
 public string captureArgs(const string prog, const pointer h, int rcOut) {
     string tmp = tmpPath("flycap")
-    int rc = proc.execCapture(prog, h, tmp)
+    int rc = quiet.execCapture(prog, h, tmp)
     rcOut = rc
     string data = ""
     if fs.exists(tmp) {
-        data = fs.readStr(tmp)
+        data = quiet.readStr(tmp)
     }
     dropTmpPath(tmp)
     return data
@@ -79,7 +80,7 @@ public string captureArgs(const string prog, const pointer h, int rcOut) {
 // runArgs — run `prog` with the ArgList `h`, output inherited; returns the exit
 // code, or -1 if the program could not be spawned.
 public int runArgs(const string prog, const pointer h) {
-    return proc.exec(prog, h)
+    return quiet.exec(prog, h)
 }
 
 // trimTrailingNewline — drop a single trailing '\n'/'\r\n' (command output tidy).
@@ -113,8 +114,17 @@ public string sha256String(const string data) {
 }
 
 // sha256File — "sha256:<hex>" of a file's contents ("" if the file is missing).
+// What cannot be read as a file (a directory among the entries a stamp lists)
+// hashes as an empty file, as it always did.
 public string sha256File(const string path) {
-    return hash.sha256File(path)
+    string sum = ""
+    handle {
+        sum = hash.sha256File(path)
+    }
+    if error {
+        return hash.sha256String("")
+    }
+    return sum
 }
 
 // verifyChecksum — true if the file hashes to `expected` ("sha256:<hex>").

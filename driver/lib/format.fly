@@ -1,4 +1,5 @@
 namespace fly.driver.format
+import fly.compiler.basic.quiet
 import fly.driver.*
 
 import fly.compiler.basic.*
@@ -74,7 +75,7 @@ public int cmdFmt(const string pathsSemi, const bool check) {
         // what the walk could not read (collectFlyFiles) is not a file
         bool readable = path.isFile(f)
         if readable {
-            src = fs.readBytes(f)
+            src = quiet.readBytes(f)
         }
         Formatter fm = new Formatter()
         // the parse errors name the file (`f:line:col: error: …`)
@@ -124,7 +125,7 @@ public void collectFlyFiles(const string p, const List<string> out) {
         }
         return
     }
-    fly.os.fs.DirEntries de = fs.dirRead(p)
+    fly.os.fs.DirEntries de = quiet.dirRead(p)
     pointer items = de.items
     if items == 0 {
         // a directory that cannot be listed: handed to cmdFmt, which reports it
@@ -302,7 +303,8 @@ public string lineIndent(const string src, const int off) {
 // lineEnding — CRLF when the file uses it, else LF.
 public string lineEnding(const string src) {
     string lf = "\n"
-    int at = str.indexOf(src, lf)
+    int at = 0
+    _, at = str.find(src, lf)
     if at > 0 && (str.byteAt(src, at - 1) & 255) == 13 {
         return "\r\n"
     }

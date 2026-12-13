@@ -1,10 +1,15 @@
 import fly.net
+import fly.net.NetError
 import fly.net.http
+import fly.net.http.HttpError
+import fly.net.tls
+import fly.net.tls.TlsError
 import fly.str
 import fly.mem
 import fly.hash
 import fly.os.env
 import fly.os.fs
+import fly.os.fs.FsError
 import fly.assert
 
 // mkHttp — expand a readable one-line template into a real HTTP message:
@@ -19,9 +24,16 @@ string mkHttp(const string tpl) {
     return str.replace(s, "|", dq)
 }
 
+// envSet — the environment variable `name` is set to something.
+private bool envSet(const string name) {
+    string v = ""
+    _, v = env.find(name)
+    return str.isEmpty(v) == false
+}
+
 // skipSockets — see NetSuite; gates every case that opens a socket.
 private bool skipSockets() {
-    return str.isEmpty(env.get("FLY_SKIP_NET_TESTS")) == false
+    return envSet("FLY_SKIP_NET_TESTS")
 }
 
 // byteOfStr — the i-th byte of s as a masked int (byte widening differs per platform).
@@ -61,6 +73,10 @@ private string bytesOf(const int a, const int b, const int c) {
 // STAGE=0 cannot run the 7xx case on Windows (no -lws2_32 in the ToolChain of the
 // seed pinned when this suite was written) — run at STAGE=1 or STAGE=2.
 //
+// What a message does not have, or a request that gets no valid response, FAILS
+// (fly-lang/fly#451) with an HttpError, a NetError, a TlsError or an FsError: a
+// call that must fail sits in a `handle`, with `error.code` read right after it.
+//
 // Assert codes: 1xx request line, 2xx headers, 3xx body/length/completeness,
 // 4xx response serialization, 5xx URL splitting, 6xx response parsing,
 // 7xx end-to-end over loopback.
@@ -99,11 +115,31 @@ suite HttpSuite {
             string req = mkHttp("GET /search?q=fly&limit=10 HTTP/1.1~Host: x~~")
             assert.assertStr(http.queryParam(req, "q"), "fly", 115)
             assert.assertStr(http.queryParam(req, "limit"), "10", 116)
-            assert.assertEmpty(http.queryParam(req, "missing"), 117)
         }
-        case "queryParam on a request with no query": {
+        case "a missing parameter fails with NO_PARAMETER, findQueryParam says so": {
+            string req = mkHttp("GET /search?q=fly&limit=10 HTTP/1.1~Host: x~~")
+            handle {
+                http.queryParam(req, "missing")
+            }
+            assert.assertTrue(error.code == HttpError.NO_PARAMETER, 117)
+            bool found = true
+            string value = "x"
+            found, value = http.findQueryParam(req, "missing")
+            assert.assertFalse(found, 119)
+            assert.assertEmpty(value, 120)
+            found, value = http.findQueryParam(req, "q")
+            assert.assertTrue(found, 121)
+            assert.assertStr(value, "fly", 122)
+        }
+        case "queryParam on a request with no query fails with NO_PARAMETER": {
             string req = mkHttp("GET /x HTTP/1.1~Host: x~~")
-            assert.assertEmpty(http.queryParam(req, "q"), 118)
+            handle {
+                http.queryParam(req, "q")
+            }
+            assert.assertTrue(error.code == HttpError.NO_PARAMETER, 118)
+            bool found = true
+            found, _ = http.findQueryParam(req, "q")
+            assert.assertFalse(found, 123)
         }
     }
 
@@ -116,9 +152,20 @@ suite HttpSuite {
             assert.assertStr(http.header(req, "HOST"), "example.org", 203)
             assert.assertStr(http.header(req, "X-Tok"), "abc", 204)
         }
-        case "an absent header is empty": {
+        case "an absent header fails with NO_HEADER, findHeader says so": {
             string req = mkHttp("GET / HTTP/1.1~Host: x~~")
-            assert.assertEmpty(http.header(req, "Authorization"), 205)
+            handle {
+                http.header(req, "Authorization")
+            }
+            assert.assertTrue(error.code == HttpError.NO_HEADER, 205)
+            bool found = true
+            string value = "x"
+            found, value = http.findHeader(req, "Authorization")
+            assert.assertFalse(found, 210)
+            assert.assertEmpty(value, 211)
+            found, value = http.findHeader(req, "host")
+            assert.assertTrue(found, 212)
+            assert.assertStr(value, "x", 213)
         }
         case "a value containing a colon is not truncated": {
             string req = mkHttp("GET / HTTP/1.1~Authorization: Bearer a:b:c~~")
@@ -130,7 +177,13 @@ suite HttpSuite {
         }
         case "a header-shaped line in the BODY is not picked up": {
             string req = mkHttp("GET / HTTP/1.1~A: 1~~X-Fake: 9")
-            assert.assertEmpty(http.header(req, "X-Fake"), 208)
+            handle {
+                http.header(req, "X-Fake")
+            }
+            assert.assertTrue(error.code == HttpError.NO_HEADER, 208)
+            bool found = true
+            found, _ = http.findHeader(req, "X-Fake")
+            assert.assertFalse(found, 214)
         }
         case "an incomplete header block still answers what has arrived": {
             string req = mkHttp("GET / HTTP/1.1~Host: x~")
@@ -154,14 +207,24 @@ suite HttpSuite {
             string req = mkHttp("GET / HTTP/1.1~Host: x~~")
             assert.assertEmpty(http.body(req), 304)
         }
-        case "contentLength reads the header, or -1": {
+        case "contentLength reads the header": {
             assert.assertEqI(http.contentLength(mkHttp("POST / HTTP/1.1~Content-Length: 42~~")), 42, 305)
-            assert.assertEqI(http.contentLength(mkHttp("GET / HTTP/1.1~Host: x~~")), 0 - 1, 306)
-            assert.assertEqI(http.contentLength(mkHttp("POST / HTTP/1.1~Content-Length: abc~~")), 0 - 1, 307)
             assert.assertEqI(http.contentLength(mkHttp("POST / HTTP/1.1~Content-Length: 0~~")), 0, 308)
-            // Beyond an int: -1, never an overflow (fly-lang/fly#335).
-            assert.assertEqI(http.contentLength(mkHttp("POST / HTTP/1.1~Content-Length: 99999999999~~")), 0 - 1,
-                    313)
+        }
+        case "contentLength fails with NO_HEADER without the header, BAD_RESPONSE on a bad value": {
+            handle {
+                http.contentLength(mkHttp("GET / HTTP/1.1~Host: x~~"))
+            }
+            assert.assertTrue(error.code == HttpError.NO_HEADER, 306)
+            handle {
+                http.contentLength(mkHttp("POST / HTTP/1.1~Content-Length: abc~~"))
+            }
+            assert.assertTrue(error.code == HttpError.BAD_RESPONSE, 307)
+            // Beyond an int: a failure, never an overflow (fly-lang/fly#335).
+            handle {
+                http.contentLength(mkHttp("POST / HTTP/1.1~Content-Length: 99999999999~~"))
+            }
+            assert.assertTrue(error.code == HttpError.BAD_RESPONSE, 313)
         }
         case "isComplete is the receive loop's stop condition": {
             // header block not terminated yet
@@ -224,7 +287,9 @@ suite HttpSuite {
             // so it is the one safe separator.
             string r = http.responseWith(200, "text/plain", "X-Sub: a; b=c", "ok")
             assert.assertStr(http.header(r, "X-Sub"), "a; b=c", 430)
-            assert.assertEmpty(http.header(r, "b"), 431)
+            bool hasB = true
+            hasB, _ = http.findHeader(r, "b")
+            assert.assertFalse(hasB, 431)
         }
         case "responseConn chooses the connection disposition": {
             string ka = http.responseConn(200, "text/plain", "", true, "x")
@@ -240,7 +305,10 @@ suite HttpSuite {
             assert.assertStr(http.path(q), "/v1/pkg", 422)
             assert.assertStr(http.header(q, "Host"), "example.org", 423)
             // no body → no Content-Length
-            assert.assertEqI(http.contentLength(q), 0 - 1, 424)
+            handle {
+                http.contentLength(q)
+            }
+            assert.assertTrue(error.code == HttpError.NO_HEADER, 424)
         }
         case "buildRequest with a body sets Content-Length and extras": {
             string q = http.buildRequest("POST", "/v1/pkg/1.0.0", "example.org",
@@ -279,10 +347,24 @@ suite HttpSuite {
         case "the scheme is lowercased": {
             assert.assertStr(http.urlScheme("HTTP://a.b/"), "http", 513)
         }
-        case "a non-numeric port is -1": {
-            assert.assertEqI(http.urlPort("http://a.b:xy/"), 0 - 1, 514)
-            assert.assertEqI(http.urlPort("http://a.b:/"), 0 - 1, 515)
-            assert.assertEqI(http.urlPort("http://a.b:99999999999/"), 0 - 1, 521)     // fly-lang/fly#335
+        case "a port that is not a number fails with BAD_URL": {
+            handle {
+                http.urlPort("http://a.b:xy/")
+            }
+            assert.assertTrue(error.code == HttpError.BAD_URL, 514)
+            handle {
+                http.urlPort("http://h:abc/")
+            }
+            assert.assertTrue(error.code == HttpError.BAD_URL, 522)
+            handle {
+                http.urlPort("http://a.b:/")
+            }
+            assert.assertTrue(error.code == HttpError.BAD_URL, 515)
+            // beyond an int (fly-lang/fly#335)
+            handle {
+                http.urlPort("http://a.b:99999999999/")
+            }
+            assert.assertTrue(error.code == HttpError.BAD_URL, 521)
         }
         case "an empty URL": {
             assert.assertEmpty(http.urlHost(""), 516)
@@ -309,11 +391,42 @@ suite HttpSuite {
             assert.assertEqI(http.respStatus(r), 201, 604)
             assert.assertStr(http.respBody(r), "\{\}", 605)
         }
-        case "an unparseable status line is -1": {
-            assert.assertEqI(http.respStatus(""), 0 - 1, 606)
-            assert.assertEqI(http.respStatus(mkHttp("HTTP/1.1 99999999999 X~~")), 0 - 1, 609)
-            assert.assertEqI(http.respStatus(mkHttp("garbage~~")), 0 - 1, 607)
-            assert.assertEqI(http.respStatus(mkHttp("HTTP/1.1 abc Bad~~")), 0 - 1, 608)
+        case "an unparseable status line fails with BAD_RESPONSE": {
+            handle {
+                http.respStatus("")
+            }
+            assert.assertTrue(error.code == HttpError.BAD_RESPONSE, 606)
+            handle {
+                http.respStatus(mkHttp("HTTP/1.1 99999999999 X~~"))
+            }
+            assert.assertTrue(error.code == HttpError.BAD_RESPONSE, 609)
+            handle {
+                http.respStatus(mkHttp("garbage~~"))
+            }
+            assert.assertTrue(error.code == HttpError.BAD_RESPONSE, 607)
+            handle {
+                http.respStatus("garbage")
+            }
+            assert.assertTrue(error.code == HttpError.BAD_RESPONSE, 610)
+            handle {
+                http.respStatus(mkHttp("HTTP/1.1 abc Bad~~"))
+            }
+            assert.assertTrue(error.code == HttpError.BAD_RESPONSE, 608)
+        }
+        case "a header the response does not have fails with NO_HEADER, findRespHeader says so": {
+            string r = mkHttp("HTTP/1.1 200 OK~Content-Type: text/plain~~")
+            handle {
+                http.respHeader(r, "Location")
+            }
+            assert.assertTrue(error.code == HttpError.NO_HEADER, 611)
+            bool found = true
+            string value = "x"
+            found, value = http.findRespHeader(r, "Location")
+            assert.assertFalse(found, 612)
+            assert.assertEmpty(value, 613)
+            found, value = http.findRespHeader(r, "content-type")
+            assert.assertTrue(found, 614)
+            assert.assertStr(value, "text/plain", 615)
         }
     }
 
@@ -420,7 +533,7 @@ suite HttpSuite {
             assert.assertStr(http.resolveUrl("http://a.b/page", "next"), "http://a.b/next", 917)
             assert.assertStr(http.resolveUrl("http://a.b", "next"), "http://a.b/next", 918)
         }
-        case "resolveUrl fails on the degenerate inputs": {
+        case "resolveUrl is empty on the degenerate inputs": {
             assert.assertEmpty(http.resolveUrl("http://a.b/x", ""), 919)
             assert.assertEmpty(http.resolveUrl("", "/z"), 920)
         }
@@ -432,13 +545,19 @@ suite HttpSuite {
             string noLoc = mkHttp("HTTP/1.1 302 Found~~")
             assert.assertEmpty(http.redirectTarget(noLoc, "http://a.b/old"), 923)
         }
-        case "getFollow refuses https and gives up at the hop limit": {
+        case "getFollow refuses https with BAD_URL and fails with NO_HOST on an unknown host": {
             // No TLS, so an https target fails rather than downgrading.
-            assert.assertEmpty(http.getFollow("https://example.org/x", 3), 924)
+            handle {
+                http.getFollow("https://example.org/x", 3)
+            }
+            assert.assertTrue(error.code == HttpError.BAD_URL, 924)
             if skipSockets() {
                 assert.assertTrue(true, 925)
             } else {
-                assert.assertEmpty(http.getFollow("http://fly-no-such-host-xyzabc.invalid/x", 3), 925)
+                handle {
+                    http.getFollow("http://fly-no-such-host-xyzabc.invalid/x", 3)
+                }
+                assert.assertTrue(error.code == NetError.NO_HOST, 925)
             }
         }
     }
@@ -477,7 +596,11 @@ suite HttpSuite {
             assert.assertTrue(str.contains(body, "Content-Type: text/plain"), 1010)
             assert.assertTrue(str.contains(body, "FILEDATA"), 1011)
             // field order preserved
-            assert.assertTrue(str.indexOf(body, mkHttp("name=|a|")) < str.indexOf(body, mkHttp("name=|b|")), 1012)
+            int nameA = 0
+            int nameB = 0
+            _, nameA = str.find(body, mkHttp("name=|a|"))
+            _, nameB = str.find(body, mkHttp("name=|b|"))
+            assert.assertTrue(nameA < nameB, 1012)
             http.mpFree(h)
         }
         case "a file part defaults to octet-stream": {
@@ -548,32 +671,27 @@ suite HttpSuite {
                 // queued by the kernel and accept() picks it up below.
                 string req = http.buildRequest("GET", "/ping", "localhost", "", "")
                 long cli = net.socket()
-                // GUARDED: a failed assert does not abort the case (Fly's `fail` is
-                // not stack unwinding), so without this branch a failed connect
-                // would fall into an accept() with nothing queued and HANG the
-                // suite instead of failing it.
-                bool ok = net.connect(cli, net.loopback(), port)
-                assert.assertTrue(ok, 702)
-                if ok {
-                    assert.assertTrue(net.sendStr(cli, req), 703)
-                    net.shutdownWrite(cli)
+                // A connect() that fails ends the case here, so the accept() below
+                // never waits on an empty queue (it would HANG the suite).
+                net.connect(cli, net.loopback(), port)
+                net.sendStr(cli, req)
+                net.shutdownWrite(cli)
 
-                    // Server side.
-                    long acc = net.accept(srv)
-                    assert.assertTrue(acc >= 0, 704)
-                    string got = net.recvAll(acc)
-                    assert.assertStr(http.method(got), "GET", 705)
-                    assert.assertStr(http.path(got), "/ping", 706)
-                    assert.assertStr(http.header(got, "Host"), "localhost", 707)
-                    assert.assertTrue(http.isComplete(got), 708)
-                    assert.assertTrue(net.sendStr(acc, http.response(200, "text/plain", "pong")), 709)
-                    net.close(acc)
+                // Server side.
+                long acc = net.accept(srv)
+                assert.assertTrue(acc >= 0, 704)
+                string got = net.recvAll(acc)
+                assert.assertStr(http.method(got), "GET", 705)
+                assert.assertStr(http.path(got), "/ping", 706)
+                assert.assertStr(http.header(got, "Host"), "localhost", 707)
+                assert.assertTrue(http.isComplete(got), 708)
+                net.sendStr(acc, http.response(200, "text/plain", "pong"))
+                net.close(acc)
 
-                    // Back on the client.
-                    string resp = net.recvAll(cli)
-                    assert.assertEqI(http.respStatus(resp), 200, 710)
-                    assert.assertStr(http.respBody(resp), "pong", 711)
-                }
+                // Back on the client.
+                string resp = net.recvAll(cli)
+                assert.assertEqI(http.respStatus(resp), 200, 710)
+                assert.assertStr(http.respBody(resp), "pong", 711)
                 net.close(srv)
                 net.close(cli)
             }
@@ -610,34 +728,29 @@ suite HttpSuite {
                 assert.assertTrue(srv >= 0, 1201)
                 int port = net.localPort(srv)
                 long cli = net.socket()
-                bool ok = net.connect(cli, net.loopback(), port)
-                assert.assertTrue(ok, 1202)
-                if ok {
-                    net.sendStr(cli, http.buildRequest("GET", "/pkg.tar.gz", "localhost", "", ""))
-                    net.shutdownWrite(cli)
+                net.connect(cli, net.loopback(), port)
+                net.sendStr(cli, http.buildRequest("GET", "/pkg.tar.gz", "localhost", "", ""))
+                net.shutdownWrite(cli)
 
-                    long acc = net.accept(srv)
-                    assert.assertTrue(acc >= 0, 1203)
-                    if acc >= 0 {
-                        net.recvAll(acc)
-                        net.sendStr(acc, http.response(200, "application/gzip", payload))
-                        net.close(acc)
-                    }
+                long acc = net.accept(srv)
+                assert.assertTrue(acc >= 0, 1203)
+                net.recvAll(acc)
+                net.sendStr(acc, http.response(200, "application/gzip", payload))
+                net.close(acc)
 
-                    string resp = net.recvAll(cli)
-                    assert.assertEqI(http.respStatus(resp), 200, 1204)
-                    string body = http.respBody(resp)
-                    assert.assertEqI(str.len(body), 7, 1205)
-                    assert.assertStr(body, payload, 1206)
+                string resp = net.recvAll(cli)
+                assert.assertEqI(http.respStatus(resp), 200, 1204)
+                string body = http.respBody(resp)
+                assert.assertEqI(str.len(body), 7, 1205)
+                assert.assertStr(body, payload, 1206)
 
-                    // …and now the half that was broken.
-                    string dest = "fly_http_bin_dl.bin"
-                    fs.writeBytes(dest, body, 420)
-                    assert.assertEqL((long)fs.size(dest), 7, 1207)
-                    assert.assertStr(hash.sha256File(dest), want, 1208)
-                    assert.assertStr(fs.readBytes(dest), payload, 1209)
-                    fs.del(dest)
-                }
+                // …and now the half that was broken.
+                string dest = "fly_http_bin_dl.bin"
+                fs.writeBytes(dest, body, 420)
+                assert.assertEqL((long)fs.size(dest), 7, 1207)
+                assert.assertStr(hash.sha256File(dest), want, 1208)
+                assert.assertStr(fs.readBytes(dest), payload, 1209)
+                fs.del(dest)
                 net.close(srv)
                 net.close(cli)
             }
@@ -656,72 +769,73 @@ suite HttpSuite {
 
                 long cli = http.connOpen("127.0.0.1", port, 3000)
                 assert.assertTrue(cli >= 0, 1101)
-                if cli >= 0 {
-                    long acc = net.accept(srv)
-                    assert.assertTrue(acc >= 0, 1102)
-                    net.setRecvTimeout(acc, 3000)
+                long acc = net.accept(srv)
+                assert.assertTrue(acc >= 0, 1102)
+                net.setRecvTimeout(acc, 3000)
 
-                    // ── first exchange ────────────────────────────────────────
-                    string q1 = http.buildRequestConn("GET", "/one", "localhost", "", "", true)
-                    assert.assertTrue(net.sendStr(cli, q1), 1103)
-                    string got1 = net.recvStr(acc, 4096)
-                    assert.assertStr(http.path(got1), "/one", 1104)
-                    assert.assertStr(http.header(got1, "Connection"), "keep-alive", 1105)
-                    // keep-alive on the RESPONSE too, or the client would be
-                    // told to reconnect and the second exchange below would be
-                    // testing nothing.
-                    net.sendStr(acc, http.responseConn(200, "text/plain", "", true, "first"))
-                    string r1 = http.connExchange(0 - 1, "")     // guard: bad handle
-                    assert.assertEmpty(r1, 1106)
+                // ── first exchange ────────────────────────────────────────
+                string q1 = http.buildRequestConn("GET", "/one", "localhost", "", "", true)
+                net.sendStr(cli, q1)
+                string got1 = net.recvStr(acc, 4096)
+                assert.assertStr(http.path(got1), "/one", 1104)
+                assert.assertStr(http.header(got1, "Connection"), "keep-alive", 1105)
+                // keep-alive on the RESPONSE too, or the client would be
+                // told to reconnect and the second exchange below would be
+                // testing nothing.
+                net.sendStr(acc, http.responseConn(200, "text/plain", "", true, "first"))
+                // a bad handle: the receive fails
+                handle {
+                    http.connExchange(0 - 1, "")
+                }
+                assert.assertTrue(error.code == NetError.OTHER, 1106)
 
-                    // Read the first response through the framing path.
-                    string resp1 = ""
-                    bool go1 = true
-                    while go1 {
-                        if http.isComplete(resp1) {
+                // Read the first response through the framing path.
+                string resp1 = ""
+                bool go1 = true
+                while go1 {
+                    if http.isComplete(resp1) {
+                        go1 = false
+                    } else {
+                        string c = net.recvStr(cli, 4096)
+                        if str.isEmpty(c) {
                             go1 = false
                         } else {
-                            string c = net.recvStr(cli, 4096)
-                            if str.isEmpty(c) {
-                                go1 = false
-                            } else {
-                                string g = str.concat(resp1, c)
-                                resp1 = g
-                            }
+                            string g = str.concat(resp1, c)
+                            resp1 = g
                         }
                     }
-                    assert.assertEqI(http.respStatus(resp1), 200, 1107)
-                    assert.assertStr(http.respBody(resp1), "first", 1108)
-                    assert.assertFalse(http.connIsClosing(resp1), 1109)
+                }
+                assert.assertEqI(http.respStatus(resp1), 200, 1107)
+                assert.assertStr(http.respBody(resp1), "first", 1108)
+                assert.assertFalse(http.connIsClosing(resp1), 1109)
 
-                    // ── second exchange, SAME socket ──────────────────────────
-                    string q2 = http.buildRequestConn("GET", "/two", "localhost", "", "", true)
-                    assert.assertTrue(net.sendStr(cli, q2), 1110)
-                    string got2 = net.recvStr(acc, 4096)
-                    assert.assertStr(http.path(got2), "/two", 1111)
-                    net.sendStr(acc, http.responseWith(200, "text/plain", "Connection: close", "second"))
+                // ── second exchange, SAME socket ──────────────────────────
+                string q2 = http.buildRequestConn("GET", "/two", "localhost", "", "", true)
+                net.sendStr(cli, q2)
+                string got2 = net.recvStr(acc, 4096)
+                assert.assertStr(http.path(got2), "/two", 1111)
+                net.sendStr(acc, http.responseWith(200, "text/plain", "Connection: close", "second"))
 
-                    string resp2 = ""
-                    bool go2 = true
-                    while go2 {
-                        if http.isComplete(resp2) {
+                string resp2 = ""
+                bool go2 = true
+                while go2 {
+                    if http.isComplete(resp2) {
+                        go2 = false
+                    } else {
+                        string c = net.recvStr(cli, 4096)
+                        if str.isEmpty(c) {
                             go2 = false
                         } else {
-                            string c = net.recvStr(cli, 4096)
-                            if str.isEmpty(c) {
-                                go2 = false
-                            } else {
-                                string g = str.concat(resp2, c)
-                                resp2 = g
-                            }
+                            string g = str.concat(resp2, c)
+                            resp2 = g
                         }
                     }
-                    assert.assertStr(http.respBody(resp2), "second", 1112)
-                    // the server said it is done with this connection
-                    assert.assertTrue(http.connIsClosing(resp2), 1113)
-
-                    net.close(acc)
                 }
+                assert.assertStr(http.respBody(resp2), "second", 1112)
+                // the server said it is done with this connection
+                assert.assertTrue(http.connIsClosing(resp2), 1113)
+
+                net.close(acc)
                 http.connClose(cli)
                 net.close(srv)
             }
@@ -736,28 +850,103 @@ suite HttpSuite {
                 int port = net.localPort(srv)
                 long cli = http.connOpen("127.0.0.1", port, 3000)
                 assert.assertTrue(cli >= 0, 1114)
-                if cli >= 0 {
-                    long acc = net.accept(srv)
-                    net.setRecvTimeout(acc, 3000)
-                    string q = http.buildRequestConn("GET", "/c", "localhost", "", "", true)
-                    net.sendStr(cli, q)
-                    net.recvStr(acc, 4096)
+                long acc = net.accept(srv)
+                net.setRecvTimeout(acc, 3000)
+                string q = http.buildRequestConn("GET", "/c", "localhost", "", "", true)
+                net.sendStr(cli, q)
+                net.recvStr(acc, 4096)
 
-                    string reply = mkHttp("HTTP/1.1 200 OK~Transfer-Encoding: chunked~~5~hello~6~ world~0~~")
-                    net.sendStr(acc, reply)
+                string reply = mkHttp("HTTP/1.1 200 OK~Transfer-Encoding: chunked~~5~hello~6~ world~0~~")
+                net.sendStr(acc, reply)
 
-                    string resp = http.connExchange(cli, http.buildRequestConn("GET", "/c2", "localhost", "", "", true))
-                    // connExchange sent a second request the server ignores, but
-                    // it still reads the pending chunked reply to its terminator.
-                    assert.assertEqI(http.respStatus(resp), 200, 1115)
-                    assert.assertStr(http.bodyDecoded(resp), "hello world", 1116)
-                    net.close(acc)
-                }
+                string resp = http.connExchange(cli, http.buildRequestConn("GET", "/c2", "localhost", "", "", true))
+                // connExchange sent a second request the server ignores, but
+                // it still reads the pending chunked reply to its terminator.
+                assert.assertEqI(http.respStatus(resp), 200, 1115)
+                assert.assertStr(http.bodyDecoded(resp), "hello world", 1116)
+                net.close(acc)
                 http.connClose(cli)
                 net.close(srv)
             }
         }
-        case "https fails CLOSED when no backend exists, and is attempted when one does": {
+        case "a response cut short fails connExchange with BAD_RESPONSE": {
+            // The server answers HALF a message and ends its side: what arrived is
+            // not a whole response, and connExchange says so rather than handing
+            // back a truncated one.
+            if skipSockets() {
+                assert.assertTrue(true, 1117)
+            } else {
+                long srv = net.listenOn(net.loopback(), 0, 4)
+                int port = net.localPort(srv)
+                long cli = http.connOpen("127.0.0.1", port, 3000)
+                long acc = net.accept(srv)
+                // 10 bytes promised, 3 sent
+                net.sendStr(acc, mkHttp("HTTP/1.1 200 OK~Content-Length: 10~~abc"))
+                net.shutdownWrite(acc)
+                handle {
+                    http.connExchange(cli, http.buildRequestConn("GET", "/half", "localhost", "", "", true))
+                }
+                bool cut = error.code == HttpError.BAD_RESPONSE
+                net.close(acc)
+                http.connClose(cli)
+                net.close(srv)
+                assert.assertTrue(cut, 1117)
+            }
+        }
+        case "a server that ends without answering fails connExchange with BAD_RESPONSE": {
+            if skipSockets() {
+                assert.assertTrue(true, 1118)
+            } else {
+                long srv = net.listenOn(net.loopback(), 0, 4)
+                int port = net.localPort(srv)
+                long cli = http.connOpen("127.0.0.1", port, 3000)
+                long acc = net.accept(srv)
+                net.shutdownWrite(acc)
+                handle {
+                    http.connExchange(cli, http.buildRequestConn("GET", "/none", "localhost", "", "", true))
+                }
+                bool none = error.code == HttpError.BAD_RESPONSE
+                net.close(acc)
+                http.connClose(cli)
+                net.close(srv)
+                assert.assertTrue(none, 1118)
+            }
+        }
+        case "a server that never answers fails connExchange with TIMED_OUT": {
+            if skipSockets() {
+                assert.assertTrue(true, 1119)
+            } else {
+                long srv = net.listenOn(net.loopback(), 0, 4)
+                int port = net.localPort(srv)
+                long cli = http.connOpen("127.0.0.1", port, 200)
+                long acc = net.accept(srv)
+                handle {
+                    http.connExchange(cli, http.buildRequestConn("GET", "/slow", "localhost", "", "", true))
+                }
+                bool timedOut = error.code == NetError.TIMED_OUT
+                net.close(acc)
+                http.connClose(cli)
+                net.close(srv)
+                assert.assertTrue(timedOut, 1119)
+            }
+        }
+        case "connOpen to a port nobody listens on fails with REFUSED": {
+            if skipSockets() {
+                assert.assertTrue(true, 1120)
+            } else {
+                long tmp = net.listenOn(net.loopback(), 0, 1)
+                int deadPort = net.localPort(tmp)
+                net.close(tmp)
+                long cli = 0 - 1
+                handle {
+                    cli = http.connOpen("127.0.0.1", deadPort, 1000)
+                }
+                bool refused = error.code == NetError.REFUSED
+                http.connClose(cli)
+                assert.assertTrue(refused, 1120)
+            }
+        }
+        case "https fails with NOT_AVAILABLE when no backend exists, and is attempted when one does": {
             // The scheme dispatch, not the network. With no HTTPS backend an
             // https URL must fail rather than silently downgrade to plaintext;
             // with one (WinHTTP on Windows, fly.net.tls on a --tls Linux build)
@@ -768,28 +957,71 @@ suite HttpSuite {
                 assert.assertTrue(true, 713)
                 assert.assertTrue(true, 714)
             } else {
-                assert.assertEmpty(http.get("https://example.org/x"), 712)
-                assert.assertFalse(http.download("https://example.org/x", "no_such_dest"), 713)
-                assert.assertEqI(http.getSecureStatus("https://example.org/x"), 0 - 1, 714)
+                handle {
+                    http.get("https://example.org/x")
+                }
+                assert.assertTrue(error.code == TlsError.NOT_AVAILABLE, 712)
+                handle {
+                    http.download("https://example.org/x", "no_such_dest")
+                }
+                assert.assertTrue(error.code == TlsError.NOT_AVAILABLE, 713)
+                handle {
+                    http.getSecureStatus("https://example.org/x")
+                }
+                assert.assertTrue(error.code == TlsError.NOT_AVAILABLE, 714)
             }
             // A missing local file is refused before any network work, whatever
             // the scheme or the backend.
-            assert.assertFalse(http.postFileSecure("https://example.org/x", "no_such_file", ""), 718)
+            handle {
+                http.postFileSecure("https://example.org/x", "no_such_file", "")
+            }
+            assert.assertTrue(error.code == FsError.NOT_FOUND, 718)
+            handle {
+                http.postFile("http://127.0.0.1:1/x", "no_such_file_here", "")
+            }
+            assert.assertTrue(error.code == FsError.NOT_FOUND, 717)
+        }
+        case "a request to an unknown host fails with NO_HOST": {
             if skipSockets() {
                 assert.assertTrue(true, 715)
             } else {
-                assert.assertEmpty(http.get("http://fly-no-such-host-xyzabc.invalid/x"), 715)
-                assert.assertEqI(http.getStatus("http://fly-no-such-host-xyzabc.invalid/x"), 0 - 1, 716)
+                handle {
+                    http.get("http://fly-no-such-host-xyzabc.invalid/x")
+                }
+                assert.assertTrue(error.code == NetError.NO_HOST, 715)
+                handle {
+                    http.getStatus("http://fly-no-such-host-xyzabc.invalid/x")
+                }
+                assert.assertTrue(error.code == NetError.NO_HOST, 716)
             }
-            assert.assertFalse(http.postFile("http://127.0.0.1:1/x", "no_such_file_here", ""), 717)
         }
-        case "exchange and downloadSecure fail cleanly, not noisily": {
+        case "a URL with no host fails with BAD_URL before any network work": {
+            handle {
+                http.get("http:///x")
+            }
+            assert.assertTrue(error.code == HttpError.BAD_URL, 729)
+            handle {
+                http.getStatus("")
+            }
+            assert.assertTrue(error.code == HttpError.BAD_URL, 730)
+            handle {
+                http.download("http:///x", "no_such_dest")
+            }
+            assert.assertTrue(error.code == HttpError.BAD_URL, 731)
+            // a port that is not a number, the same
+            handle {
+                http.get("http://127.0.0.1:abc/x")
+            }
+            assert.assertTrue(error.code == HttpError.BAD_URL, 732)
+        }
+        case "exchange, get and download fail with the reason, and leave no file": {
             // exchange()'s SUCCESS path cannot run in this suite: it connects,
             // sends and then blocks in recvAll until the peer answers — and the
             // peer would be this same single thread. Its parts (connectTo,
             // sendStr, shutdownWrite, recvAll) each have their own end-to-end
             // cases; what is pinned here is the composition's failure contract:
-            // "" on any failure, never a hang, never a partial result.
+            // a failure that names the reason, never a hang, never a partial
+            // result.
             if skipSockets() {
                 assert.assertTrue(true, 719)
             } else {
@@ -798,16 +1030,47 @@ suite HttpSuite {
                 long tmp = net.listenOn(net.loopback(), 0, 1)
                 int deadPort = net.localPort(tmp)
                 net.close(tmp)
-                assert.assertEmpty(http.exchange("127.0.0.1", deadPort, "GET / HTTP/1.1"), 719)
-                assert.assertEmpty(http.exchange("fly-no-such-host-xyzabc.invalid", 80, "x"), 720)
+                handle {
+                    http.exchange("127.0.0.1", deadPort, "GET / HTTP/1.1")
+                }
+                assert.assertTrue(error.code == NetError.REFUSED, 719)
+                handle {
+                    http.exchange("fly-no-such-host-xyzabc.invalid", 80, "x")
+                }
+                assert.assertTrue(error.code == NetError.NO_HOST, 720)
+                handle {
+                    http.get("http://127.0.0.1:{deadPort}/x")
+                }
+                assert.assertTrue(error.code == NetError.REFUSED, 733)
+
+                // download: a refused connection fails, and MUST NOT leave a
+                // destination file behind — a half-written file that exists is
+                // how a failed download gets mistaken for a cached one.
+                string plain = "fly_http_dl_none.bin"
+                if fs.exists(plain) {
+                    fs.del(plain)
+                }
+                handle {
+                    http.download("http://127.0.0.1:{deadPort}/p.tar.gz", plain)
+                }
+                assert.assertTrue(error.code == NetError.REFUSED, 734)
+                assert.assertFalse(fs.exists(plain), 735)
 
                 // downloadSecure: an unresolvable host fails whatever backend is
-                // linked, and MUST NOT leave a destination file behind — a
-                // half-written file that exists is how a failed download gets
-                // mistaken for a cached one.
+                // linked — NO_HOST, or NOT_AVAILABLE with no backend — and leaves no
+                // file either.
                 string dest = "fly_http_dlsec_none.bin"
-                fs.del(dest)
-                assert.assertFalse(http.downloadSecure("https://fly-no-such-host-xyzabc.invalid/p.tar.gz", dest), 721)
+                if fs.exists(dest) {
+                    fs.del(dest)
+                }
+                handle {
+                    http.downloadSecure("https://fly-no-such-host-xyzabc.invalid/p.tar.gz", dest)
+                }
+                if http.httpsSupported() {
+                    assert.assertTrue(error.code == NetError.NO_HOST, 721)
+                } else {
+                    assert.assertTrue(error.code == TlsError.NOT_AVAILABLE, 721)
+                }
                 assert.assertFalse(fs.exists(dest), 722)
             }
         }
@@ -818,21 +1081,21 @@ suite HttpSuite {
             bool avail = http.httpsAvailable()
             bool sup = http.httpsSupported()
             if avail {
-                assert.assertTrue(sup, 719)
+                assert.assertTrue(sup, 724)
             } else {
-                assert.assertTrue(true, 719)
+                assert.assertTrue(true, 724)
             }
             if str.equals(env.osname(), "windows") {
-                assert.assertTrue(avail, 720)
+                assert.assertTrue(avail, 725)
             } else {
-                assert.assertFalse(avail, 720)
+                assert.assertFalse(avail, 725)
             }
         }
         case "a REAL https request (FLY_NET_ONLINE_TESTS=1)": {
             // Off by default: it needs the internet and a working trust store.
             // This is the only case that actually exercises WinHTTP end to end, so
             // a green board does NOT prove https works — run it deliberately.
-            bool run = str.isEmpty(env.get("FLY_NET_ONLINE_TESTS")) == false
+            bool run = envSet("FLY_NET_ONLINE_TESTS")
             if http.httpsSupported() == false {
                 run = false
             }
@@ -840,16 +1103,17 @@ suite HttpSuite {
                 run = false
             }
             if run == false {
-                assert.assertTrue(true, 721)
+                assert.assertTrue(true, 726)
             } else {
+                // A request that gets no response fails the case.
                 int st = http.getSecureStatus("https://example.org/")
-                assert.assertTrue(st > 0, 721)
-                assert.assertTrue(st < 600, 722)
+                assert.assertTrue(st > 0, 726)
+                assert.assertTrue(st < 600, 727)
                 string body = http.getSecure("https://example.org/")
                 if st >= 200 && st < 300 {
-                    assert.assertNotEmpty(body, 723)
+                    assert.assertNotEmpty(body, 728)
                 } else {
-                    assert.assertTrue(true, 723)
+                    assert.assertTrue(true, 728)
                 }
             }
         }

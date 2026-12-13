@@ -3,6 +3,7 @@ namespace fly.os.io
 import fly.llvm
 import fly.runtime
 import fly.os.env
+import fly.os.fs.FsError
 
 // ── Types ─────────────────────────────────────────────────────────────────────
 
@@ -21,8 +22,8 @@ public struct Buf {
 // Reader is the interface for sequential byte-stream sources.
 // Implementations must be classes (e.g. FileReader, BufReader).
 public interface Reader {
-    // read fills buf with up to n bytes and returns the byte count.
-    // Returns 0 at EOF.
+    // read fills buf with up to n bytes and returns the byte count: 0 at the end
+    // of the data. A read that the system refuses fails with an FsError.
     long read(Buf buf, const ulong n)
     // close releases any underlying resources (file descriptors, buffers).
     void close()
@@ -31,7 +32,8 @@ public interface Reader {
 // Writer is the interface for sequential byte-stream sinks.
 // Implementations must be classes (e.g. FileWriter, BufWriter).
 public interface Writer {
-    // write sends up to n bytes from buf and returns the byte count.
+    // write sends the n bytes of buf and returns n. A write that the system
+    // refuses fails with an FsError.
     long write(Buf buf, const ulong n)
     // flush ensures any buffered writes are committed to the underlying sink.
     void flush()
@@ -48,16 +50,13 @@ public class FileReader : Reader {
     // read calls the fs_read syscall and fills buf with up to n bytes.
     // Sets buf.size to the number of bytes actually read.
     public long read(Buf buf, const ulong n) {
-        long res
         long nread = 0
         runtime.fs_read(fd, buf.ptr, n, nread)
-        if nread > 0 {
-            res = nread
-            buf.size = (ulong)nread
-        } else {
-            return 0
+        if nread < 0 {
+            failedIo("read")
         }
-        return res
+        buf.size = (ulong)nread
+        return nread
     }
 
     // close closes the file descriptor.
@@ -72,17 +71,26 @@ public class FileWriter : Writer {
     // OS file descriptor for the open file.
     int fd
 
-    // write sends all n bytes of buf, looping over short writes, and returns n —
-    // or -1 on an error. It used to make one syscall and turn an error into 0,
-    // which every caller read as success.
+    // write sends all n bytes of buf, looping over short writes, and returns n.
+    // An error fails with an FsError.
     public long write(Buf buf, const ulong n) {
-        return writeFd(fd, buf.ptr, n)
+        long done = writeFd(fd, buf.ptr, n)
+        if done == 0 - 1 {
+            failedIo("write")
+        }
+        if done < 0 {
+            fail FsError.DISK_FULL, "cannot write (nothing was written)"
+        }
+        return done
     }
 
     // flush calls fsync to force all writes to the underlying storage.
     public void flush() {
         int ret = 0
         runtime.fs_fsync(fd, ret)
+        if ret < 0 {
+            failedIo("flush")
+        }
     }
 
     // close closes the file descriptor.
@@ -289,22 +297,40 @@ public class BufWriter : Writer {
 
     // close — flush whatever is pending, release the buffer, close the inner
     // Writer. Dropping buffered bytes on close would be the classic footgun.
+    // When the pending bytes cannot be written it fails, with the buffer released
+    // and the inner Writer closed all the same.
     public void close() {
-        if this.buf_ptr != 0 {
+        if this.buf_ptr == 0 {
+            this.inner.close()
+            return
+        }
+        handle {
             if this.buf_fill > 0 {
                 Buf outb = new Buf()
                 ulong fill = this.buf_fill
                 outb.ptr = this.buf_ptr
                 outb.size = fill
                 outb.cap = fill
-                this.inner.write(outb, fill)
                 this.buf_fill = 0
+                this.inner.write(outb, fill)
             }
-            runtime.mem_free(this.buf_ptr, this.buf_cap)
-            this.buf_ptr = 0
-            this.buf_cap = 0
+        }
+        runtime.mem_free(this.buf_ptr, this.buf_cap)
+        this.buf_ptr = 0
+        this.buf_cap = 0
+        if error {
+            this.closeInner()
+            fail error
         }
         this.inner.close()
+    }
+
+    // closeInner — the inner Writer is closed, whatever its close says: the
+    // failure that counts is the one of the write before it.
+    private void closeInner() {
+        handle {
+            this.inner.close()
+        }
     }
 
     // delete() — a BufWriter deleted, or released at the end of main because nobody
@@ -318,16 +344,41 @@ public class BufWriter : Writer {
     }
 }
 
-// writeFd — write all n bytes at p to fd: n on success, -1 on an error. A write
-// may legitimately come back short (a pipe, a signal), so it loops; a write that
-// makes no progress counts as an error rather than spinning.
+// failedIo — fails with the FsError of the system call that just failed, for
+// `verb`: "cannot read (os error 5)". Called before anything else.
+private void failedIo(const string verb) {
+    int code = 0
+    runtime.os_error(code)
+    int kind = 0
+    runtime.os_error_kind(code, kind)
+    string msg = "cannot {verb} (os error {code})"
+    switch kind {
+        case 1:
+            fail FsError.NOT_FOUND, msg
+        case 2:
+            fail FsError.ACCESS_DENIED, msg
+        case 5:
+            fail FsError.IS_A_DIRECTORY, msg
+        case 7:
+            fail FsError.DISK_FULL, msg
+        default:
+            fail FsError.OTHER, msg
+    }
+}
+
+// writeFd — write all n bytes at p to fd: n on success, -1 on an error (the
+// system's code is then the one to read), -2 when a write made no progress. A
+// write may legitimately come back short (a pipe, a signal), so it loops.
 private long writeFd(const int fd, const pointer p, const ulong n) {
     ulong done = 0
     while done < n {
         long nw = 0
         runtime.fs_write(fd, p + done, n - done, nw)
-        if nw <= 0 {
+        if nw < 0 {
             return 0 - 1
+        }
+        if nw == 0 {
+            return 0 - 2
         }
         ulong adv = (ulong)nw
         done = done + adv
@@ -368,7 +419,8 @@ public Writer fileWriter(const int fd) {
 // ── IO primitive functions ────────────────────────────────────────────────────
 
 // readAll reads from r until EOF and returns all data in a freshly allocated Buf.
-// Grows the buffer exponentially to amortise allocations.
+// Grows the buffer exponentially to amortise allocations. A read that fails fails
+// readAll, with nothing left to free.
 public Buf readAll(const Reader r) {
     Buf res
     // byte counts are ulong end to end (Buf.size/cap and read()'s n are ulong)
@@ -376,33 +428,39 @@ public Buf readAll(const Reader r) {
     pointer buf = 0
     runtime.mem_alloc(cap, buf)
     ulong total = 0
-    bool done = false
-    while done == false {
-        // Read straight into the free tail of the result: the old version read
-        // into a fresh scratch buffer every round, copied it byte by byte and
-        // never freed it (nor the old buffer when growing).
-        ulong avail = cap - total
-        Buf chunk = new Buf()
-        chunk.ptr = buf + total
-        chunk.size = 0
-        chunk.cap = avail
-        long nread = 0
-        nread = r.read(chunk, avail)
-        // <= 0 ends it: an error comes back negative, and as a ulong it was
-        // added to total as an enormous count
-        if nread <= 0 {
-            done = true
-        } else {
-            ulong got = (ulong)nread
-            total = total + got
-            if total >= cap {
-                ulong newcap = cap * 2
-                pointer newbuf = 0
-                runtime.mem_realloc(buf, newcap, newbuf)
-                buf = newbuf
-                cap = newcap
+    handle {
+        bool done = false
+        while done == false {
+            // Read straight into the free tail of the result: the old version read
+            // into a fresh scratch buffer every round, copied it byte by byte and
+            // never freed it (nor the old buffer when growing).
+            ulong avail = cap - total
+            Buf chunk = new Buf()
+            chunk.ptr = buf + total
+            chunk.size = 0
+            chunk.cap = avail
+            long nread = 0
+            nread = r.read(chunk, avail)
+            // <= 0 ends it: an error comes back negative, and as a ulong it was
+            // added to total as an enormous count
+            if nread <= 0 {
+                done = true
+            } else {
+                ulong got = (ulong)nread
+                total = total + got
+                if total >= cap {
+                    ulong newcap = cap * 2
+                    pointer newbuf = 0
+                    runtime.mem_realloc(buf, newcap, newbuf)
+                    buf = newbuf
+                    cap = newcap
+                }
             }
         }
+    }
+    if error {
+        runtime.mem_free(buf, cap)
+        fail error
     }
     res.ptr = buf
     res.size = total
@@ -416,8 +474,9 @@ public Buf readAll(const Reader r) {
 // Neither readAll nor a bare read() can frame a length-delimited message on a
 // stream that never ends: readAll waits for EOF, and read() is allowed to return
 // fewer bytes than asked for. The returned Buf's `size` is the only sentinel — a
-// size < n means EOF (or an error) arrived first, and a size of 0 with n > 0
-// means the stream was already finished.
+// size < n means EOF arrived first, and a size of 0 with n > 0 means the stream
+// was already finished. A read that fails fails readExact, with nothing left to
+// free.
 public Buf readExact(const Reader r, const ulong n) {
     Buf res = new Buf()
     ulong cap = n
@@ -440,7 +499,14 @@ public Buf readExact(const Reader r, const ulong n) {
             chunk.size = 0
             chunk.cap = want
             long nread = 0
-            nread = r.read(chunk, want)
+            handle {
+                nread = r.read(chunk, want)
+            }
+            if error {
+                runtime.mem_free(tmp, want)
+                runtime.mem_free(buf, cap)
+                fail error
+            }
             if nread <= 0 {
                 done = true
             } else {
@@ -470,16 +536,19 @@ public Buf readExact(const Reader r, const ulong n) {
 // \n and stop at a 0x1A byte, writes expand every \n into \r\n. Any byte-exact
 // protocol must call this on its fds first — the LSP's `Content-Length:\r\n\r\n`
 // framing is destroyed without it, and a binary file read is silently truncated.
-// Returns false on error.
-public bool setBinaryMode(const int fd) {
+// It fails with FsError.OTHER when the system refuses.
+public void setBinaryMode(const int fd) {
     int rc = 0
     runtime.io_set_binary(fd, rc)
-    return rc == 0
+    if rc != 0 {
+        fail FsError.OTHER, "cannot set the binary mode"
+    }
 }
 
-// readLine reads bytes from r one at a time until '\n' or EOF and returns the
-// line content (without the trailing newline) as a Fly string.
-public string readLine(const Reader r) {
+// readLine reads bytes from r one at a time until '\n' or the end of the data:
+// true and the line (without the trailing newline), or false when there is no
+// more line. A read that fails fails readLine.
+public bool, string readLine(const Reader r) {
     string res = ""
     int cap = 256
     pointer buf = 0
@@ -489,49 +558,58 @@ public string readLine(const Reader r) {
     pointer one = 0
     runtime.mem_alloc(1, one)
     int pos = 0
+    bool ended = false
     bool done = false
-    while done == false {
-        Buf chunk = new Buf()
-        chunk.ptr = one
-        chunk.size = 0
-        chunk.cap = 1
-        long nread = 0
-        nread = r.read(chunk, 1)
-        if nread <= 0 {
-            done = true
-        } else {
-            byte b = 0
-            llvm.ptrByteAt(one, 0, b)
-            if b == 10 {
+    handle {
+        while done == false {
+            Buf chunk = new Buf()
+            chunk.ptr = one
+            chunk.size = 0
+            chunk.cap = 1
+            long nread = 0
+            nread = r.read(chunk, 1)
+            if nread <= 0 {
                 done = true
+                ended = true
             } else {
-                if pos >= cap {
-                    int newcap = cap * 2
-                    pointer newbuf = 0
-                    runtime.str_realloc(buf, (ulong)newcap, newbuf)
-                    buf = newbuf
-                    cap = newcap
+                byte b = 0
+                llvm.ptrByteAt(one, 0, b)
+                if b == 10 {
+                    done = true
+                } else {
+                    if pos >= cap {
+                        int newcap = cap * 2
+                        pointer newbuf = 0
+                        runtime.str_realloc(buf, (ulong)newcap, newbuf)
+                        buf = newbuf
+                        cap = newcap
+                    }
+                    llvm.strPoke(buf, pos, b)
+                    pos = pos + 1
                 }
-                llvm.strPoke(buf, pos, b)
-                pos = pos + 1
             }
         }
     }
     runtime.mem_free(one, 1)
+    if error {
+        runtime.str_free(buf)
+        fail error
+    }
     if pos == 0 {
         runtime.str_free(buf)
-        return res
+        return ended == false, res
     }
     if pos < cap {
         runtime.str_realloc(buf, (ulong)pos, buf)
     }
     llvm.strMake(buf, pos, res)
-    return res
+    return true, res
 }
 
 // readLines reads all lines from r until EOF and returns them as a StringArray.
 // Each entry does not include the trailing newline.  An empty trailing line is
-// not appended if the stream ends exactly on a '\n'.
+// not appended if the stream ends exactly on a '\n'. A read that fails fails
+// readLines, with nothing left to free.
 public fly.os.env.StringArray readLines(const Reader r) {
     fly.os.env.StringArray res
     int arr_cap = 16
@@ -553,7 +631,18 @@ public fly.os.env.StringArray readLines(const Reader r) {
             chunk.size = 0
             chunk.cap = 1
             long nread = 0
-            nread = r.read(chunk, 1)
+            handle {
+                nread = r.read(chunk, 1)
+            }
+            if error {
+                // the lines read so far, and the one being read, go with the failure
+                runtime.mem_free(line_buf, (ulong)line_cap)
+                runtime.mem_free(one, 1)
+                res.items = arr
+                res.count = count
+                fly.os.env.stringArrayFree(res)
+                fail error
+            }
             if nread <= 0 {
                 line_done = true
                 at_eof = true
@@ -604,17 +693,15 @@ public fly.os.env.StringArray readLines(const Reader r) {
     return res
 }
 
-// writeAll writes all bytes of buf to w in a single call.
-// Returns true on success, false if the write returned an error.
-public bool writeAll(const Writer w, Buf buf) {
-    long written = 0
-    written = w.write(buf, buf.size)
-    return written >= 0
+// writeAll writes all bytes of buf to w in a single call. A write that fails
+// fails writeAll.
+public void writeAll(const Writer w, Buf buf) {
+    w.write(buf, buf.size)
 }
 
-// writeString writes the bytes of Fly string s to Writer w.
-// Returns true on success, false if the write returned an error.
-public bool writeString(const Writer w, const string s) {
+// writeString writes the bytes of Fly string s to Writer w. A write that fails
+// fails writeString.
+public void writeString(const Writer w, const string s) {
     pointer ptr = 0
     int size = 0
     llvm.strGetPtr(s, ptr)
@@ -624,9 +711,7 @@ public bool writeString(const Writer w, const string s) {
     buf.ptr = ptr
     buf.size = size_u
     buf.cap = size_u
-    long written = 0
-    written = w.write(buf, size_u)
-    return written >= 0
+    w.write(buf, size_u)
 }
 
 // readerNew wraps inner in a BufReader with an internal buffer of cap bytes
@@ -676,20 +761,31 @@ public void fill(const BufReader r) {
     }
 }
 
-// bufReadLine reads one newline-terminated line from a BufReader, returning it
-// WITHOUT the trailing LF (a trailing CR is dropped too, so CRLF input works).
-// Returns "" at EOF. Spans refills, so a line may exceed the buffer size.
-public string bufReadLine(const BufReader r) {
+// bufReadLine reads one newline-terminated line from a BufReader: true and the
+// line WITHOUT the trailing LF (a trailing CR is dropped too, so CRLF input
+// works), or false when there is no more line. Spans refills, so a line may
+// exceed the buffer size. A read that fails fails bufReadLine.
+public bool, string bufReadLine(const BufReader r) {
     string res = ""
     pointer cap = 128
     pointer acc = 0
     runtime.str_alloc(cap, acc)
     pointer len = 0
+    bool ended = false
     bool done = false
     while done == false {
         if r.available() == 0 {
-            if r.refill() == 0 {
+            long got = 0
+            handle {
+                got = r.refill()
+            }
+            if error {
+                runtime.str_free(acc)
+                fail error
+            }
+            if got == 0 {
                 done = true
+                ended = true
             }
         }
         if done == false {
@@ -719,14 +815,14 @@ public string bufReadLine(const BufReader r) {
     }
     if len == 0 {
         runtime.str_free(acc)
-        return res
+        return ended == false, res
     }
     if len < cap {
         runtime.str_realloc(acc, len, acc)
     }
     int n = (int)len
     llvm.strMake(acc, n, res)
-    return res
+    return true, res
 }
 
 // writerNew wraps inner in a BufWriter with an internal buffer of cap bytes
@@ -781,80 +877,76 @@ public void bufWriterClose(const BufWriter w) {
 }
 
 // copy copies all bytes from Reader src to Writer dst using an 8 KiB chunk buffer.
-// Writes the total byte count into out_copied.
+// Returns the total byte count. A read or a write that fails fails copy.
 public long copy(const Reader src, const Writer dst) {
     int chunk_sz = 8192
     pointer tmp = 0
     runtime.mem_alloc((ulong)chunk_sz, tmp)
     long total = 0
-    bool done = false
-    while done == false {
-        Buf chunk = new Buf()
-        chunk.ptr = tmp
-        chunk.size = 0
-        ulong chunk_sz_u = (ulong)chunk_sz
-        chunk.cap = chunk_sz_u
-        long nread = 0
-        nread = src.read(chunk, chunk_sz_u)
-        // <= 0: a Reader reports an error as a negative count, which the old
-        // == 0 test took for data (and converted to a huge ulong)
-        if nread <= 0 {
-            done = true
-        } else {
-            chunk.size = (ulong)nread
-            // Write exactly what was read. Passing the chunk CAPACITY here would
-            // emit the whole 8 KiB buffer, padding the destination with whatever
-            // uninitialized bytes follow the payload.
-            ulong nread_u = (ulong)nread
-            long nwritten = 0
-            nwritten = dst.write(chunk, nread_u)
-            if nwritten < 0 {
+    handle {
+        bool done = false
+        while done == false {
+            Buf chunk = new Buf()
+            chunk.ptr = tmp
+            chunk.size = 0
+            ulong chunk_sz_u = (ulong)chunk_sz
+            chunk.cap = chunk_sz_u
+            long nread = 0
+            nread = src.read(chunk, chunk_sz_u)
+            if nread <= 0 {
                 done = true
             } else {
+                chunk.size = (ulong)nread
+                // Write exactly what was read. Passing the chunk CAPACITY here would
+                // emit the whole 8 KiB buffer, padding the destination with whatever
+                // uninitialized bytes follow the payload.
+                ulong nread_u = (ulong)nread
+                dst.write(chunk, nread_u)
                 total = total + nread
             }
         }
     }
     runtime.mem_free(tmp, (ulong)chunk_sz)
+    if error {
+        fail error
+    }
     return total
 }
 
 // copyN copies at most n bytes from src to dst using an 8 KiB chunk buffer.
-// Stops at n bytes or EOF, whichever comes first.  Writes actual count to out_copied.
+// Stops at n bytes or EOF, whichever comes first, and returns the count. A read or
+// a write that fails fails copyN.
 public long copyN(const Reader src, const Writer dst, const ulong n) {
     int chunk_sz = 8192
     pointer tmp = 0
     runtime.mem_alloc((ulong)chunk_sz, tmp)
     long total = 0
     ulong remaining = n
-    bool done = false
-    while done == false {
-        if remaining == 0 {
-            done = true
-        } else {
-            ulong chunk_sz_u = (ulong)chunk_sz
-            ulong to_read = chunk_sz_u
-            if remaining < to_read {
-                to_read = remaining
-            }
-            Buf chunk = new Buf()
-            chunk.ptr = tmp
-            chunk.size = 0
-            chunk.cap = to_read
-            long nread = 0
-            nread = src.read(chunk, to_read)
-            if nread <= 0 {
+    handle {
+        bool done = false
+        while done == false {
+            if remaining == 0 {
                 done = true
             } else {
-                chunk.size = (ulong)nread
-                // Write what was read, not what was requested: a short read must
-                // not emit the untouched tail of the chunk buffer.
-                ulong nread_u = (ulong)nread
-                long nwritten = 0
-                nwritten = dst.write(chunk, nread_u)
-                if nwritten < 0 {
+                ulong chunk_sz_u = (ulong)chunk_sz
+                ulong to_read = chunk_sz_u
+                if remaining < to_read {
+                    to_read = remaining
+                }
+                Buf chunk = new Buf()
+                chunk.ptr = tmp
+                chunk.size = 0
+                chunk.cap = to_read
+                long nread = 0
+                nread = src.read(chunk, to_read)
+                if nread <= 0 {
                     done = true
                 } else {
+                    chunk.size = (ulong)nread
+                    // Write what was read, not what was requested: a short read must
+                    // not emit the untouched tail of the chunk buffer.
+                    ulong nread_u = (ulong)nread
+                    dst.write(chunk, nread_u)
                     total = total + nread
                     remaining = remaining - nread_u
                 }
@@ -862,6 +954,9 @@ public long copyN(const Reader src, const Writer dst, const ulong n) {
         }
     }
     runtime.mem_free(tmp, (ulong)chunk_sz)
+    if error {
+        fail error
+    }
     return total
 }
 
@@ -884,7 +979,8 @@ public void writeNL(const Writer w) {
     runtime.mem_free(buf, 1)
 }
 
-// print* write straight to the descriptor. They used to wrap it in a FileWriter
+// print* never fail: reporting a problem must not become one (fly-lang/fly#211).
+// They write straight to the descriptor. They used to wrap it in a FileWriter
 // per call — a heap object that nothing ever freed.
 
 // printTo — s, plus a newline when nl is set, in ONE write: a line printed from

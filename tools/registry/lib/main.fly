@@ -65,9 +65,11 @@ string problemIn(const Args a) {
 
 // portOf — the port written in `text`, -1 when it is not one.
 int portOf(const string text) {
-    int err = 0
-    int port = str.toInt(text, err)
-    if err != 0 || port < 0 || port > 65535 {
+    int port = -1
+    handle {
+        port = str.toInt(text)
+    }
+    if error || port < 0 || port > 65535 {
         return -1
     }
     return port
@@ -99,6 +101,31 @@ string readRequest(const long s) {
     return raw
 }
 
+// serve — read one request off `client` and answer it with `handler`.
+void serve(const RegistryHandler handler, const long client) {
+    // A client that opens a connection and stalls would otherwise hold this
+    // single-threaded server forever.
+    net.setRecvTimeout(client, 15000)
+    string raw = readRequest(client)
+    if str.isEmpty(raw) == false {
+        string method = http.method(raw)
+        string path = http.path(raw)
+        string query = http.query(raw)
+        string authHdr = ""
+        _, authHdr = http.findHeader(raw, "Authorization")
+        string body = http.body(raw)
+        RegResponse resp = handler.route(method, path, query, authHdr, body)
+        handle {
+            net.sendStr(client, resp.toHttp())
+        }
+        delete resp
+        if error {
+            fail error
+        }
+    }
+    net.shutdownWrite(client)
+}
+
 void main() {
     Args a = options()
     string problem = problemIn(a)
@@ -127,13 +154,15 @@ void main() {
         return
     }
     if str.isEmpty(storage) {
-        string home = env.get("FLY_HOME")
+        string home = ""
+        _, home = env.find("FLY_HOME")
         if str.isEmpty(home) == false {
             storage = path.join(home, "registry")
         } else {
-            string h = env.get("HOME")
+            string h = ""
+            _, h = env.find("HOME")
             if str.isEmpty(h) {
-                h = env.get("USERPROFILE")
+                _, h = env.find("USERPROFILE")
             }
             if str.isEmpty(h) {
                 h = "."
@@ -145,7 +174,7 @@ void main() {
         host = "0.0.0.0"
     }
     if str.isEmpty(token) {
-        token = env.get("FLY_REGISTRY_TOKEN")
+        _, token = env.find("FLY_REGISTRY_TOKEN")
     }
 
     RegistryHandler handler = new RegistryHandler(storage, token)
@@ -163,7 +192,9 @@ void main() {
     if str.equals(host, "0.0.0.0") == false {
         addr = net.parseIp(host)
         if addr == 0 {
-            addr = net.resolve(host)
+            handle {
+                addr = net.resolve(host)
+            }
         }
         if addr == 0 {
             io.printErrLn(str.concat("error: cannot resolve host: ", host))
@@ -171,9 +202,12 @@ void main() {
             return
         }
     }
-    long server = net.listenOn(addr, port, 16)
-    if server < 0 {
-        io.printErrLn("error: bind/listen failed")
+    long server = 0 - 1
+    handle {
+        server = net.listenOn(addr, port, 16)
+    }
+    if error {
+        io.printErrLn("error: bind/listen failed: {error.message}")
         delete handler
         return
     }
@@ -185,25 +219,18 @@ void main() {
     // end-to-end test terminate without signals.
     bool serving = true
     while serving {
-        long client = net.accept(server)
-        if client < 0 {
+        long client = 0 - 1
+        handle {
+            client = net.accept(server)
+        }
+        if error {
             serving = false
         } else {
-            // A client that opens a connection and stalls would otherwise hold
-            // this single-threaded server forever.
-            net.setRecvTimeout(client, 15000)
-            string raw = readRequest(client)
-            if str.isEmpty(raw) == false {
-                string method = http.method(raw)
-                string path = http.path(raw)
-                string query = http.query(raw)
-                string authHdr = http.header(raw, "Authorization")
-                string body = http.body(raw)
-                RegResponse resp = handler.route(method, path, query, authHdr, body)
-                net.sendStr(client, resp.toHttp())
-                delete resp
+            // a client that fails (it stalls, it goes away) is dropped: the
+            // server goes on with the next one
+            handle {
+                serve(handler, client)
             }
-            net.shutdownWrite(client)
             net.close(client)
             if once {
                 serving = false

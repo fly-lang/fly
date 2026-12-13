@@ -1,6 +1,7 @@
 namespace fly.test.net
 
 import fly.net
+import fly.net.NetError
 import fly.sync
 import fly.str
 import fly.mem
@@ -17,11 +18,18 @@ long elapsedMs(const Time a, const Time b) {
     return ds * 1000 + dn / 1000000
 }
 
+// envSet — the environment variable `name` is set to something.
+private bool envSet(const string name) {
+    string v = ""
+    _, v = env.find(name)
+    return str.isEmpty(v) == false
+}
+
 // skipSockets — true when FLY_SKIP_NET_TESTS is set, which turns every case that
 // opens a socket into a no-op assertion. A sandboxed CI that forbids even
 // loopback sockets then reports green-but-skipped instead of a wall of red.
 bool skipSockets() {
-    return str.isEmpty(env.get("FLY_SKIP_NET_TESTS")) == false
+    return envSet("FLY_SKIP_NET_TESTS")
 }
 
 // blob — a string of `n` bytes cycling through 'a'..'z', for payload tests.
@@ -62,6 +70,10 @@ string blob(const int n) {
 // STAGE=0 CANNOT run this suite on Windows: the ToolChain of the seed pinned when
 // this suite was written links user programs and knows nothing about -lws2_32. That is
 // expected, not a defect — run it at STAGE=1 or STAGE=2.
+//
+// An operation that does not succeed FAILS with a NetError (fly-lang/fly#451), so
+// a setup step is a plain statement — its failure ends the case — and a call
+// that must fail sits in a `handle`, with `error.code` read right after it.
 //
 // Assert codes: 1xx addressing, 2xx resolution, 3xx socket lifecycle,
 // 4xx loopback round-trip, 5xx error paths.
@@ -137,13 +149,19 @@ suite NetSuite {
                 assert.assertEqI((a >> 24) & 255, 127, 204)
             }
         }
-        case "an unknown host and an empty name both fail with 0": {
+        case "an unknown host and an empty name both fail with NO_HOST": {
             if skipSockets() {
                 assert.assertTrue(true, 205)
             } else {
-                assert.assertEqI(net.resolve("fly-no-such-host-xyzabc.invalid"), 0, 205)
+                handle {
+                    net.resolve("fly-no-such-host-xyzabc.invalid")
+                }
+                assert.assertTrue(error.code == NetError.NO_HOST, 205)
             }
-            assert.assertEqI(net.resolve(""), 0, 206)
+            handle {
+                net.resolve("")
+            }
+            assert.assertTrue(error.code == NetError.NO_HOST, 206)
         }
         // owed since fly-lang/fly#328, possible with fly.sync.spawn
         // (fly-lang/fly#414): the resolver is called by two threads at once
@@ -215,26 +233,58 @@ suite NetSuite {
                 net.close(b)
             }
         }
-        case "every accessor rejects a negative handle": {
-            assert.assertEqI(net.localPort(0 - 1), 0 - 1, 306)
-            assert.assertFalse(net.bind(0 - 1, net.loopback(), 0), 307)
-            assert.assertFalse(net.listen(0 - 1, 4), 308)
-            assert.assertTrue(net.accept(0 - 1) < 0, 309)
-            assert.assertTrue(net.connect(0 - 1, net.loopback(), 80) == false, 310)
-            assert.assertFalse(net.shutdownWrite(0 - 1), 311)
-            assert.assertTrue(net.send(0 - 1, 0, 0) < 0, 312)
-            assert.assertTrue(net.recv(0 - 1, 0, 0) < 0, 313)
-            assert.assertEmpty(net.recvStr(0 - 1, 16), 314)
-            assert.assertEmpty(net.recvAll(0 - 1), 315)
+        case "every operation on a negative handle fails": {
+            // Only THAT it fails is pinned: no system call is made for a
+            // negative handle, so there is no system code to name the reason.
+            handle {
+                net.localPort(0 - 1)
+            }
+            assert.assertTrue(error.code == NetError.OTHER, 306)
+            handle {
+                net.bind(0 - 1, net.loopback(), 0)
+            }
+            assert.assertTrue(error.code == NetError.OTHER, 307)
+            handle {
+                net.listen(0 - 1, 4)
+            }
+            assert.assertTrue(error.code == NetError.OTHER, 308)
+            handle {
+                net.accept(0 - 1)
+            }
+            assert.assertTrue(error.code == NetError.OTHER, 309)
+            handle {
+                net.connect(0 - 1, net.loopback(), 80)
+            }
+            assert.assertTrue(error.code == NetError.OTHER, 310)
+            handle {
+                net.shutdownWrite(0 - 1)
+            }
+            assert.assertTrue(error.code == NetError.OTHER, 311)
+            handle {
+                net.send(0 - 1, 0, 0)
+            }
+            assert.assertTrue(error.code == NetError.OTHER, 312)
+            handle {
+                net.recv(0 - 1, 0, 0)
+            }
+            assert.assertTrue(error.code == NetError.OTHER, 313)
+            handle {
+                net.recvStr(0 - 1, 16)
+            }
+            assert.assertTrue(error.code == NetError.OTHER, 314)
+            handle {
+                net.recvAll(0 - 1)
+            }
+            assert.assertTrue(error.code == NetError.OTHER, 315)
         }
         case "bind and listen can also be driven step by step": {
             if skipSockets() {
                 assert.assertTrue(true, 316)
             } else {
                 long s = net.socket()
-                assert.assertTrue(net.reuseAddr(s), 316)
-                assert.assertTrue(net.bind(s, net.loopback(), 0), 317)
-                assert.assertTrue(net.listen(s, 1), 318)
+                net.reuseAddr(s)
+                net.bind(s, net.loopback(), 0)
+                net.listen(s, 1)
                 assert.assertTrue(net.localPort(s) > 0, 319)
                 net.close(s)
             }
@@ -253,24 +303,19 @@ suite NetSuite {
 
                 long cli = net.socket()
                 // Completes without an accept(): the kernel queues the connection.
-                // GUARDED: a failed assert does not abort the case (Fly's ail is
-                // not stack unwinding), and an accept() with nothing queued blocks
-                // forever — so the suite would HANG instead of failing. Every
-                // accept() below sits behind the connect() that must precede it.
-                bool ok = net.connect(cli, net.loopback(), port)
-                assert.assertTrue(ok, 402)
-                if ok {
-                    long acc = net.accept(srv)
-                    assert.assertTrue(acc >= 0, 403)
+                // A connect() that fails ends the case here, so no accept() below
+                // ever waits on an empty queue (it would HANG the suite).
+                net.connect(cli, net.loopback(), port)
+                long acc = net.accept(srv)
+                assert.assertTrue(acc >= 0, 403)
 
-                    assert.assertTrue(net.sendStr(cli, "ping"), 404)
-                    assert.assertStr(net.recvStr(acc, 64), "ping", 405)
+                net.sendStr(cli, "ping")
+                assert.assertStr(net.recvStr(acc, 64), "ping", 405)
 
-                    assert.assertTrue(net.sendStr(acc, "pong"), 406)
-                    assert.assertStr(net.recvStr(cli, 64), "pong", 407)
+                net.sendStr(acc, "pong")
+                assert.assertStr(net.recvStr(cli, 64), "pong", 407)
 
-                    net.close(acc)
-                }
+                net.close(acc)
                 net.close(cli)
                 net.close(srv)
             }
@@ -282,19 +327,14 @@ suite NetSuite {
                 long srv = net.listenOn(net.loopback(), 0, 4)
                 int port = net.localPort(srv)
                 long cli = net.socket()
-                bool ok = net.connect(cli, net.loopback(), port)
-                assert.assertTrue(ok, 418)
-                if ok {
-                    long acc = net.accept(srv)
-                    net.close(cli)
-                    pointer buf = mem.alloc(64)
-                    long n = net.recv(acc, buf, 64)
-                    assert.assertEqL(n, 0, 408)
-                    mem.free(buf, 64)
-                    net.close(acc)
-                } else {
-                    net.close(cli)
-                }
+                net.connect(cli, net.loopback(), port)
+                long acc = net.accept(srv)
+                net.close(cli)
+                pointer buf = mem.alloc(64)
+                long n = net.recv(acc, buf, 64)
+                assert.assertEqL(n, 0, 408)
+                mem.free(buf, 64)
+                net.close(acc)
                 net.close(srv)
             }
         }
@@ -305,21 +345,18 @@ suite NetSuite {
                 long srv = net.listenOn(net.loopback(), 0, 4)
                 int port = net.localPort(srv)
                 long cli = net.socket()
-                bool ok = net.connect(cli, net.loopback(), port)
-                assert.assertTrue(ok, 419)
-                if ok {
-                    long acc = net.accept(srv)
+                net.connect(cli, net.loopback(), port)
+                long acc = net.accept(srv)
 
-                    string payload = blob(4096)
-                    assert.assertTrue(net.sendStr(cli, payload), 409)
-                    // Half-close so the reader sees EOF and recvAll can finish.
-                    assert.assertTrue(net.shutdownWrite(cli), 410)
-                    string got = net.recvAll(acc)
-                    assert.assertEqI(str.len(got), 4096, 411)
-                    assert.assertStr(got, payload, 412)
+                string payload = blob(4096)
+                net.sendStr(cli, payload)
+                // Half-close so the reader sees EOF and recvAll can finish.
+                net.shutdownWrite(cli)
+                string got = net.recvAll(acc)
+                assert.assertEqI(str.len(got), 4096, 411)
+                assert.assertStr(got, payload, 412)
 
-                    net.close(acc)
-                }
+                net.close(acc)
                 net.close(cli)
                 net.close(srv)
             }
@@ -331,15 +368,12 @@ suite NetSuite {
                 long srv = net.listenOn(net.loopback(), 0, 4)
                 int port = net.localPort(srv)
                 long cli = net.socket()
-                bool ok = net.connect(cli, net.loopback(), port)
-                assert.assertTrue(ok, 420)
-                if ok {
-                    long acc = net.accept(srv)
-                    net.sendStr(cli, blob(512))
-                    string got = net.recvUpTo(acc, 100)
-                    assert.assertEqI(str.len(got), 100, 413)
-                    net.close(acc)
-                }
+                net.connect(cli, net.loopback(), port)
+                long acc = net.accept(srv)
+                net.sendStr(cli, blob(512))
+                string got = net.recvUpTo(acc, 100)
+                assert.assertEqI(str.len(got), 100, 413)
+                net.close(acc)
                 net.close(cli)
                 net.close(srv)
             }
@@ -351,13 +385,10 @@ suite NetSuite {
                 long srv = net.listenOn(net.loopback(), 0, 4)
                 int port = net.localPort(srv)
                 long cli = net.socket()
-                bool ok = net.connect(cli, net.loopback(), port)
-                assert.assertTrue(ok, 421)
-                if ok {
-                    long acc = net.accept(srv)
-                    assert.assertTrue(net.sendStr(cli, ""), 414)
-                    net.close(acc)
-                }
+                net.connect(cli, net.loopback(), port)
+                long acc = net.accept(srv)
+                net.sendStr(cli, "")
+                net.close(acc)
                 net.close(cli)
                 net.close(srv)
             }
@@ -370,13 +401,11 @@ suite NetSuite {
                 int port = net.localPort(srv)
                 long cli = net.connectTo("127.0.0.1", port)
                 assert.assertTrue(cli >= 0, 415)
-                if cli >= 0 {
-                    long acc = net.accept(srv)
-                    assert.assertTrue(acc >= 0, 416)
-                    net.sendStr(cli, "x")
-                    assert.assertStr(net.recvStr(acc, 8), "x", 417)
-                    net.close(acc)
-                }
+                long acc = net.accept(srv)
+                assert.assertTrue(acc >= 0, 416)
+                net.sendStr(cli, "x")
+                assert.assertStr(net.recvStr(acc, 8), "x", 417)
+                net.close(acc)
                 net.close(cli)
                 net.close(srv)
             }
@@ -385,7 +414,7 @@ suite NetSuite {
 
     // ── error paths ──────────────────────────────────────────────────────────
     void errorTest() {
-        case "connecting to a port nobody listens on fails": {
+        case "connecting to a port nobody listens on fails with REFUSED": {
             if skipSockets() {
                 assert.assertTrue(true, 501)
             } else {
@@ -395,15 +424,34 @@ suite NetSuite {
                 net.close(tmp)
 
                 long s = net.socket()
-                assert.assertFalse(net.connect(s, net.loopback(), dead), 501)
+                handle {
+                    net.connect(s, net.loopback(), dead)
+                }
+                bool refused = error.code == NetError.REFUSED
                 net.close(s)
+                assert.assertTrue(refused, 501)
+
+                // connectTo: the same reason, and the socket it opened is closed.
+                long c = 0 - 1
+                handle {
+                    c = net.connectTo("127.0.0.1", dead)
+                }
+                refused = error.code == NetError.REFUSED
+                net.close(c)
+                assert.assertTrue(refused, 509)
             }
         }
-        case "connectTo fails on an unresolvable host": {
+        case "connectTo fails with NO_HOST on an unresolvable host": {
             if skipSockets() {
                 assert.assertTrue(true, 502)
             } else {
-                assert.assertTrue(net.connectTo("fly-no-such-host-xyzabc.invalid", 80) < 0, 502)
+                long c = 0 - 1
+                handle {
+                    c = net.connectTo("fly-no-such-host-xyzabc.invalid", 80)
+                }
+                bool noHost = error.code == NetError.NO_HOST
+                net.close(c)
+                assert.assertTrue(noHost, 502)
             }
         }
         case "sending to a closed peer fails WITHOUT killing the process": {
@@ -417,35 +465,38 @@ suite NetSuite {
                 long srv = net.listenOn(net.loopback(), 0, 4)
                 int port = net.localPort(srv)
                 long cli = net.socket()
-                bool ok = net.connect(cli, net.loopback(), port)
-                assert.assertTrue(ok, 508)
-                if ok {
-                    long acc = net.accept(srv)
-                    net.close(acc)
-                }
+                net.connect(cli, net.loopback(), port)
+                long acc = net.accept(srv)
+                net.close(acc)
                 net.close(srv)
                 // The first sends may still be accepted into the local buffer
                 // until the peer's RST is processed: on Linux before the third,
                 // on macOS a little later. So keep sending (10 ms apart, 2 s at
                 // most) until one fails. None may kill us.
                 bool failed = false
+                bool closed = false
                 int tries = 0
                 Duration pause = new Duration()
                 pause.nsec = 10000000
                 while failed == false && tries < 200 {
-                    if net.sendStr(cli, blob(256)) == false {
+                    handle {
+                        net.sendStr(cli, blob(256))
+                    }
+                    if error {
                         failed = true
+                        closed = error.code == NetError.CLOSED
                     } else {
                         time.sleep(pause)
                     }
                     tries = tries + 1
                 }
-                assert.assertTrue(failed, 503)
-
                 net.close(cli)
+                assert.assertTrue(failed, 503)
+                // the connection broke: CLOSED on every system
+                assert.assertTrue(closed, 510)
             }
         }
-        case "binding a port that is already bound fails": {
+        case "binding a port that is already bound fails with ADDRESS_IN_USE": {
             if skipSockets() {
                 assert.assertTrue(true, 504)
             } else {
@@ -453,20 +504,29 @@ suite NetSuite {
                 int port = net.localPort(a)
                 long b = net.socket()
                 // No reuseAddr here: the port is LIVE, not in TIME_WAIT.
-                assert.assertFalse(net.bind(b, net.loopback(), port), 504)
+                handle {
+                    net.bind(b, net.loopback(), port)
+                }
+                bool inUse = error.code == NetError.ADDRESS_IN_USE
                 net.close(b)
                 net.close(a)
+                assert.assertTrue(inUse, 504)
             }
         }
-        case "receiving on a closed socket reports an error": {
+        case "receiving on a closed socket fails": {
             if skipSockets() {
                 assert.assertTrue(true, 505)
             } else {
                 long s = net.socket()
                 net.close(s)
                 pointer buf = mem.alloc(16)
-                assert.assertTrue(net.recv(s, buf, 16) < 0, 505)
+                handle {
+                    net.recv(s, buf, 16)
+                }
+                // not a socket any more: none of the named reasons
+                bool other = error.code == NetError.OTHER
                 mem.free(buf, 16)
+                assert.assertTrue(other, 505)
             }
         }
         case "recvStr with a non-positive size is empty": {
@@ -492,31 +552,58 @@ suite NetSuite {
             } else {
                 long s = net.socket()
                 assert.assertTrue(s >= 0, 601)
-                assert.assertTrue(net.setNoDelay(s, true), 602)
-                assert.assertTrue(net.setNoDelay(s, false), 603)
-                assert.assertTrue(net.setKeepAlive(s, true), 604)
-                assert.assertTrue(net.setLinger(s, true, 1), 605)
-                assert.assertTrue(net.setLinger(s, false, 0), 606)
-                assert.assertTrue(net.setRecvBuf(s, 32768), 607)
-                assert.assertTrue(net.setSendBuf(s, 32768), 608)
-                assert.assertTrue(net.setRecvTimeout(s, 500), 609)
-                assert.assertTrue(net.setSendTimeout(s, 500), 610)
-                assert.assertTrue(net.setRecvTimeout(s, 0), 611)
-                assert.assertTrue(net.setNonBlocking(s, true), 612)
-                assert.assertTrue(net.setNonBlocking(s, false), 613)
+                net.setNoDelay(s, true)
+                net.setNoDelay(s, false)
+                net.setKeepAlive(s, true)
+                net.setLinger(s, true, 1)
+                net.setLinger(s, false, 0)
+                net.setRecvBuf(s, 32768)
+                net.setSendBuf(s, 32768)
+                net.setRecvTimeout(s, 500)
+                net.setSendTimeout(s, 500)
+                net.setRecvTimeout(s, 0)
+                net.setNonBlocking(s, true)
+                net.setNonBlocking(s, false)
                 net.close(s)
             }
         }
-        case "every setter rejects a negative handle": {
-            assert.assertFalse(net.setNoDelay(0 - 1, true), 614)
-            assert.assertFalse(net.setKeepAlive(0 - 1, true), 615)
-            assert.assertFalse(net.setBroadcast(0 - 1, true), 616)
-            assert.assertFalse(net.setLinger(0 - 1, true, 1), 617)
-            assert.assertFalse(net.setRecvBuf(0 - 1, 4096), 618)
-            assert.assertFalse(net.setSendBuf(0 - 1, 4096), 619)
-            assert.assertFalse(net.setRecvTimeout(0 - 1, 100), 620)
-            assert.assertFalse(net.setSendTimeout(0 - 1, 100), 621)
-            assert.assertFalse(net.setNonBlocking(0 - 1, true), 622)
+        case "every setter fails on a negative handle": {
+            handle {
+                net.setNoDelay(0 - 1, true)
+            }
+            assert.assertTrue(error, 614)
+            handle {
+                net.setKeepAlive(0 - 1, true)
+            }
+            assert.assertTrue(error, 615)
+            handle {
+                net.setBroadcast(0 - 1, true)
+            }
+            assert.assertTrue(error, 616)
+            handle {
+                net.setLinger(0 - 1, true, 1)
+            }
+            assert.assertTrue(error, 617)
+            handle {
+                net.setRecvBuf(0 - 1, 4096)
+            }
+            assert.assertTrue(error, 618)
+            handle {
+                net.setSendBuf(0 - 1, 4096)
+            }
+            assert.assertTrue(error, 619)
+            handle {
+                net.setRecvTimeout(0 - 1, 100)
+            }
+            assert.assertTrue(error, 620)
+            handle {
+                net.setSendTimeout(0 - 1, 100)
+            }
+            assert.assertTrue(error, 621)
+            handle {
+                net.setNonBlocking(0 - 1, true)
+            }
+            assert.assertTrue(error, 622)
             assert.assertEqI(net.sockError(0 - 1), 0 - 1, 623)
         }
         case "a fresh socket has no pending error": {
@@ -538,16 +625,22 @@ suite NetSuite {
                 assert.assertTrue(true, 625)
             } else {
                 long s = net.socket()
-                bool r = net.setBroadcast(s, true)
-                if str.equals(env.osname(), "windows") {
-                    assert.assertFalse(r, 625)
-                } else {
-                    assert.assertTrue(r, 625)
+                handle {
+                    net.setBroadcast(s, true)
                 }
+                bool refused = error
+                bool other = error.code == NetError.OTHER
                 net.close(s)
+                if str.equals(env.osname(), "windows") {
+                    assert.assertTrue(refused, 625)
+                    // WSAENOPROTOOPT is none of the named reasons
+                    assert.assertTrue(other, 645)
+                } else {
+                    assert.assertFalse(refused, 625)
+                }
             }
         }
-        case "a receive timeout makes recv return instead of blocking forever": {
+        case "a receive timeout makes recv fail with TIMED_OUT instead of blocking forever": {
             // THE case of this band. Without SO_RCVTIMEO this recv never
             // returns — the peer is connected and simply says nothing — so a
             // regression here shows up as a HUNG suite, which is why the
@@ -559,49 +652,58 @@ suite NetSuite {
                 long srv = net.listenOn(net.loopback(), 0, 4)
                 int port = net.localPort(srv)
                 long cli = net.socket()
-                bool ok = net.connect(cli, net.loopback(), port)
-                assert.assertTrue(ok, 626)
-                if ok {
-                    long acc = net.accept(srv)
-                    assert.assertTrue(net.setRecvTimeout(acc, 300), 627)
-                    pointer buf = mem.alloc(64)
-                    Time t0 = time.monotonic()
-                    long n = net.recv(acc, buf, 64)
-                    Time t1 = time.monotonic()
-                    long ms = elapsedMs(t0, t1)
-                    assert.assertTrue(n < 0, 628)          // timed out, not EOF
-                    assert.assertTrue(ms >= 100, 629)      // did not return instantly
-                    assert.assertTrue(ms < 30000, 630)     // did not block forever
-                    mem.free(buf, 64)
-                    net.close(acc)
+                net.connect(cli, net.loopback(), port)
+                long acc = net.accept(srv)
+                net.setRecvTimeout(acc, 300)
+                pointer buf = mem.alloc(64)
+                Time t0 = time.monotonic()
+                handle {
+                    net.recv(acc, buf, 64)
                 }
+                bool timedOut = error.code == NetError.TIMED_OUT
+                Time t1 = time.monotonic()
+                long ms = elapsedMs(t0, t1)
+                // recvStr on the same silent peer: the same reason
+                handle {
+                    net.recvStr(acc, 64)
+                }
+                bool strTimedOut = error.code == NetError.TIMED_OUT
+                mem.free(buf, 64)
+                net.close(acc)
                 net.close(cli)
                 net.close(srv)
+                assert.assertTrue(timedOut, 628)       // timed out, not EOF
+                assert.assertTrue(ms >= 100, 629)      // did not return instantly
+                assert.assertTrue(ms < 30000, 630)     // did not block forever
+                assert.assertTrue(strTimedOut, 627)
             }
         }
-        case "a non-blocking recv returns immediately with nothing to read": {
+        case "a non-blocking recv fails at once with WOULD_BLOCK when there is nothing to read": {
             if skipSockets() {
                 assert.assertTrue(true, 631)
             } else {
                 long srv = net.listenOn(net.loopback(), 0, 4)
                 int port = net.localPort(srv)
                 long cli = net.socket()
-                bool ok = net.connect(cli, net.loopback(), port)
-                assert.assertTrue(ok, 631)
-                if ok {
-                    long acc = net.accept(srv)
-                    assert.assertTrue(net.setNonBlocking(acc, true), 632)
-                    pointer buf = mem.alloc(64)
-                    Time t0 = time.monotonic()
-                    long n = net.recv(acc, buf, 64)
-                    Time t1 = time.monotonic()
-                    assert.assertTrue(n < 0, 633)          // would block -> error
-                    assert.assertTrue(elapsedMs(t0, t1) < 1000, 634)
-                    mem.free(buf, 64)
-                    net.close(acc)
+                net.connect(cli, net.loopback(), port)
+                long acc = net.accept(srv)
+                net.setNonBlocking(acc, true)
+                pointer buf = mem.alloc(64)
+                Time t0 = time.monotonic()
+                handle {
+                    net.recv(acc, buf, 64)
                 }
+                bool blocked = error.code == NetError.WOULD_BLOCK
+                string msg = error.message
+                Time t1 = time.monotonic()
+                mem.free(buf, 64)
+                net.close(acc)
                 net.close(cli)
                 net.close(srv)
+                assert.assertTrue(blocked, 633)
+                assert.assertTrue(elapsedMs(t0, t1) < 1000, 634)
+                // a fixed message: a non-blocking loop meets it at every turn
+                assert.assertStr(msg, "the operation would block", 644)
             }
         }
         case "recvExact fills the whole buffer when the data is there": {
@@ -611,19 +713,16 @@ suite NetSuite {
                 long srv = net.listenOn(net.loopback(), 0, 4)
                 int port = net.localPort(srv)
                 long cli = net.socket()
-                bool ok = net.connect(cli, net.loopback(), port)
-                assert.assertTrue(ok, 635)
-                if ok {
-                    long acc = net.accept(srv)
-                    string payload = blob(1024)
-                    assert.assertTrue(net.sendStr(cli, payload), 636)
-                    pointer buf = mem.alloc(1024)
-                    assert.assertEqL(net.recvExact(acc, buf, 1024), 1024, 637)
-                    string got = str.fromBytes(buf, 1024)
-                    mem.free(buf, 1024)
-                    assert.assertStr(got, payload, 638)
-                    net.close(acc)
-                }
+                net.connect(cli, net.loopback(), port)
+                long acc = net.accept(srv)
+                string payload = blob(1024)
+                net.sendStr(cli, payload)
+                pointer buf = mem.alloc(1024)
+                assert.assertEqL(net.recvExact(acc, buf, 1024), 1024, 637)
+                string got = str.fromBytes(buf, 1024)
+                mem.free(buf, 1024)
+                assert.assertStr(got, payload, 638)
+                net.close(acc)
                 net.close(cli)
                 net.close(srv)
             }
@@ -635,25 +734,25 @@ suite NetSuite {
                 long srv = net.listenOn(net.loopback(), 0, 4)
                 int port = net.localPort(srv)
                 long cli = net.socket()
-                bool ok = net.connect(cli, net.loopback(), port)
-                assert.assertTrue(ok, 639)
-                if ok {
-                    long acc = net.accept(srv)
-                    net.sendStr(cli, "1234")
-                    net.shutdownWrite(cli)
-                    pointer buf = mem.alloc(64)
-                    // Asked for 64, only 4 will ever arrive: the short count IS
-                    // the sentinel, there is no separate error flag.
-                    assert.assertEqL(net.recvExact(acc, buf, 64), 4, 640)
-                    mem.free(buf, 64)
-                    net.close(acc)
-                }
+                net.connect(cli, net.loopback(), port)
+                long acc = net.accept(srv)
+                net.sendStr(cli, "1234")
+                net.shutdownWrite(cli)
+                pointer buf = mem.alloc(64)
+                // Asked for 64, only 4 will ever arrive: the short count IS
+                // the sentinel, there is no separate error flag.
+                assert.assertEqL(net.recvExact(acc, buf, 64), 4, 640)
+                mem.free(buf, 64)
+                net.close(acc)
                 net.close(cli)
                 net.close(srv)
             }
         }
         case "recvExact guards its degenerate arguments": {
-            assert.assertEqL(net.recvExact(0 - 1, 0, 16), 0, 641)
+            handle {
+                net.recvExact(0 - 1, 0, 16)
+            }
+            assert.assertTrue(error.code == NetError.OTHER, 641)
             assert.assertEqL(net.recvExact(1, 0, 0), 0, 642)
             assert.assertEqL(net.recvExact(1, 0, 0 - 5), 0, 643)
         }
@@ -681,13 +780,19 @@ suite NetSuite {
                 net.addrFree(h)
             }
         }
-        case "an unresolvable name yields a null list": {
+        case "resolveAll of an unresolvable or empty name fails with NO_HOST": {
             if skipSockets() {
                 assert.assertTrue(true, 707)
             } else {
-                assert.assertNull(net.resolveAll("fly-no-such-host-xyzabc.invalid"), 707)
+                handle {
+                    net.resolveAll("fly-no-such-host-xyzabc.invalid")
+                }
+                assert.assertTrue(error.code == NetError.NO_HOST, 707)
             }
-            assert.assertNull(net.resolveAll(""), 708)
+            handle {
+                net.resolveAll("")
+            }
+            assert.assertTrue(error.code == NetError.NO_HOST, 708)
         }
         case "list accessors are neutral out of range and on a null handle": {
             pointer h = net.resolveAll("10.0.0.1")
@@ -718,17 +823,14 @@ suite NetSuite {
                 long srv = net.listenOn(net.loopback(), 0, 4)
                 int port = net.localPort(srv)
                 long cli = net.socket()
-                bool ok = net.connect(cli, net.loopback(), port)
-                assert.assertTrue(ok, 714)
-                if ok {
-                    long acc = net.accept(srv)
-                    assert.assertEqI(net.peerAddr(acc), net.loopback(), 715)
-                    assert.assertTrue(net.peerPort(acc) > 0, 716)
-                    // and from the client's side the peer is the server's port
-                    assert.assertEqI(net.peerAddr(cli), net.loopback(), 717)
-                    assert.assertEqI(net.peerPort(cli), port, 718)
-                    net.close(acc)
-                }
+                net.connect(cli, net.loopback(), port)
+                long acc = net.accept(srv)
+                assert.assertEqI(net.peerAddr(acc), net.loopback(), 715)
+                assert.assertTrue(net.peerPort(acc) > 0, 716)
+                // and from the client's side the peer is the server's port
+                assert.assertEqI(net.peerAddr(cli), net.loopback(), 717)
+                assert.assertEqI(net.peerPort(cli), port, 718)
+                net.close(acc)
                 net.close(cli)
                 net.close(srv)
             }
@@ -758,7 +860,10 @@ suite NetSuite {
                 pointer h2 = net.resolveAll("localhost")
                 assert.assertNotNull(h2, 724)
                 assert.assertTrue(h1 != h2, 725)
-                assert.assertEqI(net.resolve("fly-no-such-host-xyzabc.invalid"), 0, 726)
+                handle {
+                    net.resolve("fly-no-such-host-xyzabc.invalid")
+                }
+                assert.assertTrue(error.code == NetError.NO_HOST, 726)
                 assert.assertEqI(net.addrAt(h1, 0), first, 727)
                 assert.assertEqI((net.addrAt(h2, 0) >> 24) & 255, 127, 728)
                 net.addrFree(h2)
@@ -796,40 +901,41 @@ suite NetSuite {
                 long srv = net.listenOn(net.loopback(), 0, 4)
                 int port = net.localPort(srv)
                 long cli = net.socket()
-                bool ok = net.connect(cli, net.loopback(), port)
-                assert.assertTrue(ok, 801)
-                if ok {
-                    long acc = net.accept(srv)
+                net.connect(cli, net.loopback(), port)
+                long acc = net.accept(srv)
 
-                    // 300 bytes spanning the full 0..255 range, built by hand —
-                    // sendAll takes a pointer, not a string, and that is the
-                    // point of the case.
-                    int n = 300
-                    pointer buf = mem.alloc(n)
-                    int i = 0
-                    while i < n {
-                        mem.writeByte(buf, i, (byte)(i % 256))
-                        i = i + 1
-                    }
-                    string expect = str.fromBytes(buf, n)
-
-                    assert.assertTrue(net.sendAll(cli, buf, n), 802)
-                    net.shutdownWrite(cli)
-                    string got = net.recvAll(acc)
-                    assert.assertEqI(str.len(got), n, 803)
-                    assert.assertStr(got, expect, 804)
-
-                    mem.free(buf, n)
-                    net.close(acc)
+                // 300 bytes spanning the full 0..255 range, built by hand —
+                // sendAll takes a pointer, not a string, and that is the
+                // point of the case.
+                int n = 300
+                pointer buf = mem.alloc(n)
+                int i = 0
+                while i < n {
+                    mem.writeByte(buf, i, (byte)(i % 256))
+                    i = i + 1
                 }
+                string expect = str.fromBytes(buf, n)
+
+                net.sendAll(cli, buf, n)
+                net.shutdownWrite(cli)
+                string got = net.recvAll(acc)
+                assert.assertEqI(str.len(got), n, 803)
+                assert.assertStr(got, expect, 804)
+
+                mem.free(buf, n)
+                net.close(acc)
                 net.close(cli)
                 net.close(srv)
             }
         }
-        case "sendAll on a bad handle reports failure": {
+        case "sendAll on a bad handle fails": {
             pointer b = mem.alloc(4)
-            assert.assertFalse(net.sendAll(0 - 1, b, 4), 805)
+            handle {
+                net.sendAll(0 - 1, b, 4)
+            }
+            bool failed = error
             mem.free(b, 4)
+            assert.assertTrue(failed, 805)
         }
         case "after shutdownBoth the peer sees EOF and sends fail": {
             if skipSockets() {
@@ -838,24 +944,29 @@ suite NetSuite {
                 long srv = net.listenOn(net.loopback(), 0, 4)
                 int port = net.localPort(srv)
                 long cli = net.socket()
-                bool ok = net.connect(cli, net.loopback(), port)
-                assert.assertTrue(ok, 806)
-                if ok {
-                    long acc = net.accept(srv)
-                    assert.assertTrue(net.shutdownBoth(cli), 807)
-                    // Read direction: the peer reads EOF, exactly as after a
-                    // close, so recvAll comes back empty instead of blocking.
-                    assert.assertEmpty(net.recvAll(acc), 808)
-                    // Write direction: our own send must now fail.
-                    assert.assertFalse(net.sendStr(cli, "late"), 809)
-                    net.close(acc)
+                net.connect(cli, net.loopback(), port)
+                long acc = net.accept(srv)
+                net.shutdownBoth(cli)
+                // Read direction: the peer reads EOF, exactly as after a
+                // close, so recvAll comes back empty instead of blocking.
+                string rest = net.recvAll(acc)
+                // Write direction: our own send must now fail.
+                handle {
+                    net.sendStr(cli, "late")
                 }
+                bool closed = error.code == NetError.CLOSED
+                net.close(acc)
                 net.close(cli)
                 net.close(srv)
+                assert.assertEmpty(rest, 808)
+                assert.assertTrue(closed, 809)
             }
         }
-        case "shutdownBoth on a bad handle reports failure": {
-            assert.assertFalse(net.shutdownBoth(0 - 1), 810)
+        case "shutdownBoth on a bad handle fails": {
+            handle {
+                net.shutdownBoth(0 - 1)
+            }
+            assert.assertTrue(error, 810)
         }
     }
 }

@@ -1,5 +1,6 @@
 namespace fly.lsp
 
+import fly.compiler.basic.quiet
 import fly.str
 import fly.data.List
 import fly.mem
@@ -587,16 +588,18 @@ public class LspAnalyzer {
         if fs.exists(p) == false {
             return false
         }
-        string src = fs.readStr(p)
+        string src = quiet.readStr(p)
         string nl = "\n"
         int n = str.len(src)
         int pos = 0
         bool found = false
         while pos < n && found == false {
             string rest = str.substring(src, pos, n)
-            int rel = str.indexOf(rest, nl)
+            bool hasRel = false
+            int rel = 0
+            hasRel, rel = str.find(rest, nl)
             int end = n
-            if rel >= 0 {
+            if hasRel {
                 end = pos + rel
             }
             string line = str.trimLeft(str.substring(src, pos, end))
@@ -678,7 +681,7 @@ public class LspAnalyzer {
         }
         int e = 0
         FlyManifestReader r = new FlyManifestReader()
-        Manifest m = r.read(fs.readStr(mf), e)
+        Manifest m = r.read(quiet.readStr(mf), e)
         if e != 0 || m.targetCount() == 0 {
             dirs.add(proj)
             delete m
@@ -734,16 +737,18 @@ public class LspAnalyzer {
     // program? Read by lines, not parsed: the answer must not change while the
     // file is being edited and does not parse.
     public bool declaresProgram(const string file) {
-        string src = fs.readStr(file)
+        string src = quiet.readStr(file)
         string nl = "\n"
         int n = str.len(src)
         int pos = 0
         bool hasMain = false
         while pos < n && hasMain == false {
             string rest = str.substring(src, pos, n)
-            int rel = str.indexOf(rest, nl)
+            bool hasRel = false
+            int rel = 0
+            hasRel, rel = str.find(rest, nl)
             int end = n
-            if rel >= 0 {
+            if hasRel {
                 end = pos + rel
             }
             string line = str.trimLeft(str.substring(src, pos, end))
@@ -762,7 +767,7 @@ public class LspAnalyzer {
     // holdsProgram — does `dir` itself (not its subdirectories) hold the entry
     // of a program (declaresProgram)?
     public bool holdsProgram(const string dir) {
-        fly.os.fs.DirEntries de = fs.dirRead(dir)
+        fly.os.fs.DirEntries de = quiet.dirRead(dir)
         pointer items = de.items
         if items == 0 {
             return false
@@ -911,7 +916,7 @@ public class LspAnalyzer {
         }
         int e = 0
         FlyManifestReader r = new FlyManifestReader()
-        Manifest m = r.read(fs.readStr(mf), e)
+        Manifest m = r.read(quiet.readStr(mf), e)
         if e == 0 {
             int ti = 0
             while ti < m.targetCount() {
@@ -946,7 +951,8 @@ public class LspAnalyzer {
 
     // timingOn — FLY_LSP_TIMING=1 turns on the per-phase report below.
     bool timingOn() {
-        string v = env.get("FLY_LSP_TIMING")
+        string v = ""
+        _, v = env.find("FLY_LSP_TIMING")
         return str.equals(v, "1")
     }
 
@@ -970,7 +976,7 @@ public class LspAnalyzer {
     // another text, and answering from it would put its positions on this one.
     public List<LspDiag> compileFile(const string file) {
         List<LspDiag> result = new List<LspDiag>()
-        string src = fs.readStr(file)
+        string src = quiet.readStr(file)
         if str.isEmpty(src) {
             this.forget()
             if fs.exists(file) == false {
@@ -1193,7 +1199,7 @@ public class LspAnalyzer {
             }
             i = i + 1
         }
-        string src = fs.readStr(file)
+        string src = quiet.readStr(file)
         if str.isEmpty(src) {
             return null
         }

@@ -4232,8 +4232,12 @@ public class CodeGenModule {
         delete args
     }
 
+    // failFile — the module's constant for the name of `file`, 0 before the
+    // first failure in it.
     public pointer failFile(const string file) {
-        return this.failFiles.get(file)
+        pointer g = 0
+        _, g = this.failFiles.find(file)
+        return g
     }
     public void setFailFile(const string file, const pointer g) {
         this.failFiles.put(file, g)
@@ -4243,7 +4247,8 @@ public class CodeGenModule {
     // asks for it. unnamed_addr: the linker may also merge it with the same
     // text of another object.
     public pointer trapStr(const string text) {
-        pointer g = this.trapStrs.get(text)
+        pointer g = 0
+        _, g = this.trapStrs.find(text)
         if g == 0 {
             g = this.cstr(text)
             this.cg.getLLVM().setUnnamedAddress(g, 2)

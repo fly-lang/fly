@@ -46,8 +46,10 @@ public string frameFor(const string body) {
 // header; -2 for a Content-Length whose value is not a number of at most nine
 // digits, which no message the server reads can have.
 public int headerLength(const string line) {
-    int colon = str.indexOf(line, ":")
-    if colon < 0 {
+    bool hasColon = false
+    int colon = 0
+    hasColon, colon = str.find(line, ":")
+    if hasColon == false {
         return 0 - 1
     }
     string name = str.toLower(str.trim(str.substring(line, 0, colon)))
@@ -78,10 +80,12 @@ public int headerLength(const string line) {
 // and null all round-trip without this file knowing which it was; anything
 // unparseable degrades to null rather than corrupting the response.
 public pointer idNodeOf(const string idJson) {
-    int pe = 0
-    pointer idNode = json.parse(idJson, pe)
-    if pe != 0 {
-        idNode = json.newNull()
+    pointer idNode = 0
+    handle {
+        idNode = json.parse(idJson)
+    }
+    if error {
+        return json.newNull()
     }
     return idNode
 }

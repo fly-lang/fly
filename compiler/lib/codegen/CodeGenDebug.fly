@@ -540,7 +540,8 @@ public string remapPath(const string dir, const string prefixMap) {
         }
         if end > start {
             string pair = str.substring(m, start, end)
-            int eq = str.indexOf(pair, "=")
+            int eq = 0
+            _, eq = str.find(pair, "=")
             if eq > 0 {
                 string oldP = str.substring(pair, 0, eq)
                 if isPathPrefix(dir, oldP) {

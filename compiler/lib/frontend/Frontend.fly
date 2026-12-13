@@ -1,5 +1,6 @@
 namespace fly.compiler.frontend
 
+import fly.compiler.basic.quiet
 import fly.compiler.frontend.*
 import fly.compiler.basic.*
 import fly.compiler.ast.*
@@ -280,10 +281,10 @@ public class Frontend {
             int ei = 0
             while ei < inCount {
                 string ipath = fo.inputAt(ei)
-                string isrc = fs.readStr(ipath)
+                string isrc = quiet.readStr(ipath)
                 // nothing read from a file that is not empty: it could not be
                 // read (an empty file is an empty module, like one of blank lines)
-                if str.isEmpty(isrc) && fs.size(ipath) != 0 {
+                if str.isEmpty(isrc) && quiet.size(ipath) != 0 {
                     io.printErrLn(str.concat("error: cannot read input file: ", ipath))
                     delete entryMods
                     return 1
@@ -718,7 +719,7 @@ public class Frontend {
     // library)? Such a directory is a lib directory in its own right, read only
     // when a -L names it: the compiler's `lib/compiler` below the toolchain's `lib`.
     public bool holdsLibrary(const string dir) {
-        fly.os.fs.DirEntries de = fs.dirRead(dir)
+        fly.os.fs.DirEntries de = quiet.dirRead(dir)
         pointer items = de.items
         if items == 0 {
             return false
@@ -747,7 +748,7 @@ public class Frontend {
             return
         }
         this.statDirsScanned = this.statDirsScanned + 1
-        fly.os.fs.DirEntries de = fs.dirRead(dir)
+        fly.os.fs.DirEntries de = quiet.dirRead(dir)
         pointer items = de.items
         if items == 0 {
             this.reportUnreadable(dir, true)
@@ -798,7 +799,7 @@ public class Frontend {
                     this.modCache.lookupParts(full, parts)
                 }
                 if parts.size() == 0 {
-                    string src = fs.readStr(full)
+                    string src = quiet.readStr(full)
                     older = HeaderGen.olderAbi(src)
                     // one header holds the files of a namespace whose names meet
                     // (fly-lang/fly#411): each part is a module of its own, and the
@@ -1257,9 +1258,9 @@ public class Frontend {
                         dm = this.modCache.lookup(p)
                     }
                     if dm == null {
-                        string src = fs.readStr(p)
+                        string src = quiet.readStr(p)
                         // nothing read from a file that is not empty: it could not be read
-                        if str.isEmpty(src) && fs.size(p) > 0 {
+                        if str.isEmpty(src) && quiet.size(p) > 0 {
                             io.printErrLn(str.concat("error: cannot read input file: ", p))
                             return false
                         }
@@ -1341,7 +1342,7 @@ public class Frontend {
             return
         }
         this.statDirsScanned = this.statDirsScanned + 1
-        fly.os.fs.DirEntries de = fs.dirRead(dir)
+        fly.os.fs.DirEntries de = quiet.dirRead(dir)
         pointer items = de.items
         if items == 0 {
             this.reportUnreadable(dir, true)
@@ -1440,8 +1441,10 @@ public class Frontend {
 
     // dropLastSegment — "a.b.c" → "a.b"; "" when no dot remains.
     public string dropLastSegment(const string ns) {
-        int dot = str.lastIndexOf(ns, ".")
-        if dot < 0 {
+        bool hasDot = false
+        int dot = 0
+        hasDot, dot = str.findLast(ns, ".")
+        if hasDot == false {
             return ""
         }
         return str.substring(ns, 0, dot)
@@ -1769,7 +1772,7 @@ public class Frontend {
 // no import names. The driver reads it too: the namespaces of a package
 // (fly-lang/fly#415).
 public string sourceNamespace(const string path) {
-    string src = fs.readStr(path)
+    string src = quiet.readStr(path)
     int n = str.len(src)
     int pos = 0
     while pos < n {
@@ -1794,8 +1797,10 @@ public string sourceNamespace(const string path) {
         }
         if str.startsWith(line, "namespace ") {
             string rest = str.trim(str.substring(line, 10, str.len(line)))
-            int sp = str.indexOf(rest, " ")
-            if sp >= 0 {
+            bool hasSp = false
+            int sp = 0
+            hasSp, sp = str.find(rest, " ")
+            if hasSp {
                 return str.substring(rest, 0, sp)
             }
             return rest

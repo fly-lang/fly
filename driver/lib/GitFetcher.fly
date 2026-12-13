@@ -1,5 +1,6 @@
 namespace fly.driver
 
+import fly.compiler.basic.quiet
 import fly.compiler.basic.Pooled
 import fly.compiler.manifest.*
 import fly.driver.shell
@@ -199,14 +200,15 @@ public class GitFetcher {
         proc.argsAdd(aa, bare)
         proc.argsAdd(aa, "archive")
         proc.argsAdd(aa, rev)
-        int arc = proc.execCapture("git", aa, tarTmp)
+        int arc = quiet.execCapture("git", aa, tarTmp)
         proc.argsFree(aa)
         if arc == 0 {
             // `git archive` emits an UNCOMPRESSED tar, so this is extractTar and
             // not extractTarGz. readBytes, not readStr: the file is binary.
-            int xe = 0
-            bool xok = targz.extractTar(fs.readBytes(tarTmp), entry, xe)
-            if xok == false {
+            handle {
+                targz.extractTar(quiet.readBytes(tarTmp), entry)
+            }
+            if error {
                 arc = 1
             }
         }
@@ -264,7 +266,7 @@ public class GitFetcher {
             errOut = 1
             return new Manifest()
         }
-        string src = fs.readStr(mpath)
+        string src = quiet.readStr(mpath)
         int e = 0
         FlyManifestReader r = new FlyManifestReader()
         Manifest m = r.read(src, e)
@@ -313,16 +315,20 @@ public class GitFetcher {
         int pos = 0
         bool go = true
         while go && pos < n {
-            int e = str.indexOf(str.substring(raw, pos, n), nl)
+            bool hasE = false
+            int e = 0
+            hasE, e = str.find(str.substring(raw, pos, n), nl)
             int stop = n
-            if e >= 0 {
+            if hasE {
                 stop = pos + e
             }
             string line = str.substring(raw, pos, stop)
             // field 2 is whatever follows the first tab (git separates hash and ref
             // with a tab; a space-tolerant split would also swallow ref names).
-            int tab = str.indexOf(line, "\t")
-            if tab >= 0 {
+            bool hasTab = false
+            int tab = 0
+            hasTab, tab = str.find(line, "\t")
+            if hasTab {
                 string ref = str.substring(line, tab + 1, str.len(line))
                 if str.startsWith(ref, "refs/tags/") {
                     string tag = str.substring(ref, 10, str.len(ref))
@@ -333,7 +339,7 @@ public class GitFetcher {
                     }
                 }
             }
-            if e < 0 {
+            if hasE == false {
                 go = false
             } else {
                 pos = stop + 1

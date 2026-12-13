@@ -38,11 +38,39 @@ import fly.lsp
 // would agree with the code no matter how wrong both were.
 
 int intField(const string body, const string key) {
-    int e = 0
-    pointer o = json.parse(body, e)
+    pointer o = json.parse(body)
     int v = 0 - 999
-    if e == 0 {
-        pointer n = json.get(o, key)
+    pointer n = 0
+    _, n = json.find(o, key)
+    if n != 0 {
+        v = json.asInt(n)
+    }
+    json.freeValue(o)
+    return v
+}
+
+string strField(const string body, const string key) {
+    pointer o = json.parse(body)
+    string v = ""
+    pointer n = 0
+    _, n = json.find(o, key)
+    if n != 0 {
+        if json.isString(n) {
+            v = json.asString(n)
+        }
+    }
+    json.freeValue(o)
+    return v
+}
+
+int intField2(const string body, const string outer, const string inner) {
+    pointer o = json.parse(body)
+    int v = 0 - 999
+    pointer mid = 0
+    _, mid = json.find(o, outer)
+    if mid != 0 {
+        pointer n = 0
+        _, n = json.find(mid, inner)
         if n != 0 {
             v = json.asInt(n)
         }
@@ -51,12 +79,14 @@ int intField(const string body, const string key) {
     return v
 }
 
-string strField(const string body, const string key) {
-    int e = 0
-    pointer o = json.parse(body, e)
+string strField2(const string body, const string outer, const string inner) {
+    pointer o = json.parse(body)
     string v = ""
-    if e == 0 {
-        pointer n = json.get(o, key)
+    pointer mid = 0
+    _, mid = json.find(o, outer)
+    if mid != 0 {
+        pointer n = 0
+        _, n = json.find(mid, inner)
         if n != 0 {
             if json.isString(n) {
                 v = json.asString(n)
@@ -67,62 +97,21 @@ string strField(const string body, const string key) {
     return v
 }
 
-int intField2(const string body, const string outer, const string inner) {
-    int e = 0
-    pointer o = json.parse(body, e)
-    int v = 0 - 999
-    if e == 0 {
-        pointer mid = json.get(o, outer)
-        if mid != 0 {
-            pointer n = json.get(mid, inner)
-            if n != 0 {
-                v = json.asInt(n)
-            }
-        }
-    }
-    json.freeValue(o)
-    return v
-}
-
-string strField2(const string body, const string outer, const string inner) {
-    int e = 0
-    pointer o = json.parse(body, e)
-    string v = ""
-    if e == 0 {
-        pointer mid = json.get(o, outer)
-        if mid != 0 {
-            pointer n = json.get(mid, inner)
-            if n != 0 {
-                if json.isString(n) {
-                    v = json.asString(n)
-                }
-            }
-        }
-    }
-    json.freeValue(o)
-    return v
-}
-
 bool hasField(const string body, const string key) {
-    int e = 0
-    pointer o = json.parse(body, e)
+    pointer o = json.parse(body)
     bool h = false
-    if e == 0 {
-        h = json.has(o, key)
-    }
+    h = json.has(o, key)
     json.freeValue(o)
     return h
 }
 
 bool isNullField(const string body, const string key) {
-    int e = 0
-    pointer o = json.parse(body, e)
+    pointer o = json.parse(body)
     bool n = false
-    if e == 0 {
-        pointer f = json.get(o, key)
-        if f != 0 {
-            n = json.isNull(f)
-        }
+    pointer f = 0
+    _, f = json.find(o, key)
+    if f != 0 {
+        n = json.isNull(f)
     }
     json.freeValue(o)
     return n

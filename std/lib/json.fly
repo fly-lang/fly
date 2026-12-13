@@ -4,6 +4,7 @@ import fly.llvm
 import fly.mem
 import fly.runtime
 import fly.str
+import fly.error.RuntimeError
 
 // ─────────────────────────────────────────────────────────────────────────────
 // fly.json — a JSON reader and writer.
@@ -38,15 +39,91 @@ import fly.str
 // and asInt() reads the integral part, asString() the literal itself.
 // ─────────────────────────────────────────────────────────────────────────────
 
-// Error codes, all 30x, reported through the errOut parameter of parse():
-//   301 bad literal        302 unexpected byte      303 unterminated string
-//   304 bad escape         305 bad array element    306 missing object key
-//   307 missing ':'        308 bad object member    309 malformed \u
-//   310 unpaired surrogate   311 content after the value 312 malformed number
-//   313 unescaped control byte in a string
-//   314 arrays/objects nested deeper than the limit (512 for parse(), the
-//       maxDepth of parseDepth())
-//
+// JsonError — why a text is not JSON, or a value is not what was asked for.
+public enum JsonError {
+    // a word that is not true, false or null
+    BAD_LITERAL = 301,
+    // a byte that starts no value
+    UNEXPECTED_CHARACTER = 302,
+    // a string without its closing quote
+    UNTERMINATED_STRING = 303,
+    // a backslash followed by none of the escapes
+    BAD_ESCAPE = 304,
+    // an array element followed by neither ',' nor ']'
+    BAD_ARRAY = 305,
+    // an object member that does not start with a string
+    MISSING_KEY = 306,
+    // a key without its ':'
+    MISSING_COLON = 307,
+    // an object member followed by neither ',' nor '}'
+    BAD_OBJECT = 308,
+    // a \u escape without four hexadecimal digits
+    BAD_UNICODE_ESCAPE = 309,
+    // half of a surrogate pair
+    UNPAIRED_SURROGATE = 310,
+    // more text after the value
+    EXTRA_TEXT = 311,
+    // a number that JSON does not write that way
+    BAD_NUMBER = 312,
+    // a control byte that is not escaped, inside a string
+    CONTROL_CHARACTER = 313,
+    // arrays and objects nested past the limit (512 for parse(), the maxDepth of
+    // parseDepth())
+    TOO_DEEP = 314,
+    // the value is not of the kind that was asked for
+    WRONG_KIND = 315,
+    // the object has no member with that name
+    NO_MEMBER = 316
+}
+
+// raise — fails with the error the parser's state holds, after the caller has
+// released what it built; returns when there is none (0).
+private void raise(const int e) {
+    if e == 0 {
+        return
+    }
+    if e == JsonError.BAD_LITERAL.value {
+        fail JsonError.BAD_LITERAL, "JSON: a word that is not true, false or null"
+    }
+    if e == JsonError.UNEXPECTED_CHARACTER.value {
+        fail JsonError.UNEXPECTED_CHARACTER, "JSON: a character that starts no value"
+    }
+    if e == JsonError.UNTERMINATED_STRING.value {
+        fail JsonError.UNTERMINATED_STRING, "JSON: a string without its closing quote"
+    }
+    if e == JsonError.BAD_ESCAPE.value {
+        fail JsonError.BAD_ESCAPE, "JSON: an unknown escape in a string"
+    }
+    if e == JsonError.BAD_ARRAY.value {
+        fail JsonError.BAD_ARRAY, "JSON: ',' or ']' expected after an array element"
+    }
+    if e == JsonError.MISSING_KEY.value {
+        fail JsonError.MISSING_KEY, "JSON: an object member without its key"
+    }
+    if e == JsonError.MISSING_COLON.value {
+        fail JsonError.MISSING_COLON, "JSON: ':' expected after a key"
+    }
+    if e == JsonError.BAD_OBJECT.value {
+        fail JsonError.BAD_OBJECT, "JSON: ',' or '\}' expected after an object member"
+    }
+    if e == JsonError.BAD_UNICODE_ESCAPE.value {
+        fail JsonError.BAD_UNICODE_ESCAPE, "JSON: a \\u escape without four hexadecimal digits"
+    }
+    if e == JsonError.UNPAIRED_SURROGATE.value {
+        fail JsonError.UNPAIRED_SURROGATE, "JSON: half of a surrogate pair"
+    }
+    if e == JsonError.EXTRA_TEXT.value {
+        fail JsonError.EXTRA_TEXT, "JSON: more text after the value"
+    }
+    if e == JsonError.BAD_NUMBER.value {
+        fail JsonError.BAD_NUMBER, "JSON: a malformed number"
+    }
+    if e == JsonError.CONTROL_CHARACTER.value {
+        fail JsonError.CONTROL_CHARACTER, "JSON: a control character in a string"
+    }
+    fail JsonError.TOO_DEEP, "JSON: arrays and objects nested too deep"
+}
+
 // The depth limit exists because the reader recurses once per nested array or
 // object: without it a few hundred bytes of `[` exhaust the stack and kill the
 // process (fly-lang/fly#326). 512 levels take well under 1 MB of stack.
@@ -242,77 +319,57 @@ public bool isObject(const pointer v) {
     return kind(v) == 5
 }
 
-// asBool — the boolean; false for any other kind.
+// asBool — the boolean; any other kind fails with JsonError.WRONG_KIND.
 public bool asBool(const pointer v) {
     if kind(v) != 1 {
-        return false
+        fail JsonError.WRONG_KIND, "JSON: the value is not a boolean"
     }
     return mem.readInt(v, 4) != 0
 }
 
-// asString — a string value, or a NUMBER's raw literal text. Empty for any
-// other kind.
+// asString — a string value, or a NUMBER's raw literal text; any other kind
+// fails with JsonError.WRONG_KIND.
 public string asString(const pointer v) {
     int k = kind(v)
     if k != 3 && k != 2 {
-        return ""
+        fail JsonError.WRONG_KIND, "JSON: the value is not a string"
     }
     return nodeGetStr(v)
 }
 
 // asNumber — the number's value as a double (str.toDouble over its literal: the
-// nearest double, correctly rounded). 0.0 for any other kind, or a literal beyond
-// the range of a double.
+// nearest double, correctly rounded). Any other kind fails with
+// JsonError.WRONG_KIND, a literal beyond the range of a double with
+// StrError.OUT_OF_RANGE.
 public double asNumber(const pointer v) {
     if kind(v) != 2 {
-        return 0.0
+        fail JsonError.WRONG_KIND, "JSON: the value is not a number"
     }
-    int e = 0
-    double d = str.toDouble(nodeGetStr(v), e)
-    return d
+    return str.toDouble(nodeGetStr(v))
 }
 
 // asInt — the integral part of a number's literal (a leading '-' is honoured,
-// a fraction or exponent is ignored). 0 for any other kind, unparseable text or
-// an integral part outside the range of an int.
+// a fraction or exponent is ignored). Any other kind fails with
+// JsonError.WRONG_KIND, an integral part outside the range of an int with
+// StrError.OUT_OF_RANGE.
 public int asInt(const pointer v) {
     if kind(v) != 2 {
-        return 0
+        fail JsonError.WRONG_KIND, "JSON: the value is not a number"
     }
     string s = nodeGetStr(v)
     int n = str.len(s)
-    if n == 0 {
-        return 0
-    }
     int i = 0
-    bool neg = false
-    byte b0 = str.byteAt(s, 0)
-    if b0 == 45 {
-        neg = true
+    if n > 0 && str.byteAt(s, 0) == 45 {
         i = 1
     }
-    long acc = 0
-    bool go = true
-    while go && i < n {
-        byte b = str.byteAt(s, i)
-        int c = b & 255
-        if c >= 48 && c <= 57 {
-            acc = acc * 10 + (c - 48)
-            if acc > 2147483648 {
-                return 0
-            }
-            i = i + 1
-        } else {
-            go = false
+    while i < n {
+        int c = str.byteAt(s, i) & 255
+        if c < 48 || c > 57 {
+            n = i
         }
+        i = i + 1
     }
-    if neg {
-        return (int)(0 - acc)
-    }
-    if acc > 2147483647 {
-        return 0
-    }
-    return (int)acc
+    return str.toInt(str.substring(s, 0, n))
 }
 
 // size — array length; 0 for anything else.
@@ -323,14 +380,15 @@ public int size(const pointer v) {
     return mem.readInt(v, 20)
 }
 
-// at — array element i, or 0 when v is not an array or i is out of range.
+// at — array element i. A value that is not an array fails with
+// JsonError.WRONG_KIND, an index out of range with RuntimeError.INDEX.
 public pointer at(const pointer v, const int i) {
     if kind(v) != 4 {
-        return 0
+        fail JsonError.WRONG_KIND, "JSON: the value is not an array"
     }
     int count = mem.readInt(v, 20)
     if i < 0 || i >= count {
-        return 0
+        fail RuntimeError.INDEX, "JSON: array index out of range"
     }
     pointer items = mem.readPtr(v, 24)
     return mem.readPtr(items, i * 8)
@@ -344,14 +402,15 @@ public int keyCount(const pointer v) {
     return mem.readInt(v, 20)
 }
 
-// keyAt — the i-th object key in insertion order; "" when out of range.
+// keyAt — the i-th object key in insertion order. A value that is not an object
+// fails with JsonError.WRONG_KIND, an index out of range with RuntimeError.INDEX.
 public string keyAt(const pointer v, const int i) {
     if kind(v) != 5 {
-        return ""
+        fail JsonError.WRONG_KIND, "JSON: the value is not an object"
     }
     int count = mem.readInt(v, 20)
     if i < 0 || i >= count {
-        return ""
+        fail RuntimeError.INDEX, "JSON: member index out of range"
     }
     pointer keys = mem.readPtr(v, 32)
     pointer kn = mem.readPtr(keys, i * 8)
@@ -387,14 +446,30 @@ public bool has(const pointer v, const string key) {
     return keyIndex(v, key) >= 0
 }
 
-// get — the value stored under `key`, or 0 when absent / not an object.
+// get — the value stored under `key`. A value that is not an object fails with
+// JsonError.WRONG_KIND, a missing member with JsonError.NO_MEMBER. The object
+// keeps the value.
 public pointer get(const pointer v, const string key) {
+    if kind(v) != 5 {
+        fail JsonError.WRONG_KIND, "JSON: the value is not an object"
+    }
     int idx = keyIndex(v, key)
     if idx < 0 {
-        return 0
+        fail JsonError.NO_MEMBER, "JSON: no member with that name"
     }
     pointer items = mem.readPtr(v, 24)
     return mem.readPtr(items, idx * 8)
+}
+
+// find — is there a value under `key`, and the value (0 when there is not, or
+// when `v` is not an object). The object keeps the value.
+public bool, pointer find(const pointer v, const string key) {
+    int idx = keyIndex(v, key)
+    if idx < 0 {
+        return false, 0
+    }
+    pointer items = mem.readPtr(v, 24)
+    return true, mem.readPtr(items, idx * 8)
 }
 
 // freeValue — release a value and everything below it. Safe on a null handle.
@@ -490,12 +565,12 @@ public pointer newString(const string s) {
 }
 
 // add — append `child` to an array. The array ADOPTS the child. When `arr` is
-// not an array nothing is added and the child is released (it leaked before
-// fly-lang/fly#344): add always takes the child.
+// not an array the child is released and add fails with JsonError.WRONG_KIND: add
+// always takes the child.
 public void add(const pointer arr, const pointer child) {
     if kind(arr) != 4 {
         freeValue(child)
-        return
+        fail JsonError.WRONG_KIND, "JSON: the value is not an array"
     }
     nodeRoom(arr, false)
     int count = mem.readInt(arr, 20)
@@ -506,12 +581,12 @@ public void add(const pointer arr, const pointer child) {
 
 // put — set `key` on an object; the object ADOPTS the value. Replacing an
 // existing key keeps its original position and frees the old value. When `obj`
-// is not an object nothing is set and the child is released: put always takes
-// the child.
+// is not an object the child is released and put fails with JsonError.WRONG_KIND:
+// put always takes the child.
 public void put(const pointer obj, const string key, const pointer child) {
     if kind(obj) != 5 {
         freeValue(child)
-        return
+        fail JsonError.WRONG_KIND, "JSON: the value is not an object"
     }
     int idx = keyIndex(obj, key)
     if idx >= 0 {
@@ -833,13 +908,13 @@ private void unescBody(const pointer sb, const string raw, const pointer errSlot
             } elsif e == 117 {
                 int cu = hex4(raw, m, i + 2)
                 if cu < 0 {
-                    mem.writeInt(errSlot, 0, 309)
+                    mem.writeInt(errSlot, 0, JsonError.BAD_UNICODE_ESCAPE.value)
                     go = false
                 } else {
                     i = i + 6
                     if cu >= 56320 && cu <= 57343 {
                         // a low surrogate with no high surrogate before it
-                        mem.writeInt(errSlot, 0, 310)
+                        mem.writeInt(errSlot, 0, JsonError.UNPAIRED_SURROGATE.value)
                         go = false
                     } elsif cu >= 55296 && cu <= 56319 {
                         // high surrogate — a \uXXXX low surrogate must follow
@@ -854,15 +929,15 @@ private void unescBody(const pointer sb, const string raw, const pointer errSlot
                             }
                         }
                         if paired == false {
-                            mem.writeInt(errSlot, 0, 310)
+                            mem.writeInt(errSlot, 0, JsonError.UNPAIRED_SURROGATE.value)
                             go = false
                         } else {
                             int lo = hex4(raw, m, i + 2)
                             if lo < 0 {
-                                mem.writeInt(errSlot, 0, 309)
+                                mem.writeInt(errSlot, 0, JsonError.BAD_UNICODE_ESCAPE.value)
                                 go = false
                             } elsif lo < 56320 || lo > 57343 {
-                                mem.writeInt(errSlot, 0, 310)
+                                mem.writeInt(errSlot, 0, JsonError.UNPAIRED_SURROGATE.value)
                                 go = false
                             } else {
                                 i = i + 6
@@ -875,23 +950,32 @@ private void unescBody(const pointer sb, const string raw, const pointer errSlot
                     }
                 }
             } else {
-                mem.writeInt(errSlot, 0, 304)
+                mem.writeInt(errSlot, 0, JsonError.BAD_ESCAPE.value)
                 go = false
             }
         }
     }
 }
 
-// unescape — decode a JSON string BODY (no surrounding quotes). errOut is 0 on
-// success, else 304 (bad escape), 309 (malformed \u) or 310 (unpaired surrogate).
-public string unescape(const string s, int errOut) {
+// unescape — decode a JSON string BODY (no surrounding quotes). It fails with
+// JsonError.BAD_ESCAPE, BAD_UNICODE_ESCAPE or UNPAIRED_SURROGATE.
+public string unescape(const string s) {
+    int e = 0
+    string res = ""
+    res, e = unescText(s)
+    raise(e)
+    return res
+}
+
+// unescText — the decoded text and the error (0 = none) of an escaped body.
+private string, int unescText(const string s) {
     pointer errSlot = mem.alloc(4)
     mem.writeInt(errSlot, 0, 0)
     pointer sb = sbNew(str.len(s) + 16)
     unescBody(sb, s, errSlot)
-    errOut = mem.readInt(errSlot, 0)
+    int e = mem.readInt(errSlot, 0)
     mem.free(errSlot, 4)
-    return sbTake(sb)
+    return sbTake(sb), e
 }
 
 // pRawString — consume a "..." token and return the DECODED contents.
@@ -903,7 +987,7 @@ private string pRawString(const string src, const pointer ps) {
     while scan {
         int c = psCur(src, ps)
         if c == 256 {
-            mem.writeInt(ps, 8, 303)
+            mem.writeInt(ps, 8, JsonError.UNTERMINATED_STRING.value)
             scan = false
         } elsif c == 92 {
             hasEsc = true
@@ -913,7 +997,7 @@ private string pRawString(const string src, const pointer ps) {
         } elsif c < 32 {
             // RFC 8259 §7: a control byte must be escaped (a raw newline
             // was accepted before fly-lang/fly#344)
-            mem.writeInt(ps, 8, 313)
+            mem.writeInt(ps, 8, JsonError.CONTROL_CHARACTER.value)
             scan = false
         } else {
             mem.writeInt(ps, 0, mem.readInt(ps, 0) + 1)
@@ -928,7 +1012,7 @@ private string pRawString(const string src, const pointer ps) {
     mem.writeInt(ps, 0, stop + 1)                         // closing quote
     if hasEsc {
         int e = 0
-        raw = unescape(raw, e)
+        raw, e = unescText(raw)
         if e != 0 {
             mem.writeInt(ps, 8, e)
         }
@@ -954,7 +1038,7 @@ private int psDigits(const string src, const pointer ps) {
 
 // pNumber — a JSON number as RFC 8259 §6 writes it: `-`? then `0` or a digit
 // 1-9 and more digits, then `.` and at least one digit, then `e`/`E`, a sign
-// and at least one digit. Anything else is 312 (`-`, `--1`, `01`, `1.`, `1e`
+// and at least one digit. Anything else is BAD_NUMBER (`-`, `--1`, `01`, `1.`, `1e`
 // used to be read). The raw literal text is kept (asNumber converts it).
 private pointer pNumber(const string src, const pointer ps) {
     int start = mem.readInt(ps, 0)
@@ -979,7 +1063,7 @@ private pointer pNumber(const string src, const pointer ps) {
         ok = psDigits(src, ps) > 0
     }
     if ok == false {
-        mem.writeInt(ps, 8, 312)
+        mem.writeInt(ps, 8, JsonError.BAD_NUMBER.value)
         return v
     }
     int stop = mem.readInt(ps, 0)
@@ -1011,7 +1095,7 @@ private pointer pArray(const string src, const pointer ps) {
                 mem.writeInt(ps, 0, mem.readInt(ps, 0) + 1)
                 go = false
             } else {
-                mem.writeInt(ps, 8, 305)
+                mem.writeInt(ps, 8, JsonError.BAD_ARRAY.value)
                 go = false
             }
         }
@@ -1031,7 +1115,7 @@ private pointer pObject(const string src, const pointer ps) {
     while go {
         psSkipWs(src, ps)
         if psCur(src, ps) != 34 {
-            mem.writeInt(ps, 8, 306)
+            mem.writeInt(ps, 8, JsonError.MISSING_KEY.value)
             go = false
         } else {
             string key = pRawString(src, ps)
@@ -1042,7 +1126,7 @@ private pointer pObject(const string src, const pointer ps) {
                 if psCur(src, ps) == 58 {
                     mem.writeInt(ps, 0, mem.readInt(ps, 0) + 1)
                 } else {
-                    mem.writeInt(ps, 8, 307)
+                    mem.writeInt(ps, 8, JsonError.MISSING_COLON.value)
                     go = false
                 }
                 if psErr(ps) == 0 {
@@ -1060,7 +1144,7 @@ private pointer pObject(const string src, const pointer ps) {
                             mem.writeInt(ps, 0, mem.readInt(ps, 0) + 1)
                             go = false
                         } else {
-                            mem.writeInt(ps, 8, 308)
+                            mem.writeInt(ps, 8, JsonError.BAD_OBJECT.value)
                             go = false
                         }
                     }
@@ -1071,12 +1155,12 @@ private pointer pObject(const string src, const pointer ps) {
     return o
 }
 
-// pContainer — an array or object one level deeper, or error 314 past the limit
+// pContainer — an array or object one level deeper, or TOO_DEEP past the limit
 // (checked BEFORE recursing, so the stack never grows past maxDepth frames).
 private pointer pContainer(const string src, const pointer ps, const int c) {
     int d = mem.readInt(ps, 12) + 1
     if d > mem.readInt(ps, 16) {
-        mem.writeInt(ps, 8, 314)
+        mem.writeInt(ps, 8, JsonError.TOO_DEEP.value)
         return nodeNew(0)
     }
     mem.writeInt(ps, 12, d)
@@ -1109,7 +1193,7 @@ private pointer pValue(const string src, const pointer ps) {
             mem.writeInt(v, 4, 1)
             mem.writeInt(ps, 0, mem.readInt(ps, 0) + 4)
         } else {
-            mem.writeInt(ps, 8, 301)
+            mem.writeInt(ps, 8, JsonError.BAD_LITERAL.value)
         }
         return v
     }
@@ -1118,7 +1202,7 @@ private pointer pValue(const string src, const pointer ps) {
         if psMatch(src, ps, "false") {
             mem.writeInt(ps, 0, mem.readInt(ps, 0) + 5)
         } else {
-            mem.writeInt(ps, 8, 301)
+            mem.writeInt(ps, 8, JsonError.BAD_LITERAL.value)
         }
         return v
     }
@@ -1127,7 +1211,7 @@ private pointer pValue(const string src, const pointer ps) {
         if psMatch(src, ps, "null") {
             mem.writeInt(ps, 0, mem.readInt(ps, 0) + 4)
         } else {
-            mem.writeInt(ps, 8, 301)
+            mem.writeInt(ps, 8, JsonError.BAD_LITERAL.value)
         }
         return v
     }
@@ -1137,23 +1221,22 @@ private pointer pValue(const string src, const pointer ps) {
     if isDigit || c == 45 {
         return pNumber(src, ps)
     }
-    mem.writeInt(ps, 8, 302)
+    mem.writeInt(ps, 8, JsonError.UNEXPECTED_CHARACTER.value)
     return nodeNew(0)
 }
 
-// parse — JSON text → the root value. errOut is 0 on success, else a 3xx code
-// (see the table at the top of this file). The handle is never 0; on error it
-// is a partially-built tree that the caller must still freeValue(). Arrays and
-// objects may nest 512 levels deep; deeper is error 314.
-public pointer parse(const string src, int errOut) {
-    return parseDepth(src, 512, errOut)
+// parse — JSON text → the root value, which the caller releases with freeValue().
+// A text that is not JSON fails with a JsonError and leaves nothing to release.
+// Arrays and objects may nest 512 levels deep; deeper is JsonError.TOO_DEEP.
+public pointer parse(const string src) {
+    return parseDepth(src, 512)
 }
 
 // parseDepth — parse() with another nesting limit: maxDepth arrays/objects may
-// enclose one another (the root counts as 1), deeper is error 314. A maxDepth
+// enclose one another (the root counts as 1), deeper is JsonError.TOO_DEEP. A maxDepth
 // below 1 accepts no array or object at all. Raise it only as far as the stack
 // of the parsing thread allows: every level costs a few hundred bytes of stack.
-public pointer parseDepth(const string src, const int maxDepth, int errOut) {
+public pointer parseDepth(const string src, const int maxDepth) {
     pointer ps = mem.alloc(24)
     mem.writeInt(ps, 0, 0)
     mem.writeInt(ps, 4, str.len(src))
@@ -1166,10 +1249,14 @@ public pointer parseDepth(const string src, const int maxDepth, int errOut) {
         // were read up to the value before fly-lang/fly#344)
         psSkipWs(src, ps)
         if psCur(src, ps) != 256 {
-            mem.writeInt(ps, 8, 311)
+            mem.writeInt(ps, 8, JsonError.EXTRA_TEXT.value)
         }
     }
-    errOut = mem.readInt(ps, 8)
+    int e = psErr(ps)
     mem.free(ps, 24)
+    if e != 0 {
+        freeValue(v)
+        raise(e)
+    }
     return v
 }

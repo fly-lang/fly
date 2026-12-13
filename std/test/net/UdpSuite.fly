@@ -1,6 +1,7 @@
 namespace fly.test.net
 
 import fly.net
+import fly.net.NetError
 import fly.str
 import fly.mem
 import fly.os.env
@@ -15,10 +16,10 @@ import fly.assert
 //
 // EVERY receive here sets a RECEIVE TIMEOUT first. UDP does not guarantee
 // delivery, so a dropped datagram would otherwise block the case forever and
-// hang the suite instead of failing it — `fail` does not abort a case. Loopback
-// with single small datagrams does not actually drop, but the suite must not
-// depend on that being true. The timeout is Phase 1's setRecvTimeout doing
-// exactly the job it was added for.
+// hang the suite instead of failing it. Loopback with single small datagrams
+// does not actually drop, but the suite must not depend on that being true. The
+// timeout is Phase 1's setRecvTimeout doing exactly the job it was added for: the
+// receive then fails with NetError.TIMED_OUT (fly-lang/fly#451).
 //
 // Everything runs on 127.0.0.1 with ephemeral ports read back via localPort(),
 // so nothing collides and nothing raises a Windows firewall prompt. Single
@@ -49,7 +50,7 @@ suite UdpSuite {
                 assert.assertTrue(true, 102)
             } else {
                 long s = net.socketUdp()
-                assert.assertTrue(net.bind(s, net.loopback(), 0), 102)
+                net.bind(s, net.loopback(), 0)
                 assert.assertTrue(net.localPort(s) > 0, 103)
                 net.close(s)
             }
@@ -64,11 +65,23 @@ suite UdpSuite {
             assert.assertEqI(net.fromPort(0), 0, 108)
             net.fromFree(0)
         }
-        case "the transfer calls reject a negative handle": {
-            assert.assertTrue(net.sendTo(0 - 1, 0, 0, net.loopback(), 9) < 0, 109)
-            assert.assertFalse(net.sendStrTo(0 - 1, "x", net.loopback(), 9), 110)
-            assert.assertTrue(net.recvFrom(0 - 1, 0, 0, 0) < 0, 111)
-            assert.assertEmpty(net.recvStrFrom(0 - 1, 16, 0), 112)
+        case "the transfer calls fail on a negative handle": {
+            handle {
+                net.sendTo(0 - 1, 0, 0, net.loopback(), 9)
+            }
+            assert.assertTrue(error.code == NetError.OTHER, 109)
+            handle {
+                net.sendStrTo(0 - 1, "x", net.loopback(), 9)
+            }
+            assert.assertTrue(error.code == NetError.OTHER, 110)
+            handle {
+                net.recvFrom(0 - 1, 0, 0, 0)
+            }
+            assert.assertTrue(error.code == NetError.OTHER, 111)
+            handle {
+                net.recvStrFrom(0 - 1, 16, 0)
+            }
+            assert.assertTrue(error.code == NetError.OTHER, 112)
         }
         case "recvStrFrom with a non-positive size is empty": {
             assert.assertEmpty(net.recvStrFrom(1, 0, 0), 113)
@@ -82,16 +95,16 @@ suite UdpSuite {
                 assert.assertTrue(true, 201)
             } else {
                 long srv = net.socketUdp()
-                assert.assertTrue(net.bind(srv, net.loopback(), 0), 201)
+                net.bind(srv, net.loopback(), 0)
                 int sport = net.localPort(srv)
-                assert.assertTrue(net.setRecvTimeout(srv, 3000), 202)
+                net.setRecvTimeout(srv, 3000)
 
                 long cli = net.socketUdp()
                 // Bind the client too, so its source port is known before the
                 // send rather than being assigned implicitly.
-                assert.assertTrue(net.bind(cli, net.loopback(), 0), 203)
+                net.bind(cli, net.loopback(), 0)
                 int cport = net.localPort(cli)
-                assert.assertTrue(net.sendStrTo(cli, "ping", net.loopback(), sport), 204)
+                net.sendStrTo(cli, "ping", net.loopback(), sport)
 
                 pointer from = net.fromNew()
                 assert.assertStr(net.recvStrFrom(srv, 64, from), "ping", 205)
@@ -122,7 +135,7 @@ suite UdpSuite {
                 pointer from = net.fromNew()
                 assert.assertStr(net.recvStrFrom(srv, 64, from), "who", 208)
                 // Reply using ONLY what the scratch told us.
-                assert.assertTrue(net.sendStrTo(srv, "me", net.fromAddr(from), net.fromPort(from)), 209)
+                net.sendStrTo(srv, "me", net.fromAddr(from), net.fromPort(from))
                 pointer back = net.fromNew()
                 assert.assertStr(net.recvStrFrom(cli, 64, back), "me", 210)
                 assert.assertEqI(net.fromPort(back), sport, 211)
@@ -194,7 +207,7 @@ suite UdpSuite {
         case "an oversized datagram loses its tail, and the two OSes say so differently": {
             // The platforms disagree on how an undersized buffer is REPORTED:
             //   POSIX  — recvfrom returns the TRUNCATED count (64 here);
-            //   Winsock — recvfrom FAILS with WSAEMSGSIZE, i.e. a negative count,
+            //   Winsock — recvfrom FAILS with WSAEMSGSIZE (NetError.OTHER here),
             //             even though the first 64 bytes were copied in.
             // What they agree on is that the tail is discarded, so the second
             // receive finds nothing. A caller must therefore size the buffer to
@@ -211,19 +224,31 @@ suite UdpSuite {
 
                 pointer from = net.fromNew()
                 pointer buf = mem.alloc(64)
-                long n = net.recvFrom(srv, buf, 64, from)
-                if str.equals(env.osname(), "windows") {
-                    assert.assertTrue(n < 0, 301)
-                } else {
-                    assert.assertEqL(n, 64, 301)
+                long n = 0 - 1
+                handle {
+                    n = net.recvFrom(srv, buf, 64, from)
                 }
+                bool failed = error
+                bool other = error.code == NetError.OTHER
                 // Either way the remaining 136 bytes are GONE, not queued for a
                 // second read: the next receive times out.
-                assert.assertTrue(net.recvFrom(srv, buf, 64, from) < 0, 302)
+                handle {
+                    net.recvFrom(srv, buf, 64, from)
+                }
+                bool timedOut = error.code == NetError.TIMED_OUT
                 mem.free(buf, 64)
                 net.fromFree(from)
                 net.close(cli)
                 net.close(srv)
+                if str.equals(env.osname(), "windows") {
+                    // WSAEMSGSIZE is none of the named reasons
+                    assert.assertTrue(failed, 301)
+                    assert.assertTrue(other, 314)
+                } else {
+                    assert.assertFalse(failed, 301)
+                    assert.assertEqL(n, 64, 315)
+                }
+                assert.assertTrue(timedOut, 302)
             }
         }
         case "an empty datagram is a real message, not end-of-stream": {
@@ -238,7 +263,7 @@ suite UdpSuite {
                 int sport = net.localPort(srv)
                 net.setRecvTimeout(srv, 3000)
                 long cli = net.socketUdp()
-                assert.assertTrue(net.sendStrTo(cli, "", net.loopback(), sport), 303)
+                net.sendStrTo(cli, "", net.loopback(), sport)
 
                 pointer from = net.fromNew()
                 pointer buf = mem.alloc(16)
@@ -261,7 +286,7 @@ suite UdpSuite {
                 net.setRecvTimeout(srv, 3000)
 
                 long cli = net.socketUdp()                 // never bound
-                assert.assertTrue(net.sendStrTo(cli, "hi", net.loopback(), sport), 306)
+                net.sendStrTo(cli, "hi", net.loopback(), sport)
                 assert.assertTrue(net.localPort(cli) > 0, 307)   // now it has one
 
                 pointer from = net.fromNew()
@@ -272,19 +297,50 @@ suite UdpSuite {
                 net.close(srv)
             }
         }
-        case "a receive with nothing pending times out rather than blocking": {
+        case "a receive with nothing pending fails with TIMED_OUT rather than blocking": {
             if skipSockets() {
                 assert.assertTrue(true, 310)
             } else {
                 long srv = net.socketUdp()
                 net.bind(srv, net.loopback(), 0)
-                assert.assertTrue(net.setRecvTimeout(srv, 300), 310)
+                net.setRecvTimeout(srv, 300)
                 pointer from = net.fromNew()
                 pointer buf = mem.alloc(16)
-                assert.assertTrue(net.recvFrom(srv, buf, 16, from) < 0, 311)
+                handle {
+                    net.recvFrom(srv, buf, 16, from)
+                }
+                bool timedOut = error.code == NetError.TIMED_OUT
+                // recvStrFrom: the same reason
+                handle {
+                    net.recvStrFrom(srv, 16, from)
+                }
+                bool strTimedOut = error.code == NetError.TIMED_OUT
                 mem.free(buf, 16)
                 net.fromFree(from)
                 net.close(srv)
+                assert.assertTrue(timedOut, 311)
+                assert.assertTrue(strTimedOut, 313)
+            }
+        }
+        case "a non-blocking datagram socket with nothing pending fails with WOULD_BLOCK": {
+            if skipSockets() {
+                assert.assertTrue(true, 316)
+            } else {
+                long srv = net.socketUdp()
+                net.bind(srv, net.loopback(), 0)
+                net.setNonBlocking(srv, true)
+                pointer from = net.fromNew()
+                pointer buf = mem.alloc(16)
+                handle {
+                    net.recvFrom(srv, buf, 16, from)
+                }
+                bool blocked = error.code == NetError.WOULD_BLOCK
+                string msg = error.message
+                mem.free(buf, 16)
+                net.fromFree(from)
+                net.close(srv)
+                assert.assertTrue(blocked, 316)
+                assert.assertStr(msg, "the operation would block", 317)
             }
         }
         case "a datagram to a port nobody bound is silently dropped": {
@@ -300,7 +356,7 @@ suite UdpSuite {
                 net.close(tmp)
 
                 long cli = net.socketUdp()
-                assert.assertTrue(net.sendStrTo(cli, "into the void", net.loopback(), dead), 312)
+                net.sendStrTo(cli, "into the void", net.loopback(), dead)
                 net.close(cli)
             }
         }
@@ -317,8 +373,8 @@ suite UdpSuite {
                 assert.assertTrue(true, 401)
             } else {
                 long s = net.socketUdp()
-                assert.assertTrue(net.setBroadcast(s, true), 401)
-                assert.assertTrue(net.setBroadcast(s, false), 402)
+                net.setBroadcast(s, true)
+                net.setBroadcast(s, false)
                 net.close(s)
             }
         }
@@ -327,12 +383,29 @@ suite UdpSuite {
                 assert.assertTrue(true, 403)
             } else {
                 long s = net.socketUdp()
-                assert.assertTrue(net.setRecvBuf(s, 65536), 403)
-                assert.assertTrue(net.setSendBuf(s, 65536), 404)
-                assert.assertTrue(net.setRecvTimeout(s, 250), 405)
-                assert.assertTrue(net.setNonBlocking(s, true), 406)
+                net.setRecvBuf(s, 65536)
+                net.setSendBuf(s, 65536)
+                net.setRecvTimeout(s, 250)
+                net.setNonBlocking(s, true)
                 assert.assertEqI(net.sockError(s), 0, 407)
                 net.close(s)
+            }
+        }
+        case "a second datagram socket cannot bind a port that is taken": {
+            if skipSockets() {
+                assert.assertTrue(true, 412)
+            } else {
+                long a = net.socketUdp()
+                net.bind(a, net.loopback(), 0)
+                int port = net.localPort(a)
+                long b = net.socketUdp()
+                handle {
+                    net.bind(b, net.loopback(), port)
+                }
+                bool inUse = error.code == NetError.ADDRESS_IN_USE
+                net.close(b)
+                net.close(a)
+                assert.assertTrue(inUse, 412)
             }
         }
         case "a datagram socket can be watched by a poll set": {

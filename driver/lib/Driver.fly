@@ -1,5 +1,6 @@
 namespace fly.driver
 
+import fly.compiler.basic.quiet
 import fly.driver.*
 import fly.compiler.frontend.*
 import fly.compiler.basic.*
@@ -11,7 +12,6 @@ import fly.compiler.parser.declscan
 import fly.driver.commands
 import fly.driver.format
 import fly.os.env
-import fly.os.proc
 import fly.os.fs
 import fly.os.io
 import fly.os.path
@@ -392,7 +392,9 @@ public class Driver {
                 // messages, so where the sources (or the compiler) sit does not
                 // leak into the object. OLD=NEW, split at the first '='.
                 string dpmPair = this.eqValue(a)
-                if str.indexOf(dpmPair, "=") <= 0 {
+                int dpmEq = 0
+                _, dpmEq = str.find(dpmPair, "=")
+                if dpmEq == 0 {
                     io.printErrLn(str.concat("error: --debug-prefix-map expects OLD=NEW, got: ", dpmPair))
                     return 1
                 }
@@ -732,10 +734,10 @@ public class Driver {
             }
         }
 
-        string src = fs.readStr(input)
+        string src = quiet.readStr(input)
         // nothing read from a file that is not empty: it could not be read (an
         // empty file is a module without declarations, like one of blank lines)
-        if str.isEmpty(src) && fs.size(input) != 0 {
+        if str.isEmpty(src) && quiet.size(input) != 0 {
             io.printErrLn(str.concat("error: cannot read input file: ", input))
             return 1
         }
@@ -1001,7 +1003,7 @@ public class Driver {
             if rc != 0 {
                 // don't leave a partially-written temp object behind on failure
                 if fs.exists(tempObj) {
-                    fs.del(tempObj)
+                    quiet.del(tempObj)
                 }
                 delete fe
                 delete ci
@@ -1074,7 +1076,7 @@ public class Driver {
         int i = 0
         while i < n {
             string f = strlist.segAt(sorted, i)
-            string fsrc = fs.readStr(f)
+            string fsrc = quiet.readStr(f)
             if str.isEmpty(fsrc) == false {
                 string decls = declscan.scanTopLevelDecls(fsrc)
                 if str.equals(strlist.segAt(decls, 0), "1") {
@@ -1183,7 +1185,7 @@ public class Driver {
         if path.isDir(dir) == false {
             return
         }
-        fly.os.fs.DirEntries de = fs.dirRead(dir)
+        fly.os.fs.DirEntries de = quiet.dirRead(dir)
         pointer items = de.items
         if items == 0 {
             io.printErrLn("error: cannot read directory '{dir}'")
@@ -1260,7 +1262,7 @@ public class Driver {
         if path.isDir(dir) == false {
             return acc
         }
-        fly.os.fs.DirEntries de = fs.dirRead(dir)
+        fly.os.fs.DirEntries de = quiet.dirRead(dir)
         pointer items = de.items
         if items == 0 {
             return acc
@@ -1350,7 +1352,7 @@ public class Driver {
         if this.isToolchainLibDir(dir) {
             return acc
         }
-        fly.os.fs.DirEntries de = fs.dirRead(dir)
+        fly.os.fs.DirEntries de = quiet.dirRead(dir)
         pointer items = de.items
         if items == 0 {
             return acc
@@ -1478,7 +1480,7 @@ public class Driver {
         if hasSep == false {
             exe = str.concat("./", exe)
         }
-        return proc.run(exe)
+        return quiet.run(exe)
     }
 
     // linkExecutable — construct a ToolChain from the CompilerInstance and link
@@ -1517,7 +1519,7 @@ public class Driver {
         }
         bool ok = tc.BuildOutput(inFiles, ci.getFrontendOptions())
         if fs.exists(objFile) && this.keepObject == false {
-            fs.del(objFile)
+            quiet.del(objFile)
         }
         delete tr
         if ok {
@@ -1592,8 +1594,10 @@ public class Driver {
     // --target=, --link-lib=) uses it, so the option spellings can never drift
     // from hand-counted substring offsets.
     public string eqValue(const string a) {
-        int eq = str.indexOf(a, "=")
-        if eq < 0 {
+        bool hasEq = false
+        int eq = 0
+        hasEq, eq = str.find(a, "=")
+        if hasEq == false {
             return ""
         }
         return str.substring(a, eq + 1, str.len(a))
@@ -1965,7 +1969,8 @@ public class Driver {
                 string name = a
                 string value = ""
                 bool hasEq = false
-                int eq = str.indexOf(a, "=")
+                int eq = 0
+                _, eq = str.find(a, "=")
                 if eq > 0 {
                     name = str.substring(a, 0, eq)
                     value = str.substring(a, eq + 1, str.len(a))

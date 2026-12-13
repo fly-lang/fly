@@ -1,5 +1,6 @@
 namespace fly.driver
 
+import fly.compiler.basic.quiet
 import fly.compiler.basic.Pooled
 import fly.data.List
 import fly.str
@@ -362,7 +363,7 @@ public Lockfile readLock(const string path, int errOut) {
         errOut = 0
         return lf
     }
-    string src = fs.readStr(path)
+    string src = quiet.readStr(path)
     int e = 0
     FlyLockReader r = new FlyLockReader()
     Lockfile parsed = r.read(src, e)

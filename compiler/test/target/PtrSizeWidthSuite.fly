@@ -1,5 +1,6 @@
 namespace fly.compiler.target.test.pointer
 
+import fly.compiler.basic.quiet
 import fly.compiler.basic.*
 import fly.compiler.ast.*
 import fly.compiler.parser.*
@@ -8,7 +9,6 @@ import fly.compiler.codegen.*
 import fly.compiler.target.*
 import fly.data.*
 import fly.assert
-import fly.os.fs
 import fly.str
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -50,7 +50,7 @@ public string cgIRTarget(const string src, const string triple) {
     assert.assertTrue(ok, 91)
     cgm.emitIR("/tmp/cg/pointer.ll")
     delete ti
-    string result = fs.readStr("/tmp/cg/pointer.ll")
+    string result = quiet.readStr("/tmp/cg/pointer.ll")
     delete tiOpts
     delete cgm
     delete ctx

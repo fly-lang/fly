@@ -85,13 +85,15 @@ public final class RawTable<K : Hashable<K>, V> {
         return true
     }
 
-    // get — the value of `key`; the zero value of V when the key is not there.
+    // get — the value of `key`; a key that is not there fails with
+    // DataError.NO_KEY.
     public V get(const K key) {
-        V res
         pointer b = this.lookup(key)
-        if b < this.cap {
-            fly.llvm.slotReadT(this.vals, b * this.vstride, res)
+        if b >= this.cap {
+            fail DataError.NO_KEY, "no such key"
         }
+        V res
+        fly.llvm.slotReadT(this.vals, b * this.vstride, res)
         return res
     }
 

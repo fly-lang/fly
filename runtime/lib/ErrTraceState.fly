@@ -610,6 +610,121 @@ private void errReport(const int code, const pointer msg, const pointer desc, co
     txFree(t)
 }
 
+// txConst — the constant the failure comes from, "AppError.NO_USER", when it
+// comes from an enum that names its code: 1 when written, 0 when there is none.
+private void txConst(const pointer t, const int code, const pointer desc, int out) {
+    out = 0
+    long en = 0
+    descEnum(desc, en)
+    if en == 0 {
+        return
+    }
+    int n = 0
+    llvm.ptrReadInt((pointer)en, 16, n)
+    int i = 0
+    while i < n {
+        int v = 0
+        llvm.ptrReadInt((pointer)en, 24 + i * 16, v)
+        if v == code {
+            long name = 0
+            llvm.ptrReadLong((pointer)en, 8, name)
+            txStr(t, (pointer)name)
+            long cn = 0
+            llvm.ptrReadLong((pointer)en, 32 + i * 16, cn)
+            txByte(t, 46)
+            txStr(t, (pointer)cn)
+            out = 1
+            i = n
+        }
+        i = i + 1
+    }
+}
+
+// suite_case_end — the result of a suite case, after its label, on stdout in one
+// write (fly-lang/fly#466): " ok", or the failure in `slot` as
+// " FAIL(<code>): [<Enum.CONSTANT>: ]<message>" and, under it, the lines of its
+// trace, eight columns further in than a program's report has them. The scripts
+// that read the results look for "FAIL(". The failure is only read.
+public void suite_case_end(const pointer slot) {
+    int code = 0
+    llvm.ptrReadInt(slot, 0, code)
+    pointer t = 0
+    txNew(t)
+    if code == 0 {
+        txLit(t, " ok")
+    } else {
+        long msg = 0
+        llvm.ptrReadLong(slot, 8, msg)
+        long desc = 0
+        llvm.ptrReadLong(slot, 16, desc)
+        txLit(t, " FAIL(")
+        txNum(t, code)
+        txByte(t, 41)
+        int mlen = 0
+        cLen((pointer)msg, mlen)
+        pointer c = 0
+        txNew(c)
+        int named = 0
+        txConst(c, code, (pointer)desc, named)
+        if named != 0 || mlen > 0 {
+            txLit(t, ": ")
+        }
+        if named != 0 {
+            txAppend(t, c, 0)
+            if mlen > 0 {
+                txLit(t, ": ")
+            }
+        }
+        txFree(c)
+        if mlen > 0 {
+            txStr(t, (pointer)msg)
+        }
+        pointer tr = 0
+        txNew(tr)
+        txTrace(tr, (pointer)desc, (long)slot, false)
+        int tlen = 0
+        llvm.ptrReadInt(tr, 8, tlen)
+        if tlen > 0 {
+            txByte(t, 10)
+            txAppend(t, tr, 8)
+        }
+        txFree(tr)
+    }
+    txByte(t, 10)
+    int len = 0
+    llvm.ptrReadInt(t, 8, len)
+    long b = 0
+    llvm.ptrReadLong(t, 0, b)
+    long w = 0
+    fly.runtime.io_write(1, (pointer)b, (ulong)len, w)
+    txFree(t)
+}
+
+// txAppend — the text of `from` after the text of `t`, each of its lines `indent`
+// columns further in.
+private void txAppend(const pointer t, const pointer from, const int indent) {
+    int n = 0
+    llvm.ptrReadInt(from, 8, n)
+    long b = 0
+    llvm.ptrReadLong(from, 0, b)
+    bool start = true
+    int i = 0
+    while i < n {
+        if start {
+            int k = 0
+            while k < indent {
+                txByte(t, 32)
+                k = k + 1
+            }
+        }
+        byte c = 0
+        llvm.ptrByteAt((pointer)b, i, c)
+        txByte(t, c)
+        start = c == 10
+        i = i + 1
+    }
+}
+
 // err_report — the failure in `slot` as main reports one, not those attached to it.
 public void err_report(const pointer slot) {
     int code = 0

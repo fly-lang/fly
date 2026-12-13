@@ -56,6 +56,7 @@ public void munmap(const pointer addr, const ulong len, int out) {}
 public void sigaction(const int sig, const pointer act, const pointer old, int out) {}
 public void sigaltstack(const pointer ss, const pointer old, int out) {}
 public void strlen(const pointer s, ulong out) {}
+public void __errno_location(pointer out) {}         // the address of this thread's errno
 // process / threads
 public void fork(int out) {}
 public void execv(const pointer path, const pointer argv, int out) {}
@@ -243,6 +244,88 @@ public void mem_usable(const pointer ptr, ulong out) {
     fly.runtime.malloc_usable_size(ptr, out)
 }
 
+// ── The system's error code ───────────────────────────────────────────────────
+// os_error — the code the last system call that failed left for this thread
+// (errno). Read it right after the call that failed: a later call may change it.
+public void os_error(int out) {
+    pointer p = 0
+    fly.runtime.__errno_location(p)
+    llvm.ptrReadInt(p, 0, out)
+}
+
+// os_error_set — `code` is this thread's error code again: for a caller that
+// frees something between the call that failed and the report of it.
+public void os_error_set(const int code) {
+    pointer p = 0
+    fly.runtime.__errno_location(p)
+    llvm.ptrPokeInt(p, 0, code)
+}
+
+// netTimedOut — a call on the socket `fd` came back with "try again". On a socket
+// that blocks that is the time of setRecvTimeout or setSendTimeout running out:
+// the code becomes "timed out", as Windows has it, and "would block" is left to
+// the non-blocking sockets (fly-lang/fly#451).
+private void netTimedOut(const int fd) {
+    int e = 0
+    fly.runtime.os_error(e)
+    if e != 11 {                                 // EAGAIN
+        return
+    }
+    int flags = 0
+    fly.runtime.fcntl(fd, 3, 0, flags)          // F_GETFL
+    if flags >= 0 && (flags & 2048) == 0 {       // O_NONBLOCK
+        fly.runtime.os_error_set(110)            // ETIMEDOUT
+    } else {
+        fly.runtime.os_error_set(e)
+    }
+}
+
+// freeKeep — free(p) that leaves the thread's error code as it is, for the caller
+// of a primitive that failed to read.
+private void freeKeep(const pointer p) {
+    int e = 0
+    fly.runtime.os_error(e)
+    fly.runtime.free(p)
+    fly.runtime.os_error_set(e)
+}
+
+// os_error_kind — what the system's code `code` means, the same on every system
+// (fly-lang/fly#450), for the standard library to pick its enum constant:
+//   0 anything else      1 not found         2 access denied    3 already exists
+//   4 not a directory    5 is a directory    6 not empty        7 disk full
+//   8 would block        9 timed out        10 refused         11 address in use
+//  12 connection closed 13 no such host
+public void os_error_kind(const int code, int out) {
+    switch code {
+        case 2:                                 // ENOENT
+            out = 1
+        case 1, 13, 30:                         // EPERM, EACCES, EROFS
+            out = 2
+        case 17:                                // EEXIST
+            out = 3
+        case 20:                                // ENOTDIR
+            out = 4
+        case 21:                                // EISDIR
+            out = 5
+        case 39:                               // ENOTEMPTY
+            out = 6
+        case 28, 122:                          // ENOSPC, EDQUOT
+            out = 7
+        case 11, 115, 114:                  // EAGAIN, EINPROGRESS, EALREADY
+            out = 8
+        case 110:                              // ETIMEDOUT
+            out = 9
+        case 111:                              // ECONNREFUSED
+            out = 10
+        case 98:                               // EADDRINUSE
+            out = 11
+        case 32, 103, 104, 107:             // EPIPE, ECONNABORTED, ECONNRESET, ENOTCONN
+            out = 12
+        default:
+            out = 0
+    }
+}
+
 // ── I/O ─────────────────────────────────────────────────────────────────────
 public void io_write(const int fd, const pointer buf, const ulong count, long out) {
     fly.runtime.write(fd, buf, count, out)
@@ -306,8 +389,17 @@ public void fs_rename(const pointer src, const pointer dst, int out) {
     fly.runtime.rename(src, dst, out)
 }
 
+// fs_fsync — what was written to `fd` reaches the device. A descriptor with
+// nothing to synchronize (a terminal, a pipe: EINVAL, EROFS) succeeds.
 public void fs_fsync(const int fd, int out) {
     fly.runtime.fsync(fd, out)
+    if out < 0 {
+        int e = 0
+        fly.runtime.os_error(e)
+        if e == 22 || e == 30 {
+            out = 0
+        }
+    }
 }
 
 public void fs_truncate(const pointer path, const long size, int out) {
@@ -380,7 +472,7 @@ public void fs_size(const pointer path, long out) {
     } else {
         llvm.ptrReadLong(st, 48, out)
     }
-    fly.runtime.free(st)
+    freeKeep(st)
 }
 
 public void fs_mode(const pointer path, int out) {
@@ -396,7 +488,7 @@ public void fs_mode(const pointer path, int out) {
     } else {
         llvm.ptrReadInt(st, 24, out)
     }
-    fly.runtime.free(st)
+    freeKeep(st)
 }
 
 public void fs_lsize(const pointer path, long out) {
@@ -412,7 +504,7 @@ public void fs_lsize(const pointer path, long out) {
     } else {
         llvm.ptrReadLong(st, 48, out)
     }
-    fly.runtime.free(st)
+    freeKeep(st)
 }
 
 public void fs_lmode(const pointer path, int out) {
@@ -428,7 +520,7 @@ public void fs_lmode(const pointer path, int out) {
     } else {
         llvm.ptrReadInt(st, 24, out)
     }
-    fly.runtime.free(st)
+    freeKeep(st)
 }
 
 // mtime helpers — last-modification time as TOTAL NANOSECONDS since the Unix
@@ -465,7 +557,7 @@ public void fs_mtime(const pointer path, long out) {
         llvm.ptrReadLong(st, 96, nsec)
         out = sec * 1000000000 + nsec
     }
-    fly.runtime.free(st)
+    freeKeep(st)
 }
 
 public void fs_lmtime(const pointer path, long out) {
@@ -485,7 +577,7 @@ public void fs_lmtime(const pointer path, long out) {
         llvm.ptrReadLong(st, 96, nsec)
         out = sec * 1000000000 + nsec
     }
-    fly.runtime.free(st)
+    freeKeep(st)
 }
 
 // rand_fill — `len` (at most 256) bytes from the kernel's random source into buf
@@ -1376,6 +1468,7 @@ public void net_close(const long s) {
 // net_shutdown — how: 0=read 1=write 2=both. 0 ok, -1 error.
 public void net_shutdown(const long s, const int how, int out) {
     if s < 0 {
+        fly.runtime.os_error_set(9)            // EBADF: not a socket
         out = 0 - 1
         return
     }
@@ -1393,6 +1486,7 @@ public void net_shutdown(const long s, const int how, int out) {
 // net_reuseaddr — SO_REUSEADDR, so a port in TIME_WAIT can be rebound.
 public void net_reuseaddr(const long s, int out) {
     if s < 0 {
+        fly.runtime.os_error_set(9)            // EBADF: not a socket
         out = 0 - 1
         return
     }
@@ -1406,7 +1500,7 @@ public void net_reuseaddr(const long s, int out) {
     llvm.ptrPokeInt(one, 0, 1)
     int rc = 0
     fly.runtime.setsockopt(fd, 1, 2, one, 4, rc)    // SOL_SOCKET, SO_REUSEADDR
-    fly.runtime.free(one)
+    freeKeep(one)
     if rc < 0 {
         out = 0 - 1
     } else {
@@ -1523,6 +1617,7 @@ public void net_set_send_timeout(const long s, const int ms, int out) {
 // (8 bytes). Windows uses two u_shorts (4 bytes) — see windows/runtime.fly.
 public void net_set_linger(const long s, const int on, const int sec, int out) {
     if s < 0 {
+        fly.runtime.os_error_set(9)            // EBADF: not a socket
         out = 0 - 1
         return
     }
@@ -1537,7 +1632,7 @@ public void net_set_linger(const long s, const int on, const int sec, int out) {
     llvm.ptrPokeInt(lg, 4, sec)
     int rc = 0
     fly.runtime.setsockopt(fd, 1, 13, lg, 8, rc)    // SOL_SOCKET, SO_LINGER
-    fly.runtime.free(lg)
+    freeKeep(lg)
     if rc < 0 {
         out = 0 - 1
     } else {
@@ -1549,6 +1644,7 @@ public void net_set_linger(const long s, const int on, const int sec, int out) {
 // the descriptor flags with fcntl; Windows uses ioctlsocket(FIONBIO).
 public void net_set_nonblocking(const long s, const int on, int out) {
     if s < 0 {
+        fly.runtime.os_error_set(9)            // EBADF: not a socket
         out = 0 - 1
         return
     }
@@ -1585,6 +1681,7 @@ public void net_set_nonblocking(const long s, const int on, int out) {
 // its outcome.
 public void net_sock_error(const long s, int out) {
     if s < 0 {
+        fly.runtime.os_error_set(9)            // EBADF: not a socket
         out = 0 - 1
         return
     }
@@ -1606,8 +1703,8 @@ public void net_sock_error(const long s, int out) {
     fly.runtime.getsockopt(fd, 1, 4, v, vlen, rc)   // SOL_SOCKET, SO_ERROR
     int val = 0
     llvm.ptrReadInt(v, 0, val)
-    fly.runtime.free(v)
-    fly.runtime.free(vlen)
+    freeKeep(v)
+    freeKeep(vlen)
     if rc < 0 {
         out = 0 - 1
     } else {
@@ -1618,6 +1715,7 @@ public void net_sock_error(const long s, int out) {
 // net_bind — attach to addr:port. port 0 asks the kernel for an ephemeral one.
 public void net_bind(const long s, const int addr, const int port, int out) {
     if s < 0 {
+        fly.runtime.os_error_set(9)            // EBADF: not a socket
         out = 0 - 1
         return
     }
@@ -1640,7 +1738,7 @@ public void net_bind(const long s, const int addr, const int port, int out) {
     llvm.ptrPokeByte(sa, 7, (byte)(addr & 255))
     int rc = 0
     fly.runtime.bind(fd, sa, 16, rc)
-    fly.runtime.free(sa)
+    freeKeep(sa)
     if rc < 0 {
         out = 0 - 1
     } else {
@@ -1650,6 +1748,7 @@ public void net_bind(const long s, const int addr, const int port, int out) {
 
 public void net_listen(const long s, const int backlog, int out) {
     if s < 0 {
+        fly.runtime.os_error_set(9)            // EBADF: not a socket
         out = 0 - 1
         return
     }
@@ -1667,6 +1766,7 @@ public void net_listen(const long s, const int backlog, int out) {
 // net_accept — block until a connection arrives; the new socket, <0 on error.
 public void net_accept(const long s, long out) {
     if s < 0 {
+        fly.runtime.os_error_set(9)            // EBADF: not a socket
         out = 0 - 1
         return
     }
@@ -1674,6 +1774,9 @@ public void net_accept(const long s, long out) {
     llvm.longToInt(s, fd)
     int cfd = 0
     fly.runtime.accept(fd, 0, 0, cfd)
+    if cfd < 0 {
+        netTimedOut(fd)
+    }
     if cfd < 0 {
         out = 0 - 1
         return
@@ -1683,6 +1786,7 @@ public void net_accept(const long s, long out) {
 
 public void net_connect(const long s, const int addr, const int port, int out) {
     if s < 0 {
+        fly.runtime.os_error_set(9)            // EBADF: not a socket
         out = 0 - 1
         return
     }
@@ -1705,7 +1809,7 @@ public void net_connect(const long s, const int addr, const int port, int out) {
     llvm.ptrPokeByte(sa, 7, (byte)(addr & 255))
     int rc = 0
     fly.runtime.connect(fd, sa, 16, rc)
-    fly.runtime.free(sa)
+    freeKeep(sa)
     if rc < 0 {
         out = 0 - 1
     } else {
@@ -1718,6 +1822,7 @@ public void net_connect(const long s, const int addr, const int port, int out) {
 public void net_send(const long s, const pointer buf, const int n, long out) {
     // a negative length would reach the OS as an enormous size_t
     if s < 0 || n < 0 {
+        fly.runtime.os_error_set(9)            // EBADF: not a socket
         out = 0 - 1
         return
     }
@@ -1725,6 +1830,9 @@ public void net_send(const long s, const pointer buf, const int n, long out) {
     llvm.longToInt(s, fd)
     long sent = 0
     fly.runtime.send(fd, buf, (ulong)n, 16384, sent)       // MSG_NOSIGNAL
+    if sent < 0 {
+        netTimedOut(fd)
+    }
     out = sent
 }
 
@@ -1733,6 +1841,7 @@ public void net_send(const long s, const pointer buf, const int n, long out) {
 public void net_recv(const long s, const pointer buf, const int n, long out) {
     // a negative length would reach the OS as an enormous size_t
     if s < 0 || n < 0 {
+        fly.runtime.os_error_set(9)            // EBADF: not a socket
         out = 0 - 1
         return
     }
@@ -1740,6 +1849,9 @@ public void net_recv(const long s, const pointer buf, const int n, long out) {
     llvm.longToInt(s, fd)
     long got = 0
     fly.runtime.recv(fd, buf, (ulong)n, 0, got)
+    if got < 0 {
+        netTimedOut(fd)
+    }
     out = got
 }
 
@@ -1747,6 +1859,7 @@ public void net_recv(const long s, const pointer buf, const int n, long out) {
 // error. This is what makes an ephemeral bind (port 0) usable.
 public void net_local_port(const long s, int out) {
     if s < 0 {
+        fly.runtime.os_error_set(9)            // EBADF: not a socket
         out = 0 - 1
         return
     }
@@ -1766,8 +1879,8 @@ public void net_local_port(const long s, int out) {
     int rc = 0
     fly.runtime.getsockname(fd, sa, alen, rc)
     if rc < 0 {
-        fly.runtime.free(sa)
-        fly.runtime.free(alen)
+        freeKeep(sa)
+        freeKeep(alen)
         out = 0 - 1
         return
     }
@@ -1777,8 +1890,8 @@ public void net_local_port(const long s, int out) {
     llvm.ptrByteAt(sa, 3, lo)
     int h = hi & 255
     int l = lo & 255
-    fly.runtime.free(sa)
-    fly.runtime.free(alen)
+    freeKeep(sa)
+    freeKeep(alen)
     out = (h << 8) | l
 }
 
@@ -1810,6 +1923,7 @@ public void net_socket_udp(long out) {
 public void net_send_to(const long s, const pointer buf, const int n, const int addr, const int port, long out) {
     // a negative length would reach the OS as an enormous size_t
     if s < 0 || n < 0 {
+        fly.runtime.os_error_set(9)            // EBADF: not a socket
         out = 0 - 1
         return
     }
@@ -1832,7 +1946,7 @@ public void net_send_to(const long s, const pointer buf, const int n, const int 
     llvm.ptrPokeByte(sa, 7, (byte)(addr & 255))
     long sent = 0
     fly.runtime.sendto(fd, buf, (ulong)n, 16384, sa, 16, sent)     // MSG_NOSIGNAL
-    fly.runtime.free(sa)
+    freeKeep(sa)
     out = sent
 }
 
@@ -1845,6 +1959,7 @@ public void net_send_to(const long s, const pointer buf, const int n, const int 
 public void net_recv_from(const long s, const pointer buf, const int n, const pointer from, long out) {
     // a negative length would reach the OS as an enormous size_t
     if s < 0 || n < 0 {
+        fly.runtime.os_error_set(9)            // EBADF: not a socket
         out = 0 - 1
         return
     }
@@ -1864,8 +1979,11 @@ public void net_recv_from(const long s, const pointer buf, const int n, const po
     long got = 0
     fly.runtime.recvfrom(fd, buf, (ulong)n, 0, sa, alen, got)
     if got < 0 {
-        fly.runtime.free(sa)
-        fly.runtime.free(alen)
+        netTimedOut(fd)
+    }
+    if got < 0 {
+        freeKeep(sa)
+        freeKeep(alen)
         out = got
         return
     }
@@ -1889,8 +2007,8 @@ public void net_recv_from(const long s, const pointer buf, const int n, const po
     int lp = pl & 255
     llvm.ptrPokeInt(from, 0, (i0 << 24) | (i1 << 16) | (i2 << 8) | i3)
     llvm.ptrPokeInt(from, 4, (hp << 8) | lp)
-    fly.runtime.free(sa)
-    fly.runtime.free(alen)
+    freeKeep(sa)
+    freeKeep(alen)
     out = got
 }
 
@@ -1990,7 +2108,7 @@ public void net_poll(const pointer entries, const int count, const int timeoutMs
         llvm.ptrPokeInt(entries, j * 16 + 12, frv)
         j = j + 1
     }
-    fly.runtime.free(fds)
+    freeKeep(fds)
     out = rc
 }
 
@@ -2018,8 +2136,8 @@ public void net_peer_addr(const long s, int out) {
     int rc = 0
     fly.runtime.getpeername(fd, sa, alen, rc)
     if rc < 0 {
-        fly.runtime.free(sa)
-        fly.runtime.free(alen)
+        freeKeep(sa)
+        freeKeep(alen)
         out = 0
         return
     }
@@ -2035,13 +2153,14 @@ public void net_peer_addr(const long s, int out) {
     int i1 = b1 & 255
     int i2 = b2 & 255
     int i3 = b3 & 255
-    fly.runtime.free(sa)
-    fly.runtime.free(alen)
+    freeKeep(sa)
+    freeKeep(alen)
     out = (i0 << 24) | (i1 << 16) | (i2 << 8) | i3
 }
 
 public void net_peer_port(const long s, int out) {
     if s < 0 {
+        fly.runtime.os_error_set(9)            // EBADF: not a socket
         out = 0 - 1
         return
     }
@@ -2061,8 +2180,8 @@ public void net_peer_port(const long s, int out) {
     int rc = 0
     fly.runtime.getpeername(fd, sa, alen, rc)
     if rc < 0 {
-        fly.runtime.free(sa)
-        fly.runtime.free(alen)
+        freeKeep(sa)
+        freeKeep(alen)
         out = 0 - 1
         return
     }
@@ -2072,8 +2191,8 @@ public void net_peer_port(const long s, int out) {
     llvm.ptrByteAt(sa, 3, lo)
     int h = hi & 255
     int l = lo & 255
-    fly.runtime.free(sa)
-    fly.runtime.free(alen)
+    freeKeep(sa)
+    freeKeep(alen)
     out = (h << 8) | l
 }
 
@@ -2114,8 +2233,8 @@ public void net_resolve_all(const pointer host, const pointer buf, const int max
     fly.runtime.getaddrinfo(host, 0, hints, slot, rc)
     long headl = 0
     llvm.ptrReadLong(slot, 0, headl)
-    fly.runtime.free(hints)
-    fly.runtime.free(slot)
+    freeKeep(hints)
+    freeKeep(slot)
     pointer head = 0
     head = headl
     if rc != 0 {
@@ -2197,9 +2316,9 @@ public void net_reverse_dns(const int addr, const pointer buf, const int cap, in
     }
     int rc = 0
     fly.runtime.getnameinfo(sa, 16, nm, 1025, 0, 0, 8, rc)
-    fly.runtime.free(sa)
+    freeKeep(sa)
     if rc != 0 {
-        fly.runtime.free(nm)
+        freeKeep(nm)
         out = 0 - 1
         return
     }
@@ -2220,7 +2339,7 @@ public void net_reverse_dns(const int addr, const pointer buf, const int cap, in
         llvm.ptrPokeByte(buf, i, b)
         i = i + 1
     }
-    fly.runtime.free(nm)
+    freeKeep(nm)
     out = n
 }
 
@@ -2251,8 +2370,8 @@ public void net_resolve4(const pointer host, int out) {
     fly.runtime.getaddrinfo(host, 0, hints, slot, rc)
     long headl = 0
     llvm.ptrReadLong(slot, 0, headl)
-    fly.runtime.free(hints)
-    fly.runtime.free(slot)
+    freeKeep(hints)
+    freeKeep(slot)
     pointer head = 0
     head = headl
     if rc != 0 {

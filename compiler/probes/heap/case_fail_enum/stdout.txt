@@ -1,0 +1,7 @@
+suite PortSuite
+  portTest
+    an empty port ... FAIL(1): PortError.EMPTY: empty port
+    a constant with no message ... FAIL(2): PortError.TOO_BIG
+    a number of the case itself ... FAIL(7): seven
+    a handled failure leaves no trace ... ok
+suite PortSuite: 4 cases, 1 passed, 3 failed

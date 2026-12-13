@@ -1,0 +1,122 @@
+import fly.assert
+import fly.mem
+import fly.str
+import fly.os.fs
+import fly.os.fs.DirEntries
+import fly.os.io
+import fly.data.List
+
+// ─────────────────────────────────────────────────────────────────────────────
+// ErrorModelSuite — the standard library keeps to its one error model
+// (fly-lang/fly#211, fly-lang/fly#452). It reads the sources of std/lib and
+// checks two rules a review would miss sooner or later:
+//
+//   • no public function reports through an `errOut` parameter;
+//   • every `fail` names an enum constant (`FsError.NOT_FOUND`), or is the
+//     `fail error` that raises a handled failure again. fly.assert is the one
+//     exception: the code of a failed assertion is the caller's own number.
+//
+// The suites run from the root of the repository, where std/lib is.
+// ─────────────────────────────────────────────────────────────────────────────
+
+// sourcesBelow — the .fly files of `dir` and of the directories below it.
+private void sourcesBelow(const string dir, const List<string> files) {
+    DirEntries de = fs.dirRead(dir)
+    ulong i = 0
+    while i < de.len {
+        pointer slot = de.items + i * 56
+        string name = str.fromBytes(mem.readPtr(slot, 0), mem.readInt(slot, 8))
+        string full = "{dir}/{name}"
+        if mem.readInt(slot, 48) != 0 {
+            sourcesBelow(full, files)
+        } elsif str.endsWith(name, ".fly") {
+            files.add(full)
+        }
+        i = i + 1
+    }
+    fs.dirEntriesFree(de)
+}
+
+// isEnumConstant — `code` is written as a constant of an error enum:
+// `SomethingError.UPPER_CASE`.
+private bool isEnumConstant(const string code) {
+    bool dotted = false
+    int dot = 0
+    dotted, dot = str.find(code, ".")
+    if dotted == false || str.endsWith(str.substring(code, 0, dot), "Error") == false {
+        return false
+    }
+    int n = str.len(code)
+    if dot + 1 >= n {
+        return false
+    }
+    for k in dot + 1..n - 1 {
+        int c = str.byteAt(code, k) & 255
+        bool upper = c >= 65 && c <= 90
+        bool digit = c >= 48 && c <= 57
+        if upper == false && digit == false && c != 95 {
+            return false
+        }
+    }
+    return true
+}
+
+// faults — the lines of `file` that break one of the two rules, each as
+// "<file>:<line>: <text>".
+private void faults(const string file, const List<string> found) {
+    bool isAssert = str.endsWith(file, "/assert.fly")
+    List<string> lines = str.split(fs.readStr(file), "\n")
+    int no = 0
+    for raw in lines {
+        no = no + 1
+        string line = str.trim(raw)
+        if str.startsWith(line, "public ") && (str.contains(line, "errOut") || str.contains(line, "int err)")) {
+            found.add("{file}:{no}: {line}")
+        }
+        if str.startsWith(line, "fail ") == false || isAssert {
+            continue
+        }
+        string code = str.trim(str.substring(line, 5, str.len(line)))
+        bool comma = false
+        int at = 0
+        comma, at = str.find(code, ",")
+        if comma {
+            code = str.trim(str.substring(code, 0, at))
+        }
+        if code != "error" && isEnumConstant(code) == false {
+            found.add("{file}:{no}: {line}")
+        }
+    }
+    delete lines
+}
+
+suite ErrorModelSuite {
+
+    void modelTest() {
+        case "no errOut parameter, and every fail names an enum constant": {
+            List<string> files = new List<string>()
+            sourcesBelow("std/lib", files)
+            List<string> found = new List<string>()
+            for file in files {
+                faults(file, found)
+            }
+            for fault in found {
+                io.printErrLn(fault)
+            }
+            int count = (int)found.size()
+            int read = (int)files.size()
+            delete found
+            delete files
+            assert.assertTrue(read > 30, 1)
+            assert.assertEqI(count, 0, 2)
+        }
+        case "the check tells a constant from a number": {
+            assert.assertTrue(isEnumConstant("FsError.NOT_FOUND"), 11)
+            assert.assertTrue(isEnumConstant("RuntimeError.INDEX"), 12)
+            assert.assertFalse(isEnumConstant("2989"), 13)
+            assert.assertFalse(isEnumConstant("code"), 14)
+            assert.assertFalse(isEnumConstant("FsError.notFound"), 15)
+            assert.assertFalse(isEnumConstant("fs.NOT_FOUND"), 16)
+        }
+    }
+}

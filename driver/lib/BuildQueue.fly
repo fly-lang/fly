@@ -1,5 +1,6 @@
 namespace fly.driver
 
+import fly.compiler.basic.quiet
 import fly.compiler.manifest.*
 import fly.str
 import fly.os.env
@@ -230,7 +231,7 @@ public class BuildQueue {
         fs.dirCreateAll(dir, 493)
         string log = path.join(dir, "{j.key}.{j.nextRun}.log")
         j.outLine(str.concat("  fly ", label))
-        pointer h = proc.start(bin, args, log)
+        pointer h = quiet.start(bin, args, log)
         env.cwdSet(back)
         proc.argsFree(args)
         j.nextRun = j.nextRun + 1
@@ -322,11 +323,11 @@ public class BuildQueue {
                 } elsif str.startsWith(e, "e") {
                     io.printErrLn(body)
                 } else {
-                    string text = fs.readStr(body)
+                    string text = quiet.readStr(body)
                     if str.isEmpty(text) == false {
                         io.printErr(text)
                     }
-                    fs.del(body)
+                    quiet.del(body)
                 }
                 k = k + 1
             }

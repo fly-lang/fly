@@ -1,0 +1,10 @@
+namespace fly.data
+
+// DataError — the failures of the containers (fly-lang/fly#449). An index out of
+// range is fly.error.RuntimeError.INDEX, as in an array.
+public enum DataError {
+    // get of a key that is not in a Map or a Tree
+    NO_KEY = 1,
+    // pop, dequeue or peek on an empty container
+    EMPTY = 2
+}

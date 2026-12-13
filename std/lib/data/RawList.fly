@@ -1,5 +1,7 @@
 namespace fly.data
 
+import fly.error.RuntimeError
+
 // RawList<T> — the contiguous buffer under List and Stack (fly-lang/fly#387): the
 // elements in a sizeof(T)-strided heap block, indexed from 0, and the one sort
 // engine of fly.data (Deque lends it its block, see RawRing.sort). A building
@@ -29,20 +31,22 @@ public final class RawList<T> {
         return this.len
     }
 
-    // get — the element at `idx`; the zero value of T (0, empty string, null)
-    // past the end.
+    // get — the element at `idx`; past the end it fails with RuntimeError.INDEX,
+    // like an array index.
     public T get(const pointer idx) {
-        T res
-        if idx < this.len {
-            fly.llvm.slotReadT(this.items, idx * this.stride, res)
+        if idx >= this.len {
+            fail RuntimeError.INDEX, "index out of range"
         }
+        T res
+        fly.llvm.slotReadT(this.items, idx * this.stride, res)
         return res
     }
 
-    // set — the element at `idx` becomes `val`; nothing past the end.
+    // set — the element at `idx` becomes `val`; past the end it fails with
+    // RuntimeError.INDEX.
     public void set(const pointer idx, const T val) {
         if idx >= this.len {
-            return
+            fail RuntimeError.INDEX, "index out of range"
         }
         T probe
         fly.llvm.slotFreeT(this.items, idx * this.stride, probe)
@@ -57,11 +61,11 @@ public final class RawList<T> {
     }
 
     // insert — `val` becomes the element at `idx`, the ones from `idx` on move up
-    // by one. insert(size(), val) appends; an index past size() fails with code
-    // 2989, like an array index.
+    // by one. insert(size(), val) appends; an index past size() fails with
+    // RuntimeError.INDEX, like an array index.
     public void insert(const pointer idx, const T val) {
         if idx > this.len {
-            fail 2989, "index out of range"
+            fail RuntimeError.INDEX, "index out of range"
         }
         this.room(val)
         pointer rest = this.len - idx
@@ -76,10 +80,10 @@ public final class RawList<T> {
     }
 
     // removeAt — the element at `idx` goes, the ones after it move down by one;
-    // nothing past the end.
+    // past the end it fails with RuntimeError.INDEX.
     public void removeAt(const pointer idx) {
         if idx >= this.len {
-            return
+            fail RuntimeError.INDEX, "index out of range"
         }
         T probe
         fly.llvm.slotFreeT(this.items, idx * this.stride, probe)
@@ -93,13 +97,13 @@ public final class RawList<T> {
         this.len = this.len - 1
     }
 
-    // removeLast — the last element, taken out: the caller owns it. The zero
-    // value of T when the buffer is empty.
+    // removeLast — the last element, taken out: the caller owns it. An empty
+    // buffer fails with DataError.EMPTY.
     public T removeLast() {
-        T res
         if this.len == 0 {
-            return res
+            fail DataError.EMPTY, "empty container"
         }
+        T res
         pointer last = this.len - 1
         fly.llvm.slotReadT(this.items, last * this.stride, res)
         T probe

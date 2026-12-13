@@ -1,4 +1,6 @@
 import fly.str
+import fly.str.StrError
+import fly.error.RuntimeError
 import fly.mem
 import fly.assert
 import fly.data.List
@@ -11,8 +13,8 @@ import fly.data.List
 //
 // Several behaviours here are deliberately asymmetric and are PINNED as-is —
 // they are fly.str's defined semantics, not oversights to "fix" in a test:
-//   indexOf(s, "")      →  0        contains(s, "")  →  true
-//   lastIndexOf(s, "")  → len(s)    count(s, "")     →  0
+//   find(s, "")      →  true, 0        contains(s, "")  →  true
+//   findLast(s, "")  →  true, len(s)   count(s, "")     →  0
 //   replace(s, "", to)  →  s        count is NON-OVERLAPPING (advances by |from|)
 //
 // The last two methods cover the `string` ==/!= operator (codegen emits a size
@@ -35,6 +37,38 @@ private int strByteAtCode(const string s, const int i) {
         code = 2989
     }
     return code
+}
+
+// foundAt, foundLastAt, foundFromAt — the index find and its variants answer, -1
+// when there is none.
+private int foundAt(const string s, const string sub) {
+    bool has = false
+    int at = 0
+    has, at = str.find(s, sub)
+    if has == false {
+        return -1
+    }
+    return at
+}
+
+private int foundLastAt(const string s, const string sub) {
+    bool has = false
+    int at = 0
+    has, at = str.findLast(s, sub)
+    if has == false {
+        return -1
+    }
+    return at
+}
+
+private int foundFromAt(const string s, const string sub, const int from) {
+    bool has = false
+    int at = 0
+    has, at = str.findFrom(s, sub, from)
+    if has == false {
+        return -1
+    }
+    return at
 }
 
 suite StrSuite {
@@ -117,7 +151,7 @@ suite StrSuite {
         }
     }
 
-    // ── startsWith / endsWith / indexOf / lastIndexOf / contains / count ─────
+    // ── startsWith / endsWith / find / findLast / contains / count ─────
     void searchTest() {
         case "startsWith": {
             assert.assertTrue(str.startsWith("hello world", "hello"), 201)
@@ -137,38 +171,38 @@ suite StrSuite {
             assert.assertFalse(str.endsWith("hello", "hellp"), 213)
             assert.assertTrue(str.endsWith("", ""), 214)
         }
-        case "indexOf finds the first match": {
-            assert.assertEqI(str.indexOf("hello world", "world"), 6, 215)
-            assert.assertEqI(str.indexOf("hello world", "hello"), 0, 216)
-            assert.assertEqI(str.indexOf("abab", "ab"), 0, 217)
-            assert.assertEqI(str.indexOf("abab", "ba"), 1, 218)
-            assert.assertEqI(str.indexOf("hello", "o"), 4, 219)       // last position
+        case "find finds the first match": {
+            assert.assertEqI(foundAt("hello world", "world"), 6, 215)
+            assert.assertEqI(foundAt("hello world", "hello"), 0, 216)
+            assert.assertEqI(foundAt("abab", "ab"), 0, 217)
+            assert.assertEqI(foundAt("abab", "ba"), 1, 218)
+            assert.assertEqI(foundAt("hello", "o"), 4, 219)       // last position
         }
-        case "indexOf misses": {
-            assert.assertEqI(str.indexOf("hello world", "xyz"), 0 - 1, 220)
-            assert.assertEqI(str.indexOf("hi", "hello"), 0 - 1, 221)  // needle too long
-            assert.assertEqI(str.indexOf("", "a"), 0 - 1, 222)
-            assert.assertEqI(str.indexOf("aaab", "aac"), 0 - 1, 223)  // near-miss
+        case "find misses": {
+            assert.assertEqI(foundAt("hello world", "xyz"), 0 - 1, 220)
+            assert.assertEqI(foundAt("hi", "hello"), 0 - 1, 221)  // needle too long
+            assert.assertEqI(foundAt("", "a"), 0 - 1, 222)
+            assert.assertEqI(foundAt("aaab", "aac"), 0 - 1, 223)  // near-miss
         }
-        case "indexOf with an empty needle is 0": {
-            assert.assertEqI(str.indexOf("hello", ""), 0, 224)
-            assert.assertEqI(str.indexOf("", ""), 0, 225)
+        case "find with an empty needle is 0": {
+            assert.assertEqI(foundAt("hello", ""), 0, 224)
+            assert.assertEqI(foundAt("", ""), 0, 225)
         }
-        case "lastIndexOf finds the final match": {
-            assert.assertEqI(str.lastIndexOf("abcabc", "bc"), 4, 226)
-            assert.assertEqI(str.lastIndexOf("abcabc", "ab"), 3, 227)
-            assert.assertEqI(str.lastIndexOf("abcabc", "abc"), 3, 228)
-            assert.assertEqI(str.lastIndexOf("aaaa", "a"), 3, 229)
-            assert.assertEqI(str.lastIndexOf("a.b.c", "."), 3, 230)
-            assert.assertEqI(str.lastIndexOf("hello", "hello"), 0, 231)
+        case "findLast finds the final match": {
+            assert.assertEqI(foundLastAt("abcabc", "bc"), 4, 226)
+            assert.assertEqI(foundLastAt("abcabc", "ab"), 3, 227)
+            assert.assertEqI(foundLastAt("abcabc", "abc"), 3, 228)
+            assert.assertEqI(foundLastAt("aaaa", "a"), 3, 229)
+            assert.assertEqI(foundLastAt("a.b.c", "."), 3, 230)
+            assert.assertEqI(foundLastAt("hello", "hello"), 0, 231)
         }
-        case "lastIndexOf misses, and finds an empty needle at the end": {
-            // fly-lang/fly#344: an empty needle was -1, while indexOf finds it at 0
-            assert.assertEqI(str.lastIndexOf("hello", ""), 5, 232)
-            assert.assertEqI(str.lastIndexOf("", ""), 0, 290)
-            assert.assertEqI(str.lastIndexOf("hi", "hello"), 0 - 1, 233)
-            assert.assertEqI(str.lastIndexOf("hello", "z"), 0 - 1, 234)
-            assert.assertEqI(str.lastIndexOf("", "a"), 0 - 1, 235)
+        case "findLast misses, and finds an empty needle at the end": {
+            // fly-lang/fly#344: the empty needle is found at the end, as find finds it at 0
+            assert.assertEqI(foundLastAt("hello", ""), 5, 232)
+            assert.assertEqI(foundLastAt("", ""), 0, 290)
+            assert.assertEqI(foundLastAt("hi", "hello"), 0 - 1, 233)
+            assert.assertEqI(foundLastAt("hello", "z"), 0 - 1, 234)
+            assert.assertEqI(foundLastAt("", "a"), 0 - 1, 235)
         }
         case "contains": {
             assert.assertTrue(str.contains("hello world", "world"), 236)
@@ -264,13 +298,20 @@ suite StrSuite {
             assert.assertStr(str.substring("abc", 1, 2), "b", 403)
             assert.assertStr(str.substring("abc", 0, 3), "abc", 404)  // whole string
         }
-        case "substring clamps out-of-range bounds": {
-            assert.assertStr(str.substring("abc", 0, 99), "abc", 405) // end > size
-            assert.assertStr(str.substring("abc", 0 - 5, 2), "ab", 406) // start < 0
-            assert.assertEmpty(str.substring("abc", 2, 2), 407)       // start == end
-            assert.assertEmpty(str.substring("abc", 2, 1), 408)       // start > end
-            assert.assertEmpty(str.substring("abc", 99, 99), 409)     // both past the end
-            assert.assertEmpty(str.substring("", 0, 5), 410)
+        case "substring of an empty range is empty": {
+            assert.assertEmpty(str.substring("abc", 2, 2), 407)
+            assert.assertEmpty(str.substring("abc", 3, 3), 409)       // at the end
+            assert.assertEmpty(str.substring("", 0, 0), 410)
+        }
+        case "substring out of range fails": {
+            int[] starts = {0, 0 - 5, 2, 99, 0}
+            int[] ends = {99, 2, 1, 99, 4}
+            for i in 0..4 {
+                handle {
+                    str.substring("abc", starts[i], ends[i])
+                }
+                assert.assertTrue(error.code == RuntimeError.INDEX, 440 + i)
+            }
         }
         case "concat": {
             assert.assertStr(str.concat("hello ", "world"), "hello world", 411)
@@ -299,7 +340,10 @@ suite StrSuite {
             assert.assertEmpty(str.repeat("", 0), 425)
             // size * count past the int range: computed in int it wrapped to a
             // short buffer that the copy loop overran
-            assert.assertEmpty(str.repeat("abcd", 1073741824), 430)
+            handle {
+                str.repeat("abcd", 1073741824)
+            }
+            assert.assertTrue(error.code == StrError.OUT_OF_RANGE, 430)
         }
         case "repeat a long run": {
             string s = str.repeat("ab", 100)
@@ -474,7 +518,7 @@ suite StrSuite {
             string dotted = "a.b.c.d.e"
             string cur = dotted
             while str.isEmpty(cur) == false {
-                int dot = str.lastIndexOf(cur, ".")
+                int dot = foundLastAt(cur, ".")
                 string next = ""
                 if dot >= 0 {
                     next = str.substring(cur, 0, dot)
@@ -541,11 +585,17 @@ suite StrSuite {
             assert.assertEqI(str.len(str.charAt(s, 1)), 2, 904)
             assert.assertEqI(str.len(str.charAt(s, 2)), 3, 905)
             assert.assertStr(str.charAt(s, 3), emoji, 906)
-            assert.assertStr(str.charAt(s, 4), "", 907)
+            handle {
+                str.charAt(s, 4)
+            }
+            assert.assertTrue(error.code == RuntimeError.INDEX, 907)
             assert.assertEqI(str.charCode(s, 1), 233, 908)
             assert.assertEqI(str.charCode(s, 2), 8364, 909)
             assert.assertEqI(str.charCode(s, 3), 128512, 910)
-            assert.assertEqI(str.charCode(s, 4), 0 - 1, 911)
+            handle {
+                str.charCode(s, 4)
+            }
+            assert.assertTrue(error.code == RuntimeError.INDEX, 911)
             assert.assertTrue(str.isUtf8(s), 912)
             List<string> cs = str.chars(s)
             assert.assertEqI((int)cs.size(), 4, 913)
@@ -594,7 +644,7 @@ suite StrSuite {
         }
     }
 
-    // ── split / join / compare / indexOfFrom / replaceFirst ─────────────────
+    // ── split / join / compare / findFrom / replaceFirst ─────────────────
     void splitJoinTest() {
         case "split keeps empty parts": {
             List<string> p = str.split("a,,b", ",")
@@ -628,12 +678,12 @@ suite StrSuite {
             assert.assertEqI(str.compare("ab", "abc"), 0 - 1, 1024)
             assert.assertEqI(str.compare("", ""), 0, 1025)
         }
-        case "indexOfFrom searches from a byte index": {
-            assert.assertEqI(str.indexOfFrom("abcabc", "bc", 0), 1, 1031)
-            assert.assertEqI(str.indexOfFrom("abcabc", "bc", 2), 4, 1032)
-            assert.assertEqI(str.indexOfFrom("abcabc", "bc", 5), 0 - 1, 1033)
-            assert.assertEqI(str.indexOfFrom("abc", "", 3), 3, 1034)
-            assert.assertEqI(str.indexOfFrom("abc", "a", 0 - 5), 0, 1035)
+        case "findFrom searches from a byte index": {
+            assert.assertEqI(foundFromAt("abcabc", "bc", 0), 1, 1031)
+            assert.assertEqI(foundFromAt("abcabc", "bc", 2), 4, 1032)
+            assert.assertEqI(foundFromAt("abcabc", "bc", 5), 0 - 1, 1033)
+            assert.assertEqI(foundFromAt("abc", "", 3), 3, 1034)
+            assert.assertEqI(foundFromAt("abc", "a", 0 - 5), 0, 1035)
         }
         case "replaceFirst replaces only the first": {
             assert.assertStr(str.replaceFirst("a-b-c", "-", "+"), "a+b-c", 1041)
@@ -645,71 +695,87 @@ suite StrSuite {
     // ── toInt / toLong ───────────────────────────────────────────────────────
     void parseTest() {
         case "toInt and toLong read a decimal integer": {
-            int e = 9
-            assert.assertEqI(str.toInt("42", e), 42, 1101)
-            assert.assertEqI(e, 0, 1102)
-            assert.assertEqI(str.toInt("-17", e), 0 - 17, 1103)
-            assert.assertEqI(str.toInt("+5", e), 5, 1104)
-            assert.assertEqI(str.toInt("-2147483648", e), 0 - 2147483647 - 1, 1105)
-            assert.assertEqI(e, 0, 1106)
-            long l = str.toLong("-9223372036854775808", e)
-            assert.assertEqI(e, 0, 1107)
+            assert.assertEqI(str.toInt("42"), 42, 1101)
+            assert.assertEqI(str.toInt("-17"), 0 - 17, 1103)
+            assert.assertEqI(str.toInt("+5"), 5, 1104)
+            assert.assertEqI(str.toInt("-2147483648"), 0 - 2147483647 - 1, 1105)
+            long l = str.toLong("-9223372036854775808")
             assert.assertEqL(l, 0 - 9223372036854775807 - 1, 1108)
-            assert.assertEqL(str.toLong("9223372036854775807", e), 9223372036854775807, 1109)
+            assert.assertEqL(str.toLong("9223372036854775807"), 9223372036854775807, 1109)
         }
-        case "errOut 1 for what is not a number, 2 out of range": {
-            int e = 0
-            assert.assertEqI(str.toInt("", e), 0, 1111)
-            assert.assertEqI(e, 1, 1112)
-            int r = str.toInt("12a", e)
-            assert.assertEqI(e, 1, 1113)
-            r = str.toInt(" 1", e)
-            assert.assertEqI(e, 1, 1114)
-            r = str.toInt("-", e)
-            assert.assertEqI(e, 1, 1115)
-            r = str.toInt("2147483648", e)
-            assert.assertEqI(e, 2, 1116)
-            long l = str.toLong("9223372036854775808", e)
-            assert.assertEqI(e, 2, 1117)
-            l = str.toLong("99999999999999999999", e)
-            assert.assertEqI(e, 2, 1118)
-            assert.assertEqI(r, 0, 1119)
-            assert.assertEqL(l, 0, 1120)
+        case "what is not a number, and what is out of range, fail": {
+            handle {
+                str.toInt("")
+            }
+            assert.assertTrue(error.code == StrError.NOT_A_NUMBER, 1112)
+            handle {
+                str.toInt("12a")
+            }
+            assert.assertTrue(error.code == StrError.NOT_A_NUMBER, 1113)
+            handle {
+                str.toInt(" 1")
+            }
+            assert.assertTrue(error.code == StrError.NOT_A_NUMBER, 1114)
+            handle {
+                str.toInt("-")
+            }
+            assert.assertTrue(error.code == StrError.NOT_A_NUMBER, 1115)
+            handle {
+                str.toInt("2147483648")
+            }
+            assert.assertTrue(error.code == StrError.OUT_OF_RANGE, 1116)
+            handle {
+                str.toLong("9223372036854775808")
+            }
+            assert.assertTrue(error.code == StrError.OUT_OF_RANGE, 1117)
+            handle {
+                str.toLong("99999999999999999999")
+            }
+            assert.assertTrue(error.code == StrError.OUT_OF_RANGE, 1118)
         }
     }
 
     // ── toDouble / convertD ──────────────────────────────────────────────────
     void doubleTest() {
         case "toDouble reads a decimal number": {
-            int e = 9
-            assert.assertTrue(str.toDouble("1.5", e) == 1.5, 1201)
-            assert.assertEqI(e, 0, 1202)
-            assert.assertTrue(str.toDouble("-0.25", e) == 0.0 - 0.25, 1203)
-            assert.assertTrue(str.toDouble(".5", e) == 0.5, 1204)
-            assert.assertTrue(str.toDouble("5.", e) == 5.0, 1205)
-            assert.assertTrue(str.toDouble("+42", e) == 42.0, 1206)
-            assert.assertTrue(str.toDouble("1e3", e) == 1000.0, 1207)
-            assert.assertTrue(str.toDouble("2.5E-1", e) == 0.25, 1208)
-            assert.assertTrue(str.toDouble("1e-400", e) == 0.0, 1209)
-            assert.assertEqI(e, 0, 1210)
+            assert.assertTrue(str.toDouble("1.5") == 1.5, 1201)
+            assert.assertTrue(str.toDouble("-0.25") == 0.0 - 0.25, 1203)
+            assert.assertTrue(str.toDouble(".5") == 0.5, 1204)
+            assert.assertTrue(str.toDouble("5.") == 5.0, 1205)
+            assert.assertTrue(str.toDouble("+42") == 42.0, 1206)
+            assert.assertTrue(str.toDouble("1e3") == 1000.0, 1207)
+            assert.assertTrue(str.toDouble("2.5E-1") == 0.25, 1208)
+            assert.assertTrue(str.toDouble("1e-400") == 0.0, 1209)
         }
-        case "toDouble errOut 1 for what is not a number, 2 out of range": {
-            int e = 0
-            double d = str.toDouble("", e)
-            assert.assertEqI(e, 1, 1211)
-            d = str.toDouble(".", e)
-            assert.assertEqI(e, 1, 1212)
-            d = str.toDouble("1e", e)
-            assert.assertEqI(e, 1, 1213)
-            d = str.toDouble(" 1", e)
-            assert.assertEqI(e, 1, 1214)
-            d = str.toDouble("inf", e)
-            assert.assertEqI(e, 1, 1215)
-            d = str.toDouble("1.5x", e)
-            assert.assertEqI(e, 1, 1216)
-            d = str.toDouble("1e999", e)
-            assert.assertEqI(e, 2, 1217)
-            assert.assertTrue(d == 0.0, 1218)
+        case "toDouble fails on what is not a number, and out of range": {
+            handle {
+                str.toDouble("")
+            }
+            assert.assertTrue(error.code == StrError.NOT_A_NUMBER, 1211)
+            handle {
+                str.toDouble(".")
+            }
+            assert.assertTrue(error.code == StrError.NOT_A_NUMBER, 1212)
+            handle {
+                str.toDouble("1e")
+            }
+            assert.assertTrue(error.code == StrError.NOT_A_NUMBER, 1213)
+            handle {
+                str.toDouble(" 1")
+            }
+            assert.assertTrue(error.code == StrError.NOT_A_NUMBER, 1214)
+            handle {
+                str.toDouble("inf")
+            }
+            assert.assertTrue(error.code == StrError.NOT_A_NUMBER, 1215)
+            handle {
+                str.toDouble("1.5x")
+            }
+            assert.assertTrue(error.code == StrError.NOT_A_NUMBER, 1216)
+            handle {
+                str.toDouble("1e999")
+            }
+            assert.assertTrue(error.code == StrError.OUT_OF_RANGE, 1217)
         }
         case "convertD writes the shortest text that reads back": {
             assert.assertStr(str.convertD(0.1), "0.1", 1221)
@@ -722,13 +788,12 @@ suite StrSuite {
             assert.assertStr(str.convertD(0.001), "0.001", 1228)
         }
         case "convertD switches to an exponent outside 1e-4 .. 1e16": {
-            int e = 0
-            assert.assertStr(str.convertD(str.toDouble("1e16", e)), "1e+16", 1231)
-            assert.assertStr(str.convertD(str.toDouble("1e15", e)), "1000000000000000.0", 1232)
-            assert.assertStr(str.convertD(str.toDouble("0.0001", e)), "0.0001", 1233)
-            assert.assertStr(str.convertD(str.toDouble("0.000015", e)), "1.5e-05", 1234)
-            assert.assertStr(str.convertD(str.toDouble("1.7976931348623157e308", e)), "1.7976931348623157e+308", 1235)
-            assert.assertStr(str.convertD(str.toDouble("5e-324", e)), "5e-324", 1236)
+            assert.assertStr(str.convertD(str.toDouble("1e16")), "1e+16", 1231)
+            assert.assertStr(str.convertD(str.toDouble("1e15")), "1000000000000000.0", 1232)
+            assert.assertStr(str.convertD(str.toDouble("0.0001")), "0.0001", 1233)
+            assert.assertStr(str.convertD(str.toDouble("0.000015")), "1.5e-05", 1234)
+            assert.assertStr(str.convertD(str.toDouble("1.7976931348623157e308")), "1.7976931348623157e+308", 1235)
+            assert.assertStr(str.convertD(str.toDouble("5e-324")), "5e-324", 1236)
         }
         case "convertD of non-finite values": {
             double big = 1.0

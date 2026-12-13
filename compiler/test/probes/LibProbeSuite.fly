@@ -1,5 +1,6 @@
 namespace fly.compiler.test.probes
 
+import fly.compiler.basic.quiet
 import fly.os.fs
 import fly.os.env
 import fly.os.path
@@ -211,7 +212,7 @@ string buildLibs(const string fly, const string src, const string dir, const str
                     } else {
                         why = headerExpect(path.join(src, sub), libDir, sub)
                         if fs.exists(path.join(path.join(src, sub), "headers-only.txt")) {
-                            fs.del(archive)
+                            quiet.del(archive)
                         }
                         libArgs.add("-L")
                         libArgs.add(libDir)

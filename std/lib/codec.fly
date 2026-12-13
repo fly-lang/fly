@@ -11,9 +11,8 @@ import fly.str
 // is networking: Base64 shows up in Basic auth and JWTs and data URIs,
 // percent-encoding in URLs and form bodies, hex in digests and dumps.
 //
-// ERRORS follow the std convention. Encoders cannot fail. Decoders take an
-// `errOut` and return "" whenever it is non-zero, so a caller checks errOut, not
-// the emptiness of the result — decoding "" legitimately yields "".
+// Encoders cannot fail. A decoder fails with a CodecError on a text that is not
+// encoded as it should be; decoding "" legitimately yields "".
 //
 // Every result is built into ONE string buffer (runtime.str_alloc) and handed to
 // strMake exactly once: concatenating per character would be quadratic. strMake
@@ -25,11 +24,17 @@ import fly.str
 // byte ≥ 0x80 indexes the alphabet table differently on the two platforms.
 // ─────────────────────────────────────────────────────────────────────────────
 
-// Error codes, reported through the errOut parameter of every decoder:
-//   1 = a character outside the alphabet
-//   2 = a length that cannot be valid
-//   3 = bad padding (Base64 only)
-//   4 = a truncated escape (percent only)
+// CodecError — why a text could not be decoded.
+public enum CodecError {
+    // a character outside the alphabet
+    BAD_CHARACTER = 1,
+    // a length that cannot be valid
+    BAD_LENGTH = 2,
+    // bad padding (Base64 only)
+    BAD_PADDING = 3,
+    // a percent escape cut by the end of the text
+    TRUNCATED_ESCAPE = 4
+}
 
 // ── shared helpers ────────────────────────────────────────────────────────────
 
@@ -183,9 +188,8 @@ private string b64Encode(const string s, const bool urlSafe, const bool pad) {
 // a group of exactly one character is an error. WHITESPACE IS REJECTED rather
 // than skipped: silently ignoring it hides a corrupted payload, and a caller who
 // wants MIME line folding can strip it deliberately.
-private string b64Decode(const string s, int errOut) {
+private string b64Decode(const string s) {
     string res = ""
-    errOut = 0
     int n = str.len(s)
     if n == 0 {
         return res
@@ -215,8 +219,7 @@ private string b64Decode(const string s, int errOut) {
         int v = b64ValOf(byteOf(s, i))
         if v < 0 {
             runtime.str_free(buf)
-            errOut = 1
-            return res
+            fail CodecError.BAD_CHARACTER, "a character outside the Base64 alphabet"
         }
         acc = (acc << 6) | v
         bits = bits + 6
@@ -235,22 +238,19 @@ private string b64Decode(const string s, int errOut) {
         bool padOk = n % 4 == 0 && pads <= 2 && rem != 1
         if padOk == false {
             runtime.str_free(buf)
-            errOut = 3
-            return res
+            fail CodecError.BAD_PADDING, "bad Base64 padding"
         }
     }
     if rem == 1 {
         runtime.str_free(buf)
-        errOut = 2
-        return res
+        fail CodecError.BAD_LENGTH, "a length no Base64 text has"
     }
     // The leftover bits of an unpadded tail must be zero; anything else means the
     // last character encoded data that does not fit a whole byte.
     int leftover = acc & ((1 << bits) - 1)
     if bits > 0 && leftover != 0 {
         runtime.str_free(buf)
-        errOut = 3
-        return res
+        fail CodecError.BAD_PADDING, "bad Base64 padding"
     }
     if o == 0 {
         runtime.str_free(buf)
@@ -267,11 +267,11 @@ public string base64Encode(const string s) {
 }
 
 // base64Decode — RFC 4648 section 4, accepting either alphabet and optional
-// padding. errOut: 0 ok, 1 bad character (whitespace included), 2 impossible
-// length, 3 bad padding ('=' that does not complete the last group of 4) or
-// non-zero leftover bits.
-public string base64Decode(const string s, int errOut) {
-    return b64Decode(s, errOut)
+// padding. It fails with CodecError.BAD_CHARACTER (whitespace included),
+// BAD_LENGTH, or BAD_PADDING ('=' that does not complete the last group of 4, or
+// non-zero leftover bits).
+public string base64Decode(const string s) {
+    return b64Decode(s)
 }
 
 // base64UrlEncode — RFC 4648 section 5: the -_ alphabet, NO padding, so the
@@ -282,8 +282,8 @@ public string base64UrlEncode(const string s) {
 
 // base64UrlDecode — the inverse; identical to base64Decode, which already
 // accepts both alphabets and optional padding.
-public string base64UrlDecode(const string s, int errOut) {
-    return b64Decode(s, errOut)
+public string base64UrlDecode(const string s) {
+    return b64Decode(s)
 }
 
 // ── Percent-encoding ──────────────────────────────────────────────────────────
@@ -357,15 +357,15 @@ public string percentEncodeComponent(const string s) {
 }
 
 // percentDecode — the inverse of both encoders, accepting hex escapes in EITHER
-// case even though the encoders emit uppercase. errOut: 0 ok, 2 a truncated
-// escape at the end of the input, 4 a '%' not followed by two hex digits.
+// case even though the encoders emit uppercase. It fails with
+// CodecError.TRUNCATED_ESCAPE for an escape cut by the end of the text, and with
+// BAD_CHARACTER for a '%' not followed by two hex digits.
 //
 // A '+' is left ALONE rather than turned into a space: that substitution belongs
 // to the application/x-www-form-urlencoded format, not to percent-encoding, and
 // applying it here would corrupt any path or JSON body containing a plus.
-public string percentDecode(const string s, int errOut) {
+public string percentDecode(const string s) {
     string res = ""
-    errOut = 0
     int n = str.len(s)
     if n == 0 {
         return res
@@ -383,15 +383,13 @@ public string percentDecode(const string s, int errOut) {
         } else {
             if i + 2 >= n {
                 runtime.str_free(buf)
-                errOut = 2
-                return res
+                fail CodecError.TRUNCATED_ESCAPE, "a percent escape cut by the end of the text"
             }
             int hi = hexValOf(byteOf(s, i + 1))
             int lo = hexValOf(byteOf(s, i + 2))
             if hi < 0 || lo < 0 {
                 runtime.str_free(buf)
-                errOut = 4
-                return res
+                fail CodecError.BAD_CHARACTER, "a percent sign without two hexadecimal digits"
             }
             llvm.strPoke(buf, o, (byte)((hi << 4) | lo))
             o = o + 1
@@ -428,19 +426,18 @@ public string hexEncode(const string s) {
     return res
 }
 
-// hexDecode — the inverse, accepting either case. errOut: 0 ok, 2 an odd length,
-// 1 a non-hex character.
-public string hexDecode(const string s, int errOut) {
+// hexDecode — the inverse, accepting either case. It fails with
+// CodecError.BAD_LENGTH for an odd length and BAD_CHARACTER for a character that
+// is not a hexadecimal digit.
+public string hexDecode(const string s) {
     string res = ""
-    errOut = 0
     int n = str.len(s)
     if n == 0 {
         return res
     }
     int odd = n % 2
     if odd != 0 {
-        errOut = 2
-        return res
+        fail CodecError.BAD_LENGTH, "an odd number of hexadecimal digits"
     }
     int half = n / 2
     pointer buf = 0
@@ -451,8 +448,7 @@ public string hexDecode(const string s, int errOut) {
         int lo = hexValOf(byteOf(s, i * 2 + 1))
         if hi < 0 || lo < 0 {
             runtime.str_free(buf)
-            errOut = 1
-            return res
+            fail CodecError.BAD_CHARACTER, "not a hexadecimal digit"
         }
         llvm.strPoke(buf, i, (byte)((hi << 4) | lo))
         i = i + 1

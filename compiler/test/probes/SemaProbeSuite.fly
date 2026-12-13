@@ -53,7 +53,8 @@ bool hasPositionedError(const string text) {
     int i = 0
     while i < lines.size() && found == false {
         string line = lines.get(i)
-        int at = str.indexOf(line, ": error")
+        int at = 0
+        _, at = str.find(line, ": error")
         if at > 0 {
             string head = str.substring(line, 0, at)
             found = str.contains(head, ".fly:") || str.contains(head, ".fly.h:")

@@ -37,6 +37,7 @@ public class SemaFunctionBase : SemaNode {
     // failure can leave it (an exit of its own, or a call that may fail).
     bool bodyEmitted
     bool failsHere
+    bool returnBuilt     // its one return value is built in the caller's slot (NRVO)
     // the name in the symbol of a function whose source name is not unique: a
     // lambda's (fly-lang/fly#377), `lambda.N`; "" for the others
     string linkName
@@ -55,6 +56,7 @@ public class SemaFunctionBase : SemaNode {
         this.llvmFnType = 0
         this.outParamCount = 0
         this.bodyEmitted = false
+        this.returnBuilt = false
         this.failsHere = false
         this.linkName = ""
     }
@@ -88,6 +90,14 @@ public class SemaFunctionBase : SemaNode {
     }
     public void setBodyEmitted(const bool v) {
         this.bodyEmitted = v
+    }
+    // buildsReturn — the local every `return` hands back is built in the caller's
+    // slot, so the slot holds a value before the function returns.
+    public bool buildsReturn() {
+        return this.returnBuilt
+    }
+    public void setBuildsReturn(const bool v) {
+        this.returnBuilt = v
     }
     public bool isFailsHere() {
         return this.failsHere

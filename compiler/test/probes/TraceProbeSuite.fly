@@ -39,8 +39,10 @@ string plainTrace(const string text) {
         }
         string kept = ""
         int from = 0
-        int at = str.indexOfFrom(l, "@0x", 0)
-        while at >= 0 {
+        bool has = false
+        int at = 0
+        has, at = str.find(l, "@0x")
+        while has {
             int end = at + 3
             while end < str.len(l) && isHex(str.byteAt(l, end)) {
                 end = end + 1
@@ -48,7 +50,7 @@ string plainTrace(const string text) {
             kept += str.substring(l, from, at)
             kept += "@0x#"
             from = end
-            at = str.indexOfFrom(l, "@0x", end)
+            has, at = str.findFrom(l, "@0x", end)
         }
         kept += str.substring(l, from, str.len(l))
         if first == false {
@@ -73,13 +75,12 @@ string traceProbes() {
     for name in names {
         string src = path.join(root, name)
         List<string> want = fileLines(path.join(src, "expect.txt"))
-        int perr = 0
         string ends = str.trim(want.get(0))
         int wantCode = 0
         if str.startsWith(ends, "fail ") {
-            wantCode = failStatus(str.toInt(str.substring(ends, 5, str.len(ends)), perr))
+            wantCode = failStatus(str.toInt(str.substring(ends, 5, str.len(ends))))
         } else {
-            wantCode = exitCode(str.toInt(ends, perr))
+            wantCode = exitCode(str.toInt(ends))
         }
         delete want
         string wantTrace = norm(readText(path.join(src, "trace.txt")))
@@ -108,7 +109,8 @@ string traceProbes() {
             failed = addFail(failed, name)
         } else {
             List<string> none = new List<string>()
-            string was = env.get("FLY_LOG_LEVEL")
+            string was = ""
+            _, was = env.find("FLY_LOG_LEVEL")
             env.set("FLY_LOG_LEVEL", "trace")
             int tcode = 0
             string tout = ""

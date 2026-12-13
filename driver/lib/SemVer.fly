@@ -398,7 +398,8 @@ public void rangeAddAtom(const SemVerRange range, const string tok) {
     }
     // wildcard shorthand: 1.x or 1.*
     if str.contains(tok, ".x") || str.contains(tok, ".*") {
-        int dot = str.lastIndexOf(tok, ".")
+        int dot = 0
+        _, dot = str.findLast(tok, ".")
         SemVer base = semverParse(str.substring(tok, 0, dot))
         range.add(new Atom(3, base))
         range.add(new Atom(4, new SemVer(base.getMajor() + 1, 0, 0)))

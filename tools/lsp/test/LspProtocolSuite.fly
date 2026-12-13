@@ -1,3 +1,4 @@
+import fly.compiler.basic.quiet
 import fly.lsp.LspDiag
 import fly.lsp.uriToPath
 import fly.lsp.pathToUri
@@ -63,11 +64,25 @@ string jsonOf(const pointer node) {
 // key path). Assertions go through the PARSED value rather than the text:
 // asserting on structure survives a change in key order or spacing.
 int intAt(const string body, const string key) {
-    int e = 0
-    pointer o = json.parse(body, e)
+    pointer o = json.parse(body)
     int v = 0 - 999
-    if e == 0 {
-        pointer n = json.get(o, key)
+    pointer n = 0
+    _, n = json.find(o, key)
+    if n != 0 {
+        v = json.asInt(n)
+    }
+    json.freeValue(o)
+    return v
+}
+
+int intAt2(const string body, const string outer, const string inner) {
+    pointer o = json.parse(body)
+    int v = 0 - 999
+    pointer mid = 0
+    _, mid = json.find(o, outer)
+    if mid != 0 {
+        pointer n = 0
+        _, n = json.find(mid, inner)
         if n != 0 {
             v = json.asInt(n)
         }
@@ -76,14 +91,17 @@ int intAt(const string body, const string key) {
     return v
 }
 
-int intAt2(const string body, const string outer, const string inner) {
-    int e = 0
-    pointer o = json.parse(body, e)
+int intAt3(const string body, const string a, const string b, const string c) {
+    pointer o = json.parse(body)
     int v = 0 - 999
-    if e == 0 {
-        pointer mid = json.get(o, outer)
-        if mid != 0 {
-            pointer n = json.get(mid, inner)
+    pointer m1 = 0
+    _, m1 = json.find(o, a)
+    if m1 != 0 {
+        pointer m2 = 0
+        _, m2 = json.find(m1, b)
+        if m2 != 0 {
+            pointer n = 0
+            _, n = json.find(m2, c)
             if n != 0 {
                 v = json.asInt(n)
             }
@@ -93,37 +111,15 @@ int intAt2(const string body, const string outer, const string inner) {
     return v
 }
 
-int intAt3(const string body, const string a, const string b, const string c) {
-    int e = 0
-    pointer o = json.parse(body, e)
-    int v = 0 - 999
-    if e == 0 {
-        pointer m1 = json.get(o, a)
-        if m1 != 0 {
-            pointer m2 = json.get(m1, b)
-            if m2 != 0 {
-                pointer n = json.get(m2, c)
-                if n != 0 {
-                    v = json.asInt(n)
-                }
-            }
-        }
-    }
-    json.freeValue(o)
-    return v
-}
-
 // strAt — a string field by key, "" when absent.
 string strAt(const string body, const string key) {
-    int e = 0
-    pointer o = json.parse(body, e)
+    pointer o = json.parse(body)
     string v = ""
-    if e == 0 {
-        pointer n = json.get(o, key)
-        if n != 0 {
-            if json.isString(n) {
-                v = json.asString(n)
-            }
+    pointer n = 0
+    _, n = json.find(o, key)
+    if n != 0 {
+        if json.isString(n) {
+            v = json.asString(n)
         }
     }
     json.freeValue(o)
@@ -132,12 +128,9 @@ string strAt(const string body, const string key) {
 
 // hasKey — is `key` present at the top level?
 bool hasKey(const string body, const string key) {
-    int e = 0
-    pointer o = json.parse(body, e)
+    pointer o = json.parse(body)
     bool h = false
-    if e == 0 {
-        h = json.has(o, key)
-    }
+    h = json.has(o, key)
     json.freeValue(o)
     return h
 }
@@ -287,9 +280,7 @@ cd")
             string msg = str.concat("say ", str.concat(q, "hi"))
             LspDiag d = new LspDiag(1, 1, 1, msg, "")
             string j = jsonOf(lsp.mkDiagnostic(d, null))
-            int e = 0
-            pointer parsed = json.parse(j, e)
-            assert.assertEqI(e, 0, 310)
+            pointer parsed = json.parse(j)
             json.freeValue(parsed)
             // …and the message survives the round trip byte for byte.
             assert.assertStr(strAt(j, "message"), msg, 311)

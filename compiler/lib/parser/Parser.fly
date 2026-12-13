@@ -986,7 +986,7 @@ public class Parser {
     public string decodeEscapes(const string text) {
         int n = str.len(text)
         string bs = "\\"
-        if str.indexOf(text, bs) < 0 {
+        if str.contains(text, bs) == false {
             return text
         }
         pointer buf = 0
@@ -1374,9 +1374,11 @@ public class Parser {
         int i = 0
         while i < this.mixLocs.size() {
             string e = this.mixArgs.get(i)
-            int s1 = str.indexOf(e, ";")
+            int s1 = 0
+            _, s1 = str.find(e, ";")
             string rest = str.substring(e, s1 + 1, str.len(e))
-            int s2 = str.indexOf(rest, ";")
+            int s2 = 0
+            _, s2 = str.find(rest, ";")
             DiagID id = DiagID.err_parser_mixed_operators
             if str.startsWith(e, "c") {
                 id = DiagID.err_parser_comparison_operand
@@ -2578,9 +2580,11 @@ public class Parser {
             this.reportErr(DiagID.err_parser_case_expect_code)
             return
         }
-        int perr = 0
-        int code = str.toInt(this.curText(), perr)
-        if perr != 0 || code <= 0 {
+        int code = 0
+        handle {
+            code = str.toInt(this.curText())
+        }
+        if error || code <= 0 {
             this.reportErr(DiagID.err_parser_case_expect_code)
             return
         }

@@ -1,4 +1,5 @@
 import fly.os.proc
+import fly.os.proc.ProcError
 import fly.os.env
 import fly.os.fs
 import fly.os.path
@@ -15,12 +16,11 @@ import fly.assert
 // cases push past the doubling boundary and read the header fields back through
 // fly.mem to prove the growth bookkeeping.
 //
-// Spawning is the platform-sensitive part. The one thing that is portable and
-// worth pinning is that spawning a path that does not exist FAILS, but the code
-// differs by host (memory `runtime-tests-and-rename`): Windows returns -1
-// (CreateProcessA refuses up front) while POSIX returns 127 (fork succeeds, then
-// the child exits 127). Asserted per-platform. Successful spawns use the host's
-// own shell/echo so no fixture binary is needed.
+// A program that cannot be started is a failure, ProcError.NOT_STARTED, the same
+// on every system (fly-lang/fly#450): a bare name that PATH does not hold, an
+// empty name, a path that is no program. The exit code of a child that ran is
+// still the result. Successful spawns use the host's own shell/echo so no fixture
+// binary is needed.
 //
 // Assert codes: 1xx ArgList lifecycle, 2xx growth, 3xx spawn failure,
 // 4xx successful spawn, 5xx capture, 6xx start / waitAny / cpuCount, 7xx PATH search.
@@ -47,14 +47,6 @@ private pointer exitArgs() {
     proc.argsAdd(h, "/c")
     proc.argsAdd(h, "exit 7")
     return h
-}
-
-// missingCode — what a program that is not found gives.
-private int missingCode() {
-    if str.equals(env.osname(), "windows") {
-        return -1
-    }
-    return 127
 }
 
 suite OsProcSuite {
@@ -103,11 +95,31 @@ suite OsProcSuite {
             assert.assertEqI(proc.waitAny(handles, 0, code), 0 - 1, 606)
             string log = fs.readStr("fly_proc_start1.txt")
             assert.assertTrue(str.contains(log, "flyfirst"), 607)
-            assert.assertTrue(str.indexOf(log, "flyerr") > str.indexOf(log, "flyfirst"), 608)
+            int first = 0
+            int second = 0
+            _, first = str.find(log, "flyfirst")
+            _, second = str.find(log, "flyerr")
+            assert.assertTrue(second > first, 608)
             fs.del("fly_proc_start1.txt")
             fs.del("fly_proc_start2.txt")
             mem.free(code, 4)
             mem.free(handles, 16)
+        }
+        case "start of a program that does not exist is not started": {
+            pointer ph = 0
+            handle {
+                ph = proc.start("fly_no_such_program_xyz", 0, "fly_proc_start3.txt")
+            }
+            assert.assertTrue(error.code == ProcError.NOT_STARTED, 610)
+            assert.assertTrue(ph == 0, 611)
+            handle {
+                ph = proc.start("./fly_no_such_program_xyz", 0, "fly_proc_start3.txt")
+            }
+            assert.assertTrue(error.code == ProcError.NOT_STARTED, 612)
+            assert.assertTrue(ph == 0, 613)
+            if fs.exists("fly_proc_start3.txt") {
+                fs.del("fly_proc_start3.txt")
+            }
         }
         case "there is a processor": {
             assert.assertTrue(proc.cpuCount() >= 1, 609)
@@ -129,7 +141,9 @@ suite OsProcSuite {
     void execCaptureTest() {
         case "the child's stdout is captured into the file": {
             string outp = "fly_proc_cap1.txt"
-            fs.del(outp)
+            if fs.exists(outp) {
+                fs.del(outp)
+            }
             pointer h = proc.argsNew()
             string prog = "/bin/echo"
             if str.equals(env.osname(), "windows") {
@@ -168,18 +182,23 @@ suite OsProcSuite {
             assert.assertTrue(str.len(body) < 100, 505)
             fs.del(outp)
         }
-        case "a nonexistent program fails, per platform": {
+        case "a program that does not exist is not started": {
             string outp = "fly_proc_cap3.txt"
-            fs.del(outp)
-            int rc = proc.execCapture("fly_no_such_program_xyz", 0, outp)
-            // The same split exec() already documents: -1 from CreateProcessA on
-            // Windows, 127 from the forked child on POSIX.
-            if str.equals(env.osname(), "windows") {
-                assert.assertEqI(rc, 0 - 1, 506)
-            } else {
-                assert.assertEqI(rc, 127, 506)
+            if fs.exists(outp) {
+                fs.del(outp)
             }
-            fs.del(outp)
+            // a bare name that PATH does not hold, then a path to no file
+            handle {
+                proc.execCapture("fly_no_such_program_xyz", 0, outp)
+            }
+            assert.assertTrue(error.code == ProcError.NOT_STARTED, 506)
+            handle {
+                proc.execCapture("./fly_no_such_program_xyz", 0, outp)
+            }
+            assert.assertTrue(error.code == ProcError.NOT_STARTED, 520)
+            if fs.exists(outp) {
+                fs.del(outp)
+            }
         }
         case "a non-zero exit code is reported": {
             if str.equals(env.osname(), "windows") {
@@ -230,8 +249,12 @@ suite OsProcSuite {
         case "stdout and stderr land in their own files": {
             string outp = "fly_proc_all1.out"
             string errp = "fly_proc_all1.err"
-            fs.del(outp)
-            fs.del(errp)
+            if fs.exists(outp) {
+                fs.del(outp)
+            }
+            if fs.exists(errp) {
+                fs.del(errp)
+            }
             pointer h = proc.argsNew()
             string prog = "/bin/sh"
             if str.equals(env.osname(), "windows") {
@@ -273,6 +296,24 @@ suite OsProcSuite {
             assert.assertTrue(fs.exists(errp), 517)
             fs.del(outp)
             fs.del(errp)
+        }
+        case "a program that does not exist is not started, with both streams asked for": {
+            string outp = "fly_proc_all3.out"
+            string errp = "fly_proc_all3.err"
+            handle {
+                proc.execCaptureAll("fly_no_such_program_xyz", 0, outp, errp)
+            }
+            assert.assertTrue(error.code == ProcError.NOT_STARTED, 518)
+            handle {
+                proc.execCaptureAll("./fly_no_such_program_xyz", 0, outp, errp)
+            }
+            assert.assertTrue(error.code == ProcError.NOT_STARTED, 519)
+            if fs.exists(outp) {
+                fs.del(outp)
+            }
+            if fs.exists(errp) {
+                fs.del(errp)
+            }
         }
     }
 
@@ -418,8 +459,14 @@ suite OsProcSuite {
         case "a bare name does not start a file of the current directory": {
             string file = makeProgram(".", "fly_proc_here")
             pointer h = exitArgs()
-            assert.assertEqI(proc.exec("fly_proc_here", h), missingCode(), 707)
-            assert.assertEqI(proc.exec(path.basename(file), h), missingCode(), 708)
+            handle {
+                proc.exec("fly_proc_here", h)
+            }
+            assert.assertTrue(error.code == ProcError.NOT_STARTED, 707)
+            handle {
+                proc.exec(path.basename(file), h)
+            }
+            assert.assertTrue(error.code == ProcError.NOT_STARTED, 708)
             assert.assertEqI(proc.exec(file, h), 7, 709)
             proc.argsFree(h)
             fs.del(file)
@@ -429,7 +476,8 @@ suite OsProcSuite {
             if str.equals(env.osname(), "windows") {
                 sep = ";"
             }
-            string before = env.get("PATH")
+            string before = ""
+            _, before = env.find("PATH")
             fs.dirCreateAll("fly_proc_path/a", 493)
             fs.dirCreateAll("fly_proc_path/b", 493)
             // the name is a directory in a, which is skipped
@@ -438,26 +486,37 @@ suite OsProcSuite {
             string filler = str.repeat(str.concat("fly_proc_no_dir", sep), 400)
             string root = path.absolute("fly_proc_path")
             pointer h = exitArgs()
+            // each call in a handle of its own: PATH is put back whatever happens
             env.set("PATH", "{filler}{sep}{root}/a{sep}{root}/b")
-            int found = proc.exec("fly_proc_there", h)
+            int found = 0 - 1
+            handle {
+                found = proc.exec("fly_proc_there", h)
+            }
             env.set("PATH", "{root}/a{sep}")
-            int missing = proc.exec("fly_proc_there", h)
+            handle {
+                proc.exec("fly_proc_there", h)
+            }
+            bool missing = error.code == ProcError.NOT_STARTED
             env.set("PATH", before)
             proc.argsFree(h)
             fs.dirDeleteAll("fly_proc_path")
             assert.assertEqI(found, 7, 710)
-            assert.assertEqI(missing, missingCode(), 711)
+            assert.assertTrue(missing, 711)
         }
         case "a file that may not be executed is skipped": {
             if str.equals(env.osname(), "windows") == false {
-                string before = env.get("PATH")
+                string before = ""
+                _, before = env.find("PATH")
                 fs.dirCreateAll("fly_proc_exec/a", 493)
                 fs.dirCreateAll("fly_proc_exec/b", 493)
                 fs.writeStr("fly_proc_exec/a/fly_proc_x", "#!/bin/sh\nexit 3\n", 420)
                 makeProgram("fly_proc_exec/b", "fly_proc_x")
                 string root = path.absolute("fly_proc_exec")
                 env.set("PATH", "{root}/a:{root}/b")
-                int code = proc.run("fly_proc_x")
+                int code = 0 - 1
+                handle {
+                    code = proc.run("fly_proc_x")
+                }
                 env.set("PATH", before)
                 fs.dirDeleteAll("fly_proc_exec")
                 assert.assertEqI(code, 7, 712)
@@ -465,45 +524,73 @@ suite OsProcSuite {
         }
         case "an empty PATH is /usr/bin:/bin on Linux and macOS": {
             if str.equals(env.osname(), "windows") == false {
-                string before = env.get("PATH")
+                string before = ""
+                _, before = env.find("PATH")
                 env.set("PATH", "")
-                int code = proc.run("true")
+                int code = 0 - 1
+                handle {
+                    code = proc.run("true")
+                }
                 env.set("PATH", before)
                 assert.assertEqI(code, 0, 713)
             }
         }
-        case "an empty name is a missing program": {
-            assert.assertEqI(proc.run(""), missingCode(), 714)
+        case "an empty name is not started": {
+            handle {
+                proc.run("")
+            }
+            assert.assertTrue(error.code == ProcError.NOT_STARTED, 714)
+            assert.assertTrue(str.contains(error.message, "no name"), 715)
         }
     }
 
-    // ── spawning something that cannot be executed ───────────────────────────
+    // ── a program that cannot be started ─────────────────────────────────────
     void spawnFailureTest() {
-        case "run of a missing path fails": {
-            int code = proc.run("fly_proc_definitely_missing_xyzabc")
-            assert.assertNeI(code, 0, 301)
-            // Windows: CreateProcessA refuses up front → -1.
-            // POSIX:   fork succeeds, the child exec fails and exits 127.
-            if str.equals(env.osname(), "windows") {
-                assert.assertEqI(code, 0 - 1, 302)
-            } else {
-                assert.assertEqI(code, 127, 303)
+        case "run of a program that does not exist is not started": {
+            handle {
+                proc.run("fly_proc_definitely_missing_xyzabc")
             }
+            assert.assertTrue(error.code == ProcError.NOT_STARTED, 301)
+            assert.assertTrue(str.contains(error.message, "cannot start 'fly_proc_definitely_missing_xyzabc'"), 302)
         }
-        case "exec of a missing path fails the same way": {
+        case "exec of a program that does not exist is not started": {
             pointer h = proc.argsNew()
             proc.argsAdd(h, "--version")
-            int code = proc.exec("fly_proc_definitely_missing_xyzabc", h)
-            assert.assertNeI(code, 0, 304)
+            handle {
+                proc.exec("fly_proc_definitely_missing_xyzabc", h)
+            }
+            assert.assertTrue(error.code == ProcError.NOT_STARTED, 304)
             proc.argsFree(h)
         }
-        case "exec with a null ArgList still fails on a missing path": {
-            assert.assertNeI(proc.exec("fly_proc_definitely_missing_xyzabc", 0), 0, 305)
+        case "exec with a null ArgList is not started either": {
+            handle {
+                proc.exec("fly_proc_definitely_missing_xyzabc", 0)
+            }
+            assert.assertTrue(error.code == ProcError.NOT_STARTED, 305)
         }
-        case "exec of a directory fails": {
+        case "a path to a file that does not exist is not started": {
+            handle {
+                proc.run("./fly_proc_definitely_missing_xyzabc")
+            }
+            assert.assertTrue(error.code == ProcError.NOT_STARTED, 303)
+            handle {
+                proc.exec("./fly_proc_definitely_missing_xyzabc", 0)
+            }
+            assert.assertTrue(error.code == ProcError.NOT_STARTED, 307)
+        }
+        case "a directory is not started, by its name or by its path": {
             fs.dirCreateAll("fly_proc_dir", 493)
-            assert.assertNeI(proc.run("fly_proc_dir"), 0, 306)
+            handle {
+                proc.run("fly_proc_dir")
+            }
+            bool byName = error.code == ProcError.NOT_STARTED
+            handle {
+                proc.run("./fly_proc_dir")
+            }
+            bool byPath = error.code == ProcError.NOT_STARTED
             fs.dirDeleteAll("fly_proc_dir")
+            assert.assertTrue(byName, 306)
+            assert.assertTrue(byPath, 308)
         }
     }
 
@@ -517,7 +604,8 @@ suite OsProcSuite {
             //
             // The recursion is stopped by a marker variable: the child sees it set
             // and skips this case, so exactly one extra process is created.
-            string marker = env.get("FLY_PROC_SUITE_CHILD")
+            string marker = ""
+            _, marker = env.find("FLY_PROC_SUITE_CHILD")
             if str.isEmpty(marker) {
                 env.set("FLY_PROC_SUITE_CHILD", "1")
                 string self = env.exePath()
@@ -529,7 +617,8 @@ suite OsProcSuite {
         case "exec passes arguments to the child": {
             // Same trick, with an ArgList: the child ignores argv but the spawn
             // path with a populated argv must still succeed.
-            string marker = env.get("FLY_PROC_SUITE_CHILD")
+            string marker = ""
+            _, marker = env.find("FLY_PROC_SUITE_CHILD")
             if str.isEmpty(marker) {
                 env.set("FLY_PROC_SUITE_CHILD", "1")
                 pointer h = proc.argsNew()

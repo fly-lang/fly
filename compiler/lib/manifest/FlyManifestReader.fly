@@ -1,5 +1,6 @@
 namespace fly.compiler.manifest
 
+import fly.compiler.basic.quiet
 import fly.str
 import fly.mem
 import fly.os.fs
@@ -46,7 +47,7 @@ public int manifestState(const string dir) {
     if path.isDir(d) == false {
         return 2
     }
-    fly.os.fs.DirEntries de = fs.dirRead(d)
+    fly.os.fs.DirEntries de = quiet.dirRead(d)
     pointer items = de.items
     if items == 0 {
         return 2
@@ -315,14 +316,24 @@ public class FlyManifestReader {
         StoringDiagnosticConsumer sink = p.getSink()
         int di = 0
         while di < sink.count() {
-            int le = 0
-            int ce = 0
-            int line = str.toInt(sink.getLine(di), le)
-            int col = str.toInt(sink.getCol(di), ce)
+            int line = this.positionOf(sink.getLine(di))
+            int col = this.positionOf(sink.getCol(di))
             this.issues.add(new ManifestIssue(line, col, sink.getText(di)))
             di = di + 1
         }
         return null
+    }
+
+    // positionOf — the line or column a diagnostic holds as text, 0 without one.
+    private int positionOf(const string text) {
+        int n = 0
+        handle {
+            n = str.toInt(text)
+        }
+        if error {
+            return 0
+        }
+        return n
     }
 
     // findClass — the first top-level class whose base list names `base`
@@ -1153,9 +1164,11 @@ public class FlyManifestReader {
         if nv == null {
             return 0
         }
-        int err = 0
-        int n = str.toInt(nv.getValue(), err)
-        if err != 0 {
+        int n = 0
+        handle {
+            n = str.toInt(nv.getValue())
+        }
+        if error {
             return 0
         }
         return n

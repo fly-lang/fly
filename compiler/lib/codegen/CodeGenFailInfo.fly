@@ -293,31 +293,13 @@ public class CodeGenFailInfo {
     }
 
     // codeEnum — the enum constant of the code a `fail` raises: the enum of its
-    // operand, or runtimeMark for a number of RuntimeError written in the standard
-    // library, until it names them (fly-lang/fly#449).
+    // operand, 0 for a plain number.
     public static pointer codeEnum(const CodeGenExpr cge, const SemaExpr code) {
-        SemaType t = code.getType()
-        SemaEnumType en = t.asEnum()
-        if en != null {
-            return CodeGenFailInfo.enumOf(cge.getCgm(), en)
-        }
-        SemaFunctionBase fn = cge.getFunction()
-        if fn == null {
+        SemaEnumType en = code.getType().asEnum()
+        if en == null {
             return 0
         }
-        if str.startsWith(fn.getNamespaceName(), "fly.") == false {
-            return 0
-        }
-        SemaConstFold fold = new SemaConstFold()
-        SemaConstValue v = fold.fold(code)
-        delete fold
-        if v == null {
-            return 0
-        }
-        if v.getInt() < 2988 || v.getInt() > 2993 {
-            return 0
-        }
-        return CodeGenFailInfo.runtimeMark()
+        return CodeGenFailInfo.enumOf(cge.getCgm(), en)
     }
 
     // notePlace — on the failing side of the check after a call: the position of

@@ -1,5 +1,6 @@
 namespace fly.driver.test.manifest
 
+import fly.compiler.basic.quiet
 import fly.compiler.manifest.*
 import fly.driver.*
 import fly.driver
@@ -75,9 +76,10 @@ string dep8(const string n, const string v, const string reg, const string git, 
 
 // tmpBase — the OS temp dir (TMPDIR/TEMP, `/tmp` fallback) for scratch files.
 string tmpBase() {
-    string tmp = env.get("TMPDIR")
+    string tmp = ""
+    _, tmp = env.find("TMPDIR")
     if str.isEmpty(tmp) {
-        tmp = env.get("TEMP")
+        _, tmp = env.find("TEMP")
     }
     if str.isEmpty(tmp) {
         tmp = "/tmp"
@@ -323,9 +325,10 @@ suite ManifestSuite {
             // compiler was 0.14.4. Compared against flyVersion() itself (not a
             // literal) so the case never goes stale on a version bump.
             string repo = env.cwdGet()
-            string tmp = env.get("TMPDIR")
+            string tmp = ""
+            _, tmp = env.find("TMPDIR")
             if str.isEmpty(tmp) {
-                tmp = env.get("TEMP")
+                _, tmp = env.find("TEMP")
             }
             if str.isEmpty(tmp) {
                 tmp = "/tmp"
@@ -1067,7 +1070,7 @@ suite ManifestSuite {
             bool s3 = lf.isStale(fp)
             string fpMiss = path.join(tmpBase(), "man_suite_stale_missing.txt")
             bool s4 = lf.isStale(fpMiss)
-            fs.del(fp)
+            quiet.del(fp)
             assert.assertNotEmpty(h, 259)
             assert.assertTrue(s1, 260)
             assert.assertFalse(s2, 261)
@@ -1082,7 +1085,7 @@ suite ManifestSuite {
             Pool casePool = new Pool()
             casePool.activate()
             string fp = path.join(tmpBase(), "man_suite_Lock.fly")
-            fs.del(fp)
+            quiet.del(fp)
             int e1 = 0
             Lockfile missing = driver.readLock(fp, e1)
             int cMissing = missing.packageCount()
@@ -1100,7 +1103,7 @@ suite ManifestSuite {
             LockedPackage b = back.packageAt(0)
             string bn = b.getName()
             string bv = b.getVersion()
-            fs.del(fp)
+            quiet.del(fp)
             assert.assertEqI(e1, 0, 264)
             assert.assertEqI(cMissing, 0, 265)
             assert.assertEqI(e2, 0, 266)
@@ -1359,7 +1362,7 @@ suite ManifestSuite {
             if fs.exists("Manifest.fly") {
                 int e = 0
                 FlyManifestReader mr = new FlyManifestReader()
-                Manifest m = mr.read(fs.readStr("Manifest.fly"), e)
+                Manifest m = mr.read(quiet.readStr("Manifest.fly"), e)
                 assert.assertEqI(e, 0, 1041)
                 assert.assertStr(m.getName(), "fly", 1042)
                 assert.assertStr(m.getVersion(), flyVersion(), 1043)

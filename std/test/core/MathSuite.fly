@@ -1,6 +1,7 @@
 import fly.math
 import fly.math.fly_rng
 import fly.assert
+import fly.error.RuntimeError
 
 // ─────────────────────────────────────────────────────────────────────────────
 // MathSuite — coverage of every export of fly.math (std/lib/math.fly): the
@@ -642,11 +643,14 @@ suite MathSuite {
             }
             assert.assertTrue(inRange, 910)
         }
-        case "randInt with a single-value range and with lo > hi": {
+        case "randInt with a single-value range, and an empty one fails": {
             fly_rng r = new fly_rng()
             math.randSeed(r, 8)
             assert.assertEqL(math.randInt(r, 5, 5), 5, 911)
-            assert.assertEqL(math.randInt(r, 20, 10), 20, 912)   // lo > hi guard
+            handle {
+                math.randInt(r, 20, 10)
+            }
+            assert.assertTrue(error.code == RuntimeError.INDEX, 912)    // an empty range
         }
         case "randInt over ranges wider than a long (fly-lang/fly#335)": {
             // hi - lo + 1 overflowed: the span is counted in ulong.

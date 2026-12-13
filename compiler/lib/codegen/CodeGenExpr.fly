@@ -1445,7 +1445,7 @@ public class CodeGenExpr : SemaVisitor {
 
     // case — a suite test case: `suite_case_begin(label)`, then the body run under
     // the METHOD's error handler (this.errPtr) with per-statement fail-fast
-    // (this.caseEndBB), then `suite_case_result(code, msg)` and, on failure, bump
+    // (this.caseEndBB), then `suite_case_end(slot)` and, on failure, bump
     // __fly_suite_failed. __fly_suite_total is bumped up front. The case uses the method's
     // handler (the shared suite %error passed as arg 0) — zeroed on entry, consumed
     // on exit — so a `fail` reached through an assert call OR written directly in
@@ -1516,20 +1516,18 @@ public class CodeGenExpr : SemaVisitor {
         this.br(endBB)
         this.position(endBB)
 
-        // Report the outcome: suite_case_result(code, msg).
+        // Report the outcome: suite_case_end(slot) prints " ok", or the failure
+        // with its enum constant and its trace (fly-lang/fly#466). The call of the
+        // case's own body that failed joins the trace first.
+        CodeGenFailInfo.flushPlace(this, errSlot)
         pointer endCodeP = this.cgm.errField(errSlot, 0, "endc")
         pointer endCode
         this.llvm.buildLoad2(this.builder, i32, endCodeP, "endcode", endCode)
-        pointer endMsgP = this.cgm.errField(errSlot, 1, "endm")
-        pointer endMsg
-        this.llvm.buildLoad2(this.builder, pty, endMsgP, "endmsg", endMsg)
         List<pointer> resTy = new List<pointer>()
-        resTy.add(i32)
         resTy.add(pty)
         List<pointer> resArgs = new List<pointer>()
-        resArgs.add(endCode)
-        resArgs.add(endMsg)
-        this.cgm.callVoidRt("suite_case_result", resTy, resArgs)
+        resArgs.add(errSlot)
+        this.cgm.callVoidRt("suite_case_end", resTy, resArgs)
         this.cgm.emitStaticMark()
         this.cgm.callVoidRt("obj_case_end", noTy, noArg)
 

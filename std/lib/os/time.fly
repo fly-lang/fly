@@ -3,6 +3,12 @@ namespace fly.os.time
 import fly.llvm
 import fly.runtime
 
+// TimeError — the failures of fly.os.time (fly-lang/fly#452).
+public enum TimeError {
+    // parse of a text that does not match its pattern
+    BAD_FORMAT = 1
+}
+
 // ── Types ─────────────────────────────────────────────────────────────────────
 
 // Time represents an absolute point in time as seconds + nanoseconds since the
@@ -157,6 +163,73 @@ private long parse4Digits(const string s, const int pos) {
     int v3 = digitToInt(d3)
     int v4 = digitToInt(d4)
     return v1 * 1000 + v2 * 100 + v3 * 10 + v4
+}
+
+// tokenWidth — how many digits the pattern token at `pi` stands for: 4 for
+// "2006", 2 for "15", "01", "02", "04" and "05", 0 for a character that stands
+// for itself.
+private int tokenWidth(const string pattern, const int pi, const int plen) {
+    byte p0 = 0
+    llvm.strByteAt(pattern, pi, p0)
+    if pi + 3 < plen && p0 == 50 {
+        byte p1 = 0
+        byte p2 = 0
+        byte p3 = 0
+        llvm.strByteAt(pattern, pi + 1, p1)
+        llvm.strByteAt(pattern, pi + 2, p2)
+        llvm.strByteAt(pattern, pi + 3, p3)
+        if p1 == 48 && p2 == 48 && p3 == 54 {
+            return 4
+        }
+    }
+    if pi + 1 < plen {
+        byte q = 0
+        llvm.strByteAt(pattern, pi + 1, q)
+        if p0 == 49 && q == 53 {
+            return 2
+        }
+        if p0 == 48 && (q == 49 || q == 50 || q == 52 || q == 53) {
+            return 2
+        }
+    }
+    return 0
+}
+
+// checkFormat — fails with TimeError.BAD_FORMAT unless `s` is what `pattern`
+// describes: digits where the pattern has a field, the pattern's own character
+// everywhere else, and nothing after it.
+private void checkFormat(const string s, const string pattern) {
+    int plen = 0
+    int slen = 0
+    llvm.strSize(pattern, plen)
+    llvm.strSize(s, slen)
+    int pi = 0
+    int si = 0
+    while pi < plen {
+        int width = tokenWidth(pattern, pi, plen)
+        int n = width
+        if n == 0 {
+            n = 1
+        }
+        if si + n > slen {
+            fail TimeError.BAD_FORMAT, "the text does not match the time pattern"
+        }
+        for k in 0..n - 1 {
+            byte c = 0
+            llvm.strByteAt(s, si + k, c)
+            byte want = 0
+            llvm.strByteAt(pattern, pi + k, want)
+            bool digit = c >= 48 && c <= 57
+            if (width > 0 && digit == false) || (width == 0 && c != want) {
+                fail TimeError.BAD_FORMAT, "the text does not match the time pattern"
+            }
+        }
+        si = si + n
+        pi = pi + n
+    }
+    if si != slen {
+        fail TimeError.BAD_FORMAT, "the text does not match the time pattern"
+    }
 }
 
 // ── Functions ─────────────────────────────────────────────────────────────────
@@ -548,10 +621,12 @@ public string formatSec(const long sec, const string pattern) {
 }
 
 // parse parses a date/time string s according to pattern and returns a Time.
-// Pattern tokens: same as format().  Unrecognised bytes in pattern are skipped
-// (both pattern pointer and string pointer advance by one).
-// Defaults: year=1970, month=1, day=1, hour/min/sec=0.
+// Pattern tokens: same as format(); every other character of the pattern stands
+// for itself. A text that does not match the pattern fails with
+// TimeError.BAD_FORMAT. Fields the pattern does not have keep their defaults:
+// year=1970, month=1, day=1, hour/min/sec=0.
 public Time parse(const string s, const string pattern) {
+    checkFormat(s, pattern)
     Time res = new Time()
     int plen = 0
     llvm.strSize(pattern, plen)
@@ -682,6 +757,7 @@ public Time parse(const string s, const string pattern) {
 // parseToSec parses a date/time string and returns the Unix timestamp as seconds.
 // Avoids the local-struct limitation.  Same pattern tokens as format().
 public long parseToSec(const string s, const string pattern) {
+    checkFormat(s, pattern)
     int plen = 0
     llvm.strSize(pattern, plen)
 

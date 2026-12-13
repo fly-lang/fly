@@ -1,5 +1,6 @@
 namespace fly.driver.test
 
+import fly.compiler.basic.quiet
 import fly.driver.*
 
 import fly.compiler.basic.*
@@ -43,9 +44,10 @@ class TestChain {
 // scratchDir — the OS temp dir (TMPDIR/TEMP, /tmp fallback), for the cases
 // that need files on disk.
 string scratchDir() {
-    string tmp = env.get("TMPDIR")
+    string tmp = ""
+    _, tmp = env.find("TMPDIR")
     if str.isEmpty(tmp) {
-        tmp = env.get("TEMP")
+        _, tmp = env.find("TEMP")
     }
     if str.isEmpty(tmp) {
         tmp = "/tmp"
@@ -164,7 +166,7 @@ suite ToolChainSuite {
 
     void notStartedTest() {
         case "a missing program is told apart from one that failed": {
-            assert.assertTrue(notStarted(proc.run("fly_no_such_linker_xyz")), 70)
+            assert.assertTrue(notStarted(quiet.run("fly_no_such_linker_xyz")), 70)
             assert.assertFalse(notStarted(0), 71)
             assert.assertFalse(notStarted(1), 72)
         }

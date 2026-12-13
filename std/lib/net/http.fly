@@ -7,6 +7,23 @@ import fly.str
 import fly.codec
 import fly.net
 import fly.net.tls
+import fly.net.tls.TlsError
+
+// HttpError — the failures of HTTP (fly-lang/fly#451). A status such as 404 is a
+// response, not a failure: read it with respStatus or getStatus. What goes wrong
+// below HTTP fails with a NetError or a TlsError.
+public enum HttpError {
+    // a URL without a host, or with a port that is not a number
+    BAD_URL = 1,
+    // no response, or one that is not HTTP: cut short, no status line
+    BAD_RESPONSE = 2,
+    // more redirects than getFollow was allowed to follow
+    TOO_MANY_REDIRECTS = 3,
+    // header, respHeader or contentLength of a header the message does not have
+    NO_HEADER = 4,
+    // queryParam of a parameter the request does not have
+    NO_PARAMETER = 5
+}
 import fly.os.fs
 import fly.os.env
 
@@ -187,10 +204,29 @@ public string query(const string raw) {
 }
 
 // header — case-insensitive header lookup, value trimmed of surrounding spaces.
-// "" when absent, so an absent header and an empty one are indistinguishable.
-// Works for a response too (the status line is skipped exactly like a request
-// line), which is what respHeader delegates to.
+// A header the message does not have fails with HttpError.NO_HEADER: findHeader
+// answers whether it is there. Works for a response too (the status line is
+// skipped exactly like a request line), which is what respHeader delegates to.
 public string header(const string raw, const string name) {
+    bool found = false
+    string value = ""
+    found, value = findHeader(raw, name)
+    if found == false {
+        fail HttpError.NO_HEADER, "no header '{name}'"
+    }
+    return value
+}
+
+// headerOr — the value of the header `name`, "" when the message has none.
+private string headerOr(const string raw, const string name) {
+    string value = ""
+    _, value = findHeader(raw, name)
+    return value
+}
+
+// findHeader — does the message have the header `name`, and its value, trimmed
+// of surrounding spaces ("" when it has not).
+public bool, string findHeader(const string raw, const string name) {
     int he = findFrom(raw, "\r\n\r\n", 0)
     int limit = str.len(raw)
     if he >= 0 {
@@ -198,7 +234,7 @@ public string header(const string raw, const string name) {
     }
     int pos = lineEnd(raw, 0)
     if pos < 0 {
-        return ""
+        return false, ""
     }
     pos = pos + 2
     bool go = true
@@ -214,20 +250,34 @@ public string header(const string raw, const string name) {
                 if colon > 0 {
                     string key = str.substring(raw, pos, colon)
                     if str.equalsIgnoreCase(str.trim(key), name) {
-                        return str.trim(str.substring(raw, colon + 1, e))
+                        return true, str.trim(str.substring(raw, colon + 1, e))
                     }
                 }
                 pos = e + 2
             }
         }
     }
-    return ""
+    return false, ""
 }
 
-// contentLength — the Content-Length value; -1 when absent, not a number or
-// beyond an int.
+// contentLength — the Content-Length value. A message without the header fails
+// with HttpError.NO_HEADER, a value that is not a number, or is beyond an int,
+// with BAD_RESPONSE.
 public int contentLength(const string raw) {
-    string v = header(raw, "Content-Length")
+    int n = lengthOf(raw)
+    if n == 0 - 1 {
+        fail HttpError.NO_HEADER, "no header 'Content-Length'"
+    }
+    if n < 0 {
+        fail HttpError.BAD_RESPONSE, "malformed Content-Length"
+    }
+    return n
+}
+
+// lengthOf — the Content-Length value; -1 when absent, -2 when it is not a
+// number or is beyond an int.
+private int lengthOf(const string raw) {
+    string v = headerOr(raw, "Content-Length")
     int n = str.len(v)
     if n == 0 {
         return 0 - 1
@@ -239,11 +289,11 @@ public int contentLength(const string raw) {
         int c = b & 255
         bool isDigit = c >= 48 && c <= 57
         if isDigit == false {
-            return 0 - 1
+            return 0 - 2
         }
         acc = acc * 10 + (c - 48)
         if acc > 2147483647 {
-            return 0 - 1
+            return 0 - 2
         }
         i = i + 1
     }
@@ -310,7 +360,7 @@ private int hexIntOf(const string s) {
 // isChunked — true when the message declares `Transfer-Encoding: chunked`. The
 // header may list several codings, so this is a substring test, not equality.
 public bool isChunked(const string raw) {
-    string te = header(raw, "Transfer-Encoding")
+    string te = headerOr(raw, "Transfer-Encoding")
     if str.isEmpty(te) {
         return false
     }
@@ -421,20 +471,33 @@ public bool isComplete(const string raw) {
     if isChunked(raw) {
         return chunkedSize(str.substring(raw, he, str.len(raw))) >= 0
     }
-    int cl = contentLength(raw)
+    int cl = lengthOf(raw)
     if cl < 0 {
         return true
     }
     return str.len(raw) - he >= cl
 }
 
-// queryParam — the value of `key` in the query string; "" when absent. Values
-// are returned as-is: there is no percent-decoding.
+// queryParam — the value of `key` in the query string. A parameter the request
+// does not have fails with HttpError.NO_PARAMETER: findQueryParam answers
+// whether it is there. Values are returned as-is: there is no percent-decoding.
 public string queryParam(const string raw, const string key) {
+    bool found = false
+    string value = ""
+    found, value = findQueryParam(raw, key)
+    if found == false {
+        fail HttpError.NO_PARAMETER, "no parameter '{key}'"
+    }
+    return value
+}
+
+// findQueryParam — does the query string have `key`, and its value ("" when it
+// has not).
+public bool, string findQueryParam(const string raw, const string key) {
     string q = query(raw)
     int n = str.len(q)
     if n == 0 {
-        return ""
+        return false, ""
     }
     int pos = 0
     bool go = true
@@ -448,7 +511,7 @@ public string queryParam(const string raw, const string key) {
         if eq > 0 {
             string k = str.substring(q, pos, eq)
             if str.equals(k, key) {
-                return str.substring(q, eq + 1, stop)
+                return true, str.substring(q, eq + 1, stop)
             }
         }
         if amp < 0 {
@@ -457,7 +520,7 @@ public string queryParam(const string raw, const string key) {
             pos = amp + 1
         }
     }
-    return ""
+    return false, ""
 }
 
 // ── Response building ────────────────────────────────────────────────────────
@@ -672,12 +735,13 @@ public string basicAuth(const string user, const string password) {
 
 // ── Response parsing ─────────────────────────────────────────────────────────
 
-// respStatus — the status code of a raw response; -1 when unparseable.
+// respStatus — the status code of a raw response. What is not an HTTP response
+// fails with HttpError.BAD_RESPONSE.
 public int respStatus(const string raw) {
     string code = field(requestLine(raw), 1)
     int n = str.len(code)
     if n == 0 {
-        return 0 - 1
+        fail HttpError.BAD_RESPONSE, "not an HTTP response"
     }
     long acc = 0
     int i = 0
@@ -686,20 +750,29 @@ public int respStatus(const string raw) {
         int c = b & 255
         bool isDigit = c >= 48 && c <= 57
         if isDigit == false {
-            return 0 - 1
+            fail HttpError.BAD_RESPONSE, "not an HTTP response"
         }
         acc = acc * 10 + (c - 48)
         if acc > 2147483647 {
-            return 0 - 1
+            fail HttpError.BAD_RESPONSE, "not an HTTP response"
         }
         i = i + 1
     }
     return (int)acc
 }
 
-// respHeader — case-insensitive header lookup in a response; "" when absent.
+// respHeader — case-insensitive header lookup in a response; a header it does
+// not have fails with HttpError.NO_HEADER.
 public string respHeader(const string raw, const string name) {
     return header(raw, name)
+}
+
+// findRespHeader — does the response have the header `name`, and its value.
+public bool, string findRespHeader(const string raw, const string name) {
+    bool found = false
+    string value = ""
+    found, value = findHeader(raw, name)
+    return found, value
 }
 
 // respBody — the response body; "" while the header block is incomplete.
@@ -751,8 +824,8 @@ public string urlHost(const string url) {
 }
 
 // urlPort — the explicit port, else 80 for http and 443 for https (and 80 when
-// there is no scheme). -1 when the port is present but not a number (or beyond
-// an int).
+// there is no scheme). A port that is present but not a number, or beyond an int,
+// fails with HttpError.BAD_URL.
 public int urlPort(const string url) {
     string a = authorityOf(url)
     int n = str.len(a)
@@ -770,18 +843,18 @@ public int urlPort(const string url) {
     long acc = 0
     int i = colon + 1
     if i >= n {
-        return 0 - 1
+        fail HttpError.BAD_URL, "the port of the URL is not a number"
     }
     while i < n {
         byte b = str.byteAt(a, i)
         int c = b & 255
         bool isDigit = c >= 48 && c <= 57
         if isDigit == false {
-            return 0 - 1
+            fail HttpError.BAD_URL, "the port of the URL is not a number"
         }
         acc = acc * 10 + (c - 48)
         if acc > 2147483647 {
-            return 0 - 1
+            fail HttpError.BAD_URL, "the port of the URL is not a number"
         }
         i = i + 1
     }
@@ -883,12 +956,16 @@ public string resolveUrl(const string baseUrl, const string location) {
 }
 
 // redirectTarget — the absolute URL a 3xx response points at, or "" when the
-// response is not a redirect or carries no usable Location.
+// response is not a redirect or carries no Location.
 public string redirectTarget(const string resp, const string baseUrl) {
     if isRedirect(respStatus(resp)) == false {
         return ""
     }
-    return resolveUrl(baseUrl, respHeader(resp, "Location"))
+    string location = headerOr(resp, "Location")
+    if str.isEmpty(location) {
+        return ""
+    }
+    return resolveUrl(baseUrl, location)
 }
 
 // ── Multipart/form-data bodies ────────────────────────────────────────────────
@@ -1082,22 +1159,25 @@ public void mpFree(const pointer h) {
 // ── Client (these touch the network) ─────────────────────────────────────────
 
 // exchange — connect to host:port, send `rawRequest`, read the whole response.
-// "" on any failure (resolve, connect, send, or an empty reply). The sending
-// side is half-closed after the request so the server sees EOF and answers even
-// when it reads to end-of-stream.
+// It fails with a NetError when the connection cannot be made or breaks, and with
+// HttpError.BAD_RESPONSE when the server answers nothing. The sending side is
+// half-closed after the request so the server sees EOF and answers even when it
+// reads to end-of-stream.
 public string exchange(const string host, const int port, const string rawRequest) {
     string resp = ""
     long s = net.connectTo(host, port)
-    if s < 0 {
-        return resp
+    handle {
+        net.sendStr(s, rawRequest)
+        net.shutdownWrite(s)
+        resp = net.recvAll(s)
     }
-    if net.sendStr(s, rawRequest) == false {
-        net.close(s)
-        return resp
-    }
-    net.shutdownWrite(s)
-    resp = net.recvAll(s)
     net.close(s)
+    if error {
+        fail error
+    }
+    if str.isEmpty(resp) {
+        fail HttpError.BAD_RESPONSE, "no response from '{host}' port {port}"
+    }
     return resp
 }
 
@@ -1109,39 +1189,38 @@ public string exchange(const string host, const int port, const string rawReques
 // connExchange therefore reads until isComplete() says the message has ended —
 // which is why the chunked branch of isComplete had to exist first.
 
-// connOpen — a connection intended for several exchanges. Returns the socket, or
-// < 0 on failure. `timeoutMs` bounds every subsequent read, so a server that
+// connOpen — a connection intended for several exchanges. Returns the socket; it
+// fails with a NetError when the connection cannot be made. `timeoutMs` bounds every subsequent read, so a server that
 // stops responding fails the exchange instead of hanging it; <= 0 leaves the
 // socket blocking indefinitely.
 public long connOpen(const string host, const int port, const int timeoutMs) {
     long s = net.connectTo(host, port)
-    if s < 0 {
-        return 0 - 1
+    handle {
+        if timeoutMs > 0 {
+            net.setRecvTimeout(s, timeoutMs)
+        }
+        // Small request/response exchanges gain nothing from coalescing and lose
+        // a round trip's worth of latency to it.
+        net.setNoDelay(s, true)
     }
-    if timeoutMs > 0 {
-        net.setRecvTimeout(s, timeoutMs)
+    if error {
+        net.close(s)
+        fail error
     }
-    // Small request/response exchanges gain nothing from coalescing and lose a
-    // round trip's worth of latency to it.
-    net.setNoDelay(s, true)
     return s
 }
 
 // connExchange — send one request on an open connection and read exactly one
-// response back, stopping at the end of the message rather than at EOF. "" on a
-// send failure, a receive timeout, or a peer that closed mid-message.
+// response back, stopping at the end of the message rather than at EOF. A send
+// that fails or a receive timeout fails with a NetError, a peer that closed
+// mid-message with HttpError.BAD_RESPONSE.
 //
 // Build the request with buildRequestConn(..., true) so the server is told to
 // keep the connection open; a server that answers `Connection: close` anyway is
 // within its rights, and connIsClosing() reports that.
 public string connExchange(const long s, const string rawRequest) {
     string acc = ""
-    if s < 0 {
-        return acc
-    }
-    if net.sendStr(s, rawRequest) == false {
-        return acc
-    }
+    net.sendStr(s, rawRequest)
     bool go = true
     while go {
         if isComplete(acc) {
@@ -1149,8 +1228,8 @@ public string connExchange(const long s, const string rawRequest) {
         } else {
             string chunk = net.recvStr(s, 8192)
             if str.isEmpty(chunk) {
-                // EOF or timeout. Whatever arrived is only usable if it happens
-                // to be a whole message.
+                // EOF. Whatever arrived is only usable if it happens to be a whole
+                // message.
                 go = false
             } else {
                 acc = str.concat(acc, chunk)
@@ -1158,7 +1237,7 @@ public string connExchange(const long s, const string rawRequest) {
         }
     }
     if isComplete(acc) == false {
-        acc = ""
+        fail HttpError.BAD_RESPONSE, "the connection closed before the end of the response"
     }
     return acc
 }
@@ -1167,7 +1246,7 @@ public string connExchange(const long s, const string rawRequest) {
 // exchange on this connection, so the caller must reconnect. HTTP/1.1 defaults to
 // keep-alive, so only an explicit `Connection: close` counts.
 public bool connIsClosing(const string resp) {
-    string c = header(resp, "Connection")
+    string c = headerOr(resp, "Connection")
     if str.isEmpty(c) {
         return false
     }
@@ -1212,9 +1291,10 @@ public bool httpsSupported() {
 // tmpOutPath — a scratch file for the WinHTTP body handoff, in the platform temp
 // dir (Windows has no /tmp).
 private string tmpOutPath() {
-    string d = env.get("TEMP")
+    string d = ""
+    _, d = env.find("TEMP")
     if str.isEmpty(d) {
-        d = env.get("TMPDIR")
+        _, d = env.find("TMPDIR")
     }
     if str.isEmpty(d) {
         d = "."
@@ -1277,54 +1357,45 @@ private int httpsRequest(const string verb, const string host, const int port,
 }
 
 // secureViaTls — the transport route: one exchange over a real TLS connection,
-// framed by isComplete() exactly as the plaintext path is.
-private string secureViaTls(const string rawRequest, const string host, const int port, int statusOut) {
-    statusOut = 0 - 1
+// framed by isComplete() exactly as the plaintext path is. Returns the raw
+// response.
+private string secureViaTls(const string rawRequest, const string host, const int port) {
     pointer c = tls.tlsConnectOpts(host, port, true, 30000)
-    if c == 0 {
-        return ""
-    }
-    if tls.tlsSendStr(c, rawRequest) == false {
-        tls.tlsClose(c)
-        return ""
-    }
     string acc = ""
-    bool go = true
-    while go {
-        if isComplete(acc) {
-            go = false
-        } else {
-            string chunk = tls.tlsRecvStr(c, 8192)
-            if str.isEmpty(chunk) {
+    handle {
+        tls.tlsSendStr(c, rawRequest)
+        bool go = true
+        while go {
+            if isComplete(acc) {
                 go = false
             } else {
-                string grown = str.concat(acc, chunk)
-                acc = grown
+                string chunk = tls.tlsRecvStr(c, 8192)
+                if str.isEmpty(chunk) {
+                    go = false
+                } else {
+                    acc += chunk
+                }
             }
         }
     }
     tls.tlsClose(c)
-    if isComplete(acc) == false {
-        return ""
+    if error {
+        fail error
     }
-    statusOut = respStatus(acc)
-    return bodyDecoded(acc)
+    if isComplete(acc) == false {
+        fail HttpError.BAD_RESPONSE, "the connection to '{host}' closed before the end of the response"
+    }
+    return acc
 }
 
 // secureViaClient — the WinHTTP route: the backend does the whole exchange and
-// leaves the body in a file, so there is no raw response to parse.
-private string secureViaClient(const string verb, const string url, const string extraHeaders, const string bodyIn,
-        int statusOut) {
-    statusOut = 0 - 1
+// leaves the body in a file, so there is no raw response to parse. Returns the
+// status and the body.
+private int, string secureViaClient(const string verb, const string url, const string extraHeaders,
+        const string bodyIn) {
     string body = ""
-    string host = urlHost(url)
-    if str.isEmpty(host) {
-        return body
-    }
+    string host = hostOf(url)
     int port = urlPort(url)
-    if port < 0 {
-        return body
-    }
     string tmp = tmpOutPath()
     // WinHTTP wants the header block CRLF-separated; extraHeaders is LF-separated
     // (see appendSegs), so translate before handing it over.
@@ -1333,118 +1404,117 @@ private string secureViaClient(const string verb, const string url, const string
         hdrs = str.replace(extraHeaders, "\n", "\r\n")
     }
     int st = httpsRequest(verb, host, port, urlPath(url), hdrs, bodyIn, tmp)
-    statusOut = st
+    handle {
+        if st >= 0 && fs.exists(tmp) {
+            // readBytes, NOT readStr: this spool file holds a response body, which
+            // may be a tarball. The backend wrote it byte-exact (WriteFile bypasses
+            // the CRT), so a text-mode read here would be the single point that
+            // corrupts every binary download on Windows.
+            body = fs.readBytes(tmp)
+        }
+    }
+    fs.dirDeleteAll(dirOfFile(tmp))
+    if error {
+        fail error
+    }
     if st < 0 {
-        if fs.exists(tmp) {
-            fs.del(tmp)
-        }
-        return body
+        // the backend does not say why: a host with no address is the one reason
+        // that can be told apart
+        net.resolve(host)
+        fail HttpError.BAD_RESPONSE, "no response from '{host}' port {port}"
     }
-    if fs.exists(tmp) {
-        // readBytes, NOT readStr: this spool file holds a response body, which may
-        // be a tarball. The backend wrote it byte-exact (WriteFile bypasses the
-        // CRT), so a text-mode read here would be the single point that corrupts
-        // every binary download on Windows.
-        body = fs.readBytes(tmp)
-        fs.del(tmp)
-    }
-    return body
+    return st, body
 }
 
-// secureExchange — dispatch to whichever backend exists. `statusOut` is the HTTP
-// status, or -1 when the exchange never happened.
-private string secureExchange(const string verb, const string url, const string extraHeaders, const string bodyIn,
-        int statusOut) {
-    string res = ""
-    statusOut = 0 - 1
+// dirOfFile — the directory of the scratch file tmpOutPath made: all but "/body".
+private string dirOfFile(const string file) {
+    return str.substring(file, 0, str.len(file) - 5)
+}
+
+// hostOf — the host of `url`; a URL without one fails with HttpError.BAD_URL.
+private string hostOf(const string url) {
+    string host = urlHost(url)
+    if str.isEmpty(host) {
+        fail HttpError.BAD_URL, "the URL has no host"
+    }
+    return host
+}
+
+// secureExchange — dispatch to whichever backend exists: the status and the
+// decoded body of the response. With no backend it fails with
+// TlsError.NOT_AVAILABLE: nothing silently downgrades to plaintext.
+private int, string secureExchange(const string verb, const string url, const string extraHeaders,
+        const string bodyIn) {
     if tls.tlsAvailable() {
-        string host = urlHost(url)
+        string host = hostOf(url)
         int port = urlPort(url)
-        if str.isEmpty(host) || port < 0 {
-            return res
-        }
         string req = buildRequest(verb, urlPath(url), host, extraHeaders, bodyIn)
-        int st = 0
-        res = secureViaTls(req, host, port, st)
-        statusOut = st
-        return res
+        string resp = secureViaTls(req, host, port)
+        return respStatus(resp), bodyDecoded(resp)
     }
-    if httpsAvailable() {
-        int st2 = 0
-        res = secureViaClient(verb, url, extraHeaders, bodyIn, st2)
-        statusOut = st2
+    if httpsAvailable() == false {
+        fail TlsError.NOT_AVAILABLE, "no HTTPS support in this program"
     }
-    return res
+    int st = 0
+    string body = ""
+    st, body = secureViaClient(verb, url, extraHeaders, bodyIn)
+    return st, body
 }
 
-// getSecure — GET an https URL and return the BODY. "" on any failure, on a
-// non-2xx status, or when no HTTPS backend is available at all.
+// getSecure — GET an https URL and return the BODY; "" on a status that is not
+// 2xx. A request that gets no response fails, and so does a program with no
+// HTTPS backend at all (TlsError.NOT_AVAILABLE).
 public string getSecure(const string url) {
     int st = 0
-    string body = secureExchange("GET", url, "", "", st)
-    if st < 0 || isOk(st) == false {
-        body = ""
+    string body = ""
+    st, body = secureExchange("GET", url, "", "")
+    if isOk(st) == false {
+        return ""
     }
     return body
 }
 
-// getSecureStatus — GET an https URL and return only the status code; -1 when the
-// exchange did not happen.
+// getSecureStatus — GET an https URL and return only the status code.
 public int getSecureStatus(const string url) {
     int st = 0
-    secureExchange("GET", url, "", "", st)
+    st, _ = secureExchange("GET", url, "", "")
     return st
 }
 
-// downloadSecure — GET an https URL and write the body to destPath. false on any
-// failure or a non-2xx status.
+// downloadSecure — GET an https URL and write the body to destPath: true when
+// the status is 2xx and the file is written, false on any other status (destPath
+// is then left untouched). A request that gets no response fails.
 public bool downloadSecure(const string url, const string destPath) {
     int st = 0
-    string body = secureExchange("GET", url, "", "", st)
-    if st < 0 {
-        return false
-    }
+    string body = ""
+    st, body = secureExchange("GET", url, "", "")
     if isOk(st) == false {
         return false
     }
     fs.writeBytes(destPath, body, 420)
-    return fs.exists(destPath)
+    return true
 }
 
 // postFileSecure — POST a file's contents to an https URL as
-// application/octet-stream, with an optional Bearer token. false on any failure
-// or a non-2xx status.
+// application/octet-stream, with an optional Bearer token: true when the status
+// is 2xx. A file that cannot be read, or a request that gets no response, fails.
 public bool postFileSecure(const string url, const string filePath, const string token) {
-    if fs.exists(filePath) == false {
-        return false
-    }
     string payload = fs.readBytes(filePath)
     string extra = "Content-Type: application/octet-stream"
     if str.isEmpty(token) == false {
         extra = joinHeaders(extra, str.concat("Authorization: Bearer ", token))
     }
     int st = 0
-    secureExchange("POST", url, extra, payload, st)
-    if st < 0 {
-        return false
-    }
+    st, _ = secureExchange("POST", url, extra, payload)
     return isOk(st)
 }
 
-// fetch — the shared plaintext GET path. An https URL is NOT handled here; the
-// public entry points route it to getSecure/downloadSecure instead.
+// fetch — the shared plaintext GET path: the raw response. An https URL is NOT
+// handled here; the public entry points route it to getSecure/downloadSecure
+// instead.
 private string fetch(const string url) {
-    if str.equals(urlScheme(url), "https") {
-        return ""
-    }
-    string host = urlHost(url)
-    if str.isEmpty(host) {
-        return ""
-    }
+    string host = hostOf(url)
     int port = urlPort(url)
-    if port < 0 {
-        return ""
-    }
     string req = buildRequest("GET", urlPath(url), host, "", "")
     return exchange(host, port, req)
 }
@@ -1455,20 +1525,20 @@ private bool isOk(const int status) {
     return lo && status < 300
 }
 
-// get — GET a URL and return the response BODY, transfer coding removed. "" on
-// any failure or a non-2xx status. A 3xx is NOT followed; use getFollow for that.
+// get — GET a URL and return the response BODY, transfer coding removed; "" on a
+// status that is not 2xx (read it with getStatus). A 3xx is NOT followed; use
+// getFollow for that. A request that gets no valid response fails: with a
+// NetError when the connection cannot be made or breaks, HttpError.BAD_RESPONSE
+// when what comes back is not HTTP, HttpError.BAD_URL for a URL with no host.
 //
 // An https URL is served by whichever backend exists (see getSecure) rather than
 // refused, so a caller no longer has to branch on the scheme itself. When no
-// HTTPS backend is available it still fails rather than downgrading.
+// HTTPS backend is available it fails rather than downgrading.
 public string get(const string url) {
     if str.equals(urlScheme(url), "https") {
         return getSecure(url)
     }
     string resp = fetch(url)
-    if str.isEmpty(resp) {
-        return ""
-    }
     if isOk(respStatus(resp)) == false {
         return ""
     }
@@ -1476,12 +1546,14 @@ public string get(const string url) {
 }
 
 // getFollow — GET a URL, following up to `maxHops` redirects, and return the
-// final response BODY. "" on any failure, on a non-2xx final status, or when the
-// hop limit is reached — which is what stops a redirect LOOP, since nothing here
-// remembers the URLs already visited.
+// final response BODY; "" on a final status that is not 2xx. When the hop limit
+// is reached it fails with HttpError.TOO_MANY_REDIRECTS — which is what stops a
+// redirect LOOP, since nothing here remembers the URLs already visited — and a
+// redirect that names no target with BAD_RESPONSE.
 //
-// A redirect to an https:// target fails like any other https request: there is
-// no TLS, and silently falling back to plaintext would be worse than failing.
+// An https:// URL, given or reached by a redirect, is not followed here: it
+// fails with HttpError.BAD_URL, since silently falling back to plaintext would
+// be worse than failing.
 public string getFollow(const string url, const int maxHops) {
     string current = url
     int limit = maxHops
@@ -1489,10 +1561,10 @@ public string getFollow(const string url, const int maxHops) {
         limit = 0
     }
     for hops in 0..limit {
-        string resp = fetch(current)
-        if str.isEmpty(resp) {
-            return ""
+        if str.equals(urlScheme(current), "https") {
+            fail HttpError.BAD_URL, "a redirect to https is not followed"
         }
+        string resp = fetch(current)
         int st = respStatus(resp)
         if isRedirect(st) == false {
             if isOk(st) == false {
@@ -1502,71 +1574,54 @@ public string getFollow(const string url, const int maxHops) {
         }
         string next = redirectTarget(resp, current)
         if str.isEmpty(next) {
-            return ""
+            fail HttpError.BAD_RESPONSE, "a redirect that names no target"
         }
         current = next
     }
-    return ""
+    fail HttpError.TOO_MANY_REDIRECTS, "more than {limit} redirects"
 }
 
-// getStatus — GET a URL and return only the status code; -1 on failure.
+// getStatus — GET a URL and return only the status code. A request that gets no
+// valid response fails.
 public int getStatus(const string url) {
     if str.equals(urlScheme(url), "https") {
         return getSecureStatus(url)
     }
-    string resp = fetch(url)
-    if str.isEmpty(resp) {
-        return 0 - 1
-    }
-    return respStatus(resp)
+    return respStatus(fetch(url))
 }
 
-// download — GET a URL and write the body to destPath. false on any failure,
-// including a non-2xx status; destPath is left untouched on failure.
+// download — GET a URL and write the body to destPath: true when the status is
+// 2xx and the file is written, false on any other status (destPath is then left
+// untouched). A request that gets no valid response fails.
 public bool download(const string url, const string destPath) {
     if str.equals(urlScheme(url), "https") {
         return downloadSecure(url, destPath)
     }
     string resp = fetch(url)
-    if str.isEmpty(resp) {
-        return false
-    }
     if isOk(respStatus(resp)) == false {
         return false
     }
     // bodyDecoded: a chunked response otherwise wrote its chunk-size lines into
     // the file (the https path already decoded; plain http did not)
     fs.writeBytes(destPath, bodyDecoded(resp), 420)
-    return fs.exists(destPath)
+    return true
 }
 
 // postFile — POST the contents of filePath as application/octet-stream. A
-// non-empty `token` adds an "Authorization: Bearer <token>" header. false on any
-// failure or a non-2xx status.
+// non-empty `token` adds an "Authorization: Bearer <token>" header. True when the
+// status is 2xx. A file that cannot be read, or a request that gets no valid
+// response, fails.
 public bool postFile(const string url, const string filePath, const string token) {
     if str.equals(urlScheme(url), "https") {
         return postFileSecure(url, filePath, token)
     }
-    if fs.exists(filePath) == false {
-        return false
-    }
-    string host = urlHost(url)
-    if str.isEmpty(host) {
-        return false
-    }
+    string host = hostOf(url)
     int port = urlPort(url)
-    if port < 0 {
-        return false
-    }
     string payload = fs.readBytes(filePath)
     string extra = "Content-Type: application/octet-stream"
     if str.isEmpty(token) == false {
         extra = joinHeaders(extra, str.concat("Authorization: Bearer ", token))
     }
     string req = buildRequest("POST", urlPath(url), host, extra, payload)
-    string resp = exchange(host, port, req)
-    if str.isEmpty(resp) {
-        return false
-    }
-    return isOk(respStatus(resp))
+    return isOk(respStatus(exchange(host, port, req)))
 }

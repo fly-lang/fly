@@ -398,6 +398,7 @@ public class ResolverDecl {
         ASTBlockStmt body = af.getBody()
         if body != null {
             r.setNrvoName(ResolverDecl.findNrvoName(fb))
+            fb.setBuildsReturn(str.isEmpty(r.getNrvoName()) == false)
             // a constructor's `this` may only be a receiver (fly-lang/fly#260)
             bool savedWatch = r.getThisWatch()
             bool isCtor = false

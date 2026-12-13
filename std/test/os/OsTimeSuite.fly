@@ -3,6 +3,7 @@ import fly.os.time.Time
 import fly.os.time.Duration
 import fly.str
 import fly.assert
+import fly.os.time.TimeError
 
 // ─────────────────────────────────────────────────────────────────────────────
 // OsTimeSuite — fly.os.time (std/lib/os/time.fly): the Time and Duration value
@@ -275,6 +276,21 @@ suite OsTimeSuite {
         case "a date-only layout lands at midnight": {
             assert.assertEqL(time.parseToSec("1970-01-01", "2006-01-02"), 0, 502)
             assert.assertEqL(time.parseToSec("1970-01-02", "2006-01-02"), 86400, 503)
+        }
+        case "a text that does not match the pattern fails with BAD_FORMAT": {
+            string[] texts = {"x", "", "1970-01-0", "1970-01-021", "1970/01/02", "19x0-01-02"}
+            int k = 0
+            for text in texts {
+                handle {
+                    time.parseToSec(text, "2006-01-02")
+                }
+                assert.assertTrue(error.code == TimeError.BAD_FORMAT, 520 + k)
+                handle {
+                    time.parse(text, "2006-01-02")
+                }
+                assert.assertTrue(error.code == TimeError.BAD_FORMAT, 530 + k)
+                k = k + 1
+            }
         }
         case "the year-2000 boundary": {
             assert.assertEqL(time.parseToSec("2000-01-01T00:00:00", "2006-01-02T15:04:05"),

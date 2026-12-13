@@ -1,6 +1,7 @@
 namespace fly.test.os
 
 import fly.os.path
+import fly.os.path.PathError
 import fly.os.fs
 import fly.os.env
 import fly.str
@@ -31,13 +32,12 @@ string bsPath(const string p) {
     return str.replace(p, "/", "\\")
 }
 
-// relFails — does path.rel(b, t) fail?
+// relFails — does path.rel(b, t) fail with PathError.NO_RELATIVE_PATH?
 bool relFails(const string b, const string t) {
     handle {
-        string r = path.rel(b, t)
+        path.rel(b, t)
     }
-    bool failed = error
-    return failed
+    return error.code == PathError.NO_RELATIVE_PATH
 }
 
 suite OsPathSuite {

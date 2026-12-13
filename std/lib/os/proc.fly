@@ -7,6 +7,15 @@ import fly.os.env
 import fly.os.path
 import fly.str
 
+// ProcError — the failures of starting a program (fly-lang/fly#450).
+public enum ProcError {
+    // the program cannot be started: no such program, not a program, or the
+    // system refused
+    NOT_STARTED = 1,
+    // any other reason
+    OTHER = 2
+}
+
 // ── Process spawning ──────────────────────────────────────────────────────────
 //
 // Thin wrapper over the platform-dependent fly.runtime.proc_exec primitive
@@ -61,19 +70,24 @@ private pointer strToCstr(const string src) {
 // name with a directory part ('/'; on Windows also '\\' and a drive's ':') is
 // returned as it is. A bare name is searched in the directories of PATH, in
 // order; an empty entry is skipped, so the current directory is searched only when
-// PATH names it. An empty PATH is /usr/bin:/bin on Linux and macOS. "" when no
-// directory holds the program: an empty name starts nothing, so the caller gets
-// the result of a missing program.
+// PATH names it. An empty PATH is /usr/bin:/bin on Linux and macOS. When no
+// directory holds the program, or the name is empty, it fails with
+// ProcError.NOT_STARTED; so does, on Linux and macOS, a name with a directory
+// part that is not a file that can be executed.
 private string programFile(const string name) {
     bool win = str.equals(env.osname(), "windows")
     if str.contains(name, "/") || (win && (str.contains(name, "\\") || str.contains(name, ":"))) {
+        if win == false && isProgram(name, win) == false {
+            fail ProcError.NOT_STARTED, "cannot start '{name}' (not a program)"
+        }
         return name
     }
     if str.isEmpty(name) {
-        return ""
+        fail ProcError.NOT_STARTED, "cannot start a program with no name"
     }
 
-    string dirs = env.get("PATH")
+    string dirs = ""
+    _, dirs = env.find("PATH")
     byte sep = 58                       // ':'
     if win {
         sep = 59                        // ';'
@@ -104,7 +118,17 @@ private string programFile(const string name) {
         }
         from = end + 1
     }
-    return ""
+    fail ProcError.NOT_STARTED, "cannot start '{name}' (not found in PATH)"
+}
+
+// started — fails with ProcError.NOT_STARTED when `code`, the result of a
+// runtime call that starts `name`, says that no process was started; `os` is the
+// system's code, read right after that call.
+private void started(const int code, const int os, const string name) {
+    if code != 0 - 1 {
+        return
+    }
+    fail ProcError.NOT_STARTED, "cannot start '{name}' (os error {os})"
 }
 
 // isProgram — `file` is a regular file (links followed) that can be executed: on
@@ -157,10 +181,12 @@ public void argsAdd(const pointer h, const string a) {
 
 // exec — spawn 'path' with argv[0]=path followed by the ArgList args (h may be
 // 0 for none), inheriting the environment, and wait for it. Returns the child
-// exit code (0..255), 128+signo if killed by a signal, or -1 on spawn failure. A
-// bare name is searched in PATH (programFile), here and in every function below;
-// a program that is not found gives 127 on Linux and macOS, -1 on Windows.
+// exit code (0..255), or 128+signo if killed by a signal. A bare name is searched
+// in PATH (programFile), here and in every function below. A program that cannot
+// be started fails with ProcError.NOT_STARTED; on Linux and macOS a file that is
+// there and executable, but that the system then refuses to run, ends with 127.
 public int exec(const string path, const pointer h) {
+    string file = programFile(path)
     int count = 0
     pointer items = 0
     if h != 0 {
@@ -174,7 +200,7 @@ public int exec(const string path, const pointer h) {
     runtime.mem_alloc((ulong)(slots * 8), argv)
 
     pointer cname = strToCstr(path)
-    pointer cpath = strToCstr(programFile(path))
+    pointer cpath = strToCstr(file)
     mem.writePtr(argv, 0, cname)
 
     int i = 0
@@ -187,6 +213,8 @@ public int exec(const string path, const pointer h) {
 
     int code = 0
     runtime.proc_exec(cpath, argv, code)
+    int os = 0
+    runtime.os_error(os)
 
     // Free the path C-strings + the argv array. The ArgList's own C-strings stay
     // owned by the ArgList (released by argsFree); we only borrowed their pointers.
@@ -194,6 +222,7 @@ public int exec(const string path, const pointer h) {
     runtime.mem_free(cpath, 0)
     runtime.mem_free(argv, (ulong)(slots * 8))
 
+    started(code, os, path)
     return code
 }
 
@@ -204,8 +233,8 @@ public int run(const string path) {
 
 // execCapture — exec 'path' with the ArgList args, redirecting the child's STDOUT
 // to outPath (created/truncated), and wait for it. Returns the child exit code
-// (0..255), 128+signo if signalled, or -1 on spawn failure — the same contract as
-// exec(). The caller reads outPath afterwards.
+// (0..255), or 128+signo if signalled, and fails when the program cannot be
+// started — the same contract as exec(). The caller reads outPath afterwards.
 //
 // This exists because exec() INHERITS stdout, so there was no way to capture a
 // command's output without a shell: the driver used `sh -c "cmd > file"`, which
@@ -217,6 +246,7 @@ public int run(const string path) {
 // user instead of vanishing, which is a deliberate change from the `2>/dev/null`
 // the shell form used.
 public int execCapture(const string path, const pointer h, const string outPath) {
+    string file = programFile(path)
     int count = 0
     pointer items = 0
     if h != 0 {
@@ -230,7 +260,7 @@ public int execCapture(const string path, const pointer h, const string outPath)
     runtime.mem_alloc((ulong)(slots * 8), argv)
 
     pointer cname = strToCstr(path)
-    pointer cpath = strToCstr(programFile(path))
+    pointer cpath = strToCstr(file)
     mem.writePtr(argv, 0, cname)
 
     int i = 0
@@ -244,22 +274,26 @@ public int execCapture(const string path, const pointer h, const string outPath)
     pointer cout = strToCstr(outPath)
     int code = 0
     runtime.proc_exec_redirect(cpath, argv, cout, code)
+    int os = 0
+    runtime.os_error(os)
 
     runtime.mem_free(cname, 0)
     runtime.mem_free(cpath, 0)
     runtime.mem_free(cout, 0)
     runtime.mem_free(argv, (ulong)(slots * 8))
 
+    started(code, os, path)
     return code
 }
 
 // execCaptureAll — execCapture with the child's STDERR captured too: STDOUT to
 // outPath and STDERR to errPath (each created/truncated; the same path for both
-// is not supported). Returns the child exit code (0..255), 128+signo if
-// signalled, or -1 on spawn failure (on Windows, a process that crashed returns
-// its exception code). For a caller that must tell the two streams apart: a
+// is not supported). Returns the child exit code (0..255), or 128+signo if
+// signalled (on Windows, a process that crashed returns its exception code), and
+// fails when the program cannot be started. For a caller that must tell the two streams apart: a
 // compiler's diagnostics, a program's run-time errors.
 public int execCaptureAll(const string path, const pointer h, const string outPath, const string errPath) {
+    string file = programFile(path)
     int count = 0
     pointer items = 0
     if h != 0 {
@@ -273,7 +307,7 @@ public int execCaptureAll(const string path, const pointer h, const string outPa
     runtime.mem_alloc((ulong)(slots * 8), argv)
 
     pointer cname = strToCstr(path)
-    pointer cpath = strToCstr(programFile(path))
+    pointer cpath = strToCstr(file)
     mem.writePtr(argv, 0, cname)
 
     int i = 0
@@ -288,6 +322,8 @@ public int execCaptureAll(const string path, const pointer h, const string outPa
     pointer cerr = strToCstr(errPath)
     int code = 0
     runtime.proc_exec_redirect2(cpath, argv, cout, cerr, code)
+    int os = 0
+    runtime.os_error(os)
 
     runtime.mem_free(cname, 0)
     runtime.mem_free(cpath, 0)
@@ -295,16 +331,19 @@ public int execCaptureAll(const string path, const pointer h, const string outPa
     runtime.mem_free(cerr, 0)
     runtime.mem_free(argv, (ulong)(slots * 8))
 
+    started(code, os, path)
     return code
 }
 
 // start — spawn 'path' with argv[0]=path followed by the ArgList args (h may be
 // 0 for none), inheriting the environment and STDIN, and do NOT wait for it: its
 // STDOUT and STDERR both go to logPath (created/truncated), in the order it
-// writes them. Returns the process handle for waitAny, 0 when it cannot be
-// started (on Linux and macOS a child whose program or log file cannot be opened
-// starts, and ends with code 127). Every handle started must be waited for.
+// writes them. Returns the process handle for waitAny; a program that cannot be
+// started fails with ProcError.NOT_STARTED (on Linux and macOS a child whose log
+// file cannot be opened starts, and ends with code 127). Every handle started
+// must be waited for.
 public pointer start(const string path, const pointer h, const string logPath) {
+    string file = programFile(path)
     int count = 0
     pointer items = 0
     if h != 0 {
@@ -318,7 +357,7 @@ public pointer start(const string path, const pointer h, const string logPath) {
     runtime.mem_alloc((ulong)(slots * 8), argv)
 
     pointer cname = strToCstr(path)
-    pointer cpath = strToCstr(programFile(path))
+    pointer cpath = strToCstr(file)
     mem.writePtr(argv, 0, cname)
 
     int i = 0
@@ -332,6 +371,8 @@ public pointer start(const string path, const pointer h, const string logPath) {
     pointer clog = strToCstr(logPath)
     pointer ph = 0
     runtime.proc_start_log(cpath, argv, clog, ph)
+    int os = 0
+    runtime.os_error(os)
 
     runtime.mem_free(cname, 0)
     runtime.mem_free(cpath, 0)
@@ -339,7 +380,7 @@ public pointer start(const string path, const pointer h, const string logPath) {
     runtime.mem_free(argv, (ulong)(slots * 8))
 
     if ph == 0 - 1 {
-        return 0
+        started(0 - 1, os, path)
     }
     return ph
 }

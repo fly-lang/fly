@@ -1,5 +1,7 @@
 namespace fly.data
 
+import fly.error.RuntimeError
+
 // Tree<K,V> — ordered map backed by an AVL tree (fly-lang/fly#327): the heights of
 // the two subtrees of every node differ by at most one, so the tree holds n keys in
 // at most ~1.44·log2(n) levels whatever the order they come in, and put, get, has
@@ -41,6 +43,8 @@ public class Tree<K : Comparable<K>, V> : Iterable<Entry<K, V>> {
         this.root = this.insertAt(this.root, key, val)
     }
 
+    // get — the value of `key`; a key that is not there fails with
+    // DataError.NO_KEY (find answers whether it is there).
     public V get(const K key) {
         V res
         pointer valOff = this.kstride
@@ -63,8 +67,7 @@ public class Tree<K : Comparable<K>, V> : Iterable<Entry<K, V>> {
                 }
             }
         }
-        V def
-        return def
+        fail DataError.NO_KEY, "no such key"
     }
 
     public bool has(const K key) {
@@ -577,7 +580,7 @@ public class TreeIterator<K : Comparable<K>, V> : Iterator<Entry<K, V>> {
     // check — fails when the tree changed since this iterator was made.
     private void check() {
         if this.seen != this.tree.mods {
-            fail 2988, "container changed during iteration"
+            fail RuntimeError.CONTAINER_CHANGED, "container changed during iteration"
         }
     }
 }

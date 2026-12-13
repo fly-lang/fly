@@ -17,7 +17,9 @@ void main() {
     }
     string m = """first
 second"""
-    if str.indexOf(m, "\n") != 5 {
+    int at = 0
+    _, at = str.find(m, "\n")
+    if at != 5 {
         fail 4, "a raw literal spans lines"
     }
 }

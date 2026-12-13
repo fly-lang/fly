@@ -1,0 +1,71 @@
+// A function that fails after it began to build what it returns releases it: the
+// string or the struct every `return` hands back, built in the caller's slot, and
+// the values of `return a, f()` stored before `f` fails. The caller takes nothing
+// from a call that fails, so each of them was leaked (fly-lang/fly#448).
+struct Pair {
+    string name
+    string[] items
+}
+
+int check(const int n) {
+    if n > 0 {
+        fail 7, "no"
+    }
+    return n
+}
+
+string text(const int n) {
+    string r = "a text of some length {n}"
+    r = r + " and more"
+    check(n)
+    return r
+}
+
+Pair pair(const int n) {
+    Pair p
+    p.name = "a name of some length {n}"
+    string[] parts = {"one {n}", "two {n}"}
+    p.items = parts
+    check(n)
+    return p
+}
+
+string direct(const int n) {
+    string r = "a text of some length {n}"
+    if n > 0 {
+        fail 8
+    }
+    return r
+}
+
+string, string[], int several(const int n) {
+    string[] parts = {"one {n}", "two {n}"}
+    return "a text of some length {n}", parts, check(n)
+}
+
+void main() {
+    for i in 1..500000 {
+        handle {
+            text(i)
+        }
+        handle {
+            pair(i)
+        }
+        handle {
+            direct(i)
+        }
+        handle {
+            several(i)
+        }
+    }
+    // the values of a call that does not fail are the caller's
+    string s = text(0)
+    Pair p = pair(0)
+    string a = ""
+    string[] b = {}
+    int c = 1
+    a, b, c = several(0)
+    if s != "a text of some length 0 and more" || p.items[1] != "two 0" || a != direct(0) || b[0] != "one 0" || c != 0 {
+        fail 1, "a value was lost"
+    }
+}

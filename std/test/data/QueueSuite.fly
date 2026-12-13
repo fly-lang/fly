@@ -1,6 +1,7 @@
 import fly.assert
 import fly.str
 import fly.data.Queue
+import fly.data.DataError
 
 // ─────────────────────────────────────────────────────────────────────────────
 // QueueSuite — exhaustive coverage of fly.data.Queue<T> (std/lib/data/Queue.fly),
@@ -12,8 +13,8 @@ import fly.data.Queue
 //              reset head = 0 / tail = len — and the no-grow fast path where the
 //              tail itself wraps with `(tail + 1) & (cap - 1)`
 //   dequeue()  non-empty (read, free the slot, advance head with wraparound) and
-//              empty → default T
-//   peek()     non-empty and empty → default T
+//              empty → fails with DataError.EMPTY
+//   peek()     non-empty and empty → fails with DataError.EMPTY
 //   clear()    on a never-used queue (items == 0); delete with a wrapped live range
 //
 // Capacity starts at 8, so "enqueue 8, dequeue 5, enqueue 8" is what forces a
@@ -33,10 +34,16 @@ suite QueueSuite {
             assert.assertTrue(q.isEmpty(), 102)
             delete q
         }
-        case "dequeue / peek on empty yield default T": {
+        case "dequeue / peek on empty fail with DataError.EMPTY": {
             Queue<long> q = new Queue<long>()
-            assert.assertEqL(q.dequeue(), 0, 103)
-            assert.assertEqL(q.peek(), 0, 104)
+            handle {
+                q.dequeue()
+            }
+            assert.assertTrue(error.code == DataError.EMPTY, 103)
+            handle {
+                q.peek()
+            }
+            assert.assertTrue(error.code == DataError.EMPTY, 104)
             assert.assertEqI((int)q.size(), 0, 105)
             delete q
         }
@@ -51,8 +58,15 @@ suite QueueSuite {
             q.enqueue(1)
             assert.assertEqL(q.dequeue(), 1, 107)
             assert.assertTrue(q.isEmpty(), 108)
-            assert.assertEqL(q.dequeue(), 0, 109)
-            assert.assertEqL(q.peek(), 0, 110)
+            handle {
+                q.dequeue()
+            }
+            assert.assertTrue(error.code == DataError.EMPTY, 109)
+            handle {
+                q.peek()
+            }
+            assert.assertTrue(error.code == DataError.EMPTY, 110)
+            assert.assertEqI((int)q.size(), 0, 111)
             delete q
         }
     }
@@ -240,10 +254,17 @@ suite QueueSuite {
             assert.assertStr(head, "first", 505)
             delete q
         }
-        case "empty dequeue/peek yield the empty string": {
+        case "empty dequeue/peek fail with DataError.EMPTY": {
             Queue<string> q = new Queue<string>()
-            assert.assertEmpty(q.dequeue(), 506)
-            assert.assertEmpty(q.peek(), 507)
+            handle {
+                q.dequeue()
+            }
+            assert.assertTrue(error.code == DataError.EMPTY, 506)
+            handle {
+                q.peek()
+            }
+            assert.assertTrue(error.code == DataError.EMPTY, 507)
+            assert.assertEqI((int)q.size(), 0, 511)
             delete q
         }
         case "string queue grows over a wrapped ring": {
@@ -278,7 +299,10 @@ suite QueueSuite {
             q.enqueue(false)
             assert.assertTrue(q.dequeue(), 601)
             assert.assertFalse(q.dequeue(), 602)
-            assert.assertFalse(q.dequeue(), 603)      // default T
+            handle {
+                q.dequeue()
+            }
+            assert.assertTrue(error.code == DataError.EMPTY, 603)
             delete q
         }
         case "Queue<double>": {
@@ -287,7 +311,10 @@ suite QueueSuite {
             q.enqueue(0.0 - 0.5)
             assert.assertApprox(q.dequeue(), 3.5, 604)
             assert.assertApprox(q.dequeue(), 0.0 - 0.5, 605)
-            assert.assertApprox(q.dequeue(), 0.0, 606)
+            handle {
+                q.dequeue()
+            }
+            assert.assertTrue(error.code == DataError.EMPTY, 606)
             delete q
         }
         case "Queue<pointer>": {
@@ -295,7 +322,10 @@ suite QueueSuite {
             q.enqueue(8192)
             assert.assertEqP(q.peek(), 8192, 607)
             assert.assertEqP(q.dequeue(), 8192, 608)
-            assert.assertNull(q.dequeue(), 609)
+            handle {
+                q.dequeue()
+            }
+            assert.assertTrue(error.code == DataError.EMPTY, 609)
             delete q
         }
     }

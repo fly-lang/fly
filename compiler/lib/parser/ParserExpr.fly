@@ -381,9 +381,10 @@ public class ParserExpr {
             return
         }
         if isFloat {
-            int err = 0
-            double _v = str.toDouble(text, err)
-            if err != 0 {
+            handle {
+                str.toDouble(text)
+            }
+            if error {
                 p.noteNumber(loc, text, "double")
             }
             return

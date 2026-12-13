@@ -145,7 +145,8 @@ void ensureInit() {
     }
     LogState.inited = 1
     LogState.level = rankOf(LogLevel.INFO)
-    string v = env.get("FLY_LOG_LEVEL")
+    string v = ""
+    _, v = env.find("FLY_LOG_LEVEL")
     if str.isEmpty(v) {
         return
     }
@@ -177,7 +178,11 @@ void emit(const int lvl, const string msg) {
         string n = "\n"
         string line = str.concat(full, n)
         string fp = filePathStr()
-        fs.appendStr(fp, line, 420)
+        // a log file that cannot be written never fails the program: reporting
+        // a problem must not become one (fly-lang/fly#211)
+        handle {
+            fs.appendStr(fp, line, 420)
+        }
     }
 }
 

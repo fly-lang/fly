@@ -23,6 +23,13 @@ import fly.assert
 // 4xx enter/exit/exitFail tracing.
 // ─────────────────────────────────────────────────────────────────────────────
 
+// drop — the file `p` is removed, if it is there.
+private void drop(const string p) {
+    if fs.exists(p) {
+        fs.del(p)
+    }
+}
+
 suite LogSuite {
 
     // ── the enum ladder itself ───────────────────────────────────────────────
@@ -118,7 +125,7 @@ suite LogSuite {
         case "a message at the threshold reaches the file, one below does not": {
             log.reset()
             string p = "log_suite_tmp.txt"
-            fs.del(p)
+            drop(p)
             log.setLevel(LogLevel.INFO)
             log.setFile(p)
             log.info("visible line")
@@ -126,13 +133,13 @@ suite LogSuite {
             string content = fs.readStr(p)
             assert.assertTrue(str.contains(content, "[INFO] visible line"), 301)
             assert.assertFalse(str.contains(content, "hidden line"), 302)
-            fs.del(p)
+            drop(p)
             log.reset()
         }
         case "err tags the line with ERROR and passes every threshold": {
             log.reset()
             string p = "log_suite_tmp.txt"
-            fs.del(p)
+            drop(p)
             log.setLevel(LogLevel.ERROR)
             log.setFile(p)
             log.err("boom")
@@ -140,13 +147,13 @@ suite LogSuite {
             string content = fs.readStr(p)
             assert.assertTrue(str.contains(content, "[ERROR] boom"), 303)
             assert.assertFalse(str.contains(content, "quiet"), 304)
-            fs.del(p)
+            drop(p)
             log.reset()
         }
         case "when off nothing is written at all": {
             log.reset()
             string p = "log_suite_tmp.txt"
-            fs.del(p)
+            drop(p)
             log.setOff()
             log.setFile(p)
             log.err("nope")
@@ -160,7 +167,7 @@ suite LogSuite {
         case "enter and exit nest with two-space indentation at TRACE": {
             log.reset()
             string p = "log_suite_tmp.txt"
-            fs.del(p)
+            drop(p)
             log.setLevelName("trace")
             log.setFile(p)
             log.enter("outer")
@@ -172,26 +179,26 @@ suite LogSuite {
             assert.assertTrue(str.contains(content, "[TRACE]   > inner"), 402)
             assert.assertTrue(str.contains(content, "[TRACE]   < inner"), 403)
             assert.assertTrue(str.contains(content, "[TRACE] < outer"), 404)
-            fs.del(p)
+            drop(p)
             log.reset()
         }
         case "exitFail marks the failing exit": {
             log.reset()
             string p = "log_suite_tmp.txt"
-            fs.del(p)
+            drop(p)
             log.setLevelName("trace")
             log.setFile(p)
             log.enter("doomed")
             log.exitFail("doomed")
             string content = fs.readStr(p)
             assert.assertTrue(str.contains(content, "<! doomed"), 405)
-            fs.del(p)
+            drop(p)
             log.reset()
         }
         case "below TRACE the hooks are silent": {
             log.reset()
             string p = "log_suite_tmp.txt"
-            fs.del(p)
+            drop(p)
             log.setLevel(LogLevel.DEBUG)
             log.setFile(p)
             log.enter("quiet")

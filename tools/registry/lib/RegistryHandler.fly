@@ -88,10 +88,10 @@ public bool safeSegment(const string s) {
 // urlDecode — percent-decoding plus '+' → space (query-string convention; the
 // codec's percentDecode deliberately leaves '+' alone, so it is handled here).
 public string urlDecode(const string s) {
-    int e = 0
-    string dec = codec.percentDecode(s, e)
-    if e != 0 {
-        dec = s
+    // a text with a broken escape is taken as it is written
+    string dec = s
+    handle {
+        dec = codec.percentDecode(s)
     }
     return str.replace(dec, "+", " ")
 }
@@ -144,6 +144,9 @@ public bool strLess(const string a, const string b) {
 // str.fromBytes copies each name; the listing is released after them.
 public List<string> dirNames(const string dir) {
     List<string> names = new List<string>()
+    if path.isDir(dir) == false {
+        return names
+    }
     fly.os.fs.DirEntries de = fs.dirRead(dir)
     pointer items = de.items
     if items == 0 {
@@ -212,6 +215,34 @@ public class RegistryHandler {
 
     // ── manifest extraction (in-process) ─────────────────────────────────────
 
+    // manifestIn — the text of the Manifest.fly of an archive, "" when it has
+    // none; a damaged archive fails.
+    private string manifestIn(const string tarBytes) {
+        pointer h = targz.tarOpen(tarBytes)
+        string found = ""
+        handle {
+            while targz.tarNext(h) {
+                if targz.tarIsFile(h) && this.isManifestName(targz.tarName(h)) {
+                    found = targz.tarData(h)
+                    break
+                }
+            }
+        }
+        targz.tarFree(h)
+        if error {
+            fail error
+        }
+        return found
+    }
+
+    // isManifestName — Manifest.fly at the root of an archive, or one directory deep.
+    private bool isManifestName(const string nm) {
+        if str.equals(nm, "Manifest.fly") || str.equals(nm, "./Manifest.fly") {
+            return true
+        }
+        return str.endsWith(nm, "/Manifest.fly") && str.count(nm, "/") == 1
+    }
+
     // extractManifest — pull Manifest.fly out of the stored tarball into
     // <storage>/<name>/<version>/Manifest.fly. Accepts the manifest at the
     // archive root or exactly one directory deep ("pkg/Manifest.fly"), the two
@@ -222,45 +253,11 @@ public class RegistryHandler {
         if fs.exists(tb) == false {
             return
         }
-        string raw = fs.readBytes(tb)
-        int ge = 0
-        string tarBytes = targz.gunzip(raw, ge)
-        if ge != 0 {
-            return
-        }
-        pointer h = targz.tarOpen(tarBytes)
-        if h == 0 {
-            return
-        }
+        // a payload that is no tar archive has no manifest to extract
         string found = ""
-        bool go = true
-        while go {
-            if targz.tarNext(h) == false {
-                go = false
-            } else {
-                if targz.tarIsFile(h) {
-                    string nm = targz.tarName(h)
-                    bool hit = str.equals(nm, "Manifest.fly")
-                    if hit == false {
-                        hit = str.equals(nm, "./Manifest.fly")
-                    }
-                    if hit == false {
-                        // one component deep: <dir>/Manifest.fly
-                        if str.endsWith(nm, "/Manifest.fly") {
-                            int slashes = str.count(nm, "/")
-                            if slashes == 1 {
-                                hit = true
-                            }
-                        }
-                    }
-                    if hit {
-                        found = targz.tarData(h)
-                        go = false
-                    }
-                }
-            }
+        handle {
+            found = this.manifestIn(targz.gunzip(fs.readBytes(tb)))
         }
-        targz.tarFree(h)
         if str.isEmpty(found) {
             return
         }
@@ -329,10 +326,11 @@ public class RegistryHandler {
         if targz.isGzip(body) == false {
             return new RegResponse(400, "text/plain", "body is not a gzip archive")
         }
-        int ge = 0
         // decompressed only to check the member is whole; the gzip is what is stored
-        string _tarBytes = targz.gunzip(body, ge)
-        if ge != 0 {
+        handle {
+            targz.gunzip(body)
+        }
+        if error {
             return new RegResponse(400, "text/plain", "corrupt gzip payload")
         }
         fs.dirCreateAll(this.pkgDir(name), 493)
@@ -403,11 +401,15 @@ public class RegistryHandler {
         if str.equals(method, "GET") {
             if str.equals(path, "/v1/search") {
                 string q = ""
-                int pos = str.indexOf(query, "q=")
-                if pos >= 0 {
+                bool hasPos = false
+                int pos = 0
+                hasPos, pos = str.find(query, "q=")
+                if hasPos {
                     string tail = str.substring(query, pos + 2, str.len(query))
-                    int amp = str.indexOf(tail, "&")
-                    if amp >= 0 {
+                    bool hasAmp = false
+                    int amp = 0
+                    hasAmp, amp = str.find(tail, "&")
+                    if hasAmp {
                         tail = str.substring(tail, 0, amp)
                     }
                     q = urlDecode(tail)
@@ -424,13 +426,17 @@ public class RegistryHandler {
         string name = rest
         string version = ""
         string action = ""
-        int s1 = str.indexOf(rest, "/")
-        if s1 >= 0 {
+        bool hasS1 = false
+        int s1 = 0
+        hasS1, s1 = str.find(rest, "/")
+        if hasS1 {
             name = str.substring(rest, 0, s1)
             string r2 = str.substring(rest, s1 + 1, str.len(rest))
             version = r2
-            int s2 = str.indexOf(r2, "/")
-            if s2 >= 0 {
+            bool hasS2 = false
+            int s2 = 0
+            hasS2, s2 = str.find(r2, "/")
+            if hasS2 {
                 version = str.substring(r2, 0, s2)
                 action = str.substring(r2, s2 + 1, str.len(r2))
             }

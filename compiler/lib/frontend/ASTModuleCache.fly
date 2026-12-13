@@ -1,10 +1,10 @@
 namespace fly.compiler.frontend
 
+import fly.compiler.basic.quiet
 import fly.compiler.ast.ASTModule
 import fly.compiler.basic.Pool
 import fly.data.List
 import fly.data.Map
-import fly.os.fs
 import fly.os.fs.Stat
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -142,7 +142,7 @@ public class ASTModuleCache {
             return null
         }
         CachedModule c = this.byPath.get(key)
-        Stat st = fs.stat(path)
+        Stat st = quiet.stat(path)
         if st.size == c.size && st.mtime_sec == c.mtimeSec && st.mtime_nsec == c.mtimeNsec {
             this.hits = this.hits + 1
             return c.mod
@@ -176,7 +176,7 @@ public class ASTModuleCache {
             }
             delete old
         }
-        Stat st = fs.stat(path)
+        Stat st = quiet.stat(path)
         CachedModule c = new CachedModule(m, st.size, st.mtime_sec, st.mtime_nsec)
         this.byPath.put(key, c)
         this.entries.add(c)

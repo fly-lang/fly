@@ -1,5 +1,6 @@
 namespace fly.driver
 
+import fly.compiler.basic.quiet
 import fly.driver.shell
 import fly.os.fs
 import fly.os.path
@@ -63,7 +64,7 @@ public string fpCompilerId(const string flyBinaryPath) {
     if fs.exists(flyBinaryPath) == false {
         return str.concat(ver, " 0 0")
     }
-    fly.os.fs.Stat st = fs.stat(flyBinaryPath)
+    fly.os.fs.Stat st = quiet.stat(flyBinaryPath)
     long szL = (long)st.size
     long mtL = (long)st.mtime_sec
     string r = str.concat(ver, " ")
@@ -129,7 +130,7 @@ public class Fingerprint {
         if path.isDir(dir) == false {
             return
         }
-        fly.os.fs.DirEntries de = fs.dirRead(dir)
+        fly.os.fs.DirEntries de = quiet.dirRead(dir)
         pointer items = de.items
         if items == 0 {
             return

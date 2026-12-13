@@ -1,5 +1,6 @@
 namespace fly.compiler.test.probes
 
+import fly.compiler.basic.quiet
 import fly.os.fs
 import fly.os.env
 import fly.os.path
@@ -62,11 +63,13 @@ string flyLib(const string fly) {
 
 // flyUnderTest — $FLY, or the fly of $STAGE (default 2).
 string flyUnderTest() {
-    string f = env.get("FLY")
+    string f = ""
+    _, f = env.find("FLY")
     if str.isEmpty(f) == false {
         return path.absolute(f)
     }
-    string stage = env.get("STAGE")
+    string stage = ""
+    _, stage = env.find("STAGE")
     if str.isEmpty(stage) {
         stage = "2"
     }
@@ -83,7 +86,8 @@ string optimizedOnly(const string src) {
     if fs.exists(marker) == false {
         return ""
     }
-    string stage = env.get("STAGE")
+    string stage = ""
+    _, stage = env.find("STAGE")
     if str.equals(stage, "0") == false && str.equals(stage, "1") == false {
         return ""
     }
@@ -108,7 +112,7 @@ string freshOut(const string family, const string name) {
 // `dirs`, files only otherwise (str.fromBytes copies each name).
 List<string> entryNames(const string dir, const bool dirs) {
     List<string> names = new List<string>()
-    fly.os.fs.DirEntries de = fs.dirRead(dir)
+    fly.os.fs.DirEntries de = quiet.dirRead(dir)
     pointer items = de.items
     if items == 0 {
         return names
@@ -153,7 +157,7 @@ int, string, string run(const string prog, const List<string> args, const string
     }
     string outPath = path.join(dir, str.concat(tag, ".out"))
     string errPath = path.join(dir, str.concat(tag, ".err"))
-    int code = proc.execCaptureAll(prog, h, outPath, errPath)
+    int code = quiet.execCaptureAll(prog, h, outPath, errPath)
     proc.argsFree(h)
     return code, readText(outPath), readText(errPath)
 }
@@ -161,7 +165,7 @@ int, string, string run(const string prog, const List<string> args, const string
 // readText — a file's text, or "" when it does not exist.
 string readText(const string p) {
     if fs.exists(p) {
-        return fs.readStr(p)
+        return quiet.readStr(p)
     }
     return ""
 }

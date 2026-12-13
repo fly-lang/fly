@@ -1,5 +1,7 @@
 namespace fly.data
 
+import fly.error.RuntimeError
+
 // Queue<T> — FIFO over a RawRing (fly-lang/fly#387): enqueue at the back, dequeue
 // and peek at the front. Ownership: enqueue clones owned values (string);
 // dequeue hands the value to the caller and releases the slot; clear and delete
@@ -18,20 +20,20 @@ public class Queue<T> : Iterable<T> {
         this.mods = this.mods + 1
     }
 
-    // dequeue — the front element, taken out; the zero value of T when the queue
-    // is empty.
+    // dequeue — the front element, taken out; an empty queue fails with
+    // DataError.EMPTY.
     public T dequeue() {
-        if this.ring.len == 0 {
-            T def
-            return def
-        }
+        T res = this.ring.removeFirst()
         this.mods = this.mods + 1
-        return this.ring.removeFirst()
+        return res
     }
 
-    // peek — the front element, left in; the zero value of T when the queue is
-    // empty.
+    // peek — the front element, left in; an empty queue fails with
+    // DataError.EMPTY.
     public T peek() {
+        if this.ring.len == 0 {
+            fail DataError.EMPTY, "empty container"
+        }
         return this.ring.get(0)
     }
 
@@ -82,16 +84,14 @@ public class QueueIterator<T> : Iterator<T> {
     public T next() {
         this.check()
         T res = this.queue.ring.get(this.at)
-        if this.at < this.queue.ring.len {
-            this.at = this.at + 1
-        }
+        this.at = this.at + 1
         return res
     }
 
     // check — fails when the queue changed since this iterator was made.
     private void check() {
         if this.seen != this.queue.mods {
-            fail 2988, "container changed during iteration"
+            fail RuntimeError.CONTAINER_CHANGED, "container changed during iteration"
         }
     }
 }
