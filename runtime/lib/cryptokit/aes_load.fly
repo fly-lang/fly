@@ -1,0 +1,49 @@
+namespace fly.runtime
+
+import fly.llvm
+
+// ─────────────────────────────────────────────────────────────────────────────
+// aes_* — AES-256-GCM with CryptoKit (macOS, fly-lang/fly#474), through the two C
+// functions of bridge.swift beside this file. Linked when the program names a
+// SecretKey of fly.crypto (ToolChain.addTlsArchives). The functions and their
+// formats are documented in runtime/lib/windows/aes_load.fly.
+//
+// A key handle is a copy of the 32 bytes: each call makes its own CryptoKit key
+// from it, so any number of threads may use a key at once, and CryptoKit clears
+// its copy when the call ends.
+// ─────────────────────────────────────────────────────────────────────────────
+
+public void fly_cryptokit_seal(const pointer key, const pointer nonce, const pointer text, const int len,
+        const pointer aad, const int aadLen, const pointer sealed, int out) {}
+public void fly_cryptokit_open(const pointer key, const pointer nonce, const pointer sealed, const int len,
+        const pointer aad, const int aadLen, const pointer text, int out) {}
+
+public void aes_available(int out) {
+    out = 1
+}
+
+public void aes_free(const pointer h) {
+    if h == 0 {
+        return
+    }
+    fly.runtime.mem_wipe(h, 32)
+    fly.runtime.mem_free(h, 32)
+}
+
+public void aes_load(const pointer bytes, pointer h) {
+    fly.runtime.mem_alloc(32, h)
+    llvm.memcpy(h, bytes, 32)
+}
+
+public void aes_seal(const pointer h, const pointer nonce, const pointer text, const int len, const pointer aad,
+        const int aadLen, const pointer sealed, int rc) {
+    fly.runtime.fly_cryptokit_seal(h, nonce, text, len, aad, aadLen, sealed, rc)
+}
+
+public void aes_open(const pointer h, const pointer nonce, const pointer sealed, const int len, const pointer aad,
+        const int aadLen, const pointer text, int rc) {
+    fly.runtime.fly_cryptokit_open(h, nonce, sealed, len, aad, aadLen, text, rc)
+    if rc != 0 {
+        fly.runtime.mem_wipe(text, (ulong)len)
+    }
+}

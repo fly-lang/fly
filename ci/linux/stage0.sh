@@ -373,6 +373,15 @@ if [ "$have" != "$FLY_VERSION" ]; then
     fi
 fi
 
+# --- The bridge to CryptoKit (macOS) ---------------------------------------------
+# The one piece of the runtime written in Swift, compiled once for every stage.
+if is_macos; then
+    if ! bash ci/linux/build_cryptokit.sh; then
+        echo "error: the bridge to CryptoKit does not build (swiftc comes with Xcode and with the Command Line Tools)." >&2
+        [ "$SOURCED" -eq 0 ] && exit 1 || return 1
+    fi
+fi
+
 # --- Environment -------------------------------------------------------------
 # The .fly/bootstrap/test scripts derive their compiler from $STAGE (see stage1.sh /
 # stage2.sh) — no $FLY export needed. Only the fork LLVM is wired up: its bin on

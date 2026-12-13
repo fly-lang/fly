@@ -39,8 +39,9 @@ public void BCryptVerifySignature(const pointer key, const pointer padding, cons
         const uint digestLen, const pointer sig, const uint sigLen, const uint flags, int out) {}
 public void BCryptDestroyKey(const pointer key, int out) {}
 
-// ecdsaWide — `s`, plain ASCII, as a fresh NUL-terminated UTF-16 text.
-private void ecdsaWide(const string s, pointer out) {
+// cng_wide — `s`, plain ASCII, as a fresh NUL-terminated UTF-16 text. For the
+// aes_* functions too.
+public void cng_wide(const string s, pointer out) {
     int n = 0
     llvm.strSize(s, n)
     pointer w = 0
@@ -60,7 +61,7 @@ private void ecdsaWide(const string s, pointer out) {
 private void ecdsaOpen(const pointer h, int status) {
     llvm.memset(h, 0, 16)
     pointer name = 0
-    ecdsaWide("ECDSA_P256", name)
+    fly.runtime.cng_wide("ECDSA_P256", name)
     fly.runtime.BCryptOpenAlgorithmProvider(h, name, 0, 0, status)
     fly.runtime.mem_free(name, 0)
 }
@@ -116,7 +117,7 @@ public void ecdsa_generate(const pointer secret, int rc) {
         pointer len = 0
         fly.runtime.mem_alloc(4, len)
         pointer kind = 0
-        ecdsaWide("ECCPRIVATEBLOB", kind)
+        fly.runtime.cng_wide("ECCPRIVATEBLOB", kind)
         fly.runtime.BCryptExportKey((pointer)key, 0, kind, blob, 104, len, 0, sys)
         if sys == 0 {
             llvm.ptrPokeByte(secret, 0, 4)
@@ -145,10 +146,10 @@ public void ecdsa_load(const pointer bytes, const int isSecret, pointer h) {
         pointer kind = 0
         if isSecret != 0 {
             n = 104
-            ecdsaWide("ECCPRIVATEBLOB", kind)
+            fly.runtime.cng_wide("ECCPRIVATEBLOB", kind)
             llvm.ptrPokeInt(blob, 0, 844317509)     // BCRYPT_ECDSA_PRIVATE_P256_MAGIC
         } else {
-            ecdsaWide("ECCPUBLICBLOB", kind)
+            fly.runtime.cng_wide("ECCPUBLICBLOB", kind)
             llvm.ptrPokeInt(blob, 0, 827540293)     // BCRYPT_ECDSA_PUBLIC_P256_MAGIC
         }
         llvm.ptrPokeInt(blob, 4, 32)

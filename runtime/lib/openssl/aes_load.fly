@@ -1,0 +1,123 @@
+namespace fly.runtime
+
+import fly.llvm
+
+// ─────────────────────────────────────────────────────────────────────────────
+// aes_* — AES-256-GCM with OpenSSL (Linux, fly-lang/fly#473): part of fly_tls_lib,
+// linked with --tls. The functions and their formats are documented in
+// runtime/lib/windows/aes_load.fly.
+//
+// A key handle is a copy of the 32 bytes. Each call has an EVP_CIPHER_CTX of its
+// own, the object OpenSSL works on, so any number of threads may use a key at
+// once; freeing the context clears the key in it.
+// ─────────────────────────────────────────────────────────────────────────────
+
+public void EVP_aes_256_gcm(pointer out) {}
+public void EVP_CIPHER_CTX_new(pointer out) {}
+public void EVP_CIPHER_CTX_free(const pointer ctx) {}
+public void EVP_CIPHER_CTX_ctrl(const pointer ctx, const int kind, const int arg, const pointer ptr, int out) {}
+public void EVP_EncryptInit_ex(const pointer ctx, const pointer cipher, const pointer engine, const pointer key,
+        const pointer iv, int out) {}
+public void EVP_EncryptUpdate(const pointer ctx, const pointer sealed, const pointer lenOut, const pointer text,
+        const int len, int out) {}
+public void EVP_EncryptFinal_ex(const pointer ctx, const pointer sealed, const pointer lenOut, int out) {}
+public void EVP_DecryptInit_ex(const pointer ctx, const pointer cipher, const pointer engine, const pointer key,
+        const pointer iv, int out) {}
+public void EVP_DecryptUpdate(const pointer ctx, const pointer text, const pointer lenOut, const pointer sealed,
+        const int len, int out) {}
+public void EVP_DecryptFinal_ex(const pointer ctx, const pointer text, const pointer lenOut, int out) {}
+
+public void aes_available(int out) {
+    out = 1
+}
+
+public void aes_free(const pointer h) {
+    if h == 0 {
+        return
+    }
+    fly.runtime.mem_wipe(h, 32)
+    fly.runtime.mem_free(h, 32)
+}
+
+public void aes_load(const pointer bytes, pointer h) {
+    fly.runtime.mem_alloc(32, h)
+    llvm.memcpy(h, bytes, 32)
+}
+
+public void aes_seal(const pointer h, const pointer nonce, const pointer text, const int len, const pointer aad,
+        const int aadLen, const pointer sealed, int rc) {
+    rc = 2
+    pointer ctx = 0
+    fly.runtime.EVP_CIPHER_CTX_new(ctx)
+    if ctx == 0 {
+        fly.runtime.openssl_error(rc)
+        return
+    }
+    pointer n = 0
+    fly.runtime.mem_alloc(4, n)
+    pointer cipher = 0
+    fly.runtime.EVP_aes_256_gcm(cipher)
+    int ok = 0
+    fly.runtime.EVP_EncryptInit_ex(ctx, cipher, 0, h, nonce, ok)
+    if ok == 1 && aadLen > 0 {
+        fly.runtime.EVP_EncryptUpdate(ctx, 0, n, aad, aadLen, ok)
+    }
+    if ok == 1 && len > 0 {
+        fly.runtime.EVP_EncryptUpdate(ctx, sealed, n, text, len, ok)
+    }
+    if ok == 1 {
+        fly.runtime.EVP_EncryptFinal_ex(ctx, sealed + len, n, ok)
+    }
+    if ok == 1 {
+        fly.runtime.EVP_CIPHER_CTX_ctrl(ctx, 16, 16, sealed + len, ok)      // EVP_CTRL_GCM_GET_TAG
+    }
+    if ok == 1 {
+        rc = 0
+    } else {
+        fly.runtime.openssl_error(rc)
+    }
+    fly.runtime.mem_free(n, 4)
+    fly.runtime.EVP_CIPHER_CTX_free(ctx)
+}
+
+public void aes_open(const pointer h, const pointer nonce, const pointer sealed, const int len, const pointer aad,
+        const int aadLen, const pointer text, int rc) {
+    rc = 2
+    pointer ctx = 0
+    fly.runtime.EVP_CIPHER_CTX_new(ctx)
+    if ctx == 0 {
+        fly.runtime.openssl_error(rc)
+        return
+    }
+    pointer n = 0
+    fly.runtime.mem_alloc(4, n)
+    pointer cipher = 0
+    fly.runtime.EVP_aes_256_gcm(cipher)
+    int ok = 0
+    fly.runtime.EVP_DecryptInit_ex(ctx, cipher, 0, h, nonce, ok)
+    if ok == 1 && aadLen > 0 {
+        fly.runtime.EVP_DecryptUpdate(ctx, 0, n, aad, aadLen, ok)
+    }
+    if ok == 1 && len > 0 {
+        fly.runtime.EVP_DecryptUpdate(ctx, text, n, sealed, len, ok)
+    }
+    if ok == 1 {
+        fly.runtime.EVP_CIPHER_CTX_ctrl(ctx, 17, 16, sealed + len, ok)      // EVP_CTRL_GCM_SET_TAG
+    }
+    if ok == 1 {
+        // here the tag is checked: until now the text is not to be trusted
+        fly.runtime.EVP_DecryptFinal_ex(ctx, text + len, n, ok)
+        rc = 0
+        if ok != 1 {
+            rc = 1
+            fly.runtime.ERR_clear_error()
+        }
+    } else {
+        fly.runtime.openssl_error(rc)
+    }
+    if rc != 0 {
+        fly.runtime.mem_wipe(text, (ulong)len)
+    }
+    fly.runtime.mem_free(n, 4)
+    fly.runtime.EVP_CIPHER_CTX_free(ctx)
+}

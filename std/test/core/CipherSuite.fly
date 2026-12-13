@@ -1,0 +1,389 @@
+namespace fly.test.crypto
+
+import fly.assert
+import fly.codec
+import fly.crypto
+import fly.crypto.CryptoError
+import fly.crypto.SecretKey
+import fly.data.List
+import fly.mem
+import fly.os.env
+import fly.os.fs
+import fly.runtime
+import fly.str
+import fly.sync
+
+// ─────────────────────────────────────────────────────────────────────────────
+// CipherSuite — the encryption of fly.crypto (std/lib/crypto.fly,
+// fly-lang/fly#473): SecretKey and the failures of CryptoError.
+//
+// Windows and macOS always have a backend. On Linux it takes --tls: the suites are built
+// without it, and check that a key fails with NOT_AVAILABLE; ci/linux/test_sign.sh
+// builds this suite with --tls and sets FLY_TEST_SIGN, which makes the backend
+// mandatory.
+//
+// Vectors: the 66 of Project Wycheproof for this key, nonce and tag size, in
+// std/test/fixtures/aes-256-gcm.txt, 27 of them messages to refuse. seal draws its
+// nonce, so the encryption of a vector is checked one level below, on the
+// functions of fly.runtime.
+//
+// Assert codes: 1xx without a backend, 2xx published vectors, 3xx seal and open,
+// 4xx the bytes of a key, 5xx refused, 6xx threads.
+// ─────────────────────────────────────────────────────────────────────────────
+
+// cipherMust — must this program have a backend?
+bool cipherMust() {
+    bool set = false
+    set, _ = env.find("FLY_TEST_SIGN")
+    return set || str.equals(env.osname(), "linux") == false
+}
+
+// cipherHas — has it one?
+bool cipherHas() {
+    handle {
+        SecretKey k = new SecretKey()
+        delete k
+    }
+    if error {
+        assert.assertTrue(error.code == CryptoError.NOT_AVAILABLE, 101)
+        return false
+    }
+    return true
+}
+
+string cipherHex(const string s) {
+    if str.equals(s, "-") {
+        return ""
+    }
+    return codec.hexDecode(s)
+}
+
+// cipherFlip — `s` with the lowest bit of the byte at `at` changed.
+string cipherFlip(const string s, const int at) {
+    int b = str.byteAt(s, at)
+    int v = (b & 255) ^ 1
+    string digits = "0123456789abcdef"
+    int hi = v / 16
+    int lo = v % 16
+    string one = codec.hexDecode(str.substring(digits, hi, hi + 1) + str.substring(digits, lo, lo + 1))
+    return str.substring(s, 0, at) + one + str.substring(s, at + 1, str.len(s))
+}
+
+// cipherKeyCode, cipherOpenCode — which failure: 0 none, 1 NOT_AVAILABLE, 2
+// BAD_KEY, 5 NOT_AUTHENTIC, 9 another.
+int cipherKeyCode(const string bytes) {
+    handle {
+        SecretKey k = new SecretKey(bytes)
+        delete k
+    }
+    if error {
+        if error.code == CryptoError.NOT_AVAILABLE {
+            return 1
+        } elsif error.code == CryptoError.BAD_KEY {
+            return 2
+        } elsif error.code == CryptoError.NOT_AUTHENTIC {
+            return 5
+        }
+        return 9
+    }
+    return 0
+}
+
+int cipherOpenCode(const SecretKey key, const string box, const string context) {
+    handle {
+        key.open(box, context)
+    }
+    if error {
+        if error.code == CryptoError.NOT_AVAILABLE {
+            return 1
+        } elsif error.code == CryptoError.BAD_KEY {
+            return 2
+        } elsif error.code == CryptoError.NOT_AUTHENTIC {
+            return 5
+        }
+        return 9
+    }
+    return 0
+}
+
+// cipherSealWith — the text and the tag fly.runtime gives for a chosen nonce.
+string cipherSealWith(const string key, const string nonce, const string context, const string text) {
+    int n = str.len(text)
+    pointer k = cipherCopy(key)
+    pointer iv = cipherCopy(nonce)
+    pointer also = cipherCopy(context)
+    pointer src = cipherCopy(text)
+    pointer box = mem.alloc(n + 16)
+    pointer h = 0
+    runtime.aes_load(k, h)
+    int rc = 0
+    runtime.aes_seal(h, iv, src, n, also, str.len(context), box, rc)
+    assert.assertEqI(rc, 0, 201)
+    runtime.aes_free(h)
+    string res = str.fromBytes(box, n + 16)
+    mem.free(box, 0)
+    mem.free(src, 0)
+    mem.free(also, 0)
+    mem.free(iv, 0)
+    mem.free(k, 0)
+    return res
+}
+
+// cipherCopy — the bytes of `s` in memory of their own.
+pointer cipherCopy(const string s) {
+    int n = str.len(s)
+    pointer p = mem.alloc(n + 1)
+    for int i = 0; i < n; i++ {
+        mem.writeByte(p, i, str.byteAt(s, i))
+    }
+    return p
+}
+
+// cipherLoad — seal and open `rounds` messages of thread `id` with one key.
+void cipherLoad(const SecretKey key, const int id, const int rounds) {
+    string context = "thread {id}"
+    for i in 1..rounds {
+        string m = "message {i} of thread {id}"
+        string box = key.seal(m, context)
+        if str.equals(key.open(box, context), m) == false {
+            fail 1, "a message came back changed"
+        }
+        if cipherOpenCode(key, box, "another") != 5 {
+            fail 2, "a message was opened with another context"
+        }
+    }
+}
+
+suite CipherSuite {
+
+    // ── the backend ──────────────────────────────────────────────────────────
+    void backendTest() {
+        case "there is one where there must be": {
+            bool has = cipherHas()
+            if cipherMust() {
+                assert.assertTrue(has, 102)
+            }
+        }
+        case "without one every key fails with NOT_AVAILABLE": {
+            if cipherHas() == false {
+                assert.assertEqI(cipherKeyCode(str.repeat("k", 32)), 1, 103)
+                assert.assertEqI(cipherKeyCode("short"), 1, 104)
+            }
+        }
+    }
+
+    // ── published vectors ────────────────────────────────────────────────────
+    void vectorsTest() {
+        case "Project Wycheproof, 39 valid and 27 to refuse": {
+            if cipherHas() {
+                string text = fs.readStr("std/test/fixtures/aes-256-gcm.txt")
+                List<string> lines = str.split(text, "\n")
+                int good = 0
+                int bad = 0
+                for line in lines {
+                    if str.isEmpty(line) || str.startsWith(line, "#") {
+                        continue
+                    }
+                    List<string> part = str.split(str.trim(line), " ")
+                    string secret = cipherHex(part.get(2))
+                    string nonce = cipherHex(part.get(3))
+                    string context = cipherHex(part.get(4))
+                    string plain = cipherHex(part.get(5))
+                    string sealed = cipherHex(part.get(6))
+                    SecretKey key = new SecretKey(secret)
+                    if str.equals(part.get(1), "ok") {
+                        if str.equals(key.open(nonce + sealed, context), plain) == false {
+                            fail 202, "test {part.get(0)}: open gave another text"
+                        }
+                        if str.equals(cipherSealWith(secret, nonce, context, plain), sealed) == false {
+                            fail 203, "test {part.get(0)}: the encryption gave other bytes"
+                        }
+                        good = good + 1
+                    } else {
+                        int code = cipherOpenCode(key, nonce + sealed, context)
+                        if code != 5 {
+                            fail 204, "test {part.get(0)}: a message to refuse gave {code}"
+                        }
+                        bad = bad + 1
+                    }
+                    delete key
+                    delete part
+                }
+                delete lines
+                assert.assertEqI(good, 39, 205)
+                assert.assertEqI(bad, 27, 206)
+            }
+        }
+        case "a message sealed by another program, or on another system": {
+            if cipherHas() {
+                SecretKey key = new SecretKey(codec.hexDecode(str.repeat("07", 32)))
+                string node = codec.hexDecode("000102030405060708090a0b75e08d153d7eb03d1f92abf3863d4290923a6eb6b6"
+                        + "55bb87e681e6f34728f7ee11")
+                assert.assertStr(key.open(node, "note.txt"), "made with Node.js", 207)
+                string windows = codec.hexDecode("add47501b067cc9a747184dc209fbd1e0e284e90884f56cf3e6be86acd75"
+                        + "33804de975cd07ec9cf77b520691d0")
+                assert.assertStr(key.open(windows, "note.txt"), "sealed on windows", 208)
+                string linux = codec.hexDecode("7d2908f4823c6b4583fd2390341493764e641b21d2fb408963b6eb74aef3"
+                        + "ca076600802220a2fbccf90bd1")
+                assert.assertStr(key.open(linux, "note.txt"), "sealed on linux", 209)
+                string macos = codec.hexDecode("1cc39a087e61028ff170d2c7bfe122bde1c0f9893bc8e72bb53d6f0edbc7"
+                        + "c56fb7c0973b06ef5216f64577")
+                assert.assertStr(key.open(macos, "note.txt"), "sealed on macos", 210)
+                delete key
+            }
+        }
+    }
+
+    // ── seal and open ────────────────────────────────────────────────────────
+    void sealTest() {
+        case "a message comes back, with and without a context": {
+            if cipherHas() {
+                SecretKey key = new SecretKey()
+                string box = key.seal("the plan")
+                assert.assertEqI(str.len(box), 36, 301)
+                assert.assertStr(key.open(box), "the plan", 302)
+                string named = key.seal("the plan", "backup-12.box")
+                assert.assertStr(key.open(named, "backup-12.box"), "the plan", 303)
+                // the context is not in the result
+                assert.assertEqI(str.len(named), 36, 304)
+                delete key
+            }
+        }
+        case "an empty message, a long one, bytes that are no text": {
+            if cipherHas() {
+                SecretKey key = new SecretKey()
+                assert.assertEqI(str.len(key.seal("")), 28, 305)
+                assert.assertStr(key.open(key.seal("")), "", 306)
+                assert.assertStr(key.open(key.seal("", "only the context"), "only the context"), "", 307)
+                string big = crypto.randomBytes(3000001)
+                assert.assertTrue(str.equals(key.open(key.seal(big, big), big), big), 308)
+                for n in 1..70 {
+                    string some = crypto.randomBytes(n)
+                    assert.assertTrue(str.equals(key.open(key.seal(some)), some), 309)
+                }
+                delete key
+            }
+        }
+        case "the same message is sealed differently each time": {
+            if cipherHas() {
+                SecretKey key = new SecretKey()
+                string a = key.seal("again")
+                string b = key.seal("again")
+                assert.assertStrNe(str.substring(a, 0, 12), str.substring(b, 0, 12), 310)
+                assert.assertStrNe(str.substring(a, 12, 17), str.substring(b, 12, 17), 311)
+                delete key
+            }
+        }
+    }
+
+    // ── the bytes of a key ───────────────────────────────────────────────────
+    void bytesTest() {
+        case "a key saved and read back opens the old messages": {
+            if cipherHas() {
+                SecretKey key = new SecretKey()
+                string saved = key.bytes()
+                string box = key.seal("kept", "v1")
+                delete key
+                assert.assertEqI(str.len(saved), 32, 401)
+                SecretKey again = new SecretKey(saved)
+                assert.assertStr(again.bytes(), saved, 402)
+                assert.assertStr(again.open(box, "v1"), "kept", 403)
+                delete again
+            }
+        }
+        case "two keys differ": {
+            if cipherHas() {
+                SecretKey a = new SecretKey()
+                SecretKey b = new SecretKey()
+                assert.assertStrNe(a.bytes(), b.bytes(), 404)
+                assert.assertEqI(cipherOpenCode(b, a.seal("m"), ""), 5, 405)
+                delete b
+                delete a
+            }
+        }
+        case "a key of another length": {
+            if cipherHas() {
+                assert.assertEqI(cipherKeyCode(""), 2, 406)
+                assert.assertEqI(cipherKeyCode(str.repeat("k", 16)), 2, 407)
+                assert.assertEqI(cipherKeyCode(str.repeat("k", 31)), 2, 408)
+                assert.assertEqI(cipherKeyCode(str.repeat("k", 33)), 2, 409)
+            }
+        }
+    }
+
+    // ── refused ──────────────────────────────────────────────────────────────
+    void refusedTest() {
+        case "one changed bit anywhere: nonce, text, tag": {
+            if cipherHas() {
+                SecretKey key = new SecretKey()
+                string box = key.seal("sixteen letters.", "c")
+                for i in 0..str.len(box) - 1 {
+                    assert.assertEqI(cipherOpenCode(key, cipherFlip(box, i), "c"), 5, 501)
+                }
+                delete key
+            }
+        }
+        case "cut short, made longer, another context": {
+            if cipherHas() {
+                SecretKey key = new SecretKey()
+                string box = key.seal("some text", "c")
+                for n in 0..str.len(box) - 1 {
+                    assert.assertEqI(cipherOpenCode(key, str.substring(box, 0, n), "c"), 5, 502)
+                }
+                assert.assertEqI(cipherOpenCode(key, box + "x", "c"), 5, 503)
+                assert.assertEqI(cipherOpenCode(key, box, ""), 5, 504)
+                assert.assertEqI(cipherOpenCode(key, box, "C"), 5, 505)
+                assert.assertEqI(cipherOpenCode(key, key.seal("some text"), "c"), 5, 506)
+                delete key
+            }
+        }
+        case "nothing of a refused text is left where it was decrypted": {
+            if cipherHas() {
+                string text = str.repeat("secret. ", 8)
+                pointer k = cipherCopy(str.repeat("k", 32))
+                pointer iv = cipherCopy(str.repeat("n", 12))
+                pointer src = cipherCopy(text)
+                pointer box = mem.alloc(80)
+                pointer back = mem.alloc(64)
+                pointer h = 0
+                runtime.aes_load(k, h)
+                int rc = 0
+                runtime.aes_seal(h, iv, src, 64, 0, 0, box, rc)
+                assert.assertEqI(rc, 0, 507)
+                mem.writeByte(box, 79, (byte)((mem.readByte(box, 79) & 255) ^ 1))
+                runtime.aes_open(h, iv, box, 64, 0, 0, back, rc)
+                assert.assertEqI(rc, 1, 508)
+                for i in 0..63 {
+                    assert.assertEqI(mem.readByte(back, i), 0, 509)
+                }
+                runtime.aes_free(h)
+                mem.free(back, 0)
+                mem.free(box, 0)
+                mem.free(src, 0)
+                mem.free(iv, 0)
+                mem.free(k, 0)
+            }
+        }
+    }
+
+    // ── threads ──────────────────────────────────────────────────────────────
+    void threadsTest() {
+        case "eight threads seal and open with the same key": {
+            if cipherHas() {
+                SecretKey key = new SecretKey()
+                List<sync.Thread> all = new List<sync.Thread>()
+                for i in 1..8 {
+                    all.add(sync.spawn(() {
+                        cipherLoad(key, i, 2000)
+                    }))
+                }
+                for t in all {
+                    t.join()
+                    delete t
+                }
+                delete all
+                delete key
+            }
+        }
+    }
+}

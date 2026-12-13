@@ -67,9 +67,9 @@ private void ecdsaSecretDer(pointer der) {
     ecdsaFrame("a00a06082a8648ce3d030107a144034200", der + 39)
 }
 
-// ecdsaSys — the last error of OpenSSL for this thread, which is then forgotten; 2
-// when there is none.
-private void ecdsaSys(int sys) {
+// openssl_error — the last error of OpenSSL for this thread, which is then forgotten; 2
+// when there is none. For the aes_* functions too.
+public void openssl_error(int sys) {
     ulong e = 0
     fly.runtime.ERR_get_error(e)
     fly.runtime.ERR_clear_error()
@@ -95,7 +95,7 @@ public void ecdsa_generate(const pointer secret, int rc) {
     pointer ctx = 0
     fly.runtime.EVP_PKEY_CTX_new_id(408, 0, ctx)            // EVP_PKEY_EC
     if ctx == 0 {
-        ecdsaSys(rc)
+        fly.runtime.openssl_error(rc)
         return
     }
     int ok = 0
@@ -144,7 +144,7 @@ public void ecdsa_generate(const pointer secret, int rc) {
         fly.runtime.EVP_PKEY_free((pointer)key)
     }
     if rc != 0 {
-        ecdsaSys(rc)
+        fly.runtime.openssl_error(rc)
     }
     fly.runtime.mem_free(slot, 8)
     fly.runtime.EVP_PKEY_CTX_free(ctx)
@@ -182,7 +182,7 @@ public void ecdsa_sign(const pointer h, const pointer digest, const pointer sig,
     pointer ctx = 0
     fly.runtime.EVP_PKEY_CTX_new(h, 0, ctx)
     if ctx == 0 {
-        ecdsaSys(rc)
+        fly.runtime.openssl_error(rc)
         return
     }
     int ok = 0
@@ -207,7 +207,7 @@ public void ecdsa_sign(const pointer h, const pointer digest, const pointer sig,
         fly.runtime.mem_free(der, 80)
     }
     if rc != 0 {
-        ecdsaSys(rc)
+        fly.runtime.openssl_error(rc)
     }
     fly.runtime.EVP_PKEY_CTX_free(ctx)
 }
@@ -217,7 +217,7 @@ public void ecdsa_verify(const pointer h, const pointer digest, const pointer si
     pointer ctx = 0
     fly.runtime.EVP_PKEY_CTX_new(h, 0, ctx)
     if ctx == 0 {
-        ecdsaSys(rc)
+        fly.runtime.openssl_error(rc)
         return
     }
     int ok = 0
@@ -236,7 +236,7 @@ public void ecdsa_verify(const pointer h, const pointer digest, const pointer si
         }
         fly.runtime.mem_free(der, 72)
     } else {
-        ecdsaSys(rc)
+        fly.runtime.openssl_error(rc)
     }
     fly.runtime.EVP_PKEY_CTX_free(ctx)
 }

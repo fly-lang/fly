@@ -60,7 +60,7 @@ WANT="$WANT lib/fly_tls_stub.a lib/fly_tls_lib.a lib/llvm.fly.h lib/fly/str.fly.
 WANT="$WANT lib/fly_unicode_lib.a lib/fly/unicode.fly.h"
 if is_macos; then
     WANT="$WANT bin/ld64.lld lib/libLLVM.dylib lib/fly_compiler.dylib lib/libfly_runtime.dylib"
-    WANT="$WANT lib/fly_tls_lib.sign.a"
+    WANT="$WANT lib/fly_tls_lib.sign.a lib/fly_tls_lib.keys.a lib/fly_tls_lib.cryptokit.a"
 else
     WANT="$WANT bin/ld.lld lib/libLLVM.so.22.1 lib/clang/22/lib/x86_64-unknown-linux-gnu/libclang_rt.builtins.a"
     WANT="$WANT lib/fly_compiler.so lib/libfly_runtime.so"

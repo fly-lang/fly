@@ -195,7 +195,7 @@ public class ToolChain {
     CodeGenOptions codeGenOpts
     string sharedRt     // the shared runtime linked instead of the archives ("": the archives)
     bool linkingRt      // the link in progress builds the shared runtime itself
-    bool signs          // macOS: the program names a key of fly.crypto
+    int keys            // macOS: the keys of fly.crypto the program names (namedKeys)
 
     public ToolChain(const DiagnosticsEngine diags, const Triple t, const CodeGenOptions codeGenOpts) {
         this.diags = diags
@@ -203,7 +203,7 @@ public class ToolChain {
         this.codeGenOpts = codeGenOpts
         this.sharedRt = ""
         this.linkingRt = false
-        this.signs = false
+        this.keys = 0
     }
 
     // ── runLinker — exec `prog` (fallback `alt`) with the built ArgList. Returns
@@ -282,7 +282,9 @@ public class ToolChain {
             io.printErrLn("error: library archiving (Archiver) not ported in the self-host")
             return false
         }
-        this.signs = this.t.isOSDarwin() && this.namesKeys(objFiles)
+        if this.t.isOSDarwin() {
+            this.keys = this.namedKeys(objFiles)
+        }
         if this.prepareSharedRuntime(outFileName) == false {
             return false
         }
@@ -336,7 +338,8 @@ public class ToolChain {
 
     // prepareSharedRuntime — for a dynamic library or a program that links one,
     // the shared runtime next to the output, linked when it is missing, older than
-    // an archive it is made of, or without the TLS backend --tls asks for; it is
+    // an archive it is made of, or without the TLS backend --tls asks for or, on
+    // macOS, the keys of fly.crypto the files to link name; it is
     // then linked instead of the archives. Programs and libraries share it: the
     // backend another one asked for stays when it is linked again for one that did
     // not (fly-lang/fly#478).
@@ -351,8 +354,13 @@ public class ToolChain {
         string dir = this.sharedRuntimeDir(outFile)
         string rt = this.sharedRuntimePath(dir)
         bool hadTls = this.runtimeHasTls(rt)
+        int wantKeys = this.keys
+        int hadKeys = this.runtimeKeys(rt)
+        if hadKeys > this.keys {
+            this.keys = hadKeys
+        }
         bool lacksTls = this.codeGenOpts.getEnableTls() && hadTls == false && str.isEmpty(this.GetTlsLibPath()) == false
-        if this.runtimeStale(rt) || lacksTls {
+        if this.runtimeStale(rt) || lacksTls || wantKeys > hadKeys {
             bool wasShared = this.codeGenOpts.getShared()
             bool wasTls = this.codeGenOpts.getEnableTls()
             this.codeGenOpts.setShared(true)
@@ -420,6 +428,23 @@ public class ToolChain {
         fly.os.fs.Stat ss = quiet.stat(this.GetStdLibPath())
         fly.os.fs.Stat us = quiet.stat(this.GetRuntimeLibPath())
         return rs.mtime_sec < ss.mtime_sec || rs.mtime_sec < us.mtime_sec
+    }
+
+    // runtimeKeys — macOS: the keys of fly.crypto the shared runtime at `rt` serves, as
+    // namedKeys counts them: it loads the frameworks they need. Like TLS, what one
+    // program asked for stays (fly-lang/fly#474).
+    public int runtimeKeys(const string rt) {
+        if this.t.isOSDarwin() == false || fs.exists(rt) == false {
+            return 0
+        }
+        string bytes = quiet.readBytes(rt)
+        if str.contains(bytes, "/CryptoKit.framework/") {
+            return 2
+        }
+        if str.contains(bytes, "/Security.framework/") {
+            return 1
+        }
+        return 0
     }
 
     // runtimeHasTls — does the shared runtime at `rt` hold the real TLS backend? The
@@ -494,23 +519,28 @@ public class ToolChain {
         }
     }
 
-    // namesKeys — does one of the files to link name a signing or a verify key of
-    // fly.crypto? Asked on macOS, where the signatures need the Security framework:
-    // a program that signs nothing does not load it (fly-lang/fly#472). The symbols
-    // of a class hold its namespace and its name as plain text in an object file.
-    public bool namesKeys(const string inFilesSemi) {
+    // namedKeys — which keys of fly.crypto the files to link name: 0 none, 1 a
+    // signing or a verify key, 2 a secret key. Asked on macOS, where the signatures
+    // need the Security framework and the encryption CryptoKit: a program loads the
+    // ones it uses (fly-lang/fly#472, fly-lang/fly#474). An object file that uses a
+    // class has `fly.crypto.SecretKey` among its symbols, as plain text; the name is
+    // put together here, so that `fly` does not find it in itself.
+    public int namedKeys(const string inFilesSemi) {
+        int found = 0
         int n = strlist.segCount(inFilesSemi)
         int i = 0
         while i < n {
             string bytes = quiet.readBytes(strlist.segAt(inFilesSemi, i))
-            if str.contains(bytes, "fly.crypto") {
-                if str.contains(bytes, "SigningKey") || str.contains(bytes, "VerifyKey") {
-                    return true
-                }
+            string module = "fly.crypto"
+            if str.contains(bytes, "{module}.SecretKey") {
+                return 2
+            }
+            if str.contains(bytes, "{module}.SigningKey") || str.contains(bytes, "{module}.VerifyKey") {
+                found = 1
             }
             i = i + 1
         }
-        return false
+        return found
     }
 
     // dropHeaders — the ";"-list without any generated `.fly.h`. Those are
@@ -1587,9 +1617,11 @@ public class ToolChain {
         return ""
     }
 
-    // GetSignLibPath — macOS: the signatures without TLS; "" when absent.
-    public string GetSignLibPath() {
-        string p = path.join(this.codeGenOpts.getRuntimeLibDir(), "fly_tls_lib.sign.a")
+    // GetKeysLibPath — macOS: an archive of the keys of fly.crypto, "" when absent:
+    // "sign" holds the signatures, "keys" the encryption too, "cryptokit" the bridge
+    // the encryption calls.
+    public string GetKeysLibPath(const string part) {
+        string p = path.join(this.codeGenOpts.getRuntimeLibDir(), "fly_tls_lib.{part}.a")
         if fs.exists(p) {
             return p
         }
@@ -1719,16 +1751,24 @@ public class ToolChain {
                 tookReal = true
             }
         }
-        // macOS: the signatures of fly.crypto come from the Security framework. The
-        // TLS backend holds them too; the shared runtime, which serves programs it
-        // has not seen, always does.
+        // macOS: the signatures of fly.crypto come from the Security framework, the
+        // encryption from CryptoKit. The TLS backend holds them too.
         if this.t.isOSDarwin() {
-            if tookReal == false && (this.signs || this.linkingRt) {
-                string sign = this.GetSignLibPath()
-                if str.isEmpty(sign) == false {
-                    proc.argsAdd(h, sign)
+            bool ciphers = tookReal || this.keys == 2
+            if tookReal == false && (ciphers || this.keys == 1) {
+                string part = "sign"
+                if ciphers {
+                    part = "keys"
+                }
+                string lib = this.GetKeysLibPath(part)
+                if str.isEmpty(lib) == false {
+                    proc.argsAdd(h, lib)
                     tookReal = true
                 }
+            }
+            if ciphers && tookReal {
+                // the bridge to CryptoKit, which names its frameworks by itself
+                proc.argsAdd(h, this.GetKeysLibPath("cryptokit"))
             }
             if tookReal {
                 proc.argsAdd(h, "-framework")
