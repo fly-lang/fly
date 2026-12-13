@@ -194,7 +194,8 @@ SESSION="$D/session.bin"
 } > "$SESSION"
 
 OUT="$D/out.bin"
-with_timeout 120 "$EXE" < "$SESSION" > "$OUT"
+# the options an editor adds by itself (fly-lang/fly#460)
+with_timeout 120 "$EXE" --stdio --clientProcessId=1 < "$SESSION" > "$OUT"
 RC=$?
 
 failed=0

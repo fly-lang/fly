@@ -1,0 +1,283 @@
+import fly.args.Args
+import fly.args.ArgsError
+import fly.assert
+import fly.data.List
+import fly.str
+
+// ─────────────────────────────────────────────────────────────────────────────
+// ArgsSuite — fly.args (std/lib/args.fly, fly-lang/fly#460): each accepted form,
+// each failure by its constant and its message, and the text of help().
+//
+// Assert codes: 1xx accepted forms, 2xx failures of parse, 3xx names,
+// 4xx help, 5xx the arguments of this process.
+// ─────────────────────────────────────────────────────────────────────────────
+
+// sample — the options most cases use.
+private Args sample() {
+    Args a = new Args("fly-registry", "Serves Fly packages")
+    a.option("port", "p", "5000", "TCP port")
+    a.option("host", "", "", "address to listen on")
+    a.flag("once", "o", "serve one request and stop")
+    return a
+}
+
+// parsed — sample() after parse() of the words of `line`, separated by spaces.
+private Args parsed(const string line) {
+    Args a = sample()
+    List<string> words = str.split(line, " ")
+    a.parse(words)
+    delete words
+    return a
+}
+
+// state — port, host, once and the other arguments, as `5000||no|a,b`.
+private string state(const Args a) {
+    string once = "no"
+    if a.has("once") {
+        once = "yes"
+    }
+    return a.get("port") + "|" + a.get("host") + "|" + once + "|" + str.join(a.rest(), ",")
+}
+
+// after — state() after parsing `line`.
+private string after(const string line) {
+    Args a = parsed(line)
+    string s = state(a)
+    delete a
+    return s
+}
+
+// refused — the failure of parsing `line`, as `NAME: message`; "" for none.
+private string refused(const string line) {
+    string out = ""
+    Args a = sample()
+    List<string> words = str.split(line, " ")
+    handle {
+        a.parse(words)
+    }
+    if error {
+        if error.code == ArgsError.UNKNOWN_OPTION {
+            out = "UNKNOWN_OPTION: " + error.message
+        } elsif error.code == ArgsError.MISSING_VALUE {
+            out = "MISSING_VALUE: " + error.message
+        } elsif error.code == ArgsError.UNEXPECTED_VALUE {
+            out = "UNEXPECTED_VALUE: " + error.message
+        }
+    }
+    delete words
+    delete a
+    return out
+}
+
+// badDeclaration — the message when declaring `name` and `letter` next to the
+// options of sample() fails with BAD_DECLARATION; "" when it does not.
+private string badDeclaration(const string name, const string letter) {
+    string out = ""
+    Args a = sample()
+    handle {
+        a.flag(name, letter, "")
+    }
+    if error {
+        if error.code == ArgsError.BAD_DECLARATION {
+            out = error.message
+        }
+    }
+    delete a
+    return out
+}
+
+suite ArgsSuite {
+
+    void formsTest() {
+        case "no arguments: the defaults": {
+            Args a = sample()
+            assert.assertStr(state(a), "5000||no|", 101)
+            List<string> none = new List<string>()
+            a.parse(none)
+            string s = state(a)
+            bool given = a.has("port")
+            delete none
+            delete a
+            assert.assertStr(s, "5000||no|", 102)
+            assert.assertFalse(given, 103)
+        }
+        case "a value after a space, after =, with the short name": {
+            assert.assertStr(after("--port 80"), "80||no|", 104)
+            assert.assertStr(after("--port=80"), "80||no|", 105)
+            assert.assertStr(after("-p 80"), "80||no|", 106)
+        }
+        case "has says that the option was there, the default value too": {
+            Args a = parsed("--port 5000")
+            bool port = a.has("port")
+            bool host = a.has("host")
+            delete a
+            assert.assertTrue(port, 107)
+            assert.assertFalse(host, 108)
+        }
+        case "flags": {
+            assert.assertStr(after("--once"), "5000||yes|", 109)
+            assert.assertStr(after("-o"), "5000||yes|", 110)
+        }
+        case "the last one counts": {
+            assert.assertStr(after("--port 1 -p 2 --port=3"), "3||no|", 111)
+            assert.assertStr(after("--once --once"), "5000||yes|", 112)
+        }
+        case "other arguments, in order, among the options": {
+            assert.assertStr(after("a --port 80 b --once c"), "80||yes|a,b,c", 113)
+            assert.assertStr(after("a -"), "5000||no|a,-", 114)
+        }
+        case "everything after -- is an argument": {
+            assert.assertStr(after("--once -- --port 80 -- -x"), "5000||yes|--port,80,--,-x", 115)
+            assert.assertStr(after("--"), "5000||no|", 116)
+        }
+        case "after = the value is taken as it is": {
+            assert.assertStr(after("--host="), "5000||no|", 117)
+            assert.assertStr(after("--host=-a"), "5000|-a|no|", 118)
+            assert.assertStr(after("--host=a=b"), "5000|a=b|no|", 119)
+        }
+        case "a lone - is a value": {
+            assert.assertStr(after("--host - b"), "5000|-|no|b", 120)
+        }
+        case "an empty value is a value": {
+            Args a = sample()
+            List<string> words = new List<string>()
+            words.add("--port")
+            words.add("")
+            words.add("")
+            a.parse(words)
+            string s = state(a)
+            int others = (int)a.rest().size()
+            delete words
+            delete a
+            assert.assertStr(s, "||no|", 121)
+            assert.assertEqI(others, 1, 122)
+        }
+        case "a second parse forgets the first": {
+            Args a = parsed("--port 80 --once a")
+            List<string> words = str.split("b", " ")
+            a.parse(words)
+            string s = state(a)
+            delete words
+            delete a
+            assert.assertStr(s, "5000||no|b", 123)
+        }
+    }
+
+    void refusedTest() {
+        case "an option that was not declared": {
+            assert.assertStr(refused("--prot 8080"), "UNKNOWN_OPTION: unknown option '--prot'", 201)
+            assert.assertStr(refused("-x"), "UNKNOWN_OPTION: unknown option '-x'", 202)
+            assert.assertStr(refused("--por 1"), "UNKNOWN_OPTION: unknown option '--por'", 203)
+            assert.assertStr(refused("--p 1"), "UNKNOWN_OPTION: unknown option '--p'", 204)
+            assert.assertStr(refused("-port 1"), "UNKNOWN_OPTION: unknown option '-port'", 205)
+        }
+        case "the message leaves the value out": {
+            assert.assertStr(refused("--tokn=secret"), "UNKNOWN_OPTION: unknown option '--tokn'", 206)
+            assert.assertStr(refused("--once=secret"), "UNEXPECTED_VALUE: option '--once' takes no value", 207)
+        }
+        case "short names are not joined, to each other or to a value": {
+            assert.assertStr(refused("-op"), "UNKNOWN_OPTION: unknown option '-op'", 208)
+            assert.assertStr(refused("-p80"), "UNKNOWN_OPTION: unknown option '-p80'", 209)
+            assert.assertStr(refused("-p=80"), "UNKNOWN_OPTION: unknown option '-p'", 210)
+        }
+        case "a value that is missing": {
+            assert.assertStr(refused("--port"), "MISSING_VALUE: option '--port' needs a value", 211)
+            assert.assertStr(refused("-p"), "MISSING_VALUE: option '-p' needs a value", 212)
+            assert.assertStr(refused("--port --once"), "MISSING_VALUE: option '--port' needs a value", 213)
+            assert.assertStr(refused("--port -- 80"), "MISSING_VALUE: option '--port' needs a value", 214)
+            assert.assertStr(refused("--port -5"), "MISSING_VALUE: option '--port' needs a value", 215)
+        }
+        case "a value for a flag": {
+            assert.assertStr(refused("--once=1"), "UNEXPECTED_VALUE: option '--once' takes no value", 216)
+            assert.assertStr(refused("--once="), "UNEXPECTED_VALUE: option '--once' takes no value", 217)
+        }
+    }
+
+    void namesTest() {
+        case "get and has of a name that was not declared": {
+            Args a = sample()
+            string message = ""
+            string value = "untouched"
+            handle {
+                value = a.get("prot")
+            }
+            if error {
+                if error.code == ArgsError.NOT_DECLARED {
+                    message = error.message
+                }
+            }
+            bool hasFails = false
+            bool given = false
+            handle {
+                given = a.has("p")
+            }
+            if error {
+                hasFails = error.code == ArgsError.NOT_DECLARED
+            }
+            bool flagFails = false
+            handle {
+                value = a.get("once")
+            }
+            if error {
+                flagFails = error.code == ArgsError.NOT_DECLARED
+            }
+            delete a
+            assert.assertStr(message, "option 'prot' is not declared", 301)
+            assert.assertTrue(hasFails, 302)
+            assert.assertTrue(flagFails, 303)
+            assert.assertStr(value, "untouched", 304)
+            assert.assertFalse(given, 305)
+        }
+        case "a name that cannot be written": {
+            assert.assertStr(badDeclaration("--all", ""), "'--all' cannot name an option", 306)
+            assert.assertStr(badDeclaration("", "a"), "'' cannot name an option", 307)
+            assert.assertStr(badDeclaration("a=b", ""), "'a=b' cannot name an option", 308)
+            assert.assertStr(badDeclaration("all", "al"), "'al' cannot be the short name of 'all'", 309)
+            assert.assertStr(badDeclaration("all", "-"), "'-' cannot be the short name of 'all'", 310)
+        }
+        case "a name that is taken": {
+            assert.assertStr(badDeclaration("port", ""), "option 'port' is declared twice", 311)
+            assert.assertStr(badDeclaration("all", "p"), "the short name 'p' is declared twice", 312)
+            assert.assertStr(badDeclaration("all", "a"), "", 313)
+        }
+    }
+
+    void helpTest() {
+        case "the program and a line per option": {
+            Args a = sample()
+            string text = a.help()
+            delete a
+            string[] lines = {
+                "fly-registry - Serves Fly packages",
+                "",
+                "  -p, --port <value>  TCP port (default: 5000)",
+                "      --host <value>  address to listen on",
+                "  -o, --once          serve one request and stop"
+            }
+            string wanted = ""
+            for l in lines {
+                if wanted != "" {
+                    wanted += "\n"
+                }
+                wanted += l
+            }
+            assert.assertStr(text, wanted, 401)
+        }
+        case "nothing declared": {
+            Args a = new Args("tool", "")
+            string text = a.help()
+            delete a
+            assert.assertStr(text, "tool", 402)
+        }
+    }
+
+    void processTest() {
+        case "parse() reads this process, which was given no option of the sample": {
+            Args a = sample()
+            a.parse()
+            string port = a.get("port")
+            delete a
+            assert.assertStr(port, "5000", 501)
+        }
+    }
+}

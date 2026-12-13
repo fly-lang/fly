@@ -1,0 +1,288 @@
+import fly.assert
+import fly.csv
+import fly.csv.CsvError
+import fly.csv.CsvReader
+import fly.data.List
+import fly.str
+
+// ─────────────────────────────────────────────────────────────────────────────
+// CsvSuite — fly.csv (std/lib/csv.fly, fly-lang/fly#462): rows and fields, quotes,
+// line breaks, each failure by its constant, and what line() writes read back.
+//
+// shown() writes a whole text as `[a|b][c]`, so a case compares one string.
+//
+// Assert codes: 1xx plain rows, 2xx quotes, 3xx line breaks, 4xx failures,
+// 5xx line(), 6xx there and back.
+// ─────────────────────────────────────────────────────────────────────────────
+
+// shown — every row of `text`, its fields joined by `|`, in square brackets.
+private string shown(const string text, const string sep) {
+    string out = ""
+    List<string> row = new List<string>()
+    CsvReader r = new CsvReader(text, sep)
+    while r.next(row) {
+        out += "["
+        out += str.join(row, "|")
+        out += "]"
+    }
+    delete r
+    delete row
+    return out
+}
+
+// lineOf — line() of the one or two fields given.
+private string lineOf(const string a, const string b, const string sep) {
+    List<string> row = new List<string>()
+    row.add(a)
+    row.add(b)
+    string text = csv.line(row, sep)
+    delete row
+    return text
+}
+
+// lineOfOne — line() of a row with one field.
+private string lineOfOne(const string a) {
+    List<string> row = new List<string>()
+    row.add(a)
+    string text = csv.line(row, ",")
+    delete row
+    return text
+}
+
+// badQuote — the message of the failure that reading `text` ends with; "" when it
+// does not fail with BAD_QUOTE.
+private string badQuote(const string text) {
+    string message = ""
+    List<string> row = new List<string>()
+    CsvReader r = new CsvReader(text, ",")
+    handle {
+        while r.next(row) {
+            row.add("read")
+        }
+    }
+    if error {
+        if error.code == CsvError.BAD_QUOTE {
+            message = error.message
+        }
+    }
+    delete r
+    delete row
+    return message
+}
+
+// refusesSeparator — do both the reader and line() fail with BAD_SEPARATOR.
+private bool refusesSeparator(const string sep) {
+    bool reader = false
+    handle {
+        CsvReader r = new CsvReader("a", sep)
+        delete r
+    }
+    if error {
+        reader = error.code == CsvError.BAD_SEPARATOR
+    }
+    bool writer = false
+    List<string> row = new List<string>()
+    row.add("a")
+    string text = ""
+    handle {
+        text = csv.line(row, sep)
+    }
+    if error {
+        writer = error.code == CsvError.BAD_SEPARATOR
+    }
+    delete row
+    return reader && writer && text == ""
+}
+
+// comesBack — is the row of `a` and `b`, written twice with `eol` between, read
+// back as two equal rows.
+private bool comesBack(const string a, const string b, const string sep, const string eol) {
+    string one = lineOf(a, b, sep)
+    List<string> row = new List<string>()
+    CsvReader r = new CsvReader(one + eol + one, sep)
+    bool same = true
+    int rows = 0
+    while r.next(row) {
+        rows = rows + 1
+        bool two = row.size() == 2
+        if two == false {
+            same = false
+        } elsif row.get(0) != a || row.get(1) != b {
+            same = false
+        }
+    }
+    delete r
+    delete row
+    return same && rows == 2
+}
+
+suite CsvSuite {
+
+    void plainTest() {
+        case "fields and rows": {
+            assert.assertStr(shown("a,b,c\nd,e,f\n", ","), "[a|b|c][d|e|f]", 101)
+            assert.assertStr(shown("a\n", ","), "[a]", 102)
+        }
+        case "the last line needs no line break": {
+            assert.assertStr(shown("a,b\nc,d", ","), "[a|b][c|d]", 103)
+        }
+        case "an empty text has no rows": {
+            assert.assertStr(shown("", ","), "", 104)
+        }
+        case "empty fields at the start, in the middle, at the end": {
+            assert.assertStr(shown(",b,\n", ","), "[|b|]", 105)
+            assert.assertStr(shown("a,,c", ","), "[a||c]", 106)
+            assert.assertStr(shown(",", ","), "[|]", 107)
+            assert.assertStr(shown("a,", ","), "[a|]", 108)
+        }
+        case "rows may have different lengths": {
+            assert.assertStr(shown("a\nb,c\nd,e,f", ","), "[a][b|c][d|e|f]", 109)
+        }
+        case "spaces belong to the field": {
+            assert.assertStr(shown(" a , b ", ","), "[ a | b ]", 110)
+        }
+        case "other separators": {
+            assert.assertStr(shown("a;b,c", ";"), "[a|b,c]", 111)
+            assert.assertStr(shown("a\tb", "\t"), "[a|b]", 112)
+            assert.assertStr(shown("a\u{a7}b\u{a9}c\u{a7}", "\u{a7}"), "[a|b\u{a9}c|]", 113)
+        }
+        case "an empty line is a row of one empty field": {
+            assert.assertStr(shown("a\n\nb\n", ","), "[a][][b]", 114)
+            assert.assertStr(shown("a\n\n", ","), "[a][]", 115)
+        }
+        case "the mark before UTF-8 text is skipped, at the start only": {
+            assert.assertStr(shown("\xEF\xBB\xBFa,b", ","), "[a|b]", 116)
+            assert.assertStr(shown("\xEF\xBB\xBF\"a,b\"", ","), "[a,b]", 117)
+            assert.assertStr(shown("a,\xEF\xBB\xBFb", ","), "[a|\xEF\xBB\xBFb]", 118)
+        }
+        case "next empties the list it is given": {
+            List<string> row = new List<string>()
+            row.add("old")
+            CsvReader r = new CsvReader("a,b\nc", ",")
+            assert.assertTrue(r.next(row), 119)
+            assert.assertStr(str.join(row, "|"), "a|b", 120)
+            assert.assertTrue(r.next(row), 121)
+            assert.assertStr(str.join(row, "|"), "c", 122)
+            assert.assertFalse(r.next(row), 123)
+            assert.assertEqI((int)row.size(), 0, 124)
+            assert.assertFalse(r.next(row), 125)
+            delete r
+            delete row
+        }
+    }
+
+    void quoteTest() {
+        case "a separator inside quotes": {
+            assert.assertStr(shown("\"Rossi, Ada\",36", ","), "[Rossi, Ada|36]", 201)
+        }
+        case "doubled quotes": {
+            assert.assertStr(shown("\"say \"\"hi\"\"\",b", ","), "[say \"hi\"|b]", 202)
+            assert.assertStr(shown("\"\"\"\"", ","), "[\"]", 203)
+            assert.assertStr(shown("\"\"\"a\"\"b\"\"\"", ","), "[\"a\"b\"]", 204)
+        }
+        case "an empty field between quotes": {
+            assert.assertStr(shown("\"\",\"\"", ","), "[|]", 205)
+            assert.assertStr(shown("\"\"\n", ","), "[]", 206)
+        }
+        case "a quote inside a field without quotes is text": {
+            assert.assertStr(shown("5\" disk,b", ","), "[5\" disk|b]", 207)
+            assert.assertStr(shown("a, \"b\"", ","), "[a| \"b\"]", 208)
+        }
+    }
+
+    void breakTest() {
+        case "CRLF, and both in one text": {
+            assert.assertStr(shown("a,b\r\nc,d\r\n", ","), "[a|b][c|d]", 301)
+            assert.assertStr(shown("a\r\nb\nc", ","), "[a][b][c]", 302)
+            assert.assertStr(shown("\"a\"\r\n\"b\"\r\n", ","), "[a][b]", 303)
+            assert.assertStr(shown("a,\r\n,b", ","), "[a|][|b]", 304)
+        }
+        case "line breaks inside quotes are kept": {
+            assert.assertStr(shown("\"a\nb\",c\nd", ","), "[a\nb|c][d]", 305)
+            assert.assertStr(shown("\"a\r\nb\"\r\nc", ","), "[a\r\nb][c]", 306)
+        }
+        case "a CR alone is text": {
+            assert.assertStr(shown("a\rb,c\r", ","), "[a\rb|c\r]", 307)
+        }
+    }
+
+    void failureTest() {
+        case "a quote that is never closed names the line it opens on": {
+            assert.assertStr(badQuote("a,b\n\"c,d\ne\nf"), "line 2: the quote is never closed", 401)
+            assert.assertStr(badQuote("\""), "line 1: the quote is never closed", 402)
+            assert.assertStr(badQuote("\"a\"\""), "line 1: the quote is never closed", 403)
+        }
+        case "text after a closing quote": {
+            assert.assertStr(badQuote("\"a\"b"), "line 1: text after the closing quote", 404)
+            assert.assertStr(badQuote("\"a\" ,b"), "line 1: text after the closing quote", 405)
+            assert.assertStr(badQuote("\"a\"\r"), "line 1: text after the closing quote", 406)
+            assert.assertStr(badQuote("x\n\"a\nb\"c"), "line 3: text after the closing quote", 407)
+        }
+        case "the row is empty after a failure, and the reader fails again": {
+            List<string> row = new List<string>()
+            CsvReader r = new CsvReader("a\nb,\"c", ",")
+            bool more = r.next(row)
+            assert.assertTrue(more, 408)
+            int failures = 0
+            for i in 1..2 {
+                handle {
+                    more = r.next(row)
+                }
+                if error {
+                    if error.code == CsvError.BAD_QUOTE && error.message == "line 2: the quote is never closed" {
+                        failures = failures + 1
+                    }
+                }
+                assert.assertEqI((int)row.size(), 0, 409)
+            }
+            delete r
+            delete row
+            assert.assertEqI(failures, 2, 410)
+        }
+        case "a separator is one character, not a quote or a line break": {
+            assert.assertTrue(refusesSeparator(""), 411)
+            assert.assertTrue(refusesSeparator(",,"), 412)
+            assert.assertTrue(refusesSeparator("\""), 413)
+            assert.assertTrue(refusesSeparator("\n"), 414)
+            assert.assertTrue(refusesSeparator("\r"), 415)
+            assert.assertTrue(refusesSeparator("\r\n"), 416)
+            assert.assertFalse(refusesSeparator("\t"), 417)
+        }
+    }
+
+    void lineTest() {
+        case "quotes only where they are needed": {
+            assert.assertStr(lineOf("a", "b c", ","), "a,b c", 501)
+            assert.assertStr(lineOf("Rossi, Ada", "36", ","), "\"Rossi, Ada\",36", 502)
+            assert.assertStr(lineOf("Rossi, Ada", "a;b", ";"), "Rossi, Ada;\"a;b\"", 503)
+            assert.assertStr(lineOf("a\nb", "c\rd", ","), "\"a\nb\",\"c\rd\"", 504)
+            assert.assertStr(lineOf("say \"hi\"", "\"", ","), "\"say \"\"hi\"\"\",\"\"\"\"", 505)
+        }
+        case "empty fields": {
+            assert.assertStr(lineOf("", "", ","), ",", 506)
+            assert.assertStr(lineOfOne(""), "\"\"", 507)
+        }
+        case "no fields, no text": {
+            List<string> row = new List<string>()
+            string text = csv.line(row, ",")
+            delete row
+            assert.assertStr(text, "", 508)
+        }
+    }
+
+    void thereAndBackTest() {
+        case "what line writes is read back equal": {
+            string[] fields = {"", "a", " a ", "a,b", ";", "\t", "\"", "\"\"", "a\"b", "a\nb", "\n", "\r", "a\r\n",
+                    "\r\n\"x\",", "\xEF\xBB\xBF", "\xEF\xBB\xBFa", "\u{20ac}\u{a7}", "\u{a9}"}
+            for a in fields {
+                for b in fields {
+                    assert.assertTrue(comesBack(a, b, ",", "\n"), 601)
+                    assert.assertTrue(comesBack(a, b, ";", "\r\n"), 602)
+                    assert.assertTrue(comesBack(a, b, "\t", "\n"), 603)
+                    assert.assertTrue(comesBack(a, b, "\u{a7}", "\r\n"), 604)
+                }
+                assert.assertStr(shown(lineOfOne(a), ","), "[" + a + "]", 605)
+            }
+        }
+    }
+}

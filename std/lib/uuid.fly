@@ -1,0 +1,109 @@
+namespace fly.uuid
+
+import fly.crypto
+import fly.llvm
+import fly.runtime
+
+// ─────────────────────────────────────────────────────────────────────────────
+// fly.uuid — unique identifiers, the UUIDs of RFC 9562 (fly-lang/fly#461).
+//
+// An identifier is 128 bits written as 36 characters in lower case, in groups of
+// 8, 4, 4, 4 and 12 hex digits. The first digit of the third group is the
+// version, the first of the fourth (8, 9, a or b) the variant.
+//
+// The random bits come from the operating system (fly.crypto). An identifier is
+// still not a secret: it ends up in logs and addresses, and v7 also shows when it
+// was made. For a key or a token use crypto.randomBytes.
+//
+// Nothing here fails.
+// ─────────────────────────────────────────────────────────────────────────────
+
+// hexDigit — the character of a value 0..15, lower case.
+private byte hexDigit(const int v) {
+    if v < 10 {
+        return (byte)(48 + v)
+    }
+    return (byte)(87 + v)
+}
+
+// format — the text of the 16 bytes of `raw`, with the version and the variant
+// written over their bits. When `version` is 7 the first six bytes are `millis`,
+// the highest first.
+private string format(const string raw, const int version, const long millis) {
+    string res = ""
+    pointer p = 0
+    runtime.str_alloc(36, p)
+    int at = 0
+    int i = 0
+    while i < 16 {
+        byte b = 0
+        llvm.strByteAt(raw, i, b)
+        int v = b
+        v = v & 255
+        if version == 7 && i < 6 {
+            long part = (millis >> (40 - 8 * i)) & 255
+            v = (int)part
+        } elsif i == 6 {
+            v = (v & 15) | (version * 16)
+        } elsif i == 8 {
+            v = (v & 63) | 128
+        }
+        if i == 4 || i == 6 || i == 8 || i == 10 {
+            llvm.ptrPokeByte(p, at, 45)
+            at = at + 1
+        }
+        llvm.ptrPokeByte(p, at, hexDigit(v / 16))
+        llvm.ptrPokeByte(p, at + 1, hexDigit(v % 16))
+        at = at + 2
+        i = i + 1
+    }
+    llvm.strMake(p, 36, res)
+    return res
+}
+
+// v4 — an identifier of 122 random bits.
+public string v4() {
+    return format(crypto.randomBytes(16), 4, 0)
+}
+
+// v7 — an identifier that starts with the time, in milliseconds since 1970 of the
+// system's clock, followed by 74 random bits: in a sorted index the new ones stay
+// last. Two made in the same millisecond have no order, and a clock moved back
+// gives smaller ones.
+public string v7() {
+    long ns = 0
+    runtime.time_now_ns(ns)
+    return format(crypto.randomBytes(16), 7, ns / 1000000)
+}
+
+// isValid — is `s` written as an identifier: 36 characters, hex digits in either
+// case and hyphens in their places. Any version and variant is accepted, the nil
+// identifier (all zeros) too.
+public bool isValid(const string s) {
+    int n = 0
+    llvm.strSize(s, n)
+    if n != 36 {
+        return false
+    }
+    int i = 0
+    while i < 36 {
+        byte b = 0
+        llvm.strByteAt(s, i, b)
+        int c = b
+        c = c & 255
+        if i == 8 || i == 13 || i == 18 || i == 23 {
+            if c != 45 {
+                return false
+            }
+        } else {
+            bool digit = c >= 48 && c <= 57
+            bool upper = c >= 65 && c <= 70
+            bool lower = c >= 97 && c <= 102
+            if digit == false && upper == false && lower == false {
+                return false
+            }
+        }
+        i = i + 1
+    }
+    return true
+}

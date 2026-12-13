@@ -8,6 +8,7 @@
 # -----------------------------------------------------------------------------
 set -u
 cd "$(dirname "$0")/../.."
+. ci/linux/platform.sh
 
 STAGE="${STAGE:-2}"
 EXE=".fly/bootstrap/stage$STAGE/bin/fly-registry"
@@ -125,6 +126,20 @@ printf 'this is not a gzip archive at all' > "$TMP/junk.bin"
 build_request POST /v1/other/9.9.9 "$TOKEN" "$TMP/junk.bin" "$REQ"; serve_one "$REQ" "$RESP"
 check "$(head -c 32 "$RESP" | grep -q '400' && echo 1 || echo 0)" "a non-gzip publish body is rejected with 400"
 check "$([ ! -f "$STORAGE/other/9.9.9.tar.gz" ] && echo 1 || echo 0)" "the rejected upload left nothing on disk"
+
+# 9b. a command line it cannot read stops it before it listens, and the message
+# names the option (fly-lang/fly#460)
+refuses() {
+    want="$1"; shift
+    with_timeout 10 "$EXE" "$@" > /dev/null 2> "$TMP/refused.err"
+    rc=$?
+    check "$([ $rc -eq 1 ] && grep -qF -- "$want" "$TMP/refused.err" && echo 1 || echo 0)" "fly-registry $* stops: $(head -1 "$TMP/refused.err")"
+}
+refuses "unknown option '--prot'" --prot 8080
+refuses "option '--port' needs a value" --port
+refuses "option '--port' needs a number" --port abc
+refuses "option '--once' takes no value" --once=1
+refuses "unexpected argument '8080'" 8080
 
 # 10. a project fetches its dependency from the registry (fly-lang/fly#300).
 # The registry holds mypkg 1.0.0 and, published here, the free version
