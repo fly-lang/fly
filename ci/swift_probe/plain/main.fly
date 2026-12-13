@@ -1,0 +1,9 @@
+namespace probe.plain
+
+import fly.os.io
+
+// A program that does not use the bridge, linked with the bridge's directory:
+// nothing of Swift may end up in it.
+void main() {
+    io.printLn("no Swift here")
+}

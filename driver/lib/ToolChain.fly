@@ -757,6 +757,12 @@ public class ToolChain {
         if str.isEmpty(llvmLibDir) == false {
             proc.argsAdd(h, str.concat("-L", llvmLibDir))
         }
+        // An object compiled by swiftc names the Swift libraries it needs, and
+        // leaves their directory to whoever links it (fly-lang/fly#471). They
+        // are part of macOS; the path is looked up in the SDK.
+        if str.isEmpty(sdk) == false && path.isDir(path.join(sdk, "usr/lib/swift")) {
+            proc.argsAdd(h, "-L/usr/lib/swift")
+        }
 
         int ni = strlist.segCount(inFilesSemi)
         int i = 0

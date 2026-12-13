@@ -1,0 +1,96 @@
+namespace probe.swiftcall
+
+import fly.bridge.c.Args
+import fly.bridge.c.CLang
+import fly.codec
+import fly.mem
+import fly.os.io
+import fly.str
+
+// The Fly side of ci/linux/test_swift.sh (fly-lang/fly#471): it calls the two C
+// functions of bridge.swift and checks AES-256-GCM of CryptoKit against test
+// case 16 of the GCM specification (McGrew and Viega, "The Galois/Counter Mode
+// of Operation").
+
+struct GcmArgs : Args {
+    pointer key
+    pointer nonce
+    pointer text
+    int textLen
+    pointer aad
+    int aadLen
+    pointer out
+}
+
+// digitOf - the value of the hexadecimal digit at `i`, lower case.
+int digitOf(const string hex, const int i) {
+    int c = str.byteAt(hex, i)
+    if c >= 97 {
+        return c - 87
+    }
+    return c - 48
+}
+
+// bytesOf - the bytes a hexadecimal text names, in memory of their own.
+pointer bytesOf(const string hex) {
+    int n = str.len(hex) / 2
+    pointer p = mem.alloc(n)
+    int i = 0
+    while i < n {
+        mem.writeByte(p, i, (byte)(digitOf(hex, 2 * i) * 16 + digitOf(hex, 2 * i + 1)))
+        i = i + 1
+    }
+    return p
+}
+
+void main() {
+    string textHex = "d9313225f88406e5a55909c5aff5269a86a7a9531534f7da2e4c303d8a318a72"
+            + "1c3c0c95956809532fcf0e2449a6b525b16aedf5aa0de657ba637b39"
+    string wantHex = "522dc1f099567d07f47f37a32a84427d643a8cdcbfe5c0c97598a2bd2555d1aa"
+            + "8cb08e48590dbb3da7b08b1056828838c5f61e6393ba7a0abcc9f662"
+            + "76fc6ece0f4e1768cddf8853bb2d551b"
+    int textLen = 60
+    int sealedLen = 76
+
+    GcmArgs a = new GcmArgs()
+    a.key = bytesOf("feffe9928665731c6d6a8f9467308308feffe9928665731c6d6a8f9467308308")
+    a.nonce = bytesOf("cafebabefacedbaddecaf888")
+    a.text = bytesOf(textHex)
+    a.textLen = textLen
+    a.aad = bytesOf("feedfacedeadbeeffeedfacedeadbeefabaddad2")
+    a.aadLen = 20
+    pointer sealed = mem.alloc(sealedLen)
+    a.out = sealed
+
+    CLang lib = new CLang("flyswiftprobe")
+    int rc = -1
+    lib.call("fly_probe_seal", a, rc)
+    if rc != 0 {
+        fail 1, "seal answered {rc}"
+    }
+    string got = codec.hexEncode(str.fromBytes(sealed, sealedLen))
+    if str.equals(got, wantHex) == false {
+        fail 2, "seal gave {got}"
+    }
+
+    pointer back = mem.alloc(textLen)
+    a.text = sealed
+    a.out = back
+    lib.call("fly_probe_open", a, rc)
+    if rc != 0 {
+        fail 3, "open answered {rc}"
+    }
+    string text = codec.hexEncode(str.fromBytes(back, textLen))
+    if str.equals(text, textHex) == false {
+        fail 4, "open gave {text}"
+    }
+
+    // one bit of the tag changed: the Swift error comes back as a code
+    mem.writeByte(sealed, sealedLen - 1, 26)
+    lib.call("fly_probe_open", a, rc)
+    if rc != 1 {
+        fail 5, "open answered {rc} for a changed message"
+    }
+    delete lib
+    io.printLn("CryptoKit called from Fly")
+}
