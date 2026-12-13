@@ -1,0 +1,14 @@
+import fly.meta.*
+
+// The project of ci/*/test_shared_tls (fly-lang/fly#478): a dynamic library, a
+// program that asks for --tls and one that does not, built last.
+class Manifest : fly.meta.Manifest {
+    string name = "tls-probe"
+    string version = "0.1.0"
+
+    Target[] targets = {
+        { name = "greet", lib = "dynamic", srcDirs = { "greet" } },
+        { name = "app", srcDirs = { "app" }, libDirs = { "@out" }, flags = { "--tls" } },
+        { name = "plain", srcDirs = { "plain" }, libDirs = { "@out" } }
+    }
+}

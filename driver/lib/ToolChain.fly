@@ -335,8 +335,11 @@ public class ToolChain {
     }
 
     // prepareSharedRuntime — for a dynamic library or a program that links one,
-    // the shared runtime next to the output, linked when it is missing or older
-    // than an archive it is made of; it is then linked instead of the archives.
+    // the shared runtime next to the output, linked when it is missing, older than
+    // an archive it is made of, or without the TLS backend --tls asks for; it is
+    // then linked instead of the archives. Programs and libraries share it: the
+    // backend another one asked for stays when it is linked again for one that did
+    // not (fly-lang/fly#478).
     public bool prepareSharedRuntime(const string outFile) {
         bool wants = this.codeGenOpts.getShared() || strlist.segCount(this.codeGenOpts.getDynLibs()) > 0
         if wants == false {
@@ -347,9 +350,13 @@ public class ToolChain {
         }
         string dir = this.sharedRuntimeDir(outFile)
         string rt = this.sharedRuntimePath(dir)
-        if this.runtimeStale(rt) {
+        bool hadTls = this.runtimeHasTls(rt)
+        bool lacksTls = this.codeGenOpts.getEnableTls() && hadTls == false && str.isEmpty(this.GetTlsLibPath()) == false
+        if this.runtimeStale(rt) || lacksTls {
             bool wasShared = this.codeGenOpts.getShared()
+            bool wasTls = this.codeGenOpts.getEnableTls()
             this.codeGenOpts.setShared(true)
+            this.codeGenOpts.setEnableTls(wasTls || hadTls)
             this.linkingRt = true
             string base = this.sharedRuntimeBase(dir)
             bool ok = false
@@ -366,6 +373,7 @@ public class ToolChain {
             }
             this.linkingRt = false
             this.codeGenOpts.setShared(wasShared)
+            this.codeGenOpts.setEnableTls(wasTls)
             if ok == false {
                 io.printErrLn("error: cannot link the shared runtime '{rt}'")
                 return false
@@ -412,6 +420,20 @@ public class ToolChain {
         fly.os.fs.Stat ss = quiet.stat(this.GetStdLibPath())
         fly.os.fs.Stat us = quiet.stat(this.GetRuntimeLibPath())
         return rs.mtime_sec < ss.mtime_sec || rs.mtime_sec < us.mtime_sec
+    }
+
+    // runtimeHasTls — does the shared runtime at `rt` hold the real TLS backend? The
+    // file names the functions it takes from the system's library, Schannel on
+    // Windows and OpenSSL elsewhere, and the stub takes none.
+    public bool runtimeHasTls(const string rt) {
+        if fs.exists(rt) == false {
+            return false
+        }
+        string needs = "SSL_CTX_new"
+        if this.t.isOSWindows() {
+            needs = "AcquireCredentialsHandleA"
+        }
+        return str.contains(quiet.readBytes(rt), needs)
     }
 
     // addFlyRuntime — the runtime and the standard library of the link: the

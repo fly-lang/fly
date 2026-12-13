@@ -1,0 +1,5 @@
+namespace probe.greet
+
+public string hello() {
+    return "hello"
+}

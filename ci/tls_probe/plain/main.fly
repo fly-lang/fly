@@ -1,0 +1,7 @@
+import fly.os.io
+import probe.greet
+
+// A program built without --tls beside one that asks for it.
+void main() {
+    io.printLn(greet.hello())
+}
