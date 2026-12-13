@@ -315,19 +315,19 @@ suite RuntimeLinuxSuite {
         }
     }
 
-    // ── proc_exec: spawn a child + the error path ─────────────────────────────
+    // ── proc_spawn: start a child + the error path ─────────────────────────────
     void procTest() {
         case "a program that is not there is not started": {
             // the library looks for the program before it forks (fly-lang/fly#450)
-            pointer h = proc.argsNew()
+            List<string> h = new List<string>()
             handle {
-                proc.exec("rt_linux_no_such_program_zzz", h)
+                proc.run("rt_linux_no_such_program_zzz", h)
             }
             assert.assertTrue(error.code == ProcError.NOT_STARTED, 101)
             handle {
-                proc.exec("./rt_linux_no_such_program_zzz", h)
+                proc.run("./rt_linux_no_such_program_zzz", h)
             }
-            proc.argsFree(h)
+            delete h
             assert.assertTrue(error.code == ProcError.NOT_STARTED, 102)
         }
     }

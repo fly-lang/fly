@@ -279,7 +279,7 @@ public void os_error_set(const int code) {
 
 // freeKeep — free(p) that leaves the thread's error code as it is, for the caller
 // of a primitive that failed to read.
-private void freeKeep(const pointer p) {
+void freeKeep(const pointer p) {
     int e = 0
     fly.runtime.GetLastError(e)
     fly.runtime.free(p)
@@ -445,7 +445,7 @@ private void winOpenFlags(const int flags, int out) {
 
 // winWide — `s` (NUL-terminated, UTF-8) as a fresh UTF-16 buffer the caller
 // frees; 0 when it cannot be converted.
-private void winWide(const pointer s, pointer out) {
+void winWide(const pointer s, pointer out) {
     int n = 0
     fly.runtime.MultiByteToWideChar(65001, 0, s, 0 - 1, 0, 0, n)   // CP_UTF8; units, NUL included
     if n <= 0 {
@@ -500,7 +500,7 @@ private void winNarrowInto(const pointer w, const pointer buf, const ulong cap, 
 // frees, 0 when the path cannot be converted. GetFullPathNameW makes a long one
 // absolute (cwd, `.` and `..` resolved, `/` turned into `\`), which the prefix
 // requires: after `\\?\` the system takes the path literally.
-private void winWidePath(const pointer path, pointer out) {
+void winWidePath(const pointer path, pointer out) {
     pointer w = 0
     winWide(path, w)
     if w == 0 {
@@ -1921,7 +1921,7 @@ private void fillSlotLen(const pointer arr_base, const int idx, const pointer sr
 // spaces, tabs, quotes, backslashes and any UTF-8 text (fly-lang/fly#345). The
 // buffer is sized from the arguments. 0 when the line is longer than
 // CreateProcessW takes: 32767 UTF-16 units, the NUL included.
-private void winCmdLine(const pointer path, const pointer argv, pointer out) {
+void winCmdLine(const pointer path, const pointer argv, pointer out) {
     // A UTF-16 unit comes from four bytes at most: past this the line cannot fit,
     // and the positions below stay in an int. The exact count is the conversion's.
     long limit = 131068
@@ -2077,77 +2077,15 @@ private void winPutByte(const pointer buf, const int pos, const byte b) {
     }
 }
 
-// proc_exec — start `path` with the arguments of argv (argv[0] is the path again),
-// wait for it, return its exit code; -1 when the process cannot be started, which
-// includes a command line longer than Windows takes.
-public void proc_exec(const pointer path, const pointer argv, int out) {
-    pointer cmd = 0
-    winCmdLine(path, argv, cmd)
-    if cmd == 0 {
-        fly.runtime.SetLastError(206)               // ERROR_FILENAME_EXCED_RANGE: the command line is too long
-        out = 0 - 1
-        return
-    }
-    // STARTUPINFOW (104 B) zeroed, cb set; PROCESS_INFORMATION (24 B) zeroed.
-    pointer si = 0
-    fly.runtime.malloc(104, si)
-    if si == 0 {
-        fly.runtime.mem_oom()
-    }
-    zeroMem(si, 104)
-    llvm.ptrPokeInt(si, 0, 104)                    // si.cb
-    pointer pi = 0
-    fly.runtime.malloc(24, pi)
-    if pi == 0 {
-        fly.runtime.mem_oom()
-    }
-    zeroMem(pi, 24)
-    int ok = 0
-    fly.runtime.CreateProcessW(0, cmd, 0, 0, 1, 0, 0, 0, si, pi, ok)
-    if ok == 0 {
-        out = 0 - 1
-        freeKeep(cmd)
-        freeKeep(si)
-        freeKeep(pi)
-        return
-    }
-    pointer hProc = 0
-    long hpL = 0
-    llvm.ptrReadLong(pi, 0, hpL)                   // pi.hProcess @ 0
-    hProc = hpL
-    int w = 0
-    fly.runtime.WaitForSingleObject(hProc, 0 - 1, w)
-    pointer codep = 0
-    fly.runtime.malloc(4, codep)
-    if codep == 0 {
-        fly.runtime.mem_oom()
-    }
-    int gc = 0
-    fly.runtime.GetExitCodeProcess(hProc, codep, gc)
-    llvm.ptrReadInt(codep, 0, out)
-    long htL = 0
-    llvm.ptrReadLong(pi, 8, htL)                   // pi.hThread @ 8
-    int rc1 = 0
-    int rc2 = 0
-    fly.runtime.CloseHandle(htL, rc1)
-    fly.runtime.CloseHandle(hProc, rc2)
-    freeKeep(cmd)
-    freeKeep(si)
-    freeKeep(pi)
-    freeKeep(codep)
-}
-// proc_exec_redirect — proc_exec with the child's STDOUT redirected to outPath
-// (created/truncated), so a caller can capture a command's output with NO SHELL
-// involved. Returns the child exit code, or -1 on failure.
-//
-// This primitive is the reason command capture works on Windows at all: the
-// previous approach ran `sh -c "cmd > file"`, and there is no /bin/sh here — the
-// path normalisation below turns arg0 '/'→'\', so it became a nonexistent
-// `\bin\sh`. Every capture call site was therefore dead code on Windows.
-//
-// STDERR AND STDIN ARE INHERITED from this process, deliberately: a failing
-// command's diagnostics should reach the user. STARTF_USESTDHANDLES makes all
-// THREE handles mandatory, so the other two come from GetStdHandle.
+// The children of fly.os.proc are in runtime/lib/windows/proc_spawn.fly; here are the
+// command line and the run of one case of a suite.
+
+// proc_exec_capture — run a program and wait for it, its STDOUT to outPath and its
+// STDERR to errPath (created/truncated): a suite case that expects a crash
+// (fly-lang/fly#309). The result is its exit code, -1 when it cannot be started, and
+// the int at `crashed` becomes 1 when it ended with an NTSTATUS error code
+// (0xC0000000 and up: an access violation, a stack overflow…), which no Fly program
+// exits with. A pointer, not a second out: a call into fly.runtime returns one value.
 //
 // Two byte-laid structs, both easy to get wrong:
 //   SECURITY_ATTRIBUTES (24 B): nLength u32@0, lpSecurityDescriptor ptr@8,
@@ -2156,25 +2094,6 @@ public void proc_exec(const pointer path, const pointer argv, int out) {
 //       nothing inheritable to pass on and the child writes nowhere.
 //   STARTUPINFOW (104 B): cb u32@0, dwFlags u32@60, hStdInput ptr@80,
 //                         hStdOutput ptr@88, hStdError ptr@96
-public void proc_exec_redirect(const pointer path, const pointer argv, const pointer outPath, int out) {
-    winExecRedirect(path, argv, outPath, 0, out)
-}
-
-// proc_exec_redirect2 — proc_exec_redirect with the child's STDERR redirected
-// too, to errPath (created/truncated), so a caller can tell the two streams
-// apart (fly-lang/fly#305: the compiler's diagnostics and a program's run-time
-// errors go to stderr). Same results as proc_exec_redirect.
-public void proc_exec_redirect2(const pointer path, const pointer argv, const pointer outPath, const pointer errPath,
-        int out) {
-    winExecRedirect(path, argv, outPath, errPath, out)
-}
-
-// proc_exec_capture — proc_exec_redirect2 that tells a crash apart
-// (fly-lang/fly#309): the int at `crashed` becomes 1 when the child ended with an
-// NTSTATUS error code (0xC0000000 and up: an access violation, a stack
-// overflow…), which no Fly program exits with; the result is the exit code
-// either way. A pointer, not a second out: a call into fly.runtime returns one
-// value.
 public void proc_exec_capture(const pointer path, const pointer argv, const pointer outPath, const pointer errPath,
         const pointer crashed, int out) {
     winExecRedirect(path, argv, outPath, errPath, out)
@@ -2196,8 +2115,7 @@ public void proc_exit_status(const int code, int out) {
     out = code
 }
 
-// winExecRedirect — both: STDOUT to outPath, STDERR to errPath, or inherited
-// when errPath is 0.
+// winExecRedirect — what proc_exec_capture does.
 private void winExecRedirect(const pointer path, const pointer argv, const pointer outPath, const pointer errPath,
         int out) {
     // The command line first: one Windows does not take must not truncate outPath.
@@ -2305,99 +2223,6 @@ private void winExecRedirect(const pointer path, const pointer argv, const point
     freeKeep(codep)
 }
 
-// proc_start_log — start `path` with the arguments of argv and do NOT wait: its
-// STDOUT and STDERR both go to logPath (created/truncated), in the order the
-// child writes them; STDIN is inherited. The result is the child's process
-// handle for proc_wait_any, -1 when it cannot be started. fly build starts its
-// independent targets so (fly-lang/fly#72). The log handle is inheritable only
-// between its creation and CreateProcessW, on the one thread that starts
-// children: a child started later does not inherit an earlier child's log.
-public void proc_start_log(const pointer path, const pointer argv, const pointer logPath, pointer out) {
-    out = 0 - 1
-    pointer cmd = 0
-    winCmdLine(path, argv, cmd)
-    if cmd == 0 {
-        return
-    }
-    pointer sa = 0
-    fly.runtime.malloc(24, sa)
-    if sa == 0 {
-        fly.runtime.mem_oom()
-    }
-    zeroMem(sa, 24)
-    llvm.ptrPokeInt(sa, 0, 24)                     // nLength
-    llvm.ptrPokeInt(sa, 16, 1)                     // bInheritHandle = TRUE
-    pointer hLog = 0
-    // GENERIC_WRITE = 1073741824, CREATE_ALWAYS = 2
-    winCreateFile(logPath, 1073741824, sa, 2, hLog)
-    if hLog == 0 - 1 {
-        freeKeep(cmd)
-        freeKeep(sa)
-        return
-    }
-    pointer hIn = 0
-    fly.runtime.GetStdHandle(0 - 10, hIn)              // STD_INPUT_HANDLE
-    pointer si = 0
-    fly.runtime.malloc(104, si)
-    if si == 0 {
-        fly.runtime.mem_oom()
-    }
-    zeroMem(si, 104)
-    llvm.ptrPokeInt(si, 0, 104)                    // si.cb
-    llvm.ptrPokeInt(si, 60, 256)                   // dwFlags = STARTF_USESTDHANDLES
-    llvm.ptrPokeLong(si, 80, (long)hIn)
-    llvm.ptrPokeLong(si, 88, (long)hLog)
-    llvm.ptrPokeLong(si, 96, (long)hLog)
-    pointer pi = 0
-    fly.runtime.malloc(24, pi)
-    if pi == 0 {
-        fly.runtime.mem_oom()
-    }
-    zeroMem(pi, 24)
-    int ok = 0
-    fly.runtime.CreateProcessW(0, cmd, 0, 0, 1, 0, 0, 0, si, pi, ok)
-    int chl = 0
-    fly.runtime.CloseHandle(hLog, chl)                 // the child owns its copy
-    if ok != 0 {
-        long hpL = 0
-        llvm.ptrReadLong(pi, 0, hpL)                   // pi.hProcess @ 0
-        long htL = 0
-        llvm.ptrReadLong(pi, 8, htL)                   // pi.hThread @ 8
-        int cht = 0
-        fly.runtime.CloseHandle(htL, cht)
-        out = hpL
-    }
-    freeKeep(cmd)
-    freeKeep(sa)
-    freeKeep(si)
-    freeKeep(pi)
-}
-
-// proc_wait_any — wait for the first of the n processes whose handles (8 bytes
-// each, from proc_start_log) are at `handles` to end; the result is its index,
-// and the int at `code` its exit code. Its handle is closed. -1 when the wait
-// fails; at most 64 handles (MAXIMUM_WAIT_OBJECTS).
-public void proc_wait_any(const pointer handles, const int n, const pointer code, int out) {
-    out = 0 - 1
-    if n <= 0 || n > 64 {
-        return
-    }
-    int r = 0
-    fly.runtime.WaitForMultipleObjects(n, handles, 0, 0 - 1, r)
-    if r < 0 || r >= n {                           // WAIT_OBJECT_0 = 0
-        return
-    }
-    long hL = 0
-    llvm.ptrReadLong(handles, r * 8, hL)
-    pointer h = 0
-    h = hL
-    int gc = 0
-    fly.runtime.GetExitCodeProcess(h, code, gc)
-    int ch = 0
-    fly.runtime.CloseHandle(h, ch)
-    out = r
-}
-
 // cpu_count — the logical processors of every processor group
 // (GetActiveProcessorCount(ALL_PROCESSOR_GROUPS)), at least 1.
 public void cpu_count(int out) {
@@ -2416,7 +2241,7 @@ private void zeroMem(const pointer p, const int n) {
         i = i + 1
     }
 }
-private void appendCStr(const pointer buf, const int pos, const pointer src, int nextpos) {
+void appendCStr(const pointer buf, const int pos, const pointer src, int nextpos) {
     int p = pos
     int i = 0
     bool go = true

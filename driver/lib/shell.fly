@@ -5,6 +5,9 @@ import fly.str
 import fly.hash
 import fly.os.fs
 import fly.os.env
+import fly.os.io
+import fly.os.proc.Output
+import fly.data.List
 
 // ─────────────────────────────────────────────────────────────────────────────
 // subprocess helpers — NO SHELL.
@@ -21,9 +24,8 @@ import fly.os.env
 // fly.net.http, and gzip/ustar by fly.targz. git is the last external program
 // the driver invokes, and it stays by design.
 //
-// Output capture goes through fly.os.proc.execCapture, which redirects the
-// child's stdout to a file with no shell. Note that stderr is now INHERITED
-// rather than sent to /dev/null: a failing command's diagnostics reach the user.
+// What a program prints is read in memory (fly.os.proc.capture), and its errors reach
+// the user: they are printed again.
 // ─────────────────────────────────────────────────────────────────────────────
 
 // tmpRoot — the platform temp dir: TMPDIR, else TEMP, else /tmp (the current
@@ -62,25 +64,22 @@ public void dropTmpPath(const string p) {
     fs.dirDeleteAll(str.substring(p, 0, str.len(p) - 4))
 }
 
-// captureArgs — run `prog` with the ArgList `h` and return its stdout. The exit
-// code goes to `rcOut`; the output is returned even on a non-zero exit, which is
-// what the callers want (git prints a usable answer and still fails sometimes).
-public string captureArgs(const string prog, const pointer h, int rcOut) {
-    string tmp = tmpPath("flycap")
-    int rc = quiet.execCapture(prog, h, tmp)
-    rcOut = rc
-    string data = ""
-    if fs.exists(tmp) {
-        data = quiet.readStr(tmp)
+// captureArgs — run `prog` with these arguments and return its stdout. The exit code
+// goes to `rcOut`; the output is returned even on a non-zero exit, which is what the
+// callers want (git prints a usable answer and still fails sometimes).
+public string captureArgs(const string prog, const List<string> args, int rcOut) {
+    Output o = quiet.capture(prog, args)
+    rcOut = o.code
+    if str.isEmpty(o.err) == false {
+        io.printErr(o.err)
     }
-    dropTmpPath(tmp)
-    return data
+    return o.out
 }
 
-// runArgs — run `prog` with the ArgList `h`, output inherited; returns the exit
+// runArgs — run `prog` with these arguments, output inherited; returns the exit
 // code, or -1 if the program could not be spawned.
-public int runArgs(const string prog, const pointer h) {
-    return quiet.exec(prog, h)
+public int runArgs(const string prog, const List<string> args) {
+    return quiet.exec(prog, args)
 }
 
 // trimTrailingNewline — drop a single trailing '\n'/'\r\n' (command output tidy).

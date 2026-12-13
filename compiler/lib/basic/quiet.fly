@@ -2,6 +2,9 @@ namespace fly.compiler.basic.quiet
 
 import fly.os.fs
 import fly.os.proc
+import fly.os.proc.Command
+import fly.os.proc.Output
+import fly.os.proc.Process
 import fly.os.fs.DirEntry
 import fly.os.fs.Stat
 import fly.data.List
@@ -76,43 +79,47 @@ public void del(const string path) {
 // program and then another (a linker, git), and tells "not there" from "it
 // failed" by the result: here a program that cannot be started is -1.
 
-// exec — proc.exec; -1 when the program cannot be started.
-public int exec(const string prog, const pointer args) {
+// exec — proc.run; -1 when the program cannot be started.
+public int exec(const string prog, const List<string> args) {
     int rc = 0 - 1
     handle {
-        rc = proc.exec(prog, args)
+        rc = proc.run(prog, args)
     }
     return rc
 }
 
-// run — proc.run; -1 when the program cannot be started.
+// run — exec with no arguments.
 public int run(const string prog) {
-    return exec(prog, 0)
+    return exec(prog, null)
 }
 
-// execCapture — proc.execCapture; -1 when the program cannot be started.
-public int execCapture(const string prog, const pointer args, const string outPath) {
+// execTo — exec with its output in the file `outPath` and its errors in `errPath`; ""
+// leaves them those of this program.
+public int execTo(const string prog, const List<string> args, const string outPath, const string errPath) {
+    Command c = {program = prog, args = args, outFile = outPath, errFile = errPath}
     int rc = 0 - 1
     handle {
-        rc = proc.execCapture(prog, args, outPath)
+        rc = proc.run(c)
     }
     return rc
 }
 
-// execCaptureAll — proc.execCaptureAll; -1 when the program cannot be started.
-public int execCaptureAll(const string prog, const pointer args, const string outPath, const string errPath) {
-    int rc = 0 - 1
+// capture — proc.capture; the code is -1 when the program cannot be started.
+public Output capture(const string prog, const List<string> args) {
+    Output o = {code = 0 - 1}
     handle {
-        rc = proc.execCaptureAll(prog, args, outPath, errPath)
+        o = proc.capture(prog, args)
     }
-    return rc
+    return o
 }
 
-// start — proc.start; 0 when the program cannot be started.
-public pointer start(const string prog, const pointer args, const string logPath) {
-    pointer h = 0
+// start — a Process with its output and its errors in one file, in the order it writes
+// them; null when the program cannot be started.
+public Process start(const string prog, const List<string> args, const string logPath) {
+    Command c = {program = prog, args = args, outFile = logPath, errFile = logPath}
+    Process p = null
     handle {
-        h = proc.start(prog, args, logPath)
+        p = new Process(c)
     }
-    return h
+    return p
 }

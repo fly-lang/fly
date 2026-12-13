@@ -1,0 +1,569 @@
+namespace fly.os.time
+
+import fly.llvm
+import fly.runtime
+import fly.mem
+import fly.str
+import fly.os.env
+import fly.os.fs
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Zone — the time zones (fly-lang/fly#485): how far from UTC the clocks of a place
+// are, at any instant.
+//
+// The rules change every year by decision of the governments, so they are the system's,
+// and change with it: /usr/share/zoneinfo on Linux and macOS, icu.dll on Windows 10
+// version 1903 and later (runtime/lib/windows/zone_table.fly). Both become the same
+// table, so that everything below is one code for the three systems.
+//
+// The table is bytes in a string: 12 for each change of the clocks, the instant (8, in
+// seconds since 1970) and the offset from then on (4, in seconds), in order; the first
+// instant is the beginning of time. It goes up to the year 2500. The calendar repeats
+// itself every 400 years, and so does a zone after that.
+// ─────────────────────────────────────────────────────────────────────────────
+
+public struct Zone {
+    // "Europe/Rome"; "" when the system does not say which its own is
+    string name
+    string table                        // "" for UTC
+}
+
+// utc — the zone of UTC, which needs no data.
+public Zone utc() {
+    Zone z = {name = "UTC"}
+    return z
+}
+
+// zone — the time zone with this name in the IANA database, "Europe/Rome". A name that
+// does not exist, and a system without data, fail with TimeError.NO_ZONE.
+public Zone zone(const string name) {
+    if name == "UTC" {
+        return utc()
+    }
+    Zone z = {name = name}
+    if isZoneName(name) {
+        if str.equals(env.osname(), "windows") {
+            z.table = systemTable(name)
+        } else {
+            z.table = fileTable("/usr/share/zoneinfo/{name}")
+        }
+    }
+    if str.isEmpty(z.table) {
+        fail TimeError.NO_ZONE, "no time zone '{name}' on this system"
+    }
+    return z
+}
+
+// localZone — the time zone this system is set to. On Linux and macOS the variable TZ
+// comes first, a name or a rule ("CET-1CEST,M3.5.0,M10.5.0/3"), and a system that is set
+// to none is on UTC. One whose data is missing fails with TimeError.NO_ZONE.
+public Zone localZone() {
+    if str.equals(env.osname(), "windows") {
+        pointer buf = mem.alloc(512)
+        int n = 0
+        runtime.zone_local(buf, 512, n)
+        string name = str.fromBytes(buf, n)
+        mem.free(buf, 512)
+        if n == 0 {
+            fail TimeError.NO_ZONE, "this system does not say its time zone"
+        }
+        return zone(name)
+    }
+
+    bool given = false
+    string tz = ""
+    given, tz = env.find("TZ")
+    if given {
+        if str.startsWith(tz, ":") {
+            tz = str.substring(tz, 1, str.len(tz))
+        }
+        if str.isEmpty(tz) {
+            return utc()
+        }
+        if str.startsWith(tz, "/") {
+            return fileZone(tz)
+        }
+        if isZoneName(tz) && fs.exists("/usr/share/zoneinfo/{tz}") {
+            return zone(tz)
+        }
+        Zone ruled = {name = tz, table = ruleTable(tz)}
+        if str.isEmpty(ruled.table) {
+            fail TimeError.NO_ZONE, "no time zone '{tz}' on this system"
+        }
+        return ruled
+    }
+    if fs.exists("/etc/localtime") == false {
+        return utc()
+    }
+    return fileZone("/etc/localtime")
+}
+
+// fileZone — the zone of a file; its name is what follows "zoneinfo/" in the path it
+// leads to.
+private Zone fileZone(const string file) {
+    Zone z = {table = fileTable(file)}
+    if str.isEmpty(z.table) {
+        fail TimeError.NO_ZONE, "no time zone in '{file}'"
+    }
+    string at = file
+    handle {
+        at = fs.symlinkRead(file)
+    }
+    bool found = false
+    int i = 0
+    found, i = str.findLast(at, "zoneinfo/")
+    if found {
+        z.name = str.substring(at, i + 9, str.len(at))
+    }
+    return z
+}
+
+// offset — how many seconds the clocks of the zone are ahead of UTC at the instant `t`:
+// 7200 in Rome in summer.
+public int offset(const Zone zone, const Time t) {
+    return offsetAt(zone.table, t.sec)
+}
+
+// isZoneName — letters, digits and _ + - between slashes: no name leads out of the
+// directory of the zones.
+private bool isZoneName(const string name) {
+    int n = str.len(name)
+    if n == 0 || n > 100 {
+        return false
+    }
+    bool start = true
+    for i in 0..n - 1 {
+        byte b = str.byteAt(name, i)
+        bool letter = (b >= 65 && b <= 90) || (b >= 97 && b <= 122)
+        bool other = (b >= 48 && b <= 57) || b == 95 || b == 43 || b == 45
+        if b == 47 {
+            if start {
+                return false
+            }
+            start = true
+        } elsif letter || (other && start == false) {
+            start = false
+        } else {
+            return false
+        }
+    }
+    return start == false
+}
+
+// ── The table ────────────────────────────────────────────────────────────────
+
+private long instantOf(const string table, const int i) {
+    pointer p = 0
+    llvm.strGetPtr(table, p)
+    return mem.readLong(p, i * 12)
+}
+
+private int offsetOf(const string table, const int i) {
+    pointer p = 0
+    llvm.strGetPtr(table, p)
+    return mem.readInt(p, i * 12 + 8)
+}
+
+// entryAt — the last change at or before the instant `sec`.
+private int entryAt(const string table, const long sec) {
+    int low = 0
+    int high = str.len(table) / 12 - 1
+    while low < high {
+        int mid = (low + high + 1) / 2
+        if instantOf(table, mid) <= sec {
+            low = mid
+        } else {
+            high = mid - 1
+        }
+    }
+    return low
+}
+
+// within — how much to take from `sec` for it to be in the table: whole eras.
+private long within(const long sec) {
+    if sec < Table.LAST {
+        return 0
+    }
+    return ((sec - Table.LAST) / Table.ERA + 1) * Table.ERA
+}
+
+int offsetAt(const string table, const long sec) {
+    if str.isEmpty(table) {
+        return 0
+    }
+    return offsetOf(table, entryAt(table, sec - within(sec)))
+}
+
+// instantFrom — the instant at which the clocks of the zone show `local`, the seconds
+// since 1970 on those clocks. A time they show twice is the first of the two; one they
+// skip moves forward as they do.
+long instantFrom(const string table, const long local) {
+    if str.isEmpty(table) {
+        return local
+    }
+    long moved = within(local + 86400)
+    long l = local - moved
+    int n = str.len(table) / 12
+    int i = entryAt(table, l - 93600)                  // no clock is further than this
+    while true {
+        long t = l - offsetOf(table, i)
+        if i > 0 && t < instantOf(table, i) {
+            return l - offsetOf(table, i - 1) + moved  // skipped
+        }
+        if i == n - 1 || t < instantOf(table, i + 1) {
+            return t + moved
+        }
+        i = i + 1
+    }
+    return local
+}
+
+// Table — a table while it is made.
+class Table {
+
+    static const long BEGINNING = 0 - 9223372036854775807
+    static const long LAST = 16725225600       // 2500-01-01 UTC
+    static const int LAST_YEAR = 2500
+    static const long ERA = 12622780800        // the seconds of 400 years
+
+    pointer buf
+    int cap
+    int n
+
+    Table(const int cap) {
+        this.cap = cap
+        this.buf = mem.alloc(cap * 12)
+    }
+
+    // add — from `sec` on the offset is `off`.
+    void add(const long sec, const int off) {
+        if this.n > 0 && mem.readInt(this.buf, this.n * 12 - 4) == off {
+            return
+        }
+        if this.n < this.cap {
+            mem.writeLong(this.buf, this.n * 12, sec)
+            mem.writeInt(this.buf, this.n * 12 + 8, off)
+            this.n = this.n + 1
+        }
+    }
+
+    string text() {
+        return str.fromBytes(this.buf, this.n * 12)
+    }
+
+    delete() {
+        mem.free(this.buf, this.cap * 12)
+    }
+}
+
+// systemTable — the table the runtime makes from the library of the system, "" for a
+// zone it does not have.
+private string systemTable(const string name) {
+    int cap = 4096
+    pointer buf = mem.alloc(cap * 12)
+    pointer cname = mem.alloc(str.len(name) + 1)
+    pointer p = 0
+    llvm.strGetPtr(name, p)
+    mem.copy(cname, p, str.len(name))
+    mem.writeByte(cname, str.len(name), 0)
+    int n = 0
+    runtime.zone_table(cname, buf, cap, n)
+    string res = str.fromBytes(buf, n * 12)
+    mem.free(cname, str.len(name) + 1)
+    mem.free(buf, cap * 12)
+    return res
+}
+
+// ── The files of Linux and macOS (TZif, RFC 8536) ────────────────────────────
+
+// big — n bytes of `data` as a number, the first the greatest, with its sign.
+private long big(const string data, const int at, const int n) {
+    long v = 0
+    for i in 0..n - 1 {
+        long b = (long)str.byteAt(data, at + i) & 255
+        if i == 0 && b > 127 {
+            b = b - 256
+        }
+        v = (v << 8) | b
+    }
+    return v
+}
+
+// fileTable — the table of a file, "" when it is not one.
+private string fileTable(const string file) {
+    string d = ""
+    handle {
+        d = fs.readBytes(file)
+    }
+    int n = str.len(d)
+    if n < 44 || str.startsWith(d, "TZif") == false {
+        return ""
+    }
+    int at = 0
+    int wide = 4                                       // the bytes of an instant
+    if str.byteAt(d, 4) >= 50 {
+        // version 2 and later: the same again after this part, with instants of 8
+        at = 44 + blockSize(d, 0, 4)
+        wide = 8
+        if at < 0 || at + 44 > n {
+            return ""
+        }
+    }
+    long leaps = big(d, at + 28, 4)
+    long times = big(d, at + 32, 4)
+    long types = big(d, at + 36, 4)
+    long chars = big(d, at + 40, 4)
+    int size = blockSize(d, at, wide)
+    if size < 0 || at + 44 + size > n || types < 1 || leaps < 0 || chars < 0 {
+        return ""
+    }
+    int instants = at + 44
+    int kinds = instants + (int)times * wide
+    int infos = kinds + (int)times
+    Table t = new Table((int)times + 1200)
+    t.add(Table.BEGINNING, (int)big(d, infos, 4))
+    int i = 0
+    while i < (int)times {
+        int kind = (int)str.byteAt(d, kinds + i) & 255
+        if kind < types {
+            t.add(big(d, instants + i * wide, wide), (int)big(d, infos + kind * 6, 4))
+        }
+        i = i + 1
+    }
+    if wide == 8 {
+        // between two line ends, the rule from the last change on
+        int from = at + 44 + size + 1
+        int to = from
+        while to < n && str.byteAt(d, to) != 10 {
+            to = to + 1
+        }
+        if to < n && to > from {
+            long after = Table.BEGINNING
+            if times > 0 {
+                after = big(d, instants + ((int)times - 1) * 8, 8)
+            }
+            addRule(t, str.substring(d, from, to), after)
+        }
+    }
+    string res = t.text()
+    delete t
+    return res
+}
+
+// blockSize — the bytes after the header at `at`, -1 when its counts cannot be.
+private int blockSize(const string d, const int at, const int wide) {
+    long total = 0
+    int[] each = {1, 1, wide + 4, wide + 1, 6, 1}      // of the six counts of the header
+    for i in 0..5 {
+        long count = big(d, at + 20 + i * 4, 4)
+        if count < 0 || count > 1000000 {
+            return 0 - 1
+        }
+        total = total + count * each[i]
+    }
+    return (int)total
+}
+
+// ── Rules: "CET-1CEST,M3.5.0,M10.5.0/3" (POSIX, TZ) ──────────────────────────
+
+// ruleTable — the table of a rule alone, "" when the text is not one.
+private string ruleTable(const string rule) {
+    Table t = new Table(1400)
+    bool good = addRule(t, rule, Table.BEGINNING)
+    string res = t.text()
+    delete t
+    if good == false {
+        return ""
+    }
+    return res
+}
+
+// Rule — where the reading of a rule has come.
+class Rule {
+    string text
+    int at
+    bool bad
+
+    int peek() {
+        if this.at >= str.len(this.text) {
+            return 0
+        }
+        return (int)str.byteAt(this.text, this.at) & 255
+    }
+
+    // name — a name of at least three letters, or anything between < and >.
+    void name() {
+        int from = this.at
+        if this.peek() == 60 {
+            while this.peek() != 62 && this.peek() != 0 {
+                this.at = this.at + 1
+            }
+            this.bad = this.bad || this.peek() == 0
+            this.at = this.at + 1
+            return
+        }
+        while (this.peek() >= 65 && this.peek() <= 90) || (this.peek() >= 97 && this.peek() <= 122) {
+            this.at = this.at + 1
+        }
+        this.bad = this.bad || this.at - from < 3
+    }
+
+    int number() {
+        int v = 0
+        int from = this.at
+        while this.peek() >= 48 && this.peek() <= 57 && this.at - from < 4 {
+            v = v * 10 + this.peek() - 48
+            this.at = this.at + 1
+        }
+        this.bad = this.bad || this.at == from
+        return v
+    }
+
+    // clock — hours, minutes and seconds as seconds, with a sign: "-3:30".
+    int clock() {
+        int sign = 1
+        if this.peek() == 45 || this.peek() == 43 {
+            if this.peek() == 45 {
+                sign = 0 - 1
+            }
+            this.at = this.at + 1
+        }
+        int v = this.number() * 3600
+        int unit = 60
+        while this.peek() == 58 && unit > 0 {
+            this.at = this.at + 1
+            v = v + this.number() * unit
+            unit = unit / 60
+        }
+        return sign * v
+    }
+
+    bool take(const int b) {
+        if this.peek() != b {
+            return false
+        }
+        this.at = this.at + 1
+        return true
+    }
+}
+
+// Change — when the clocks change in a year: the day, and the second of that day.
+struct Change {
+    int kind                            // 0 "Mm.w.d", 1 "Jn", 2 "n"
+    int month
+    int week
+    int day
+    int clock = 7200
+}
+
+private Change changeOf(const Rule r) {
+    Change c = new Change()
+    if r.take(77) {
+        c.month = r.number()
+        r.bad = r.bad || r.take(46) == false
+        c.week = r.number()
+        r.bad = r.bad || r.take(46) == false
+        c.day = r.number()
+        r.bad = r.bad || c.month < 1 || c.month > 12 || c.week < 1 || c.week > 5 || c.day > 6
+    } elsif r.take(74) {
+        c.kind = 1
+        c.day = r.number()
+        r.bad = r.bad || c.day < 1 || c.day > 365
+    } else {
+        c.kind = 2
+        c.day = r.number()
+        r.bad = r.bad || c.day > 365
+    }
+    if r.take(47) {
+        c.clock = r.clock()
+    }
+    return c
+}
+
+// dayOf — the day of a change in a year, in days since 1970.
+private long dayOf(const Change c, const int year) {
+    long first = daysFrom(year, 1, 1)
+    if c.kind == 2 {
+        return first + c.day
+    }
+    if c.kind == 1 {
+        // the 29th of February is never counted
+        bool leap = daysFrom(year, 3, 1) - first == 60
+        if leap && c.day > 59 {
+            return first + c.day
+        }
+        return first + c.day - 1
+    }
+    first = daysFrom(year, c.month, 1)
+    long next = daysFrom(year + c.month / 12, c.month % 12 + 1, 1)
+    // 1970-01-01 was a Thursday
+    long weekday = (first + 4) % 7
+    if weekday < 0 {
+        weekday = weekday + 7
+    }
+    long day = first + (c.day - weekday + 7) % 7 + (c.week - 1) * 7
+    while day >= next {
+        day = day - 7
+    }
+    return day
+}
+
+// addRule — the changes a rule makes after the instant `after`, up to the end of the
+// table; false when the text is not a rule.
+private bool addRule(const Table t, const string text, const long after) {
+    Rule r = new Rule()
+    r.text = text
+    r.name()
+    int std = 0 - r.clock()
+    int dst = std
+    bool changes = r.at < str.len(text)
+    Change start = {month = 3, week = 2}
+    Change end = {month = 11, week = 1}
+    if changes {
+        r.name()
+        dst = std + 3600
+        if r.peek() != 44 && r.peek() != 0 {
+            dst = 0 - r.clock()
+        }
+        if r.take(44) {
+            start = changeOf(r)
+            r.bad = r.bad || r.take(44) == false
+            end = changeOf(r)
+        }
+    }
+    bool good = r.bad == false && r.at == str.len(text)
+    delete r
+    if good == false {
+        return false
+    }
+    if changes == false {
+        t.add(after, std)
+        return true
+    }
+    if after == Table.BEGINNING {
+        t.add(after, std)
+    }
+    int year = 1900
+    if after > Table.BEGINNING {
+        year = yearOf(after)
+    }
+    while year < Table.LAST_YEAR {
+        long on = dayOf(start, year) * 86400 + start.clock - std
+        long off = dayOf(end, year) * 86400 + end.clock - dst
+        if on < off {
+            addAfter(t, on, dst, after)
+            addAfter(t, off, std, after)
+        } else {
+            addAfter(t, off, std, after)
+            addAfter(t, on, dst, after)
+        }
+        year = year + 1
+    }
+    return true
+}
+
+private void addAfter(const Table t, const long sec, const int off, const long after) {
+    if sec > after {
+        t.add(sec, off)
+    }
+}

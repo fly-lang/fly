@@ -660,7 +660,9 @@ esac
 if [ "$(uname -m)" = x86_64 ]; then
     (cd "$C" && "$FLY" -S -o small.s > /dev/null 2>&1 && "$FLY" --mcmodel large -S -o large.s > /dev/null 2>&1) \
         || { echo "  FAIL  --mcmodel large -S"; exit 1; }
-    if ! grep -q movabs "$C/large.s" || grep -q movabs "$C/small.s"; then
+    # movabsq $name is an address; movabsq $123 is a number too long for another form
+    if ! grep -q 'movabsq\{0,1\}[[:space:]]*\$[^0-9-]' "$C/large.s" ||
+        grep -q 'movabsq\{0,1\}[[:space:]]*\$[^0-9-]' "$C/small.s"; then
         echo "  FAIL  --mcmodel large does not change the code"
         exit 1
     fi

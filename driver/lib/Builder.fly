@@ -8,7 +8,6 @@ import fly.os.path
 import fly.os.fs
 import fly.os.fs.DirEntry
 import fly.os.io
-import fly.os.proc
 import fly.data.List
 import fly.compiler.frontend.installDir
 import fly.compiler.basic.strlist
@@ -408,32 +407,32 @@ public class Builder {
             const string extra, const string label) {
         fs.dirCreateAll(this.outDir(), 493)
 
-        pointer h = proc.argsNew()
+        List<string> h = new List<string>()
         // profile: -O<n> [--debug-symbols] — same source of truth as profileFlags()
         BuildProfile bp = this.activeProfile()
-        proc.argsAdd(h, "-O{bp.getOptLevel()}")
+        h.add("-O{bp.getOptLevel()}")
         if bp.getDebugInfo() {
-            proc.argsAdd(h, "--debug-symbols")
+            h.add("--debug-symbols")
         }
         if bp.getWarningsAsErrors() {
-            proc.argsAdd(h, "--warnings-as-errors")
+            h.add("--warnings-as-errors")
         }
         if bp.getErrorTrace() == false {
-            proc.argsAdd(h, "--no-error-trace")
+            h.add("--no-error-trace")
         }
         if bp.getTraceCalls() {
-            proc.argsAdd(h, "--trace-calls")
+            h.add("--trace-calls")
         }
         List<string> pairs = this.prefixMapPairs(bp.getDebugPrefixMap())
         int pk = 0
         while pk < pairs.size() {
-            proc.argsAdd(h, str.concat("--debug-prefix-map=", pairs.get(pk)))
+            h.add(str.concat("--debug-prefix-map=", pairs.get(pk)))
             pk = pk + 1
         }
         // [link].libs → --link-lib=<name>
         int i = 0
         while i < this.manifest.linkLibCount() {
-            proc.argsAdd(h, str.concat("--link-lib=", this.manifest.linkLibAt(i)))
+            h.add(str.concat("--link-lib=", this.manifest.linkLibAt(i)))
             i = i + 1
         }
         // FLYLANG_LIB — directory holding fly_std_lib.a / fly_runtime_lib.a (else the
@@ -441,31 +440,31 @@ public class Builder {
         string libDir = ""
         _, libDir = env.find("FLYLANG_LIB")
         if str.isEmpty(libDir) == false {
-            proc.argsAdd(h, "--runtime-lib-dir")
-            proc.argsAdd(h, libDir)
+            h.add("--runtime-lib-dir")
+            h.add(libDir)
         }
         if str.isEmpty(this.targetTriple) == false {
-            proc.argsAdd(h, str.concat("--target=", this.targetTriple))
+            h.add(str.concat("--target=", this.targetTriple))
         }
         if str.isEmpty(extra) == false {
-            proc.argsAdd(h, extra)
+            h.add(extra)
         }
         // the libraries of the dependencies: their headers resolve imports,
         // their archives are linked
         int dl = 0
         while dl < this.depLibDirs.size() {
-            proc.argsAdd(h, "-L")
-            proc.argsAdd(h, this.depLibDirs.get(dl))
+            h.add("-L")
+            h.add(this.depLibDirs.get(dl))
             dl = dl + 1
         }
         // what of them it may import (fly-lang/fly#416)
         if this.indirectNs.size() > 0 {
-            proc.argsAdd(h, "--package-name")
-            proc.argsAdd(h, this.importPkg)
+            h.add("--package-name")
+            h.add(this.importPkg)
             int ii = 0
             while ii < this.indirectNs.size() {
-                proc.argsAdd(h, "--indirect-ns")
-                proc.argsAdd(h, this.indirectNs.get(ii))
+                h.add("--indirect-ns")
+                h.add(this.indirectNs.get(ii))
                 ii = ii + 1
             }
         }
@@ -473,53 +472,53 @@ public class Builder {
             List<string> tl = t.getLinkLibs()
             int li = 0
             while li < tl.size() {
-                proc.argsAdd(h, str.concat("--link-lib=", tl.get(li)))
+                h.add(str.concat("--link-lib=", tl.get(li)))
                 li = li + 1
             }
             List<string> ld = t.getLibDirs()
             int di = 0
             while di < ld.size() {
-                proc.argsAdd(h, "-L")
-                proc.argsAdd(h, this.projectPath(ld.get(di)))
+                h.add("-L")
+                h.add(this.projectPath(ld.get(di)))
                 di = di + 1
             }
             List<string> tf = t.getFlags()
             int fi = 0
             while fi < tf.size() {
-                proc.argsAdd(h, this.expandOut(tf.get(fi)))
+                h.add(this.expandOut(tf.get(fi)))
                 fi = fi + 1
             }
             string entry = this.entryOf(t)
             if str.isEmpty(entry) == false {
-                proc.argsAdd(h, "--entry")
-                proc.argsAdd(h, path.absolute(entry))
+                h.add("--entry")
+                h.add(path.absolute(entry))
             }
             List<string> rp = t.getRpaths()
             int pi = 0
             while pi < rp.size() {
-                proc.argsAdd(h, "--rpath")
-                proc.argsAdd(h, this.expandOut(rp.get(pi)))
+                h.add("--rpath")
+                h.add(this.expandOut(rp.get(pi)))
                 pi = pi + 1
             }
         }
         // an executable and a dynamic library keep their object: stage 3 compares
         // those of fly and of the compiler library (fly-lang/fly#354)
         if this.keepObjects && (t == null || t.isBin() || str.equals(t.getLib(), "dynamic")) {
-            proc.argsAdd(h, "--keep-object")
+            h.add("--keep-object")
         }
-        proc.argsAdd(h, "-o")
-        proc.argsAdd(h, output)
+        h.add("-o")
+        h.add(output)
         if str.isEmpty(outDirArg) == false {
-            proc.argsAdd(h, "--out-dir")
-            proc.argsAdd(h, outDirArg)
+            h.add("--out-dir")
+            h.add(outDirArg)
         }
         // DIRECTORY CLI: no positional source — the first root is where main() is
         // discovered (or, with --lib, the whole directory compiled); the others
         // resolve imports.
         int ri = 0
         while ri < roots.size() {
-            proc.argsAdd(h, "--src-dir")
-            proc.argsAdd(h, roots.get(ri))
+            h.add("--src-dir")
+            h.add(roots.get(ri))
             ri = ri + 1
         }
 
@@ -531,7 +530,7 @@ public class Builder {
         }
         io.printLn(str.concat("  fly ", label))
         int rc = quiet.exec(this.getFlyBinary(), h)
-        proc.argsFree(h)
+        delete h
         return rc == 0
     }
 

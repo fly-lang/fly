@@ -80,6 +80,10 @@ public void _NSGetEnviron(pointer out) {}
 // process / threads
 public void fork(int out) {}
 public void execv(const pointer path, const pointer argv, int out) {}
+public void execve(const pointer path, const pointer argv, const pointer envp, int out) {}
+public void pipe(const pointer fds, int out) {}
+public void kill(const int pid, const int sig, int out) {}
+public void proc_listchildpids(const int pid, const pointer buf, const int size, int out) {}
 public void waitpid(const int pid, const pointer status, const int options, int out) {}
 public void dup2(const int oldfd, const int newfd, int out) {}
 public void sysconf(const int name, long out) {}
@@ -989,33 +993,17 @@ private void fillSlotFromCStr(const pointer arr_base, const int idx, const point
 }
 
 // ── Process / concurrency ─────────────────────────────────────────────────────
-// proc_exec_redirect — proc_exec with the child's STDOUT redirected to outPath
-// (created/truncated), so a caller can capture a command's output with NO SHELL
-// involved. Returns the child exit code, 128+signo if signalled, -1 on failure.
-//
-// STDERR IS INHERITED, deliberately: a failing command's diagnostics should reach
-// the user rather than vanish into /dev/null as the old shell form sent them.
+// The children of fly.os.proc are in runtime/lib/posix/proc_spawn.fly; here is what
+// macOS does its own way, and the run of one case of a suite.
+
+// proc_exec_capture — run a program and wait for it, its STDOUT to outPath and its
+// STDERR to errPath (created/truncated): a suite case that expects a crash
+// (fly-lang/fly#309). The result is its exit status, and the int at `crashed` becomes
+// 0; or 128 + the signal that ended it, and 1. -1 when it cannot be started, 127 when
+// execv fails. A pointer, not a second out: a call into fly.runtime returns one value.
 //
 // The open flags are the BSD ones and DIFFER from Linux:
 // O_WRONLY|O_CREAT|O_TRUNC is 1|512|1024 = 1537 here, 1|64|512 = 577 there.
-public void proc_exec_redirect(const pointer path, const pointer argv, const pointer outPath, int out) {
-    posixExecRedirect(path, argv, outPath, 0, 0, out)
-}
-
-// proc_exec_redirect2 — proc_exec_redirect with the child's STDERR redirected
-// too, to errPath (created/truncated), so a caller can tell the two streams
-// apart (fly-lang/fly#305: the compiler's diagnostics and a program's run-time
-// errors go to stderr). Same results as proc_exec_redirect.
-public void proc_exec_redirect2(const pointer path, const pointer argv, const pointer outPath, const pointer errPath,
-        int out) {
-    posixExecRedirect(path, argv, outPath, errPath, 0, out)
-}
-
-// proc_exec_capture — proc_exec_redirect2 that tells a crash apart
-// (fly-lang/fly#309): the int at `crashed` becomes 1 when a signal ended the
-// child (the result is then 128 + the signal's number), 0 when it exited (the
-// result is its exit status). A pointer, not a second out: a call into
-// fly.runtime returns one value.
 public void proc_exec_capture(const pointer path, const pointer argv, const pointer outPath, const pointer errPath,
         const pointer crashed, int out) {
     posixExecRedirect(path, argv, outPath, errPath, crashed, out)
@@ -1036,10 +1024,7 @@ public void proc_exit_status(const int code, int out) {
     out = code & 255
 }
 
-// posixExecRedirect — both: STDOUT to outPath, STDERR to errPath, or inherited
-// when errPath is 0. When `crashed` is not 0, the int there becomes 1 when a
-// signal ended the child, 0 otherwise (a pointer: a call between fly.runtime
-// functions returns only its first out).
+// posixExecRedirect — what proc_exec_capture does.
 private void posixExecRedirect(const pointer path, const pointer argv, const pointer outPath, const pointer errPath,
         const pointer crashed, int out) {
     if crashed != 0 {
@@ -1102,119 +1087,77 @@ private void posixExecRedirect(const pointer path, const pointer argv, const poi
         }
     }
 }
-public void proc_exec(const pointer path, const pointer argv, int out) {
-    int pid = 0
-    fly.runtime.fork(pid)
-    if pid < 0 {
-        out = 0 - 1
-        return
-    }
-    if pid == 0 {
+
+// procPipeOpen — a pipe whose two ends are closed in a child that becomes another
+// program: the end to read and the end to write go to the two ints at `fds`. macOS has
+// no pipe2: a child another thread starts between the two calls keeps them.
+public void procPipeOpen(const pointer fds, int out) {
+    fly.runtime.pipe(fds, out)
+    if out == 0 {
+        fly.runtime.procOwn(fds)
+        fly.runtime.procOwn(fds + 4)
+        int w = 0
+        llvm.ptrReadInt(fds, 4, w)
         int rc = 0
-        fly.runtime.execv(path, argv, rc)
-        fly.runtime._exit(127)
+        fly.runtime.fcntl(w, 73, 0, 0, 0, 0, 0, 0, 1, rc)  // F_SETNOSIGPIPE: a write nobody reads fails
     }
-    pointer status = 0
-    fly.runtime.malloc(4, status)
-    if status == 0 {
-        fly.runtime.mem_oom()
-    }
-    int r = 0
-    fly.runtime.waitpid(pid, status, 0, r)
-    if r < 0 {
-        fly.runtime.free(status)
-        out = 0 - 1
-        return
-    }
-    int st = 0
-    llvm.ptrReadInt(status, 0, st)
-    fly.runtime.free(status)
-    int low = st & 127
-    if low == 0 {
-        int ex = st >> 8
-        out = ex & 255
-    } else {
-        out = 128 + low
-    }
-}
-// proc_start_log — start `path` with the arguments of argv and do NOT wait: its
-// STDOUT and STDERR both go to logPath (created/truncated), in the order the
-// child writes them. The result is the child's handle (its pid) for
-// proc_wait_any, -1 when it cannot be started (127 is the exit code of a child
-// whose execv or log file fails). fly build starts its independent targets so
-// (fly-lang/fly#72).
-public void proc_start_log(const pointer path, const pointer argv, const pointer logPath, pointer out) {
-    int pid = 0
-    fly.runtime.fork(pid)
-    if pid < 0 {
-        out = 0 - 1
-        return
-    }
-    if pid == 0 {
-        int fd = 0
-        fly.runtime.open(logPath, 1537, 420, 0, 0, 0, 0, 0, 420, fd)
-        if fd < 0 {
-            fly.runtime._exit(127)
-        }
-        int d = 0
-        fly.runtime.dup2(fd, 1, d)
-        int d2 = 0
-        fly.runtime.dup2(fd, 2, d2)
-        int cr = 0
-        fly.runtime.close(fd, cr)
-        int rc = 0
-        fly.runtime.execv(path, argv, rc)
-        fly.runtime._exit(127)
-    }
-    out = pid
 }
 
-// proc_wait_any — wait for the first of the n processes whose handles (8 bytes
-// each, from proc_start_log) are at `handles` to end; the result is its index,
-// and the int at `code` its exit code (128+signo when a signal ended it). -1 when
-// there is nothing to wait for. A child that is not in the list is reaped and
-// passed over.
-public void proc_wait_any(const pointer handles, const int n, const pointer code, int out) {
-    out = 0 - 1
-    if n <= 0 {
+// procOwn — no child that becomes another program keeps the descriptor at `at`. One of
+// 0, 1 and 2, when this process has closed its own, becomes another: a child puts its
+// pipes there.
+public void procOwn(const pointer at) {
+    int fd = 0
+    llvm.ptrReadInt(at, 0, fd)
+    int r = 0
+    if fd > 2 {
+        fly.runtime.fcntl(fd, 2, 0, 0, 0, 0, 0, 0, 1, r)   // F_SETFD, FD_CLOEXEC
         return
     }
-    pointer status = 0
-    fly.runtime.malloc(4, status)
-    if status == 0 {
-        fly.runtime.mem_oom()
+    int high = 0
+    fly.runtime.fcntl(fd, 67, 0, 0, 0, 0, 0, 0, 3, high)   // F_DUPFD_CLOEXEC
+    fly.runtime.close(fd, r)
+    llvm.ptrPokeInt(at, 0, high)
+}
+
+// procNoWait — an operation on `fd` that would wait fails instead.
+public void procNoWait(const int fd) {
+    int r = 0
+    fly.runtime.fcntl(fd, 4, 0, 0, 0, 0, 0, 0, 4, r)       // F_SETFL, O_NONBLOCK
+}
+
+// procWrite — write to a pipe that nobody may read any more: that is a failure
+// (EPIPE), not the signal that would end this process (procPipeOpen).
+public void procWrite(const int fd, const pointer buf, const int n, long out) {
+    fly.runtime.write(fd, buf, (ulong)n, out)
+}
+
+// procStopSignal — SIGSTOP.
+public void procStopSignal(int out) {
+    out = 17
+}
+
+// procDoze — wait until one of the n children whose records are at `recs` may have
+// ended, at most `ms` milliseconds: `step` milliseconds.
+public void procDoze(const pointer recs, const int n, const int ms, const int step) {
+    int wait = step
+    if ms < step || n == 0 {
+        wait = ms
     }
-    bool found = false
-    while found == false {
-        int r = 0
-        fly.runtime.waitpid(0 - 1, status, 0, r)
-        if r < 0 {
-            fly.runtime.free(status)
-            return
-        }
-        int i = 0
-        while i < n && found == false {
-            long h = 0
-            llvm.ptrReadLong(handles, i * 8, h)
-            if h == (long)r {
-                found = true
-                out = i
-            }
-            i = i + 1
-        }
+    int r = 0
+    fly.runtime.poll(recs, 0, wait, r)
+}
+
+// procChildren — the processes whose parent is `pid`, at most `max`, go to the ints at
+// `to`; how many.
+public void procChildren(const int pid, const pointer to, const int max, int out) {
+    out = 0
+    if max > 0 {
+        fly.runtime.proc_listchildpids(pid, to, max * 4, out)
     }
-    int st = 0
-    llvm.ptrReadInt(status, 0, st)
-    fly.runtime.free(status)
-    int low = st & 127
-    int c = 0
-    if low == 0 {
-        int ex = st >> 8
-        c = ex & 255
-    } else {
-        c = 128 + low
+    if out < 0 {
+        out = 0
     }
-    llvm.ptrPokeInt(code, 0, c)
 }
 
 // cpu_count — the processors online (sysconf(_SC_NPROCESSORS_ONLN = 58)), at

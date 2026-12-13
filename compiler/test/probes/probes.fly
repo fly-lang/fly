@@ -5,7 +5,6 @@ import fly.os.fs
 import fly.os.fs.DirEntry
 import fly.os.env
 import fly.os.path
-import fly.os.proc
 import fly.os.io
 import fly.str
 import fly.mem
@@ -139,16 +138,9 @@ void addTarget(List<string> args) {
 // run — `prog` with `args`, stdout and stderr captured into <dir>/<tag>.out
 // and <dir>/<tag>.err. Returns the exit code and the two texts.
 int, string, string run(const string prog, const List<string> args, const string dir, const string tag) {
-    pointer h = proc.argsNew()
-    int i = 0
-    while i < args.size() {
-        proc.argsAdd(h, args.get(i))
-        i = i + 1
-    }
     string outPath = path.join(dir, str.concat(tag, ".out"))
     string errPath = path.join(dir, str.concat(tag, ".err"))
-    int code = quiet.execCaptureAll(prog, h, outPath, errPath)
-    proc.argsFree(h)
+    int code = quiet.execTo(prog, args, outPath, errPath)
     return code, readText(outPath), readText(errPath)
 }
 

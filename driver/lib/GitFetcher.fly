@@ -7,7 +7,7 @@ import fly.driver.shell
 import fly.str
 import fly.targz
 import fly.os.fs
-import fly.os.proc
+import fly.data.List
 
 // ─────────────────────────────────────────────────────────────────────────────
 // GitFetcher — clone/fetch a git dependency into the cache and resolve its ref to a
@@ -121,23 +121,23 @@ public class GitFetcher {
         string bare = str.concat(work, "/repo.git")
 
         // 1) clone --bare (shallow for tag/branch, full for rev)
-        pointer ca = proc.argsNew()
-        proc.argsAdd(ca, "clone")
-        proc.argsAdd(ca, "--quiet")
-        proc.argsAdd(ca, "--bare")
+        List<string> ca = new List<string>()
+        ca.add("clone")
+        ca.add("--quiet")
+        ca.add("--bare")
         if refKind != 2 {
             // git ignores a depth for a local path, with a warning: no history
             // is downloaded there anyway
             if local == false {
-                proc.argsAdd(ca, "--depth=1")
+                ca.add("--depth=1")
             }
-            proc.argsAdd(ca, "--branch")
-            proc.argsAdd(ca, refVal)
+            ca.add("--branch")
+            ca.add(refVal)
         }
-        proc.argsAdd(ca, from)
-        proc.argsAdd(ca, bare)
+        ca.add(from)
+        ca.add(bare)
         int rc = shell.runArgs("git", ca)
-        proc.argsFree(ca)
+        delete ca
         if rc != 0 {
             fs.dirDeleteAll(work)
             r.errMsg = "failed to clone {url} ref={refVal}"
@@ -145,19 +145,19 @@ public class GitFetcher {
         }
 
         // 2) resolve the commit hash
-        pointer ra = proc.argsNew()
-        proc.argsAdd(ra, "-C")
-        proc.argsAdd(ra, bare)
-        proc.argsAdd(ra, "rev-parse")
+        List<string> ra = new List<string>()
+        ra.add("-C")
+        ra.add(bare)
+        ra.add("rev-parse")
         if refKind == 2 {
-            proc.argsAdd(ra, "--verify")
-            proc.argsAdd(ra, refVal)
+            ra.add("--verify")
+            ra.add(refVal)
         } else {
-            proc.argsAdd(ra, "HEAD")
+            ra.add("HEAD")
         }
         int rrc = 0
         string revRaw = shell.captureArgs("git", ra, rrc)
-        proc.argsFree(ra)
+        delete ra
         string rev = shell.trimTrailingNewline(revRaw)
         if str.len(rev) != 40 {
             fs.dirDeleteAll(work)
@@ -187,7 +187,7 @@ public class GitFetcher {
         // 4) extract the tree into the cache entry.
         //
         // The old form was `git archive <rev> | tar -x -C <entry>`. The PIPE went
-        // first — execCapture redirects the child's stdout to a file, so `git
+        // first — the child's stdout goes to a file, so `git
         // archive` simply writes the tar — and now `tar` itself is gone too:
         // fly.targz reads the archive in process. `git` is the only external
         // program left on this path, and the user opted into it by writing a git
@@ -195,13 +195,13 @@ public class GitFetcher {
         this.cache.prepare(url, rev)
         string entry = this.cache.entryPath(url, rev)
         string tarTmp = shell.tmpPath("flytar")
-        pointer aa = proc.argsNew()
-        proc.argsAdd(aa, "-C")
-        proc.argsAdd(aa, bare)
-        proc.argsAdd(aa, "archive")
-        proc.argsAdd(aa, rev)
-        int arc = quiet.execCapture("git", aa, tarTmp)
-        proc.argsFree(aa)
+        List<string> aa = new List<string>()
+        aa.add("-C")
+        aa.add(bare)
+        aa.add("archive")
+        aa.add(rev)
+        int arc = quiet.execTo("git", aa, tarTmp, "")
+        delete aa
         if arc == 0 {
             // `git archive` emits an UNCOMPRESSED tar, so this is extractTar and
             // not extractTarGz. readBytes, not readStr: the file is binary.
@@ -219,22 +219,22 @@ public class GitFetcher {
         if arc != 0 || fs.exists(tomlPath) == false {
             // fallback: full clone into the entry
             fs.dirDeleteAll(entry)
-            pointer fa = proc.argsNew()
-            proc.argsAdd(fa, "clone")
-            proc.argsAdd(fa, "--quiet")
-            proc.argsAdd(fa, from)
-            proc.argsAdd(fa, entry)
+            List<string> fa = new List<string>()
+            fa.add("clone")
+            fa.add("--quiet")
+            fa.add(from)
+            fa.add(entry)
             shell.runArgs("git", fa)
-            proc.argsFree(fa)
+            delete fa
             if refKind == 2 {
-                pointer co = proc.argsNew()
-                proc.argsAdd(co, "-C")
-                proc.argsAdd(co, entry)
-                proc.argsAdd(co, "checkout")
-                proc.argsAdd(co, "--quiet")
-                proc.argsAdd(co, refVal)
+                List<string> co = new List<string>()
+                co.add("-C")
+                co.add(entry)
+                co.add("checkout")
+                co.add("--quiet")
+                co.add(refVal)
                 shell.runArgs("git", co)
-                proc.argsFree(co)
+                delete co
             }
         }
 
@@ -294,17 +294,17 @@ public class GitFetcher {
     // keep field 2 of each line, drop the "refs/tags/" prefix, and skip the
     // "^{}" peeled-tag entries git emits alongside annotated tags.
     public string listTags(const string url) {
-        pointer la = proc.argsNew()
-        proc.argsAdd(la, "ls-remote")
-        proc.argsAdd(la, "--tags")
+        List<string> la = new List<string>()
+        la.add("ls-remote")
+        la.add("--tags")
         if isLocalGitUrl(url) && str.startsWith(url, "file:") == false {
-            proc.argsAdd(la, localGitPath(url))
+            la.add(localGitPath(url))
         } else {
-            proc.argsAdd(la, url)
+            la.add(url)
         }
         int rc = 0
         string raw = shell.captureArgs("git", la, rc)
-        proc.argsFree(la)
+        delete la
         if str.isEmpty(raw) {
             return ""
         }

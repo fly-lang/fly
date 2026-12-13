@@ -9,6 +9,8 @@ import fly.os.env
 import fly.os.fs.DirEntry
 import fly.data.List
 import fly.os.proc
+import fly.os.proc.Command
+import fly.os.proc.Output
 import fly.os.proc.ProcError
 import fly.str
 import fly.assert
@@ -382,14 +384,14 @@ suite RuntimeWindowsSuite {
         }
     }
 
-    // ── proc_exec: spawn a child + the error path ─────────────────────────────
+    // ── proc_spawn: start a child + the error path ─────────────────────────────
     void procTest() {
         case "a program that is not there is not started": {
-            pointer h = proc.argsNew()
+            List<string> h = new List<string>()
             handle {
-                proc.exec("rt_win_no_such_program_zzz.exe", h)
+                proc.run("rt_win_no_such_program_zzz.exe", h)
             }
-            proc.argsFree(h)
+            delete h
             assert.assertTrue(error.code == ProcError.NOT_STARTED, 101)
         }
         // The command line was assembled in 8192 bytes with no bound: a longer one
@@ -398,28 +400,25 @@ suite RuntimeWindowsSuite {
         case "an argument of 16 KB reaches the child": {
             string ps = str.concat(env.get("SystemRoot"), "/System32/WindowsPowerShell/v1.0/powershell.exe")
             string big = str.repeat("a", 16384)
-            pointer h = proc.argsNew()
-            proc.argsAdd(h, "-NoProfile")
-            proc.argsAdd(h, "-Command")
-            proc.argsAdd(h, str.concat(str.concat("exit('", big), "'.Length-16377)"))
-            int rc = proc.exec(ps, h)
-            proc.argsFree(h)
+            List<string> h = new List<string>()
+            h.add("-NoProfile")
+            h.add("-Command")
+            h.add(str.concat(str.concat("exit('", big), "'.Length-16377)"))
+            int rc = proc.run(ps, h)
+            delete h
             assert.assertEqI(rc, 7, 102)
         }
         case "an argument of 16 KB is read back from the captured output": {
             string ps = str.concat(env.get("SystemRoot"), "/System32/WindowsPowerShell/v1.0/powershell.exe")
             string big = str.repeat("a", 16384)
-            string outp = "rt_win_proc_big.txt"
-            dropFile(outp)
-            pointer h = proc.argsNew()
-            proc.argsAdd(h, "-NoProfile")
-            proc.argsAdd(h, "-Command")
-            proc.argsAdd(h, str.concat(str.concat("[Console]::Out.Write('", big), "')"))
-            int rc = proc.execCapture(ps, h, outp)
-            proc.argsFree(h)
-            assert.assertEqI(rc, 0, 103)
-            assert.assertStr(fs.readStr(outp), big, 104)
-            fs.del(outp)
+            List<string> h = new List<string>()
+            h.add("-NoProfile")
+            h.add("-Command")
+            h.add(str.concat(str.concat("[Console]::Out.Write('", big), "')"))
+            Output o = proc.capture(ps, h)
+            delete h
+            assert.assertEqI(o.code, 0, 103)
+            assert.assertStr(o.out, big, 104)
         }
         // Windows takes 32767 UTF-16 units, the NUL included: the longest line
         // starts the child, one character more is a failed start, not a crash.
@@ -433,34 +432,34 @@ suite RuntimeWindowsSuite {
             string tail = "'.Length-{pad - 7})"
             assert.assertEqI(str.len(tail), str.len(close), 105)
 
-            pointer h = proc.argsNew()
-            proc.argsAdd(h, "-NoProfile")
-            proc.argsAdd(h, "-Command")
-            proc.argsAdd(h, str.concat(str.concat(open, str.repeat("a", pad)), tail))
-            int rc = proc.exec(ps, h)
-            proc.argsFree(h)
+            List<string> h = new List<string>()
+            h.add("-NoProfile")
+            h.add("-Command")
+            h.add(str.concat(str.concat(open, str.repeat("a", pad)), tail))
+            int rc = proc.run(ps, h)
+            delete h
             assert.assertEqI(rc, 7, 106)
 
-            pointer h2 = proc.argsNew()
-            proc.argsAdd(h2, "-NoProfile")
-            proc.argsAdd(h2, "-Command")
-            proc.argsAdd(h2, str.concat(str.concat(open, str.repeat("a", pad + 1)), tail))
+            List<string> h2 = new List<string>()
+            h2.add("-NoProfile")
+            h2.add("-Command")
+            h2.add(str.concat(str.concat(open, str.repeat("a", pad + 1)), tail))
             handle {
-                proc.exec(ps, h2)
+                proc.run(ps, h2)
             }
-            proc.argsFree(h2)
+            delete h2
             assert.assertTrue(error.code == ProcError.NOT_STARTED, 107)
             assert.assertTrue(str.contains(error.message, "(os error 206)"), 137)
         }
         case "a command line past the limit fails to start": {
             string ps = str.concat(env.get("SystemRoot"), "/System32/WindowsPowerShell/v1.0/powershell.exe")
             string huge = str.repeat("a", 40000)
-            pointer h = proc.argsNew()
-            proc.argsAdd(h, "-NoProfile")
-            proc.argsAdd(h, "-Command")
-            proc.argsAdd(h, str.concat(str.concat("exit('", huge), "'.Length)"))
+            List<string> h = new List<string>()
+            h.add("-NoProfile")
+            h.add("-Command")
+            h.add(str.concat(str.concat("exit('", huge), "'.Length)"))
             handle {
-                proc.exec(ps, h)
+                proc.run(ps, h)
             }
             assert.assertTrue(error.code == ProcError.NOT_STARTED, 108)
 
@@ -468,23 +467,24 @@ suite RuntimeWindowsSuite {
             string outp = "rt_win_proc_huge.txt"
             dropFile(outp)
             handle {
-                proc.execCapture(ps, h, outp)
+                Command c = {program = ps, args = h, outFile = outp}
+                proc.capture(c)
             }
-            proc.argsFree(h)
+            delete h
             assert.assertTrue(error.code == ProcError.NOT_STARTED, 109)
             assert.assertFalse(fs.exists(outp), 110)
 
             // Far past it: the size of the line does not fit the first check.
-            pointer h3 = proc.argsNew()
+            List<string> h3 = new List<string>()
             int k = 0
             while k < 8 {
-                proc.argsAdd(h3, huge)
+                h3.add(huge)
                 k = k + 1
             }
             handle {
-                proc.exec(ps, h3)
+                proc.run(ps, h3)
             }
-            proc.argsFree(h3)
+            delete h3
             assert.assertTrue(error.code == ProcError.NOT_STARTED, 111)
         }
         // Every argument is quoted with the rules of the Microsoft C runtime, so the
@@ -499,22 +499,22 @@ suite RuntimeWindowsSuite {
                 "for ($i = 1; $i -lt $args.Count; $i++) \{ $o.Write('[' + $args[$i] + ']') \}\n"),
                 "$o.Close()\n"), 420)
             string outp = "rt_win_args \u{e0}\u{e9}.txt"
-            pointer h = proc.argsNew()
-            proc.argsAdd(h, "-NoProfile")
-            proc.argsAdd(h, "-ExecutionPolicy")
-            proc.argsAdd(h, "Bypass")
-            proc.argsAdd(h, "-File")
-            proc.argsAdd(h, script)
-            proc.argsAdd(h, outp)
+            List<string> h = new List<string>()
+            h.add("-NoProfile")
+            h.add("-ExecutionPolicy")
+            h.add("Bypass")
+            h.add("-File")
+            h.add(script)
+            h.add(outp)
             string expect = ""
             int k = 0
             while k < 14 {
-                proc.argsAdd(h, trickyArg(k))
+                h.add(trickyArg(k))
                 expect = str.concat(expect, str.concat(str.concat("[", trickyArg(k)), "]"))
                 k = k + 1
             }
-            int rc = proc.exec(ps, h)
-            proc.argsFree(h)
+            int rc = proc.run(ps, h)
+            delete h
             assert.assertEqI(rc, 0, 112)
             assert.assertStr(fs.readStr(outp), expect, 113)
             fs.del(outp)
@@ -549,15 +549,15 @@ suite RuntimeWindowsSuite {
                 "$o = New-Object IO.StreamWriter($args[0], $false, (New-Object Text.UTF8Encoding($false)))\n"),
                 "$o.Write((Get-ChildItem -LiteralPath $d -Name) + '|' + $env:FLY_RT_WIN_U)\n$o.Close()\n"), 420)
             string ps = str.concat(env.get("SystemRoot"), "/System32/WindowsPowerShell/v1.0/powershell.exe")
-            pointer h = proc.argsNew()
-            proc.argsAdd(h, "-NoProfile")
-            proc.argsAdd(h, "-ExecutionPolicy")
-            proc.argsAdd(h, "Bypass")
-            proc.argsAdd(h, "-File")
-            proc.argsAdd(h, script)
-            proc.argsAdd(h, "rt_win_sys.txt")
-            int rc = proc.exec(ps, h)
-            proc.argsFree(h)
+            List<string> h = new List<string>()
+            h.add("-NoProfile")
+            h.add("-ExecutionPolicy")
+            h.add("Bypass")
+            h.add("-File")
+            h.add(script)
+            h.add("rt_win_sys.txt")
+            int rc = proc.run(ps, h)
+            delete h
             assert.assertEqI(rc, 0, 120)
             assert.assertStr(fs.readStr("rt_win_sys.txt"), "f\u{f6}.txt|\u{e0} \u{65e5}\u{672c}", 121)
             fs.del("rt_win_sys.txt")

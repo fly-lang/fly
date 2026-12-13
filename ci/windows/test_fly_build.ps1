@@ -58,7 +58,7 @@ $R = ".fly/bootstrap/stage$STAGE"
 $want = @('fly.exe', 'fly-lsp.exe', 'fly-registry.exe', 'fly_compiler.dll', 'fly_runtime.dll',
           'LLVM-C.dll', 'ld.lld.exe', 'lldb.exe', 'liblldb.dll',
           'lldb-dap.exe', 'mingw/lib/crt2.o', 'lib/fly_std_lib.lib', 'lib/fly_runtime_lib.lib',
-          'lib/fly_tls_stub.lib', 'lib/fly_tls_lib.lib', 'lib/llvm.fly.h', 'lib/fly/str.fly.h',
+          'lib/fly_tls_stub.lib', 'lib/fly_tls_lib.lib', 'lib/fly_tls_lib.zone.lib', 'lib/llvm.fly.h', 'lib/fly/str.fly.h',
           'lib/fly_unicode_lib.lib', 'lib/fly/unicode.fly.h')
 foreach ($a in $want) {
     if (-not (Test-Path "$R/$a")) { Write-Host "  FAIL  $R/$a missing"; exit 1 }
@@ -753,7 +753,9 @@ if (-not $cpuBad.Contains("'banana' is not a recognized processor")) {
 if ($cpuOkRc -ne 0 -or $cpuOk.Contains('not a recognized processor')) {
     Write-Host "  FAIL  --target-cpu x86-64-v3 (exit $cpuOkRc):"; Write-Host $cpuOk; exit 1
 }
-if ($cmRc -ne 0 -or -not (Get-Content "$C/large.s" -Raw).Contains('movabs') -or (Get-Content "$C/small.s" -Raw).Contains('movabs')) {
+# movabsq $name is an address; movabsq $123 is a number too long for another form
+$address = 'movabsq?\s+\$[^0-9-]'
+if ($cmRc -ne 0 -or (Get-Content "$C/large.s" -Raw) -notmatch $address -or (Get-Content "$C/small.s" -Raw) -match $address) {
     Write-Host "  FAIL  --mcmodel large does not change the code (exit $cmRc):"; Write-Host $cm; exit 1
 }
 Write-Host '  ok    --target-cpu and --mcmodel reach the target machine'

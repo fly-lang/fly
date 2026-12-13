@@ -2,7 +2,6 @@ namespace fly.driver
 
 import fly.compiler.manifest.*
 import fly.str
-import fly.os.proc
 import fly.data.List
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -23,7 +22,7 @@ public class BuildJob {
     List<string> out        // what it prints, in order: 'o' + a line (STDOUT), 'e' + a line (STDERR),
                             // 'l' + the log file of a compiler run (STDERR, the file deleted)
     List<string> runBins    // the compiler runs still to start: program, arguments, progress label
-    List<pointer> runArgs
+    List<List<string>> runArgs
     List<string> runLabels
     int nextRun
     int state               // WAITING, RUNNING, DONE, FAILED or SKIPPED (BuildQueue)
@@ -42,7 +41,7 @@ public class BuildJob {
         this.writes = ""
         this.out = new List<string>()
         this.runBins = new List<string>()
-        this.runArgs = new List<pointer>()
+        this.runArgs = new List<List<string>>()
         this.runLabels = new List<string>()
         this.nextRun = 0
         this.state = 0
@@ -77,7 +76,7 @@ public class BuildJob {
 
     // addRun — a compiler run of the target: the queue starts it after the ones
     // before it succeeded, and frees the argument list `h`.
-    public void addRun(const string bin, const pointer h, const string label) {
+    public void addRun(const string bin, const List<string> h, const string label) {
         this.runBins.add(bin)
         this.runArgs.add(h)
         this.runLabels.add(label)
@@ -91,7 +90,8 @@ public class BuildJob {
     // dropRuns — free the argument lists of the runs never started.
     public void dropRuns() {
         while this.nextRun < this.runArgs.size() {
-            proc.argsFree(this.runArgs.get(this.nextRun))
+            List<string> args = this.runArgs.get(this.nextRun)
+            delete args
             this.nextRun = this.nextRun + 1
         }
     }

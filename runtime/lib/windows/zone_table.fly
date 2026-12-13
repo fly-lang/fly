@@ -1,0 +1,177 @@
+namespace fly.runtime
+
+import fly.llvm
+
+// ─────────────────────────────────────────────────────────────────────────────
+// zone_* — the time zones of Windows (fly-lang/fly#485): icu.dll, part of the system
+// since Windows 10 version 1903, with the same IANA database as Linux and macOS.
+//
+// It is built into fly_tls_lib.zone.lib, which the driver links with icu.dll to be loaded on
+// demand (--delayload): a program loads it when it first asks for a zone, and one that
+// never does starts on any Windows. runtime/lib/zone_table.fly says what each function
+// gives.
+// ─────────────────────────────────────────────────────────────────────────────
+
+public void LoadLibraryExW(const pointer name, const pointer file, const int flags, pointer out) {}
+public void ucal_open(const pointer zone, const int len, const pointer locale, const int kind, const pointer status,
+        pointer out) {}
+public void ucal_close(const pointer cal) {}
+public void ucal_setMillis(const pointer cal, const double ms, const pointer status) {}
+public void ucal_get(const pointer cal, const int field, const pointer status, int out) {}
+public void ucal_getTimeZoneTransitionDate(const pointer cal, const int kind, const pointer date,
+        const pointer status, byte out) {}
+public void ucal_getCanonicalTimeZoneID(const pointer id, const int len, const pointer res, const int cap,
+        const pointer isSystem, const pointer status, int out) {}
+public void ucal_getDefaultTimeZone(const pointer res, const int cap, const pointer status, int out) {}
+
+// zoneAlloc — n bytes, all zero; free() releases them.
+private void zoneAlloc(const int n, pointer out) {
+    fly.runtime.malloc((ulong)n, out)
+    if out == 0 {
+        fly.runtime.mem_oom()
+    }
+    ulong size = (ulong)n
+    llvm.memset(out, 0, size)
+}
+
+// zoneLoad — is icu.dll here? It is loaded from the directory of the system alone: the
+// load on demand then finds it in memory, and looks nowhere else.
+private void zoneLoad(int out) {
+    pointer name = 0
+    zoneAlloc(16, name)
+    byte[] text = {105, 99, 117, 46, 100, 108, 108}    // "icu.dll"
+    for i in 0..6 {
+        llvm.ptrPokeByte(name, i * 2, text[i])
+    }
+    pointer lib = 0
+    fly.runtime.LoadLibraryExW(name, 0, 2048, lib)     // LOAD_LIBRARY_SEARCH_SYSTEM32
+    fly.runtime.free(name)
+    out = 0
+    if lib != 0 {
+        out = 1
+    }
+}
+
+// zoneMillis — the double at `at` as a whole number, which the instants of the calendar
+// are: its 52 digits moved by its exponent.
+private void zoneMillis(const pointer at, long out) {
+    long bits = 0
+    llvm.ptrReadLong(at, 0, bits)
+    int move = (int)((bits >> 52) & 2047) - 1075
+    out = (bits & 4503599627370495) | 4503599627370496
+    if move >= 0 {
+        out = out << move
+    } elsif move > -53 {
+        out = out >> (0 - move)
+    } else {
+        out = 0
+    }
+    if bits < 0 {
+        out = 0 - out
+    }
+}
+
+// zoneOffset — the offset of the calendar's zone at its instant, in seconds.
+private void zoneOffset(const pointer cal, const pointer status, int out) {
+    int zone = 0
+    fly.runtime.ucal_get(cal, 15, status, zone)        // UCAL_ZONE_OFFSET
+    int summer = 0
+    fly.runtime.ucal_get(cal, 16, status, summer)      // UCAL_DST_OFFSET
+    out = (zone + summer) / 1000
+}
+
+public void zone_table(const pointer name, const pointer buf, const int cap, int out) {
+    out = 0
+    int here = 0
+    zoneLoad(here)
+    if here == 0 {
+        return
+    }
+    // the name in UTF-16: it is ASCII (Zone.fly checks it)
+    pointer wide = 0
+    zoneAlloc(1024, wide)
+    int len = 0
+    byte b = 1
+    while b != 0 && len < 255 {
+        llvm.ptrByteAt(name, len, b)
+        llvm.ptrPokeByte(wide, len * 2, b)
+        if b != 0 {
+            len = len + 1
+        }
+    }
+    pointer status = 0                                 // UErrorCode, and the UBool of the next call
+    zoneAlloc(24, status)
+    int r = 0
+    fly.runtime.ucal_getCanonicalTimeZoneID(wide, len, wide + 512, 256, status + 4, status, r)
+    int code = 0
+    llvm.ptrReadInt(status, 0, code)
+    byte known = 0
+    llvm.ptrByteAt(status, 4, known)
+    pointer cal = 0
+    if code <= 0 && known != 0 {                       // a name of the database, not "GMT+3"
+        fly.runtime.ucal_open(wide, len, 0, 1, status, cal)    // UCAL_GREGORIAN
+        llvm.ptrReadInt(status, 0, code)
+    }
+    if cal != 0 && code <= 0 {
+        fly.runtime.ucal_setMillis(cal, -8000000000000.0, status)   // 1716: before any change
+        int off = 0
+        zoneOffset(cal, status, off)
+        llvm.ptrPokeLong(buf, 0, 0 - 9223372036854775807)
+        llvm.ptrPokeInt(buf, 8, off)
+        int n = 1
+        bool more = true
+        while more && n < cap {
+            byte found = 0
+            fly.runtime.ucal_getTimeZoneTransitionDate(cal, 0, status + 8, status, found)   // the next one
+            long ms = 0
+            zoneMillis(status + 8, ms)
+            llvm.ptrReadInt(status, 0, code)
+            if found == 0 || code > 0 || ms >= 16725225600000 {     // the year 2500
+                more = false
+            } else {
+                fly.runtime.ucal_setMillis(cal, (double)ms, status)
+                int next = 0
+                zoneOffset(cal, status, next)
+                if next != off {
+                    llvm.ptrPokeLong(buf, n * 12, ms / 1000)
+                    llvm.ptrPokeInt(buf, n * 12 + 8, next)
+                    n = n + 1
+                    off = next
+                }
+            }
+        }
+        out = n
+    }
+    if cal != 0 {
+        fly.runtime.ucal_close(cal)
+    }
+    fly.runtime.free(status)
+    fly.runtime.free(wide)
+}
+
+public void zone_local(const pointer buf, const int cap, int out) {
+    out = 0
+    int here = 0
+    zoneLoad(here)
+    if here == 0 {
+        return
+    }
+    pointer wide = 0
+    zoneAlloc(512, wide)
+    pointer status = 0
+    zoneAlloc(4, status)
+    int n = 0
+    fly.runtime.ucal_getDefaultTimeZone(wide, 256, status, n)
+    int code = 0
+    llvm.ptrReadInt(status, 0, code)
+    if code <= 0 && n < cap {
+        for i in 0..n - 1 {
+            byte b = 0
+            llvm.ptrByteAt(wide, i * 2, b)
+            llvm.ptrPokeByte(buf, i, b)
+        }
+        out = n
+    }
+    fly.runtime.free(status)
+    fly.runtime.free(wide)
+}

@@ -2,11 +2,14 @@ namespace fly.os.time
 
 import fly.llvm
 import fly.runtime
+import fly.str
 
 // TimeError — the failures of fly.os.time (fly-lang/fly#452).
 public enum TimeError {
     // parse of a text that does not match its pattern
-    BAD_FORMAT = 1
+    BAD_FORMAT = 1,
+    // a time zone that does not exist, or a system without the data of the zones
+    NO_ZONE = 2
 }
 
 // ── Types ─────────────────────────────────────────────────────────────────────
@@ -112,124 +115,152 @@ private int append4Padded(const long val, const pointer buf, const int pos) {
     return pos + 4
 }
 
-// Convert an ASCII digit byte ('0'–'9') to its integer value.
-private int digitToInt(const byte d) {
-    if d == 48 {
-        return 0
-    } elsif d == 49 {
-        return 1
-    } elsif d == 50 {
-        return 2
-    } elsif d == 51 {
-        return 3
-    } elsif d == 52 {
-        return 4
-    } elsif d == 53 {
-        return 5
-    } elsif d == 54 {
-        return 6
-    } elsif d == 55 {
-        return 7
-    } elsif d == 56 {
-        return 8
-    } else {
-        return 9
-    }
+// The fields a pattern can have, written as the reference time has them.
+private enum Field {
+    NONE,
+    YEAR,                               // 2006
+    MONTH,                              // 01
+    DAY,                                // 02
+    HOUR,                               // 15
+    MINUTE,                             // 04
+    SECOND,                             // 05
+    OFFSET                              // -07:00
 }
 
-// Parse two consecutive ASCII decimal digits from s at pos into a long value.
-private long parse2Digits(const string s, const int pos) {
-    byte d1 = 0
-    byte d2 = 0
-    llvm.strByteAt(s, pos, d1)
-    llvm.strByteAt(s, pos + 1, d2)
-    int v1 = digitToInt(d1)
-    int v2 = digitToInt(d2)
-    return v1 * 10 + v2
-}
-
-// Parse four consecutive ASCII decimal digits from s at pos into a long value.
-private long parse4Digits(const string s, const int pos) {
-    byte d1 = 0
-    byte d2 = 0
-    byte d3 = 0
-    byte d4 = 0
-    llvm.strByteAt(s, pos, d1)
-    llvm.strByteAt(s, pos + 1, d2)
-    llvm.strByteAt(s, pos + 2, d3)
-    llvm.strByteAt(s, pos + 3, d4)
-    int v1 = digitToInt(d1)
-    int v2 = digitToInt(d2)
-    int v3 = digitToInt(d3)
-    int v4 = digitToInt(d4)
-    return v1 * 1000 + v2 * 100 + v3 * 10 + v4
-}
-
-// tokenWidth — how many digits the pattern token at `pi` stands for: 4 for
-// "2006", 2 for "15", "01", "02", "04" and "05", 0 for a character that stands
+// fieldAt — the field of the pattern at `at`, Field.NONE for a character that stands
 // for itself.
-private int tokenWidth(const string pattern, const int pi, const int plen) {
-    byte p0 = 0
-    llvm.strByteAt(pattern, pi, p0)
-    if pi + 3 < plen && p0 == 50 {
-        byte p1 = 0
-        byte p2 = 0
-        byte p3 = 0
-        llvm.strByteAt(pattern, pi + 1, p1)
-        llvm.strByteAt(pattern, pi + 2, p2)
-        llvm.strByteAt(pattern, pi + 3, p3)
-        if p1 == 48 && p2 == 48 && p3 == 54 {
-            return 4
-        }
+private Field fieldAt(const string pattern, const int at) {
+    switch str.byteAt(pattern, at) {
+        case 50:                                       // '2'
+            if hasAt(pattern, at, "2006") {
+                return Field.YEAR
+            }
+        case 49:                                       // '1'
+            if hasAt(pattern, at, "15") {
+                return Field.HOUR
+            }
+        case 45:                                       // '-'
+            if hasAt(pattern, at, "-07:00") {
+                return Field.OFFSET
+            }
+        case 48:                                       // '0'
+            if at + 1 < str.len(pattern) {
+                switch str.byteAt(pattern, at + 1) {
+                    case 49:
+                        return Field.MONTH
+                    case 50:
+                        return Field.DAY
+                    case 52:
+                        return Field.MINUTE
+                    case 53:
+                        return Field.SECOND
+                    default:
+                        return Field.NONE
+                }
+            }
+        default:
+            return Field.NONE
     }
-    if pi + 1 < plen {
-        byte q = 0
-        llvm.strByteAt(pattern, pi + 1, q)
-        if p0 == 49 && q == 53 {
-            return 2
-        }
-        if p0 == 48 && (q == 49 || q == 50 || q == 52 || q == 53) {
-            return 2
-        }
-    }
-    return 0
+    return Field.NONE
 }
 
-// checkFormat — fails with TimeError.BAD_FORMAT unless `s` is what `pattern`
-// describes: digits where the pattern has a field, the pattern's own character
-// everywhere else, and nothing after it.
-private void checkFormat(const string s, const string pattern) {
-    int plen = 0
-    int slen = 0
-    llvm.strSize(pattern, plen)
-    llvm.strSize(s, slen)
-    int pi = 0
-    int si = 0
-    while pi < plen {
-        int width = tokenWidth(pattern, pi, plen)
-        int n = width
-        if n == 0 {
-            n = 1
-        }
-        if si + n > slen {
-            fail TimeError.BAD_FORMAT, "the text does not match the time pattern"
-        }
-        for k in 0..n - 1 {
-            byte c = 0
-            llvm.strByteAt(s, si + k, c)
-            byte want = 0
-            llvm.strByteAt(pattern, pi + k, want)
-            bool digit = c >= 48 && c <= 57
-            if (width > 0 && digit == false) || (width == 0 && c != want) {
-                fail TimeError.BAD_FORMAT, "the text does not match the time pattern"
-            }
-        }
-        si = si + n
-        pi = pi + n
+private bool hasAt(const string s, const int at, const string want) {
+    int n = str.len(want)
+    if at + n > str.len(s) {
+        return false
     }
-    if si != slen {
-        fail TimeError.BAD_FORMAT, "the text does not match the time pattern"
+    for i in 0..n - 1 {
+        if str.byteAt(s, at + i) != str.byteAt(want, i) {
+            return false
+        }
     }
+    return true
+}
+
+// widthOf — how many characters a field is.
+private int widthOf(const Field field) {
+    switch field {
+        case Field.YEAR:
+            return 4
+        case Field.NONE:
+            return 1
+        case Field.OFFSET:
+            return 6
+        default:
+            return 2
+    }
+}
+
+// digits — the number in the n characters of `s` at `at`; a character that is no digit
+// fails with TimeError.BAD_FORMAT.
+private int digits(const string s, const int at, const int n) {
+    int v = 0
+    for i in 0..n - 1 {
+        byte b = str.byteAt(s, at + i)
+        if b < 48 || b > 57 {
+            noMatch()
+        }
+        v = v * 10 + (int)b - 48
+    }
+    return v
+}
+
+private void noMatch() {
+    fail TimeError.BAD_FORMAT, "the text does not match the time pattern"
+}
+
+// daysFrom — the days from 1970-01-01 to a date, in the calendar of today for every year.
+long daysFrom(const int year, const int month, const int day) {
+    // years that start in March: the 29th of February is the last day of one
+    long y = year
+    long m = month - 3
+    if month <= 2 {
+        y = y - 1
+        m = month + 9
+    }
+    long era = y / 400
+    if y < 0 {
+        era = (y - 399) / 400
+    }
+    long yoe = y - era * 400
+    long doy = (153 * m + 2) / 5 + day - 1
+    return yoe * 365 + yoe / 4 - yoe / 100 + doy + era * 146097 - 719468
+}
+
+// dateOf — the year, the month and the day of a number of days since 1970-01-01.
+private int, int, int dateOf(const long days) {
+    long z = days + 719468
+    long era = z / 146097
+    if z < 0 {
+        era = (z - 146096) / 146097
+    }
+    long doe = z - era * 146097
+    long yoe = (doe - doe / 1460 + doe / 36524 - doe / 146096) / 365
+    long doy = doe - (365 * yoe + yoe / 4 - yoe / 100)
+    long mp = (5 * doy + 2) / 153
+    int day = (int)(doy - (153 * mp + 2) / 5 + 1)
+    int month = (int)mp + 3
+    long year = yoe + era * 400
+    if mp >= 10 {
+        month = month - 12
+        year = year + 1
+    }
+    return (int)year, month, day
+}
+
+// dayBefore — the day an instant is in, in days since 1970-01-01.
+private long dayBefore(const long sec) {
+    long days = sec / 86400
+    if days * 86400 > sec {
+        days = days - 1
+    }
+    return days
+}
+
+int yearOf(const long sec) {
+    int year = 0
+    year, _, _ = dateOf(dayBefore(sec))
+    return year
 }
 
 // ── Functions ─────────────────────────────────────────────────────────────────
@@ -368,515 +399,164 @@ public Time fromUnixNano(const long nsec) {
     return res
 }
 
-// format formats time t using a reference-time pattern string.
-// Recognised tokens (Go-style reference time Mon Jan 2 15:04:05 MST 2006):
-//   "2006" → 4-digit year, "01" → month, "02" → day,
-//   "15"   → hour (24h),   "04" → minute, "05" → second.
-// All other bytes are emitted verbatim.
+// format — the time `t` as the pattern writes the reference time, Mon Jan 2 2006
+// 15:04:05 -07:00, in UTC:
+//   "2006" the year, in 4 digits     "15" the hour, 00 to 23
+//   "01"   the month                 "04" the minute
+//   "02"   the day                   "05" the second
+//   "-07:00" the offset from UTC
+// Everything else stands for itself.
 public string format(const Time t, const string pattern) {
-    string res = ""
-    long days = t.sec / 86400
-    long sec_of_day = t.sec - days * 86400
-    long z = days + 719468
-    long era = z / 146097
-    long doe = z - era * 146097
-    long yoe = (doe - doe / 1460 + doe / 36524 - doe / 146096) / 365
-    long year = yoe + era * 400
-    long doy = doe - (365 * yoe + yoe / 4 - yoe / 100)
-    long mp = (5 * doy + 2) / 153
-    long day = doy - (153 * mp + 2) / 5 + 1
-    long month = mp + 3
-    if mp >= 10 {
-        month = mp - 9
-    }
-    if month <= 2 {
-        year = year + 1
-    }
-    long hour = sec_of_day / 3600
-    long min = (sec_of_day - hour * 3600) / 60
-    long sec2 = sec_of_day - hour * 3600 - min * 60
-
-    int plen = 0
-    llvm.strSize(pattern, plen)
-    // sized from the pattern: the fixed 128 bytes overflowed on a long one
-    pointer buf = 0
-    runtime.str_alloc((ulong)(plen * 8 + 32), buf)
-    int bpos = 0
-    int bpos2 = 0
-    int pi = 0
-
-    while pi < plen {
-        byte pb0 = 0
-        llvm.strByteAt(pattern, pi, pb0)
-        bool matched = false
-
-        if pb0 == 50 {
-            if pi + 3 < plen {
-                byte pb1 = 0
-                byte pb2 = 0
-                byte pb3 = 0
-                llvm.strByteAt(pattern, pi + 1, pb1)
-                llvm.strByteAt(pattern, pi + 2, pb2)
-                llvm.strByteAt(pattern, pi + 3, pb3)
-                if pb1 == 48 {
-                    if pb2 == 48 {
-                        if pb3 == 54 {
-                            bpos2 = append4Padded(year, buf, bpos)
-                            bpos = bpos2
-                            pi = pi + 4
-                            matched = true
-                        }
-                    }
-                }
-            }
-        }
-
-        if matched == false {
-            if pb0 == 49 {
-                if pi + 1 < plen {
-                    byte pb1 = 0
-                    llvm.strByteAt(pattern, pi + 1, pb1)
-                    if pb1 == 53 {
-                        bpos2 = append2Padded(hour, buf, bpos)
-                        bpos = bpos2
-                        pi = pi + 2
-                        matched = true
-                    }
-                }
-            }
-        }
-
-        if matched == false {
-            if pb0 == 48 {
-                if pi + 1 < plen {
-                    byte pb1 = 0
-                    llvm.strByteAt(pattern, pi + 1, pb1)
-                    if pb1 == 49 {
-                        bpos2 = append2Padded(month, buf, bpos)
-                        bpos = bpos2
-                        pi = pi + 2
-                        matched = true
-                    }
-                    if matched == false {
-                        if pb1 == 50 {
-                            bpos2 = append2Padded(day, buf, bpos)
-                            bpos = bpos2
-                            pi = pi + 2
-                            matched = true
-                        }
-                    }
-                    if matched == false {
-                        if pb1 == 52 {
-                            bpos2 = append2Padded(min, buf, bpos)
-                            bpos = bpos2
-                            pi = pi + 2
-                            matched = true
-                        }
-                    }
-                    if matched == false {
-                        if pb1 == 53 {
-                            bpos2 = append2Padded(sec2, buf, bpos)
-                            bpos = bpos2
-                            pi = pi + 2
-                            matched = true
-                        }
-                    }
-                }
-            }
-        }
-
-        if matched == false {
-            llvm.strPoke(buf, bpos, pb0)
-            bpos = bpos + 1
-            pi = pi + 1
-        }
-    }
-
-    llvm.strMake(buf, bpos, res)
-    return res
+    return written(t.sec, 0, pattern)
 }
 
-// formatSec formats a raw Unix timestamp (seconds) using a pattern string.
-// Identical to format but takes a long instead of a Time, avoiding the
-// local-struct limitation in external callers.
-// Pattern tokens: same as format().
+// The same on the clocks of a time zone.
+public string format(const Time t, const string pattern, const Zone zone) {
+    return written(t.sec, offset(zone, t), pattern)
+}
+
+// formatSec — format of an instant given in seconds since 1970.
 public string formatSec(const long sec, const string pattern) {
+    return written(sec, 0, pattern)
+}
+
+// written — the instant `sec` on clocks that are `off` seconds ahead of UTC.
+private string written(const long sec, const int off, const string pattern) {
+    long local = sec + off
+    long days = dayBefore(local)
+    int second = (int)(local - days * 86400)
+    int year = 0
+    int month = 0
+    int day = 0
+    year, month, day = dateOf(days)
+
     string res = ""
-    long days = sec / 86400
-    long sec_of_day = sec - days * 86400
-    long z = days + 719468
-    long era = z / 146097
-    long doe = z - era * 146097
-    long yoe = (doe - doe / 1460 + doe / 36524 - doe / 146096) / 365
-    long year = yoe + era * 400
-    long doy = doe - (365 * yoe + yoe / 4 - yoe / 100)
-    long mp = (5 * doy + 2) / 153
-    long day = doy - (153 * mp + 2) / 5 + 1
-    long month = mp + 3
-    if mp >= 10 {
-        month = mp - 9
-    }
-    if month <= 2 {
-        year = year + 1
-    }
-    long hour = sec_of_day / 3600
-    long min = (sec_of_day - hour * 3600) / 60
-    long sec2 = sec_of_day - hour * 3600 - min * 60
-
-    int plen = 0
-    llvm.strSize(pattern, plen)
-    // sized from the pattern: the fixed 128 bytes overflowed on a long one
+    int n = str.len(pattern)
+    // a year may take more than its 4 characters
     pointer buf = 0
-    runtime.str_alloc((ulong)(plen * 8 + 32), buf)
-    int bpos = 0
-    int bpos2 = 0
-    int pi = 0
-
-    while pi < plen {
-        byte pb0 = 0
-        llvm.strByteAt(pattern, pi, pb0)
-        bool matched = false
-
-        if pb0 == 50 {
-            if pi + 3 < plen {
-            byte pb1 = 0
-            byte pb2 = 0
-            byte pb3 = 0
-            llvm.strByteAt(pattern, pi + 1, pb1)
-            llvm.strByteAt(pattern, pi + 2, pb2)
-            llvm.strByteAt(pattern, pi + 3, pb3)
-            if pb1 == 48 {
-                if pb2 == 48 {
-                    if pb3 == 54 {
-                bpos2 = append4Padded(year, buf, bpos)
-                bpos = bpos2
-                pi = pi + 4
-                matched = true
-            }
+    runtime.str_alloc((ulong)(n * 4 + 32), buf)
+    int pos = 0
+    int at = 0
+    while at < n {
+        Field field = fieldAt(pattern, at)
+        switch field {
+            case Field.YEAR:
+                if year >= 0 && year <= 9999 {
+                    pos = append4Padded(year, buf, pos)
+                } else {
+                    if year < 0 {
+                        llvm.strPoke(buf, pos, 45)
+                        pos = pos + 1
+                        year = 0 - year
+                    }
+                    pos = appendDecimal(year, buf, pos)
                 }
-            }
+            case Field.MONTH:
+                pos = append2Padded(month, buf, pos)
+            case Field.DAY:
+                pos = append2Padded(day, buf, pos)
+            case Field.HOUR:
+                pos = append2Padded(second / 3600, buf, pos)
+            case Field.MINUTE:
+                pos = append2Padded(second / 60 % 60, buf, pos)
+            case Field.SECOND:
+                pos = append2Padded(second % 60, buf, pos)
+            case Field.OFFSET:
+                int ahead = off
+                byte sign = 43
+                if off < 0 {
+                    ahead = 0 - off
+                    sign = 45
+                }
+                llvm.strPoke(buf, pos, sign)
+                pos = append2Padded(ahead / 3600, buf, pos + 1)
+                llvm.strPoke(buf, pos, 58)
+                pos = append2Padded(ahead / 60 % 60, buf, pos + 1)
+            default:
+                llvm.strPoke(buf, pos, str.byteAt(pattern, at))
+                pos = pos + 1
         }
-        }
-        if matched == false {
-            if pb0 == 49 {
-                if pi + 1 < plen {
-            byte pb1 = 0
-            llvm.strByteAt(pattern, pi + 1, pb1)
-            if pb1 == 53 {
-                bpos2 = append2Padded(hour, buf, bpos)
-                bpos = bpos2
-                pi = pi + 2
-                matched = true
-            }
-        }
-            }
-        }
-        if matched == false {
-            if pb0 == 48 {
-                if pi + 1 < plen {
-            byte pb1 = 0
-            llvm.strByteAt(pattern, pi + 1, pb1)
-            if pb1 == 49 {
-                bpos2 = append2Padded(month, buf, bpos)
-                bpos = bpos2
-                pi = pi + 2
-                matched = true
-            }
-            if matched == false {
-                if pb1 == 50 {
-                bpos2 = append2Padded(day, buf, bpos)
-                bpos = bpos2
-                pi = pi + 2
-                matched = true
-            }
-            }
-            if matched == false {
-                if pb1 == 52 {
-                bpos2 = append2Padded(min, buf, bpos)
-                bpos = bpos2
-                pi = pi + 2
-                matched = true
-            }
-            }
-            if matched == false {
-                if pb1 == 53 {
-                bpos2 = append2Padded(sec2, buf, bpos)
-                bpos = bpos2
-                pi = pi + 2
-                matched = true
-            }
-            }
-        }
-            }
-        }
-        if matched == false {
-            llvm.strPoke(buf, bpos, pb0)
-            bpos = bpos + 1
-            pi = pi + 1
-        }
+        at = at + widthOf(field)
     }
-
-    llvm.strMake(buf, bpos, res)
+    llvm.strMake(buf, pos, res)
     return res
 }
 
-// parse parses a date/time string s according to pattern and returns a Time.
-// Pattern tokens: same as format(); every other character of the pattern stands
-// for itself. A text that does not match the pattern fails with
-// TimeError.BAD_FORMAT. Fields the pattern does not have keep their defaults:
-// year=1970, month=1, day=1, hour/min/sec=0.
+// parse — the time that `s` writes as the pattern says (format has the fields), in UTC.
+// A text that does not match the pattern fails with TimeError.BAD_FORMAT. A field the
+// pattern does not have is that of 1970-01-01 00:00:00. A pattern with "-07:00" takes
+// the offset from the text.
 public Time parse(const string s, const string pattern) {
-    checkFormat(s, pattern)
-    Time res = new Time()
-    int plen = 0
-    llvm.strSize(pattern, plen)
-
-    long year = 1970
-    long month = 1
-    long day = 1
-    long hour = 0
-    long min = 0
-    long sec2 = 0
-    long parsed = 0
-
-    int pi = 0
-    int si = 0
-
-    while pi < plen {
-        byte pb0 = 0
-        llvm.strByteAt(pattern, pi, pb0)
-        bool matched = false
-
-        if pb0 == 50 {
-            if pi + 3 < plen {
-                byte pb1 = 0
-                byte pb2 = 0
-                byte pb3 = 0
-                llvm.strByteAt(pattern, pi + 1, pb1)
-                llvm.strByteAt(pattern, pi + 2, pb2)
-                llvm.strByteAt(pattern, pi + 3, pb3)
-                if pb1 == 48 {
-                    if pb2 == 48 {
-                        if pb3 == 54 {
-                            parsed = parse4Digits(s, si)
-                            year = parsed
-                            si = si + 4
-                            pi = pi + 4
-                            matched = true
-                        }
-                    }
-                }
-            }
-        }
-
-        if matched == false {
-            if pb0 == 49 {
-                if pi + 1 < plen {
-                    byte pb1 = 0
-                    llvm.strByteAt(pattern, pi + 1, pb1)
-                    if pb1 == 53 {
-                        parsed = parse2Digits(s, si)
-                        hour = parsed
-                        si = si + 2
-                        pi = pi + 2
-                        matched = true
-                    }
-                }
-            }
-        }
-
-        if matched == false {
-            if pb0 == 48 {
-                if pi + 1 < plen {
-                    byte pb1 = 0
-                    llvm.strByteAt(pattern, pi + 1, pb1)
-                    if pb1 == 49 {
-                        parsed = parse2Digits(s, si)
-                        month = parsed
-                        si = si + 2
-                        pi = pi + 2
-                        matched = true
-                    }
-                    if matched == false {
-                        if pb1 == 50 {
-                            parsed = parse2Digits(s, si)
-                            day = parsed
-                            si = si + 2
-                            pi = pi + 2
-                            matched = true
-                        }
-                    }
-                    if matched == false {
-                        if pb1 == 52 {
-                            parsed = parse2Digits(s, si)
-                            min = parsed
-                            si = si + 2
-                            pi = pi + 2
-                            matched = true
-                        }
-                    }
-                    if matched == false {
-                        if pb1 == 53 {
-                            parsed = parse2Digits(s, si)
-                            sec2 = parsed
-                            si = si + 2
-                            pi = pi + 2
-                            matched = true
-                        }
-                    }
-                }
-            }
-        }
-
-        if matched == false {
-            si = si + 1
-            pi = pi + 1
-        }
-    }
-
-    long y = year
-    long m = month
-    if m <= 2 {
-        y = y - 1
-    }
-    long era = y / 400
-    long yoe = y - era * 400
-    long m3 = m - 3
-    if m <= 2 {
-        m3 = m + 9
-    }
-    long doy2 = (153 * m3 + 2) / 5 + day - 1
-    long doe2 = yoe * 365 + yoe / 4 - yoe / 100 + doy2
-    long days = doe2 + era * 146097 - 719468
-
-    res.sec = days * 86400 + hour * 3600 + min * 60 + sec2
-    res.nsec = 0
+    Time res = {sec = readTime(s, pattern, "")}
     return res
 }
 
-// parseToSec parses a date/time string and returns the Unix timestamp as seconds.
-// Avoids the local-struct limitation.  Same pattern tokens as format().
+// The same on the clocks of a time zone. A time they show twice, when they go back, is
+// the first of the two; one they skip, when they go forward, moves forward as they do:
+// 02:30 is 03:30.
+public Time parse(const string s, const string pattern, const Zone zone) {
+    Time res = {sec = readTime(s, pattern, zone.table)}
+    return res
+}
+
+// parseToSec — parse, the instant being given in seconds since 1970.
 public long parseToSec(const string s, const string pattern) {
-    checkFormat(s, pattern)
-    int plen = 0
-    llvm.strSize(pattern, plen)
+    return readTime(s, pattern, "")
+}
 
-    long year = 1970
-    long month = 1
-    long day = 1
-    long hour = 0
-    long min = 0
-    long sec2 = 0
-    long parsed = 0
+private long readTime(const string s, const string pattern, const string table) {
+    int year = 1970
+    int month = 1
+    int day = 1
+    int hour = 0
+    int minute = 0
+    int second = 0
+    bool given = false                  // the text has its own offset
+    int off = 0
 
-    int pi = 0
-    int si = 0
-
-    while pi < plen {
-        byte pb0 = 0
-        llvm.strByteAt(pattern, pi, pb0)
-        bool matched = false
-
-        if pb0 == 50 {
-            if pi + 3 < plen {
-            byte pb1 = 0
-            byte pb2 = 0
-            byte pb3 = 0
-            llvm.strByteAt(pattern, pi + 1, pb1)
-            llvm.strByteAt(pattern, pi + 2, pb2)
-            llvm.strByteAt(pattern, pi + 3, pb3)
-            if pb1 == 48 {
-                if pb2 == 48 {
-                    if pb3 == 54 {
-                parsed = parse4Digits(s, si)
-                year = parsed
-                si = si + 4
-                pi = pi + 4
-                matched = true
-            }
+    int n = str.len(pattern)
+    int size = str.len(s)
+    int at = 0                          // in the pattern; the text is as long
+    if size != n {
+        noMatch()
+    }
+    while at < n {
+        Field field = fieldAt(pattern, at)
+        switch field {
+            case Field.YEAR:
+                year = digits(s, at, 4)
+            case Field.MONTH:
+                month = digits(s, at, 2)
+            case Field.DAY:
+                day = digits(s, at, 2)
+            case Field.HOUR:
+                hour = digits(s, at, 2)
+            case Field.MINUTE:
+                minute = digits(s, at, 2)
+            case Field.SECOND:
+                second = digits(s, at, 2)
+            case Field.OFFSET:
+                byte sign = str.byteAt(s, at)
+                if (sign != 43 && sign != 45) || str.byteAt(s, at + 3) != 58 {
+                    noMatch()
                 }
-            }
+                off = digits(s, at + 1, 2) * 3600 + digits(s, at + 4, 2) * 60
+                if sign == 45 {
+                    off = 0 - off
+                }
+                given = true
+            default:
+                if str.byteAt(s, at) != str.byteAt(pattern, at) {
+                    noMatch()
+                }
         }
-        }
-        if matched == false {
-            if pb0 == 49 {
-                if pi + 1 < plen {
-            byte pb1 = 0
-            llvm.strByteAt(pattern, pi + 1, pb1)
-            if pb1 == 53 {
-                parsed = parse2Digits(s, si)
-                hour = parsed
-                si = si + 2
-                pi = pi + 2
-                matched = true
-            }
-        }
-            }
-        }
-        if matched == false {
-            if pb0 == 48 {
-                if pi + 1 < plen {
-            byte pb1 = 0
-            llvm.strByteAt(pattern, pi + 1, pb1)
-            if pb1 == 49 {
-                parsed = parse2Digits(s, si)
-                month = parsed
-                si = si + 2
-                pi = pi + 2
-                matched = true
-            }
-            if matched == false {
-                if pb1 == 50 {
-                parsed = parse2Digits(s, si)
-                day = parsed
-                si = si + 2
-                pi = pi + 2
-                matched = true
-            }
-            }
-            if matched == false {
-                if pb1 == 52 {
-                parsed = parse2Digits(s, si)
-                min = parsed
-                si = si + 2
-                pi = pi + 2
-                matched = true
-            }
-            }
-            if matched == false {
-                if pb1 == 53 {
-                parsed = parse2Digits(s, si)
-                sec2 = parsed
-                si = si + 2
-                pi = pi + 2
-                matched = true
-            }
-            }
-        }
-            }
-        }
-        if matched == false {
-            si = si + 1
-            pi = pi + 1
-        }
+        at = at + widthOf(field)
     }
-
-    long y = year
-    long m = month
-    if m <= 2 {
-        y = y - 1
+    long local = daysFrom(year, month, day) * 86400 + hour * 3600 + minute * 60 + second
+    if given {
+        return local - off
     }
-    long era = y / 400
-    long yoe = y - era * 400
-    long m3 = m - 3
-    if m <= 2 {
-        m3 = m + 9
-    }
-    long doy2 = (153 * m3 + 2) / 5 + day - 1
-    long doe2 = yoe * 365 + yoe / 4 - yoe / 100 + doy2
-    long days = doe2 + era * 146097 - 719468
-
-    return days * 86400 + hour * 3600 + min * 60 + sec2
+    return instantFrom(table, local)
 }
 
 // durationSecs returns the whole-second count of duration d.
