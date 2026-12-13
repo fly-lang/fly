@@ -51,6 +51,7 @@ public void VirtualFree(const pointer addr, const ulong size, const int type, in
 public void CreateThread(const pointer attrs, const ulong stack, const pointer start, const pointer param,
         const int flags, const pointer threadId, pointer out) {}
 public void CloseHandle(const pointer h, int out) {}
+public void GetFileSizeEx(const pointer h, const pointer size, int out) {}
 // thread-local slot of the wipe calls (tls_key_new, ObjHeapState.fly)
 public void TlsAlloc(int out) {}
 public void TlsGetValue(const int index, pointer out) {}
@@ -742,8 +743,38 @@ public void fs_size(const pointer path, long out) {
         out = 0 - 1
     } else {
         winSizeFromInfo(info, out)
+        int attr = 0
+        llvm.ptrReadInt(info, 0, attr)
+        if (attr & 1024) != 0 {
+            // a link: the attributes are the link's own, and its size is 0. The
+            // size asked for is the one of the file it leads to.
+            winLinkedSize(path, info, out)
+        }
     }
     freeKeep(info)
+}
+
+// winLinkedSize — the size of the file the link `path` leads to, -1 when it leads
+// nowhere; `scratch` holds at least 8 bytes.
+private void winLinkedSize(const pointer path, const pointer scratch, long out) {
+    out = 0 - 1
+    pointer h = 0
+    winCreateFile(path, 128, 0, 3, h)                 // FILE_READ_ATTRIBUTES, OPEN_EXISTING
+    pointer inv = 0
+    inv = inv - 1
+    if h == inv {
+        return
+    }
+    int ok = 0
+    fly.runtime.GetFileSizeEx(h, scratch, ok)
+    if (ok & 255) != 0 {
+        llvm.ptrReadLong(scratch, 0, out)
+    }
+    int why = 0
+    fly.runtime.GetLastError(why)
+    int rc = 0
+    fly.runtime.CloseHandle(h, rc)
+    fly.runtime.SetLastError(why)
 }
 public void fs_mode(const pointer path, int out) {
     pointer info = 0

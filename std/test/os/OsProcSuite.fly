@@ -212,8 +212,9 @@ suite OsProcSuite {
                 fs.del(outp)
             } else {
                 string outp = "fly_proc_cap4.txt"
-                int rc = proc.execCapture("/bin/false", 0, outp)
-                assert.assertNeI(rc, 0, 507)
+                // by its name: the program is /bin/false on Linux, /usr/bin/false on macOS
+                int rc = proc.execCapture("false", 0, outp)
+                assert.assertEqI(rc, 1, 507)
                 fs.del(outp)
             }
         }
