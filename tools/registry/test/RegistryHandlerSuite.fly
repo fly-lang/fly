@@ -1,5 +1,6 @@
 import fly.registry.RegistryHandler
-import fly.registry.RegResponse
+import fly.net.http
+import fly.net.http.Response
 import fly.registry.safeSegment
 import fly.registry.urlDecode
 import fly.registry.jsonStringArray
@@ -19,8 +20,8 @@ import fly.registry
 // in-process, and both path segments are validated.
 //
 // Every public symbol of the module is exercised: the five free functions
-// (safeSegment, urlDecode, jsonStringArray, strLess, dirNames), RegResponse
-// (fields + toHttp), and every RegistryHandler entry point — the storage-layout
+// (safeSegment, urlDecode, jsonStringArray, strLess, dirNames) and every
+// RegistryHandler entry point — the storage-layout
 // helpers, requiresAuth, and route() across all five routes plus the failure
 // paths. THE SOCKET LAYER IS NOT HERE: route() takes a parsed request, so this
 // suite is pure logic. The wire is covered end to end by ci/*/test_registry.*.
@@ -30,7 +31,7 @@ import fly.registry
 // re-run without cleaning.
 //
 // Assert codes: 1xx safeSegment, 2xx urlDecode, 3xx jsonStringArray/strLess,
-// 4xx RegResponse, 5xx storage layout + auth, 6xx dirNames, 7xx routing,
+// 5xx storage layout + auth, 6xx dirNames, 7xx routing,
 // 8xx publish/extract, 9xx download/metadata/search.
 // ─────────────────────────────────────────────────────────────────────────────
 
@@ -64,9 +65,8 @@ string arr3(const string a, const string b, const string c) {
 // to the caller, fly-lang/fly#238).
 int statusOf(const RegistryHandler h, const string method, const string p, const string query,
              const string auth, const string body) {
-    RegResponse r = h.route(method, p, query, auth, body)
+    Response r = h.route(method, p, query, auth, body)
     int status = r.status
-    delete r
     return status
 }
 
@@ -153,33 +153,6 @@ suite RegistryHandlerSuite {
         }
     }
 
-    // ── RegResponse ──────────────────────────────────────────────────────────
-    void responseTest() {
-        case "the fields survive construction": {
-            RegResponse r = new RegResponse(201, "text/plain", "published")
-            assert.assertEqI(r.status, 201, 401)
-            assert.assertStr(r.contentType, "text/plain", 402)
-            assert.assertStr(r.body, "published", 403)
-            delete r
-        }
-        case "toHttp writes a well-formed response with the right length": {
-            RegResponse r = new RegResponse(200, "application/json", "[]")
-            string http = r.toHttp()
-            assert.assertTrue(str.startsWith(http, "HTTP/1.1 200"), 404)
-            assert.assertTrue(str.contains(http, "Content-Type: application/json"), 405)
-            // The declared length must match the body, or every client desyncs.
-            assert.assertTrue(str.contains(http, "Content-Length: 2"), 406)
-            assert.assertTrue(str.contains(http, "Connection: close"), 407)
-            assert.assertTrue(str.endsWith(http, "[]"), 408)
-            delete r
-        }
-        case "an empty body still declares a length": {
-            RegResponse r = new RegResponse(404, "text/plain", "")
-            assert.assertTrue(str.contains(r.toHttp(), "Content-Length: 0"), 409)
-            delete r
-        }
-    }
-
     // ── storage layout + auth ────────────────────────────────────────────────
     void layoutTest() {
         case "the storage directory is created by the constructor": {
@@ -211,27 +184,21 @@ suite RegistryHandlerSuite {
 
             string tgz = gzipFixture()
             // No token configured: a POST with no header still publishes.
-            RegResponse a = open.route("POST", "/v1/p/1.0.0", "", "", tgz)
+            Response a = open.route("POST", "/v1/p/1.0.0", "", "", tgz)
             assert.assertEqI(a.status, 201, 508)
             // Token configured: missing, malformed and wrong headers all 401.
-            RegResponse b = locked.route("POST", "/v1/q/1.0.0", "", "", tgz)
+            Response b = locked.route("POST", "/v1/q/1.0.0", "", "", tgz)
             assert.assertEqI(b.status, 401, 509)
-            RegResponse c = locked.route("POST", "/v1/q/1.0.0", "", "tok", tgz)
+            Response c = locked.route("POST", "/v1/q/1.0.0", "", "tok", tgz)
             assert.assertEqI(c.status, 401, 510)          // missing "Bearer "
-            RegResponse e = locked.route("POST", "/v1/q/1.0.0", "", "Bearer nope", tgz)
+            Response e = locked.route("POST", "/v1/q/1.0.0", "", "Bearer nope", tgz)
             assert.assertEqI(e.status, 401, 511)
-            RegResponse f = locked.route("POST", "/v1/q/1.0.0", "", "Bearer tok", tgz)
+            Response f = locked.route("POST", "/v1/q/1.0.0", "", "Bearer tok", tgz)
             assert.assertEqI(f.status, 201, 512)
             // GET is public even when a token is configured.
-            RegResponse g = locked.route("GET", "/v1/q", "", "", "")
+            Response g = locked.route("GET", "/v1/q", "", "", "")
             assert.assertEqI(g.status, 200, 513)
             fs.dirDeleteAll(d)
-            delete g
-            delete f
-            delete e
-            delete c
-            delete b
-            delete a
             delete locked
             delete open
         }
@@ -302,12 +269,11 @@ suite RegistryHandlerSuite {
         case "listing an unknown package is 404, not an empty array": {
             string d = freshStorage("unknown")
             RegistryHandler h = new RegistryHandler(d, "")
-            RegResponse r = h.route("GET", "/v1/nope", "", "", "")
+            Response r = h.route("GET", "/v1/nope", "", "", "")
             assert.assertEqI(r.status, 404, 710)
             assert.assertEqI(statusOf(h, "GET", "/v1/nope/1.0.0", "", "", ""), 404, 711)
             assert.assertEqI(statusOf(h, "GET", "/v1/nope/1.0.0/download", "", "", ""), 404, 712)
             fs.dirDeleteAll(d)
-            delete r
             delete h
         }
     }
@@ -320,7 +286,7 @@ suite RegistryHandlerSuite {
             string tgz = gzipFixture()
             assert.assertTrue(str.len(tgz) > 0, 801)
 
-            RegResponse r = h.route("POST", "/v1/mypkg/1.0.0", "", "", tgz)
+            Response r = h.route("POST", "/v1/mypkg/1.0.0", "", "", tgz)
             assert.assertEqI(r.status, 201, 802)
             assert.assertStr(r.body, "published", 803)
             // The tarball is stored VERBATIM — a byte-exact round trip through
@@ -335,7 +301,6 @@ suite RegistryHandlerSuite {
             string man = fs.readStr(h.manifestPath("mypkg", "1.0.0"))
             assert.assertTrue(str.contains(man, "mypkg"), 807)
             fs.dirDeleteAll(d)
-            delete r
             delete h
         }
         case "a bad publish is refused and leaves nothing behind": {
@@ -346,11 +311,10 @@ suite RegistryHandlerSuite {
             // Empty body.
             assert.assertEqI(statusOf(h, "POST", "/v1/p/1.0.0", "", "", ""), 400, 809)
             // Not gzip at all.
-            RegResponse r = h.route("POST", "/v1/p/1.0.0", "", "", "not a gzip archive")
+            Response r = h.route("POST", "/v1/p/1.0.0", "", "", "not a gzip archive")
             assert.assertEqI(r.status, 400, 810)
             assert.assertFalse(fs.exists(h.tarballPath("p", "1.0.0")), 811)
             fs.dirDeleteAll(d)
-            delete r
             delete h
         }
         case "a TRUNCATED gzip is refused — the reference would have stored it": {
@@ -362,11 +326,10 @@ suite RegistryHandlerSuite {
             string tgz = gzipFixture()
             string half = str.substring(tgz, 0, str.len(tgz) / 2)
             assert.assertTrue(targz.isGzip(half), 812)   // still LOOKS like gzip
-            RegResponse r = h.route("POST", "/v1/p/1.0.0", "", "", half)
+            Response r = h.route("POST", "/v1/p/1.0.0", "", "", half)
             assert.assertEqI(r.status, 400, 813)
             assert.assertFalse(fs.exists(h.tarballPath("p", "1.0.0")), 814)
             fs.dirDeleteAll(d)
-            delete r
             delete h
         }
         case "republishing the same version overwrites it": {
@@ -375,12 +338,11 @@ suite RegistryHandlerSuite {
             string tgz = gzipFixture()
             assert.assertEqI(statusOf(h, "POST", "/v1/p/1.0.0", "", "", tgz), 201, 815)
             assert.assertEqI(statusOf(h, "POST", "/v1/p/1.0.0", "", "", tgz), 201, 816)
-            RegResponse list = h.route("GET", "/v1/p", "", "", "")
+            Response list = h.route("GET", "/v1/p", "", "", "")
             // Still ONE version, not a duplicate entry.
             assert.assertTrue(str.contains(list.body, "1.0.0"), 817)
             assert.assertEqI(str.count(list.body, "1.0.0"), 1, 818)
             fs.dirDeleteAll(d)
-            delete list
             delete h
         }
     }
@@ -396,33 +358,30 @@ suite RegistryHandlerSuite {
             int _status3 = statusOf(h, "POST", "/v1/p/1.0.10", "", "", tgz)
             // A stray file in the package dir must not become a "version".
             fs.writeStr(path.join(h.pkgDir("p"), "notes.txt"), "x", 420)
-            RegResponse r = h.route("GET", "/v1/p", "", "", "")
+            Response r = h.route("GET", "/v1/p", "", "", "")
             assert.assertEqI(r.status, 200, 901)
-            assert.assertStr(r.contentType, "application/json", 902)
+            assert.assertStr(http.header(r, "Content-Type"), "application/json", 902)
             // Byte order, so "1.0.10" sorts before "1.0.2" — documented, and the
             // client picks the newest itself.
             assert.assertStr(r.body, arr3("1.0.1", "1.0.10", "1.0.2"), 903)
             fs.dirDeleteAll(d)
-            delete r
             delete h
         }
         case "metadata is served, and re-extracted if it was deleted": {
             string d = freshStorage("meta")
             RegistryHandler h = new RegistryHandler(d, "")
             int _status4 = statusOf(h, "POST", "/v1/mypkg/1.0.0", "", "", gzipFixture())
-            RegResponse r = h.route("GET", "/v1/mypkg/1.0.0", "", "", "")
+            Response r = h.route("GET", "/v1/mypkg/1.0.0", "", "", "")
             assert.assertEqI(r.status, 200, 904)
             assert.assertTrue(str.contains(r.body, "mypkg"), 905)
             // Delete the extracted copy: the next GET must recover it from the
             // stored tarball rather than 404.
             fs.del(h.manifestPath("mypkg", "1.0.0"))
             assert.assertFalse(fs.exists(h.manifestPath("mypkg", "1.0.0")), 906)
-            RegResponse again = h.route("GET", "/v1/mypkg/1.0.0", "", "", "")
+            Response again = h.route("GET", "/v1/mypkg/1.0.0", "", "", "")
             assert.assertEqI(again.status, 200, 907)
             assert.assertTrue(str.contains(again.body, "mypkg"), 908)
             fs.dirDeleteAll(d)
-            delete again
-            delete r
             delete h
         }
         case "download returns the stored bytes exactly": {
@@ -430,15 +389,14 @@ suite RegistryHandlerSuite {
             RegistryHandler h = new RegistryHandler(d, "")
             string tgz = gzipFixture()
             int _status5 = statusOf(h, "POST", "/v1/mypkg/1.0.0", "", "", tgz)
-            RegResponse r = h.route("GET", "/v1/mypkg/1.0.0/download", "", "", "")
+            Response r = h.route("GET", "/v1/mypkg/1.0.0/download", "", "", "")
             assert.assertEqI(r.status, 200, 909)
-            assert.assertStr(r.contentType, "application/octet-stream", 910)
+            assert.assertStr(http.header(r, "Content-Type"), "application/octet-stream", 910)
             assert.assertEqI(str.len(r.body), str.len(tgz), 911)
             assert.assertStr(r.body, tgz, 912)
             // And what came back is still a valid archive, not text-mangled.
             assert.assertTrue(str.len(targz.gunzip(r.body)) > 0, 913)
             fs.dirDeleteAll(d)
-            delete r
             delete h
         }
         case "search matches substrings, and an empty query lists everything": {
@@ -448,32 +406,27 @@ suite RegistryHandlerSuite {
             int _status6 = statusOf(h, "POST", "/v1/alpha/1.0.0", "", "", tgz)
             int _status7 = statusOf(h, "POST", "/v1/beta/1.0.0", "", "", tgz)
             int _status8 = statusOf(h, "POST", "/v1/alphabet/1.0.0", "", "", tgz)
-            RegResponse all = h.route("GET", "/v1/search", "", "", "")
+            Response all = h.route("GET", "/v1/search", "", "", "")
             assert.assertEqI(all.status, 200, 914)
             assert.assertStr(all.body, arr3("alpha", "alphabet", "beta"), 915)
-            RegResponse some = h.route("GET", "/v1/search", "q=alpha", "", "")
+            Response some = h.route("GET", "/v1/search", "q=alpha", "", "")
             assert.assertStr(some.body, arr2("alpha", "alphabet"), 916)
-            RegResponse none = h.route("GET", "/v1/search", "q=zzz", "", "")
+            Response none = h.route("GET", "/v1/search", "q=zzz", "", "")
             assert.assertStr(none.body, "[]", 917)
             // A percent-encoded query is decoded before matching, and extra
             // parameters after '&' are not swallowed into the term.
-            RegResponse enc = h.route("GET", "/v1/search", "q=alph%61&limit=5", "", "")
+            Response enc = h.route("GET", "/v1/search", "q=alph%61&limit=5", "", "")
             assert.assertStr(enc.body, arr2("alpha", "alphabet"), 918)
             fs.dirDeleteAll(d)
-            delete enc
-            delete none
-            delete some
-            delete all
             delete h
         }
         case "search on an empty registry is an empty array, not an error": {
             string d = freshStorage("search_empty")
             RegistryHandler h = new RegistryHandler(d, "")
-            RegResponse r = h.route("GET", "/v1/search", "q=x", "", "")
+            Response r = h.route("GET", "/v1/search", "q=x", "", "")
             assert.assertEqI(r.status, 200, 919)
             assert.assertStr(r.body, "[]", 920)
             fs.dirDeleteAll(d)
-            delete r
             delete h
         }
     }

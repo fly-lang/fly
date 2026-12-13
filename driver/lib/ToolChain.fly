@@ -359,7 +359,7 @@ public class ToolChain {
         if hadKeys > this.keys {
             this.keys = hadKeys
         }
-        bool lacksTls = this.codeGenOpts.getEnableTls() && hadTls == false && str.isEmpty(this.GetTlsLibPath()) == false
+        bool lacksTls = this.wantsTls() && hadTls == false && str.isEmpty(this.GetTlsLibPath()) == false
         if this.runtimeStale(rt) || lacksTls || wantKeys > hadKeys {
             bool wasShared = this.codeGenOpts.getShared()
             bool wasTls = this.codeGenOpts.getEnableTls()
@@ -1130,7 +1130,6 @@ public class ToolChain {
         proc.argsAdd(h, "-lkernel32")
         proc.argsAdd(h, "-lntdll")              // RtlGetVersion (runtime env_kernel*)
         proc.argsAdd(h, "-lws2_32")             // Winsock (runtime net_*)
-        proc.argsAdd(h, "-lwinhttp")            // WinHTTP (runtime net_https_*)
         proc.argsAdd(h, "-lsynchronization")
         proc.argsAdd(h, "-lmingw32")
         proc.argsAdd(h, path.join(slib, "crtend.o"))
@@ -1617,6 +1616,13 @@ public class ToolChain {
         return ""
     }
 
+    // wantsTls — does the link take the real TLS backend? On Windows always: Schannel
+    // is part of the system, and https needs nothing installed (fly-lang/fly#482).
+    // Elsewhere it is OpenSSL, which the machine may not have: --tls asks for it.
+    public bool wantsTls() {
+        return this.codeGenOpts.getEnableTls() || this.t.isOSWindows()
+    }
+
     // GetKeysLibPath — macOS: an archive of the keys of fly.crypto, "" when absent:
     // "sign" holds the signatures, "keys" the encryption too, "cryptokit" the bridge
     // the encryption calls.
@@ -1641,8 +1647,8 @@ public class ToolChain {
         return ""
     }
 
-    // addTlsArchives — the real backend (only when --tls asked for it, and only
-    // where one exists) followed by the always-present stub.
+    // addTlsArchives — the real backend (when wantsTls() and only where one exists),
+    // else the stub.
     //
     // `dep1`/`dep2` are the SYSTEM libraries that backend needs, and they differ
     // per platform: OpenSSL wants -lssl -lcrypto, Schannel wants -lsecur32
@@ -1738,7 +1744,7 @@ public class ToolChain {
 
     public void addTlsArchives(const pointer h, const string dep1, const string dep2) {
         bool tookReal = false
-        if this.codeGenOpts.getEnableTls() {
+        if this.wantsTls() {
             string real = this.GetTlsLibPath()
             if str.isEmpty(real) == false {
                 proc.argsAdd(h, real)

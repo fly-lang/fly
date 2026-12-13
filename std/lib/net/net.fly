@@ -4,6 +4,7 @@ import fly.llvm
 import fly.runtime
 import fly.mem
 import fly.str
+import fly.data.List
 import fly.error.RuntimeError
 
 // NetError — why an operation on a socket could not be done (fly-lang/fly#451),
@@ -15,45 +16,39 @@ public enum NetError {
     REFUSED = 2,
     // the port is taken
     ADDRESS_IN_USE = 3,
-    // the time given to the operation ran out (setRecvTimeout, setSendTimeout)
+    // the time given to the operation ran out
     TIMED_OUT = 4,
     // a non-blocking socket has nothing to give, or no room, right now
     WOULD_BLOCK = 5,
     // the connection is gone: reset, closed by the peer, never made
     CLOSED = 6,
     // any other reason: the message has the system's code
-    OTHER = 7
+    OTHER = 7,
+    // a text that is not an IPv4 or an IPv6 address
+    BAD_ADDRESS = 8,
+    // a socket that is not in the PollSet
+    NOT_WATCHED = 9
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
-// fly.net — blocking IPv4 sockets: TCP client and server, UDP datagrams, poll
-// sets, socket options and DNS.
+// fly.net — TCP connections and listeners, UDP datagrams, poll sets, addresses and
+// DNS, over IPv4 and IPv6 (fly-lang/fly#481).
 //
-// Scope: IPv4 only (no IPv6), and NO TLS — an https:// endpoint cannot be
-// reached from here, see fly.net.tls and fly.net.http. The default mode is
-// blocking; setNonBlocking plus a poll set covers the rest.
+// A socket is an object, and `delete` closes it: a Connection sends and receives, a
+// Listener waits for connections, a UdpSocket exchanges datagrams. Their base,
+// Socket, has the options and the port. fly.net.tls gives a Connection whose bytes
+// are encrypted.
 //
-// This module declares NO classes and NO structs. Every parameter and return is
-// a plain long/int/pointer/string, so nothing here can hit the two boundary
-// hazards that shape std: a monomorphized generic that cannot cross the archive
-// (fly.os.proc's ArgList note) and a header-declared class whose non-interface
-// methods read the wrong state when called from outside (fly.os.io lines 99-111).
-// The generated net.fly.h is a flat list of function signatures.
+// The mode is blocking; a PollSet watches many sockets from one thread.
 //
-// An operation that does not succeed FAILS with a NetError (fly-lang/fly#451),
-// the same constant on Windows, Linux and macOS. A socket is a `long`, never
-// negative: the functions that make one fail when they cannot. The end of the
-// data is not a failure: a receive returns 0, or "". Messages name the host and
-// the port, never what was sent.
+// An operation that does not succeed FAILS with a NetError (fly-lang/fly#451), the
+// same constant on Windows, Linux and macOS. The end of the data is not a failure:
+// a receive returns 0, or "". Messages name the host and the port, never what was
+// sent.
 //
-// ADDRESSES are packed HOST-order ints: a<<24 | b<<16 | c<<8 | d, so 127.0.0.1
-// is 2130706433. The network-order conversion happens inside the runtime, which
-// builds the sockaddr_in byte by byte — there is no htons or inet_addr anywhere.
-//
-// DO NOT call the fly.runtime socket externs (socket, bind, send, …) directly,
-// even though runtime.fly.h exports them: their signatures are platform-specific
-// (a socket is an int fd on POSIX and a 64-bit SOCKET on Windows). Only the
-// net_* wrappers this module calls have a stable cross-platform signature.
+// Every option, constant and structure that differs between the systems is in the
+// runtime: this file is one source for all of them. Do not call the socket functions
+// of fly.runtime directly (socket, bind, send…): their signatures are the system's.
 // ─────────────────────────────────────────────────────────────────────────────
 
 // Copy a Fly string into a fresh null-terminated C-string buffer. Duplicated
@@ -103,1040 +98,1318 @@ private void failedNet(const string what) {
     }
 }
 
-// ── Addressing ───────────────────────────────────────────────────────────────
-
-// ipv4 — pack four octets into an address. Octets are masked to 0..255; there is
-// no validation beyond that.
-public int ipv4(const int a, const int b, const int c, const int d) {
-    int p0 = a & 255
-    int p1 = b & 255
-    int p2 = c & 255
-    int p3 = d & 255
-    return (p0 << 24) | (p1 << 16) | (p2 << 8) | p3
+// checked — fails as failedNet when `rc`, the result of a runtime call, is not 0.
+private void checked(const int rc, const string what) {
+    if rc != 0 {
+        failedNet(what)
+    }
 }
 
-// loopback — 127.0.0.1 (2130706433). Bind here, not to anyAddr(), unless a
-// server really must be reachable from the network: binding the wildcard raises
-// a Windows Defender Firewall prompt.
-public int loopback() {
-    return 2130706433
-}
-
-// anyAddr — 0.0.0.0 (0), the wildcard bind address.
-public int anyAddr() {
+// flag — a bool as the runtime takes it.
+private int flag(const bool on) {
+    if on {
+        return 1
+    }
     return 0
 }
 
-// ipToStr — "a.b.c.d" for a packed address. Never empty.
-public string ipToStr(const int addr) {
-    int a = (addr >> 24) & 255
-    int b = (addr >> 16) & 255
-    int c = (addr >> 8) & 255
-    int d = addr & 255
-    return "{a}.{b}.{c}.{d}"
+// ── Addresses ────────────────────────────────────────────────────────────────
+
+// Address — the address of a machine, IPv4 or IPv6, without a port. It is only data:
+// nothing to delete. parseAddress, resolve, ipv4, loopback and anyAddress make one.
+public struct Address {
+    // is it an IPv6 address?
+    bool v6
+    // the interface of a link-local IPv6 address (fe80::1%3), else 0
+    int scope
+    // the 128 bits of an IPv6 address; an IPv4 one is the low 32 bits of `low`
+    ulong high
+    ulong low
 }
 
-// parseIp — dotted-quad text → packed address. Returns 0 when `s` is not a
-// literal IPv4: wrong component count, an empty component, a non-digit, or an
-// octet above 255 or of more than three digits. "0.0.0.0" also returns 0 — spell
-// the wildcard as anyAddr().
-//
-// The digits are read here, not by str.toUInt: that takes a whole string, so each
-// octet would need a substring, and the call would take nine times longer.
-public int parseIp(const string s) {
-    int n = str.len(s)
-    if n == 0 {
-        return 0
+// ipv4 — the address a.b.c.d. Each part is taken modulo 256.
+public Address ipv4(const int a, const int b, const int c, const int d) {
+    Address res = new Address()
+    res.low = ((ulong)(a & 255)) * 16777216 + ((ulong)(b & 255)) * 65536 + (ulong)((c & 255) * 256 + (d & 255))
+    return res
+}
+
+// loopback — 127.0.0.1, this machine alone. A server listens here unless it must be
+// reachable from the network: there Windows asks the user about its firewall.
+public Address loopback() {
+    return ipv4(127, 0, 0, 1)
+}
+
+// anyAddress — every address of this machine, for a Listener or a UdpSocket: IPv6
+// and IPv4 both, or IPv4 alone where the system has no IPv6.
+public Address anyAddress() {
+    Address res = new Address()
+    res.v6 = true
+    return res
+}
+
+// formatAddress — the address as text: "192.168.1.7", "2001:db8::1", "fe80::1%3".
+// IPv6 in the form of RFC 5952: lower case, no leading zeros, the longest run of
+// two or more zero groups as "::".
+public string formatAddress(const Address a) {
+    if a.v6 == false {
+        ulong v = a.low
+        return "{(v >> 24) & 255}.{(v >> 16) & 255}.{(v >> 8) & 255}.{v & 255}"
     }
-    int acc = 0
+    // the longest run of zero groups, the first of equals
+    int start = -1
+    int best = 1
+    int i = 0
+    while i < 8 {
+        int k = i
+        while k < 8 && groupAt(a, k) == 0 {
+            k = k + 1
+        }
+        if k - i > best {
+            start = i
+            best = k - i
+        }
+        i = k + 1
+    }
+    string res = ""
+    i = 0
+    while i < 8 {
+        if i == start {
+            res += "::"
+            i = i + best
+        } else {
+            if i > 0 && (start < 0 || i != start + best) {
+                res += ":"
+            }
+            int group = groupAt(a, i)
+            res += "{group:x}"
+            i = i + 1
+        }
+    }
+    if a.scope != 0 {
+        res += "%{a.scope}"
+    }
+    return res
+}
+
+// groupAt — group i (0 the first) of an IPv6 address, 16 bits.
+private int groupAt(const Address a, const int i) {
+    ulong half = a.high
+    if i > 3 {
+        half = a.low
+    }
+    int shift = 48 - (i % 4) * 16
+    return (int)((half >> shift) & 65535)
+}
+
+// parseAddress — the address written `s`: IPv4 as four decimal numbers, IPv6 as RFC
+// 4291 writes it ("::", groups, an IPv4 tail, "%3" for the interface). Anything
+// else, a host name too, fails with NetError.BAD_ADDRESS.
+public Address parseAddress(const string s) {
+    Address a = new Address()
+    if readAddress(s, a) == false {
+        fail NetError.BAD_ADDRESS, "not an address: '{s}'"
+    }
+    return a
+}
+
+// readAddress — the address written `s` into `a`; false when it is not one.
+private bool readAddress(const string s, const Address a) {
+    if str.contains(s, ":") {
+        return readV6(s, a)
+    }
+    ulong v4 = 0
+    bool ok = false
+    ok, v4 = readV4(s, 0, str.len(s))
+    a.low = v4
+    return ok
+}
+
+// readV4 — are the bytes of s[from..to) four decimal numbers, and the address. The
+// digits are read here, not by str.toUInt: that takes a whole string, so each part
+// would need a substring.
+private bool, ulong readV4(const string s, const int from, const int to) {
+    ulong acc = 0
     int cur = 0
     int digits = 0
-    int parts = 0
-    int i = 0
-    while i < n {
-        byte bb = str.byteAt(s, i)
-        int c = bb & 255
+    int parts = 1
+    int i = from
+    while i < to {
+        int c = str.byteAt(s, i) & 255
         if c == 46 {
-            if digits == 0 {
-                return 0
+            if digits == 0 || parts == 4 {
+                return false, 0
             }
-            if parts >= 3 {
-                return 0
-            }
-            acc = (acc << 8) | cur
+            acc = acc * 256 + (ulong)cur
             parts = parts + 1
             cur = 0
             digits = 0
         } else {
-            bool isDigit = c >= 48 && c <= 57
-            if isDigit == false {
-                return 0
+            if c < 48 || c > 57 || digits == 3 {
+                return false, 0
             }
             cur = cur * 10 + (c - 48)
-            if cur > 255 {
-                return 0
-            }
             digits = digits + 1
-            if digits > 3 {
-                return 0
+            if cur > 255 {
+                return false, 0
             }
         }
         i = i + 1
     }
-    if digits == 0 || parts != 3 {
-        return 0
+    if digits == 0 || parts != 4 {
+        return false, 0
     }
-    return (acc << 8) | cur
+    return true, acc * 256 + (ulong)cur
 }
 
-// ── Full DNS ─────────────────────────────────────────────────────────────────
-//
-// resolve() answers with the FIRST address only. resolveAll returns them all,
-// behind an opaque handle rather than a container, so nothing generic has to
-// cross the archive boundary.
-//
-// AddrList heap layout (8 + 4*count bytes):
-//   [0..3]  int count
-//   [4..7]  padding (keeps the address array 8-aligned)
-//   [8..]   int addresses, packed host-order, 4 bytes each
-//
-// The cap is 32: a host with more than 32 A records is being load-balanced
-// harder than anything fly.net is going to drive, and a fixed cap keeps the
-// lookup a single call.
-
-// resolveAll — every IPv4 address for `host`; a name that does not resolve fails
-// with NetError.NO_HOST. A dotted-quad literal yields a one-entry list without touching DNS.
-// Release it with addrFree().
-public pointer resolveAll(const string host) {
-    if str.isEmpty(host) {
-        fail NetError.NO_HOST, "no host name"
+// readV6 — the IPv6 address `s` into `a`; false when it is not one.
+private bool readV6(const string s, const Address a) {
+    int end = str.len(s)
+    bool scoped = false
+    int cut = 0
+    scoped, cut = str.find(s, "%")
+    if scoped {
+        int scope = decimalOf(s, cut + 1)
+        if scope < 0 {
+            return false
+        }
+        a.scope = scope
+        end = cut
     }
-    int lit = parseIp(host)
-    if lit != 0 {
-        pointer one = 0
-        runtime.mem_alloc(12, one)
-        mem.writeInt(one, 0, 1)
-        mem.writeInt(one, 8, lit)
-        return one
-    }
-    pointer chost = strToCstr(host)
-    pointer tmp = 0
-    runtime.mem_alloc(128, tmp)                  // 32 slots
-    int n = 0
-    runtime.net_resolve_all(chost, tmp, 32, n)
-    runtime.mem_free(chost, 0)
-    if n <= 0 {
-        runtime.mem_free(tmp, 128)
-        fail NetError.NO_HOST, "no such host '{host}'"
-    }
-    pointer h = 0
-    runtime.mem_alloc((ulong)(8 + n * 4), h)
-    mem.writeInt(h, 0, n)
+    a.v6 = true
+    // the groups read so far, and how many of them came before the "::"
+    int[8] groups
+    int count = 0
+    int gap = -1
     int i = 0
-    while i < n {
-        mem.writeInt(h, 8 + i * 4, mem.readInt(tmp, i * 4))
-        i = i + 1
+    if end >= 2 && str.byteAt(s, 0) == 58 {
+        if str.byteAt(s, 1) != 58 {
+            return false
+        }
+        gap = 0
+        i = 2
     }
-    runtime.mem_free(tmp, 128)
-    return h
+    while i < end {
+        if count == 8 {
+            return false
+        }
+        // one group: up to four hexadecimal digits, or an IPv4 address at the end
+        int val = 0
+        int k = i
+        while k < end && k - i < 5 && hexOf(str.byteAt(s, k)) >= 0 {
+            val = val * 16 + hexOf(str.byteAt(s, k))
+            k = k + 1
+        }
+        if k < end && str.byteAt(s, k) == 46 {
+            ulong tail = 0
+            bool ok = false
+            ok, tail = readV4(s, i, end)
+            if count > 6 || ok == false {
+                return false
+            }
+            groups[count] = (int)(tail >> 16)
+            groups[count + 1] = (int)(tail & 65535)
+            count = count + 2
+            i = end
+        } else {
+            if k == i || k - i > 4 {
+                return false
+            }
+            groups[count] = val
+            count = count + 1
+            i = k
+            if i < end {
+                if str.byteAt(s, i) != 58 || i + 1 == end {
+                    return false
+                }
+                i = i + 1
+                if str.byteAt(s, i) == 58 {
+                    if gap >= 0 {
+                        return false
+                    }
+                    gap = count
+                    i = i + 1
+                }
+            }
+        }
+    }
+    // without "::" there are eight groups, with it fewer
+    bool whole = count == 8
+    bool shortened = gap >= 0
+    if whole == shortened {
+        return false
+    }
+    for g in 0..7 {
+        // the groups after the gap end at the last one
+        int v = 0
+        if shortened == false || g < gap {
+            v = groups[g]
+        } elsif g >= 8 - (count - gap) {
+            v = groups[g - (8 - count)]
+        }
+        if g < 4 {
+            a.high = (a.high << 16) | (ulong)v
+        } else {
+            a.low = (a.low << 16) | (ulong)v
+        }
+    }
+    return true
 }
 
-// addrCount — how many addresses the list holds; 0 for a null handle.
-public int addrCount(const pointer h) {
-    if h == 0 {
-        return 0
+// hexOf — the value of a hexadecimal digit, -1 for any other byte.
+private int hexOf(const byte b) {
+    int c = b & 255
+    if c >= 48 && c <= 57 {
+        return c - 48
     }
-    return mem.readInt(h, 0)
+    if c >= 97 && c <= 102 {
+        return c - 87
+    }
+    if c >= 65 && c <= 70 {
+        return c - 55
+    }
+    return -1
 }
 
-// addrAt — the i-th address; 0 when out of range or the handle is null.
-public int addrAt(const pointer h, const int i) {
-    if h == 0 {
-        return 0
+// decimalOf — the number written from `from` to the end of `s`, -1 when there is
+// none or it has more than nine digits.
+private int decimalOf(const string s, const int from) {
+    int n = str.len(s)
+    if from >= n || n - from > 9 {
+        return -1
     }
-    int n = mem.readInt(h, 0)
-    if i < 0 || i >= n {
-        return 0
+    int acc = 0
+    for i in from..n - 1 {
+        int c = str.byteAt(s, i) & 255
+        if c < 48 || c > 57 {
+            return -1
+        }
+        acc = acc * 10 + (c - 48)
     }
-    return mem.readInt(h, 8 + i * 4)
+    return acc
 }
 
-// addrFree — release a list. Safe on a null handle.
-public void addrFree(const pointer h) {
-    if h == 0 {
-        return
+// ── The record of the runtime ────────────────────────────────────────────────
+//
+// 28 bytes: family (4 or 6), scope, the address in network order at 8, port at 24
+// (see "Addresses" in the runtime).
+
+// recordOf — a fresh record holding the address `a` and the port; `dual` writes an
+// IPv4 address as the IPv6 one that stands for it (::ffff:a.b.c.d), which is what a
+// socket carrying both takes. The caller frees it.
+private pointer recordOf(const Address a, const int port, const bool dual) {
+    pointer rec = 0
+    runtime.mem_alloc(28, rec)
+    mem.zero(rec, 28)
+    mem.writeInt(rec, 24, port)
+    if a.v6 == false && dual == false {
+        mem.writeInt(rec, 0, 4)
+        for i in 0..3 {
+            mem.writeByte(rec, 8 + i, (byte)((a.low >> (24 - i * 8)) & 255))
+        }
+        return rec
     }
-    runtime.mem_free(h, 0)
+    ulong high = a.high
+    ulong low = a.low
+    if a.v6 == false {
+        high = 0
+        low = a.low + 281470681743360           // 0xFFFF above the 32 bits
+    }
+    mem.writeInt(rec, 0, 6)
+    mem.writeInt(rec, 4, a.scope)
+    for i in 0..7 {
+        mem.writeByte(rec, 8 + i, (byte)((high >> (56 - i * 8)) & 255))
+        mem.writeByte(rec, 16 + i, (byte)((low >> (56 - i * 8)) & 255))
+    }
+    return rec
 }
 
-// reverseDns — the host name registered for a packed address, or "" when the
-// address has no PTR record (which is the common case: reverse DNS is optional
-// and frequently absent, so an empty result is NOT an error).
-public string reverseDns(const int addr) {
-    string res = ""
-    pointer buf = 0
-    runtime.str_alloc(256, buf)
-    int n = 0
-    runtime.net_reverse_dns(addr, buf, 256, n)
-    if n <= 0 {
-        runtime.str_free(buf)
-        return res
+// addressIn — the address of the record at `rec`. An IPv6 address that stands for
+// an IPv4 one is that IPv4 address.
+private Address addressIn(const pointer rec) {
+    Address a = new Address()
+    if mem.readInt(rec, 0) != 6 {
+        for i in 0..3 {
+            a.low = (a.low << 8) | (ulong)(mem.readByte(rec, 8 + i) & 255)
+        }
+        return a
     }
-    runtime.str_realloc(buf, (ulong)n, buf)
-    llvm.strMake(buf, n, res)
-    return res
-}
-
-// ── Peer identity ────────────────────────────────────────────────────────────
-
-// peerAddr — the address at the other end of a connected socket; 0 when the
-// socket is not connected. This is how an accepted connection learns its client.
-public int peerAddr(const long s) {
-    int a = 0
-    runtime.net_peer_addr(s, a)
+    for i in 0..7 {
+        a.high = (a.high << 8) | (ulong)(mem.readByte(rec, 8 + i) & 255)
+        a.low = (a.low << 8) | (ulong)(mem.readByte(rec, 16 + i) & 255)
+    }
+    if a.high == 0 && (a.low >> 32) == 65535 {
+        a.low = a.low & 4294967295
+        return a
+    }
+    a.v6 = true
+    a.scope = mem.readInt(rec, 4)
     return a
 }
 
-// peerPort — the port at the other end, in host order; -1 when not connected.
-public int peerPort(const long s) {
-    int p = 0
-    runtime.net_peer_port(s, p)
-    return p
+// recordFree — release a record, and keep the system's code of the call it served.
+private void recordFree(const pointer rec) {
+    int code = 0
+    runtime.os_error(code)
+    runtime.mem_free(rec, 28)
+    runtime.os_error_set(code)
 }
 
-// resolve — host name or dotted-quad → packed IPv4. A literal address is parsed
-// here and never reaches DNS. An empty name, an unknown host, a resolver error or
-// a host with no A record fails with NetError.NO_HOST.
+// ── Names ────────────────────────────────────────────────────────────────────
+
+// resolve — every address of `host`, IPv6 and IPv4, in the order the system prefers
+// them, at most 32; the caller deletes the list. An address written as text gives
+// itself, with no query. A name with no address fails with NetError.NO_HOST.
 //
-// Name lookup goes through getaddrinfo (IPv4 only). With glibc that pulls the NSS modules
-// in via dlopen, so a --static binary may fail to resolve a real hostname;
-// literals and anything in the hosts file (including "localhost") are unaffected.
-public int resolve(const string host) {
-    if str.isEmpty(host) {
-        fail NetError.NO_HOST, "no host name"
-    }
-    int lit = parseIp(host)
-    if lit != 0 {
-        return lit
-    }
-    pointer chost = strToCstr(host)
-    int addr = 0
-    runtime.net_resolve4(chost, addr)
-    runtime.mem_free(chost, 0)
-    if addr == 0 {
-        fail NetError.NO_HOST, "no such host '{host}'"
-    }
-    return addr
-}
-
-// ── Socket lifecycle ─────────────────────────────────────────────────────────
-
-// socket — a blocking IPv4 TCP socket. On Windows this
-// also performs the (idempotent, reference-counted) Winsock startup.
-public long socket() {
-    long s = 0
-    runtime.net_socket(s)
-    if s < 0 {
-        failedNet("create a socket")
-    }
-    return s
-}
-
-// close — release a socket. A handle that is not a socket is ignored.
-public void close(const long s) {
-    if s < 0 {
-        return
-    }
-    runtime.net_close(s)
-}
-
-// shutdownWrite — half-close the sending side so the peer sees EOF while this
-// side can still read.
-public void shutdownWrite(const long s) {
-    int rc = 0
-    runtime.net_shutdown(s, 1, rc)
-    if rc != 0 {
-        failedNet("shut down the socket")
-    }
-}
-
-// shutdownBoth — stop both directions.
-public void shutdownBoth(const long s) {
-    int rc = 0
-    runtime.net_shutdown(s, 2, rc)
-    if rc != 0 {
-        failedNet("shut down the socket")
-    }
-}
-
-// reuseAddr — allow rebinding a port still in TIME_WAIT. POSIX only: on Windows
-// SO_REUSEADDR permits port hijacking rather than TIME_WAIT relief, so this is a
-// documented NO-OP there.
-public void reuseAddr(const long s) {
-    int rc = 0
-    runtime.net_reuseaddr(s, rc)
-    if rc != 0 {
-        failedNet("set a socket option")
-    }
-}
-
-// ── Socket options and modes ─────────────────────────────────────────────────
-//
-// Every option name and level differs across the three platforms (SO_RCVBUF is
-// 8 on Linux and 4098 on macOS/Windows, SOL_SOCKET is 1 vs 65535, the timeouts
-// take a struct timeval on POSIX and a bare millisecond DWORD on Windows). All
-// of that is resolved inside the runtime backends — this module never sees a
-// platform constant, which is why it can be one source for all targets.
-//
-// All of these fail with a NetError when the system refuses.
-
-// setRecvTimeout — a blocking recv/recvStr/recvAll gives up after `ms`
-// milliseconds and reports an error instead of waiting forever. ms <= 0 restores
-// the infinite wait.
-//
-// Without this a peer that stops responding hangs the caller permanently: there
-// is no other way out, since fly.net is blocking-only by design.
-public void setRecvTimeout(const long s, const int ms) {
-    int rc = 0
-    runtime.net_set_recv_timeout(s, ms, rc)
-    if rc != 0 {
-        failedNet("set a socket option")
-    }
-}
-
-// setSendTimeout — the same for a blocking send whose peer has stopped reading.
-public void setSendTimeout(const long s, const int ms) {
-    int rc = 0
-    runtime.net_set_send_timeout(s, ms, rc)
-    if rc != 0 {
-        failedNet("set a socket option")
-    }
-}
-
-// setNonBlocking — when on, every operation that would block returns an error
-// immediately instead. Note that fly.net has no multiplexing yet, so a
-// non-blocking socket has to be polled by the caller; this exists mainly to let
-// a connect() be given a deadline.
-public void setNonBlocking(const long s, const bool on) {
-    int v = 0
-    if on {
-        v = 1
-    }
-    int rc = 0
-    runtime.net_set_nonblocking(s, v, rc)
-    if rc != 0 {
-        failedNet("set a socket option")
-    }
-}
-
-// setNoDelay — TCP_NODELAY: send a small write immediately instead of waiting to
-// coalesce it (Nagle's algorithm off). Worth setting on a request/response
-// protocol, where coalescing only adds latency.
-public void setNoDelay(const long s, const bool on) {
-    int v = 0
-    if on {
-        v = 1
-    }
-    int rc = 0
-    runtime.net_set_nodelay(s, v, rc)
-    if rc != 0 {
-        failedNet("set a socket option")
-    }
-}
-
-// setKeepAlive — SO_KEEPALIVE: let the OS probe an idle connection so a peer
-// that vanished without a FIN is eventually detected.
-public void setKeepAlive(const long s, const bool on) {
-    int v = 0
-    if on {
-        v = 1
-    }
-    int rc = 0
-    runtime.net_set_keepalive(s, v, rc)
-    if rc != 0 {
-        failedNet("set a socket option")
-    }
-}
-
-// setBroadcast — SO_BROADCAST, required before a datagram socket may send to a
-// broadcast address. Meaningless on TCP.
-public void setBroadcast(const long s, const bool on) {
-    int v = 0
-    if on {
-        v = 1
-    }
-    int rc = 0
-    runtime.net_set_broadcast(s, v, rc)
-    if rc != 0 {
-        failedNet("set a socket option")
-    }
-}
-
-// setLinger — SO_LINGER. With on = true, close() blocks for up to `sec` seconds
-// while unsent data drains; with on = false the socket closes at once and any
-// pending data is discarded. sec is ignored when off.
-public void setLinger(const long s, const bool on, const int sec) {
-    int v = 0
-    if on {
-        v = 1
-    }
-    int rc = 0
-    runtime.net_set_linger(s, v, sec, rc)
-    if rc != 0 {
-        failedNet("set a socket option")
-    }
-}
-
-// setRecvBuf / setSendBuf — kernel buffer sizes. The OS is free to round the
-// request, and typically doubles it; this reports whether the request was
-// accepted, not what was granted.
-public void setRecvBuf(const long s, const int bytes) {
-    int rc = 0
-    runtime.net_set_recvbuf(s, bytes, rc)
-    if rc != 0 {
-        failedNet("set a socket option")
-    }
-}
-
-public void setSendBuf(const long s, const int bytes) {
-    int rc = 0
-    runtime.net_set_sendbuf(s, bytes, rc)
-    if rc != 0 {
-        failedNet("set a socket option")
-    }
-}
-
-// sockError — the socket's pending error code, CLEARED by reading it. 0 means
-// none; -1 means the query itself failed (a bad handle). The values are raw
-// platform errno/WSA codes and are not translated.
-public int sockError(const long s) {
-    int v = 0
-    runtime.net_sock_error(s, v)
-    return v
-}
-
-// ── Server ───────────────────────────────────────────────────────────────────
-
-// bind — attach the socket to addr:port. port 0 requests an ephemeral port,
-// which localPort() then reports. A port that is
-// taken fails with NetError.ADDRESS_IN_USE.
-public void bind(const long s, const int addr, const int port) {
-    int rc = 0
-    runtime.net_bind(s, addr, port, rc)
-    if rc != 0 {
-        failedNet("bind port {port}")
-    }
-}
-
-// listen — start accepting, queueing up to `backlog` pending connections.
-public void listen(const long s, const int backlog) {
-    int rc = 0
-    runtime.net_listen(s, backlog, rc)
-    if rc != 0 {
-        failedNet("listen")
-    }
-}
-
-// accept — block until a connection arrives and return the new socket. A connect() to a listening socket completes as soon as the kernel
-// finishes the handshake, so a single thread may connect to itself and then
-// accept the queued connection.
-public long accept(const long s) {
-    long c = 0
-    runtime.net_accept(s, c)
-    if c < 0 {
-        failedNet("accept a connection")
-    }
-    return c
-}
-
-// localPort — the port the socket is actually bound to, in host order. This is what makes an ephemeral bind usable, and it is how a test picks
-// a port that cannot collide.
-public int localPort(const long s) {
-    int p = 0
-    runtime.net_local_port(s, p)
-    if p < 0 {
-        failedNet("read the port of the socket")
-    }
-    return p
-}
-
-// listenOn — socket + reuseAddr + bind + listen in one call. Returns the
-// listening socket; when it fails the socket is closed first.
-public long listenOn(const int addr, const int port, const int backlog) {
-    long s = socket()
-    handle {
-        reuseAddr(s)
-        bind(s, addr, port)
-        listen(s, backlog)
-    }
-    if error {
-        runtime.net_close(s)
-        fail error
-    }
-    return s
-}
-
-// ── Client ───────────────────────────────────────────────────────────────────
-
-// connect — blocking connect to addr:port. A port nobody listens on fails with
-// NetError.REFUSED.
-public void connect(const long s, const int addr, const int port) {
-    int rc = 0
-    runtime.net_connect(s, addr, port, rc)
-    if rc != 0 {
-        failedNet("connect to {ipToStr(addr)} port {port}")
-    }
-}
-
-// connectTo — resolve + socket + connect. Returns the connected socket; when it
-// fails the socket is closed first.
-public long connectTo(const string host, const int port) {
-    int addr = resolve(host)
-    long s = socket()
-    int rc = 0
-    runtime.net_connect(s, addr, port, rc)
-    if rc != 0 {
-        int code = 0
-        runtime.os_error(code)
-        runtime.net_close(s)
-        runtime.os_error_set(code)
-        failedNet("connect to '{host}' port {port}")
-    }
-    return s
-}
-
-// ── Transfer ─────────────────────────────────────────────────────────────────
-
-// send — ONE send attempt. Returns the byte count actually written, which MAY BE
-// LESS than n (a short write is normal once the kernel buffer fills). Prefer
-// sendAll unless a partial write is what you want.
-public long send(const long s, const pointer buf, const int n) {
-    long sent = 0
-    runtime.net_send(s, buf, n, sent)
-    if sent < 0 {
-        failedNet("send")
-    }
-    return sent
-}
-
-// sendAll — loop until all n bytes are written; it fails when the peer went away
-// mid-write. Each chunk is capped at 1 MiB so the int length Winsock takes can
-// never overflow.
-public void sendAll(const long s, const pointer buf, const int n) {
-    int done = 0
-    while done < n {
-        int want = n - done
-        if want > 1048576 {
-            want = 1048576
-        }
-        pointer at = buf + done
-        long sent = 0
-        runtime.net_send(s, at, want, sent)
-        if sent < 0 {
-            failedNet("send")
-        }
-        if sent == 0 {
-            fail NetError.CLOSED, "cannot send (nothing was taken)"
-        }
-        int adv = 0
-        llvm.longToInt(sent, adv)
-        done = done + adv
-    }
-}
-
-// sendStr — sendAll over a string's bytes. Sending an empty string succeeds
-// without touching the socket.
-public void sendStr(const long s, const string data) {
-    int n = str.len(data)
-    if n == 0 {
-        return
-    }
-    pointer buf = 0
-    llvm.strGetPtr(data, buf)
-    sendAll(s, buf, n)
-}
-
-// recv — ONE blocking receive of up to n bytes. Returns the byte count, 0 at EOF
-// (the peer shut down cleanly). An error fails: NetError.TIMED_OUT when the time
-// of setRecvTimeout ran out, WOULD_BLOCK on a non-blocking socket with nothing to
-// read, CLOSED when the connection broke.
-public long recv(const long s, const pointer buf, const int n) {
-    long got = 0
-    runtime.net_recv(s, buf, n, got)
-    if got < 0 {
-        failedNet("receive")
-    }
-    return got
-}
-
-// recvExact — read exactly n bytes, looping over short reads. Returns the byte
-// count actually filled: a value < n means EOF arrived first, so a framed
-// protocol checks `== n` and gives up otherwise. An error, or a receive timeout,
-// fails. This is the receive-side twin of sendAll.
-public long recvExact(const long s, const pointer buf, const int n) {
-    if n <= 0 {
-        return 0
-    }
-    int done = 0
-    bool go = true
-    while go {
-        if done >= n {
-            go = false
-        } else {
-            pointer at = buf + done
-            int want = n - done
-            long got = 0
-            runtime.net_recv(s, at, want, got)
-            if got < 0 {
-                failedNet("receive")
-            }
-            if got == 0 {
-                go = false
-            } else {
-                int adv = 0
-                llvm.longToInt(got, adv)
-                done = done + adv
-            }
-        }
-    }
-    return done
-}
-
-// recvStr — one recv of up to `max` bytes into a fresh string: "" at EOF. An
-// error fails, as recv.
-public string recvStr(const long s, const int max) {
-    string res = ""
-    if max <= 0 {
-        return res
-    }
-    pointer buf = 0
-    runtime.str_alloc((ulong)max, buf)
-    long got = 0
-    runtime.net_recv(s, buf, max, got)
-    if got < 0 {
-        int code = 0
-        runtime.os_error(code)
-        runtime.str_free(buf)
-        runtime.os_error_set(code)
-        failedNet("receive")
-    }
-    if got == 0 {
-        runtime.str_free(buf)
+// With glibc the lookup loads the name service modules at run time, so a --static
+// program may fail to resolve a real host name; "localhost" and the hosts file work.
+public List<Address> resolve(const string host) {
+    List<Address> res = new List<Address>()
+    Address literal = new Address()
+    if readAddress(host, literal) {
+        res.add(literal)
         return res
     }
     int n = 0
-    llvm.longToInt(got, n)
-    if n < max {
-        runtime.str_realloc(buf, (ulong)n, buf)
+    if str.isEmpty(host) == false {
+        pointer chost = strToCstr(host)
+        pointer recs = 0
+        runtime.mem_alloc(896, recs)                // 32 records
+        runtime.net_resolve(chost, recs, 32, n)
+        runtime.mem_free(chost, 0)
+        int i = 0
+        while i < n {
+            res.add(addressIn(recs + i * 28))
+            i = i + 1
+        }
+        runtime.mem_free(recs, 896)
     }
-    llvm.strMake(buf, n, res)
+    if n <= 0 {
+        delete res
+        fail NetError.NO_HOST, "no such host '{host}'"
+    }
     return res
 }
 
-// recvUpTo — read until EOF or `limit` bytes, whichever comes first. Empty when
-// the peer sent nothing. An error fails, and what was read before it is dropped.
-//
-// The buffer is allocated once and doubled with str_realloc; concatenating in
-// the receive loop would be quadratic and would allocate per chunk.
-public string recvUpTo(const long s, const int limit) {
-    string res = ""
-    if limit <= 0 {
-        return res
-    }
-    int cap = 8192
-    if cap > limit {
-        cap = limit
-    }
+// reverseDns — the host name registered for an address, "" when it has none: that is
+// common, and no failure.
+public string reverseDns(const Address a) {
+    pointer rec = recordOf(a, 0, false)
     pointer buf = 0
-    runtime.str_alloc((ulong)cap, buf)
-    int len = 0
-    bool go = true
-    while go {
-        if len >= limit {
-            go = false
-        } else {
-            if len >= cap {
-                int want = cap * 2
-                if want > limit {
-                    want = limit
-                }
-                pointer bigger = 0
-                runtime.str_realloc(buf, (ulong)want, bigger)
-                buf = bigger
-                cap = want
-            }
-            int room = cap - len
-            pointer at = buf + len
-            long got = 0
-            runtime.net_recv(s, at, room, got)
-            if got < 0 {
-                int code = 0
-                runtime.os_error(code)
-                runtime.str_free(buf)
-                runtime.os_error_set(code)
-                failedNet("receive")
-            }
-            if got == 0 {
-                go = false
-            } else {
-                int adv = 0
-                llvm.longToInt(got, adv)
-                len = len + adv
-            }
+    runtime.str_alloc(1025, buf)
+    int n = 0
+    runtime.net_reverse_dns(rec, buf, 1025, n)
+    runtime.mem_free(rec, 28)
+    if n < 0 {
+        n = 0
+    }
+    return taken(buf, n, 1025)
+}
+
+// ── Socket ───────────────────────────────────────────────────────────────────
+
+// Socket — what a Connection, a Listener and a UdpSocket have in common: the local
+// port and the options. `delete` closes it. An option the system refuses fails with
+// a NetError.
+public abstract class Socket {
+
+    protected long sock = -1
+
+    // localPort — the port of this end: the one the system chose when 0 was asked.
+    public int localPort() {
+        int port = 0
+        _, port = this.endOf(0)
+        return port
+    }
+
+    // localAddress — the address of this end.
+    public Address localAddress() {
+        Address a = new Address()
+        a, _ = this.endOf(0)
+        return a
+    }
+
+    // setRecvTimeout — a receive that waits more than `ms` milliseconds fails with
+    // NetError.TIMED_OUT; 0 waits for ever.
+    public void setRecvTimeout(const int ms) {
+        int rc = 0
+        runtime.net_set_recv_timeout(this.sock, ms, rc)
+        checked(rc, "set a socket option")
+    }
+
+    // setSendTimeout — the same for a send whose peer has stopped reading.
+    public void setSendTimeout(const int ms) {
+        int rc = 0
+        runtime.net_set_send_timeout(this.sock, ms, rc)
+        checked(rc, "set a socket option")
+    }
+
+    // setNonBlocking — when on, an operation that would wait fails at once with
+    // NetError.WOULD_BLOCK. For the sockets of a PollSet.
+    public void setNonBlocking(const bool on) {
+        int rc = 0
+        runtime.net_set_nonblocking(this.sock, flag(on), rc)
+        checked(rc, "set a socket option")
+    }
+
+    // setNoDelay — TCP_NODELAY: a small write goes at once instead of waiting for
+    // more. For a protocol of requests and answers, where waiting only adds delay.
+    public void setNoDelay(const bool on) {
+        int rc = 0
+        runtime.net_set_nodelay(this.sock, flag(on), rc)
+        checked(rc, "set a socket option")
+    }
+
+    // setKeepAlive — SO_KEEPALIVE: the system probes an idle connection, so a peer
+    // that vanished is noticed in the end.
+    public void setKeepAlive(const bool on) {
+        int rc = 0
+        runtime.net_set_keepalive(this.sock, flag(on), rc)
+        checked(rc, "set a socket option")
+    }
+
+    // setBroadcast — SO_BROADCAST: a UdpSocket may send to a broadcast address.
+    public void setBroadcast(const bool on) {
+        int rc = 0
+        runtime.net_set_broadcast(this.sock, flag(on), rc)
+        checked(rc, "set a socket option")
+    }
+
+    // setLinger — SO_LINGER. On: `delete` waits up to `sec` seconds for the data not
+    // yet sent, and with 0 drops it. Off: the system sends it after the close.
+    public void setLinger(const bool on, const int sec) {
+        int rc = 0
+        runtime.net_set_linger(this.sock, flag(on), sec, rc)
+        checked(rc, "set a socket option")
+    }
+
+    // setRecvBuf, setSendBuf — the size of the system's buffers, which it may round.
+    public void setRecvBuf(const int bytes) {
+        int rc = 0
+        runtime.net_set_recvbuf(this.sock, bytes, rc)
+        checked(rc, "set a socket option")
+    }
+
+    public void setSendBuf(const int bytes) {
+        int rc = 0
+        runtime.net_set_sendbuf(this.sock, bytes, rc)
+        checked(rc, "set a socket option")
+    }
+
+    // sockError — the socket's pending error, the system's own code, cleared by
+    // reading it; 0 when there is none.
+    public int sockError() {
+        int v = 0
+        runtime.net_sock_error(this.sock, v)
+        return v
+    }
+
+    // endOf — the address and the port of this end, or of the other when `peer` is
+    // not 0.
+    protected Address, int endOf(const int peer) {
+        pointer rec = 0
+        runtime.mem_alloc(28, rec)
+        mem.zero(rec, 28)
+        int rc = 0
+        runtime.net_name(this.sock, peer, rec, rc)
+        Address a = addressIn(rec)
+        int port = mem.readInt(rec, 24)
+        recordFree(rec)
+        checked(rc, "read the address of the socket")
+        return a, port
+    }
+
+    // watched — the socket, for a PollSet.
+    long watched() {
+        return this.sock
+    }
+
+    // release — hand the socket over; the object then has none. An operation on it
+    // fails with a NetError.
+    protected long release() {
+        long s = this.sock
+        this.sock = -1
+        return s
+    }
+
+    // closeNow — close the socket; the object then has none.
+    protected void closeNow() {
+        runtime.net_close(this.sock)
+        this.sock = -1
+    }
+
+    delete() {
+        this.closeNow()
+    }
+}
+
+// openBound — a socket bound to the address and the port, and whether it carries
+// IPv6 and IPv4 both. The address of every interface does, or IPv4 alone where the
+// system has no IPv6.
+private long, bool openBound(const Address a, const int port, const bool udp) {
+    Address at = a
+    bool dual = a.v6 && a.high == 0 && a.low == 0
+    long s = 0
+    runtime.net_open(flag(a.v6), flag(udp), s)
+    if s < 0 && dual {
+        at = ipv4(0, 0, 0, 0)
+        dual = false
+        runtime.net_open(0, flag(udp), s)
+    }
+    if s < 0 {
+        failedNet("create a socket")
+    }
+    int rc = 0
+    if at.v6 {
+        runtime.net_v6only(s, flag(dual == false), rc)
+    }
+    if rc == 0 && udp == false {
+        runtime.net_reuseaddr(s, rc)
+    }
+    if rc == 0 {
+        pointer rec = recordOf(at, port, false)
+        runtime.net_bind(s, rec, rc)
+        recordFree(rec)
+    }
+    if rc != 0 {
+        closeKeep(s)
+        failedNet("bind port {port} of {formatAddress(a)}")
+    }
+    return s, dual
+}
+
+// closeKeep — close `s` and keep the system's code of what failed before.
+private void closeKeep(const long s) {
+    int code = 0
+    runtime.os_error(code)
+    runtime.net_close(s)
+    runtime.os_error_set(code)
+}
+
+// ── Connection ───────────────────────────────────────────────────────────────
+
+// Connection — a TCP connection, made by `new Connection(…)` or given by
+// Listener.accept(). `delete` closes it. fly.net.tls has one whose bytes are
+// encrypted: code that takes a Connection works with both.
+public class Connection : Socket {
+
+    // To a host by its name, or by its address as text. Every address of the name is
+    // tried, IPv6 and IPv4 in turn: when one has not answered after 250 ms the next
+    // starts too, and the first to connect wins (RFC 8305). It fails with
+    // NetError.NO_HOST for an unknown name, and as the first address failed when
+    // none answers.
+    //
+    // `timeoutMs` bounds the whole attempt, and then each wait of a receive or a
+    // send: NetError.TIMED_OUT. 0, or none, leaves it to the system.
+    public Connection(const string host, const int port, const int timeoutMs) {
+        this.reach(resolve(host), port, timeoutMs, host)
+    }
+
+    public Connection(const string host, const int port) {
+        this.reach(resolve(host), port, 0, host)
+    }
+
+    // To an address.
+    public Connection(const Address address, const int port, const int timeoutMs) {
+        this.reach(listOf(address), port, timeoutMs, formatAddress(address))
+    }
+
+    public Connection(const Address address, const int port) {
+        this.reach(listOf(address), port, 0, formatAddress(address))
+    }
+
+    // Over a socket that is already connected.
+    protected Connection(const long sock) {
+        this.sock = sock
+    }
+
+    // reach — connect to the first of `addrs` that answers, and bound every later
+    // wait by `timeoutMs`. The list goes with this.
+    private void reach(const List<Address> addrs, const int port, const int timeoutMs, const string host) {
+        List<Address> all = addrs
+        handle {
+            this.sock = race(all, port, timeoutMs, host)
+        }
+        delete all
+        if error {
+            fail error
+        }
+        if timeoutMs > 0 {
+            this.bound(timeoutMs)
         }
     }
+
+    private void bound(const int timeoutMs) {
+        handle {
+            this.setRecvTimeout(timeoutMs)
+            this.setSendTimeout(timeoutMs)
+        }
+        if error {
+            this.closeNow()
+            fail error
+        }
+    }
+
+    // peerAddress, peerPort — who is at the other end.
+    public Address peerAddress() {
+        Address a = new Address()
+        a, _ = this.endOf(1)
+        return a
+    }
+
+    public int peerPort() {
+        int port = 0
+        _, port = this.endOf(1)
+        return port
+    }
+
+    // send — ONE attempt to send n bytes: how many went, which may be fewer. Prefer
+    // sendAll unless that is what you want.
+    public long send(const pointer buf, const int n) {
+        long sent = 0
+        runtime.net_send(this.sock, buf, n, sent)
+        if sent < 0 {
+            failedNet("send")
+        }
+        return sent
+    }
+
+    // recv — ONE receive of up to n bytes: how many came, 0 when the peer has closed.
+    // It fails with NetError.TIMED_OUT when the time ran out, WOULD_BLOCK on a
+    // non-blocking socket with nothing to read, CLOSED when the connection broke.
+    public long recv(const pointer buf, const int n) {
+        long got = 0
+        runtime.net_recv(this.sock, buf, n, got)
+        if got < 0 {
+            failedNet("receive")
+        }
+        return got
+    }
+
+    // sendAll — all the n bytes. It fails when the peer went away meanwhile. Each
+    // piece is at most 1 MiB, so the length Winsock takes never overflows.
+    public void sendAll(const pointer buf, const int n) {
+        int done = 0
+        while done < n {
+            int want = n - done
+            if want > 1048576 {
+                want = 1048576
+            }
+            long sent = this.send(buf + done, want)
+            if sent == 0 {
+                fail NetError.CLOSED, "cannot send (nothing was taken)"
+            }
+            done = done + (int)sent
+        }
+    }
+
+    // sendStr — all the bytes of `data`.
+    public void sendStr(const string data) {
+        int n = str.len(data)
+        if n == 0 {
+            return
+        }
+        pointer buf = 0
+        llvm.strGetPtr(data, buf)
+        this.sendAll(buf, n)
+    }
+
+    // recvExact — n bytes, over as many receives as it takes. How many came: fewer
+    // than n when the peer closed first.
+    public long recvExact(const pointer buf, const int n) {
+        int done = 0
+        while done < n {
+            long got = this.recv(buf + done, n - done)
+            if got == 0 {
+                return done
+            }
+            done = done + (int)got
+        }
+        return done
+    }
+
+    // recvStr — what one receive of up to `max` bytes gives, "" when the peer has
+    // closed.
+    public string recvStr(const int max) {
+        if max <= 0 {
+            return ""
+        }
+        pointer buf = 0
+        runtime.str_alloc((ulong)max, buf)
+        long got = 0
+        handle {
+            got = this.recv(buf, max)
+        }
+        if error {
+            runtime.str_free(buf)
+            fail error
+        }
+        return taken(buf, (int)got, max)
+    }
+
+    // recvUpTo — everything until the peer closes, at most `limit` bytes. When it
+    // fails, what came before is dropped.
+    public string recvUpTo(const int limit) {
+        if limit <= 0 {
+            return ""
+        }
+        int cap = 8192
+        if cap > limit {
+            cap = limit
+        }
+        pointer buf = 0
+        runtime.str_alloc((ulong)cap, buf)
+        int len = 0
+        handle {
+            while len < limit {
+                if len == cap {
+                    // doubled, not extended: a copy per receive would be quadratic
+                    int want = limit
+                    if cap < limit / 2 {
+                        want = cap * 2
+                    }
+                    pointer bigger = 0
+                    runtime.str_realloc(buf, (ulong)want, bigger)
+                    buf = bigger
+                    cap = want
+                }
+                int got = (int)this.recv(buf + len, cap - len)
+                if got == 0 {
+                    break
+                }
+                len = len + got
+            }
+        }
+        if error {
+            runtime.str_free(buf)
+            fail error
+        }
+        return taken(buf, len, cap)
+    }
+
+    // recvAll — everything until the peer closes, at most 64 MiB: a guard against a
+    // peer that never stops.
+    public string recvAll() {
+        return this.recvUpTo(67108864)
+    }
+
+    // shutdownWrite — nothing more will be sent: the peer sees the end of the data,
+    // and this side can still receive.
+    public void shutdownWrite() {
+        int rc = 0
+        runtime.net_shutdown(this.sock, 1, rc)
+        checked(rc, "shut down the socket")
+    }
+
+    // shutdownBoth — stop both directions: a receive waiting in another thread ends.
+    public void shutdownBoth() {
+        int rc = 0
+        runtime.net_shutdown(this.sock, 2, rc)
+        checked(rc, "shut down the socket")
+    }
+}
+
+// listOf — a list with one address; the caller deletes it.
+private List<Address> listOf(const Address a) {
+    List<Address> res = new List<Address>()
+    res.add(a)
+    return res
+}
+
+// taken — the first `len` bytes of the string buffer `buf` of `cap` bytes, which
+// the string takes over.
+private string taken(const pointer buf, const int len, const int cap) {
+    string res = ""
     if len == 0 {
         runtime.str_free(buf)
         return res
     }
+    pointer b = buf
     if len < cap {
-        runtime.str_realloc(buf, (ulong)len, buf)
+        runtime.str_realloc(buf, (ulong)len, b)
     }
-    llvm.strMake(buf, len, res)
+    llvm.strMake(b, len, res)
     return res
 }
 
-// recvAll — read until EOF into one string. Empty when the peer sent nothing; an
-// error fails. The 64 MiB ceiling is a runaway guard, not a protocol limit.
-public string recvAll(const long s) {
-    return recvUpTo(s, 67108864)
+// race — a socket connected to one of `addrs`, the first that answers; `host` is
+// for the messages. Each attempt starts 250 ms after the one before, or as soon as
+// every attempt so far has failed. A `timeoutMs` above 0 bounds it all.
+private long race(const List<Address> addrs, const int port, const int timeoutMs, const string host) {
+    int n = (int)addrs.size()
+    List<Address> order = inTurn(addrs)
+    Race r = new Race()
+    handle {
+        long start = nowMs()
+        long nextAt = start
+        int next = 0
+        while r.won < 0 {
+            long now = nowMs()
+            if next < n && (r.live == 0 || now >= nextAt) {
+                r.begin(order.get(next), port)
+                next = next + 1
+                nextAt = now + 250
+            } elsif r.live == 0 {
+                runtime.os_error_set(r.code)
+                failedNet("connect to '{host}' port {port}")
+            } elsif timeoutMs > 0 && now - start >= timeoutMs {
+                fail NetError.TIMED_OUT, "cannot connect to '{host}' port {port} (no answer in {timeoutMs} ms)"
+            } else {
+                // until the next attempt, the end of the time, or an answer. Winsock
+                // may not report a connection that failed, so the wait is short and
+                // each socket is asked for its error.
+                long until = now + 50
+                if next < n && nextAt < until {
+                    until = nextAt
+                }
+                if timeoutMs > 0 && start + timeoutMs < until {
+                    until = start + timeoutMs
+                }
+                r.settle((int)(until - now))
+            }
+        }
+        int rc = 0
+        runtime.net_set_nonblocking(r.won, 0, rc)
+        checked(rc, "connect to '{host}' port {port}")
+    }
+    if error {
+        r.won = -1
+        delete r
+        delete order
+        fail error
+    }
+    long won = r.won
+    delete r
+    delete order
+    return won
 }
 
-// ── UDP datagrams ────────────────────────────────────────────────────────────
-//
-// A datagram socket is the same `long` handle as a stream one and shares
-// bind/close/localPort/the option setters; only the transfer calls differ,
-// because in UDP the destination travels with every message.
-//
-// Four things about UDP that the API cannot hide, and does not try to:
-//   • delivery is NOT guaranteed and NOT ordered — always pair a receive with
-//     setRecvTimeout() so a lost datagram fails instead of hanging;
-//   • a datagram longer than the buffer loses its tail, and the platforms REPORT
-//     that differently: POSIX returns the truncated count, while Winsock fails
-//     the call outright with WSAEMSGSIZE (a negative return) despite having
-//     copied the first n bytes. Size the buffer to the protocol's maximum
-//     datagram rather than relying on either signal;
-//   • a ZERO-length datagram is legal, so recvFrom returning 0 means "empty
-//     message", NOT end-of-stream as it does for a stream socket;
-//   • there is no handshake, so sendTo to a port nobody bound SUCCEEDS — the
-//     datagram is simply dropped. There is no connect() to fail.
+// Race — the connections being tried. Its destructor closes them, but for `won`.
+private class Race {
 
-// socketUdp — a blocking IPv4 UDP socket. Bind it with
-// bind() to receive; sending needs no bind (the OS assigns a source port on the
-// first send, which localPort() then reports).
-public long socketUdp() {
+    List<long> socks
+    int live                    // how many are still being made
+    long won = -1               // the one that is connected
+    int code                    // the system's code of the first that failed
+
+    Race() {
+        this.socks = new List<long>()
+    }
+
+    // begin — start to connect to `a`.
+    void begin(const Address a, const int port) {
+        long s = 0
+        runtime.net_open(flag(a.v6), 0, s)
+        if s < 0 {
+            this.lost()
+            return
+        }
+        this.socks.add(s)
+        this.live = this.live + 1
+        int rc = 0
+        runtime.net_set_nonblocking(s, 1, rc)
+        if rc == 0 {
+            pointer rec = recordOf(a, port, false)
+            runtime.net_connect(s, rec, rc)
+            recordFree(rec)
+            if rc == 0 {
+                this.won = s
+                return
+            }
+            int code = 0
+            runtime.os_error(code)
+            int kind = 0
+            runtime.os_error_kind(code, kind)
+            if kind == 8 {                          // it is being made
+                return
+            }
+        }
+        this.lost()
+        this.live = this.live - 1
+        this.socks.remove(this.socks.size() - 1)
+        runtime.net_close(s)
+    }
+
+    // lost — an attempt failed: the first one says why none worked.
+    private void lost() {
+        if this.code == 0 {
+            int code = 0
+            runtime.os_error(code)
+            this.code = code
+        }
+    }
+
+    // settle — wait up to `ms` for the connections being made: one that is done wins,
+    // those that failed are closed.
+    void settle(const int ms) {
+        int n = (int)this.socks.size()
+        pointer entries = 0
+        runtime.mem_alloc((ulong)(n * 16), entries)
+        for i in 0..n - 1 {
+            mem.writeLong(entries, i * 16, this.socks.get(i))
+            mem.writeInt(entries, i * 16 + 8, PollSet.WRITE)
+            mem.writeInt(entries, i * 16 + 12, 0)
+        }
+        int rc = 0
+        runtime.net_poll(entries, n, ms, rc)
+        // from the last, so that removing one leaves the others in place
+        for int i = n - 1; i >= 0; i-- {
+            long s = this.socks.get(i)
+            int code = 0
+            runtime.net_sock_error(s, code)
+            if code != 0 {
+                if this.code == 0 {
+                    this.code = code
+                }
+                this.live = this.live - 1
+                this.socks.remove(i)
+                runtime.net_close(s)
+            } elsif (mem.readInt(entries, i * 16 + 12) & PollSet.WRITE) != 0 {
+                this.won = s
+            }
+        }
+        runtime.mem_free(entries, 0)
+    }
+
+    delete() {
+        for s in this.socks {
+            if s != this.won {
+                runtime.net_close(s)
+            }
+        }
+        delete this.socks
+    }
+}
+
+// inTurn — `addrs` in the order to try them: the family of the first and the other
+// in turn, each in the order the system gave. The caller deletes the list.
+private List<Address> inTurn(const List<Address> addrs) {
+    bool v6 = addrs.get(0).v6
+    List<Address> first = addrs.filter((const Address a) {
+        return a.v6 == v6
+    })
+    List<Address> second = addrs.filter((const Address a) {
+        return a.v6 != v6
+    })
+    List<Address> res = new List<Address>()
+    pointer i = 0
+    while i < first.size() || i < second.size() {
+        if i < first.size() {
+            res.add(first.get(i))
+        }
+        if i < second.size() {
+            res.add(second.get(i))
+        }
+        i = i + 1
+    }
+    delete first
+    delete second
+    return res
+}
+
+// nowMs — the monotonic clock, in milliseconds.
+private long nowMs() {
+    long ns = 0
+    runtime.time_mono_ns(ns)
+    return ns / 1000000
+}
+
+// ── Listener ─────────────────────────────────────────────────────────────────
+
+// Listener — waits for TCP connections on a port. `delete` closes it; the
+// connections it gave stay open.
+public class Listener : Socket {
+
+    int waitMs
+
+    // On an address of this machine: loopback() for this machine alone, anyAddress()
+    // for the network. Port 0 asks the system for a free one, which localPort() tells.
+    // `backlog` connections may wait for accept(), 128 when it is not given. A port that is taken fails with
+    // NetError.ADDRESS_IN_USE.
+    public Listener(const Address address, const int port) {
+        this.sock = listening(address, port, 128)
+    }
+
+    public Listener(const Address address, const int port, const int backlog) {
+        this.sock = listening(address, port, backlog)
+    }
+
+    // setRecvTimeout — an accept() that waits more than `ms` milliseconds fails with
+    // NetError.TIMED_OUT; 0 waits for ever. Windows does not bound an accept with the
+    // option of the socket: the wait is made here, the same on every system.
+    public void setRecvTimeout(const int ms) {
+        this.waitMs = ms
+    }
+
+    // accept — wait for a connection, which the caller deletes. A connection is
+    // complete as soon as the system has answered it, so one thread may connect to
+    // its own listener and then accept.
+    public Connection accept() {
+        if this.waitMs > 0 && becomes(this.sock, PollSet.READ, this.waitMs) == false {
+            fail NetError.TIMED_OUT, "no connection in {this.waitMs} ms"
+        }
+        long c = 0
+        runtime.net_accept(this.sock, c)
+        if c < 0 {
+            failedNet("accept a connection")
+        }
+        return overSocket(c)
+    }
+}
+
+// listening — a socket listening on the address and the port.
+private long listening(const Address address, const int port, const int backlog) {
     long s = 0
-    runtime.net_socket_udp(s)
-    if s < 0 {
-        failedNet("create a socket")
+    s, _ = openBound(address, port, false)
+    int rc = 0
+    runtime.net_listen(s, backlog, rc)
+    if rc != 0 {
+        closeKeep(s)
+        failedNet("listen on port {port}")
     }
     return s
 }
 
-// fromNew — the 8-byte scratch that recvFrom fills with the sender:
-//   [0..3] packed host-order address   [4..7] port
-// Read it with fromAddr()/fromPort() and release it with fromFree(). It is a
-// caller-owned buffer rather than a return value because a primitive has exactly
-// one `out`, and the byte count is already using it.
-public pointer fromNew() {
-    pointer f = 0
-    runtime.mem_alloc(8, f)
-    mem.writeInt(f, 0, 0)
-    mem.writeInt(f, 4, 0)
-    return f
-}
-
-// fromAddr — the sender's address from a scratch filled by recvFrom; 0 for a
-// null scratch or before any receive.
-public int fromAddr(const pointer from) {
-    if from == 0 {
-        return 0
-    }
-    return mem.readInt(from, 0)
-}
-
-// fromPort — the sender's port; 0 for a null scratch or before any receive.
-public int fromPort(const pointer from) {
-    if from == 0 {
-        return 0
-    }
-    return mem.readInt(from, 4)
-}
-
-public void fromFree(const pointer from) {
-    if from == 0 {
-        return
-    }
-    runtime.mem_free(from, 8)
-}
-
-// sendTo — one datagram to addr:port. Returns the bytes accepted.
-// A datagram goes whole or not at all, so unlike sendAll there is nothing to loop.
-public long sendTo(const long s, const pointer buf, const int n, const int addr, const int port) {
-    long sent = 0
-    runtime.net_send_to(s, buf, n, addr, port, sent)
-    if sent < 0 {
-        failedNet("send to {ipToStr(addr)} port {port}")
-    }
-    return sent
-}
-
-// sendStrTo — sendTo over a string's bytes. Sending an empty string sends an
-// EMPTY DATAGRAM, which is a real message the peer will receive — it is not a
-// no-op, unlike sendStr on a stream socket.
-public void sendStrTo(const long s, const string data, const int addr, const int port) {
-    pointer buf = 0
-    llvm.strGetPtr(data, buf)
-    sendTo(s, buf, str.len(data), addr, port)
-}
-
-// recvFrom — one datagram of up to n bytes, with the sender written into `from`
-// (a scratch from fromNew()). Returns the byte count: 0 is an EMPTY datagram. An
-// error fails, a receive timeout with NetError.TIMED_OUT.
-public long recvFrom(const long s, const pointer buf, const int n, const pointer from) {
-    long got = 0
-    runtime.net_recv_from(s, buf, n, from, got)
-    if got < 0 {
-        failedNet("receive")
-    }
-    return got
-}
-
-// recvStrFrom — one datagram into a fresh string, sender written into `from`.
-// Empty for an empty datagram; an error fails, as recvFrom.
-public string recvStrFrom(const long s, const int max, const pointer from) {
-    string res = ""
-    if max <= 0 {
-        return res
-    }
-    pointer buf = 0
-    runtime.str_alloc((ulong)max, buf)
-    long got = 0
-    runtime.net_recv_from(s, buf, max, from, got)
-    if got < 0 {
-        int code = 0
-        runtime.os_error(code)
-        runtime.str_free(buf)
-        runtime.os_error_set(code)
-        failedNet("receive")
-    }
-    if got == 0 {
-        runtime.str_free(buf)
-        return res
-    }
-    int n = 0
-    llvm.longToInt(got, n)
-    if n < max {
-        runtime.str_realloc(buf, (ulong)n, buf)
-    }
-    llvm.strMake(buf, n, res)
-    return res
-}
-
-// ── Multiplexing: the poll set ───────────────────────────────────────────────
-//
-// A PollSet watches several sockets at once and reports which are ready, so a
-// server can serve many connections from ONE thread. It is the direct analogue
-// of Python's selectors.DefaultSelector, C's pollfd array and Java's Selector.
-//
-// This is the only STATEFUL thing in fly.net, and it is an opaque `pointer`
-// handle in the ArgList style rather than a class — a header-declared class
-// would not survive the archive boundary. Layout:
-//
-//   PollSet header (16 bytes):
-//     [0..7]   pointer entries
-//     [8..11]  int count
-//     [12..15] int cap
-//   entries, 16 bytes each — the SAME layout on every platform, because the
-//   runtime translates it into the native pollfd (8 bytes on POSIX, 16 with a
-//   64-bit SOCKET on Windows) at wait time:
-//     [0..7]   long socket
-//     [8..11]  int events   (what to watch for)
-//     [12..15] int revents  (what happened, filled by pollWait)
-//
-// Event bits are the Fly-level ones below, mapped to POLLIN/POLLRDNORM/… inside
-// the runtime. Read them through the accessors rather than hardcoding 1/2/4/8.
-
-// pollRead — the socket has data to read, or a listening socket has a pending
-// connection.
-public int pollRead() {
-    return 1
-}
-// pollWrite — a send would not block.
-public int pollWrite() {
-    return 2
-}
-// pollErr — an error condition, or an invalid handle. Always reported whether
-// asked for or not.
-public int pollErr() {
-    return 4
-}
-// pollHup — the peer hung up. Also always reported.
-public int pollHup() {
-    return 8
-}
-//
-// A CLOSED PEER IS REPORTED DIFFERENTLY PER PLATFORM, and this is the one place
-// the abstraction leaks: POSIX marks the socket READABLE (the recv that follows
-// returns 0), while Winsock sets only pollHup() and leaves pollRead() clear.
-// Portable code therefore waits on `pollRead() | pollHup() | pollErr()` and
-// decides by attempting the read, rather than trusting a single bit.
-
-// pollNew — an empty poll set; 0 if the allocation failed. Release with pollFree.
-public pointer pollNew() {
-    pointer ps = 0
-    runtime.mem_alloc(16, ps)
-    int cap = 8
-    pointer items = 0
-    runtime.mem_alloc((ulong)(cap * 16), items)
-    mem.writePtr(ps, 0, items)
-    mem.writeInt(ps, 8, 0)
-    mem.writeInt(ps, 12, cap)
-    return ps
-}
-
-// pollCount — how many sockets the set watches.
-public int pollCount(const pointer ps) {
-    if ps == 0 {
-        return 0
-    }
-    return mem.readInt(ps, 8)
-}
-
-// pollAdd — watch `s` for `events` (an OR of pollRead()/pollWrite()). Returns
-// the INDEX of the new entry, which is what pollRevents/pollSocketAt take; -1 on
-// a null set or a negative socket. The same socket may be added twice; nothing
-// deduplicates.
-public int pollAdd(const pointer ps, const long s, const int events) {
-    if ps == 0 || s < 0 {
-        return 0 - 1
-    }
-    int count = mem.readInt(ps, 8)
-    int cap = mem.readInt(ps, 12)
-    pointer items = mem.readPtr(ps, 0)
-    if count >= cap {
-        int want = cap * 2
-        pointer bigger = 0
-        runtime.mem_realloc(items, (ulong)(want * 16), bigger)
-        items = bigger
-        mem.writePtr(ps, 0, items)
-        mem.writeInt(ps, 12, want)
-    }
-    mem.writeLong(items, count * 16, s)
-    mem.writeInt(items, count * 16 + 8, events)
-    mem.writeInt(items, count * 16 + 12, 0)
-    mem.writeInt(ps, 8, count + 1)
-    return count
-}
-
-// pollSet — change what entry `i` is watching. An index out of range fails with
-// RuntimeError.INDEX.
-public void pollSet(const pointer ps, const int i, const int events) {
-    if ps == 0 || i < 0 || i >= mem.readInt(ps, 8) {
-        fail RuntimeError.INDEX, "poll entry out of range"
-    }
-    pointer items = mem.readPtr(ps, 0)
-    mem.writeInt(items, i * 16 + 8, events)
-}
-
-// pollRemove — drop entry `i`. The LAST entry is moved into the hole, so indices
-// are NOT stable across a removal — re-read them after removing, or remove only
-// while iterating backwards. An index out of range fails with RuntimeError.INDEX.
-public void pollRemove(const pointer ps, const int i) {
-    if ps == 0 || i < 0 || i >= mem.readInt(ps, 8) {
-        fail RuntimeError.INDEX, "poll entry out of range"
-    }
-    int count = mem.readInt(ps, 8)
-    pointer items = mem.readPtr(ps, 0)
-    int last = count - 1
-    if i != last {
-        mem.writeLong(items, i * 16, mem.readLong(items, last * 16))
-        mem.writeInt(items, i * 16 + 8, mem.readInt(items, last * 16 + 8))
-        mem.writeInt(items, i * 16 + 12, mem.readInt(items, last * 16 + 12))
-    }
-    mem.writeInt(ps, 8, last)
-}
-
-// pollSocketAt — the socket registered at entry `i`; -1 when out of range.
-public long pollSocketAt(const pointer ps, const int i) {
-    if ps == 0 {
-        return 0 - 1
-    }
-    int count = mem.readInt(ps, 8)
-    if i < 0 || i >= count {
-        return 0 - 1
-    }
-    pointer items = mem.readPtr(ps, 0)
-    return mem.readLong(items, i * 16)
-}
-
-// pollEventsAt — what entry `i` is watching; 0 when out of range.
-public int pollEventsAt(const pointer ps, const int i) {
-    if ps == 0 {
-        return 0
-    }
-    int count = mem.readInt(ps, 8)
-    if i < 0 || i >= count {
-        return 0
-    }
-    pointer items = mem.readPtr(ps, 0)
-    return mem.readInt(items, i * 16 + 8)
-}
-
-// pollWait — block until at least one watched socket is ready, `timeoutMs`
-// elapses. Returns the number of READY entries: 0 means the timeout expired with
-// nothing ready. It fails when poll itself does.
-// timeoutMs < 0 waits indefinitely; 0 polls and returns at once.
-//
-// Read the outcome with pollRevents(ps, i) for each entry.
-public int pollWait(const pointer ps, const int timeoutMs) {
-    if ps == 0 {
-        return 0
-    }
-    int count = mem.readInt(ps, 8)
-    if count == 0 {
-        return 0
-    }
-    pointer items = mem.readPtr(ps, 0)
+// becomes — wait up to `ms` for one of `events` on the socket `s`; false when the
+// time runs out.
+private bool becomes(const long s, const int events, const int ms) {
+    pointer entry = 0
+    runtime.mem_alloc(16, entry)
+    mem.writeLong(entry, 0, s)
+    mem.writeInt(entry, 8, events)
+    mem.writeInt(entry, 12, 0)
     int rc = 0
-    runtime.net_poll(items, count, timeoutMs, rc)
-    if rc < 0 {
-        failedNet("wait for the sockets")
-    }
-    return rc
+    runtime.net_poll(entry, 1, ms, rc)
+    runtime.mem_free(entry, 16)
+    return rc != 0
 }
 
-// pollRevents — what actually happened at entry `i`, as an OR of the event bits.
-// 0 means nothing (and is what every entry reads after a timeout). Only
-// meaningful after a pollWait; 0 when out of range.
-public int pollRevents(const pointer ps, const int i) {
-    if ps == 0 {
-        return 0
+// Accepted — a connection a Listener gave.
+private class Accepted : Connection {
+
+    Accepted(const long sock) {
+        super(sock)
     }
-    int count = mem.readInt(ps, 8)
-    if i < 0 || i >= count {
-        return 0
-    }
-    pointer items = mem.readPtr(ps, 0)
-    return mem.readInt(items, i * 16 + 12)
 }
 
-// pollIsReady — convenience: does entry `i` report ANY of `mask`?
-public bool pollIsReady(const pointer ps, const int i, const int mask) {
-    int rv = pollRevents(ps, i)
-    int hit = rv & mask
-    return hit != 0
+// overSocket — a Connection over a connected socket.
+private Connection overSocket(const long s) {
+    return new Accepted(s)
 }
 
-// pollFree — release the set. The watched sockets are NOT closed; they belong to
-// the caller. Safe on a null handle.
-public void pollFree(const pointer ps) {
-    if ps == 0 {
-        return
+// ── UdpSocket ────────────────────────────────────────────────────────────────
+
+// UdpSocket — sends and receives UDP datagrams. `delete` closes it.
+//
+// Four things about UDP no API can hide:
+//   • a datagram may be lost, and two may come in another order: set a receive
+//     timeout, so a lost one fails instead of waiting for ever;
+//   • one longer than the buffer loses its tail. Linux and macOS give the part that
+//     fits, Windows fails: size the buffer to the longest datagram of the protocol;
+//   • an EMPTY datagram is a message like another: a receive of 0 bytes is not the
+//     end of anything;
+//   • there is no connection, so sending to a port nobody listens on succeeds.
+public class UdpSocket : Socket {
+
+    bool dual
+
+    // On an address of this machine; port 0 asks the system for a free one. Use
+    // anyAddress() to send anywhere and receive from anywhere, over IPv6 and IPv4;
+    // ipv4(0, 0, 0, 0) for IPv4 alone, which a broadcast needs.
+    public UdpSocket(const Address address, const int port) {
+        long s = 0
+        bool both = false
+        s, both = openBound(address, port, true)
+        this.sock = s
+        this.dual = both
     }
-    pointer items = mem.readPtr(ps, 0)
-    if items != 0 {
-        runtime.mem_free(items, 0)
+
+    // sendTo — one datagram of n bytes to an address and a port.
+    public void sendTo(const pointer buf, const int n, const Address to, const int port) {
+        pointer rec = recordOf(to, port, this.dual)
+        long sent = 0
+        runtime.net_send_to(this.sock, buf, n, rec, sent)
+        recordFree(rec)
+        if sent < 0 {
+            failedNet("send to {formatAddress(to)} port {port}")
+        }
     }
-    runtime.mem_free(ps, 16)
+
+    // sendStrTo — one datagram with the bytes of `data`; "" sends an empty one.
+    public void sendStrTo(const string data, const Address to, const int port) {
+        pointer buf = 0
+        llvm.strGetPtr(data, buf)
+        this.sendTo(buf, str.len(data), to, port)
+    }
+
+    // recvFrom — wait for a datagram of up to n bytes: its size, and the address and
+    // the port it came from.
+    public long, Address, int recvFrom(const pointer buf, const int n) {
+        pointer rec = 0
+        runtime.mem_alloc(28, rec)
+        mem.zero(rec, 28)
+        long got = 0
+        runtime.net_recv_from(this.sock, buf, n, rec, got)
+        Address from = addressIn(rec)
+        int port = mem.readInt(rec, 24)
+        recordFree(rec)
+        if got < 0 {
+            failedNet("receive")
+        }
+        return got, from, port
+    }
+
+    // recvStrFrom — recvFrom of up to `max` bytes, as a string.
+    public string, Address, int recvStrFrom(const int max) {
+        pointer buf = 0
+        runtime.str_alloc((ulong)max, buf)
+        long got = 0
+        Address from = new Address()
+        int port = 0
+        handle {
+            got, from, port = this.recvFrom(buf, max)
+        }
+        if error {
+            runtime.str_free(buf)
+            fail error
+        }
+        return taken(buf, (int)got, max), from, port
+    }
+}
+
+// ── PollSet ──────────────────────────────────────────────────────────────────
+
+// PollSet — watches many sockets from one thread, and tells which can be read or
+// written without waiting. The sockets stay the caller's: take one out of the set
+// before deleting it.
+//
+// A closed peer is reported differently on each system: Linux and macOS mark the
+// socket READ, and the receive that follows gives 0; Windows gives HANGUP alone.
+// Wait for READ, and try the receive when READ, HANGUP or ERROR happened.
+//
+// A TLS connection may hold bytes already decrypted that the system knows nothing
+// of: receive until WOULD_BLOCK before waiting on it again.
+public class PollSet {
+
+    // there is data to receive, or a connection to accept
+    public static const int READ = 1
+    // a send would not wait
+    public static const int WRITE = 2
+    // an error; reported without being asked for
+    public static const int ERROR = 4
+    // the peer hung up; reported without being asked for
+    public static const int HANGUP = 8
+
+    List<Socket> socks
+    // what the runtime reads: 16 bytes a socket, its handle, what to watch for, what
+    // happened
+    pointer entries
+    int cap
+
+    public PollSet() {
+        this.socks = new List<Socket>()
+        this.cap = 8
+        pointer p = 0
+        runtime.mem_alloc(128, p)
+        this.entries = p
+    }
+
+    // count — how many sockets are watched.
+    public int count() {
+        return (int)this.socks.size()
+    }
+
+    // add — watch `s` for `events`: PollSet.READ, PollSet.WRITE, or both with `|`. With
+    // 0 it stays in the set and nothing is watched, errors neither, until set().
+    public void add(const Socket s, const int events) {
+        int n = this.count()
+        if n == this.cap {
+            pointer bigger = 0
+            runtime.mem_realloc(this.entries, (ulong)(this.cap * 32), bigger)
+            this.entries = bigger
+            this.cap = this.cap * 2
+        }
+        this.socks.add(s)
+        this.watch(n, events)
+    }
+
+    // set — watch `s`, which is in the set, for `events` instead.
+    public void set(const Socket s, const int events) {
+        this.watch(this.placeOf(s), events)
+    }
+
+    // watch — the entry of socket i. The system passes over a negative handle.
+    private void watch(const int i, const int events) {
+        long s = -1
+        if events != 0 {
+            s = this.socks.get(i).watched()
+        }
+        mem.writeLong(this.entries, i * 16, s)
+        mem.writeInt(this.entries, i * 16 + 8, events)
+        mem.writeInt(this.entries, i * 16 + 12, 0)
+    }
+
+    // remove — stop watching `s`. The last socket takes its place.
+    public void remove(const Socket s) {
+        int i = this.placeOf(s)
+        int last = this.count() - 1
+        if i != last {
+            mem.copy(this.entries + i * 16, this.entries + last * 16, 16)
+            this.socks.set(i, this.socks.get(last))
+        }
+        this.socks.remove(last)
+    }
+
+    // wait — until something happens to a socket of the set, at most `timeoutMs`
+    // milliseconds: 0 does not wait, a negative number waits for ever. To how many
+    // sockets something happened: 0 when the time ran out.
+    public int wait(const int timeoutMs) {
+        int n = this.count()
+        if n == 0 {
+            return 0
+        }
+        int rc = 0
+        runtime.net_poll(this.entries, n, timeoutMs, rc)
+        if rc < 0 {
+            failedNet("wait for the sockets")
+        }
+        return rc
+    }
+
+    // isReady — did one of `events` happen to `s` in the last wait?
+    public bool isReady(const Socket s, const int events) {
+        return (this.happened(this.placeOf(s)) & events) != 0
+    }
+
+    // socketAt, happened — socket i of the set, from 0, and what happened to it in the
+    // last wait: to go through a large set once. An index out of range fails with
+    // RuntimeError.INDEX.
+    public Socket socketAt(const int i) {
+        return this.socks.get(i)
+    }
+
+    public int happened(const int i) {
+        if i < 0 || i >= this.count() {
+            fail RuntimeError.INDEX, "poll entry out of range"
+        }
+        return mem.readInt(this.entries, i * 16 + 12)
+    }
+
+    // placeOf — where `s` is in the set; a socket that is not there fails.
+    private int placeOf(const Socket s) {
+        int n = this.count()
+        int i = 0
+        while i < n {
+            if this.socks.get(i) == s {
+                return i
+            }
+            i = i + 1
+        }
+        fail NetError.NOT_WATCHED, "the socket is not in the poll set"
+    }
+
+    delete() {
+        runtime.mem_free(this.entries, 0)
+        delete this.socks
+    }
 }

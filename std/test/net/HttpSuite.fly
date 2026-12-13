@@ -1,1142 +1,791 @@
+namespace fly.test.net
+
 import fly.net
+import fly.net.Connection
+import fly.net.Listener
 import fly.net.NetError
 import fly.net.http
+import fly.net.http.Client
 import fly.net.http.HttpError
+import fly.net.http.Multipart
+import fly.net.http.Request
+import fly.net.http.Response
 import fly.net.tls
 import fly.net.tls.TlsError
-import fly.str
-import fly.mem
-import fly.hash
 import fly.os.env
 import fly.os.fs
 import fly.os.fs.FsError
+import fly.str
+import fly.sync
+import fly.sync.Thread
+import fly.data.List
 import fly.assert
 
-// mkHttp — expand a readable one-line template into a real HTTP message:
-// '~' becomes a CRLF and '|' becomes a double quote. So
-// "GET / HTTP/1.1~Host: x~~body" is a complete request.
-string mkHttp(const string tpl) {
-    pointer q = mem.alloc(1)
-    mem.writeByte(q, 0, 34)
-    string dq = str.fromBytes(q, 1)
-    mem.free(q, 0)
-    string s = str.replace(tpl, "~", "\r\n")
-    return str.replace(s, "|", dq)
+// ─────────────────────────────────────────────────────────────────────────────
+// HttpSuite — the client of fly.net.http (std/lib/net/http.fly): messages, URLs, and
+// requests to a server of this machine. The server side is in HttpServerSuite.
+//
+// Canned answers each connection with the bytes it was given, so a response can be
+// cut short, malformed or never sent: what a real server would not do on purpose.
+//
+// The requests that reach a public https server run only with
+// FLY_NET_ONLINE_TESTS=1, where TLS is available: a green board does NOT prove that
+// https works.
+//
+// Assert codes: 1xx messages, 2xx URLs, 3xx responses, 4xx redirects, 5xx limits and
+// failures, 6xx download, 7xx Client, 8xx multipart, 9xx https.
+// ─────────────────────────────────────────────────────────────────────────────
+
+// Canned — a server that answers connection i with replies[i], byte for byte, and
+// closes it. A reply "" answers nothing until the client goes away.
+class Canned {
+
+    Listener listener
+    Thread thread
+    List<string> replies
+    string asked                        // the requests that came, one after the other
+
+    Canned() {
+        this.listener = new Listener(net.loopback(), 0)
+        this.listener.setRecvTimeout(10000)
+        this.replies = new List<string>()
+    }
+
+    // add — the reply to the next connection; "~" stands for a line end.
+    void add(const string reply) {
+        this.replies.add(str.replace(reply, "~", "\r\n"))
+    }
+
+    void start() {
+        this.thread = sync.spawn(() {
+            for reply in this.replies {
+                this.one(reply)
+            }
+        })
+    }
+
+    private void one(const string reply) {
+        Connection c = this.listener.accept()
+        handle {
+            c.setRecvTimeout(5000)
+            string got = ""
+            while str.contains(got, "\r\n\r\n") == false {
+                got += c.recvStr(8192)
+            }
+            this.asked += got
+            if str.isEmpty(reply) {
+                c.recvStr(1)
+            } else {
+                c.sendStr(reply)
+                c.shutdownWrite()
+                c.recvAll()
+            }
+        }
+        delete c
+    }
+
+    // url — the URL of `path` here.
+    string url(const string path) {
+        return "http://127.0.0.1:{this.listener.localPort()}{path}"
+    }
+
+    delete() {
+        this.thread.join()
+        delete this.thread
+        delete this.listener
+        delete this.replies
+    }
 }
 
-// envSet — the environment variable `name` is set to something.
-private bool envSet(const string name) {
+// Seen — how many requests came to a server that answers the first of each connection
+// and not the second.
+class Seen {
+
+    int n
+
+    void serve(const Listener l, const bool silent) {
+        bool more = true
+        while more {
+            Connection c = null
+            handle {
+                c = l.accept()
+                c.setRecvTimeout(5000)
+                if str.isEmpty(c.recvStr(4096)) == false {
+                    this.n = this.n + 1
+                    c.sendStr("HTTP/1.1 200 OK\r\nContent-Length: 0\r\n\r\n")
+                }
+                if str.isEmpty(c.recvStr(4096)) == false {
+                    this.n = this.n + 1
+                    if silent {
+                        c.recvStr(1)
+                    }
+                }
+            }
+            if error {
+                more = false
+            }
+            delete c
+        }
+    }
+}
+
+// canned — a server with one reply, already running.
+Canned canned(const string reply) {
+    Canned s = new Canned()
+    s.add(reply)
+    s.start()
+    return s
+}
+
+// online — may this run reach a public https server?
+private bool online() {
     string v = ""
-    _, v = env.find(name)
-    return str.isEmpty(v) == false
+    _, v = env.find("FLY_NET_ONLINE_TESTS")
+    return str.isEmpty(v) == false && tls.available()
 }
-
-// skipSockets — see NetSuite; gates every case that opens a socket.
-private bool skipSockets() {
-    return envSet("FLY_SKIP_NET_TESTS")
-}
-
-// byteOfStr — the i-th byte of s as a masked int (byte widening differs per platform).
-int byteOfStr(const string s, const int i) {
-    byte b = str.byteAt(s, i)
-    int v = b
-    return v & 255
-}
-
-// bytesOf — a 3-byte string from explicit byte values, for payloads a literal
-// cannot hold.
-private string bytesOf(const int a, const int b, const int c) {
-    string res
-    pointer p = mem.alloc(3)
-    mem.writeByte(p, 0, (byte)a)
-    mem.writeByte(p, 1, (byte)b)
-    mem.writeByte(p, 2, (byte)c)
-    res = str.fromBytes(p, 3)
-    mem.free(p, 0)
-    return res
-}
-
-// ─────────────────────────────────────────────────────────────────────────────
-// HttpSuite — fly.net.http (std/lib/net/http.fly).
-//
-// Bands 1xx-6xx are PURE STRING tests: no socket, no port, nothing to flake.
-// That is the point of the stateless string-in/string-out design — the entire
-// wire format is exercised deterministically, and only the 7xx band needs a
-// live connection (via the same loopback self-connect NetSuite documents).
-//
-// The 4xx band is the CRLF regression test. Fly string literals keep escapes
-// raw, so a "\r\n" in http.fly would be four ordinary characters and every
-// message it emits would be malformed on the wire while looking correct in the
-// source. mkHttp above builds its terminators from bytes, independently of the
-// helpers in http.fly, so the two cannot be wrong together.
-//
-// STAGE=0 cannot run the 7xx case on Windows (no -lws2_32 in the ToolChain of the
-// seed pinned when this suite was written) — run at STAGE=1 or STAGE=2.
-//
-// What a message does not have, or a request that gets no valid response, FAILS
-// (fly-lang/fly#451) with an HttpError, a NetError, a TlsError or an FsError: a
-// call that must fail sits in a `handle`, with `error.code` read right after it.
-//
-// Assert codes: 1xx request line, 2xx headers, 3xx body/length/completeness,
-// 4xx response serialization, 5xx URL splitting, 6xx response parsing,
-// 7xx end-to-end over loopback.
-// ─────────────────────────────────────────────────────────────────────────────
 
 suite HttpSuite {
 
-    // ── the request line ─────────────────────────────────────────────────────
-    void requestLineTest() {
-        case "method, target, path, query and version": {
-            string req = mkHttp("GET /v1/pkg?a=1 HTTP/1.1~Host: x~~")
-            assert.assertStr(http.method(req), "GET", 101)
-            assert.assertStr(http.target(req), "/v1/pkg?a=1", 102)
-            assert.assertStr(http.path(req), "/v1/pkg", 103)
-            assert.assertStr(http.query(req), "a=1", 104)
-            assert.assertStr(http.version(req), "HTTP/1.1", 105)
-        }
-        case "a target with no query has an empty query": {
-            string req = mkHttp("POST /v1/pkg/1.0.0 HTTP/1.1~Host: x~~")
-            assert.assertStr(http.method(req), "POST", 106)
-            assert.assertStr(http.path(req), "/v1/pkg/1.0.0", 107)
-            assert.assertEmpty(http.query(req), 108)
-        }
-        case "an unterminated request line yields empty fields": {
-            assert.assertEmpty(http.method("GET / HTTP/1.1"), 109)
-            assert.assertEmpty(http.target("GET / HTTP/1.1"), 110)
-            assert.assertEmpty(http.path(""), 111)
-        }
-        case "a request line with too few fields": {
-            string req = mkHttp("GET~~")
-            assert.assertStr(http.method(req), "GET", 112)
-            assert.assertEmpty(http.target(req), 113)
-            assert.assertEmpty(http.version(req), 114)
-        }
-        case "queryParam picks values out of the query string": {
-            string req = mkHttp("GET /search?q=fly&limit=10 HTTP/1.1~Host: x~~")
-            assert.assertStr(http.queryParam(req, "q"), "fly", 115)
-            assert.assertStr(http.queryParam(req, "limit"), "10", 116)
-        }
-        case "a missing parameter fails with NO_PARAMETER, findQueryParam says so": {
-            string req = mkHttp("GET /search?q=fly&limit=10 HTTP/1.1~Host: x~~")
+    // ── messages ─────────────────────────────────────────────────────────────
+    void messageTest() {
+        case "headers are found whatever the case, without the spaces around": {
+            Response r = new Response()
+            r.headers = "Content-Type:  text/plain \nX-Time: 10:20:30\nEmpty:\nX-Time: second\n"
+            assert.assertStr(http.header(r, "content-type"), "text/plain", 101)
+            assert.assertStr(http.header(r, "X-TIME"), "10:20:30", 102)
+            assert.assertStr(http.header(r, "Empty"), "", 103)
+            bool has = true
+            has, _ = http.findHeader(r, "X-Missing")
+            assert.assertFalse(has, 104)
             handle {
-                http.queryParam(req, "missing")
+                http.header(r, "X-Missing")
             }
-            assert.assertTrue(error.code == HttpError.NO_PARAMETER, 117)
-            bool found = true
-            string value = "x"
-            found, value = http.findQueryParam(req, "missing")
-            assert.assertFalse(found, 119)
-            assert.assertEmpty(value, 120)
-            found, value = http.findQueryParam(req, "q")
-            assert.assertTrue(found, 121)
-            assert.assertStr(value, "fly", 122)
+            assert.assertTrue(error.code == HttpError.NO_HEADER, 105)
         }
-        case "queryParam on a request with no query fails with NO_PARAMETER": {
-            string req = mkHttp("GET /x HTTP/1.1~Host: x~~")
-            handle {
-                http.queryParam(req, "q")
+        case "setHeader replaces, and refuses a line break": {
+            Request q = new Request()
+            http.setHeader(q, "Accept", "text/html")
+            http.setHeader(q, "X-One", "1")
+            http.setHeader(q, "ACCEPT", "*/*")
+            assert.assertStr(q.headers, "X-One: 1\nACCEPT: */*\n", 106)
+            string[] bad = {"a\r\nEvil: 1", "a\nb", "a\rb", "a\0b"}
+            for v in bad {
+                handle {
+                    http.setHeader(q, "X-Two", v)
+                }
+                assert.assertTrue(error.code == HttpError.BAD_HEADER, 107)
             }
-            assert.assertTrue(error.code == HttpError.NO_PARAMETER, 118)
-            bool found = true
-            found, _ = http.findQueryParam(req, "q")
-            assert.assertFalse(found, 123)
+            handle {
+                http.setHeader(q, "X: Evil", "1")
+            }
+            assert.assertTrue(error.code == HttpError.BAD_HEADER, 108)
+            handle {
+                http.setHeader(q, "", "1")
+            }
+            assert.assertTrue(error.code == HttpError.BAD_HEADER, 109)
+            assert.assertStr(q.headers, "X-One: 1\nACCEPT: */*\n", 110)
+        }
+        case "the parameters of a query": {
+            Request q = new Request()
+            q.query = "q=fly&empty=&flag&page=2&q=other"
+            assert.assertStr(http.queryParam(q, "q"), "fly", 111)
+            assert.assertStr(http.queryParam(q, "page"), "2", 112)
+            assert.assertEmpty(http.queryParam(q, "empty"), 113)
+            assert.assertEmpty(http.queryParam(q, "flag"), 114)
+            bool has = true
+            has, _ = http.findQueryParam(q, "missing")
+            assert.assertFalse(has, 115)
+            handle {
+                http.queryParam(q, "missing")
+            }
+            assert.assertTrue(error.code == HttpError.NO_PARAMETER, 116)
+        }
+        case "reply and statusText": {
+            Response r = http.reply(404, "text/plain", "not here")
+            assert.assertEqI(r.status, 404, 117)
+            assert.assertStr(http.header(r, "Content-Type"), "text/plain", 118)
+            assert.assertStr(r.body, "not here", 119)
+            assert.assertStr(http.statusText(200), "OK", 120)
+            assert.assertStr(http.statusText(404), "Not Found", 121)
+            assert.assertStr(http.statusText(799), "Unknown", 122)
+        }
+        case "basicAuth": {
+            // RFC 7617's own example
+            assert.assertStr(http.basicAuth("Aladdin", "open sesame"), "Basic QWxhZGRpbjpvcGVuIHNlc2FtZQ==", 123)
         }
     }
 
-    // ── headers ──────────────────────────────────────────────────────────────
-    void headerTest() {
-        case "header lookup is case-insensitive and trims the value": {
-            string req = mkHttp("GET / HTTP/1.1~Host: example.org~X-Tok:   abc   ~~")
-            assert.assertStr(http.header(req, "Host"), "example.org", 201)
-            assert.assertStr(http.header(req, "host"), "example.org", 202)
-            assert.assertStr(http.header(req, "HOST"), "example.org", 203)
-            assert.assertStr(http.header(req, "X-Tok"), "abc", 204)
-        }
-        case "an absent header fails with NO_HEADER, findHeader says so": {
-            string req = mkHttp("GET / HTTP/1.1~Host: x~~")
-            handle {
-                http.header(req, "Authorization")
-            }
-            assert.assertTrue(error.code == HttpError.NO_HEADER, 205)
-            bool found = true
-            string value = "x"
-            found, value = http.findHeader(req, "Authorization")
-            assert.assertFalse(found, 210)
-            assert.assertEmpty(value, 211)
-            found, value = http.findHeader(req, "host")
-            assert.assertTrue(found, 212)
-            assert.assertStr(value, "x", 213)
-        }
-        case "a value containing a colon is not truncated": {
-            string req = mkHttp("GET / HTTP/1.1~Authorization: Bearer a:b:c~~")
-            assert.assertStr(http.header(req, "Authorization"), "Bearer a:b:c", 206)
-        }
-        case "the last header before the blank line is still found": {
-            string req = mkHttp("GET / HTTP/1.1~A: 1~B: 2~C: 3~~body")
-            assert.assertStr(http.header(req, "C"), "3", 207)
-        }
-        case "a header-shaped line in the BODY is not picked up": {
-            string req = mkHttp("GET / HTTP/1.1~A: 1~~X-Fake: 9")
-            handle {
-                http.header(req, "X-Fake")
-            }
-            assert.assertTrue(error.code == HttpError.NO_HEADER, 208)
-            bool found = true
-            found, _ = http.findHeader(req, "X-Fake")
-            assert.assertFalse(found, 214)
-        }
-        case "an incomplete header block still answers what has arrived": {
-            string req = mkHttp("GET / HTTP/1.1~Host: x~")
-            assert.assertStr(http.header(req, "Host"), "x", 209)
-        }
-    }
-
-    // ── body, length, completeness ───────────────────────────────────────────
-    void bodyTest() {
-        case "headerEnd is -1 before the terminator and the body index after": {
-            assert.assertEqI(http.headerEnd(mkHttp("GET / HTTP/1.1~Host: x~")), 0 - 1, 301)
-            string req = mkHttp("GET / HTTP/1.1~~ab")
-            int he = http.headerEnd(req)
-            assert.assertEqI(he, str.len(req) - 2, 302)
-        }
-        case "body is the exact bytes after the blank line": {
-            string req = mkHttp("POST / HTTP/1.1~Content-Length: 3~~abc")
-            assert.assertStr(http.body(req), "abc", 303)
-        }
-        case "an empty body": {
-            string req = mkHttp("GET / HTTP/1.1~Host: x~~")
-            assert.assertEmpty(http.body(req), 304)
-        }
-        case "contentLength reads the header": {
-            assert.assertEqI(http.contentLength(mkHttp("POST / HTTP/1.1~Content-Length: 42~~")), 42, 305)
-            assert.assertEqI(http.contentLength(mkHttp("POST / HTTP/1.1~Content-Length: 0~~")), 0, 308)
-        }
-        case "contentLength fails with NO_HEADER without the header, BAD_RESPONSE on a bad value": {
-            handle {
-                http.contentLength(mkHttp("GET / HTTP/1.1~Host: x~~"))
-            }
-            assert.assertTrue(error.code == HttpError.NO_HEADER, 306)
-            handle {
-                http.contentLength(mkHttp("POST / HTTP/1.1~Content-Length: abc~~"))
-            }
-            assert.assertTrue(error.code == HttpError.BAD_RESPONSE, 307)
-            // Beyond an int: a failure, never an overflow (fly-lang/fly#335).
-            handle {
-                http.contentLength(mkHttp("POST / HTTP/1.1~Content-Length: 99999999999~~"))
-            }
-            assert.assertTrue(error.code == HttpError.BAD_RESPONSE, 313)
-        }
-        case "isComplete is the receive loop's stop condition": {
-            // header block not terminated yet
-            assert.assertFalse(http.isComplete(mkHttp("POST / HTTP/1.1~Content-Length: 3~")), 309)
-            // terminated but the body is short
-            assert.assertFalse(http.isComplete(mkHttp("POST / HTTP/1.1~Content-Length: 3~~ab")), 310)
-            // full body
-            assert.assertTrue(http.isComplete(mkHttp("POST / HTTP/1.1~Content-Length: 3~~abc")), 311)
-            // no Content-Length at all: the headers are the whole message
-            assert.assertTrue(http.isComplete(mkHttp("GET / HTTP/1.1~Host: x~~")), 312)
-        }
-    }
-
-    // ── response serialization (the CRLF regression band) ────────────────────
-    void responseTest() {
-        case "a response starts with the status line and carries both headers": {
-            string r = http.response(200, "text/plain", "hi")
-            assert.assertTrue(str.startsWith(r, "HTTP/1.1 200 OK"), 401)
-            assert.assertTrue(str.contains(r, "Content-Length: 2"), 402)
-            assert.assertTrue(str.contains(r, "Content-Type: text/plain"), 403)
-            assert.assertTrue(str.contains(r, "Connection: close"), 404)
-        }
-        case "the emitted terminators are real CRLFs, so it parses back": {
-            string r = http.response(200, "text/plain", "hi")
-            assert.assertStr(http.body(r), "hi", 405)
-            assert.assertEqI(http.contentLength(r), 2, 406)
-            assert.assertStr(http.header(r, "Content-Type"), "text/plain", 407)
-            // byte-level: the status line must end with 13 10, not with '\' 'r'
-            int e = str.len(str.concat("HTTP/1.1 200 OK", ""))
-            byte b0 = 0
-            byte b1 = 0
-            b0 = str.byteAt(r, e)
-            b1 = str.byteAt(r, e + 1)
-            assert.assertEqI(b0, 13, 408)
-            assert.assertEqI(b1, 10, 409)
-        }
-        case "statusText covers the codes the registry uses": {
-            assert.assertStr(http.statusText(200), "OK", 410)
-            assert.assertStr(http.statusText(201), "Created", 411)
-            assert.assertStr(http.statusText(401), "Unauthorized", 412)
-            assert.assertStr(http.statusText(404), "Not Found", 413)
-            assert.assertStr(http.statusText(500), "Internal Server Error", 414)
-            assert.assertStr(http.statusText(599), "Unknown", 415)
-        }
-        case "an empty content type falls back to octet-stream": {
-            string r = http.response(204, "", "")
-            assert.assertTrue(str.contains(r, "Content-Type: application/octet-stream"), 416)
-            assert.assertEqI(http.contentLength(r), 0, 417)
-        }
-        case "responseWith adds each joined extra header": {
-            string r = http.responseWith(200, "text/plain", http.joinHeaders("X-A: 1", "X-B: 2"), "ok")
-            assert.assertStr(http.header(r, "X-A"), "1", 418)
-            assert.assertStr(http.header(r, "X-B"), "2", 419)
-            assert.assertStr(http.body(r), "ok", 420)
-        }
-        case "an extra header may contain a SEMICOLON in its value": {
-            // The separator used to be ';', which silently split exactly the
-            // header that matters most here — multipart's Content-Type carries
-            // "; boundary=…". An LF cannot appear inside a header value at all,
-            // so it is the one safe separator.
-            string r = http.responseWith(200, "text/plain", "X-Sub: a; b=c", "ok")
-            assert.assertStr(http.header(r, "X-Sub"), "a; b=c", 430)
-            bool hasB = true
-            hasB, _ = http.findHeader(r, "b")
-            assert.assertFalse(hasB, 431)
-        }
-        case "responseConn chooses the connection disposition": {
-            string ka = http.responseConn(200, "text/plain", "", true, "x")
-            assert.assertStr(http.header(ka, "Connection"), "keep-alive", 432)
-            assert.assertFalse(http.connIsClosing(ka), 433)
-            string cl = http.responseConn(200, "text/plain", "", false, "x")
-            assert.assertStr(http.header(cl, "Connection"), "close", 434)
-            assert.assertTrue(http.connIsClosing(cl), 435)
-        }
-        case "buildRequest produces a parseable request": {
-            string q = http.buildRequest("GET", "/v1/pkg", "example.org", "", "")
-            assert.assertStr(http.method(q), "GET", 421)
-            assert.assertStr(http.path(q), "/v1/pkg", 422)
-            assert.assertStr(http.header(q, "Host"), "example.org", 423)
-            // no body → no Content-Length
-            handle {
-                http.contentLength(q)
-            }
-            assert.assertTrue(error.code == HttpError.NO_HEADER, 424)
-        }
-        case "buildRequest with a body sets Content-Length and extras": {
-            string q = http.buildRequest("POST", "/v1/pkg/1.0.0", "example.org",
-                                         "Authorization: Bearer tok", "payload")
-            assert.assertStr(http.method(q), "POST", 425)
-            assert.assertEqI(http.contentLength(q), 7, 426)
-            assert.assertStr(http.body(q), "payload", 427)
-            assert.assertStr(http.header(q, "Authorization"), "Bearer tok", 428)
-            assert.assertTrue(http.isComplete(q), 429)
-        }
-    }
-
-    // ── URL splitting ────────────────────────────────────────────────────────
+    // ── URLs ─────────────────────────────────────────────────────────────────
     void urlTest() {
-        case "a full URL splits into scheme, host, port and path": {
-            string u = "http://a.b:8080/x?y=1"
-            assert.assertStr(http.urlScheme(u), "http", 501)
-            assert.assertStr(http.urlHost(u), "a.b", 502)
-            assert.assertEqI(http.urlPort(u), 8080, 503)
-            assert.assertStr(http.urlPath(u), "/x?y=1", 504)
+        case "the parts of a URL": {
+            string u = "HTTP://a.b:8080/x?y=1#part"
+            assert.assertStr(http.urlScheme(u), "http", 201)
+            assert.assertStr(http.urlHost(u), "a.b", 202)
+            assert.assertEqI(http.urlPort(u), 8080, 203)
+            assert.assertStr(http.urlPath(u), "/x?y=1", 204)
+            assert.assertEqI(http.urlPort("http://a.b/x"), 80, 205)
+            assert.assertEqI(http.urlPort("https://a.b/x"), 443, 206)
+            assert.assertStr(http.urlPath("http://a.b"), "/", 207)
+            assert.assertStr(http.urlPath("http://a.b?x=1"), "/?x=1", 208)
+            assert.assertStr(http.urlHost("http://a.b?x=1"), "a.b", 209)
+            assert.assertEmpty(http.urlScheme("a.b/x"), 210)
+            assert.assertStr(http.urlHost("a.b/x"), "a.b", 211)
+            assert.assertEmpty(http.urlHost(""), 212)
+            assert.assertStr(http.urlPath(""), "/", 213)
         }
-        case "the port defaults by scheme": {
-            assert.assertEqI(http.urlPort("http://a.b/x"), 80, 505)
-            assert.assertEqI(http.urlPort("https://a.b/x"), 443, 506)
-            assert.assertEqI(http.urlPort("a.b/x"), 80, 507)
+        case "an IPv6 host is between brackets": {
+            assert.assertStr(http.urlHost("http://[::1]:8080/x"), "::1", 214)
+            assert.assertEqI(http.urlPort("http://[::1]:8080/x"), 8080, 215)
+            assert.assertStr(http.urlHost("http://[2001:db8::7]/"), "2001:db8::7", 216)
+            assert.assertEqI(http.urlPort("https://[2001:db8::7]/"), 443, 217)
         }
-        case "a URL with no path is /": {
-            assert.assertStr(http.urlPath("http://a.b"), "/", 508)
-            assert.assertStr(http.urlHost("http://a.b"), "a.b", 509)
-        }
-        case "a scheme-less URL still yields a host": {
-            assert.assertEmpty(http.urlScheme("a.b/x"), 510)
-            assert.assertStr(http.urlHost("a.b/x"), "a.b", 511)
-            assert.assertStr(http.urlPath("a.b/x"), "/x", 512)
-        }
-        case "the scheme is lowercased": {
-            assert.assertStr(http.urlScheme("HTTP://a.b/"), "http", 513)
-        }
-        case "a port that is not a number fails with BAD_URL": {
-            handle {
-                http.urlPort("http://a.b:xy/")
-            }
-            assert.assertTrue(error.code == HttpError.BAD_URL, 514)
-            handle {
-                http.urlPort("http://h:abc/")
-            }
-            assert.assertTrue(error.code == HttpError.BAD_URL, 522)
-            handle {
-                http.urlPort("http://a.b:/")
-            }
-            assert.assertTrue(error.code == HttpError.BAD_URL, 515)
-            // beyond an int (fly-lang/fly#335)
-            handle {
-                http.urlPort("http://a.b:99999999999/")
-            }
-            assert.assertTrue(error.code == HttpError.BAD_URL, 521)
-        }
-        case "an empty URL": {
-            assert.assertEmpty(http.urlHost(""), 516)
-            assert.assertStr(http.urlPath(""), "/", 517)
-        }
-        case "a loopback URL with a port": {
-            string u = "http://127.0.0.1:9418/v1/pkg"
-            assert.assertStr(http.urlHost(u), "127.0.0.1", 518)
-            assert.assertEqI(http.urlPort(u), 9418, 519)
-            assert.assertStr(http.urlPath(u), "/v1/pkg", 520)
-        }
-    }
-
-    // ── response parsing ─────────────────────────────────────────────────────
-    void respTest() {
-        case "respStatus, respHeader and respBody read a raw response": {
-            string r = mkHttp("HTTP/1.1 404 Not Found~Content-Type: text/plain~Content-Length: 3~~nope")
-            assert.assertEqI(http.respStatus(r), 404, 601)
-            assert.assertStr(http.respHeader(r, "content-type"), "text/plain", 602)
-            assert.assertStr(http.respBody(r), "nope", 603)
-        }
-        case "a response built here parses back": {
-            string r = http.response(201, "application/json", "\{\}")
-            assert.assertEqI(http.respStatus(r), 201, 604)
-            assert.assertStr(http.respBody(r), "\{\}", 605)
-        }
-        case "an unparseable status line fails with BAD_RESPONSE": {
-            handle {
-                http.respStatus("")
-            }
-            assert.assertTrue(error.code == HttpError.BAD_RESPONSE, 606)
-            handle {
-                http.respStatus(mkHttp("HTTP/1.1 99999999999 X~~"))
-            }
-            assert.assertTrue(error.code == HttpError.BAD_RESPONSE, 609)
-            handle {
-                http.respStatus(mkHttp("garbage~~"))
-            }
-            assert.assertTrue(error.code == HttpError.BAD_RESPONSE, 607)
-            handle {
-                http.respStatus("garbage")
-            }
-            assert.assertTrue(error.code == HttpError.BAD_RESPONSE, 610)
-            handle {
-                http.respStatus(mkHttp("HTTP/1.1 abc Bad~~"))
-            }
-            assert.assertTrue(error.code == HttpError.BAD_RESPONSE, 608)
-        }
-        case "a header the response does not have fails with NO_HEADER, findRespHeader says so": {
-            string r = mkHttp("HTTP/1.1 200 OK~Content-Type: text/plain~~")
-            handle {
-                http.respHeader(r, "Location")
-            }
-            assert.assertTrue(error.code == HttpError.NO_HEADER, 611)
-            bool found = true
-            string value = "x"
-            found, value = http.findRespHeader(r, "Location")
-            assert.assertFalse(found, 612)
-            assert.assertEmpty(value, 613)
-            found, value = http.findRespHeader(r, "content-type")
-            assert.assertTrue(found, 614)
-            assert.assertStr(value, "text/plain", 615)
-        }
-    }
-
-    // ── chunked transfer-encoding ────────────────────────────────────────────
-    //
-    // Pure string tests. The chunk sizes are HEX, which is the classic mistake:
-    // a decimal reader gets "e" wrong and, worse, gets "10" wrong by reading 10
-    // instead of 16 — silently truncating every chunk of that size.
-    void chunkedTest() {
-        case "isChunked reads the Transfer-Encoding header": {
-            assert.assertTrue(http.isChunked(mkHttp("HTTP/1.1 200 OK~Transfer-Encoding: chunked~~")), 801)
-            assert.assertTrue(http.isChunked(mkHttp("HTTP/1.1 200 OK~Transfer-Encoding: gzip, chunked~~")), 802)
-            assert.assertTrue(http.isChunked(mkHttp("HTTP/1.1 200 OK~transfer-encoding: CHUNKED~~")), 803)
-            assert.assertFalse(http.isChunked(mkHttp("HTTP/1.1 200 OK~Content-Length: 2~~ab")), 804)
-            assert.assertFalse(http.isChunked(mkHttp("HTTP/1.1 200 OK~~")), 805)
-        }
-        case "a two-chunk body decodes and joins": {
-            string b = mkHttp("5~hello~6~ world~0~~")
-            assert.assertStr(http.dechunk(b), "hello world", 806)
-        }
-        case "chunk sizes are HEX, not decimal": {
-            // 0x10 = 16 bytes. A decimal reader would take 10 and truncate.
-            string b = mkHttp("10~0123456789abcdef~0~~")
-            assert.assertStr(http.dechunk(b), "0123456789abcdef", 807)
-            // 0xe = 14
-            string b2 = mkHttp("e~aaaaaaaaaaaaaa~0~~")
-            assert.assertEqI(str.len(http.dechunk(b2)), 14, 808)
-        }
-        case "a chunk extension after the size is ignored": {
-            string b = mkHttp("5;name=value~hello~0~~")
-            assert.assertStr(http.dechunk(b), "hello", 809)
-        }
-        case "an immediately-terminated body decodes to empty": {
-            assert.assertEmpty(http.dechunk(mkHttp("0~~")), 810)
-        }
-        case "an INCOMPLETE chunked body decodes to empty, not to a partial": {
-            // Returning the bytes that happened to arrive would hand a caller a
-            // truncated payload it has no way to detect.
-            assert.assertEmpty(http.dechunk(mkHttp("5~hel")), 811)
-            assert.assertEmpty(http.dechunk(mkHttp("5~hello~6~ wor")), 812)
-            assert.assertEmpty(http.dechunk("5"), 813)
-        }
-        case "a malformed size line decodes to empty": {
-            assert.assertEmpty(http.dechunk(mkHttp("zz~hello~0~~")), 814)
-        }
-        case "a hostile chunk size decodes to empty (fly-lang/fly#335)": {
-            // The bounds check added the size to the offset and overflowed.
-            assert.assertEmpty(http.dechunk(mkHttp("7fffffff~hello~0~~")), 824)
-            assert.assertEmpty(http.dechunk(mkHttp("fffffffff~hello~0~~")), 825)
-        }
-        case "a size line is a number in base 16, and an extension": {
-            assert.assertStr(http.dechunk(mkHttp("5 ;a=b~hello~0~~")), "hello", 890)
-            assert.assertStr(http.dechunk(mkHttp("005~hello~000~~")), "hello", 891)
-            string[] bad = {"+5~hello~0~~", "-5~hello~0~~", "0x5~hello~0~~", "5x~hello~0~~", ";a~hello~0~~"}
-            for s in bad {
-                assert.assertEmpty(http.dechunk(mkHttp(s)), 892)
-            }
-        }
-        case "a sign is no part of a number in HTTP": {
-            handle {
-                http.contentLength(mkHttp("POST / HTTP/1.1~Content-Length: +5~~"))
-            }
-            assert.assertTrue(error.code == HttpError.BAD_RESPONSE, 893)
-            handle {
-                http.urlPort("http://a.b:+80/")
-            }
-            assert.assertTrue(error.code == HttpError.BAD_URL, 894)
-            handle {
-                http.respStatus(mkHttp("HTTP/1.1 +200 OK~~"))
-            }
-            assert.assertTrue(error.code == HttpError.BAD_RESPONSE, 895)
-        }
-        case "isComplete UNDERSTANDS chunking": {
-            // This is the bug the chunked support fixed: with no Content-Length,
-            // isComplete used to answer true the moment the headers landed, so a
-            // receive loop stopped mid-transfer.
-            assert.assertFalse(http.isComplete(mkHttp("HTTP/1.1 200 OK~Transfer-Encoding: chunked~~5~hel")), 815)
-            assert.assertFalse(http.isComplete(mkHttp("HTTP/1.1 200 OK~Transfer-Encoding: chunked~~5~hello~")), 816)
-            assert.assertTrue(http.isComplete(mkHttp("HTTP/1.1 200 OK~Transfer-Encoding: chunked~~5~hello~0~~")), 817)
-            assert.assertTrue(http.isComplete(mkHttp("HTTP/1.1 200 OK~Transfer-Encoding: chunked~~0~~")), 818)
-        }
-        case "bodyDecoded strips the coding, or does not when there is none": {
-            assert.assertStr(http.bodyDecoded(mkHttp("HTTP/1.1 200 OK~Transfer-Encoding: chunked~~3~abc~0~~")), "abc",
-                    819)
-            assert.assertStr(http.bodyDecoded(mkHttp("HTTP/1.1 200 OK~Content-Length: 3~~abc")), "abc", 820)
-        }
-        case "a chunked body carrying high bytes survives": {
-            // Every byte passes through a poke here, so a sign-extended byte
-            // would corrupt it on one platform only.
-            string payload = mkHttp("2~")
-            string b = str.concat(mkHttp("3~"), str.concat(bytesOf(255, 128, 1), mkHttp("~0~~")))
-            string got = http.dechunk(b)
-            assert.assertEqI(str.len(got), 3, 821)
-            assert.assertEqI(byteOfStr(got, 0), 255, 822)
-            assert.assertEqI(byteOfStr(got, 1), 128, 823)
-        }
-    }
-
-    // ── redirects and URL resolution ─────────────────────────────────────────
-    void redirectTest() {
-        case "isRedirect covers 3xx but NOT 304": {
-            assert.assertTrue(http.isRedirect(301), 901)
-            assert.assertTrue(http.isRedirect(302), 902)
-            assert.assertTrue(http.isRedirect(303), 903)
-            assert.assertTrue(http.isRedirect(307), 904)
-            assert.assertTrue(http.isRedirect(308), 905)
-            // 304 is a CACHE answer. Following it would loop a conditional request.
-            assert.assertFalse(http.isRedirect(304), 906)
-            assert.assertFalse(http.isRedirect(200), 907)
-            assert.assertFalse(http.isRedirect(404), 908)
-        }
-        case "an absolute Location is used as-is": {
-            assert.assertStr(http.resolveUrl("http://a.b/x", "http://c.d/y"), "http://c.d/y", 909)
-            assert.assertStr(http.resolveUrl("http://a.b/x", "https://c.d/y"), "https://c.d/y", 910)
-        }
-        case "a root-relative Location keeps scheme, host and port": {
-            assert.assertStr(http.resolveUrl("http://a.b/x/y", "/z"), "http://a.b/z", 911)
-            assert.assertStr(http.resolveUrl("http://a.b:8080/x", "/z"), "http://a.b:8080/z", 912)
-            // a DEFAULT port is not re-emitted
-            assert.assertStr(http.resolveUrl("http://a.b:80/x", "/z"), "http://a.b/z", 913)
-            assert.assertStr(http.resolveUrl("https://a.b:443/x", "/z"), "https://a.b/z", 914)
-        }
-        case "a path-relative Location resolves against the base DIRECTORY": {
-            assert.assertStr(http.resolveUrl("http://a.b/dir/page", "next"), "http://a.b/dir/next", 915)
-            assert.assertStr(http.resolveUrl("http://a.b/dir/", "next"), "http://a.b/dir/next", 916)
-            assert.assertStr(http.resolveUrl("http://a.b/page", "next"), "http://a.b/next", 917)
-            assert.assertStr(http.resolveUrl("http://a.b", "next"), "http://a.b/next", 918)
-        }
-        case "resolveUrl is empty on the degenerate inputs": {
-            assert.assertEmpty(http.resolveUrl("http://a.b/x", ""), 919)
-            assert.assertEmpty(http.resolveUrl("", "/z"), 920)
-        }
-        case "redirectTarget only fires for a real redirect with a Location": {
-            string r301 = mkHttp("HTTP/1.1 301 Moved Permanently~Location: /new~~")
-            assert.assertStr(http.redirectTarget(r301, "http://a.b/old"), "http://a.b/new", 921)
-            string r200 = mkHttp("HTTP/1.1 200 OK~Location: /new~~")
-            assert.assertEmpty(http.redirectTarget(r200, "http://a.b/old"), 922)
-            string noLoc = mkHttp("HTTP/1.1 302 Found~~")
-            assert.assertEmpty(http.redirectTarget(noLoc, "http://a.b/old"), 923)
-        }
-        case "getFollow refuses https with BAD_URL and fails with NO_HOST on an unknown host": {
-            // No TLS, so an https target fails rather than downgrading.
-            handle {
-                http.getFollow("https://example.org/x", 3)
-            }
-            assert.assertTrue(error.code == HttpError.BAD_URL, 924)
-            if skipSockets() {
-                assert.assertTrue(true, 925)
-            } else {
+        case "a port that is not one fails with BAD_URL": {
+            string[] bad = {"http://a.b:xy/", "http://a.b:/", "http://a.b:99999999999999999999/", "http://a.b:+80/",
+                "http://a.b:65536/", "http://a.b:-1/"}
+            for u in bad {
                 handle {
-                    http.getFollow("http://fly-no-such-host-xyzabc.invalid/x", 3)
+                    http.urlPort(u)
                 }
-                assert.assertTrue(error.code == NetError.NO_HOST, 925)
+                assert.assertTrue(error.code == HttpError.BAD_URL, 218)
             }
         }
-    }
-
-    // ── multipart bodies and Basic auth ──────────────────────────────────────
-    void multipartTest() {
-        case "the content type carries the builder's boundary": {
-            pointer h = http.mpNew("XYZ")
-            assert.assertStr(http.mpContentType(h), "multipart/form-data; boundary=XYZ", 1001)
-            http.mpFree(h)
-        }
-        case "an empty boundary asks for the default": {
-            pointer h = http.mpNew("")
-            assert.assertTrue(str.startsWith(http.mpContentType(h), "multipart/form-data; boundary="), 1002)
-            assert.assertTrue(str.len(http.mpContentType(h)) > 30, 1003)
-            http.mpFree(h)
-        }
-        case "a single field produces a parseable part": {
-            pointer h = http.mpNew("BB")
-            http.mpAddField(h, "name", "value")
-            string body = http.mpFinish(h)
-            assert.assertTrue(str.startsWith(body, "--BB"), 1004)
-            assert.assertTrue(str.contains(body, mkHttp("Content-Disposition: form-data; name=|name|")), 1005)
-            assert.assertTrue(str.contains(body, "value"), 1006)
-            assert.assertTrue(str.endsWith(body, mkHttp("--BB--~")), 1007)
-            http.mpFree(h)
-        }
-        case "several fields and a file, in order": {
-            pointer h = http.mpNew("BB")
-            http.mpAddField(h, "a", "1")
-            http.mpAddField(h, "b", "2")
-            http.mpAddFile(h, "f", "x.txt", "text/plain", "FILEDATA")
-            string body = http.mpFinish(h)
-            assert.assertEqI(str.count(body, "--BB"), 4, 1008)   // 3 parts + closer
-            assert.assertTrue(str.contains(body, mkHttp("filename=|x.txt|")), 1009)
-            assert.assertTrue(str.contains(body, "Content-Type: text/plain"), 1010)
-            assert.assertTrue(str.contains(body, "FILEDATA"), 1011)
-            // field order preserved
-            int nameA = 0
-            int nameB = 0
-            _, nameA = str.find(body, mkHttp("name=|a|"))
-            _, nameB = str.find(body, mkHttp("name=|b|"))
-            assert.assertTrue(nameA < nameB, 1012)
-            http.mpFree(h)
-        }
-        case "a file part defaults to octet-stream": {
-            pointer h = http.mpNew("BB")
-            http.mpAddFile(h, "f", "blob.bin", "", "xx")
-            string body = http.mpFinish(h)
-            assert.assertTrue(str.contains(body, "Content-Type: application/octet-stream"), 1013)
-            http.mpFree(h)
-        }
-        case "the builder grows past its initial 256 bytes": {
-            pointer h = http.mpNew("BB")
+        case "where a redirect or a link leads": {
+            // the page, the link, where it leads
+            string[] t = {
+                "http://a.b/x", "http://c.d/y", "http://c.d/y",
+                "http://a.b/x", "https://c.d/y", "https://c.d/y",
+                "https://a.b/x", "//c.d/y", "https://c.d/y",
+                "http://a.b/x/y", "/z", "http://a.b/z",
+                "http://a.b:8080/x", "/z", "http://a.b:8080/z",
+                "http://a.b:80/x", "/z", "http://a.b/z",
+                "https://a.b:443/x", "/z", "https://a.b/z",
+                "http://a.b/dir/page", "next", "http://a.b/dir/next",
+                "http://a.b/dir/", "next", "http://a.b/dir/next",
+                "http://a.b", "next", "http://a.b/next",
+                "http://a.b/a/b/c", "../x", "http://a.b/a/x",
+                "http://a.b/a/b/c", "../../../x", "http://a.b/x",
+                "http://a.b/a/b/c", "./x/./y/..", "http://a.b/a/b/x/",
+                "http://a.b/a/b?old=1", "?new=2", "http://a.b/a/b?new=2",
+                "http://a.b/a/b?u=/c/d", "x?u=../y", "http://a.b/a/x?u=../y",
+                "http://[::1]:81/a", "/z", "http://[::1]:81/z",
+                "http://a.b/x", "", "",
+                "", "/z", ""
+            }
             int i = 0
-            while i < 40 {
-                http.mpAddField(h, "field", "0123456789012345678901234567890123456789")
-                i = i + 1
+            while i < 54 {
+                assert.assertStr(http.resolveUrl(t[i], t[i + 1]), t[i + 2], 220)
+                i = i + 3
             }
-            string body = http.mpFinish(h)
-            assert.assertTrue(str.len(body) > 2000, 1014)
-            assert.assertTrue(str.endsWith(body, mkHttp("--BB--~")), 1015)
-            http.mpFree(h)
         }
-        case "a multipart request is a complete, parseable message": {
-            pointer h = http.mpNew("BB")
-            http.mpAddField(h, "k", "v")
-            string body = http.mpFinish(h)
-            string ct = str.concat("Content-Type: ", http.mpContentType(h))
-            string req = http.buildRequest("POST", "/upload", "example.org", ct, body)
-            assert.assertStr(http.method(req), "POST", 1016)
-            assert.assertEqI(http.contentLength(req), str.len(body), 1017)
-            assert.assertTrue(http.isComplete(req), 1018)
-            assert.assertStr(http.body(req), body, 1019)
-            assert.assertTrue(str.startsWith(http.header(req, "Content-Type"), "multipart/form-data;"), 1020)
-            http.mpFree(h)
-        }
-        case "the builder tolerates a null handle": {
-            assert.assertEmpty(http.mpContentType(0), 1021)
-            assert.assertEmpty(http.mpFinish(0), 1022)
-            http.mpAddField(0, "a", "b")
-            http.mpAddFile(0, "a", "b", "c", "d")
-            http.mpFree(0)
-            assert.assertTrue(true, 1023)
-        }
-        case "basicAuth is the base64 of user:password": {
-            // RFC 7617's own example.
-            assert.assertStr(http.basicAuth("Aladdin", "open sesame"),
-                "Basic QWxhZGRpbjpvcGVuIHNlc2FtZQ==", 1024)
-            assert.assertTrue(str.startsWith(http.basicAuth("u", "p"), "Basic "), 1025)
-        }
-        case "basicAuth travels as an ordinary extra header": {
-            string req = http.buildRequest("GET", "/x", "a.b",
-                str.concat("Authorization: ", http.basicAuth("u", "p")), "")
-            assert.assertStr(http.header(req, "Authorization"), http.basicAuth("u", "p"), 1026)
+        case "a URL that cannot be asked for fails with BAD_URL, and nothing is sent": {
+            string[] bad = {"", "/x", "http:///x", "ftp://a.b/x", "a.b/x", "http://user:pass@a.b/", "http://a.b/a b",
+                "http://a.b/\r\nEvil: 1"}
+            for u in bad {
+                handle {
+                    http.get(u)
+                }
+                assert.assertTrue(error.code == HttpError.BAD_URL, 221)
+            }
         }
     }
 
-    // ── end to end over loopback ─────────────────────────────────────────────
-    void exchangeTest() {
-        case "a client request reaches a hand-rolled server and the reply comes back": {
-            if skipSockets() {
-                assert.assertTrue(true, 701)
-            } else {
-                long srv = net.listenOn(net.loopback(), 0, 4)
-                assert.assertTrue(srv >= 0, 701)
-                int port = net.localPort(srv)
-
-                // Client side: connect and send, then half-close so the server's
-                // read-to-EOF terminates. Single-threaded — the connection is
-                // queued by the kernel and accept() picks it up below.
-                string req = http.buildRequest("GET", "/ping", "localhost", "", "")
-                long cli = net.socket()
-                // A connect() that fails ends the case here, so the accept() below
-                // never waits on an empty queue (it would HANG the suite).
-                net.connect(cli, net.loopback(), port)
-                net.sendStr(cli, req)
-                net.shutdownWrite(cli)
-
-                // Server side.
-                long acc = net.accept(srv)
-                assert.assertTrue(acc >= 0, 704)
-                string got = net.recvAll(acc)
-                assert.assertStr(http.method(got), "GET", 705)
-                assert.assertStr(http.path(got), "/ping", 706)
-                assert.assertStr(http.header(got, "Host"), "localhost", 707)
-                assert.assertTrue(http.isComplete(got), 708)
-                net.sendStr(acc, http.response(200, "text/plain", "pong"))
-                net.close(acc)
-
-                // Back on the client.
-                string resp = net.recvAll(cli)
-                assert.assertEqI(http.respStatus(resp), 200, 710)
-                assert.assertStr(http.respBody(resp), "pong", 711)
-                net.close(srv)
-                net.close(cli)
-            }
+    // ── responses ────────────────────────────────────────────────────────────
+    void responseTest() {
+        case "a body with its length": {
+            Canned s = canned("HTTP/1.1 200 OK~Content-Type: text/plain~Content-Length: 5~~hello")
+            Response r = http.get(s.url("/a?b=1"))
+            string asked = s.asked
+            string url = s.url("/a?b=1")
+            delete s
+            assert.assertEqI(r.status, 200, 301)
+            assert.assertStr(r.body, "hello", 302)
+            assert.assertStr(http.header(r, "content-type"), "text/plain", 303)
+            assert.assertStr(r.url, url, 304)
+            assert.assertTrue(str.startsWith(asked, "GET /a?b=1 HTTP/1.1\r\nHost: 127.0.0.1:"), 305)
+            assert.assertTrue(str.contains(asked, "\r\nConnection: close\r\n"), 306)
         }
-        case "a binary body survives the wire AND the trip to disk": {
-            // This is the whole point of the binary-I/O work: download() is
-            // exactly "exchange, then write respBody to a file", and until
-            // writeBytes existed that last step ran through the Windows CRT's
-            // text mode — so every fetched tarball arrived with its CR LF pairs
-            // rewritten and its tail cut at the first 0x1A. The digest at the end
-            // is the assertion that actually catches it; the length alone would
-            // not, since a byte can be mangled without changing the count.
-            //
-            // download() itself cannot be exercised here: it drives a full
-            // exchange internally, and this suite is single-threaded, so there is
-            // nobody to accept. The wire half is spelled out instead, which is
-            // strictly more than download() does before the write.
-            if skipSockets() {
-                assert.assertTrue(true, 1201)
-            } else {
-                pointer b = mem.alloc(7)
-                mem.writeByte(b, 0, 31)      // \  the real gzip magic:
-                mem.writeByte(b, 1, 139)     // /  0x1F 0x8B, and 139 > 127
-                mem.writeByte(b, 2, 13)      // CR \ a text-mode write turns
-                mem.writeByte(b, 3, 10)      // LF / this pair into CR CR LF
-                mem.writeByte(b, 4, 26)      // 0x1A — a text-mode read stops
-                mem.writeByte(b, 5, 0)       // an embedded NUL
-                mem.writeByte(b, 6, 255)
-                string payload = str.fromBytes(b, 7)
-                mem.free(b, 0)
-                string want = hash.sha256String(payload)
-
-                long srv = net.listenOn(net.loopback(), 0, 4)
-                assert.assertTrue(srv >= 0, 1201)
-                int port = net.localPort(srv)
-                long cli = net.socket()
-                net.connect(cli, net.loopback(), port)
-                net.sendStr(cli, http.buildRequest("GET", "/pkg.tar.gz", "localhost", "", ""))
-                net.shutdownWrite(cli)
-
-                long acc = net.accept(srv)
-                assert.assertTrue(acc >= 0, 1203)
-                net.recvAll(acc)
-                net.sendStr(acc, http.response(200, "application/gzip", payload))
-                net.close(acc)
-
-                string resp = net.recvAll(cli)
-                assert.assertEqI(http.respStatus(resp), 200, 1204)
-                string body = http.respBody(resp)
-                assert.assertEqI(str.len(body), 7, 1205)
-                assert.assertStr(body, payload, 1206)
-
-                // …and now the half that was broken.
-                string dest = "fly_http_bin_dl.bin"
-                fs.writeBytes(dest, body, 420)
-                assert.assertEqL((long)fs.size(dest), 7, 1207)
-                assert.assertStr(hash.sha256File(dest), want, 1208)
-                assert.assertStr(fs.readBytes(dest), payload, 1209)
-                fs.del(dest)
-                net.close(srv)
-                net.close(cli)
-            }
+        case "a 404 is a response": {
+            Canned s = canned("HTTP/1.1 404 Not Found~Content-Length: 4~~gone")
+            Response r = http.get(s.url("/"))
+            delete s
+            assert.assertEqI(r.status, 404, 307)
+            assert.assertStr(r.body, "gone", 308)
         }
-        case "TWO exchanges on ONE keep-alive connection": {
-            // The point of keep-alive, and the reason the chunked branch of
-            // isComplete had to exist first: the server does NOT close, so
-            // connExchange cannot read to EOF — it must stop at the end of the
-            // message. If the framing were wrong this case would hang, not fail,
-            // which is why both responses carry a Content-Length.
-            if skipSockets() {
-                assert.assertTrue(true, 1101)
-            } else {
-                long srv = net.listenOn(net.loopback(), 0, 4)
-                int port = net.localPort(srv)
-
-                long cli = http.connOpen("127.0.0.1", port, 3000)
-                assert.assertTrue(cli >= 0, 1101)
-                long acc = net.accept(srv)
-                assert.assertTrue(acc >= 0, 1102)
-                net.setRecvTimeout(acc, 3000)
-
-                // ── first exchange ────────────────────────────────────────
-                string q1 = http.buildRequestConn("GET", "/one", "localhost", "", "", true)
-                net.sendStr(cli, q1)
-                string got1 = net.recvStr(acc, 4096)
-                assert.assertStr(http.path(got1), "/one", 1104)
-                assert.assertStr(http.header(got1, "Connection"), "keep-alive", 1105)
-                // keep-alive on the RESPONSE too, or the client would be
-                // told to reconnect and the second exchange below would be
-                // testing nothing.
-                net.sendStr(acc, http.responseConn(200, "text/plain", "", true, "first"))
-                // a bad handle: the receive fails
-                handle {
-                    http.connExchange(0 - 1, "")
-                }
-                assert.assertTrue(error.code == NetError.OTHER, 1106)
-
-                // Read the first response through the framing path.
-                string resp1 = ""
-                bool go1 = true
-                while go1 {
-                    if http.isComplete(resp1) {
-                        go1 = false
-                    } else {
-                        string c = net.recvStr(cli, 4096)
-                        if str.isEmpty(c) {
-                            go1 = false
-                        } else {
-                            string g = str.concat(resp1, c)
-                            resp1 = g
-                        }
-                    }
-                }
-                assert.assertEqI(http.respStatus(resp1), 200, 1107)
-                assert.assertStr(http.respBody(resp1), "first", 1108)
-                assert.assertFalse(http.connIsClosing(resp1), 1109)
-
-                // ── second exchange, SAME socket ──────────────────────────
-                string q2 = http.buildRequestConn("GET", "/two", "localhost", "", "", true)
-                net.sendStr(cli, q2)
-                string got2 = net.recvStr(acc, 4096)
-                assert.assertStr(http.path(got2), "/two", 1111)
-                net.sendStr(acc, http.responseWith(200, "text/plain", "Connection: close", "second"))
-
-                string resp2 = ""
-                bool go2 = true
-                while go2 {
-                    if http.isComplete(resp2) {
-                        go2 = false
-                    } else {
-                        string c = net.recvStr(cli, 4096)
-                        if str.isEmpty(c) {
-                            go2 = false
-                        } else {
-                            string g = str.concat(resp2, c)
-                            resp2 = g
-                        }
-                    }
-                }
-                assert.assertStr(http.respBody(resp2), "second", 1112)
-                // the server said it is done with this connection
-                assert.assertTrue(http.connIsClosing(resp2), 1113)
-
-                net.close(acc)
-                http.connClose(cli)
-                net.close(srv)
-            }
+        case "a body up to the end of the connection, as HTTP/1.0 does": {
+            Canned s = canned("HTTP/1.0 200 OK~~all of it")
+            Response r = http.get(s.url("/"))
+            delete s
+            assert.assertStr(r.body, "all of it", 309)
         }
-        case "connExchange frames a chunked response on a live connection": {
-            // A chunked reply has no Content-Length, so this is the case that
-            // would read forever if isComplete did not understand chunking.
-            if skipSockets() {
-                assert.assertTrue(true, 1114)
-            } else {
-                long srv = net.listenOn(net.loopback(), 0, 4)
-                int port = net.localPort(srv)
-                long cli = http.connOpen("127.0.0.1", port, 3000)
-                assert.assertTrue(cli >= 0, 1114)
-                long acc = net.accept(srv)
-                net.setRecvTimeout(acc, 3000)
-                string q = http.buildRequestConn("GET", "/c", "localhost", "", "", true)
-                net.sendStr(cli, q)
-                net.recvStr(acc, 4096)
+        case "a body in chunks, with extensions and headers after it": {
+            Canned s = canned("HTTP/1.1 200 OK~Transfer-Encoding: chunked~~5;a=b~hello~9 ~, all of ~3~you~0~X-End: 1~~")
+            Response r = http.get(s.url("/"))
+            delete s
+            assert.assertStr(r.body, "hello, all of you", 310)
+        }
+        case "a long body in many chunks": {
+            string reply = "HTTP/1.1 200 OK~Transfer-Encoding: chunked~~"
+            string want = ""
+            for i in 1..40 {
+                reply += "1000~"
+                reply += blob(4096)
+                reply += "~"
+                want += blob(4096)
+            }
+            Canned s = canned(str.concat(reply, "0~~"))
+            Response r = http.get(s.url("/"))
+            delete s
+            assert.assertStr(r.body, want, 311)
+        }
+        case "no body: 204, 304 and the answer to HEAD": {
+            Canned s = new Canned()
+            s.add("HTTP/1.1 204 No Content~~")
+            s.add("HTTP/1.1 304 Not Modified~Content-Length: 99~~")
+            s.add("HTTP/1.1 200 OK~Content-Length: 99~~")
+            s.start()
+            Response a = http.get(s.url("/"))
+            Response b = http.get(s.url("/"))
+            Request q = {method = "HEAD", url = s.url("/")}
+            Response c = http.send(q)
+            delete s
+            assert.assertEqI(a.status, 204, 312)
+            assert.assertEqI(b.status, 304, 313)
+            assert.assertEqI(c.status, 200, 314)
+            assert.assertEmpty(c.body, 315)
+            assert.assertStr(http.header(c, "Content-Length"), "99", 316)
+        }
+        case "100 Continue is not the response": {
+            Canned s = canned("HTTP/1.1 100 Continue~~HTTP/1.1 201 Created~Content-Length: 2~~ok")
+            Response r = http.get(s.url("/"))
+            delete s
+            assert.assertEqI(r.status, 201, 317)
+            assert.assertStr(r.body, "ok", 318)
+        }
+        case "what is sent: method, headers, body": {
+            Canned s = canned("HTTP/1.1 200 OK~Content-Length: 0~~")
+            Request q = {method = "POST", url = s.url("/new"), body = "a=1"}
+            http.setHeader(q, "Content-Type", "text/plain; charset=utf-8")
+            http.setHeader(q, "Content-Length", "999")
+            http.setHeader(q, "Connection", "upgrade")
+            http.send(q)
+            string asked = s.asked
+            delete s
+            assert.assertTrue(str.startsWith(asked, "POST /new HTTP/1.1\r\n"), 319)
+            assert.assertTrue(str.contains(asked, "\r\nContent-Type: text/plain; charset=utf-8\r\n"), 320)
+            // the length and the connection are the client's to say
+            assert.assertTrue(str.contains(asked, "\r\nContent-Length: 3\r\n"), 321)
+            assert.assertFalse(str.contains(asked, "Content-Length: 999"), 322)
+            assert.assertFalse(str.contains(asked, "upgrade"), 323)
+            assert.assertTrue(str.endsWith(asked, "\r\n\r\na=1"), 324)
+        }
+    }
 
-                string reply = mkHttp("HTTP/1.1 200 OK~Transfer-Encoding: chunked~~5~hello~6~ world~0~~")
-                net.sendStr(acc, reply)
-
-                string resp = http.connExchange(cli, http.buildRequestConn("GET", "/c2", "localhost", "", "", true))
-                // connExchange sent a second request the server ignores, but
-                // it still reads the pending chunked reply to its terminator.
-                assert.assertEqI(http.respStatus(resp), 200, 1115)
-                assert.assertStr(http.bodyDecoded(resp), "hello world", 1116)
-                net.close(acc)
-                http.connClose(cli)
-                net.close(srv)
-            }
+    // ── redirects ────────────────────────────────────────────────────────────
+    void redirectTest() {
+        case "followed, to the URL that answers": {
+            Canned s = new Canned()
+            s.add("HTTP/1.1 302 Found~Location: /b~Content-Length: 4~~here")
+            s.add("HTTP/1.1 301 Moved~Location: c?d=1~Content-Length: 0~~")
+            s.add("HTTP/1.1 200 OK~Content-Length: 3~~end")
+            s.start()
+            Response r = http.get(s.url("/dir/a"))
+            string want = s.url("/c?d=1")
+            delete s
+            assert.assertStr(r.body, "end", 401)
+            assert.assertStr(r.url, want, 402)
         }
-        case "a response cut short fails connExchange with BAD_RESPONSE": {
-            // The server answers HALF a message and ends its side: what arrived is
-            // not a whole response, and connExchange says so rather than handing
-            // back a truncated one.
-            if skipSockets() {
-                assert.assertTrue(true, 1117)
-            } else {
-                long srv = net.listenOn(net.loopback(), 0, 4)
-                int port = net.localPort(srv)
-                long cli = http.connOpen("127.0.0.1", port, 3000)
-                long acc = net.accept(srv)
-                // 10 bytes promised, 3 sent
-                net.sendStr(acc, mkHttp("HTTP/1.1 200 OK~Content-Length: 10~~abc"))
-                net.shutdownWrite(acc)
-                handle {
-                    http.connExchange(cli, http.buildRequestConn("GET", "/half", "localhost", "", "", true))
-                }
-                bool cut = error.code == HttpError.BAD_RESPONSE
-                net.close(acc)
-                http.connClose(cli)
-                net.close(srv)
-                assert.assertTrue(cut, 1117)
+        case "maxRedirects: 0 gives the redirect, past it TOO_MANY_REDIRECTS": {
+            Canned s = new Canned()
+            for i in 1..4 {
+                s.add("HTTP/1.1 302 Found~Location: /again~Content-Length: 0~~")
             }
-        }
-        case "a server that ends without answering fails connExchange with BAD_RESPONSE": {
-            if skipSockets() {
-                assert.assertTrue(true, 1118)
-            } else {
-                long srv = net.listenOn(net.loopback(), 0, 4)
-                int port = net.localPort(srv)
-                long cli = http.connOpen("127.0.0.1", port, 3000)
-                long acc = net.accept(srv)
-                net.shutdownWrite(acc)
-                handle {
-                    http.connExchange(cli, http.buildRequestConn("GET", "/none", "localhost", "", "", true))
-                }
-                bool none = error.code == HttpError.BAD_RESPONSE
-                net.close(acc)
-                http.connClose(cli)
-                net.close(srv)
-                assert.assertTrue(none, 1118)
-            }
-        }
-        case "a server that never answers fails connExchange with TIMED_OUT": {
-            if skipSockets() {
-                assert.assertTrue(true, 1119)
-            } else {
-                long srv = net.listenOn(net.loopback(), 0, 4)
-                int port = net.localPort(srv)
-                long cli = http.connOpen("127.0.0.1", port, 200)
-                long acc = net.accept(srv)
-                handle {
-                    http.connExchange(cli, http.buildRequestConn("GET", "/slow", "localhost", "", "", true))
-                }
-                bool timedOut = error.code == NetError.TIMED_OUT
-                net.close(acc)
-                http.connClose(cli)
-                net.close(srv)
-                assert.assertTrue(timedOut, 1119)
-            }
-        }
-        case "connOpen to a port nobody listens on fails with REFUSED": {
-            if skipSockets() {
-                assert.assertTrue(true, 1120)
-            } else {
-                long tmp = net.listenOn(net.loopback(), 0, 1)
-                int deadPort = net.localPort(tmp)
-                net.close(tmp)
-                long cli = 0 - 1
-                handle {
-                    cli = http.connOpen("127.0.0.1", deadPort, 1000)
-                }
-                bool refused = error.code == NetError.REFUSED
-                http.connClose(cli)
-                assert.assertTrue(refused, 1120)
-            }
-        }
-        case "https fails with NOT_AVAILABLE when no backend exists, and is attempted when one does": {
-            // The scheme dispatch, not the network. With no HTTPS backend an
-            // https URL must fail rather than silently downgrade to plaintext;
-            // with one (WinHTTP on Windows, fly.net.tls on a --tls Linux build)
-            // it is attempted, so only the no-backend direction can be asserted
-            // without reaching the internet.
-            if http.httpsSupported() {
-                assert.assertTrue(true, 712)
-                assert.assertTrue(true, 713)
-                assert.assertTrue(true, 714)
-            } else {
-                handle {
-                    http.get("https://example.org/x")
-                }
-                assert.assertTrue(error.code == TlsError.NOT_AVAILABLE, 712)
-                handle {
-                    http.download("https://example.org/x", "no_such_dest")
-                }
-                assert.assertTrue(error.code == TlsError.NOT_AVAILABLE, 713)
-                handle {
-                    http.getSecureStatus("https://example.org/x")
-                }
-                assert.assertTrue(error.code == TlsError.NOT_AVAILABLE, 714)
-            }
-            // A missing local file is refused before any network work, whatever
-            // the scheme or the backend.
+            s.start()
+            Request q = {url = s.url("/"), maxRedirects = 0}
+            Response r = http.send(q)
+            assert.assertEqI(r.status, 302, 403)
+            assert.assertStr(http.header(r, "Location"), "/again", 404)
+            q.maxRedirects = 2
             handle {
-                http.postFileSecure("https://example.org/x", "no_such_file", "")
+                http.send(q)
             }
-            assert.assertTrue(error.code == FsError.NOT_FOUND, 718)
-            handle {
-                http.postFile("http://127.0.0.1:1/x", "no_such_file_here", "")
-            }
-            assert.assertTrue(error.code == FsError.NOT_FOUND, 717)
+            bool tooMany = error.code == HttpError.TOO_MANY_REDIRECTS
+            delete s
+            assert.assertTrue(tooMany, 405)
         }
-        case "a request to an unknown host fails with NO_HOST": {
-            if skipSockets() {
-                assert.assertTrue(true, 715)
-            } else {
-                handle {
-                    http.get("http://fly-no-such-host-xyzabc.invalid/x")
-                }
-                assert.assertTrue(error.code == NetError.NO_HOST, 715)
-                handle {
-                    http.getStatus("http://fly-no-such-host-xyzabc.invalid/x")
-                }
-                assert.assertTrue(error.code == NetError.NO_HOST, 716)
+        case "a redirect without a Location, and a 304, are responses": {
+            Canned s = new Canned()
+            s.add("HTTP/1.1 302 Found~Content-Length: 4~~lost")
+            s.add("HTTP/1.1 304 Not Modified~Location: /x~~")
+            s.start()
+            Response a = http.get(s.url("/"))
+            Response b = http.get(s.url("/"))
+            delete s
+            assert.assertStr(a.body, "lost", 406)
+            assert.assertEqI(b.status, 304, 407)
+        }
+        case "another server does not get who the user is": {
+            Canned to = canned("HTTP/1.1 200 OK~Content-Length: 0~~")
+            Canned from = canned("HTTP/1.1 302 Found~Location: {to.url("/b")}~Content-Length: 0~~")
+            Request q = {url = from.url("/a")}
+            http.setHeader(q, "Authorization", "Bearer secret")
+            http.setHeader(q, "Cookie", "id=secret")
+            http.setHeader(q, "Accept", "text/plain")
+            http.send(q)
+            string first = from.asked
+            string second = to.asked
+            delete from
+            delete to
+            assert.assertTrue(str.contains(first, "Authorization: Bearer secret"), 408)
+            assert.assertFalse(str.contains(second, "secret"), 409)
+            assert.assertTrue(str.contains(second, "Accept: text/plain"), 410)
+        }
+        case "the same server does": {
+            Canned s = new Canned()
+            s.add("HTTP/1.1 307 Temporary Redirect~Location: /b~Content-Length: 0~~")
+            s.add("HTTP/1.1 200 OK~Content-Length: 0~~")
+            s.start()
+            Request q = {method = "POST", url = s.url("/a"), body = "data"}
+            http.setHeader(q, "Authorization", "Bearer secret")
+            http.send(q)
+            string asked = s.asked
+            delete s
+            // 307 repeats the request as it was
+            assert.assertTrue(str.contains(asked, "POST /b HTTP/1.1"), 411)
+            assert.assertTrue(str.endsWith(asked, "data"), 412)
+            assert.assertEqI(str.count(asked, "Bearer secret"), 2, 413)
+            // the request that was given is as it was
+            assert.assertStr(q.url, str.replace(q.url, "/b", "/a"), 414)
+        }
+        case "after a POST, 302 and 303 mean GET": {
+            string[] statuses = {"302 Found", "303 See Other"}
+            for status in statuses {
+                Canned s = new Canned()
+                s.add("HTTP/1.1 {status}~Location: /b~Content-Length: 0~~")
+                s.add("HTTP/1.1 200 OK~Content-Length: 0~~")
+                s.start()
+                Request q = {method = "POST", url = s.url("/a"), body = "data"}
+                http.send(q)
+                string asked = s.asked
+                delete s
+                assert.assertTrue(str.contains(asked, "GET /b HTTP/1.1"), 415)
+                assert.assertFalse(str.endsWith(asked, "data"), 416)
             }
         }
-        case "a URL with no host fails with BAD_URL before any network work": {
+        case "to a scheme that is not http fails with BAD_URL": {
+            Canned s = canned("HTTP/1.1 302 Found~Location: ftp://a.b/x~Content-Length: 0~~")
             handle {
-                http.get("http:///x")
+                http.get(s.url("/"))
             }
-            assert.assertTrue(error.code == HttpError.BAD_URL, 729)
-            handle {
-                http.getStatus("")
-            }
-            assert.assertTrue(error.code == HttpError.BAD_URL, 730)
-            handle {
-                http.download("http:///x", "no_such_dest")
-            }
-            assert.assertTrue(error.code == HttpError.BAD_URL, 731)
-            // a port that is not a number, the same
-            handle {
-                http.get("http://127.0.0.1:abc/x")
-            }
-            assert.assertTrue(error.code == HttpError.BAD_URL, 732)
+            bool bad = error.code == HttpError.BAD_URL
+            delete s
+            assert.assertTrue(bad, 417)
         }
-        case "exchange, get and download fail with the reason, and leave no file": {
-            // exchange()'s SUCCESS path cannot run in this suite: it connects,
-            // sends and then blocks in recvAll until the peer answers — and the
-            // peer would be this same single thread. Its parts (connectTo,
-            // sendStr, shutdownWrite, recvAll) each have their own end-to-end
-            // cases; what is pinned here is the composition's failure contract:
-            // a failure that names the reason, never a hang, never a partial
-            // result.
-            if skipSockets() {
-                assert.assertTrue(true, 719)
-            } else {
-                // A port that was just bound and released: deterministic refusal
-                // without picking a magic number and hoping it is closed.
-                long tmp = net.listenOn(net.loopback(), 0, 1)
-                int deadPort = net.localPort(tmp)
-                net.close(tmp)
-                handle {
-                    http.exchange("127.0.0.1", deadPort, "GET / HTTP/1.1")
-                }
-                assert.assertTrue(error.code == NetError.REFUSED, 719)
-                handle {
-                    http.exchange("fly-no-such-host-xyzabc.invalid", 80, "x")
-                }
-                assert.assertTrue(error.code == NetError.NO_HOST, 720)
-                handle {
-                    http.get("http://127.0.0.1:{deadPort}/x")
-                }
-                assert.assertTrue(error.code == NetError.REFUSED, 733)
+    }
 
-                // download: a refused connection fails, and MUST NOT leave a
-                // destination file behind — a half-written file that exists is
-                // how a failed download gets mistaken for a cached one.
-                string plain = "fly_http_dl_none.bin"
-                if fs.exists(plain) {
-                    fs.del(plain)
-                }
+    // ── limits and failures ──────────────────────────────────────────────────
+    void failureTest() {
+        case "a body past maxBody fails with TOO_LARGE, however it comes": {
+            string[] replies = {
+                "HTTP/1.1 200 OK~Content-Length: 11~~hello world",
+                "HTTP/1.1 200 OK~Content-Length: 9000000000~~hello world",
+                "HTTP/1.1 200 OK~Transfer-Encoding: chunked~~B~hello world~0~~",
+                "HTTP/1.1 200 OK~~hello world"
+            }
+            for reply in replies {
+                Canned s = canned(reply)
+                Request q = {url = s.url("/"), maxBody = 10}
                 handle {
-                    http.download("http://127.0.0.1:{deadPort}/p.tar.gz", plain)
+                    http.send(q)
                 }
-                assert.assertTrue(error.code == NetError.REFUSED, 734)
-                assert.assertFalse(fs.exists(plain), 735)
+                bool large = error.code == HttpError.TOO_LARGE
+                delete s
+                assert.assertTrue(large, 501)
+            }
+            Canned s = canned("HTTP/1.1 200 OK~Content-Length: 10~~hello worl")
+            Request q = {url = s.url("/"), maxBody = 10}
+            Response r = http.send(q)
+            delete s
+            assert.assertStr(r.body, "hello worl", 502)
+        }
+        case "headers without an end fail with TOO_LARGE": {
+            Canned s = canned(str.concat("HTTP/1.1 200 OK~X: ", blob(70000)))
+            handle {
+                http.get(s.url("/"))
+            }
+            bool large = error.code == HttpError.TOO_LARGE
+            delete s
+            assert.assertTrue(large, 503)
+        }
+        case "what is cut short, or is not HTTP, fails with BAD_RESPONSE": {
+            string[] replies = {
+                "HTTP/1.1 200 OK~Content-Length: 10~~abc",
+                "HTTP/1.1 200 OK~Transfer-Encoding: chunked~~5~hello~",
+                "HTTP/1.1 200 OK~Transfer-Encoding: chunked~~zz~hello~0~~",
+                "HTTP/1.1 200 OK~Transfer-Encoding: chunked~~-5~hello~0~~",
+                "HTTP/1.1 200 OK~Transfer-Encoding: chunked~~7FFFFFFFFFFFFFFFFF~hello~0~~",
+                "HTTP/1.1 200 OK~Transfer-Encoding: chunked~~3~hello~0~~",
+                "HTTP/1.1 200 OK~Content-Length: five~~hello",
+                "HTTP/1.1 200 OK~Content-Length: +5~~hello",
+                "HTTP/1.1 200 OK~Content-Length: 5~Content-Length: 6~~hello",
+                "HTTP/1.1 200 OK~Content-Le",
+                "HTTP/1.1 OK~~",
+                "HTTP/1.1 20~~",
+                "SSH-2.0-OpenSSH_9.6~~"
+            }
+            for reply in replies {
+                Canned s = canned(reply)
+                handle {
+                    http.get(s.url("/"))
+                }
+                bool bad = error.code == HttpError.BAD_RESPONSE
+                delete s
+                if bad == false {
+                    assert.assertStr("accepted", reply, 504)
+                }
+            }
+        }
+        case "a server that never answers fails with TIMED_OUT": {
+            Canned s = canned("")
+            Request q = {url = s.url("/"), timeoutMs = 300}
+            handle {
+                http.send(q)
+            }
+            bool late = error.code == NetError.TIMED_OUT
+            delete s
+            assert.assertTrue(late, 505)
+        }
+        case "a server that is not there": {
+            int dead = deadPort()
+            handle {
+                http.get("http://127.0.0.1:{dead}/x")
+            }
+            assert.assertTrue(error.code == NetError.REFUSED, 506)
+            handle {
+                http.get("http://fly-no-such-host-xyzabc.invalid/x")
+            }
+            assert.assertTrue(error.code == NetError.NO_HOST, 507)
+        }
+    }
 
-                // downloadSecure: an unresolvable host fails whatever backend is
-                // linked — NO_HOST, or NOT_AVAILABLE with no backend — and leaves no
-                // file either.
-                string dest = "fly_http_dlsec_none.bin"
-                if fs.exists(dest) {
-                    fs.del(dest)
-                }
+    // ── download ─────────────────────────────────────────────────────────────
+    void downloadTest() {
+        case "the bytes of the body, in the file": {
+            // 0x1A, 0x00 and line ends: what a text mode would change
+            string body = "\x1f\x8b\r\n\x1a\0\xff end"
+            string file = "fly_http_dl.bin"
+            Canned s = canned("HTTP/1.1 200 OK~Content-Length: {str.len(body)}~~")
+            s.replies.set(0, str.concat(s.replies.get(0), body))
+            Response r = http.download(s.url("/f"), file)
+            delete s
+            string got = fs.readBytes(file)
+            fs.del(file)
+            assert.assertEqI(r.status, 200, 601)
+            assert.assertEmpty(r.body, 602)
+            assert.assertStr(got, body, 603)
+        }
+        case "longer than maxBody": {
+            string file = "fly_http_dl_long.bin"
+            Canned s = canned("HTTP/1.1 200 OK~Content-Length: 200000~~{blob(200000)}")
+            Request q = {url = s.url("/f"), maxBody = 100}
+            http.download(q, file)
+            delete s
+            string got = fs.readBytes(file)
+            fs.del(file)
+            assert.assertStr(got, blob(200000), 604)
+        }
+        case "a status that is not 2xx leaves the file alone": {
+            string file = "fly_http_dl_old.bin"
+            fs.writeBytes(file, "old", 420)
+            Canned s = canned("HTTP/1.1 404 Not Found~Content-Length: 4~~gone")
+            Response r = http.download(s.url("/f"), file)
+            delete s
+            string got = fs.readBytes(file)
+            fs.del(file)
+            assert.assertEqI(r.status, 404, 605)
+            assert.assertStr(r.body, "gone", 606)
+            assert.assertStr(got, "old", 607)
+        }
+        case "one that is cut short leaves the old file, and nothing else": {
+            string file = "fly_http_dl_cut.bin"
+            fs.writeBytes(file, "old", 420)
+            Canned s = canned("HTTP/1.1 200 OK~Content-Length: 10~~abc")
+            handle {
+                http.download(s.url("/f"), file)
+            }
+            bool bad = error.code == HttpError.BAD_RESPONSE
+            delete s
+            string got = fs.readBytes(file)
+            fs.del(file)
+            assert.assertTrue(bad, 608)
+            assert.assertStr(got, "old", 609)
+            assert.assertFalse(fs.exists("fly_http_dl_cut.bin.part"), 610)
+        }
+        case "a directory that is not there fails with NOT_FOUND": {
+            Canned s = canned("HTTP/1.1 200 OK~Content-Length: 3~~abc")
+            handle {
+                http.download(s.url("/f"), "fly_no_such_dir/f.bin")
+            }
+            bool missing = error.code == FsError.NOT_FOUND
+            delete s
+            assert.assertTrue(missing, 611)
+        }
+    }
+
+    // ── Client ───────────────────────────────────────────────────────────────
+    void clientTest() {
+        case "a server that closes after each response": {
+            // Canned closes whatever it says: the Client finds its connection gone
+            // and makes another
+            Canned s = new Canned()
+            s.add("HTTP/1.1 200 OK~Content-Length: 1~~a")
+            s.add("HTTP/1.1 200 OK~Content-Length: 1~~b")
+            s.add("HTTP/1.1 200 OK~Connection: close~Content-Length: 1~~c")
+            s.add("HTTP/1.1 200 OK~Content-Length: 1~~d")
+            s.start()
+            Client c = new Client()
+            string got = ""
+            for i in 1..4 {
+                Request q = {url = s.url("/{i}")}
+                Response r = c.send(q)
+                got += r.body
+            }
+            delete c
+            string asked = s.asked
+            delete s
+            assert.assertStr(got, "abcd", 701)
+            assert.assertEqI(str.count(asked, "Connection: keep-alive"), 4, 702)
+        }
+    }
+
+    // Once — a server that answers the first request of each connection, keeps it open,
+    // and leaves the second without an answer: it closes, or says nothing.
+    void clientOnceTest() {
+        case "on a connection used again a POST is never sent twice, a GET may be": {
+            string[] methods = {"POST", "GET"}
+            for method in methods {
+                Listener l = new Listener(net.loopback(), 0)
+                l.setRecvTimeout(700)
+                Seen seen = new Seen()
+                Thread t = sync.spawn(() {
+                    seen.serve(l, false)
+                })
+                Client c = new Client()
+                Request q = {method = method, url = "http://127.0.0.1:{l.localPort()}/"}
+                c.send(q)
+                bool failed = false
                 handle {
-                    http.downloadSecure("https://fly-no-such-host-xyzabc.invalid/p.tar.gz", dest)
+                    c.send(q)
                 }
-                if http.httpsSupported() {
-                    assert.assertTrue(error.code == NetError.NO_HOST, 721)
+                if error {
+                    failed = error.code == HttpError.BAD_RESPONSE
+                }
+                delete c
+                t.join()
+                int n = seen.n
+                delete t
+                delete seen
+                delete l
+                if method == "POST" {
+                    assert.assertEqI(n, 2, 704)
+                    assert.assertTrue(failed, 703)
                 } else {
-                    assert.assertTrue(error.code == TlsError.NOT_AVAILABLE, 721)
+                    assert.assertFalse(failed, 705)
+                    assert.assertEqI(n, 3, 706)
                 }
-                assert.assertFalse(fs.exists(dest), 722)
             }
         }
-        case "httpsAvailable and httpsSupported agree with the platform": {
-            // httpsAvailable is the whole-client (WinHTTP) backend; httpsSupported
-            // also counts a real TLS transport. So supported implies at least one,
-            // and on Windows available must be true.
-            bool avail = http.httpsAvailable()
-            bool sup = http.httpsSupported()
-            if avail {
-                assert.assertTrue(sup, 724)
-            } else {
-                assert.assertTrue(true, 724)
+        case "a request whose time runs out is not sent again": {
+            Listener l = new Listener(net.loopback(), 0)
+            l.setRecvTimeout(1200)
+            Seen seen = new Seen()
+            Thread t = sync.spawn(() {
+                seen.serve(l, true)
+            })
+            Client c = new Client()
+            Request q = {url = "http://127.0.0.1:{l.localPort()}/", timeoutMs = 300}
+            c.send(q)
+            handle {
+                c.send(q)
             }
-            if str.equals(env.osname(), "windows") {
-                assert.assertTrue(avail, 725)
-            } else {
-                assert.assertFalse(avail, 725)
+            bool late = error.code == NetError.TIMED_OUT
+            delete c
+            t.join()
+            int n = seen.n
+            delete t
+            delete seen
+            delete l
+            assert.assertTrue(late, 707)
+            assert.assertEqI(n, 2, 708)
+        }
+    }
+
+    // ── multipart ────────────────────────────────────────────────────────────
+    void multipartTest() {
+        case "fields and files": {
+            Multipart m = new Multipart()
+            m.addField("name", "fly")
+            m.addFile("pkg", "a \"b\".tgz", "application/gzip", "\x1f\x8b\r\n\0")
+            string type = m.contentType()
+            string body = m.finish()
+            delete m
+            string b = str.substring(type, str.len("multipart/form-data; boundary="), str.len(type))
+            assert.assertTrue(str.startsWith(type, "multipart/form-data; boundary=fly-"), 801)
+            string want = "--{b}\r\nContent-Disposition: form-data; name=\"name\"\r\n\r\nfly\r\n"
+            want += "--{b}\r\nContent-Disposition: form-data; name=\"pkg\"; filename=\"a %22b%22.tgz\"\r\n"
+            want += "Content-Type: application/gzip\r\n\r\n\x1f\x8b\r\n\0\r\n--{b}--\r\n"
+            assert.assertStr(body, want, 802)
+        }
+        case "each has a boundary of its own, and no line break gets in": {
+            Multipart m = new Multipart()
+            Multipart n = new Multipart()
+            m.addField("a\r\nb", "1")
+            handle {
+                m.addFile("f", "f", "text/plain\r\nEvil: 1", "x")
+            }
+            bool refused = error.code == HttpError.BAD_HEADER
+            assert.assertStrNe(m.contentType(), n.contentType(), 803)
+            assert.assertTrue(str.contains(m.finish(), "name=\"a%0D%0Ab\""), 804)
+            delete m
+            delete n
+            assert.assertTrue(refused, 805)
+        }
+    }
+
+    // ── https ────────────────────────────────────────────────────────────────
+    void httpsTest() {
+        case "without TLS an https URL fails with NOT_AVAILABLE, never in the clear": {
+            if tls.available() == false {
+                handle {
+                    http.get("https://example.org/")
+                }
+                assert.assertTrue(error.code == TlsError.NOT_AVAILABLE, 901)
             }
         }
-        case "a REAL https request (FLY_NET_ONLINE_TESTS=1)": {
-            // Off by default: it needs the internet and a working trust store.
-            // This is the only case that actually exercises WinHTTP end to end, so
-            // a green board does NOT prove https works — run it deliberately.
-            bool run = envSet("FLY_NET_ONLINE_TESTS")
-            if http.httpsSupported() == false {
-                run = false
-            }
-            if skipSockets() {
-                run = false
-            }
-            if run == false {
-                assert.assertTrue(true, 726)
-            } else {
-                // A request that gets no response fails the case.
-                int st = http.getSecureStatus("https://example.org/")
-                assert.assertTrue(st > 0, 726)
-                assert.assertTrue(st < 600, 727)
-                string body = http.getSecure("https://example.org/")
-                if st >= 200 && st < 300 {
-                    assert.assertNotEmpty(body, 728)
-                } else {
-                    assert.assertTrue(true, 728)
+        case "a server that does not speak TLS": {
+            if tls.available() {
+                Canned s = canned("HTTP/1.1 400 Bad Request~Content-Length: 0~~")
+                handle {
+                    http.get(str.replace(s.url("/"), "http:", "https:"))
                 }
+                bool refused = error.code == TlsError.HANDSHAKE
+                delete s
+                assert.assertTrue(refused, 902)
+            }
+        }
+        case "real https requests (FLY_NET_ONLINE_TESTS=1)": {
+            if online() {
+                Client c = new Client()
+                for i in 1..2 {
+                    Request q = {url = "https://example.org/"}
+                    Response r = c.send(q)
+                    assert.assertEqI(r.status, 200, 903)
+                    assert.assertTrue(str.contains(r.body, "Example Domain"), 904)
+                }
+                delete c
+                // from http to https
+                Response r = http.get("http://github.com/")
+                assert.assertTrue(str.startsWith(r.url, "https://github.com/"), 905)
+                assert.assertTrue(str.len(r.body) > 10000, 906)
             }
         }
     }

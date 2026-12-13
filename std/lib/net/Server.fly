@@ -1,0 +1,661 @@
+namespace fly.net.http
+
+import fly.log
+import fly.runtime
+import fly.str
+import fly.sync.AtomicInt
+import fly.sync.Channel
+import fly.sync.Group
+import fly.sync.Mutex
+import fly.data.List
+import fly.data.Queue
+import fly.net
+import fly.net.Address
+import fly.net.Connection
+import fly.net.Listener
+import fly.net.PollSet
+import fly.net.UdpSocket
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Server — an HTTP/1.1 server (fly-lang/fly#483): a function from a request to a
+// response.
+//
+// One loop, on the thread that called run(), receives from all the clients and sends
+// to all of them: a slow one holds nobody. The function runs when its request is
+// whole, on that same thread, or on `threads` others when more than one is asked.
+//
+// There is no https on this side: a proxy such as nginx or Caddy goes in front.
+// ─────────────────────────────────────────────────────────────────────────────
+
+// Guest — a client's connection, and how far its request has come.
+class Guest {
+
+    // what a Guest is doing
+    static const int HEAD = 0               // its next request is awaited
+    static const int BODY = 1               // the head is here, the body is coming
+    static const int READY = 2              // the function has it, or will
+    static const int SENDING = 3
+    static const int LEAVING = 4            // answered for the last time
+
+    Connection conn
+    Wire wire
+    int state
+    long deadline                           // when its time runs out
+    Request q
+    Sink body
+    Chunks chunks                           // null when the length is given
+    long left                               // the bytes of the body still to come
+    bool last                               // close after the response
+    Response r
+    string out
+    int sent
+
+    Guest(const Connection conn, const int maxHeaders) {
+        this.conn = conn
+        this.wire = new Wire(conn, maxHeaders)
+    }
+
+    // forget — the request is answered: the next one starts clean.
+    void forget() {
+        delete this.body
+        delete this.chunks
+        this.q = new Request()
+        this.r = new Response()
+        this.out = ""
+        this.sent = 0
+        this.state = Guest.HEAD
+    }
+
+    delete() {
+        delete this.wire
+        delete this.body
+        delete this.chunks
+        delete this.conn
+    }
+}
+
+public class Server {
+
+    // the longest head of a request, 431 past it
+    public int maxHeaders = 65536
+    // the longest body of a request, 413 past it
+    public int maxBody = 10485760
+    // the time a client has to send a request, 408 past it, and to take its response;
+    // a connection with nothing to say is closed after it
+    public int timeoutMs = 30000
+
+    (Response)(const Request) answer
+    int threads
+    Listener listener                       // null while not listening
+    AtomicInt bound                         // its port, 0 while not listening
+    AtomicInt stopping
+    UdpSocket bell                          // a datagram to it ends the loop's wait
+    Mutex lock                              // guards `done`
+    List<Guest> done                        // answered by the threads, to be sent
+
+    // `answer` gives the response to each request. It is called on one thread, so what
+    // it uses needs no Mutex.
+    public Server(const (Response)(const Request) answer) {
+        this.setUp(answer, 1)
+    }
+
+    // On `threads` threads: several requests are answered at once, and what the
+    // function shares between them is the program's to protect.
+    public Server(const (Response)(const Request) answer, const int threads) {
+        this.setUp(answer, threads)
+    }
+
+    private void setUp(const (Response)(const Request) answer, const int threads) {
+        this.answer = answer
+        this.threads = threads
+        if threads < 1 {
+            this.threads = 1
+        }
+        this.bound = new AtomicInt(0)
+        this.stopping = new AtomicInt(0)
+        this.lock = new Mutex()
+        this.done = new List<Guest>()
+        this.bell = new UdpSocket(net.loopback(), 0)
+        this.bell.setNonBlocking(true)
+    }
+
+    // listen — take the port, without answering yet: a client may connect, and waits for
+    // run(). loopback() is for this machine alone, anyAddress() for the network, port 0
+    // for one the system chooses. It fails as a Listener when it cannot listen.
+    public void listen(const Address address, const int port) {
+        delete this.listener
+        Listener l = new Listener(address, port)
+        handle {
+            l.setNonBlocking(true)
+            this.bound.set(l.localPort())
+        }
+        if error {
+            delete l
+            fail error
+        }
+        this.listener = l
+        this.stopping.set(0)
+    }
+
+    // run — listen on an address of this machine, and answer until stop().
+    public void run(const Address address, const int port) {
+        this.listen(address, port)
+        this.run()
+    }
+
+    // run — answer until stop(), where listen() has said. The port is then given back.
+    public void run() {
+        Channel<Guest> jobs = new Channel<Guest>(this.threads)
+        Group workers = new Group()
+        if this.threads > 1 {
+            for i in 1..this.threads {
+                workers.spawn(() {
+                    this.work(jobs)
+                })
+            }
+        }
+        Loop loop = new Loop(this, this.listener, jobs)
+        handle {
+            loop.turn()
+        }
+        this.bound.set(0)
+        jobs.close()
+        workers.wait()
+        delete workers
+        delete loop
+        delete jobs
+        delete this.listener
+        if error {
+            fail error
+        }
+    }
+
+    // stop — end run(), from another thread or from the function: no new request is
+    // taken, and those being answered are finished first.
+    public void stop() {
+        this.stopping.set(1)
+        this.ring()
+    }
+
+    // port — the port the server listens on, 0 while it does not: the one the system
+    // chose when 0 was asked.
+    public int port() {
+        return this.bound.get()
+    }
+
+    // ring — end the wait of the loop.
+    void ring() {
+        handle {
+            this.bell.sendStrTo("!", net.loopback(), this.bell.localPort())
+        }
+    }
+
+    // work — what each thread does: the requests of `jobs`, one after the other.
+    private void work(const Channel<Guest> jobs) {
+        bool more = true
+        Guest g = null
+        while more {
+            more, g = jobs.receive()
+            if more {
+                this.respond(g)
+                Guest answered = g
+                this.lock.with(() {
+                    this.done.add(answered)
+                })
+                this.ring()
+            }
+        }
+    }
+
+    // respond — the response to the request of `g`. A function that fails gives a 500
+    // that says nothing of the reason, which goes to the log.
+    void respond(const Guest g) {
+        handle {
+            g.r = this.answer(g.q)
+            g.out = responseText(g.r, g.q.method, g.last)
+        }
+        if error {
+            log.err("http: {g.q.method} {g.q.path} failed: {error.message}")
+            g.r = reply(500, "text/plain", statusText(500))
+            g.out = plainText(g.r, g.q.method, g.last)
+        }
+    }
+
+    delete() {
+        delete this.listener
+        delete this.bound
+        delete this.stopping
+        delete this.bell
+        delete this.lock
+        delete this.done
+    }
+}
+
+// Loop — the clients of one run().
+private class Loop {
+
+    Server server
+    Listener listener
+    Channel<Guest> jobs
+    PollSet set
+    List<Guest> guests
+    Queue<Guest> waiting                    // whole requests no thread is free for
+    int busy                                // requests the threads have
+    bool open                               // is the listener watched?
+
+    Loop(const Server server, const Listener listener, const Channel<Guest> jobs) {
+        this.server = server
+        this.listener = listener
+        this.jobs = jobs
+        this.set = new PollSet()
+        this.guests = new List<Guest>()
+        this.waiting = new Queue<Guest>()
+        this.set.add(listener, PollSet.READ)
+        this.set.add(server.bell, PollSet.READ)
+        this.open = true
+    }
+
+    // turn — until stop(), and then until every request taken has its response.
+    void turn() {
+        while true {
+            if this.server.stopping.get() != 0 && this.open {
+                this.set.set(this.listener, 0)
+                this.open = false
+            }
+            if this.open == false {
+                this.dismiss()
+                if this.guests.size() == 0 {
+                    return
+                }
+            }
+            this.set.wait(this.patience())
+            if this.set.isReady(this.server.bell, PollSet.READ) {
+                this.silence()
+            }
+            this.collect()
+            this.serve()
+            if this.open && this.set.isReady(this.listener, PollSet.READ) {
+                this.welcome()
+            }
+        }
+    }
+
+    // patience — how long the next wait may last: to the first deadline.
+    private int patience() {
+        long now = nowMillis()
+        long first = now + 60000
+        for g in this.guests {
+            if g.state != Guest.READY && g.deadline < first {
+                first = g.deadline
+            }
+        }
+        if first < now {
+            return 0
+        }
+        return (int)(first - now)
+    }
+
+    // silence — take the datagrams of the bell.
+    private void silence() {
+        bool ringing = true
+        while ringing {
+            handle {
+                this.server.bell.recvStrFrom(16)
+            }
+            if error {
+                ringing = false
+            }
+        }
+    }
+
+    // welcome — the connections that wait.
+    private void welcome() {
+        // some at a time: the clients already here have their turn too
+        for i in 1..64 {
+            Connection c = null
+            handle {
+                c = this.listener.accept()
+                c.setNonBlocking(true)
+                c.setNoDelay(true)
+            }
+            if error {
+                delete c
+                return
+            }
+            Guest g = new Guest(c, this.server.maxHeaders)
+            g.deadline = nowMillis() + this.server.timeoutMs
+            this.guests.add(g)
+            this.set.add(c, PollSet.READ)
+        }
+    }
+
+    // collect — the responses the threads have made start to be sent.
+    private void collect() {
+        if this.server.threads == 1 {
+            return
+        }
+        List<Guest> ready = new List<Guest>()
+        Server s = this.server
+        s.lock.with(() {
+            for g in s.done {
+                ready.add(g)
+            }
+            s.done.clear()
+        })
+        for g in ready {
+            this.busy = this.busy - 1
+            this.begin(g)
+        }
+        delete ready
+        while this.waiting.size() > 0 && this.busy < this.server.threads {
+            this.busy = this.busy + 1
+            this.jobs.send(this.waiting.dequeue())
+        }
+    }
+
+    // serve — what happened to each client, and those whose time ran out.
+    private void serve() {
+        long now = nowMillis()
+        // in the poll set the clients follow the listener and the bell, in the order of
+        // `guests`. From the last: one that leaves is replaced by the last, already seen
+        for int i = (int)this.guests.size() - 1; i >= 0; i-- {
+            Guest g = this.guests.get(i)
+            if g.state != Guest.READY {
+                bool stays = true
+                handle {
+                    if this.set.happened(i + 2) != 0 {
+                        stays = this.step(g)
+                    }
+                    // also for one that did something: a byte now and then is not
+                    // a request
+                    if stays && g.state != Guest.READY && now >= g.deadline {
+                        stays = this.late(g)
+                    }
+                }
+                if error || stays == false {
+                    this.part(i)
+                }
+            }
+        }
+    }
+
+    // part — client i leaves.
+    private void part(const int i) {
+        Guest g = this.guests.get(i)
+        this.set.remove(g.conn)
+        int end = (int)this.guests.size() - 1
+        if i != end {
+            this.guests.set(i, this.guests.get(end))
+        }
+        this.guests.remove(end)
+        delete g
+    }
+
+    // dismiss — the server is stopping: the clients with no whole request leave.
+    private void dismiss() {
+        for int i = (int)this.guests.size() - 1; i >= 0; i-- {
+            int state = this.guests.get(i).state
+            if state == Guest.HEAD || state == Guest.BODY || state == Guest.LEAVING {
+                this.part(i)
+            }
+        }
+    }
+
+    // late — the time of `g` ran out: one that was sending a request is told so.
+    private bool late(const Guest g) {
+        bool started = g.state == Guest.BODY || (g.state == Guest.HEAD && g.wire.holds() > 0)
+        if started == false {
+            return false
+        }
+        this.refuse(g, 408)
+        return true
+    }
+
+    // step — `g` can be received from, or sent to; false when it leaves.
+    private bool step(const Guest g) {
+        if g.state == Guest.SENDING {
+            return this.push(g)
+        }
+        if g.wire.more() == false {
+            return false
+        }
+        if g.state == Guest.LEAVING {
+            // what it still sends is thrown away: closing with bytes unread could
+            // take the response away from it
+            g.wire.clear()
+            return true
+        }
+        this.read(g)
+        return true
+    }
+
+    // read — as much of the request as has come.
+    private void read(const Guest g) {
+        if g.state == Guest.HEAD {
+            bool whole = false
+            string head = ""
+            handle {
+                whole, head = g.wire.tryHead()
+            }
+            if error {
+                this.refuse(g, 431)
+                return
+            }
+            if whole == false {
+                return
+            }
+            int status = this.admit(g, head)
+            if status != 0 {
+                this.refuse(g, status)
+                return
+            }
+        }
+        bool whole = false
+        bool bad = false
+        handle {
+            if g.chunks != null {
+                int s = g.chunks.step(g.wire, g.body)
+                whole = s == Chunks.DONE
+                bad = s == Chunks.BAD
+            } else {
+                g.left = g.left - g.wire.passSome(g.body, g.left)
+                whole = g.left == 0
+            }
+        }
+        if error {
+            this.refuse(g, 413)
+        } elsif bad {
+            this.refuse(g, 400)
+        } elsif whole {
+            g.q.body = g.body.text()
+            this.hand(g)
+        }
+    }
+
+    // admit — the request line and the headers: 0, or the status that refuses them.
+    private int admit(const Guest g, const string head) {
+        int end = byteFrom(head, 10, 0, str.len(head))
+        string line = str.substring(head, 0, end)
+        int one = byteFrom(line, 32, 0, end)
+        int two = byteFrom(line, 32, one + 1, end)
+        if one == 0 || two >= end {
+            return 400
+        }
+        g.q.method = str.substring(line, 0, one)
+        g.q.url = str.substring(line, one + 1, two)
+        string version = str.substring(line, two + 1, end)
+        if (version != "HTTP/1.1" && version != "HTTP/1.0") || str.isEmpty(g.q.url) {
+            return 400
+        }
+        g.q.headers = str.substring(head, end + 1, str.len(head))
+        if wellFormed(g.q.headers) == false {
+            return 400
+        }
+        string target = urlPath(g.q.url)
+        int mark = byteFrom(target, 63, 0, str.len(target))
+        g.q.path = str.substring(target, 0, mark)
+        if mark < str.len(target) {
+            g.q.query = str.substring(target, mark + 1, str.len(target))
+        }
+
+        g.last = names(g.q.headers, "Connection", "close")
+        bool hosted = false
+        hosted, _ = valueIn(g.q.headers, "Host")
+        if version == "HTTP/1.0" {
+            g.last = names(g.q.headers, "Connection", "keep-alive") == false
+        } elsif hosted == false {
+            return 400
+        }
+
+        long length = lengthOf(g.q.headers)
+        bool coded = false
+        string coding = ""
+        coded, coding = valueIn(g.q.headers, "Transfer-Encoding")
+        if length == -2 || (coded && length >= 0) {
+            // two readers could disagree on where the body ends
+            return 400
+        }
+        if coded && str.equalsIgnoreCase(coding, "chunked") == false {
+            return 501
+        }
+        if length > this.server.maxBody {
+            return 413
+        }
+        g.body = new Sink(this.server.maxBody)
+        g.state = Guest.BODY
+        if coded {
+            g.chunks = new Chunks()
+        } elsif length > 0 {
+            g.left = length
+        }
+        if (coded || length > 0) && names(g.q.headers, "Expect", "100-continue") {
+            g.conn.sendStr("HTTP/1.1 100 Continue\r\n\r\n")
+        }
+        return 0
+    }
+
+    // hand — the request is whole: to the function here, or to a thread.
+    private void hand(const Guest g) {
+        g.state = Guest.READY
+        this.set.set(g.conn, 0)
+        if this.server.threads == 1 {
+            this.server.respond(g)
+            this.begin(g)
+            return
+        }
+        this.waiting.enqueue(g)
+        if this.busy < this.server.threads {
+            this.busy = this.busy + 1
+            this.jobs.send(this.waiting.dequeue())
+        }
+    }
+
+    // begin — the response of `g` goes out as the client takes it.
+    private void begin(const Guest g) {
+        if this.server.stopping.get() != 0 {
+            g.last = true
+        }
+        g.state = Guest.SENDING
+        g.deadline = nowMillis() + this.server.timeoutMs
+        this.set.set(g.conn, PollSet.WRITE)
+    }
+
+    // refuse — a request that cannot be answered: the status, and the end.
+    private void refuse(const Guest g, const int status) {
+        g.last = true
+        g.r = reply(status, "text/plain", statusText(status))
+        g.out = plainText(g.r, "GET", true)
+        this.begin(g)
+    }
+
+    // push — as much of the response as the client takes; false when it leaves.
+    private bool push(const Guest g) {
+        int n = str.len(g.out)
+        pointer p = strBytes(g.out)
+        g.sent = g.sent + (int)g.conn.send(p + g.sent, n - g.sent)
+        if g.sent < n {
+            // it is taking it: the time starts again
+            g.deadline = nowMillis() + this.server.timeoutMs
+            return true
+        }
+        if g.last {
+            g.state = Guest.LEAVING
+            g.conn.shutdownWrite()
+            g.deadline = nowMillis() + 2000
+            this.set.set(g.conn, PollSet.READ)
+            return true
+        }
+        g.forget()
+        g.deadline = nowMillis() + this.server.timeoutMs
+        this.set.set(g.conn, PollSet.READ)
+        if g.wire.holds() > 0 {
+            // the next request may be here already
+            this.read(g)
+        }
+        return true
+    }
+
+    delete() {
+        for g in this.guests {
+            Guest x = g
+            delete x
+        }
+        delete this.guests
+        delete this.waiting
+        delete this.set
+    }
+}
+
+// wellFormed — is every line of `headers` a name, a colon and a value? A line that
+// continues the one before is not taken: readers disagree on it.
+private bool wellFormed(const string headers) {
+    int n = str.len(headers)
+    int pos = 0
+    while pos < n {
+        int end = byteFrom(headers, 10, pos, n)
+        int colon = byteFrom(headers, 58, pos, end)
+        int space = byteFrom(headers, 32, pos, colon)
+        if colon == pos || colon == end || space < colon || hasBreak(str.substring(headers, pos, end)) {
+            return false
+        }
+        pos = end + 1
+    }
+    return true
+}
+
+// responseText — a response as it is sent; a header that cannot be fails with
+// HttpError.BAD_HEADER.
+private string responseText(const Response r, const string method, const bool last) {
+    // the length and the fate of the connection are the server's to say
+    string lines = withoutHeader(withoutHeader(r.headers, "Content-Length"), "Connection")
+    return framed(r, headerLines(withoutHeader(lines, "Transfer-Encoding")), method, last)
+}
+
+// plainText — responseText of a response made here.
+private string plainText(const Response r, const string method, const bool last) nofail {
+    return framed(r, "Content-Type: text/plain\r\n", method, last)
+}
+
+private string framed(const Response r, const string lines, const string method, const bool last) nofail {
+    string res = "HTTP/1.1 {r.status} {statusText(r.status)}\r\n{lines}"
+    bool bodiless = r.status == 204 || r.status == 304
+    if bodiless == false {
+        res += "Content-Length: {str.len(r.body)}\r\n"
+    }
+    if last {
+        res += "Connection: close\r\n\r\n"
+    } else {
+        res += "Connection: keep-alive\r\n\r\n"
+    }
+    if bodiless == false && method != "HEAD" {
+        res += r.body
+    }
+    return res
+}
+
+// nowMillis — the monotonic clock, in milliseconds.
+private long nowMillis() {
+    long ns = 0
+    runtime.time_mono_ns(ns)
+    return ns / 1000000
+}

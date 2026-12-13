@@ -9,6 +9,9 @@ import fly.json
 import fly.json.JsonValue
 import fly.targz
 import fly.net.http
+import fly.net.http.Request
+import fly.net.http.Response
+import fly.net.tls
 import fly.os.fs
 import fly.os.fs.DirEntry
 import fly.os.path
@@ -18,9 +21,8 @@ import fly.os.io
 // RegistryFetcher — download a package from a REST registry into the cache.
 //
 // NO CURL, and no subprocess of any kind for HTTP: everything goes through
-// fly.net.http, which serves plaintext over fly.net's own sockets and https
-// through whichever backend the build has (WinHTTP on Windows, fly.net.tls over
-// OpenSSL on a Linux built with --tls). Registry JSON is parsed with fly.json;
+// fly.net.http, which takes TLS from fly.net.tls: always there on Windows, on Linux
+// and macOS in a build with --tls. Registry JSON is parsed with fly.json;
 // version selection reuses the semver range matcher.
 //
 // When a build has NO https backend, an https registry URL now FAILS WITH A
@@ -40,9 +42,8 @@ public class RegistryFetcher {
 
     // ── HTTP ──────────────────────────────────────────────────────────────────
     //
-    // Thin wrappers over fly.net.http, which picks the transport itself:
-    // plaintext over fly.net sockets, https over WinHTTP or fly.net.tls. There is
-    // no scheme branch here any more, and no external tool.
+    // Thin wrappers over fly.net.http, which picks the transport itself and follows
+    // the redirects. There is no scheme branch here, and no external tool.
 
     // httpsUsable — can this build actually serve an https URL? Used only to turn
     // "it returned nothing" into an actionable message.
@@ -50,7 +51,7 @@ public class RegistryFetcher {
         if str.equals(http.urlScheme(url), "https") == false {
             return true
         }
-        return http.httpsSupported()
+        return tls.available()
     }
 
     // reportNoHttps — one clear diagnostic instead of a silent empty result. A
@@ -66,33 +67,46 @@ public class RegistryFetcher {
             this.reportNoHttps(url)
             return ""
         }
-        string body = ""
+        Response r = {status = 0}
         handle {
-            body = http.get(url)
+            r = http.get(url)
         }
-        return body
+        if this.isOk(r) == false {
+            return ""
+        }
+        return r.body
     }
     public bool httpDownload(const string url, const string dest) {
         if this.httpsUsable(url) == false {
             this.reportNoHttps(url)
             return false
         }
-        bool saved = false
+        Response r = {status = 0}
         handle {
-            saved = http.download(url, dest)
+            r = http.download(url, dest)
         }
-        return saved
+        return this.isOk(r)
     }
     public bool httpPostFile(const string url, const string file, const string token) {
         if this.httpsUsable(url) == false {
             this.reportNoHttps(url)
             return false
         }
-        bool sent = false
+        Response r = {status = 0}
         handle {
-            sent = http.postFile(url, file, token)
+            Request q = {method = "POST", url = url, body = fs.readBytes(file)}
+            http.setHeader(q, "Content-Type", "application/octet-stream")
+            if str.isEmpty(token) == false {
+                http.setHeader(q, "Authorization", "Bearer {token}")
+            }
+            r = http.send(q)
         }
-        return sent
+        return this.isOk(r)
+    }
+
+    // isOk — a 2xx response; a request with no response has the status 0.
+    private bool isOk(const Response r) {
+        return r.status >= 200 && r.status < 300
     }
 
     // ── version listing / resolution ──────────────────────────────────────────

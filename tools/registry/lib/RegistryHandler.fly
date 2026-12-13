@@ -6,6 +6,7 @@ import fly.codec
 import fly.targz
 import fly.targz.TarReader
 import fly.net.http
+import fly.net.http.Response
 import fly.os.fs
 import fly.os.fs.DirEntry
 import fly.os.path
@@ -40,24 +41,6 @@ import fly.data.List
 //   <storage>/<name>/<version>.tar.gz          the published tarball
 //   <storage>/<name>/<version>/Manifest.fly    extracted metadata
 // ─────────────────────────────────────────────────────────────────────────────
-
-// RegResponse — status + content type + body; toHttp() serializes with
-// Connection: close, matching the server's one-request-per-connection model.
-public class RegResponse {
-    public int status
-    public string contentType
-    public string body
-
-    public RegResponse(const int status, const string contentType, const string body) {
-        this.status = status
-        this.contentType = contentType
-        this.body = body
-    }
-
-    public string toHttp() {
-        return http.responseConn(this.status, this.contentType, "", false, this.body)
-    }
-}
 
 // safeSegment — a name/version usable as a single path component: non-empty,
 // no '/', '\', NUL, no leading '.', and not '..'.
@@ -252,10 +235,10 @@ public class RegistryHandler {
 
     // ── endpoints ────────────────────────────────────────────────────────────
 
-    RegResponse listVersions(const string name) {
+    Response listVersions(const string name) {
         string dir = this.pkgDir(name)
         if path.isDir(dir) == false {
-            return new RegResponse(404, "text/plain", "package not found")
+            return http.reply(404, "text/plain", "package not found")
         }
         List<string> versions = new List<string>()
         List<string> entries = dirNames(dir)
@@ -268,13 +251,13 @@ public class RegistryHandler {
             i = i + 1
         }
         this.sortStrings(versions)
-        RegResponse result = new RegResponse(200, "application/json", jsonStringArray(versions))
+        Response result = http.reply(200, "application/json", jsonStringArray(versions))
         delete entries
         delete versions
         return result
     }
 
-    RegResponse getMetadata(const string name, const string version) {
+    Response getMetadata(const string name, const string version) {
         string mp = this.manifestPath(name, version)
         if fs.exists(mp) == false {
             if fs.exists(this.tarballPath(name, version)) {
@@ -282,52 +265,52 @@ public class RegistryHandler {
             }
         }
         if fs.exists(mp) == false {
-            return new RegResponse(404, "text/plain", "version not found")
+            return http.reply(404, "text/plain", "version not found")
         }
-        return new RegResponse(200, "text/plain", fs.readStr(mp))
+        return http.reply(200, "text/plain", fs.readStr(mp))
     }
 
-    RegResponse download(const string name, const string version) {
+    Response download(const string name, const string version) {
         string tb = this.tarballPath(name, version)
         if fs.exists(tb) == false {
-            return new RegResponse(404, "text/plain", "tarball not found")
+            return http.reply(404, "text/plain", "tarball not found")
         }
         // readBytes, NOT readStr: the payload is gzip and a text-mode read on
         // Windows corrupts it — the exact bug class Phase 9 existed to kill.
-        return new RegResponse(200, "application/octet-stream", fs.readBytes(tb))
+        return http.reply(200, "application/octet-stream", fs.readBytes(tb))
     }
 
-    RegResponse publish(const string name, const string version, const string body) {
+    Response publish(const string name, const string version, const string body) {
         if str.isEmpty(version) {
-            return new RegResponse(400, "text/plain", "version required: POST /v1/\{name\}/\{version\}")
+            return http.reply(400, "text/plain", "version required: POST /v1/\{name\}/\{version\}")
         }
         if str.isEmpty(body) {
-            return new RegResponse(400, "text/plain", "empty body")
+            return http.reply(400, "text/plain", "empty body")
         }
         // A payload that is not a VALID gzip member is rejected up front — a
         // truncated upload would otherwise be stored and served back to every
         // client as a "good" package.
         if targz.isGzip(body) == false {
-            return new RegResponse(400, "text/plain", "body is not a gzip archive")
+            return http.reply(400, "text/plain", "body is not a gzip archive")
         }
         // decompressed only to check the member is whole; the gzip is what is stored
         handle {
             targz.gunzip(body)
         }
         if error {
-            return new RegResponse(400, "text/plain", "corrupt gzip payload")
+            return http.reply(400, "text/plain", "corrupt gzip payload")
         }
         fs.dirCreateAll(this.pkgDir(name), 493)
         string tb = this.tarballPath(name, version)
         fs.writeBytes(tb, body, 420)
         if fs.exists(tb) == false {
-            return new RegResponse(500, "text/plain", "cannot write tarball")
+            return http.reply(500, "text/plain", "cannot write tarball")
         }
         this.extractManifest(name, version)
-        return new RegResponse(201, "text/plain", "published")
+        return http.reply(201, "text/plain", "published")
     }
 
-    RegResponse search(const string query) {
+    Response search(const string query) {
         List<string> matches = new List<string>()
         if path.isDir(this.storage) {
             List<string> entries = dirNames(this.storage)
@@ -348,7 +331,7 @@ public class RegistryHandler {
             this.sortStrings(matches)
             delete entries
         }
-        RegResponse result = new RegResponse(200, "application/json", jsonStringArray(matches))
+        Response result = http.reply(200, "application/json", jsonStringArray(matches))
         delete matches
         return result
     }
@@ -379,7 +362,7 @@ public class RegistryHandler {
 
     // route — route one parsed request (`handle` is a reserved word). `authHeader` is the Authorization
     // header value ("" when absent).
-    public RegResponse route(const string method, const string path, const string query,
+    public Response route(const string method, const string path, const string query,
                               const string authHeader, const string body) {
         // GET /v1/search?q=…
         if str.equals(method, "GET") {
@@ -404,7 +387,7 @@ public class RegistryHandler {
 
         // /v1/{name}[/{version}[/download]] — split by hand, no regex needed.
         if str.startsWith(path, "/v1/") == false {
-            return new RegResponse(404, "text/plain", "not found")
+            return http.reply(404, "text/plain", "not found")
         }
         string rest = str.substring(path, 4, str.len(path))
         string name = rest
@@ -430,11 +413,11 @@ public class RegistryHandler {
 
         // The hardening: both segments become filesystem path components.
         if safeSegment(name) == false {
-            return new RegResponse(400, "text/plain", "bad request")
+            return http.reply(400, "text/plain", "bad request")
         }
         if str.isEmpty(version) == false {
             if safeSegment(version) == false {
-                return new RegResponse(400, "text/plain", "bad request")
+                return http.reply(400, "text/plain", "bad request")
             }
         }
         bool actionOk = str.isEmpty(action)
@@ -442,7 +425,7 @@ public class RegistryHandler {
             actionOk = str.equals(action, "download")
         }
         if actionOk == false {
-            return new RegResponse(404, "text/plain", "not found")
+            return http.reply(404, "text/plain", "not found")
         }
 
         if str.equals(method, "GET") {
@@ -461,11 +444,11 @@ public class RegistryHandler {
                     if this.requiresAuth() {
                         msg = "Unauthorized - provide 'Authorization: Bearer <token>'"
                     }
-                    return new RegResponse(401, "text/plain", msg)
+                    return http.reply(401, "text/plain", msg)
                 }
                 return this.publish(name, version, body)
             }
         }
-        return new RegResponse(400, "text/plain", "bad request")
+        return http.reply(400, "text/plain", "bad request")
     }
 }

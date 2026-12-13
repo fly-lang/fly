@@ -3,16 +3,19 @@ namespace fly.registry
 import fly.args.Args
 import fly.str
 import fly.net
+import fly.net.Address
+import fly.data.List
 import fly.net.http
+import fly.net.http.Request
+import fly.net.http.Server
 import fly.os.io
 import fly.os.env
 import fly.os.path
 import fly.registry.RegistryHandler
-import fly.registry.RegResponse
 
 // ─────────────────────────────────────────────────────────────────────────────
 // fly-registry — minimal REST package registry for Fly: the command line, the
-// listener and the accept loop around RegistryHandler.fly.
+// server around RegistryHandler.fly.
 //
 //   GET  /v1/{name}                    → JSON array of available versions
 //   GET  /v1/{name}/{version}          → package metadata (Manifest.fly)
@@ -25,12 +28,9 @@ import fly.registry.RegResponse
 // An option it does not know, a missing value, a port that is not a number or a
 // stray argument stops it with exit code 1 before it listens (fly-lang/fly#460).
 //
-// Socket setup and request parsing both come from std: fly.net for the
-// listener and fly.net.http for parsing (method, path, headers,
-// Content-Length framing). Single-threaded and one request per
-// connection — a package registry serving a build is not a
-// throughput problem, and threads would need a runtime primitive that does not
-// exist yet.
+// The server is fly.net.http.Server: a client that is slow, or sends nothing, holds
+// nobody (fly-lang/fly#483). The handler runs on one thread, so two uploads never
+// write at once.
 //
 // --token, or FLY_REGISTRY_TOKEN, guards POST only; GET is always public.
 // ─────────────────────────────────────────────────────────────────────────────
@@ -75,55 +75,17 @@ int portOf(const string text) {
     return port
 }
 
-// readRequest — read one complete HTTP request off `s`. Headers first, then
-// exactly Content-Length more bytes; http.isComplete knows both framings, so
-// this is the same "read until the message ends" loop the client side uses.
-// "" on a closed or malformed connection.
-string readRequest(const long s) {
-    string raw = ""
-    bool go = true
-    int guard = 0
-    while go {
-        string chunk = net.recvStr(s, 8192)
-        if str.isEmpty(chunk) {
-            go = false
-        } else {
-            raw = str.concat(raw, chunk)
-            if http.isComplete(raw) {
-                go = false
-            }
-        }
-        guard = guard + 1
-        if guard > 4096 {
-            go = false
-        }
-    }
-    return raw
+// addressOf — the address `host` is, or is the name of.
+Address addressOf(const string host) {
+    List<Address> found = net.resolve(host)
+    Address address = found.get(0)
+    delete found
+    return address
 }
 
-// serve — read one request off `client` and answer it with `handler`.
-void serve(const RegistryHandler handler, const long client) {
-    // A client that opens a connection and stalls would otherwise hold this
-    // single-threaded server forever.
-    net.setRecvTimeout(client, 15000)
-    string raw = readRequest(client)
-    if str.isEmpty(raw) == false {
-        string method = http.method(raw)
-        string path = http.path(raw)
-        string query = http.query(raw)
-        string authHdr = ""
-        _, authHdr = http.findHeader(raw, "Authorization")
-        string body = http.body(raw)
-        RegResponse resp = handler.route(method, path, query, authHdr, body)
-        handle {
-            net.sendStr(client, resp.toHttp())
-        }
-        delete resp
-        if error {
-            fail error
-        }
-    }
-    net.shutdownWrite(client)
+// Door — the server, for the function that has to stop it.
+class Door {
+    Server server
 }
 
 void main() {
@@ -188,55 +150,32 @@ void main() {
     io.printLn("  listen  : {host}:{port}")
     io.printLn(str.concat("  auth    : ", auth))
 
-    int addr = net.anyAddr()
-    if str.equals(host, "0.0.0.0") == false {
-        addr = net.parseIp(host)
-        if addr == 0 {
-            handle {
-                addr = net.resolve(host)
-            }
+    Door door = new Door()
+    Server server = new Server((const Request q) {
+        string given = ""
+        _, given = http.findHeader(q, "Authorization")
+        if once {
+            // --once serves a single request and exits: that is what makes an
+            // end-to-end test end without signals
+            door.server.stop()
         }
-        if addr == 0 {
-            io.printErrLn(str.concat("error: cannot resolve host: ", host))
-            delete handler
-            return
-        }
-    }
-    long server = 0 - 1
+        return handler.route(q.method, q.path, q.query, given, q.body)
+    })
+    door.server = server
+    // a package is sent whole: as long as gunzip takes, and the time for it
+    server.maxBody = 268435456
+    server.timeoutMs = 300000
     handle {
-        server = net.listenOn(addr, port, 16)
+        server.listen(addressOf(host), port)
     }
     if error {
-        io.printErrLn("error: bind/listen failed: {error.message}")
-        delete handler
-        return
+        io.printErrLn("error: cannot listen on {host}:{port}: {error.message}")
+    } else {
+        // Port 0 asks the OS to choose; report it so a caller (a test) can find us.
+        io.printLn("  ready   : port {server.port()}")
+        server.run()
     }
-    // Port 0 asks the OS to choose; report it so a caller (a test) can find us.
-    int bound = net.localPort(server)
-    io.printLn("  ready   : port {bound}")
-
-    // --once serves a single request and exits: that is what makes an
-    // end-to-end test terminate without signals.
-    bool serving = true
-    while serving {
-        long client = 0 - 1
-        handle {
-            client = net.accept(server)
-        }
-        if error {
-            serving = false
-        } else {
-            // a client that fails (it stalls, it goes away) is dropped: the
-            // server goes on with the next one
-            handle {
-                serve(handler, client)
-            }
-            net.close(client)
-            if once {
-                serving = false
-            }
-        }
-    }
-    net.close(server)
+    delete server
+    delete door
     delete handler
 }

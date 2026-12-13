@@ -1,0 +1,479 @@
+namespace fly.test.net
+
+import fly.net
+import fly.net.Address
+import fly.net.Connection
+import fly.net.Listener
+import fly.net.NetError
+import fly.net.http
+import fly.net.http.Client
+import fly.net.http.Request
+import fly.net.http.Response
+import fly.net.http.Server
+import fly.log
+import fly.os.time
+import fly.os.time.Duration
+import fly.os.time.Time
+import fly.str
+import fly.sync
+import fly.sync.Group
+import fly.sync.Mutex
+import fly.sync.Thread
+import fly.assert
+
+// blob and elapsedMs are NetSuite's.
+
+// ─────────────────────────────────────────────────────────────────────────────
+// HttpServerSuite — fly.net.http.Server (std/lib/net/Server.fly).
+//
+// Each case runs a server in a thread, on a port the system chooses, and asks it from
+// this one: with http.get and a Client, or with raw bytes where the request is what a
+// good client would not send.
+//
+// Assert codes: 1xx requests and responses, 2xx connections, 3xx slow clients, 4xx
+// what is refused, 5xx failures, 6xx threads, 7xx stop.
+// ─────────────────────────────────────────────────────────────────────────────
+
+// nap — sleep `ms` milliseconds.
+private void nap(const int ms) {
+    Duration d = new Duration()
+    d.nsec = (long)ms * 1000000
+    time.sleep(d)
+}
+
+// echo — tells what it was asked.
+private Response echo(const Request q) {
+    if q.path == "/fail" {
+        fail 41, "the secret reason"
+    }
+    if q.path == "/bad-header" {
+        Response r = http.reply(200, "text/plain", "x")
+        r.headers = "no colon\n"
+        return r
+    }
+    if q.path == "/slow" {
+        nap(300)
+    }
+    if q.path == "/long" {
+        return http.reply(200, "text/plain", blob(3000000))
+    }
+    Response r = http.reply(200, "text/plain", "{q.method} {q.path} [{q.query}] [{q.body}]")
+    http.setHeader(r, "X-Url", q.url)
+    return r
+}
+
+// Running — a server in a thread.
+class Running {
+
+    Server server
+    Thread thread
+
+    Running(const Server server) {
+        this.server = server
+    }
+
+    void start(const Address address) {
+        this.server.listen(address, 0)
+        this.thread = sync.spawn(() {
+            this.server.run()
+        })
+    }
+
+    string url(const string path) {
+        return "http://127.0.0.1:{this.server.port()}{path}"
+    }
+
+    // raw — what comes back for these bytes; "~" stands for a line end.
+    string raw(const string text) {
+        Connection c = new Connection(net.loopback(), this.server.port(), 5000)
+        string got = ""
+        handle {
+            c.sendStr(str.replace(text, "~", "\r\n"))
+            got = c.recvAll()
+        }
+        delete c
+        if error {
+            fail error
+        }
+        return got
+    }
+
+    delete() {
+        this.server.stop()
+        this.thread.join()
+        delete this.thread
+        delete this.server
+    }
+}
+
+private Running running(const Server server) {
+    Running r = new Running(server)
+    r.start(net.loopback())
+    return r
+}
+
+// statusOf — the status of a raw response, as it is written.
+private string statusOf(const string raw) {
+    if str.len(raw) < 12 {
+        return raw
+    }
+    return str.substring(raw, 9, 12)
+}
+
+suite HttpServerSuite {
+
+    void requestTest() {
+        case "a request and its response": {
+            Running s = running(new Server(echo))
+            Response r = http.get(s.url("/a/b?c=1&d=2"))
+            string want = "/a/b?c=1&d=2"
+            delete s
+            assert.assertEqI(r.status, 200, 101)
+            assert.assertStr(r.body, "GET /a/b [c=1&d=2] []", 102)
+            assert.assertStr(http.header(r, "X-Url"), want, 103)
+            assert.assertStr(http.header(r, "Content-Type"), "text/plain", 104)
+        }
+        case "a body, with its length and in chunks": {
+            Running s = running(new Server(echo))
+            Request q = {method = "POST", url = s.url("/p"), body = "some data"}
+            Response r = http.send(q)
+            string head = "PUT /q HTTP/1.1~Host: x~Connection: close~"
+            string chunked = s.raw("{head}Transfer-Encoding: chunked~~4~some~5;x=y~ data~0~X-End: 1~~")
+            q.body = blob(300000)
+            Response big = http.send(q)
+            delete s
+            assert.assertStr(r.body, "POST /p [] [some data]", 105)
+            assert.assertTrue(str.endsWith(chunked, "PUT /q [] [some data]"), 106)
+            assert.assertStr(big.body, "POST /p [] [{blob(300000)}]", 107)
+        }
+        case "HEAD has the headers and no body": {
+            Running s = running(new Server(echo))
+            string got = s.raw("HEAD /h HTTP/1.1~Host: x~Connection: close~~")
+            delete s
+            assert.assertTrue(str.contains(got, "\r\nContent-Length: 13\r\n"), 108)
+            assert.assertTrue(str.endsWith(got, "\r\n\r\n"), 109)
+        }
+        case "Expect: 100-continue": {
+            Running s = running(new Server(echo))
+            string got = s.raw("POST /e HTTP/1.1~Host: x~Connection: close~Expect: 100-continue~Content-Length: 2~~ok")
+            delete s
+            assert.assertTrue(str.startsWith(got, "HTTP/1.1 100 Continue\r\n\r\nHTTP/1.1 200 OK\r\n"), 110)
+        }
+        case "over IPv6": {
+            if hasV6() {
+                Running s = new Running(new Server(echo))
+                s.start(net.parseAddress("::1"))
+                Response r = http.get("http://[::1]:{s.server.port()}/six")
+                delete s
+                assert.assertStr(r.body, "GET /six [] []", 111)
+            }
+        }
+    }
+
+    void connectionTest() {
+        case "a Client asks many times on one connection": {
+            Running s = running(new Server(echo))
+            Client c = new Client()
+            Time t0 = time.monotonic()
+            bool all = true
+            for i in 1..200 {
+                Request q = {url = s.url("/{i}")}
+                Response r = c.send(q)
+                if r.body != "GET /{i} [] []" || http.header(r, "Connection") != "keep-alive" {
+                    all = false
+                }
+            }
+            long ms = elapsedMs(t0, time.monotonic())
+            delete c
+            delete s
+            assert.assertTrue(all, 201)
+            assert.assertTrue(ms < 20000, 202)
+        }
+        case "requests sent together are answered in order": {
+            Running s = running(new Server(echo))
+            string last = "GET /3 HTTP/1.1~Host: x~Connection: close~~"
+            string got = s.raw("GET /1 HTTP/1.1~Host: x~~GET /2 HTTP/1.1~Host: x~~{last}")
+            delete s
+            assert.assertEqI(str.count(got, "HTTP/1.1 200 OK"), 3, 203)
+            bool one = false
+            bool two = false
+            bool three = false
+            int a = 0
+            int b = 0
+            int c = 0
+            one, a = str.find(got, "GET /1")
+            two, b = str.find(got, "GET /2")
+            three, c = str.find(got, "GET /3")
+            assert.assertTrue(one && two && three, 204)
+            assert.assertTrue(a < b && b < c, 205)
+        }
+        case "HTTP/1.0 closes, unless it asks not to": {
+            Running s = running(new Server(echo))
+            string got = s.raw("GET /old HTTP/1.0~~")
+            delete s
+            assert.assertTrue(str.contains(got, "\r\nConnection: close\r\n"), 206)
+        }
+    }
+
+    void slowTest() {
+        case "a client that sends nothing, or half a request, holds nobody": {
+            Running s = running(new Server(echo))
+            Connection quiet = new Connection(net.loopback(), s.server.port())
+            Connection half = new Connection(net.loopback(), s.server.port())
+            half.sendStr("GET /half HTTP/1.1\r\nHo")
+            Time t0 = time.monotonic()
+            Response r = http.get(s.url("/quick"))
+            long ms = elapsedMs(t0, time.monotonic())
+            // and the half one can still end its request
+            half.sendStr("st: x\r\nConnection: close\r\n\r\n")
+            string late = half.recvAll()
+            delete quiet
+            delete half
+            delete s
+            assert.assertStr(r.body, "GET /quick [] []", 301)
+            assert.assertTrue(ms < 3000, 302)
+            assert.assertTrue(str.endsWith(late, "GET /half [] []"), 303)
+        }
+        case "a client that does not take its response holds nobody": {
+            Running s = running(new Server(echo))
+            Connection lazy = new Connection(net.loopback(), s.server.port(), 10000)
+            lazy.sendStr("GET /long HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n")
+            nap(100)
+            Response r = http.get(s.url("/quick"))
+            string all = lazy.recvAll()
+            delete lazy
+            delete s
+            assert.assertStr(r.body, "GET /quick [] []", 304)
+            assert.assertTrue(str.endsWith(all, blob(3000000)), 305)
+        }
+        case "time: 408 for half a request, the end for none": {
+            Server server = new Server(echo)
+            server.timeoutMs = 300
+            Running s = running(server)
+            string half = s.raw("GET /half HTTP/1.1~Ho")
+            string none = s.raw("")
+            string body = s.raw("POST /p HTTP/1.1~Host: x~Content-Length: 5~~ab")
+            delete s
+            assert.assertStr(statusOf(half), "408", 306)
+            assert.assertEmpty(none, 307)
+            assert.assertStr(statusOf(body), "408", 308)
+        }
+        case "a byte at a time does not make the time start again": {
+            Server server = new Server(echo)
+            server.timeoutMs = 400
+            Running s = running(server)
+            Connection c = new Connection(net.loopback(), s.server.port(), 5000)
+            c.sendStr("GET /drip HTTP/1.1\r\nX: ")
+            string got = ""
+            Time t0 = time.monotonic()
+            handle {
+                while str.isEmpty(got) && elapsedMs(t0, time.monotonic()) < 4000 {
+                    c.sendStr("x")
+                    c.setRecvTimeout(50)
+                    handle {
+                        got = c.recvStr(100)
+                    }
+                }
+            }
+            delete c
+            delete s
+            assert.assertStr(statusOf(got), "408", 309)
+        }
+    }
+
+    void refuseTest() {
+        case "past the limits: 431 and 413": {
+            Server server = new Server(echo)
+            server.maxHeaders = 1000
+            server.maxBody = 10
+            Running s = running(server)
+            string head = s.raw("GET / HTTP/1.1~Host: x~X: {blob(2000)}~~")
+            string length = s.raw("POST / HTTP/1.1~Host: x~Content-Length: 11~~hello world")
+            string chunks = s.raw("POST / HTTP/1.1~Host: x~Transfer-Encoding: chunked~~B~hello world~0~~")
+            string fits = s.raw("POST / HTTP/1.1~Host: x~Connection: close~Content-Length: 10~~hello worl")
+            delete s
+            assert.assertStr(statusOf(head), "431", 401)
+            assert.assertStr(statusOf(length), "413", 402)
+            assert.assertStr(statusOf(chunks), "413", 403)
+            assert.assertStr(statusOf(fits), "200", 404)
+        }
+        case "what is not a good request: 400 and 501": {
+            Running s = running(new Server(echo))
+            string[] bad = {
+                "hello~~",
+                "GET /~~",
+                "GET / HTTP/2.0~Host: x~~",
+                "GET  / HTTP/1.1~Host: x~~",
+                "GET / HTTP/1.1~~",
+                "GET / HTTP/1.1~Host: x~no colon~~",
+                "GET / HTTP/1.1~Host: x~ folded: 1~~",
+                "GET / HTTP/1.1~Host: x~Name : 1~~",
+                "POST / HTTP/1.1~Host: x~Content-Length: -1~~",
+                "POST / HTTP/1.1~Host: x~Content-Length: +1~~a",
+                "POST / HTTP/1.1~Host: x~Content-Length: 1~Content-Length: 2~~ab",
+                "POST / HTTP/1.1~Host: x~Content-Length: 5~Transfer-Encoding: chunked~~0~~",
+                "POST / HTTP/1.1~Host: x~Transfer-Encoding: chunked~~zz~~"
+            }
+            string wrong = ""
+            for text in bad {
+                if statusOf(s.raw(text)) != "400" {
+                    wrong += text
+                }
+            }
+            string coded = s.raw("POST / HTTP/1.1~Host: x~Transfer-Encoding: gzip, chunked~~0~~")
+            delete s
+            assert.assertEmpty(wrong, 405)
+            assert.assertStr(statusOf(coded), "501", 406)
+        }
+    }
+
+    void failureTest() {
+        case "a function that fails gives 500, says why in the log, and the server goes on": {
+            string file = "fly_http_server.log"
+            log.setFile(file)
+            Running s = running(new Server(echo))
+            Response a = http.get(s.url("/fail"))
+            Response b = http.get(s.url("/bad-header"))
+            Response c = http.get(s.url("/after"))
+            delete s
+            log.reset()
+            string said = fly.os.fs.readStr(file)
+            fly.os.fs.del(file)
+            assert.assertEqI(a.status, 500, 501)
+            assert.assertStr(a.body, "Internal Server Error", 502)
+            assert.assertTrue(str.contains(said, "the secret reason"), 503)
+            assert.assertEqI(b.status, 500, 504)
+            assert.assertEqI(c.status, 200, 505)
+        }
+        case "a port that is taken fails run()": {
+            Listener taken = new Listener(net.loopback(), 0)
+            Server s = new Server(echo)
+            handle {
+                s.run(net.loopback(), taken.localPort())
+            }
+            bool inUse = error.code == NetError.ADDRESS_IN_USE
+            delete s
+            delete taken
+            assert.assertTrue(inUse, 506)
+        }
+    }
+
+    void threadTest() {
+        case "with 8 threads, slow requests are answered together": {
+            Running s = running(new Server(echo, 8))
+            Mutex m = new Mutex()
+            int good = 0
+            Group g = new Group()
+            SyncTally tally = new SyncTally()
+            Time t0 = time.monotonic()
+            for i in 1..8 {
+                g.spawn(() {
+                    Response r = http.get(s.url("/slow"))
+                    m.with(() {
+                        if r.body == "GET /slow [] []" {
+                            tally.n = tally.n + 1
+                        }
+                    })
+                })
+            }
+            g.wait()
+            long ms = elapsedMs(t0, time.monotonic())
+            good = tally.n
+            delete g
+            delete m
+            delete tally
+            delete s
+            assert.assertEqI(good, 8, 601)
+            // one after the other they would take 2400 ms
+            assert.assertTrue(ms < 2000, 602)
+        }
+        case "more clients than threads: each gets its own answer": {
+            Running s = running(new Server(echo, 3))
+            Mutex m = new Mutex()
+            SyncTally tally = new SyncTally()
+            Group g = new Group()
+            for i in 1..20 {
+                g.spawn(() {
+                    Client c = new Client()
+                    for k in 1..20 {
+                        Request q = {method = "POST", url = s.url("/{i}/{k}"), body = blob(k * 100)}
+                        Response r = c.send(q)
+                        if r.body == "POST /{i}/{k} [] [{blob(k * 100)}]" {
+                            m.with(() {
+                                tally.n = tally.n + 1
+                            })
+                        }
+                    }
+                    delete c
+                })
+            }
+            g.wait()
+            int good = tally.n
+            delete g
+            delete m
+            delete tally
+            delete s
+            assert.assertEqI(good, 400, 603)
+        }
+    }
+
+    void stopTest() {
+        case "stop() lets the requests being answered end, and takes no other": {
+            Running s = running(new Server(echo, 2))
+            int port = s.server.port()
+            string url = s.url("/slow")
+            SyncTally tally = new SyncTally()
+            Thread asking = sync.spawn(() {
+                Response r = http.get(url)
+                tally.n = r.status
+            })
+            Connection idle = new Connection(net.loopback(), port, 5000)
+            nap(100)
+            delete s
+            asking.join()
+            delete asking
+            string rest = idle.recvAll()
+            delete idle
+            int status = tally.n
+            delete tally
+            handle {
+                new Connection(net.loopback(), port)
+            }
+            bool refused = error.code == NetError.REFUSED
+            assert.assertEqI(status, 200, 701)
+            assert.assertEmpty(rest, 702)
+            assert.assertTrue(refused, 703)
+        }
+        case "the function can stop its own server, and it can run again": {
+            StopBox box = new StopBox()
+            Server server = new Server((const Request q) {
+                box.server.stop()
+                return http.reply(200, "text/plain", "bye")
+            })
+            box.server = server
+            for i in 1..2 {
+                server.listen(net.loopback(), 0)
+                Thread t = sync.spawn(() {
+                    server.run()
+                })
+                Response r = http.get("http://127.0.0.1:{server.port()}/")
+                t.join()
+                delete t
+                assert.assertStr(r.body, "bye", 704)
+                assert.assertEqI(server.port(), 0, 705)
+            }
+            delete server
+            delete box
+        }
+    }
+}
+
+// SyncTally — a number the threads of a case share.
+class SyncTally {
+    int n
+}
+
+// StopBox — a server its own function can reach.
+class StopBox {
+    Server server
+}

@@ -1420,47 +1420,22 @@ public void atomic_fetch_add_i32(const pointer addr, const int delta, int out) {
     fly.runtime.__atomic_fetch_add_4(addr, delta, 4, out)
 }
 
-// ── Networking — IPv4 TCP over the BSD sockets API ────────────────────────────
+// ── Networking over the BSD sockets API ───────────────────────────────────────
 //
 // A socket handle is a `long`, and NEGATIVE means invalid. That one sentinel
 // covers every platform: POSIX returns an int fd with -1 on error, Windows
 // returns a 64-bit SOCKET whose INVALID_SOCKET is all-ones — i.e. -1 read as a
 // signed 64. The externs above return `int`, so the value is widened here.
 //
-// An address is a packed HOST-order int (a<<24|b<<16|c<<8|d, so 127.0.0.1 is
-// 2130706433) and a port is a host-order int. The sockaddr_in is filled byte by
-// byte below, which writes network order directly: no htons, no inet_addr, and
-// the code is endian-independent by construction.
-//
-//   sockaddr_in (16 bytes) — Linux: [0]=2 (AF_INET lo) [1]=0 [2..3]=port BE
-//   [4..7]=addr BE [8..15]=zero.   (macOS instead puts sin_len=16 at [0].)
-//   Linux constants: SOL_SOCKET=1, SO_REUSEADDR=2, MSG_NOSIGNAL=16384.
-//
-// The sockaddr construction is INLINED into net_bind and net_connect rather than
-// factored into a helper: under flat C-ABI emission an internal fly→fly call that
-// follows a ptrPokeByte store is miscompiled away (see the env_kernel note in
-// windows/runtime.fly). Calling an EXTERN after the stores — which is what bind()
-// and connect() are — is safe.
-//
-// MSG_NOSIGNAL on every send is not optional: without it a send() to a peer that
-// already closed raises SIGPIPE and KILLS the process, which in a test suite
-// looks like a silent disappearance rather than a failure.
+// Linux constants: SOL_SOCKET=1, SO_REUSEADDR=2, MSG_NOSIGNAL=16384. MSG_NOSIGNAL on
+// every send is not optional: without it a send() to a peer that already closed
+// raises SIGPIPE and KILLS the process, which in a test suite looks like a silent
+// disappearance rather than a failure.
 
 // net_init — nothing to do on POSIX; always 0. Exists so a caller can fail early
 // on Windows, where it drives WSAStartup.
 public void net_init(int out) {
     out = 0
-}
-
-// net_socket — a blocking IPv4 TCP socket; <0 on failure.
-public void net_socket(long out) {
-    int fd = 0
-    fly.runtime.socket(2, 1, 6, fd)                 // AF_INET, SOCK_STREAM, IPPROTO_TCP
-    if fd < 0 {
-        out = 0 - 1
-        return
-    }
-    out = fd
 }
 
 public void net_close(const long s) {
@@ -1720,40 +1695,6 @@ public void net_sock_error(const long s, int out) {
     }
 }
 
-// net_bind — attach to addr:port. port 0 asks the kernel for an ephemeral one.
-public void net_bind(const long s, const int addr, const int port, int out) {
-    if s < 0 {
-        fly.runtime.os_error_set(9)            // EBADF: not a socket
-        out = 0 - 1
-        return
-    }
-    int fd = 0
-    llvm.longToInt(s, fd)
-    pointer sa = 0
-    fly.runtime.malloc(16, sa)
-    if sa == 0 {
-        fly.runtime.mem_oom()
-    }
-    for z in 0..15 {
-        llvm.ptrPokeByte(sa, z, 0)
-    }
-    llvm.ptrPokeByte(sa, 0, 2)                  // AF_INET, low byte
-    llvm.ptrPokeByte(sa, 2, (byte)((port >> 8) & 255))
-    llvm.ptrPokeByte(sa, 3, (byte)(port & 255))
-    llvm.ptrPokeByte(sa, 4, (byte)((addr >> 24) & 255))
-    llvm.ptrPokeByte(sa, 5, (byte)((addr >> 16) & 255))
-    llvm.ptrPokeByte(sa, 6, (byte)((addr >> 8) & 255))
-    llvm.ptrPokeByte(sa, 7, (byte)(addr & 255))
-    int rc = 0
-    fly.runtime.bind(fd, sa, 16, rc)
-    freeKeep(sa)
-    if rc < 0 {
-        out = 0 - 1
-    } else {
-        out = 0
-    }
-}
-
 public void net_listen(const long s, const int backlog, int out) {
     if s < 0 {
         fly.runtime.os_error_set(9)            // EBADF: not a socket
@@ -1790,39 +1731,6 @@ public void net_accept(const long s, long out) {
         return
     }
     out = cfd
-}
-
-public void net_connect(const long s, const int addr, const int port, int out) {
-    if s < 0 {
-        fly.runtime.os_error_set(9)            // EBADF: not a socket
-        out = 0 - 1
-        return
-    }
-    int fd = 0
-    llvm.longToInt(s, fd)
-    pointer sa = 0
-    fly.runtime.malloc(16, sa)
-    if sa == 0 {
-        fly.runtime.mem_oom()
-    }
-    for z in 0..15 {
-        llvm.ptrPokeByte(sa, z, 0)
-    }
-    llvm.ptrPokeByte(sa, 0, 2)                  // AF_INET, low byte
-    llvm.ptrPokeByte(sa, 2, (byte)((port >> 8) & 255))
-    llvm.ptrPokeByte(sa, 3, (byte)(port & 255))
-    llvm.ptrPokeByte(sa, 4, (byte)((addr >> 24) & 255))
-    llvm.ptrPokeByte(sa, 5, (byte)((addr >> 16) & 255))
-    llvm.ptrPokeByte(sa, 6, (byte)((addr >> 8) & 255))
-    llvm.ptrPokeByte(sa, 7, (byte)(addr & 255))
-    int rc = 0
-    fly.runtime.connect(fd, sa, 16, rc)
-    freeKeep(sa)
-    if rc < 0 {
-        out = 0 - 1
-    } else {
-        out = 0
-    }
 }
 
 // net_send — ONE send attempt. Returns the byte count actually written, which
@@ -1863,9 +1771,131 @@ public void net_recv(const long s, const pointer buf, const int n, long out) {
     out = got
 }
 
-// net_local_port — the port the socket is really bound to (host order); -1 on
-// error. This is what makes an ephemeral bind (port 0) usable.
-public void net_local_port(const long s, int out) {
+// ── Addresses ────────────────────────────────────────────────────────────────
+//
+// An address goes in and out of these primitives as a record of 28 bytes, the
+// same on every system (fly-lang/fly#481):
+//
+//   [0..3] int family, 4 or 6     [4..7] int scope (IPv6 link-local), else 0
+//   [8..23] the address in network order: 16 bytes, or 4 and the rest zero
+//   [24..27] int port, in host order
+//
+// The system's own form is a sockaddr_in (16 bytes: port@2, address@4) or a
+// sockaddr_in6 (28 bytes: port@2, address@8, scope@24), both with the port and the
+// address in network order.
+
+// netSaMake — a fresh block of 28 bytes holding the sockaddr of the record `rec`;
+// netSaLen says how many of them count. The caller frees it.
+private void netSaMake(const pointer rec, pointer out) {
+    pointer sa = 0
+    fly.runtime.malloc(28, sa)
+    if sa == 0 {
+        fly.runtime.mem_oom()
+    }
+    for z in 0..27 {
+        llvm.ptrPokeByte(sa, z, 0)
+    }
+    int family = 0
+    llvm.ptrReadInt(rec, 0, family)
+    int port = 0
+    llvm.ptrReadInt(rec, 24, port)
+    int at = 4
+    int size = 4
+    if family == 6 {
+        llvm.ptrPokeByte(sa, 0, 10)             // AF_INET6, low byte
+        int scope = 0
+        llvm.ptrReadInt(rec, 4, scope)
+        llvm.ptrPokeInt(sa, 24, scope)
+        at = 8
+        size = 16
+    } else {
+        llvm.ptrPokeByte(sa, 0, 2)              // AF_INET, low byte
+    }
+    llvm.ptrPokeByte(sa, 2, (byte)((port >> 8) & 255))
+    llvm.ptrPokeByte(sa, 3, (byte)(port & 255))
+    int i = 0
+    while i < size {
+        byte b = 0
+        llvm.ptrByteAt(rec, 8 + i, b)
+        llvm.ptrPokeByte(sa, at + i, b)
+        i = i + 1
+    }
+    out = sa
+}
+
+// netSaLen — the size of the sockaddr of the record `rec`.
+private void netSaLen(const pointer rec, int out) {
+    int family = 0
+    llvm.ptrReadInt(rec, 0, family)
+    out = 16
+    if family == 6 {
+        out = 28
+    }
+}
+
+// netSaRead — the sockaddr at `sa` into the record `rec`.
+private void netSaRead(const pointer sa, const pointer rec) {
+    for z in 0..27 {
+        llvm.ptrPokeByte(rec, z, 0)
+    }
+    byte fb = 0
+    llvm.ptrByteAt(sa, 0, fb)
+    int at = 4
+    int size = 4
+    int family = 4
+    if (fb & 255) == 10 {                       // AF_INET6
+        int scope = 0
+        llvm.ptrReadInt(sa, 24, scope)
+        llvm.ptrPokeInt(rec, 4, scope)
+        at = 8
+        size = 16
+        family = 6
+    }
+    llvm.ptrPokeInt(rec, 0, family)
+    int i = 0
+    while i < size {
+        byte b = 0
+        llvm.ptrByteAt(sa, at + i, b)
+        llvm.ptrPokeByte(rec, 8 + i, b)
+        i = i + 1
+    }
+    byte hi = 0
+    byte lo = 0
+    llvm.ptrByteAt(sa, 2, hi)
+    llvm.ptrByteAt(sa, 3, lo)
+    llvm.ptrPokeInt(rec, 24, ((hi & 255) << 8) | (lo & 255))
+}
+
+// net_open — a blocking socket, IPv6 when `v6` is not 0 and UDP when `udp` is not 0;
+// <0 on failure.
+public void net_open(const int v6, const int udp, long out) {
+    int af = 2                                      // AF_INET
+    if v6 != 0 {
+        af = 10                                     // AF_INET6
+    }
+    int kind = 1                                    // SOCK_STREAM, IPPROTO_TCP
+    int proto = 6
+    if udp != 0 {
+        kind = 2                                    // SOCK_DGRAM, IPPROTO_UDP
+        proto = 17
+    }
+    int fd = 0
+    fly.runtime.socket(af, kind, proto, fd)
+    if fd < 0 {
+        out = 0 - 1
+        return
+    }
+    out = fd
+}
+
+// net_v6only — does an IPv6 socket keep to IPv6 (on) or carry IPv4 too (0)?
+public void net_v6only(const long s, const int on, int out) {
+    setIntOpt(s, 41, 26, on, out)                 // IPPROTO_IPV6, IPV6_V6ONLY
+}
+
+// net_bind — attach to the address and the port of the record `rec`; port 0 asks
+// the system for a free one.
+public void net_bind(const long s, const pointer rec, int out) {
     if s < 0 {
         fly.runtime.os_error_set(9)            // EBADF: not a socket
         out = 0 - 1
@@ -1874,7 +1904,53 @@ public void net_local_port(const long s, int out) {
     int fd = 0
     llvm.longToInt(s, fd)
     pointer sa = 0
-    fly.runtime.malloc(16, sa)
+    netSaMake(rec, sa)
+    int len = 0
+    netSaLen(rec, len)
+    int rc = 0
+    fly.runtime.bind(fd, sa, len, rc)
+    freeKeep(sa)
+    out = 0
+    if rc < 0 {
+        out = 0 - 1
+    }
+}
+
+// net_connect — connect to the address and the port of `rec`. On a non-blocking
+// socket it fails at once with a code of kind 8: the connection is being made.
+public void net_connect(const long s, const pointer rec, int out) {
+    if s < 0 {
+        fly.runtime.os_error_set(9)            // EBADF: not a socket
+        out = 0 - 1
+        return
+    }
+    int fd = 0
+    llvm.longToInt(s, fd)
+    pointer sa = 0
+    netSaMake(rec, sa)
+    int len = 0
+    netSaLen(rec, len)
+    int rc = 0
+    fly.runtime.connect(fd, sa, len, rc)
+    freeKeep(sa)
+    out = 0
+    if rc < 0 {
+        out = 0 - 1
+    }
+}
+
+// net_name — the address and the port of this end of the socket, or of the other
+// one when `peer` is not 0, into `rec`; -1 when there is none.
+public void net_name(const long s, const int peer, const pointer rec, int out) {
+    if s < 0 {
+        fly.runtime.os_error_set(9)            // EBADF: not a socket
+        out = 0 - 1
+        return
+    }
+    int fd = 0
+    llvm.longToInt(s, fd)
+    pointer sa = 0
+    fly.runtime.malloc(28, sa)
     if sa == 0 {
         fly.runtime.mem_oom()
     }
@@ -1883,52 +1959,25 @@ public void net_local_port(const long s, int out) {
     if alen == 0 {
         fly.runtime.mem_oom()
     }
-    llvm.ptrPokeInt(alen, 0, 16)
+    llvm.ptrPokeInt(alen, 0, 28)
     int rc = 0
-    fly.runtime.getsockname(fd, sa, alen, rc)
-    if rc < 0 {
-        freeKeep(sa)
-        freeKeep(alen)
-        out = 0 - 1
-        return
+    if peer != 0 {
+        fly.runtime.getpeername(fd, sa, alen, rc)
+    } else {
+        fly.runtime.getsockname(fd, sa, alen, rc)
     }
-    byte hi = 0
-    byte lo = 0
-    llvm.ptrByteAt(sa, 2, hi)
-    llvm.ptrByteAt(sa, 3, lo)
-    int h = hi & 255
-    int l = lo & 255
+    out = 0 - 1
+    if rc >= 0 {
+        netSaRead(sa, rec)
+        out = 0
+    }
     freeKeep(sa)
     freeKeep(alen)
-    out = (h << 8) | l
 }
 
-// ── UDP datagrams ─────────────────────────────────────────────────────────────
-//
-// SOCK_DGRAM=2 and IPPROTO_UDP=17 on every platform. The only real difference
-// from the TCP path is that the destination travels WITH each datagram, so
-// net_send_to builds a sockaddr per call and net_recv_from reads one back.
-//
-// The sender is reported through a caller-provided 8-byte scratch, OUR layout:
-//   [0..3] int packed host-order address   [4..7] int port
-// One out-pointer instead of two out-params, matching the std rule that a
-// primitive has exactly one `out`.
-
-// net_socket_udp — a blocking IPv4 UDP socket; <0 on failure.
-public void net_socket_udp(long out) {
-    int fd = 0
-    fly.runtime.socket(2, 2, 17, fd)                // AF_INET, SOCK_DGRAM, IPPROTO_UDP
-    if fd < 0 {
-        out = 0 - 1
-        return
-    }
-    out = fd
-}
-
-// net_send_to — one datagram to addr:port. Returns the bytes accepted, <0 on
-// error. A datagram is sent whole or not at all: there is no short write to loop
-// over, unlike the TCP path.
-public void net_send_to(const long s, const pointer buf, const int n, const int addr, const int port, long out) {
+// net_send_to — one datagram to the address and the port of `rec`; the bytes
+// accepted, <0 on error. A datagram goes whole or not at all.
+public void net_send_to(const long s, const pointer buf, const int n, const pointer rec, long out) {
     // a negative length would reach the OS as an enormous size_t
     if s < 0 || n < 0 {
         fly.runtime.os_error_set(9)            // EBADF: not a socket
@@ -1938,33 +1987,19 @@ public void net_send_to(const long s, const pointer buf, const int n, const int 
     int fd = 0
     llvm.longToInt(s, fd)
     pointer sa = 0
-    fly.runtime.malloc(16, sa)
-    if sa == 0 {
-        fly.runtime.mem_oom()
-    }
-    for z in 0..15 {
-        llvm.ptrPokeByte(sa, z, 0)
-    }
-    llvm.ptrPokeByte(sa, 0, 2)                  // AF_INET, low byte
-    llvm.ptrPokeByte(sa, 2, (byte)((port >> 8) & 255))
-    llvm.ptrPokeByte(sa, 3, (byte)(port & 255))
-    llvm.ptrPokeByte(sa, 4, (byte)((addr >> 24) & 255))
-    llvm.ptrPokeByte(sa, 5, (byte)((addr >> 16) & 255))
-    llvm.ptrPokeByte(sa, 6, (byte)((addr >> 8) & 255))
-    llvm.ptrPokeByte(sa, 7, (byte)(addr & 255))
+    netSaMake(rec, sa)
+    int len = 0
+    netSaLen(rec, len)
     long sent = 0
-    fly.runtime.sendto(fd, buf, (ulong)n, 16384, sa, 16, sent)     // MSG_NOSIGNAL
+    fly.runtime.sendto(fd, buf, (ulong)n, 16384, sa, len, sent)     // MSG_NOSIGNAL
     freeKeep(sa)
     out = sent
 }
 
-// net_recv_from — one datagram of up to n bytes, with the sender written into the
-// 8-byte `from` scratch. Returns the byte count, 0 for an empty datagram (which
-// is legal in UDP and is NOT end-of-stream), <0 on error or timeout.
-//
-// A datagram longer than n is TRUNCATED and the remainder discarded — that is
-// UDP semantics, not a bug to work around.
-public void net_recv_from(const long s, const pointer buf, const int n, const pointer from, long out) {
+// net_recv_from — one datagram of up to n bytes, its sender into `rec`. 0 is a
+// legal EMPTY datagram, not the end of a stream; <0 is an error or a timeout. A
+// longer datagram is cut.
+public void net_recv_from(const long s, const pointer buf, const int n, const pointer rec, long out) {
     // a negative length would reach the OS as an enormous size_t
     if s < 0 || n < 0 {
         fly.runtime.os_error_set(9)            // EBADF: not a socket
@@ -1974,7 +2009,7 @@ public void net_recv_from(const long s, const pointer buf, const int n, const po
     int fd = 0
     llvm.longToInt(s, fd)
     pointer sa = 0
-    fly.runtime.malloc(16, sa)
+    fly.runtime.malloc(28, sa)
     if sa == 0 {
         fly.runtime.mem_oom()
     }
@@ -1983,63 +2018,122 @@ public void net_recv_from(const long s, const pointer buf, const int n, const po
     if alen == 0 {
         fly.runtime.mem_oom()
     }
-    llvm.ptrPokeInt(alen, 0, 16)
+    llvm.ptrPokeInt(alen, 0, 28)
     long got = 0
     fly.runtime.recvfrom(fd, buf, (ulong)n, 0, sa, alen, got)
     if got < 0 {
         netTimedOut(fd)
-    }
-    if got < 0 {
         freeKeep(sa)
         freeKeep(alen)
         out = got
         return
     }
-    byte b0 = 0
-    byte b1 = 0
-    byte b2 = 0
-    byte b3 = 0
-    byte ph = 0
-    byte pl = 0
-    llvm.ptrByteAt(sa, 4, b0)
-    llvm.ptrByteAt(sa, 5, b1)
-    llvm.ptrByteAt(sa, 6, b2)
-    llvm.ptrByteAt(sa, 7, b3)
-    llvm.ptrByteAt(sa, 2, ph)
-    llvm.ptrByteAt(sa, 3, pl)
-    int i0 = b0 & 255
-    int i1 = b1 & 255
-    int i2 = b2 & 255
-    int i3 = b3 & 255
-    int hp = ph & 255
-    int lp = pl & 255
-    llvm.ptrPokeInt(from, 0, (i0 << 24) | (i1 << 16) | (i2 << 8) | i3)
-    llvm.ptrPokeInt(from, 4, (hp << 8) | lp)
+    netSaRead(sa, rec)
     freeKeep(sa)
     freeKeep(alen)
     out = got
 }
 
-// ── HTTPS: not served here ────────────────────────────────────────────────────
+// net_resolve — every address of `host`, in the order the system prefers them, as
+// records of 28 bytes (port 0) in a buffer for `max` of them. How many were
+// written, -1 when the name does not resolve.
 //
-// Windows has no generic TLS socket backend, so it serves https through WinHTTP,
-// a complete HTTP client. On POSIX that indirection is unnecessary: fly.net.tls
-// over OpenSSL is a real transport, and fly.net.http builds the exchange on top
-// of it. These stubs exist so the primitive set stays identical across backends
-// and fly.net.http can dispatch on net_https_available() rather than on the
-// platform name.
-public void net_https_available(int out) {
-    out = 0
+// getaddrinfo, asked for both families and SOCK_STREAM, so each address comes back
+// once. Every call gets a list of its own, released here: two threads resolving at
+// once each read their own answer. The addrinfo (48 bytes): int ai_family@4, int
+// ai_socktype@8, struct sockaddr *ai_addr@24, struct addrinfo *ai_next@40.
+public void net_resolve(const pointer host, const pointer buf, const int max, int out) {
+    pointer hints = 0
+    fly.runtime.malloc(48, hints)
+    if hints == 0 {
+        fly.runtime.mem_oom()
+    }
+    for z in 0..47 {
+        llvm.ptrPokeByte(hints, z, 0)
+    }
+    llvm.ptrPokeInt(hints, 8, 1)                    // ai_socktype = SOCK_STREAM
+    pointer slot = 0
+    fly.runtime.malloc(8, slot)
+    if slot == 0 {
+        fly.runtime.mem_oom()
+    }
+    llvm.ptrPokeLong(slot, 0, 0)
+    int rc = 0
+    fly.runtime.getaddrinfo(host, 0, hints, slot, rc)
+    long headl = 0
+    llvm.ptrReadLong(slot, 0, headl)
+    freeKeep(hints)
+    freeKeep(slot)
+    if rc != 0 {
+        out = 0 - 1
+        return
+    }
+    int n = 0
+    pointer cur = headl
+    while cur != 0 && n < max {
+        int af = 0
+        llvm.ptrReadInt(cur, 4, af)
+        long al = 0
+        llvm.ptrReadLong(cur, 24, al)                  // ai_addr
+        pointer a = al
+        if a != 0 && (af == 2 || af == 10) {        // AF_INET, AF_INET6
+            netSaRead(a, buf + n * 28)
+            n = n + 1
+        }
+        long nl = 0
+        llvm.ptrReadLong(cur, 40, nl)               // ai_next
+        cur = nl
+    }
+    if headl != 0 {
+        pointer head = headl
+        fly.runtime.freeaddrinfo(head)
+    }
+    out = n
+    if n == 0 {
+        out = 0 - 1
+    }
 }
 
-public void net_https_request(const pointer verb, const pointer host, const int port,
-                             const pointer path, const pointer headers,
-                             const pointer bodyIn, const int bodyInLen,
-                             const pointer outPath, int out) {
-    out = 0 - 1
+// net_reverse_dns — the host name registered for the address of `rec`, NUL-free, into
+// buf; its length, or -1 when the address has no name. getnameinfo with
+// NI_NAMEREQD (8) fails for such an address instead of giving it back in digits.
+public void net_reverse_dns(const pointer rec, const pointer buf, const int cap, int out) {
+    pointer sa = 0
+    netSaMake(rec, sa)
+    int salen = 0
+    netSaLen(rec, salen)
+    pointer nm = 0
+    fly.runtime.malloc(1025, nm)                    // NI_MAXHOST
+    if nm == 0 {
+        fly.runtime.mem_oom()
+    }
+    int rc = 0
+    fly.runtime.getnameinfo(sa, salen, nm, 1025, 0, 0, 8, rc)
+    freeKeep(sa)
+    if rc != 0 {
+        freeKeep(nm)
+        out = 0 - 1
+        return
+    }
+    ulong len = 0
+    fly.runtime.strlen(nm, len)
+    int n = 0
+    llvm.longToInt((long)len, n)
+    if n >= cap {
+        n = cap - 1
+    }
+    int i = 0
+    while i < n {
+        byte b = 0
+        llvm.ptrByteAt(nm, i, b)
+        llvm.ptrPokeByte(buf, i, b)
+        i = i + 1
+    }
+    freeKeep(nm)
+    out = n
 }
 
-// ── Multiplexing, peer address and full DNS ──────────────────────────────────
+// ── Multiplexing ─────────────────────────────────────────────────────────────
 //
 // net_poll takes OUR OWN entry array — 16 bytes per entry, identical on every
 // platform — and translates it into the native one here:
@@ -2118,301 +2212,6 @@ public void net_poll(const pointer entries, const int count, const int timeoutMs
     }
     freeKeep(fds)
     out = rc
-}
-
-// net_peer_addr / net_peer_port — who is on the other end of a connected
-// socket, via getpeername. 0 / -1 when the socket is not connected. Without
-// these a server can accept a connection but never learn who made it.
-public void net_peer_addr(const long s, int out) {
-    if s < 0 {
-        out = 0
-        return
-    }
-    int fd = 0
-    llvm.longToInt(s, fd)
-    pointer sa = 0
-    fly.runtime.malloc(16, sa)
-    if sa == 0 {
-        fly.runtime.mem_oom()
-    }
-    pointer alen = 0
-    fly.runtime.malloc(4, alen)
-    if alen == 0 {
-        fly.runtime.mem_oom()
-    }
-    llvm.ptrPokeInt(alen, 0, 16)
-    int rc = 0
-    fly.runtime.getpeername(fd, sa, alen, rc)
-    if rc < 0 {
-        freeKeep(sa)
-        freeKeep(alen)
-        out = 0
-        return
-    }
-    byte b0 = 0
-    byte b1 = 0
-    byte b2 = 0
-    byte b3 = 0
-    llvm.ptrByteAt(sa, 4, b0)
-    llvm.ptrByteAt(sa, 5, b1)
-    llvm.ptrByteAt(sa, 6, b2)
-    llvm.ptrByteAt(sa, 7, b3)
-    int i0 = b0 & 255
-    int i1 = b1 & 255
-    int i2 = b2 & 255
-    int i3 = b3 & 255
-    freeKeep(sa)
-    freeKeep(alen)
-    out = (i0 << 24) | (i1 << 16) | (i2 << 8) | i3
-}
-
-public void net_peer_port(const long s, int out) {
-    if s < 0 {
-        fly.runtime.os_error_set(9)            // EBADF: not a socket
-        out = 0 - 1
-        return
-    }
-    int fd = 0
-    llvm.longToInt(s, fd)
-    pointer sa = 0
-    fly.runtime.malloc(16, sa)
-    if sa == 0 {
-        fly.runtime.mem_oom()
-    }
-    pointer alen = 0
-    fly.runtime.malloc(4, alen)
-    if alen == 0 {
-        fly.runtime.mem_oom()
-    }
-    llvm.ptrPokeInt(alen, 0, 16)
-    int rc = 0
-    fly.runtime.getpeername(fd, sa, alen, rc)
-    if rc < 0 {
-        freeKeep(sa)
-        freeKeep(alen)
-        out = 0 - 1
-        return
-    }
-    byte hi = 0
-    byte lo = 0
-    llvm.ptrByteAt(sa, 2, hi)
-    llvm.ptrByteAt(sa, 3, lo)
-    int h = hi & 255
-    int l = lo & 255
-    freeKeep(sa)
-    freeKeep(alen)
-    out = (h << 8) | l
-}
-
-// net_resolve_all — every IPv4 address of `host`, written as packed host-order
-// ints into a caller-provided buffer of `maxCount` slots. Returns the number
-// written, or -1 when the name does not resolve.
-//
-// getaddrinfo, asked for AF_INET + SOCK_STREAM so each address comes back once.
-// Every call gets a list of its own, released here with freeaddrinfo: no static
-// buffer, so two threads resolving at once each read their own answer. The
-// glibc addrinfo:
-//   int ai_flags@0, int ai_family@4, int ai_socktype@8, int ai_protocol@12,
-//   socklen_t ai_addrlen@16, struct sockaddr *ai_addr@24,
-//   char *ai_canonname@32, struct addrinfo *ai_next@40 (48 bytes).
-// libSystem and Winsock swap ai_addr and ai_canonname (ai_addr@32).
-// A sockaddr_in holds the address at byte 4, in network order, on every system.
-public void net_resolve_all(const pointer host, const pointer buf, const int maxCount, int out) {
-    pointer hints = 0
-    fly.runtime.malloc(48, hints)
-    if hints == 0 {
-        fly.runtime.mem_oom()
-    }
-    llvm.ptrPokeLong(hints, 0, 0)
-    llvm.ptrPokeLong(hints, 8, 0)
-    llvm.ptrPokeLong(hints, 16, 0)
-    llvm.ptrPokeLong(hints, 24, 0)
-    llvm.ptrPokeLong(hints, 32, 0)
-    llvm.ptrPokeLong(hints, 40, 0)
-    llvm.ptrPokeInt(hints, 4, 2)                 // ai_family = AF_INET
-    llvm.ptrPokeInt(hints, 8, 1)                 // ai_socktype = SOCK_STREAM
-    pointer slot = 0
-    fly.runtime.malloc(8, slot)
-    if slot == 0 {
-        fly.runtime.mem_oom()
-    }
-    llvm.ptrPokeLong(slot, 0, 0)
-    int rc = 0
-    fly.runtime.getaddrinfo(host, 0, hints, slot, rc)
-    long headl = 0
-    llvm.ptrReadLong(slot, 0, headl)
-    freeKeep(hints)
-    freeKeep(slot)
-    pointer head = 0
-    head = headl
-    if rc != 0 {
-        out = 0 - 1
-        return
-    }
-    int n = 0
-    pointer cur = head
-    bool go = true
-    while go {
-        if cur == 0 {
-            go = false
-        } elsif n >= maxCount {
-            go = false
-        } else {
-            long al = 0
-            llvm.ptrReadLong(cur, 24, al)               // ai_addr
-            pointer a = 0
-            a = al
-            if a != 0 {
-                byte b0 = 0
-                byte b1 = 0
-                byte b2 = 0
-                byte b3 = 0
-                llvm.ptrByteAt(a, 4, b0)                // sockaddr_in.sin_addr
-                llvm.ptrByteAt(a, 5, b1)
-                llvm.ptrByteAt(a, 6, b2)
-                llvm.ptrByteAt(a, 7, b3)
-                int i0 = b0 & 255
-                int i1 = b1 & 255
-                int i2 = b2 & 255
-                int i3 = b3 & 255
-                int packed = (i0 << 24) | (i1 << 16) | (i2 << 8) | i3
-                llvm.ptrPokeInt(buf, n * 4, packed)
-                n = n + 1
-            }
-            long nl = 0
-            llvm.ptrReadLong(cur, 40, nl)               // ai_next
-            cur = nl
-        }
-    }
-    if head != 0 {
-        fly.runtime.freeaddrinfo(head)
-    }
-    if n == 0 {
-        out = 0 - 1
-        return
-    }
-    out = n
-}
-
-// net_reverse_dns — the host name for a packed IPv4, written NUL-free into buf.
-// Returns the byte length, or -1 when the address has no PTR record.
-//
-// getnameinfo with NI_NAMEREQD (8 on glibc), so an address with no name fails
-// instead of coming back in numeric form. The sockaddr_in and the name buffer
-// (NI_MAXHOST = 1025 bytes) belong to the call: no static result is shared between
-// callers.
-//
-// The glibc sockaddr_in (16 bytes): sin_family@0 (16 bits, AF_INET = 2, written
-// as its low byte), sin_port@2, sin_addr@4 in network order, zero@8.
-public void net_reverse_dns(const int addr, const pointer buf, const int cap, int out) {
-    pointer sa = 0
-    fly.runtime.malloc(16, sa)
-    if sa == 0 {
-        fly.runtime.mem_oom()
-    }
-    llvm.ptrPokeLong(sa, 0, 0)
-    llvm.ptrPokeLong(sa, 8, 0)
-    llvm.ptrPokeByte(sa, 0, 2)                  // sin_family = AF_INET, low byte
-    llvm.ptrPokeByte(sa, 4, (byte)((addr >> 24) & 255))
-    llvm.ptrPokeByte(sa, 5, (byte)((addr >> 16) & 255))
-    llvm.ptrPokeByte(sa, 6, (byte)((addr >> 8) & 255))
-    llvm.ptrPokeByte(sa, 7, (byte)(addr & 255))
-    pointer nm = 0
-    fly.runtime.malloc(1025, nm)
-    if nm == 0 {
-        fly.runtime.mem_oom()
-    }
-    int rc = 0
-    fly.runtime.getnameinfo(sa, 16, nm, 1025, 0, 0, 8, rc)
-    freeKeep(sa)
-    if rc != 0 {
-        freeKeep(nm)
-        out = 0 - 1
-        return
-    }
-    ulong len = 0
-    fly.runtime.strlen(nm, len)
-    int n = 0
-    llvm.longToInt((long)len, n)
-    if n >= cap {
-        n = cap - 1
-    }
-    if n < 0 {
-        n = 0
-    }
-    int i = 0
-    while i < n {
-        byte b = 0
-        llvm.ptrByteAt(nm, i, b)
-        llvm.ptrPokeByte(buf, i, b)
-        i = i + 1
-    }
-    freeKeep(nm)
-    out = n
-}
-
-// net_resolve4 — host name → packed host-order IPv4 (the first address
-// getaddrinfo returns); 0 on failure. Same lookup and glibc layout as
-// net_resolve_all.
-public void net_resolve4(const pointer host, int out) {
-    pointer hints = 0
-    fly.runtime.malloc(48, hints)
-    if hints == 0 {
-        fly.runtime.mem_oom()
-    }
-    llvm.ptrPokeLong(hints, 0, 0)
-    llvm.ptrPokeLong(hints, 8, 0)
-    llvm.ptrPokeLong(hints, 16, 0)
-    llvm.ptrPokeLong(hints, 24, 0)
-    llvm.ptrPokeLong(hints, 32, 0)
-    llvm.ptrPokeLong(hints, 40, 0)
-    llvm.ptrPokeInt(hints, 4, 2)                 // ai_family = AF_INET
-    llvm.ptrPokeInt(hints, 8, 1)                 // ai_socktype = SOCK_STREAM
-    pointer slot = 0
-    fly.runtime.malloc(8, slot)
-    if slot == 0 {
-        fly.runtime.mem_oom()
-    }
-    llvm.ptrPokeLong(slot, 0, 0)
-    int rc = 0
-    fly.runtime.getaddrinfo(host, 0, hints, slot, rc)
-    long headl = 0
-    llvm.ptrReadLong(slot, 0, headl)
-    freeKeep(hints)
-    freeKeep(slot)
-    pointer head = 0
-    head = headl
-    if rc != 0 {
-        out = 0
-        return
-    }
-    if head == 0 {
-        out = 0
-        return
-    }
-    long al = 0
-    llvm.ptrReadLong(head, 24, al)               // ai_addr
-    pointer a = 0
-    a = al
-    if a == 0 {
-        fly.runtime.freeaddrinfo(head)
-        out = 0
-        return
-    }
-    byte b0 = 0
-    byte b1 = 0
-    byte b2 = 0
-    byte b3 = 0
-    llvm.ptrByteAt(a, 4, b0)                // sockaddr_in.sin_addr
-    llvm.ptrByteAt(a, 5, b1)
-    llvm.ptrByteAt(a, 6, b2)
-    llvm.ptrByteAt(a, 7, b3)
-    int i0 = b0 & 255
-    int i1 = b1 & 255
-    int i2 = b2 & 255
-    int i3 = b3 & 255
-    fly.runtime.freeaddrinfo(head)
-    out = (i0 << 24) | (i1 << 16) | (i2 << 8) | i3
 }
 
 // ── Fly string-array slot helpers (string slot = { i64 ptr, i32 size, i32 pad }) ─

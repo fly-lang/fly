@@ -1,6 +1,7 @@
 # -----------------------------------------------------------------------------
 # test_shared_tls.ps1 - --tls with a Fly dynamic library (fly-lang/fly#478).
-# Mirror of ci/linux/test_shared_tls.sh, which says what each case is.
+# Mirror of ci/linux/test_shared_tls.sh, which says what each case is. On Windows TLS
+# is part of the system, and is there with and without --tls (fly-lang/fly#482).
 #
 # $env:STAGE selects the self-host under test (default 2, the compiler that ships).
 # -----------------------------------------------------------------------------
@@ -44,7 +45,7 @@ try {
 
     Build-Lib "$out\two"
     Build-Program "$out\two" 'app' @()
-    Test-Output 'without --tls there is no TLS' "$out\two\app.exe" 'hello, tls false'
+    Test-Output 'without --tls, TLS all the same' "$out\two\app.exe" 'hello, tls true'
     Build-Program "$out\two" 'app' @('--tls')
     Test-Output '--tls added to a program already built' "$out\two\app.exe" 'hello, tls true'
 
