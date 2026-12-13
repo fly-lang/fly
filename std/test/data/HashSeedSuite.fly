@@ -1,7 +1,6 @@
 namespace fly.test.data
 
 import fly.assert
-import fly.str
 import fly.data.Map
 import fly.data.Set
 import fly.runtime
@@ -60,7 +59,7 @@ suite HashSeedSuite {
         Map<string, int> m = new Map<string, int>()
         int i = 0
         while i < 1000 {
-            m.put(str.convert(i), i)
+            m.put("{i}", i)
             i = i + 1
         }
         pointer most = m.table.longestProbe()

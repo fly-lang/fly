@@ -133,19 +133,16 @@ public string ipToStr(const int addr) {
     int b = (addr >> 16) & 255
     int c = (addr >> 8) & 255
     int d = addr & 255
-    string s = str.convert(a)
-    s = str.concat(s, ".")
-    s = str.concat(s, str.convert(b))
-    s = str.concat(s, ".")
-    s = str.concat(s, str.convert(c))
-    s = str.concat(s, ".")
-    s = str.concat(s, str.convert(d))
-    return s
+    return "{a}.{b}.{c}.{d}"
 }
 
 // parseIp — dotted-quad text → packed address. Returns 0 when `s` is not a
 // literal IPv4: wrong component count, an empty component, a non-digit, or an
-// octet above 255. "0.0.0.0" also returns 0 — spell the wildcard as anyAddr().
+// octet above 255 or of more than three digits. "0.0.0.0" also returns 0 — spell
+// the wildcard as anyAddr().
+//
+// The digits are read here, not by str.toUInt: that takes a whole string, so each
+// octet would need a substring, and the call would take nine times longer.
 public int parseIp(const string s) {
     int n = str.len(s)
     if n == 0 {

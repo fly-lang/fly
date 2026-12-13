@@ -91,6 +91,8 @@ grep -q "return \"$ROOT_VERSION\"" "$PKG_FILE" \
 echo "stage1: fly build --profile $PROFILE --target std --out-dir $OUT --force (the stage-1 fly)"
 "$BIN/fly" build --profile "$PROFILE" --target std --out-dir "$ABS_OUT" --force \
     || { echo "error: fly build --target std failed" >&2; exit 1; }
+"$BIN/fly" build --profile "$PROFILE" --target unicode --out-dir "$ABS_OUT" --force \
+    || { echo "error: fly build --target unicode failed" >&2; exit 1; }
 
 # ── the stage-1 suites, bottom-up (runtime → std → compiler) ──────────────────
 # No FLY override: at STAGE=1 the test scripts default to .fly/bootstrap/stage1/bin/fly.

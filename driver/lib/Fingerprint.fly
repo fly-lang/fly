@@ -68,9 +68,9 @@ public string fpCompilerId(const string flyBinaryPath) {
     long szL = (long)st.size
     long mtL = (long)st.mtime_sec
     string r = str.concat(ver, " ")
-    r = str.concat(r, str.convertL(szL))
+    r = str.concat(r, "{szL}")
     r = str.concat(r, " ")
-    r = str.concat(r, str.convertL(mtL))
+    r = str.concat(r, "{mtL}")
     return r
 }
 

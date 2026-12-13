@@ -204,11 +204,10 @@ class Consumer : fly.meta.Manifest {
     New-Item -ItemType Directory -Force (Join-Path $dir 'src') | Out-Null
     @'
 import fly.os.io
-import fly.str
 import mypkg
 
 void main() {
-    io.printLn(str.concat("mypkg answers ", str.convert(mypkg.answer())))
+    io.printLn("mypkg answers {mypkg.answer()}")
 }
 '@ | Set-Content (Join-Path $dir 'src/main.fly') -Encoding UTF8
     $env:FLYLANG_CACHE = Join-Path $STORAGE "cache_$Name"

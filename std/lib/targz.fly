@@ -915,30 +915,25 @@ public string gunzipMax(const string data, const int maxBytes) {
 // ─────────────────────────────────────────────────────────────────────────────
 
 // octalAt — an ASCII octal field. Fields are padded with spaces or NULs on both
-// sides depending on which tar wrote them, so both terminate the number.
+// sides depending on which tar wrote them: the number is what is between them, 0
+// when there is none.
 private long octalAt(const pointer buf, const int off, const int n) {
-    long v = 0
-    int i = 0
-    bool go = true
-    while go {
-        if i >= n {
-            go = false
-        } else {
-            int c = byteOfBuf(buf, off + i)
-            if c == 32 {
-                i = i + 1
-            } else {
-                bool digit = c >= 48 && c <= 55
-                if digit {
-                    v = v * 8 + (long)(c - 48)
-                    i = i + 1
-                } else {
-                    go = false
-                }
-            }
+    int from = 0
+    while from < n && byteOfBuf(buf, off + from) == 32 {
+        from = from + 1
+    }
+    int to = from
+    int c = 48
+    while to < n && c >= 48 && c <= 55 {
+        c = byteOfBuf(buf, off + to)
+        if c >= 48 && c <= 55 {
+            to = to + 1
         }
     }
-    return v
+    if to == from {
+        return 0
+    }
+    return str.toLong(str.fromBytes(buf + off + from, to - from), 8)
 }
 
 // blockIsZero — the all-zero block that marks end of archive.

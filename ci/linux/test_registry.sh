@@ -179,11 +179,10 @@ EOF
     mkdir -p "$D/$1/src"
     cat > "$D/$1/src/main.fly" << 'EOF'
 import fly.os.io
-import fly.str
 import mypkg
 
 void main() {
-    io.printLn(str.concat("mypkg answers ", str.convert(mypkg.answer())))
+    io.printLn("mypkg answers {mypkg.answer()}")
 }
 EOF
     (cd "$D/$1" && FLYLANG_CACHE="$STORAGE/cache_$1" "$FLYBIN" lock > lock.log 2>&1)

@@ -615,7 +615,7 @@ public class CodeGenExprOps {
             sgn = "llvm.u"
         }
         string head = "{sgn}{op}.with.overflow.i"
-        string iname = str.concat(head, str.convert(w))
+        string iname = str.concat(head, "{w}")
         pointer i1t
         llvm.int1TypeInContext(cgm.getCtx(), i1t)
         List<pointer> elems = new List<pointer>()

@@ -414,7 +414,7 @@ suite RuntimeWindowsSuite {
             string close = "'.Length-00000)"
             int fixed = 2 + str.len(ps) + 1 + 10 + 1 + 8 + 1 + str.len(open) + str.len(close)
             int pad = 32766 - fixed
-            string tail = str.concat(str.concat("'.Length-", str.convert(pad - 7)), ")")
+            string tail = "'.Length-{pad - 7})"
             assert.assertEqI(str.len(tail), str.len(close), 105)
 
             pointer h = proc.argsNew()

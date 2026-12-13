@@ -328,13 +328,13 @@ public class ResolverStmt {
         if values.size() == 0 {
             // A bare `return` is an early exit, valid only where no value is due.
             if retParams.size() > 0 {
-                r.diagStr(node.getLoc(), DiagID.err_sema_return_missing_value, str.convert((int)retParams.size()))
+                r.diagStr(node.getLoc(), DiagID.err_sema_return_missing_value, "{(int)retParams.size()}")
             }
         } elsif retParams.size() == 0 {
             r.diag(node.getLoc(), DiagID.err_sema_return_value_in_void)
         } elsif values.size() != retParams.size() {
             r.diagStr2(node.getLoc(), DiagID.err_sema_return_arity,
-                       str.convert((int)values.size()), str.convert((int)retParams.size()))
+                       "{(int)values.size()}", "{(int)retParams.size()}")
         } else {
             int i = 0
             while i < values.size() {
@@ -716,7 +716,7 @@ public class ResolverStmt {
                 return e.getName()
             }
         }
-        return str.convertL(v.getInt())
+        return "{v.getInt()}"
     }
 
     // checkExhaustive — does a switch with no default handle every value of its

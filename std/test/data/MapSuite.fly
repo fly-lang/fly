@@ -497,14 +497,14 @@ suite MapSuite {
             Map<string, int> m = new Map<string, int>()
             int i = 0
             while i < 60 {
-                m.put(str.concat("k", str.convert(i)), i)
+                m.put("k{i}", i)
                 i = i + 1
             }
             assert.assertEqI((int)m.size(), 60, 624)
             int bad = 0 - 1
             i = 0
             while i < 60 {
-                if m.get(str.concat("k", str.convert(i))) != i {
+                if m.get("k{i}") != i {
                     bad = i
                 }
                 i = i + 1
@@ -561,7 +561,7 @@ suite MapSuite {
             Map<int, string> m = new Map<int, string>()
             int i = 0
             while i < 60 {
-                m.put(i, str.concat("v", str.convert(i)))
+                m.put(i, "v{i}")
                 i = i + 1
             }
             assert.assertEqI((int)m.size(), 60, 712)
@@ -706,7 +706,7 @@ suite MapSuite {
             Map<string, int> m = new Map<string, int>()
             int i = 0
             while i < 1000 {
-                m.put(str.concat("a-rather-long-shared-prefix-", str.convert(i)), i)
+                m.put("a-rather-long-shared-prefix-{i}", i)
                 i = i + 1
             }
             assert.assertTrue(m.table.longestProbe() < 64, 956)
@@ -957,7 +957,7 @@ suite MapSuite {
             int i = 0
             while i < 50 {
                 MapKeyPt at = {x = i, y = 0 - i}
-                MapKeyTag t = {name = str.concat("key", str.convert(i)), w = (double)i * 0.25, at = at}
+                MapKeyTag t = {name = "key{i}", w = (double)i * 0.25, at = at}
                 m.put(t, i)
                 i = i + 1
             }
@@ -966,7 +966,7 @@ suite MapSuite {
             i = 0
             while i < 50 {
                 MapKeyPt at = {x = i, y = 0 - i}
-                string name = str.concat("ke", str.concat("y", str.convert(i)))
+                string name = "key{i}"
                 MapKeyTag t = {name = name, w = (double)i / 4.0, at = at}
                 if m.get(t) != i {
                     bad = bad + 1

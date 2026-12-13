@@ -271,7 +271,7 @@ suite QueueSuite {
             Queue<string> q = new Queue<string>()
             int i = 0
             while i < 8 {
-                q.enqueue(str.concat("a", str.convert(i)))
+                q.enqueue("a{i}")
                 i = i + 1
             }
             i = 0
@@ -281,7 +281,7 @@ suite QueueSuite {
             }
             i = 0
             while i < 8 {
-                q.enqueue(str.concat("b", str.convert(i)))
+                q.enqueue("b{i}")
                 i = i + 1
             }
             assert.assertEqI((int)q.size(), 11, 508)

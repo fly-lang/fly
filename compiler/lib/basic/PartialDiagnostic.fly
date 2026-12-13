@@ -1,7 +1,6 @@
 namespace fly.compiler.basic
 import fly.compiler.basic.*
 import fly.data.List
-import fly.str
 
 // ─────────────────────────────────────────────────────────────────────────────
 // PartialDiagnostic — a diagnostic captured for deferred emission. It records the
@@ -25,7 +24,7 @@ public class PartialDiagnostic {
         return this
     }
     public PartialDiagnostic addInt(const int n) {
-        this.args.add(str.convert(n))
+        this.args.add("{n}")
         return this
     }
 

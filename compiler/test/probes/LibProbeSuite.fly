@@ -173,7 +173,7 @@ string buildLibs(const string fly, const string src, const string dir, const str
                 args.add(stdLib)
                 code, out, err = run(fly, args, dir, sub)
                 if code != 0 {
-                    why = str.concat(str.concat("--lib-dyn ", sub), str.concat(", exit ", str.convert(code)))
+                    why = str.concat(str.concat("--lib-dyn ", sub), ", exit {code}")
                     show(str.concat(out, err), 8)
                 } elsif fs.exists(path.join(dir, dynName(libStem))) == false || hasHeader(dir) == false {
                     why = str.concat(str.concat("--lib-dyn ", sub), " produced no library or no header")
@@ -199,7 +199,7 @@ string buildLibs(const string fly, const string src, const string dir, const str
                     archive = str.concat(bare, ".lib")
                 }
                 if code != 0 {
-                    why = str.concat(str.concat("--lib ", sub), str.concat(", exit ", str.convert(code)))
+                    why = str.concat(str.concat("--lib ", sub), ", exit {code}")
                     show(str.concat(out, err), 8)
                 } else {
                     // a compiler before fly-lang/fly#411 writes the archive under
@@ -279,7 +279,7 @@ string libProbe(const string fly, const string stdLib, const string src, const s
         delete extra
         string exe = path.join(dir, exeName(stem))
         if code != 0 || fs.exists(exe) == false {
-            why = str.concat("program, exit ", str.convert(code))
+            why = "program, exit {code}"
             show(text, 8)
         } else {
             List<string> none = new List<string>()
@@ -288,7 +288,7 @@ string libProbe(const string fly, const string stdLib, const string src, const s
             code, out, err = run(exe, none, dir, "run")
             delete none
             if code != 0 {
-                why = str.concat(str.concat("exit ", str.convert(code)),
+                why = str.concat("exit {code}",
                         " - the two sides of the library boundary disagree")
                 show(str.concat(out, err), 8)
             } else {
@@ -348,7 +348,7 @@ string libProbe(const string fly, const string stdLib, const string src, const s
         code, text = compileWith(fly, extra, libArgs, stdLib, dir, "suite_compile")
         delete extra
         if code != 0 || fs.exists(path.join(dir, suiteExe)) == false {
-            why = str.concat("suite, exit ", str.convert(code))
+            why = "suite, exit {code}"
             show(text, 8)
         } else {
             List<string> none = new List<string>()
@@ -357,7 +357,7 @@ string libProbe(const string fly, const string stdLib, const string src, const s
             code, out, err = run(path.join(dir, suiteExe), none, dir, "suite_run")
             delete none
             if code != 0 {
-                why = str.concat("suite run, exit ", str.convert(code))
+                why = "suite run, exit {code}"
                 show(str.concat(out, err), 8)
             }
         }

@@ -1708,7 +1708,7 @@ public class CodeGenModule {
         if iface {
             kind = "#i"
         }
-        string key = str.concat(CodeGenClass.structName(cls), str.concat(kind, str.convert(slot)))
+        string key = str.concat(CodeGenClass.structName(cls), str.concat(kind, "{slot}"))
         if this.grpMemo.has(key) {
             return this.grpMemo.get(key)
         }
@@ -4013,7 +4013,7 @@ public class CodeGenModule {
         // namespace is `<len><ns>`; the empty-ns case keeps the `0` length prefix.
         string r1 = "_F{str.len(ns)}"
         string r2 = str.concat(r1, ns)
-        string r3 = str.concat(r2, str.convert(str.len(nm)))
+        string r3 = str.concat(r2, "{str.len(nm)}")
         string r = str.concat(r3, nm)
         List<SemaParam> params = fn.getParams()
         int i = 0
@@ -4079,7 +4079,7 @@ public class CodeGenModule {
         string ns = this.fnSymbolNs(fn)
         string r1 = "_F{str.len(ns)}"
         string r2 = str.concat(r1, ns)
-        string r3 = str.concat(r2, str.convert(str.len(nm)))
+        string r3 = str.concat(r2, "{str.len(nm)}")
         string r = str.concat(r3, nm)
         List<SemaParam> params = fn.getParams()
         int n = (int)params.size()
@@ -4131,7 +4131,7 @@ public class CodeGenModule {
     // namedCode — `<code><len><name>` for a class or an enum (mangleType).
     public string namedCode(const string code, const SemaType t) {
         string n = SemaBuilder.typeSymbolName(t)
-        string a = str.concat(code, str.convert(str.len(n)))
+        string a = str.concat(code, "{str.len(n)}")
         return str.concat(a, n)
     }
 

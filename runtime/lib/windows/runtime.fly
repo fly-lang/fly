@@ -866,7 +866,7 @@ public void num_strtod(const pointer s, double out) {
 }
 // num_gcvt — `v` written with `digits` significant digits (1-17) into `buf`
 // (at least 32 bytes), NUL-terminated, in the C library's own %g-like layout;
-// fly.str.convertD reads digits and exponent back out and lays them out itself.
+// str_put_double reads digits and exponent back out and lays them out itself.
 public void num_gcvt(const double v, const int digits, const pointer buf) {
     pointer p = 0
     fly.runtime._gcvt(v, digits, buf, p)

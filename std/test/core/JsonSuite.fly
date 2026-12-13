@@ -366,6 +366,15 @@ suite JsonSuite {
             }
             assert.assertTrue(error.code == JsonError.BAD_UNICODE_ESCAPE, 409)
         }
+        case "a sign is no digit of a unicode escape": {
+            string[] bad = {"|~u+041|", "|~u-041|", "|~u 041|", "|~uD83D~u+E00|"}
+            for s in bad {
+                handle {
+                    json.parse(mkJson(s))
+                }
+                assert.assertTrue(error.code == JsonError.BAD_UNICODE_ESCAPE, 490)
+            }
+        }
         case "a non-hex unicode escape is BAD_UNICODE_ESCAPE": {
             handle {
                 json.parse(mkJson("|~u12zz|"))

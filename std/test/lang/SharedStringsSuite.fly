@@ -267,7 +267,7 @@ suite SharedStringsSuite {
             string t = s
             assert.assertEqL(countOf(s), 2, 702)
             assert.assertStr(t, "bcd", 703)
-            string n = str.convert(-42)
+            string n = "{-42}"
             assert.assertEqL(countOf(n), 1, 704)
             assert.assertStr(n, "-42", 705)
         }

@@ -88,7 +88,7 @@ suite HandleCleanupSuite {
             handle {
                 r = new Res("a")
                 int v = handleCleanupBoom()
-                Freed.order = str.convert(v)
+                Freed.order = "{v}"
             }
             bool caught = error
             assert.assertTrue(caught, 101)
@@ -103,7 +103,7 @@ suite HandleCleanupSuite {
                 string m = str.concat("message ", "text")
                 int[] xs = {1, 2, 3}
                 handleCleanupBoom()
-                Freed.order = str.concat(m, str.convert(xs[0]))
+                Freed.order = str.concat(m, "{xs[0]}")
             }
             bool caught = error
             assert.assertTrue(caught, 131)
@@ -253,7 +253,7 @@ suite HandleCleanupSuite {
             handleCleanupReset()
             int i = 0
             while i < 5 {
-                Res step = new Res(str.convert(i))
+                Res step = new Res("{i}")
                 handle {
                     if i == 2 {
                         handleCleanupBoom()

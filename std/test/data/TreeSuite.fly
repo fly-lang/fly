@@ -561,14 +561,14 @@ suite TreeSuite {
             Tree<string, int> t = new Tree<string, int>()
             int i = 0
             while i < 60 {
-                t.put(str.concat("key", str.convert(i)), i)
+                t.put("key{i}", i)
                 i = i + 1
             }
             assert.assertEqI((int)t.size(), 60, 629)
             int bad = 0 - 1
             i = 0
             while i < 60 {
-                if t.get(str.concat("key", str.convert(i))) != i {
+                if t.get("key{i}") != i {
                     bad = i
                 }
                 i = i + 1
@@ -807,7 +807,7 @@ suite TreeSuite {
             Tree<string, int> t = new Tree<string, int>()
             int i = 0
             while i < 2000 {
-                t.put(str.concat("key-", str.padLeft(str.convert(i), 5, "0")), i)
+                t.put(str.concat("key-", str.padLeft("{i}", 5, "0")), i)
                 i = i + 1
             }
             assert.assertTrue(t.height() <= 16, 922)   // 1.44·log2(2002) < 16
@@ -866,7 +866,7 @@ suite TreeSuite {
             assert.assertStr(v1.get(0), "a", 1008)
             int i = 2
             while i <= 64 {
-                t.put(i, str.convert(i))
+                t.put(i, "{i}")
                 i = i + 1
             }
             List<int> ks = t.keys()

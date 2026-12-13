@@ -94,6 +94,10 @@ class Manifest : fly.meta.Manifest {
           files = { "runtime/lib/schannel/tls_connect.fly" }, libDirs = { "@out/lib" } },
         { name = "std", lib = "static", artifact = "fly_std_lib", dir = "lib",
           srcDirs = { "std/lib" }, libDirs = { "@out/lib" } },
+        // fly.unicode, an archive of its own: every program is linked with it, and
+        // only one that imports the module takes its tables (fly-lang/fly#459).
+        { name = "unicode", lib = "static", artifact = "fly_unicode_lib", dir = "lib",
+          srcDirs = { "std/unicode" }, libDirs = { "@out/lib" } },
         // The LLVM pieces a release ships, from .fly/bootstrap/ (stage 0). A `*` pattern
         // may match nothing (an optional file); a plain path must exist.
         { name = "llvm-windows", os = "windows",

@@ -196,7 +196,7 @@ suite GenericsSuite {
             Wrapper<string> w = new Wrapper<string>("seed")
             int i = 0
             while i < 50 {
-                w.set(str.concat("v", str.convert(i)))
+                w.set("v{i}")
                 i = i + 1
             }
             assert.assertStr(w.get(), "v49", 310)

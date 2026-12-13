@@ -230,7 +230,7 @@ public class Parser {
     // past the limit, where the level is not opened.
     public bool enterNest() {
         if this.nest >= this.nestLimit() {
-            this.reportErrAt(this.curLoc(), DiagID.err_parser_nesting_too_deep, str.convert(this.nestLimit()))
+            this.reportErrAt(this.curLoc(), DiagID.err_parser_nesting_too_deep, "{this.nestLimit()}")
             return false
         }
         this.nest = this.nest + 1
@@ -259,7 +259,7 @@ public class Parser {
     public void countOp(const SourceLocation loc) {
         this.exprOps = this.exprOps + 1
         if this.exprOps > this.exprOpLimit() {
-            this.reportErrAt(loc, DiagID.err_parser_expr_too_long, str.convert(this.exprOpLimit()))
+            this.reportErrAt(loc, DiagID.err_parser_expr_too_long, "{this.exprOpLimit()}")
         }
     }
 

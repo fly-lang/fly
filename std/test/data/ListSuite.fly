@@ -411,7 +411,7 @@ suite ListSuite {
             List<string> ls = new List<string>()
             int i = 0
             while i < 20 {
-                ls.add(str.concat("item", str.convert(i)))
+                ls.add("item{i}")
                 i = i + 1
             }
             assert.assertEqI((int)ls.size(), 20, 518)
@@ -793,7 +793,7 @@ suite ListSuite {
             List<string> l = new List<string>()
             int i = 0
             while i < 500 {
-                l.add(str.convert((i * 7919) % 500))
+                l.add("{(i * 7919) % 500}")
                 i = i + 1
             }
             l.sort()
@@ -916,7 +916,7 @@ suite ListSuite {
             List<string> l = new List<string>()
             int i = 0
             while i < 500 {
-                l.add(str.convert((i * 7919) % 500))
+                l.add("{(i * 7919) % 500}")
                 i = i + 1
             }
             l.sort((const string a, const string b) {
@@ -1001,7 +1001,7 @@ suite ListSuite {
             List<string> l = new List<string>()
             int i = 0
             while i < 100 {
-                l.add(str.convert(i))
+                l.add("{i}")
                 i = i + 1
             }
             handle {
@@ -1016,7 +1016,7 @@ suite ListSuite {
             assert.assertEqI((int)l.size(), 100, 1327)
             i = 0
             while i < 100 {
-                assert.assertTrue(l.has(str.convert(i)), 1328)
+                assert.assertTrue(l.has("{i}"), 1328)
                 i = i + 1
             }
             delete l

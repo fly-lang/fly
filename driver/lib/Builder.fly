@@ -1179,7 +1179,7 @@ public class Builder {
         fly.os.fs.Stat st = quiet.stat(file)
         string s = "{(long)st.size} "
         s += "{(long)st.mtime_sec}."
-        return str.concat(s, str.convertL((long)st.mtime_nsec))
+        return str.concat(s, "{(long)st.mtime_nsec}")
     }
 
     // libsUnchanged — every file a saved libs section lists still has its size and

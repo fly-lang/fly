@@ -6,3 +6,8 @@ ci/linux/** text eol=lf
 
 # Windows PowerShell scripts are fine either way; leave them native.
 *.ps1 text
+
+# The case tables are read by the place of their digits in a raw literal: the line
+# ends are part of it.
+std/unicode/CaseTables.fly text eol=lf
+std/test/fixtures/unicode-case.txt text eol=lf

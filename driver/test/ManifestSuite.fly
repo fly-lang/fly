@@ -122,10 +122,10 @@ string firstIssue(const string body) {
     int e = 0
     FlyManifestReader mr = new FlyManifestReader()
     Manifest m = mr.read(src, e)
-    string r = str.concat(str.convert(e), str.concat(" ", str.convert(mr.issueCount())))
+    string r = "{e} {mr.issueCount()}"
     if mr.issueCount() > 0 {
         ManifestIssue mi = mr.issueAt(0)
-        string at = str.concat(str.convert(mi.getLine()), str.concat(":", str.convert(mi.getCol())))
+        string at = "{mi.getLine()}:{mi.getCol()}"
         r = str.concat(r, str.concat(" ", str.concat(at, str.concat(" ", mi.getMessage()))))
     }
     delete m
@@ -1527,10 +1527,10 @@ string wsRead(const string body) {
     int e = 0
     FlyManifestReader r = new FlyManifestReader()
     List<string> pkgs = r.readWorkspace(src, e)
-    string res = str.concat(str.convert(e), str.concat(" ", str.convert(r.issueCount())))
+    string res = "{e} {r.issueCount()}"
     if r.issueCount() > 0 {
         ManifestIssue mi = r.issueAt(0)
-        string at = str.concat(str.convert(mi.getLine()), str.concat(":", str.convert(mi.getCol())))
+        string at = "{mi.getLine()}:{mi.getCol()}"
         res = str.concat(res, str.concat(" ", str.concat(at, str.concat(" ", mi.getMessage()))))
     } else {
         string joined = ""

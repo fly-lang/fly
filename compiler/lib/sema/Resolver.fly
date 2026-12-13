@@ -288,7 +288,7 @@ public class Resolver : ASTVisitor {
 
     // nextOutName — a fresh "__out_N" name for a call's synthetic return variable.
     public string nextOutName() {
-        string n = str.convert(this.outVarCounter)
+        string n = "{this.outVarCounter}"
         this.outVarCounter = this.outVarCounter + 1
         string t = str.concat("__out_", n)
         return t
@@ -297,7 +297,7 @@ public class Resolver : ASTVisitor {
     // nextForInName — synthetic name for the desugared for-in hoist/index locals
     // (same convention as __out_N).
     public string nextForInName() {
-        string n = str.convert(this.forInCounter)
+        string n = "{this.forInCounter}"
         this.forInCounter = this.forInCounter + 1
         return str.concat("__forin_", n)
     }

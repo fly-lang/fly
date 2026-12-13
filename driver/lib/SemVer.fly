@@ -79,11 +79,7 @@ public class SemVer : Pooled {
         if this.isFree() {
             return this.free
         }
-        string a = fly.str.convert(this.major)
-        string b = fly.str.concat(a, ".")
-        string c = fly.str.concat(b, fly.str.convert(this.minor))
-        string d = fly.str.concat(c, ".")
-        string s = fly.str.concat(d, fly.str.convert(this.patch))
+        string s = "{this.major}.{this.minor}.{this.patch}"
         int i = 0
         while i < this.more.size() {
             s += ".{this.more.get(i)}"

@@ -477,6 +477,28 @@ suite HttpSuite {
             assert.assertEmpty(http.dechunk(mkHttp("7fffffff~hello~0~~")), 824)
             assert.assertEmpty(http.dechunk(mkHttp("fffffffff~hello~0~~")), 825)
         }
+        case "a size line is a number in base 16, and an extension": {
+            assert.assertStr(http.dechunk(mkHttp("5 ;a=b~hello~0~~")), "hello", 890)
+            assert.assertStr(http.dechunk(mkHttp("005~hello~000~~")), "hello", 891)
+            string[] bad = {"+5~hello~0~~", "-5~hello~0~~", "0x5~hello~0~~", "5x~hello~0~~", ";a~hello~0~~"}
+            for s in bad {
+                assert.assertEmpty(http.dechunk(mkHttp(s)), 892)
+            }
+        }
+        case "a sign is no part of a number in HTTP": {
+            handle {
+                http.contentLength(mkHttp("POST / HTTP/1.1~Content-Length: +5~~"))
+            }
+            assert.assertTrue(error.code == HttpError.BAD_RESPONSE, 893)
+            handle {
+                http.urlPort("http://a.b:+80/")
+            }
+            assert.assertTrue(error.code == HttpError.BAD_URL, 894)
+            handle {
+                http.respStatus(mkHttp("HTTP/1.1 +200 OK~~"))
+            }
+            assert.assertTrue(error.code == HttpError.BAD_RESPONSE, 895)
+        }
         case "isComplete UNDERSTANDS chunking": {
             // This is the bug the chunked support fixed: with no Content-Length,
             // isComplete used to answer true the moment the headers landed, so a

@@ -527,14 +527,14 @@ public pointer newBool(const bool b) {
 
 public pointer newInt(const int n) {
     pointer v = nodeNew(2)
-    nodeSetStr(v, str.convert(n))
+    nodeSetStr(v, "{n}")
     return v
 }
 
 // newDouble — a number holding `d`, written as the shortest text that reads back
-// as it (str.convertD). A non-finite d (inf, nan) has no JSON spelling: null.
+// as it. A non-finite d (inf, nan) has no JSON spelling: null.
 public pointer newDouble(const double d) {
-    string t = str.convertD(d)
+    string t = "{d}"
     int c0 = str.byteAt(t, 0) & 255
     if c0 == 105 || c0 == 110 {
         return newNull()
@@ -847,6 +847,8 @@ private void sbUtf8(const pointer sb, const int cp) {
 }
 
 // hex4 — the 4 hex digits at raw[i..i+4) as a code unit, or -1 if malformed.
+// Read digit by digit, not by str.toInt: that takes a whole string, so each escape
+// would need a substring, and take more than twice as long.
 private int hex4(const string raw, const int m, const int i) {
     if i + 4 > m {
         return 0 - 1

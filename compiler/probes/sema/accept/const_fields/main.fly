@@ -1,5 +1,4 @@
 import fly.os.io
-import fly.str
 
 // The writes a const field allows (fly-lang/fly#240): a constructor of the class
 // that declares it sets it once on its own object, through `this.v` or the bare
@@ -42,5 +41,5 @@ void main() {
     if n != 31 || f < 0 {
         fail 1, "const fields misbehaved"
     }
-    io.printLn(str.convert(n))
+    io.printLn("{n}")
 }

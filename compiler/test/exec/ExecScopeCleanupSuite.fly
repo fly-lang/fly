@@ -20,7 +20,7 @@ class ExecScBox {
         this.v = v
     }
     public string label() {
-        return "box" + str.convert(this.v)
+        return "box{this.v}"
     }
 }
 

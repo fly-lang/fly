@@ -4,13 +4,13 @@ import fly.str
 // ─────────────────────────────────────────────────────────────────────────────
 // ExecInterpSuite — string interpolation, EXECUTED (fly-lang/fly#390): an
 // ordinary string literal writes the value of each `{expr}` in it. A string as
-// it is, an integer as str.convert writes it, a float or double as
-// str.convertD, a bool as true/false, an enum value as its name. `\{` and `\}`
+// it is, an integer in decimal, a float or double as the shortest text that
+// reads back, a bool as true/false, an enum value as its name. `\{` and `\}`
 // are braces; a raw literal does not interpolate. The expression is any
 // expression, calls and string literals of its own included; one that fails
 // fails the literal.
 //
-// Assert codes: 1xx types, 2xx numbers as str writes them, 3xx escapes and raw
+// Assert codes: 1xx types, 2xx the texts of numbers, 3xx escapes and raw
 // literals, 4xx expressions inside, 5xx the result as a string.
 // ─────────────────────────────────────────────────────────────────────────────
 
@@ -79,7 +79,7 @@ suite ExecInterpSuite {
             float f = 0.5
             assert.assertStr("{f}", "0.5", 141)
             float g = 0.1
-            assert.assertStr("{g}", str.convertD((double)g), 142)
+            assert.assertStr("{g}", "{(double)g}", 142)
         }
         case "a bool as true or false": {
             bool t = true
@@ -100,35 +100,32 @@ suite ExecInterpSuite {
     }
 
     void numbersTest() {
-        case "an int reads as str.convert writes it": {
+        case "an int is its decimal text": {
             int[] xs = {0, 1, -1, 9, 10, -10, 99, 100, 123456789, -2147483647}
-            for x in xs {
-                assert.assertStr("{x}", str.convert(x), 201)
+            string[] texts = {"0", "1", "-1", "9", "10", "-10", "99", "100", "123456789", "-2147483647"}
+            for i in 0..9 {
+                assert.assertStr("{xs[i]}", texts[i], 201)
             }
+            int low = -2147483647 - 1
+            assert.assertStr("{low}", "-2147483648", 202)
         }
-        case "a long reads as str.convertL writes it": {
+        case "a long is its decimal text": {
             long[] xs = {0, 7, -7, 4294967296, -4294967296, 999999999999999999}
-            for x in xs {
-                assert.assertStr("{x}", str.convertL(x), 211)
+            string[] texts = {"0", "7", "-7", "4294967296", "-4294967296", "999999999999999999"}
+            for i in 0..5 {
+                assert.assertStr("{xs[i]}", texts[i], 211)
             }
         }
-        case "a double reads as str.convertD writes it": {
+        case "a double is the shortest text that reads back": {
             double[] xs = {0.0, -0.0, 0.5, 3.14159, 123456.789, 1e15, 1e16, 1.5e-5, 0.0001, 0.00001, 5e-324,
                     1.7976931348623157e308, 2.2250738585072014e-308, -1234.5e-10, 1e100}
-            for x in xs {
-                assert.assertStr("{x}", str.convertD(x), 221)
+            string[] texts = {"0.0", "-0.0", "0.5", "3.14159", "123456.789", "1000000000000000.0", "1e+16",
+                    "1.5e-05", "0.0001", "1e-05", "5e-324", "1.7976931348623157e+308", "2.2250738585072014e-308",
+                    "-1.2345e-07", "1e+100"}
+            for i in 0..14 {
+                assert.assertStr("{xs[i]}", texts[i], 221)
+                assert.assertTrue(str.toDouble("{xs[i]}") == xs[i], 222)
             }
-        }
-        case "str.convertD keeps its texts": {
-            assert.assertStr(str.convertD(0.0), "0.0", 231)
-            assert.assertStr(str.convertD(-0.0), "-0.0", 232)
-            assert.assertStr(str.convertD(123456.789), "123456.789", 233)
-            assert.assertStr(str.convertD(1e15), "1000000000000000.0", 234)
-            assert.assertStr(str.convertD(0.0001), "0.0001", 235)
-            assert.assertStr(str.convertD(0.00001), "1e-05", 236)
-            assert.assertStr(str.convertD(5e-324), "5e-324", 237)
-            assert.assertStr(str.convertD(1e100), "1e+100", 238)
-            assert.assertStr(str.convertD(-1234.5e-10), "-1.2345e-07", 239)
         }
         case "infinities and nan": {
             double z = 0.0
@@ -166,7 +163,7 @@ suite ExecInterpSuite {
             int b = 5
             assert.assertStr("{a} + {b} = {a + b}", "4 + 5 = 9", 401)
             assert.assertStr("{str.len("abc")}", "3", 402)
-            assert.assertStr("{str.padLeft(str.convert(a), 3, "0")}", "004", 403)
+            assert.assertStr("{str.padLeft("{a}", 3, "0")}", "004", 403)
             assert.assertStr("{interpName("Ada", "Lovelace")}!", "Ada Lovelace!", 404)
         }
         case "a literal inside an interpolation": {

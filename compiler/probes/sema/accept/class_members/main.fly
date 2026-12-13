@@ -1,5 +1,4 @@
 import fly.os.io
-import fly.str
 
 class Counter {
     const int step
@@ -27,5 +26,5 @@ void main() {
     if n != 6 {
         fail 1, "const field or private method misbehaved"
     }
-    io.printLn(str.convert(n))
+    io.printLn("{n}")
 }

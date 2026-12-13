@@ -384,7 +384,7 @@ suite DequeSuite {
             Deque<string> d = new Deque<string>()
             int i = 0
             while i < 20 {
-                d.pushFront(str.concat("s", str.convert(i)))
+                d.pushFront("s{i}")
                 i = i + 1
             }
             assert.assertEqI((int)d.size(), 20, 514)
@@ -574,7 +574,7 @@ suite DequeSuite {
             Deque<string> d = new Deque<string>()
             int i = 0
             while i < 40 {
-                d.pushFront(str.convert(i))
+                d.pushFront("{i}")
                 i = i + 1
             }
             handle {
@@ -589,7 +589,7 @@ suite DequeSuite {
             assert.assertEqI((int)d.size(), 40, 819)
             i = 0
             while i < 40 {
-                assert.assertTrue(d.has(str.convert(i)), 820)
+                assert.assertTrue(d.has("{i}"), 820)
                 i = i + 1
             }
             delete d

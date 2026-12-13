@@ -1442,9 +1442,9 @@ public void str_free(const pointer p) {
 // ── numbers as text (fly-lang/fly#390) ─────────────────────────────────────
 // A string literal with interpolations, `"n={n}"`, is built in one buffer
 // sized up front: the compiler writes each number straight into it with these,
-// at the place it goes, and they return how many bytes they wrote. fly.str's
-// convert, convertL and convertD write with them too, so a number reads the
-// same in both. Raw pointers only, as str_release.
+// at the place it goes, and they return how many bytes they wrote. fly.str.format
+// writes with them too, so a number reads the same in both. Raw pointers only, as
+// str_release.
 
 // str_put_long — `v` in decimal at `d`: at most 20 bytes ("-9223372036854775808").
 public void str_put_long(const pointer d, const long v, int out) {

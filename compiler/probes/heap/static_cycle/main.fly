@@ -4,7 +4,6 @@
 namespace probe.heap
 
 import fly.os.io
-import fly.str
 
 public class Ping {
 
@@ -18,6 +17,6 @@ public class Pong {
 
 void main() {
     io.printLn("start")
-    io.printLn(str.convert(Ping.a))
+    io.printLn("{Ping.a}")
     io.printLn("not reached")
 }

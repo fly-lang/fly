@@ -1241,6 +1241,9 @@ public class Driver {
         if str.startsWith(entry, "fly_runtime_lib.") {
             return true
         }
+        if str.startsWith(entry, "fly_unicode_lib.") {
+            return true
+        }
         if str.startsWith(entry, "fly_tls_lib.") {
             return true
         }

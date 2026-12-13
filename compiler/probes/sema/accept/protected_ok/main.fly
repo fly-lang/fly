@@ -1,5 +1,4 @@
 import fly.os.io
-import fly.str
 
 // protected opens a member to its class and to every class derived from it,
 // judged by WHERE the code is: through this, super, another instance of the
@@ -87,7 +86,7 @@ void main() {
         delete m
         fail 1, "protected access misbehaved"
     }
-    io.printLn(str.convert(total))
+    io.printLn("{total}")
     delete l
     delete o
     delete m

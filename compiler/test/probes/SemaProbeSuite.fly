@@ -246,7 +246,7 @@ string acceptProbes() {
             code, out, err = run(exe, none, dir, "run")
             delete none
             if code != 0 {
-                bad(what, str.concat("exit ", str.convert(code)))
+                bad(what, "exit {code}")
                 failed = addFail(failed, what)
             } else {
                 ok(what)

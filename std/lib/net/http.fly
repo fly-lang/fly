@@ -274,30 +274,35 @@ public int contentLength(const string raw) {
     return n
 }
 
+// numberOf — the number `s` spells in `base` with digits alone; -1 when it does
+// not, or is beyond an int. A sign, which str.toInt reads, is no part of a number
+// in HTTP: two readers that disagree on "+5" disagree on where a message ends.
+private int numberOf(const string s, const int base) {
+    if str.startsWith(s, "+") || str.startsWith(s, "-") {
+        return 0 - 1
+    }
+    int n = 0 - 1
+    handle {
+        n = str.toInt(s, base)
+    }
+    if error {
+        return 0 - 1
+    }
+    return n
+}
+
 // lengthOf — the Content-Length value; -1 when absent, -2 when it is not a
 // number or is beyond an int.
 private int lengthOf(const string raw) {
     string v = headerOr(raw, "Content-Length")
-    int n = str.len(v)
-    if n == 0 {
+    if str.isEmpty(v) {
         return 0 - 1
     }
-    long acc = 0
-    int i = 0
-    while i < n {
-        byte b = str.byteAt(v, i)
-        int c = b & 255
-        bool isDigit = c >= 48 && c <= 57
-        if isDigit == false {
-            return 0 - 2
-        }
-        acc = acc * 10 + (c - 48)
-        if acc > 2147483647 {
-            return 0 - 2
-        }
-        i = i + 1
+    int n = numberOf(v, 10)
+    if n < 0 {
+        return 0 - 2
     }
-    return (int)acc
+    return n
 }
 
 // body — everything after the CRLFCRLF; "" while the header block is incomplete.
@@ -318,43 +323,14 @@ public string body(const string raw) {
 // total size, which is exactly what a registry streaming a tarball does — so a
 // client that ignores it reads chunk-size lines as if they were payload.
 
-// hexIntOf — the value of a hex run at the start of s, stopping at the first
-// non-hex character (which is how the ";extension" suffix is skipped). -1 when
-// there is no leading hex digit at all, or the value is beyond an int.
-private int hexIntOf(const string s) {
-    int n = str.len(s)
-    int acc = 0
-    int seen = 0
-    int i = 0
-    bool go = true
-    while go && i < n {
-        byte b = str.byteAt(s, i)
-        int cv = b
-        int c = cv & 255
-        int v = 0 - 1
-        if c >= 48 && c <= 57 {
-            v = c - 48
-        } elsif c >= 97 && c <= 102 {
-            v = c - 87
-        } elsif c >= 65 && c <= 70 {
-            v = c - 55
-        }
-        if v < 0 {
-            go = false
-        } else {
-            // A hostile size must not wrap into a small or negative one.
-            if acc > 134217727 {
-                return 0 - 1
-            }
-            acc = (acc << 4) | v
-            seen = seen + 1
-            i = i + 1
-        }
+// chunkSizeOf — the size a chunk's first line gives, in base 16, up to the
+// ";extension" it may have; -1 when that is not a number, or is beyond an int.
+private int chunkSizeOf(const string line) {
+    int end = findByte(line, 59, 0, str.len(line))
+    if end < 0 {
+        end = str.len(line)
     }
-    if seen == 0 {
-        return 0 - 1
-    }
-    return acc
+    return numberOf(str.trimRight(str.substring(line, 0, end)), 16)
 }
 
 // isChunked — true when the message declares `Transfer-Encoding: chunked`. The
@@ -380,7 +356,7 @@ private int chunkedSize(const string body) {
         if e < 0 { // size line not terminated yet
             return 0 - 1
         }
-        int sz = hexIntOf(str.substring(body, i, e))
+        int sz = chunkSizeOf(str.substring(body, i, e))
         if sz < 0 { // not a chunk header
             return 0 - 1
         }
@@ -422,7 +398,7 @@ public string dechunk(const string body) {
         if e < 0 {
             go = false
         } else {
-            int sz = hexIntOf(str.substring(body, i, e))
+            int sz = chunkSizeOf(str.substring(body, i, e))
             if sz <= 0 {
                 go = false
             } else {
@@ -654,7 +630,7 @@ public string responseConn(const int status, const string contentType, const str
     }
     string nl = "\r\n"
     string s = "HTTP/1.1 "
-    s = str.concat(s, str.convert(status))
+    s = str.concat(s, "{status}")
     s = str.concat(s, " ")
     s = str.concat(s, statusText(status))
     s = str.concat(s, nl)
@@ -662,7 +638,7 @@ public string responseConn(const int status, const string contentType, const str
     s = str.concat(s, ct)
     s = str.concat(s, nl)
     s = str.concat(s, "Content-Length: ")
-    s = str.concat(s, str.convert(str.len(bodyStr)))
+    s = str.concat(s, "{str.len(bodyStr)}")
     s = str.concat(s, nl)
     s = appendSegs(s, extraHeaders)
     if keepAlive {
@@ -707,7 +683,7 @@ public string buildRequestConn(const string method, const string targetPath, con
     int bn = str.len(bodyStr)
     if bn > 0 {
         s = str.concat(s, "Content-Length: ")
-        s = str.concat(s, str.convert(bn))
+        s = str.concat(s, "{bn}")
         s = str.concat(s, nl)
     }
     s = appendSegs(s, extraHeaders)
@@ -739,26 +715,11 @@ public string basicAuth(const string user, const string password) {
 // fails with HttpError.BAD_RESPONSE.
 public int respStatus(const string raw) {
     string code = field(requestLine(raw), 1)
-    int n = str.len(code)
-    if n == 0 {
+    int n = numberOf(code, 10)
+    if n < 0 {
         fail HttpError.BAD_RESPONSE, "not an HTTP response"
     }
-    long acc = 0
-    int i = 0
-    while i < n {
-        byte b = str.byteAt(code, i)
-        int c = b & 255
-        bool isDigit = c >= 48 && c <= 57
-        if isDigit == false {
-            fail HttpError.BAD_RESPONSE, "not an HTTP response"
-        }
-        acc = acc * 10 + (c - 48)
-        if acc > 2147483647 {
-            fail HttpError.BAD_RESPONSE, "not an HTTP response"
-        }
-        i = i + 1
-    }
-    return (int)acc
+    return n
 }
 
 // respHeader — case-insensitive header lookup in a response; a header it does
@@ -840,25 +801,11 @@ public int urlPort(const string url) {
             return 80
         }
     }
-    long acc = 0
-    int i = colon + 1
-    if i >= n {
+    int port = numberOf(str.substring(a, colon + 1, n), 10)
+    if port < 0 {
         fail HttpError.BAD_URL, "the port of the URL is not a number"
     }
-    while i < n {
-        byte b = str.byteAt(a, i)
-        int c = b & 255
-        bool isDigit = c >= 48 && c <= 57
-        if isDigit == false {
-            fail HttpError.BAD_URL, "the port of the URL is not a number"
-        }
-        acc = acc * 10 + (c - 48)
-        if acc > 2147483647 {
-            fail HttpError.BAD_URL, "the port of the URL is not a number"
-        }
-        i = i + 1
-    }
-    return (int)acc
+    return port
 }
 
 // urlPath — the path plus query; "/" when the URL has none.

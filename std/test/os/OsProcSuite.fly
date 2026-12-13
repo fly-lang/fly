@@ -391,7 +391,7 @@ suite OsProcSuite {
             pointer h = proc.argsNew()
             int i = 0
             while i < 40 {
-                proc.argsAdd(h, str.concat("arg", str.convert(i)))
+                proc.argsAdd(h, "arg{i}")
                 i = i + 1
             }
             assert.assertEqI(mem.readInt(h, 8), 40, 204)

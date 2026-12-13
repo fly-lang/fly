@@ -1,0 +1,193 @@
+import fly.unicode
+import fly.assert
+import fly.str
+import fly.os.fs
+import fly.data.List
+
+// ─────────────────────────────────────────────────────────────────────────────
+// UnicodeSuite — fly.unicode (std/unicode): every mapping of the Unicode data
+// its tables were generated from, one by one, against the list ci/unicode writes
+// next to them (std/test/fixtures/unicode-case.txt), the texts around them, and the
+// bytes that are no character.
+//
+// Assert codes: 1xx the data, 2xx toUpper and toLower, 3xx equalsIgnoreCase,
+// 4xx bytes that are no character.
+// ─────────────────────────────────────────────────────────────────────────────
+
+// text — the characters `codes` names in base 16, with a blank between two; the
+// character `code` when it names none.
+private string text(const string codes, const int code) {
+    if str.isEmpty(codes) {
+        return str.fromCharCode(code)
+    }
+    string out = ""
+    List<string> parts = str.split(codes, " ")
+    for p in parts {
+        out += str.fromCharCode(str.toInt(p, 16))
+    }
+    delete parts
+    return out
+}
+
+suite UnicodeSuite {
+
+    // ── every mapping ────────────────────────────────────────────────────────
+    void dataTest() {
+        case "every code point maps as the Unicode data says": {
+            List<string> lines = str.split(fs.readStr("std/test/fixtures/unicode-case.txt"), "\n")
+            int listed = 0
+            int next = 0            // the code points before it are checked
+            string wrong = ""
+            for line in lines {
+                if str.isEmpty(line) == false && str.startsWith(line, "#") == false {
+                    List<string> f = str.split(str.trim(line), ";")
+                    int code = str.toInt(f.get(0), 16)
+                    // the ones the list jumps over are themselves in every case
+                    while next < code {
+                        string same = str.fromCharCode(next)
+                        if unicode.toUpper(same) != same || unicode.toLower(same) != same {
+                            wrong += " {next:X}"
+                        }
+                        next = next + 1
+                    }
+                    next = code + 1
+                    string c = str.fromCharCode(code)
+                    string upper = text(f.get(1), code)
+                    string lower = text(f.get(2), code)
+                    string folded = text(f.get(3), code)
+                    if unicode.toUpper(c) != upper || unicode.toLower(c) != lower {
+                        wrong += " {code:X}"
+                    }
+                    // a character equals what it folds to, and, inside a text too
+                    if unicode.equalsIgnoreCase(c, folded) == false ||
+                            unicode.equalsIgnoreCase("a{folded}z", "A{c}Z") == false {
+                        wrong += " {code:X}"
+                    }
+                    listed = listed + 1
+                    delete f
+                }
+            }
+            while next <= 1114111 {
+                string same = str.fromCharCode(next)
+                if unicode.toUpper(same) != same || unicode.toLower(same) != same {
+                    wrong += " {next:X}"
+                }
+                next = next + 1
+            }
+            delete lines
+            assert.assertStr(wrong, "", 101)
+            assert.assertTrue(listed > 3000, 102)
+        }
+        case "characters that fold to different texts are different": {
+            // each listed character against the next one
+            List<string> lines = str.split(fs.readStr("std/test/fixtures/unicode-case.txt"), "\n")
+            string before = ""
+            string beforeFolded = ""
+            string wrong = ""
+            for line in lines {
+                if str.isEmpty(line) == false && str.startsWith(line, "#") == false {
+                    List<string> f = str.split(str.trim(line), ";")
+                    int code = str.toInt(f.get(0), 16)
+                    string c = str.fromCharCode(code)
+                    string folded = text(f.get(3), code)
+                    if unicode.equalsIgnoreCase(before, c) != (beforeFolded == folded) {
+                        wrong += " {code:X}"
+                    }
+                    before = c
+                    beforeFolded = folded
+                    delete f
+                }
+            }
+            delete lines
+            assert.assertStr(wrong, "", 111)
+        }
+    }
+
+    // ── toUpper, toLower ─────────────────────────────────────────────────────
+    void caseTest() {
+        case "letters beyond A to Z": {
+            assert.assertStr(unicode.toUpper("perch\u{E9} stra\u{DF}e"), "PERCH\u{C9} STRASSE", 201)
+            assert.assertStr(unicode.toLower("\u{C8}"), "\u{E8}", 202)
+            assert.assertStr(unicode.toLower("\u{41F}\u{420}\u{418}\u{412}\u{415}\u{422}"),
+                    "\u{43F}\u{440}\u{438}\u{432}\u{435}\u{442}", 203)
+            assert.assertStr(unicode.toUpper("\u{3B1}\u{3B2}\u{3C2}"), "\u{391}\u{392}\u{3A3}", 204)
+            assert.assertStr(unicode.toLower("\u{10400}"), "\u{10428}", 205)
+        }
+        case "A to Z, and what has no case": {
+            assert.assertStr(unicode.toUpper(""), "", 211)
+            assert.assertStr(unicode.toUpper("az AZ 09 @[`\{\0"), "AZ AZ 09 @[`\{\0", 212)
+            assert.assertStr(unicode.toLower("az AZ 09 @[`\{\0"), "az az 09 @[`\{\0", 213)
+            assert.assertStr(unicode.toUpper("\u{4E2D}\u{6587}\u{1F600}"), "\u{4E2D}\u{6587}\u{1F600}", 214)
+        }
+        case "a text that becomes longer": {
+            // two bytes that become six, and a last one that becomes two
+            string s = str.repeat("\u{390}", 1000)
+            assert.assertStr(unicode.toUpper(s), str.repeat("\u{399}\u{308}\u{301}", 1000), 221)
+            assert.assertStr(unicode.toUpper("a\u{DF}"), "ASS", 222)
+            assert.assertStr(unicode.toUpper(str.repeat("\u{FB03}x", 500)), str.repeat("FFIX", 500), 223)
+            assert.assertStr(unicode.toLower("\u{130}"), "i\u{307}", 224)
+            assert.assertStr(unicode.toLower(str.repeat("\u{23A}", 300)), str.repeat("\u{2C65}", 300), 225)
+        }
+        case "a text that becomes shorter": {
+            assert.assertStr(unicode.toLower(str.repeat("\u{212A}", 300)), str.repeat("k", 300), 231)
+            assert.assertStr(unicode.toUpper(str.repeat("\u{131}", 300)), str.repeat("I", 300), 232)
+        }
+        case "the rules that look at the place or at the language are out": {
+            assert.assertStr(unicode.toLower("\u{39F}\u{3A3}"), "\u{3BF}\u{3C3}", 241)    // a final sigma
+            assert.assertStr(unicode.toUpper("i"), "I", 242)
+            assert.assertStr(unicode.toLower("I"), "i", 243)
+        }
+        case "scripts mixed in one text": {
+            string low = "a\u{E9}\u{43F}\u{3B1}\u{10428}\u{4E2D}z"
+            string up = "A\u{C9}\u{41F}\u{391}\u{10400}\u{4E2D}Z"
+            assert.assertStr(unicode.toUpper(str.repeat(low, 50)), str.repeat(up, 50), 251)
+            assert.assertStr(unicode.toLower(str.repeat(up, 50)), str.repeat(low, 50), 252)
+        }
+    }
+
+    // ── equalsIgnoreCase ─────────────────────────────────────────────────────
+    void equalsTest() {
+        case "texts that differ only in case": {
+            assert.assertTrue(unicode.equalsIgnoreCase("", ""), 301)
+            assert.assertTrue(unicode.equalsIgnoreCase("Hello", "hELLO"), 302)
+            assert.assertTrue(unicode.equalsIgnoreCase("\u{C8}", "\u{E8}"), 303)
+            assert.assertTrue(unicode.equalsIgnoreCase("stra\u{DF}e", "STRASSE"), 304)
+            assert.assertTrue(unicode.equalsIgnoreCase("STRASSE", "stra\u{DF}e"), 305)
+            assert.assertTrue(unicode.equalsIgnoreCase("\u{DF}\u{DF}", "s\u{1E9E}S"), 306)
+            assert.assertTrue(unicode.equalsIgnoreCase("\u{3C3}\u{3C2}", "\u{3A3}\u{3A3}"), 307)
+            assert.assertTrue(unicode.equalsIgnoreCase("\u{FB03}", "fFi"), 308)
+            assert.assertTrue(unicode.equalsIgnoreCase("\u{212A}", "k"), 309)
+        }
+        case "texts that differ": {
+            assert.assertFalse(unicode.equalsIgnoreCase("a", ""), 311)
+            assert.assertFalse(unicode.equalsIgnoreCase("", "a"), 312)
+            assert.assertFalse(unicode.equalsIgnoreCase("abc", "abd"), 313)
+            assert.assertFalse(unicode.equalsIgnoreCase("abc", "ABCD"), 314)
+            assert.assertFalse(unicode.equalsIgnoreCase("\u{E8}", "e"), 315)
+            assert.assertFalse(unicode.equalsIgnoreCase("stra\u{DF}e", "STRASE"), 316)
+            assert.assertFalse(unicode.equalsIgnoreCase("\u{DF}", "s"), 317)       // half of it
+            assert.assertFalse(unicode.equalsIgnoreCase("s", "\u{DF}"), 318)
+            assert.assertFalse(unicode.equalsIgnoreCase("\u{131}", "i"), 319)
+            assert.assertFalse(unicode.equalsIgnoreCase("a\0", "a"), 320)
+        }
+    }
+
+    // ── bytes that are no character ──────────────────────────────────────────
+    void invalidTest() {
+        case "they are copied as they are": {
+            string[] bad = {"\xFF", "\xC3", "a\xC3z", "\xE2\x82", "\xF0\x9F\x98", "\xC0\xAF", "\xED\xA0\x80",
+                    "\x80\x80"}
+            for s in bad {
+                assert.assertStr(unicode.toLower(s), s, 401)
+                assert.assertStr(unicode.toUpper(s), str.toUpper(s), 402)
+                assert.assertStr(unicode.toUpper("\u{DF}{s}\u{E9}"), "SS{str.toUpper(s)}\u{C9}", 403)
+            }
+        }
+        case "each is equal only to itself": {
+            assert.assertTrue(unicode.equalsIgnoreCase("a\xFFb", "A\xFFB"), 411)
+            assert.assertFalse(unicode.equalsIgnoreCase("\xFF", "\xFE"), 412)
+            assert.assertFalse(unicode.equalsIgnoreCase("\xFF", "\u{FFFD}"), 413)
+            assert.assertFalse(unicode.equalsIgnoreCase("\xE9", "\u{E9}"), 414)
+        }
+    }
+}

@@ -481,7 +481,7 @@ public class ResolverCall {
             if vfn != null && vfn.getReturnType() == null && vfn.getOutParamCount() > 1 &&
                     r.getStmtCall() != node {
                 r.diagStr2(node.getLoc(), DiagID.err_sema_multi_value_call, node.getName(),
-                           str.convert(vfn.getOutParamCount()))
+                           "{vfn.getOutParamCount()}")
                 r.setCurrentScope(savedScope)
                 r.setCurrentExpr(null)
                 delete argLits

@@ -122,6 +122,11 @@ suite NetSuite {
             assert.assertEqI(net.parseIp("300.1.1.1"), 0, 113)
             assert.assertEqI(net.parseIp("1.2.3."), 0, 114)
             assert.assertEqI(net.parseIp(".1.2.3"), 0, 115)
+            string[] bad = {"+1.2.3.4", "1.2.-3.4", "1..2.3", "1.2.3.x", "1.2.3.0004", "1.2.3.256", "...", "1.2.3.4 "}
+            for s in bad {
+                assert.assertEqI(net.parseIp(s), 0, 190)
+            }
+            assert.assertEqI(net.parseIp("001.002.003.004"), net.ipv4(1, 2, 3, 4), 191)
             assert.assertEqI(net.parseIp("a.b.c.d"), 0, 116)
             assert.assertEqI(net.parseIp(""), 0, 117)
             assert.assertEqI(net.parseIp("1.2.3.4444"), 0, 118)

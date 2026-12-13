@@ -135,8 +135,8 @@ string outputProbes(const string family, const string option) {
             string gotErr = norm(err)
             string gotOut = norm(out)
             if code != wantCode {
-                bad(name, str.concat(str.concat("exit ", str.convert(code)),
-                        str.concat(", expected ", str.convert(wantCode))))
+                bad(name, str.concat("exit {code}",
+                        ", expected {wantCode}"))
                 show(str.concat(out, err), 5)
                 failed = addFail(failed, name)
             } elsif str.equals(gotErr, wantErr) == false {

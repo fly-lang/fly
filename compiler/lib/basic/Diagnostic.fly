@@ -127,7 +127,7 @@ public class StoringDiagnosticConsumer : DiagnosticConsumer {
     // decodes it in fly.lsp.parseRendered), so a caller that needs to report or
     // log a parse error structurally — with its file — reads these instead of
     // re-parsing the rendered string. Line/col are stored pre-rendered as
-    // strings: fly.data.List stores `long` and str.convert takes an int.
+    // strings.
     List<string> levels
     List<string> files
     List<string> lines
@@ -152,8 +152,8 @@ public class StoringDiagnosticConsumer : DiagnosticConsumer {
         this.messages.add(diag.getRendered())
         this.levels.add(levelName(diag.getLevel()))
         this.files.add(diag.getFilename())
-        this.lines.add(str.convert(diag.getLine()))
-        this.cols.add(str.convert(diag.getColumn()))
+        this.lines.add("{diag.getLine()}")
+        this.cols.add("{diag.getColumn()}")
         this.texts.add(diag.getMessage())
         DiagLevel level = diag.getLevel()
         if level == DiagLevel.Error || level == DiagLevel.Fatal {
@@ -224,7 +224,7 @@ public class DiagnosticBuilder {
         return this
     }
     public DiagnosticBuilder addInt(const int n) {
-        this.args.add(str.convert(n))
+        this.args.add("{n}")
         return this
     }
     public DiagnosticBuilder addFixIt(const FixItHint h) {

@@ -10,8 +10,7 @@ import fly.str
 // diagnostic, serialised as JSON or as a flat text log. Each entry records
 // level/file/line/col/message; toJson()/toText() serialise the collected log.
 //
-// line/col are kept pre-rendered as strings (fly.data.List stores `long`,
-// and fly.str.convert takes an int) — sidesteps the long/int marshalling.
+// line/col are kept pre-rendered as strings.
 // ─────────────────────────────────────────────────────────────────────────────
 
 public class LogDiagnosticPrinter : DiagnosticConsumer {
@@ -32,7 +31,7 @@ public class LogDiagnosticPrinter : DiagnosticConsumer {
 
     public void handleDiagnostic(const Diagnostic diag) {
         this.add(diagLevelName(diag.getLevel()), diag.getFilename(),
-                 str.convert(diag.getLine()), str.convert(diag.getColumn()),
+                 "{diag.getLine()}", "{diag.getColumn()}",
                  diag.getMessage())
     }
 

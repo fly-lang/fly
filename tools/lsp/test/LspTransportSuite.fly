@@ -156,7 +156,7 @@ suite LspTransportSuite {
             string body = str.concat("\{", str.concat(bqs, str.concat("k", bqs)))
             string f = lsp.frameFor(body)
             assert.assertTrue(str.contains(f,
-                str.concat("Content-Length: ", str.convert(str.len(body)))), 107)
+                "Content-Length: {str.len(body)}"), 107)
         }
         case "an empty body still gets a length header": {
             assert.assertTrue(str.startsWith(lsp.frameFor(""), "Content-Length: 0"), 108)
