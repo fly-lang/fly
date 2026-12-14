@@ -131,6 +131,11 @@ class Manifest : fly.meta.Manifest {
           files = { "runtime/lib/schannel/tls_connect.fly" }, libDirs = { "@out/lib" } },
         { name = "std", lib = "static", artifact = "fly_std_lib", dir = "lib",
           srcDirs = { "std/lib" }, libDirs = { "@out/lib" } },
+        // The script that installs Fly, the copy `fly upgrade`, `versions`, `use` and
+        // `uninstall` run (driver/lib/installation.fly, fly-lang/fly#261).
+        { name = "installer-windows", os = "windows", dir = "lib", copy = { "tools/installer/install.ps1" } },
+        { name = "installer-linux", os = "linux", dir = "lib", copy = { "tools/installer/install.sh" } },
+        { name = "installer-macos", os = "macos", dir = "lib", copy = { "tools/installer/install.sh" } },
         // The LLVM pieces a release ships, from .fly/bootstrap/ (stage 0). A `*` pattern
         // may match nothing (an optional file); a plain path must exist.
         { name = "llvm-windows", os = "windows",

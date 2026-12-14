@@ -2,6 +2,7 @@ namespace fly.driver
 
 import fly.compiler.basic.quiet
 import fly.compiler.basic.Pooled
+import fly.driver.installation
 import fly.str
 import fly.hash
 import fly.os.env
@@ -10,8 +11,8 @@ import fly.os.fs
 import fly.os.io
 
 // ─────────────────────────────────────────────────────────────────────────────
-// Cache — the ~/.fly/cache/<host>/<owner>/<repo>/<rev40>/ store; a repository on
-// this machine is ~/.fly/cache/local/<repo>-<id>/<rev40>/ (fly-lang/fly#419).
+// Cache — the ~/.flylang/cache/<host>/<owner>/<repo>/<rev40>/ store; a repository on
+// this machine is ~/.flylang/cache/local/<repo>-<id>/<rev40>/ (fly-lang/fly#419).
 // parseUrl is hand-rolled (no regular expressions): it splits a git URL into
 // host/owner/repo for the directory layout.
 // ─────────────────────────────────────────────────────────────────────────────
@@ -163,23 +164,29 @@ public string localEntryName(const string url) {
     return "{repo}-{id}"
 }
 
+// cacheRoot — where the packages are kept: FLYLANG_CACHE names the directory itself,
+// else it is cache/ in the directory of Fly, ~/.flylang (fly-lang/fly#261: up to 0.21
+// it was ~/.fly/cache, and on Windows, with no HOME, .fly/cache in the project, which
+// `fly clean` deletes). With no home at all it is below the current directory.
+public string cacheRoot() {
+    string dir = ""
+    _, dir = env.find("FLYLANG_CACHE")
+    if str.isEmpty(dir) == false {
+        return dir
+    }
+    dir = installation.home()
+    if str.isEmpty(dir) {
+        dir = ".fly"
+    }
+    return path.join(dir, "cache")
+}
+
 // The cache directory manager.
 public class Cache {
     string root
 
     public Cache() {
-        // FLYLANG_CACHE — the package cache directory itself; else the OS-standard
-        // default ~/.fly/cache (HOME is an OS convention, not a fly config knob).
-        string flyCache = ""
-        _, flyCache = env.find("FLYLANG_CACHE")
-        if str.isEmpty(flyCache) == false {
-            this.root = flyCache
-        } else {
-            string home = ""
-            _, home = env.find("HOME")
-            string dotfly = path.join(home, ".fly")
-            this.root = path.join(dotfly, "cache")
-        }
+        this.root = cacheRoot()
         fs.dirCreateAll(this.root, 493)      // 0755
     }
 

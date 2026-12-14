@@ -149,6 +149,8 @@ public void RtlGetVersion(const pointer info, int out) {}
 public void RtlZeroMemory(const pointer ptr, const ulong size) {}
 public void BCryptGenRandom(const pointer alg, const pointer buf, const uint len, const uint flags, int out) {}
 public void GetModuleFileNameW(const pointer mod, const pointer buf, const int n, int out) {}
+public void QueryFullProcessImageNameW(const pointer process, const int flags, const pointer buf, const pointer size,
+        int out) {}
 public void GetCommandLineW(pointer out) {}
 public void strlen(const pointer s, ulong out) {}
 // math (libm) — declaration-only externs
@@ -1635,6 +1637,10 @@ public void env_osname(const pointer buf, const ulong size, int out) {
     copyCStr(src, buf, size, out)
     fly.runtime.free(src)
 }
+// env_exe_path — the path of the running executable, with no junction or link in it,
+// as Linux gives it: the kernel's name of the file, also when the junction the
+// program was started through leads elsewhere by now (`fly use` during a build).
+// Where the kernel has none (a volume with no letter), the path it was started with.
 public void env_exe_path(const pointer buf, const ulong size, int out) {
     if size == 0 {
         out = 0 - 1
@@ -1646,8 +1652,21 @@ public void env_exe_path(const pointer buf, const ulong size, int out) {
     if w == 0 {
         fly.runtime.mem_oom()
     }
-    int n = 0
-    fly.runtime.GetModuleFileNameW(0, w, 32768, n)
+    pointer units = 0
+    fly.runtime.malloc(4, units)
+    if units == 0 {
+        fly.runtime.mem_oom()
+    }
+    llvm.ptrPokeInt(units, 0, 32768)
+    // -1 is this process (GetCurrentProcess)
+    pointer self = 0 - 1
+    int ok = 0
+    fly.runtime.QueryFullProcessImageNameW(self, 0, w, units, ok)
+    fly.runtime.free(units)
+    int n = 1
+    if ok == 0 {
+        fly.runtime.GetModuleFileNameW(0, w, 32768, n)
+    }
     if n <= 0 || n >= 32768 {
         fly.runtime.free(w)
         out = 0 - 1

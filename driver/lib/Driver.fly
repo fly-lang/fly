@@ -11,6 +11,7 @@ import fly.compiler.basic.strlist
 import fly.compiler.parser.declscan
 import fly.driver.commands
 import fly.driver.format
+import fly.driver.installation
 import fly.os.env
 import fly.os.fs
 import fly.os.fs.DirEntry
@@ -641,6 +642,9 @@ public class Driver {
                     firstIsPkg = true
                 }
                 if str.equals(a, "fmt") {
+                    firstIsPkg = true
+                }
+                if this.isInstallCommand(a) {
                     firstIsPkg = true
                 }
                 if firstIsPkg {
@@ -1890,6 +1894,18 @@ public class Driver {
         if str.equals(cmd, "fmt") {
             return "fly fmt [--check] [<file-or-dir>...]"
         }
+        if str.equals(cmd, "upgrade") {
+            return "fly upgrade"
+        }
+        if str.equals(cmd, "versions") {
+            return "fly versions"
+        }
+        if str.equals(cmd, "use") {
+            return "fly use <version>"
+        }
+        if str.equals(cmd, "uninstall") {
+            return "fly uninstall <version> | --all"
+        }
         return ""
     }
 
@@ -2038,16 +2054,66 @@ public class Driver {
         return this.pkgValue("--profile")
     }
 
+    // isInstallCommand — is `cmd` one of the subcommands about the versions of Fly
+    // itself, which need no project (fly-lang/fly#261)?
+    public bool isInstallCommand(const string cmd) {
+        return this.segFind(";upgrade;versions;use;uninstall;", cmd) >= 0
+    }
+
+    // runInstallCommand — read the arguments of upgrade, versions, use or uninstall
+    // and run it (installation.fly). What is wrong in them stops before anything
+    // is changed.
+    public int runInstallCommand(const List<string> args, const int n, const string cmd) {
+        bool uninstall = str.equals(cmd, "uninstall")
+        int maxPos = 0
+        string flags = ";"
+        if uninstall {
+            flags = ";--all;"
+        }
+        if uninstall || str.equals(cmd, "use") {
+            maxPos = 1
+        }
+        int pr = this.parsePackageArgs(args, n, cmd, ";", flags, maxPos)
+        if pr < 0 {
+            return 0
+        }
+        if pr != 0 {
+            return pr
+        }
+        if str.equals(cmd, "upgrade") {
+            return installation.cmdUpgrade()
+        }
+        if str.equals(cmd, "versions") {
+            return installation.cmdVersions()
+        }
+        string version = this.pkgArg(0)
+        bool all = this.pkgFlag("--all")
+        if all && str.isEmpty(version) == false {
+            return this.packageError(cmd, "cannot specify both a version and --all")
+        }
+        if all == false && str.isEmpty(version) {
+            return this.packageError(cmd, "a version is needed, such as {flyVersion()}")
+        }
+        if uninstall {
+            return installation.cmdUninstall(version)
+        }
+        return installation.cmdUse(version)
+    }
+
     // runPackage — dispatch a project subcommand to fly.driver: its arguments
     // are read strictly first (parsePackageArgs). A parse error exits 1;
     // `--help` prints the usage and exits 0.
     public int runPackage(const List<string> args) {
         int n = (int)args.size()
         if n < 2 {
-            io.printLn("usage: fly <version|init|build|run|test|clean|add|remove|lock|why|fmt> [options]")
+            string cmds = "version|init|build|run|test|clean|add|remove|lock|why|fmt|upgrade|versions|use|uninstall"
+            io.printLn("usage: fly <{cmds}> [options]")
             return 1
         }
         string cmd = args.get(1)
+        if this.isInstallCommand(cmd) {
+            return this.runInstallCommand(args, n, cmd)
+        }
         string profOpts = ";--profile;"
         int pr = 0
         if str.equals(cmd, "init") {

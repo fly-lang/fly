@@ -56,6 +56,8 @@ export STAGE=2
 # run by test_compiler with the compiler's suites.
 # test_fly_build: .fly/bootstrap/stage2 is a toolchain of its own (bare environment, no
 # option), and a project built with `fly build` reads its own manifest.
+# test_installer: the script that installs Fly, from this stage packed as a release,
+# in a temporary home, and the commands that run it (fly-lang/fly#261).
 ./ci/linux/test_lsp.sh
 ./ci/linux/test_registry.sh
 ./ci/linux/test_tools.sh
@@ -69,5 +71,6 @@ export STAGE=2
 ./ci/linux/test_sign.sh
 ./ci/linux/test_shared_tls.sh
 bash ./ci/linux/test_fly_build.sh
+bash ./ci/linux/test_installer.sh
 
 echo "stage2: done — .fly/bootstrap/stage2/bin/fly"

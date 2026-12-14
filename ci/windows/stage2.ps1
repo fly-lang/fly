@@ -62,7 +62,9 @@ if ($LASTEXITCODE -ne 0) { Write-Host "error: build_stage2.ps1 failed (exit $LAS
 # run by test_compiler with the compiler's suites.
 # test_fly_build: .fly\bootstrap\stage2 is a toolchain of its own (bare PATH, no option),
 # and a project built with `fly build` reads its own manifest.
-foreach ($step in 'test_lsp', 'test_registry', 'test_tools', 'test_abi', 'test_leaks', 'test_dbg', 'test_hardening', 'test_gc_sections', 'test_oom', 'test_shared_tls', 'test_fly_build') {
+# test_installer: the script that installs Fly, from this stage packed as a release,
+# in a temporary home, and the commands that run it (fly-lang/fly#261).
+foreach ($step in 'test_lsp', 'test_registry', 'test_tools', 'test_abi', 'test_leaks', 'test_dbg', 'test_hardening', 'test_gc_sections', 'test_oom', 'test_shared_tls', 'test_fly_build', 'test_installer') {
     & ".\ci\windows\$step.ps1"
     if ($LASTEXITCODE -ne 0) { Write-Host "error: $step.ps1 failed (exit $LASTEXITCODE)"; exit 1 }
 }

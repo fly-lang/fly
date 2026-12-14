@@ -4,12 +4,63 @@ import fly.compiler.basic.Pool
 import fly.driver.*
 
 import fly.assert
+import fly.os.env
+import fly.os.path
 import fly.str
 
 // CacheSuite — parseUrl (Cache.fly): splitting a git URL (https, ssh, git protocol, with or
 // without `.git`, with a port) into host, owner and repo.
 
+// setOrDel — the variable as it was: `value`, or not set for "".
+private void setOrDel(const string name, const string value) {
+    if str.isEmpty(value) {
+        env.del(name)
+    } else {
+        env.set(name, value)
+    }
+}
+
+// rootWith — cacheRoot() with these variables ("" = not set); the environment is as
+// before when it returns.
+private string rootWith(const string cache, const string flyHome, const string home, const string profile) {
+    string[] names = {"FLYLANG_CACHE", "FLYLANG_HOME", "HOME", "USERPROFILE"}
+    string[] given = {cache, flyHome, home, profile}
+    string[] old = {"", "", "", ""}
+    for int i = 0; i < 4; i++ {
+        string v = ""
+        _, v = env.find(names[i])
+        old[i] = v
+        setOrDel(names[i], given[i])
+    }
+    string root = cacheRoot()
+    for int i = 0; i < 4; i++ {
+        setOrDel(names[i], old[i])
+    }
+    return root
+}
+
 suite CacheSuite {
+
+    // fly-lang/fly#261
+    void rootTest() {
+        case "FLYLANG_CACHE is the cache itself": {
+            assert.assertStr(rootWith("/c", "/f", "/h", "/p"), "/c", 20)
+        }
+        case "FLYLANG_HOME holds it": {
+            assert.assertStr(rootWith("", "/f", "/h", "/p"), path.join("/f", "cache"), 21)
+        }
+        case "else .flylang in HOME": {
+            string want = path.join(path.join("/h", ".flylang"), "cache")
+            assert.assertStr(rootWith("", "", "/h", "/p"), want, 22)
+        }
+        case "without HOME, as from PowerShell, in USERPROFILE": {
+            string want = path.join(path.join("/p", ".flylang"), "cache")
+            assert.assertStr(rootWith("", "", "", "/p"), want, 23)
+        }
+        case "with no home at all, below the current directory": {
+            assert.assertStr(rootWith("", "", "", ""), path.join(".fly", "cache"), 24)
+        }
+    }
 
     void parseUrlTest() {
         case "https url": {

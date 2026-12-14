@@ -1,0 +1,156 @@
+namespace fly.driver.installation
+
+import fly.str
+import fly.data.List
+import fly.os.env
+import fly.os.fs
+import fly.os.io
+import fly.os.path
+import fly.driver.shell
+
+// ─────────────────────────────────────────────────────────────────────────────
+// installation — ~/.flylang, where the installer puts Fly (fly-lang/fly#261):
+//
+//   versions/<version>/   a release, unpacked as it is, and the installer's mark
+//   current               a link to one of them, the one on PATH
+//   cache/                the packages fly downloads (Cache.fly)
+//
+// `fly upgrade`, `fly versions`, `fly use` and `fly uninstall` run the script that
+// installs Fly, from the copy its release ships in lib/: how a version is checked,
+// put in place and taken away is written once, in tools/installer. A fly that the
+// script did not install changes nothing.
+// ─────────────────────────────────────────────────────────────────────────────
+
+// home — the directory of Fly for this user: FLYLANG_HOME, else .flylang in HOME
+// or, where that is not set (Windows, outside a POSIX shell), in USERPROFILE; ""
+// when none is set.
+public string home() {
+    string dir = ""
+    _, dir = env.find("FLYLANG_HOME")
+    if str.isEmpty(dir) == false {
+        return dir
+    }
+    _, dir = env.find("HOME")
+    if str.isEmpty(dir) {
+        _, dir = env.find("USERPROFILE")
+    }
+    if str.isEmpty(dir) {
+        return ""
+    }
+    return path.join(dir, ".flylang")
+}
+
+// versionDir — the directory of the release the program `exe` belongs to: its own
+// on Windows, the one above bin/ elsewhere.
+public string versionDir(const string exe, const bool windows) {
+    string dir = path.dirname(exe)
+    if windows {
+        return dir
+    }
+    return path.dirname(dir)
+}
+
+// rootOf — the installation a release directory belongs to: <root>/versions/<v>,
+// or <root>/current where the system cannot say where the link leads (env.exePath).
+// "" when the installer did not make it.
+public string rootOf(const string dir) {
+    // the mark the installer leaves in every version directory it makes
+    if fs.isFile(path.join(dir, ".flylang-install")) == false {
+        return ""
+    }
+    string above = path.dirname(dir)
+    if str.equals(path.basename(dir), "current") {
+        return above
+    }
+    if str.equals(path.basename(above), "versions") {
+        return path.dirname(above)
+    }
+    return ""
+}
+
+// runScript — run the installer's script for this installation, with `args`; its
+// exit code. Where the installer did not install this fly, 1 and why.
+public int runScript(const List<string> args) {
+    bool windows = str.equals(env.osname(), "windows")
+    string exe = env.exePath()
+    string dir = versionDir(exe, windows)
+    string root = rootOf(dir)
+    if str.isEmpty(root) {
+        io.printErrLn("error: the installer did not install this fly, so nothing was changed: {exe}")
+        io.printErrLn("to install Fly with it, see https://flylang.org/install")
+        return 1
+    }
+    string lib = path.join(dir, "lib")
+    // the script works on the installation this fly belongs to. `root` has no link
+    // in it: where FLYLANG_HOME or the home names the same directory, the script
+    // writes that name, the one PATH and the profiles have.
+    env.set("FLYLANG_INSTALL_ROOT", root)
+    List<string> cmd = new List<string>()
+    string prog = "/bin/sh"
+    if windows {
+        string system = ""
+        _, system = env.find("SystemRoot")
+        prog = path.join(system, "System32\\WindowsPowerShell\\v1.0\\powershell.exe")
+        // started from PowerShell 7, this variable names its modules, which the
+        // PowerShell of Windows cannot load; without it, it finds its own
+        env.del("PSModulePath")
+        cmd.add("-NoProfile")
+        cmd.add("-ExecutionPolicy")
+        cmd.add("Bypass")
+        cmd.add("-File")
+        cmd.add(path.join(lib, "install.ps1"))
+    } else {
+        cmd.add(path.join(lib, "install.sh"))
+    }
+    for a in args {
+        cmd.add(a)
+    }
+    int rc = shell.runArgs(prog, cmd)
+    delete cmd
+    if rc < 0 {
+        io.printErrLn("error: cannot run {prog}")
+        return 1
+    }
+    return rc
+}
+
+// option — the script's name of an option: `--use` in install.sh, `-Use` in install.ps1.
+string option(const string posix, const string windows) {
+    if str.equals(env.osname(), "windows") {
+        return windows
+    }
+    return posix
+}
+
+// runAction — run the script with one action, and the version it is about ("" for none).
+int runAction(const string action, const string version) {
+    List<string> args = new List<string>()
+    args.add(action)
+    if str.isEmpty(version) == false {
+        args.add(option("--version", "-Version"))
+        args.add(version)
+    }
+    int rc = runScript(args)
+    delete args
+    return rc
+}
+
+// cmdUpgrade — install the latest release and make it the current one; the others stay.
+public int cmdUpgrade() {
+    return runAction(option("--upgrade", "-Upgrade"), "")
+}
+
+// cmdVersions — the installed versions, the current one marked.
+public int cmdVersions() {
+    return runAction(option("--list", "-List"), "")
+}
+
+// cmdUse — make an installed version the current one.
+public int cmdUse(const string version) {
+    return runAction(option("--use", "-Use"), version)
+}
+
+// cmdUninstall — remove one version, or with "" Fly and its PATH entry.
+public int cmdUninstall(const string version) {
+    return runAction(option("--uninstall", "-Uninstall"), version)
+}
